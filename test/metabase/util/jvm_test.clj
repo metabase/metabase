@@ -138,3 +138,16 @@
            (u/all-ex-messages (RuntimeException. nil (RuntimeException. "test string 2")))))
     (is (nil?
          (u/all-ex-messages (RuntimeException. nil (RuntimeException. nil nil)))))))
+
+(deftest ^:parallel thread-factory-test
+  (let [new-thread (fn [factory] (.newThread ^java.util.concurrent.ThreadFactory factory (fn [])))]
+    (testing "a fixed name, daemon by default"
+      (let [factory (u/thread-factory "fixed-name")]
+        (is (= [["fixed-name" true] ["fixed-name" true]]
+               (mapv (juxt #(.getName ^Thread %) #(.isDaemon ^Thread %))
+                     [(new-thread factory) (new-thread factory)])))))
+    (testing "%d numbers threads from 1"
+      (let [factory (u/thread-factory "pool-%d" :daemon? false)]
+        (is (= [["pool-1" false] ["pool-2" false]]
+               (mapv (juxt #(.getName ^Thread %) #(.isDaemon ^Thread %))
+                     [(new-thread factory) (new-thread factory)])))))))

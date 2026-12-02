@@ -14,7 +14,8 @@
     Base64$Encoder
     Locale
     PriorityQueue)
-   (java.util.concurrent Executors ExecutorService TimeoutException)))
+   (java.util.concurrent Executors ExecutorService ThreadFactory TimeoutException)
+   (java.util.concurrent.atomic AtomicLong)))
 
 (set! *warn-on-reflection* true)
 
@@ -357,3 +358,13 @@
   "Run body once in a virtual thread. Uses ^:once metadata and `bound-fn*` to define the function."
   [& body]
   `(run-in-virtual-thread (bound-fn* (^:once fn [] ~@body))))
+
+(defn thread-factory
+  "A ThreadFactory naming its threads `name-format`, with any `%d` replaced by a counter from 1. Threads are daemons
+  unless `:daemon?` is false."
+  ^java.util.concurrent.ThreadFactory [^String name-format & {:keys [daemon?] :or {daemon? true}}]
+  (let [counter (AtomicLong.)]
+    (reify ThreadFactory
+      (newThread [_ r]
+        (doto (Thread. ^Runnable r (format name-format (.incrementAndGet counter)))
+          (.setDaemon (boolean daemon?)))))))
