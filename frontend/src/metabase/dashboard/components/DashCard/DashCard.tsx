@@ -1,3 +1,4 @@
+import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
 import type { MouseEvent } from "react";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
@@ -40,6 +41,7 @@ import {
 import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
 import {
   canEditorAddSeries,
+  getCardIdsFromColumnValueMappings,
   getInitialStateForCardDataSource,
   getInitialStateForCardWithOwnDisplay,
   getInitialStateForMultipleSeries,
@@ -63,6 +65,11 @@ import {
   isDashCardDataSeries,
   isVisualizerDashboardCard,
 } from "metabase-types/guards/dashboard";
+
+import {
+  DashCardDropOverlay,
+  useDashCardQuestionDrop,
+} from "../QuestionDrag/DashCardDropTarget";
 
 import S from "./DashCard.module.css";
 import { DashCardActionsPanel } from "./DashCardActionsPanel/DashCardActionsPanel";
@@ -393,6 +400,38 @@ function DashCardInner({
     (isVisualizerDashboardCard(dashcard) ||
       isVisualizationEditorSupported(dashcard.card.display));
 
+  // PROTOTYPE: a question dragged from the "Add questions" sidebar can be
+  // combined with this card, when the two fit
+  const visualizerDefinition = isVisualizerDashboardCard(dashcard)
+    ? dashcard.visualization_settings.visualization
+    : undefined;
+  const { setNodeRef: setQuestionDropRef, dropStatus } =
+    useDashCardQuestionDrop({
+      dashcardId: dashcard.id,
+      isEnabled:
+        isEditingDashboardLayout &&
+        !isLoading &&
+        !hasError &&
+        isQuestionDashCard(dashcard),
+      canTakeSeries: canEditorAddSeries(visualizationDisplay),
+      mainCardId: dashcard.card_id ?? null,
+      mainOverride:
+        dashcard.card_id != null
+          ? visualizerDefinition?.dimensionOverrides?.[
+              `card:${dashcard.card_id}`
+            ]
+          : undefined,
+      usedCardIds: visualizerDefinition
+        ? getCardIdsFromColumnValueMappings(
+            visualizerDefinition.columnValuesMapping,
+          )
+        : dashcard.card_id != null
+          ? [dashcard.card_id]
+          : [],
+      getInitialState: getVisualizerInitialState,
+    });
+  const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
+
   const handleCardMouseDown = (event: MouseEvent) => {
     pressPointRef.current = { x: event.clientX, y: event.clientY };
   };
@@ -450,7 +489,7 @@ function DashCardInner({
               return { border };
             }
           }}
-          ref={cardRootRef}
+          ref={rootRef}
           onMouseDown={isClickToEditActive ? handleCardMouseDown : undefined}
           onClick={isClickToEditActive ? handleCardClick : undefined}
         >
@@ -512,6 +551,7 @@ function DashCardInner({
                 : undefined
             }
           />
+          {dropStatus && <DashCardDropOverlay status={dropStatus} />}
         </Box>
       </GoalSourcesScopeProvider>
     </ErrorBoundary>

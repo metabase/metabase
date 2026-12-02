@@ -44,6 +44,7 @@ import type {
   BaseDashboardCard,
   Card,
   CardId,
+  DashCardId,
   Dashboard,
   DashboardCard,
   DashboardTabId,
@@ -52,6 +53,7 @@ import type {
 
 import type { SetDashCardAttributesOpts } from "../actions";
 import {
+  addCardToDashboard,
   fetchCardData,
   markNewCardSeen,
   removeCardFromDashboard,
@@ -76,6 +78,12 @@ import DashCardS from "./DashCard/DashCard.module.css";
 import SelectionS from "./DashCardSelection/DashCardSelection.module.css";
 import { FIXED_WIDTH } from "./Dashboard/DashboardComponents";
 import S from "./DashboardGrid.module.css";
+import { getDashCardInitialState } from "./QuestionDrag/DashCardDropTarget";
+import {
+  type GridCell,
+  QuestionGridDropZone,
+} from "./QuestionDrag/QuestionGridDropZone";
+import type { DraggedQuestion } from "./QuestionDrag/types";
 import { GridLayout } from "./grid/GridLayout";
 
 type GridBreakpoint = "desktop" | "mobile";
@@ -102,6 +110,8 @@ interface DashboardGridInnerState {
     mode: VisualizationEditorMode;
     /** PROTOTYPE: where the card was clicked */
     anchor?: DirectEditorAnchor;
+    /** PROTOTYPE: a question dropped on the card, to combine with it */
+    combineQuestion?: DraggedQuestion;
   };
 }
 
@@ -119,6 +129,7 @@ const mapStateToProps = (state: State) => ({
 
 const mapDispatchToProps = {
   addUndo,
+  addCardToDashboard,
   removeCardFromDashboard,
   trashDashboardQuestion,
   showClickBehaviorSidebar,
@@ -541,6 +552,43 @@ class DashboardGridInner extends Component<
     this.setState({ visualizerModalStatus: undefined });
   };
 
+  // PROTOTYPE: a question dragged from the "Add questions" sidebar
+  onDropQuestionOnGrid = (question: DraggedQuestion, cell: GridCell) => {
+    this.props.addCardToDashboard({
+      dashId: this.props.dashboard.id,
+      tabId: this.props.selectedTabId,
+      cardId: question.cardId,
+      position: cell,
+    });
+  };
+
+  onDropQuestionOnCard = (
+    question: DraggedQuestion,
+    dashcardId: DashCardId,
+  ) => {
+    const state = getDashCardInitialState(dashcardId);
+    if (state) {
+      this.setState({
+        visualizerModalStatus: {
+          dashcardId,
+          state,
+          mode: "series",
+          combineQuestion: question,
+        },
+      });
+    }
+  };
+
+  onCombineFailed = (reason: string) => {
+    const name = this.state.visualizerModalStatus?.combineQuestion?.name;
+    this.props.addUndo({
+      message: name
+        ? t`Can't combine “${name}” with this card: ${reason}`
+        : reason,
+      icon: "warning",
+    });
+  };
+
   renderVisualizerModal() {
     const { visualizerModalStatus } = this.state;
     if (!visualizerModalStatus) {
@@ -558,6 +606,8 @@ class DashboardGridInner extends Component<
         dashboardId={this.props.dashboard.id}
         dashcardId={visualizerModalStatus.dashcardId}
         anchor={visualizerModalStatus.anchor}
+        combineCardId={visualizerModalStatus.combineQuestion?.cardId}
+        onCombineFailed={this.onCombineFailed}
         onSave={this.onVisualizerModalSave}
         onClose={this.onVisualizerModalClose}
       />
@@ -682,7 +732,20 @@ class DashboardGridInner extends Component<
         }}
         p={p}
       >
-        {width > 0 ? this.renderGrid() : <div />}
+        {width > 0 ? (
+          <QuestionGridDropZone
+            width={width}
+            rowHeight={this.getRowHeight()}
+            layout={this.state.layouts.desktop}
+            isEnabled={this.isEditingLayout && width >= GRID_BREAKPOINTS.mobile}
+            onAddCard={this.onDropQuestionOnGrid}
+            onCombine={this.onDropQuestionOnCard}
+          >
+            {this.renderGrid()}
+          </QuestionGridDropZone>
+        ) : (
+          <div />
+        )}
         {this.renderReplaceCardModal()}
         {this.renderVisualizerModal()}
       </Flex>

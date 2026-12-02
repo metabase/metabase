@@ -27,6 +27,7 @@ import { DashboardSidebars } from "../DashboardSidebars";
 import { DashboardTabs } from "../DashboardTabs";
 import { DashboardTitle } from "../DashboardTitle";
 import { FilterApplyToast } from "../FilterApplyToast";
+import { QuestionDndProvider } from "../QuestionDrag/QuestionDndProvider";
 import { RefreshWidget } from "../RefreshWidget";
 
 import S from "./Dashboard.module.css";
@@ -111,41 +112,44 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
         <Dashboard.Header />
       </Box>
 
-      <Flex
-        pos="relative"
-        miw={0}
-        mih={0}
-        className={cx(S.DashboardBody, {
-          [S.isHeightConstrained]: isEditing || hasDockedSidebar,
-          [S.isEmbeddingSdk]: isEmbeddingSdk(),
-        })}
-      >
-        <Box
-          className={cx(S.ParametersAndCardsContainer, {
-            [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
-              !isFullscreen && (isEditing || hasDockedSidebar),
-            [S.notEmpty]: !isEmpty,
+      {/* PROTOTYPE: questions from the sidebar can be dragged onto the grid */}
+      <QuestionDndProvider>
+        <Flex
+          pos="relative"
+          miw={0}
+          mih={0}
+          className={cx(S.DashboardBody, {
+            [S.isHeightConstrained]: isEditing || hasDockedSidebar,
+            [S.isEmbeddingSdk]: isEmbeddingSdk(),
           })}
-          id={DASHBOARD_PDF_EXPORT_ROOT_ID}
-          data-element-id="dashboard-parameters-and-cards"
-          data-testid="dashboard-parameters-and-cards"
         >
-          <DashboardParameterPanel />
-          <FullWidthContainer
-            className={S.CardsContainer}
-            data-element-id="dashboard-cards-container"
+          <Box
+            className={cx(S.ParametersAndCardsContainer, {
+              [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
+                !isFullscreen && (isEditing || hasDockedSidebar),
+              [S.notEmpty]: !isEmpty,
+            })}
+            id={DASHBOARD_PDF_EXPORT_ROOT_ID}
+            data-element-id="dashboard-parameters-and-cards"
+            data-testid="dashboard-parameters-and-cards"
           >
-            <Dashboard.Grid />
-          </FullWidthContainer>
-        </Box>
+            <DashboardParameterPanel />
+            <FullWidthContainer
+              className={S.CardsContainer}
+              data-element-id="dashboard-cards-container"
+            >
+              <Dashboard.Grid />
+            </FullWidthContainer>
+          </Box>
 
-        <DashboardSidebars />
-        {/* PROTOTYPE: where the "Sidebar" version of the visualization editor docks */}
-        <Box
-          id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
-          className={S.VisualizationEditorSidebarSlot}
-        />
-      </Flex>
+          <DashboardSidebars />
+          {/* PROTOTYPE: where the "Sidebar" version of the visualization editor docks */}
+          <Box
+            id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
+            className={S.VisualizationEditorSidebarSlot}
+          />
+        </Flex>
+      </QuestionDndProvider>
 
       <FilterApplyToast />
     </Flex>

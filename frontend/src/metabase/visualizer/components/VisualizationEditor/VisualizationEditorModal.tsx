@@ -32,6 +32,7 @@ import {
 } from "metabase/visualizer/visualizer.slice";
 import { isCartesianChart } from "metabase/viz-core";
 import type {
+  CardId,
   DashCardId,
   DashboardId,
   VisualizationDisplay,
@@ -49,6 +50,7 @@ import TabsS from "./EditorTabs.module.css";
 import { FloatingEditor } from "./FloatingEditor";
 import { InspectorEditor } from "./InspectorEditor";
 import { DisplayTab, XAxisTab, YAxisTab } from "./InspectorTabs";
+import { QuestionCombiner } from "./QuestionCombiner";
 import { SeriesManager } from "./SeriesManager";
 import { SidebarEditor } from "./SidebarEditor";
 import S from "./VisualizationEditor.module.css";
@@ -73,6 +75,13 @@ interface VisualizationEditorModalProps {
   dashcardId: DashCardId;
   /** PROTOTYPE: where the card was clicked; the "Direct manipulation" popover opens there */
   anchor?: DirectEditorAnchor;
+  /**
+   * PROTOTYPE: a question dropped on the card. The editor shows no UI: it adds
+   * the question to the chart, saves, and closes.
+   */
+  combineCardId?: CardId;
+  /** PROTOTYPE: the question in `combineCardId` can't be added to the chart */
+  onCombineFailed?: (message: string) => void;
   onSave: (visualization: VisualizerVizDefinition) => void;
   onClose: () => void;
 }
@@ -87,6 +96,8 @@ export function VisualizationEditorModal({
   dashboardId,
   dashcardId,
   anchor,
+  combineCardId,
+  onCombineFailed,
   onSave,
   onClose,
 }: VisualizationEditorModalProps) {
@@ -200,6 +211,23 @@ export function VisualizationEditorModal({
     saveLabel: t`Save`,
     showDataSidebarToggle: false,
   };
+
+  if (combineCardId != null) {
+    return (
+      <VisualizerUiProvider>
+        <QuestionCombiner
+          cardId={combineCardId}
+          onCombined={(visualization) =>
+            onSave(getVisualizationToSave(visualization))
+          }
+          onFailed={(message) => {
+            onCombineFailed?.(message);
+            onClose();
+          }}
+        />
+      </VisualizerUiProvider>
+    );
+  }
 
   return (
     <VisualizerUiProvider>
