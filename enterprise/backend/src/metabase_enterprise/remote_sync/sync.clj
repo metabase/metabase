@@ -47,34 +47,40 @@
   (filterv #(not (content/same? (get a %) (get b %)))
            (into (set (keys a)) (keys b))))
 
-(defn- files
-  "The content of the files of `docs` by path."
+(defn- file-ids
+  "The git blob ids of the files of `docs` by path."
   [docs]
-  (into {} (mapcat content/files) (vals docs)))
+  (into {} (mapcat content/file-ids) (vals docs)))
 
 (defn- commit!
   "Commits the files of the `merged` documents in place of those of the `theirs` documents of the tip of `branch`,
-  returning the new version, or nil when no file changes."
+  reading the content of only the documents with a file that changes, returning the new version, or nil when no file
+  changes."
   [repo branch tip theirs merged message]
-  (let [current (files theirs)
-        desired (files merged)
-        changes (merge (into {} (remove (fn [[path content]] (= content (get current path)))) desired)
+  (let [current (file-ids theirs)
+        desired (file-ids merged)
+        changed (filter #(some (fn [[path id]] (not= id (get current path))) (content/file-ids %)) (vals merged))
+        changes (merge (into {} (mapcat content/files) changed)
                        (into {} (comp (remove desired) (map #(vector % nil))) (keys current)))]
     (when (seq changes)
       (protocol/commit! repo branch tip changes message))))
 
 (defn- delete-rows!
-  "Deletes the rows `ours` exports the documents with the keys `ks` from, each after the rows that depend on it."
+  "Deletes the rows the loaded documents `ours` with the keys `ks` are exported from, each after the rows that depend on
+  it."
   [ours ks]
   (doseq [{:keys [model keys]} (reverse (serialization/load-order ks #(mapv (comp content/entity ours) %)))]
     (serialization/delete! model (mapv (comp second :row ours) keys))))
 
 (defn- apply!
-  "Makes the app DB, whose documents are `ours`, hold the `merged` documents, returning how many entities changed."
-  [ours merged]
+  "Makes the app DB, whose documents are `ours`, hold the `merged` documents, documents of `repo`, loading the documents
+  that change, returning how many entities changed."
+  [repo ours merged]
   (let [ks      (changed-keys ours merged)
         loaded  (filterv #(contains? merged %) ks)
-        removed (filterv #(not (contains? merged %)) ks)]
+        removed (filterv #(not (contains? merged %)) ks)
+        merged  (content/load-documents repo merged loaded)
+        ours    (content/load-documents repo ours removed)]
     (serialization/with-import-transaction
       (when (seq loaded)
         (serialization/load-all loaded #(mapv (comp content/entity merged) %)))
@@ -87,21 +93,31 @@
   [& _]
   nil)
 
+(defn labels
+  "The labels of the entities with the keys `ks`, from their documents in `a`, or else in `b`, documents of `repo`."
+  [repo ks a b]
+  (let [a (content/load-documents repo a ks)
+        b (content/load-documents repo b ks)]
+    (mapv #(remote-sync.merge/label % (get a %) (get b %)) ks)))
+
 (defn- conflict
-  "The result of a push or pull that the `conflicts` labels stop."
-  [conflicts]
+  "The result of a push or pull that the entities with the keys `conflicts` stop, labeled from `ours` or `theirs`,
+  documents of `repo`."
+  [repo conflicts ours theirs]
   {:status    :conflict
-   :conflicts conflicts})
+   :conflicts (labels repo conflicts ours theirs)})
 
 (defn push!
   "Pushes the synced content of the app DB to `branch` of `repo` with the commit `message`, overwriting a remote that
   changed since `base-version` when `force?`, merging it in, also into the app DB, when `merge?`, and stopping
   otherwise."
   [repo branch base-version {:keys [force? merge? message report] :or {report no-report}}]
-  (let [{:keys [tip base ours theirs remote-changed?]} (update (state repo branch base-version) :ours content/with-paths)
+  (let [{:keys [tip base ours theirs remote-changed?]} (state repo branch base-version)
+        ours                       (content/assoc-paths (content/load-documents repo ours (keys ours)))
         {:keys [merged conflicts]} (if (and merge? (not force?))
                                      (remote-sync.merge/merge-documents base ours theirs)
                                      {:merged ours})
+        merged                     (content/load-documents repo merged (keys merged))
         missing                    (remote-sync.dependencies/missing-dependencies merged)]
     (cond
       (and remote-changed? (not force?) (not merge?))
@@ -110,7 +126,7 @@
        :outcome   {:kind "remote-changed"}}
 
       (seq conflicts)
-      (conflict conflicts)
+      (conflict repo conflicts ours theirs)
 
       (seq missing)
       {:status  :error
@@ -120,7 +136,7 @@
       (let [_       (report 0.5)
             version (serialization/with-import-transaction
                       (when merge?
-                        (apply! ours merged))
+                        (apply! repo ours merged))
                       (commit! repo branch tip theirs merged message))]
         {:status  :success
          :version (or version tip)
@@ -136,14 +152,16 @@
         {:keys [merged conflicts]} (if force?
                                      {:merged theirs}
                                      (remote-sync.merge/merge-documents base ours theirs))
+        changed?                   #(not (content/same? (get ours %) (get base %)))
         missing                    (when-not force?
-                                     (remote-sync.dependencies/missing-dependencies merged
-                                                                                    #(not (content/same? (get ours %) (get base %)))
-                                                                                    #(and (or (contains? ours %) (contains? base %))
-                                                                                          (not (contains? merged %)))))]
+                                     (remote-sync.dependencies/missing-dependencies
+                                      (content/load-documents repo merged (filter changed? (keys merged)))
+                                      changed?
+                                      #(and (or (contains? ours %) (contains? base %))
+                                            (not (contains? merged %)))))]
     (cond
       (seq conflicts)
-      (conflict conflicts)
+      (conflict repo conflicts ours theirs)
 
       (seq missing)
       {:status  :error
@@ -151,7 +169,7 @@
 
       :else
       (do (report 0.5)
-          (let [changed (apply! ours merged)]
+          (let [changed (apply! repo ours merged)]
             {:status  :success
              :version tip
              :outcome (if (pos? changed) {:kind "pulled" :count changed} {:kind "pull-skipped"})})))))
@@ -168,13 +186,21 @@
        :outcome {:kind "pull-skipped"}}
       (pull-tip! repo tip base-version options))))
 
+(defn local-change-keys
+  "The keys of the synced entities of the app DB, whose documents are `ours`, that changed since the `base` documents of
+  the tree it last synced with."
+  [base ours]
+  (filterv #(not (content/same? (get ours %) (get base %))) (into (set (keys ours)) (keys base))))
+
 (defn local-changes
   "The `{:key :status :doc}` of each synced entity of the app DB that changed since the `base` documents of the tree it
-  last synced with: `create`, `update`, or `delete` for one `ours` lacks, with the document of the side that has it."
-  [base ours]
-  (concat (for [[k doc] ours
-                :when (not (content/same? doc (get base k)))]
-            {:key k :status (if (contains? base k) "update" "create") :doc doc})
-          (for [[k doc] base
-                :when (not (contains? ours k))]
-            {:key k :status "delete" :doc doc})))
+  last synced with: `create`, `update`, or `delete` for one `ours` lacks, with the loaded document of the side that has
+  it, documents of `repo`."
+  [repo base ours]
+  (let [changed (local-change-keys base ours)
+        ours    (content/load-documents repo ours changed)
+        base    (content/load-documents repo base changed)]
+    (for [k changed]
+      (if-let [doc (get ours k)]
+        {:key k :status (if (contains? base k) "update" "create") :doc doc}
+        {:key k :status "delete" :doc (get base k)}))))

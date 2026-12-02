@@ -120,4 +120,5 @@
   repository of `url`."
   [url version]
   (with-open [repo (repository! url)]
-    (sync/local-changes (content/tree-documents repo version) (content/local-documents))))
+    (let [ours (content/local-documents)]
+      (sync/local-changes repo (content/tree-documents repo version ours) ours))))

@@ -180,6 +180,7 @@
    :model/Secret
    :model/SecurityAdvisory
    :model/SemanticSearchTokenTracking
+   :model/SerializedEntity
    :model/Session
    :model/SourceDimensionDaily
    :model/SourceDimensionProfileDaily
