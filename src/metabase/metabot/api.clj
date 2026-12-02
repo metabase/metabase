@@ -44,7 +44,8 @@
    [toucan2.core :as t2])
   (:import
    (java.io OutputStream)
-   (java.time OffsetDateTime)))
+   (java.time OffsetDateTime)
+   (java.time.temporal ChronoUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -238,11 +239,14 @@
             ;; When the turn ended, set by the first call of `elapsed-ms!`.
             finished-at (volatile! nil)
             ;; How long the turn took, for the `finish` event. The same two times go into the row, so
-            ;; `elapsedMs` of the stored message is the same number.
+            ;; `elapsedMs` of the stored message is the same number. The end has no part under a
+            ;; millisecond: the app database rounds `finished_at` to microseconds, and a round up over a
+            ;; millisecond would make the stored message read 1 ms more than the stream sent.
             elapsed-ms! (fn []
                           (metabot.persistence/elapsed-ms
                            assistant-created-at
-                           (or @finished-at (vreset! finished-at (OffsetDateTime/now)))))
+                           (or @finished-at
+                               (vreset! finished-at (.truncatedTo (OffsetDateTime/now) ChronoUnit/MILLIS)))))
             ;; Read once, so the stream reports the same window the row's verdict is judged against.
             window     (metabot.self/context-window-tokens (metabot.settings/llm-metabot-provider))
             xf         (comp (u/tee-xf parts-atom)
