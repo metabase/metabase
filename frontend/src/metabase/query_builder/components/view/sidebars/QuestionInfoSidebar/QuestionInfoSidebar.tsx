@@ -19,6 +19,7 @@ import { ActionIcon, Icon, Stack, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type Question from "metabase-lib/v1/Question";
 
+import { useSaveQuestionWithErrorToast } from "../../../../hooks";
 import { onCloseQuestionInfo } from "../../../../store/actions";
 import { QuestionActivityTimeline } from "../../../QuestionActivityTimeline";
 
@@ -39,10 +40,11 @@ export const QuestionInfoSidebar = ({
   const description = question.description();
   const canWrite = question.canWrite() && !question.isArchived();
   const isModel = question.type() === "model";
+  const saveQuestion = useSaveQuestionWithErrorToast(onSave);
 
   const handleSave = (description: string | null) => {
     if (question.description() !== description) {
-      onSave(question.setDescription(description));
+      saveQuestion(question.setDescription(description));
     }
   };
 

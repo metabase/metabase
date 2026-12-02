@@ -6,6 +6,7 @@ import { LastEditInfoLabel } from "metabase/common/components/LastEditInfoLabel"
 import { Box, Flex } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 
+import { useSaveQuestionWithErrorToast } from "../../../../../hooks";
 import { SavedQuestionHeaderButton } from "../../../../SavedQuestionHeaderButton/SavedQuestionHeaderButton";
 import { ViewSubHeading } from "../../../ViewSection";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
@@ -36,14 +37,15 @@ export function SavedQuestionLeftSide({
   const hasLastEditInfo = question.lastEditInfo() != null;
   const type = question.type();
   const isModelOrMetric = type === "model" || type === "metric";
+  const saveQuestion = useSaveQuestionWithErrorToast(onSave);
 
   const onHeaderChange = useCallback(
     (name: string) => {
       if (name && name !== question.displayName()) {
-        onSave(question.setDisplayName(name));
+        saveQuestion(question.setDisplayName(name));
       }
     },
-    [question, onSave],
+    [question, saveQuestion],
   );
 
   const renderDataSource =
