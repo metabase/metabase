@@ -4,6 +4,7 @@ import { type Token, boolOpToken, pillToken } from "../../model";
 import {
   MOCK_ADAPTER,
   type MockFilter,
+  createTestExtensions,
   findDraft,
   getCaretDraft,
   getStages,
@@ -18,10 +19,8 @@ import type {
   FilterOperator,
 } from "../../types";
 import { tokensToContent } from "../document";
-import { createEditorExtensions } from "../extensions";
 
 import { addListValues, createDraftActions } from "./actions";
-import { createDraftKeysBeforeSuggestion } from "./plugins/keys-before-suggestion";
 import { getDraftRange, getInputRange, readDraft, readValues } from "./read";
 import type { DraftStep } from "./types";
 
@@ -97,15 +96,10 @@ const setupEditor = ({
   adapter = MOCK_ADAPTER,
 }: SetupOpts = {}) => {
   const openExternalEditor = jest.fn();
-  const actions = createDraftActions<MockFilter>({
-    getAdapter: () => adapter,
-    openExternalEditor,
-  });
+  const context = { getAdapter: () => adapter, openExternalEditor };
+  const actions = createDraftActions<MockFilter>(context);
   const editor = new Editor({
-    extensions: [
-      ...createEditorExtensions({ caretClassName: "caret" }),
-      createDraftKeysBeforeSuggestion(actions),
-    ],
+    extensions: createTestExtensions<MockFilter>(context),
     content: tokensToContent(stages),
   });
   return { editor, actions, openExternalEditor };
@@ -225,6 +219,18 @@ describe("createDraftActions", () => {
       press(editor, "Tab");
       expect(getStages(editor)).toEqual([
         [mockPill(mockFilter("subtotal", "=", "1"))],
+      ]);
+    });
+
+    it("commits a range on Tab at its last input", () => {
+      const { editor } = setup(SUBTOTAL, BETWEEN);
+      type(editor, "10");
+      press(editor, "Tab");
+      type(editor, "20");
+      press(editor, "Tab");
+      expect(findDraft(editor)).toBeNull();
+      expect(getStages(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", "between", "10", "20"))],
       ]);
     });
 

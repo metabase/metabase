@@ -1,10 +1,9 @@
 import { Editor } from "@tiptap/core";
 
 import type { Token } from "../model";
-import { getStages, pill } from "../test-utils";
+import { createTestExtensions, getStages, pill } from "../test-utils";
 
 import { placePill, tokensToContent } from "./document";
-import { createEditorExtensions } from "./extensions";
 
 const A = pill("A");
 const B = pill("B");
@@ -16,7 +15,7 @@ type SetupOpts = {
 
 const setup = ({ stages }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createEditorExtensions({ caretClassName: "caret" }),
+    extensions: createTestExtensions(),
     content: tokensToContent(stages),
   });
   const placeC = (from: number, stage: number, to = from) =>

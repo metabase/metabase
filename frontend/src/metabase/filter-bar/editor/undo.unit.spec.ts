@@ -1,16 +1,15 @@
 import { Editor } from "@tiptap/core";
 
-import { AND, getStages, pill } from "../test-utils";
+import { AND, createTestExtensions, getStages, pill } from "../test-utils";
 
 import { tokensToContent } from "./document";
-import { createEditorExtensions } from "./extensions";
 
 const A = pill("A");
 const B = pill("B");
 
 const setup = () => {
   const editor = new Editor({
-    extensions: createEditorExtensions({ caretClassName: "caret" }),
+    extensions: createTestExtensions(),
     content: tokensToContent([[A, AND, B]]),
   });
   const removeFirstPill = () => {

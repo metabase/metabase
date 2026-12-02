@@ -3,6 +3,10 @@ import { type Editor, findChildren } from "@tiptap/core";
 import { documentToTokens } from "./editor/document";
 import { insertPillDraft } from "./editor/draft/layout";
 import { findDraftAt } from "./editor/draft/read";
+import {
+  type ExtensionContext,
+  createEditorExtensions,
+} from "./editor/extensions";
 import { isDraftNode } from "./editor/nodes/types";
 import {
   type PillToken,
@@ -41,6 +45,22 @@ const TEST_STAGE_ADAPTER: FilterBarStageAdapter<string> = {
 export const TEST_ADAPTER: FilterBarAdapter<string> = {
   stage: () => TEST_STAGE_ADAPTER,
 };
+
+export const createTestExtensions = <F = string>(
+  context: Partial<ExtensionContext<F>> = {},
+) =>
+  createEditorExtensions<F>({
+    caretClassName: "caret",
+    context: {
+      getAdapter: () => {
+        throw new Error("No adapter provided to createTestExtensions");
+      },
+      openExternalEditor: () => {},
+      onSuggestionChange: () => {},
+      onSuggestionKeyDown: () => false,
+      ...context,
+    },
+  });
 
 export const pill = (filter: string): PillToken<string> =>
   pillToken(filter, createTestPill(filter));

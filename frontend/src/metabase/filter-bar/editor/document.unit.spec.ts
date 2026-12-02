@@ -6,6 +6,7 @@ import {
   CLOSE,
   OPEN,
   OR,
+  createTestExtensions,
   editPillAt,
   findDraft,
   getStages,
@@ -19,7 +20,6 @@ import {
   placePillAt,
   tokensToContent,
 } from "./document";
-import { createEditorExtensions } from "./extensions";
 
 const A = pill("A");
 const B = pill("B");
@@ -31,7 +31,7 @@ type SetupOpts = {
 
 const setup = ({ stages }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createEditorExtensions({ caretClassName: "caret" }),
+    extensions: createTestExtensions(),
     content: tokensToContent(stages),
   });
   return { editor };

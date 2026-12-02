@@ -4,6 +4,7 @@ import type { Token } from "../../model";
 import {
   AND,
   OR,
+  createTestExtensions,
   findDraft,
   getCaretDraft,
   getStages,
@@ -13,7 +14,6 @@ import {
 } from "../../test-utils";
 import type { FilterColumn, FilterOperator } from "../../types";
 import { tokensToContent } from "../document";
-import { createEditorExtensions } from "../extensions";
 
 import {
   columnDraftContent,
@@ -55,7 +55,7 @@ type SetupOpts = {
 
 const setup = ({ stages }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createEditorExtensions({ caretClassName: "caret" }),
+    extensions: createTestExtensions(),
     content: tokensToContent(stages),
   });
   return { editor };
@@ -437,12 +437,6 @@ describe("draft", () => {
       editor.commands.setTextSelection(inputs()[0].to);
       expect(press(editor, "Delete")).toBe(true);
       expect(read()).toMatchObject({ texts: ["20", "100"] });
-    });
-
-    it("leaves Tab at the last input with no next part to others", () => {
-      const { editor, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
-      editor.commands.setTextSelection(inputs()[1].to);
-      expect(press(editor, "Tab")).toBe(false);
     });
 
     it("adds no value node to a list with no values", () => {
