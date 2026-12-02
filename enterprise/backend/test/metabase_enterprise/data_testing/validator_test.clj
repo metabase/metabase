@@ -342,10 +342,25 @@
 
 ;;; ------------------------------------- References that differ only in their catalog -------------------------------------
 
-;; A test input is keyed by schema and table. The parser reports a three-part name (`catalog.schema.table`) with the
-;; catalog dropped, so two references that differ only in the catalog look like one table. The right behaviour chosen
-;; here: refuse a test that holds two references to one schema.table with different catalogs, since the test cannot
-;; tell them apart and would point both at one temp table.
+;; A test input stands in for a table by its schema and name, so two references that differ only in the catalog
+;; written before the schema read the one temp table. A test whose SQL names one schema.table under two catalogs is
+;; refused: it cannot tell which tables the SQL names.
+
+(defn- two-catalogs-refusal
+  "The refusal of `validator/validate` that [[expectation-refusal]] gives, with the tables and catalogs it names."
+  [driver default-schema table expectation-sql]
+  (driver/the-initialized-driver driver)
+  (let [input        (sql-input (:schema table) (:name table))
+        replacements (data-testing.compile/table-replacements [] {input "mb_in"} "mb_out" default-schema)]
+    (data-testing.test-util/refusal-or
+     #(validator/validate driver {:inputs            [input]
+                                  :expectations      [{:type :empty :name "check" :sql expectation-sql}]
+                                  :referenced-tables #{table}
+                                  :rewritten-query   "SELECT id FROM mb_in"
+                                  :replacements      replacements
+                                  :default-schema    default-schema})
+     #(get % "check")
+     :references :expectation :tables :catalogs)))
 
 (deftest expectation-sql-comparing-one-table-in-two-catalogs-is-refused-test
   (let [orders {:schema "dbo" :name "orders"}]
@@ -359,20 +374,101 @@
               (expectation-refusal :postgres "dbo" orders
                                    "SELECT id FROM dbo.orders EXCEPT SELECT id FROM other.orders"))))
     (testing "an expectation that compares erp.dbo.orders with archive.dbo.orders is refused, not run on one temp table"
-      (is (=? {:error-type ::errors/unremapped-reference}
-              (expectation-refusal :postgres "dbo" orders
-                                   "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM archive.dbo.orders"))))))
+      (is (= {:error-type  ::errors/ambiguous-catalog
+              :tables      ["dbo.orders"]
+              :catalogs    {"dbo.orders" ["archive" "erp"]}
+              :expectation "check"
+              :message     "The SQL of expectation \"check\" reads one table from more than one catalog, the name written before the schema: dbo.orders (archive, erp). A test input stands in for a table by its schema and name alone, so the test cannot tell which tables the SQL names. Read each table from one catalog."}
+             (two-catalogs-refusal :postgres "dbo" orders
+                                   "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM archive.dbo.orders"))))
+    (testing "three catalogs are all named"
+      (is (=? {:error-type ::errors/ambiguous-catalog
+               :catalogs   {"dbo.orders" ["archive" "erp" "staging"]}}
+              (two-catalogs-refusal :postgres "dbo" orders
+                                    (str "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM archive.dbo.orders"
+                                         " EXCEPT SELECT id FROM staging.dbo.orders")))))
+    (testing "the references are one table when their schemas and names differ only in case"
+      (is (=? {:error-type ::errors/ambiguous-catalog
+               :tables     ["DBO.Orders"]
+               :catalogs   {"DBO.Orders" ["archive" "erp"]}}
+              (two-catalogs-refusal :postgres "dbo" orders
+                                    "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM archive.\"DBO\".\"Orders\""))))
+    (testing "the same catalog written twice is one catalog"
+      (is (= "SELECT id FROM mb_in AS orders EXCEPT SELECT id FROM mb_in AS orders"
+             (two-catalogs-refusal :postgres "dbo" orders
+                                   "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM erp.dbo.orders")))
+      (testing "also when the two spellings differ only in case"
+        (is (= "SELECT id FROM mb_in AS orders EXCEPT SELECT id FROM mb_in AS orders"
+               (two-catalogs-refusal :postgres "dbo" orders
+                                     "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM ERP.dbo.orders")))))
+    (testing "one reference with a catalog is not refused: the connection may be to that catalog"
+      (is (= "SELECT id FROM mb_in AS orders"
+             (two-catalogs-refusal :postgres "dbo" orders "SELECT id FROM erp.dbo.orders"))))
+    (testing "two tables, each in its own single catalog, are not refused for their catalogs"
+      (is (=? {:error-type ::errors/unremapped-reference
+               :references ["dbo.items"]}
+              (two-catalogs-refusal :postgres "dbo" orders
+                                    "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM archive.dbo.items"))))))
+
+(deftest a-reference-with-a-catalog-beside-one-without-is-accepted-test
+  ;; Characterizes an undecided case. `erp.dbo.orders` and `dbo.orders` are one table iff the connection is to `erp`,
+  ;; and the validator does not know the connection's catalog, so it does not refuse.
+  (is (= "SELECT id FROM mb_in AS orders EXCEPT SELECT id FROM mb_in AS orders"
+         (two-catalogs-refusal :postgres "dbo" {:schema "dbo" :name "orders"}
+                               "SELECT id FROM erp.dbo.orders EXCEPT SELECT id FROM dbo.orders"))))
+
+(deftest check-catalogs-test
+  (let [refusal (fn [driver source sql]
+                  (data-testing.test-util/refusal #(validator/check-catalogs driver source sql "dbo")
+                                                  :tables :catalogs :expectation))]
+    (testing "control: SQL that names each table in one catalog is not refused"
+      (is (nil? (refusal :sqlserver nil "SELECT a.id FROM [erp].[dbo].[orders] a JOIN [erp].[dbo].[items] b ON a.id = b.id"))))
+    (testing "bracketed names in two catalogs are refused, in the query under test"
+      (is (= {:error-type ::errors/ambiguous-catalog
+              :tables     ["dbo.orders"]
+              :catalogs   {"dbo.orders" ["archive" "erp"]}
+              :message    "The SQL of the query under test reads one table from more than one catalog, the name written before the schema: dbo.orders (archive, erp). A test input stands in for a table by its schema and name alone, so the test cannot tell which tables the SQL names. Read each table from one catalog."}
+             (refusal :sqlserver nil "SELECT a.id FROM [erp].[dbo].[orders] a JOIN [archive].[dbo].[orders] b ON a.id = b.id"))))
+    (testing "a reference without a schema is in the default schema"
+      (is (=? {:error-type ::errors/ambiguous-catalog
+               :catalogs   {"dbo.orders" ["archive" "erp"]}}
+              (refusal :sqlserver nil "SELECT a.id FROM erp..orders a JOIN archive.dbo.orders b ON a.id = b.id"))))
+    (testing "every table named in two catalogs is reported"
+      (is (=? {:error-type  ::errors/ambiguous-catalog
+               :tables      ["dbo.items" "dbo.orders"]
+               :catalogs    {"dbo.items" ["a" "b"] "dbo.orders" ["archive" "erp"]}
+               :expectation "check"}
+              (refusal :postgres [:expectation "check"]
+                       (str "SELECT 1 FROM erp.dbo.orders, archive.dbo.orders, a.dbo.items, b.dbo.items, c.dbo.one")))))
+    (testing "a CTE named as a table is not a reference to it"
+      (is (nil? (refusal :postgres nil
+                         "WITH orders AS (SELECT id FROM erp.dbo.orders) SELECT id FROM orders"))))))
+
+(deftest a-database-name-before-a-table-is-a-schema-on-mysql-and-clickhouse-test
+  (testing "control: on MySQL and ClickHouse a two-part name is schema.table, so two of them are two schemas"
+    (doseq [driver [:mysql :clickhouse]]
+      (testing driver
+        (is (nil? (data-testing.test-util/refusal
+                   #(validator/check-catalogs driver nil "SELECT a.id FROM erp.orders a JOIN archive.orders b ON a.id = b.id" nil))))
+        (is (= #{{:schema "erp" :name "orders"} {:schema "archive" :name "orders"}}
+               (data-testing.compile/referenced-tables driver "SELECT a.id FROM erp.orders a JOIN archive.orders b ON a.id = b.id")))))
+    (testing "and the expectation that reads the second is refused as reading a table the test does not stand in for"
+      (is (=? {:error-type ::errors/unremapped-reference
+               :references ["archive.orders"]}
+              (expectation-refusal :mysql nil {:schema "erp" :name "orders"}
+                                   "SELECT id FROM erp.orders EXCEPT SELECT id FROM archive.orders"))))))
 
 (deftest query-under-test-reading-one-table-in-two-catalogs-is-refused-test
   (let [input   (sql-input "dbo" "orders")
         planned (fn [query-sql]
-                  ;; The refusal of the plan the way `runner/plan` builds it for the query under test, or the
-                  ;; rewritten query when nothing is refused.
+                  ;; The refusal of the plan the way `runner/validated-plan` builds it for the query under test, or
+                  ;; the rewritten query when nothing is refused.
                   (driver/the-initialized-driver :postgres)
                   (let [replacements (data-testing.compile/table-replacements [] {input "mb_in"} "mb_out" "dbo")
                         rewritten    (volatile! nil)]
                     (data-testing.test-util/refusal-or
                      #(let [referenced (data-testing.compile/referenced-tables :postgres query-sql)
+                            _          (validator/check-catalogs :postgres nil query-sql "dbo")
                             query      (data-testing.compile/replace-tables :postgres query-sql replacements)]
                         (vreset! rewritten query)
                         (validator/validate :postgres
@@ -382,12 +478,15 @@
                                              :rewritten-query   query
                                              :replacements      replacements
                                              :default-schema    "dbo"}))
-                     (fn [_] @rewritten))))]
+                     (fn [_] @rewritten)
+                     :tables :catalogs)))]
     (testing "control: a query reading dbo.orders twice, as two-part names, runs on the input"
       (is (= "SELECT a.id FROM mb_in a JOIN mb_in b ON a.id = b.id"
              (planned "SELECT a.id FROM dbo.orders a JOIN dbo.orders b ON a.id = b.id"))))
     (testing "a query joining erp.dbo.orders to archive.dbo.orders is refused, not run on one temp table"
-      (is (=? {:error-type some?}
+      (is (=? {:error-type ::errors/ambiguous-catalog
+               :tables     ["dbo.orders"]
+               :catalogs   {"dbo.orders" ["archive" "erp"]}}
               (planned "SELECT a.id FROM erp.dbo.orders a JOIN archive.dbo.orders b ON a.id = b.id"))))))
 
 ;;; ---------------------------- Comments in expectation SQL that the database reads another way ----------------------------

@@ -19,6 +19,9 @@
   that holds a comment form the database reads differently is refused first ([[check-comments]]): a table named in
   such text would be neither replaced nor seen by a guard.
 
+  SQL that names one table under two catalogs is refused as well ([[check-catalogs]]): an input stands in for a table
+  by schema and name, so both references would read one temp table.
+
   No guard reads what a statement does. An input's SQL runs as written, and the query under test and each
   expectation's SQL run as written apart from their table references: what they may do is up to the database
   connection.
@@ -26,6 +29,7 @@
   [[table-label]] is here too, and is not validation: it is the one way this module renders a table in a message."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -177,6 +181,48 @@
                        :response/keys #{:form}}
                 source (assoc :expectation (second source))))))))
 
+(mu/defn- tables-in-several-catalogs :- [:map-of :string [:sequential :string]]
+  "The tables that `sql` names under two or more catalogs: each table's label, with its catalogs in order. Two
+  references name one table when their schemas and names are equal, case aside, a reference without a schema being in
+  `default-schema`. Two catalogs are one when they are equal, case aside."
+  [driver         :- :keyword
+   sql            :- :string
+   default-schema :- [:maybe :string]]
+  (into (sorted-map)
+        (keep (fn [references]
+                (let [catalogs (->> references (map :catalog) sort (m/distinct-by data-testing.u/fold-identifier))]
+                  (when (next catalogs)
+                    [(first (sort (map #(table-label (dissoc % :catalog)) references))) (vec catalogs)]))))
+        (vals (group-by (fn [{:keys [schema name]}]
+                          [(data-testing.u/fold-identifier (or schema default-schema))
+                           (data-testing.u/fold-identifier name)])
+                        (data-testing.compile/referenced-catalogs driver sql)))))
+
+(mu/defn check-catalogs :- :nil
+  "Throw `::data-testing.errors/ambiguous-catalog` when `sql`, the SQL of `source`, names one table under two or more
+  catalogs, a catalog being the name written before a table's schema. Two references name one table when their
+  schemas and names are equal, case aside, a reference without a schema being in `default-schema`; two catalogs are
+  one when they are equal, case aside. The refusal names `source`, and each such table with its catalogs, which its
+  data gives under `:tables` and `:catalogs`.
+
+  A reference that writes no catalog counts for no catalog: SQL that names a table under one catalog and also
+  without one is not refused. Throws the parser's own error when `sql` does not parse."
+  [driver         :- :keyword
+   source         :- ::sql-source
+   sql            :- :string
+   default-schema :- [:maybe :string]]
+  (when-let [table->catalogs (not-empty (tables-in-several-catalogs driver sql default-schema))]
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/ambiguous-catalog
+            (tru "The SQL of {0} reads one table from more than one catalog, the name written before the schema: {1}. A test input stands in for a table by its schema and name alone, so the test cannot tell which tables the SQL names. Read each table from one catalog."
+                 (sql-source-label source)
+                 (str/join "; " (for [[table catalogs] table->catalogs]
+                                  (str table " (" (str/join ", " catalogs) ")"))))
+            (cond-> {:tables        (vec (keys table->catalogs))
+                     :catalogs      (into {} table->catalogs)
+                     :response/keys #{:tables :catalogs}}
+              source (assoc :expectation (second source)))))))
+
 (mu/defn- unremapped-reference :- (ms/InstanceOfClass clojure.lang.ExceptionInfo)
   "The `::data-testing.errors/unremapped-reference` refusal of the SQL of `source`, which reads `references`, labels
   of tables that the test does not stand in for."
@@ -222,7 +268,7 @@
   "The SQL the run executes for the expectation named `expectation-name`, whose SQL is `sql`: `sql` reading the temp
   tables of `replacements` and `output-token`, otherwise as written. Throws when `sql` holds a comment form that
   [[check-comments]] refuses, when it reads a table that no key of `replacements` names (matched as [[table-match?]]
-  matches), or when the SQL the run executes reads a table outside `temp-tables`. Its SQL is the author's, so SQL the
+  matches), when it names one table under two catalogs ([[check-catalogs]]), or when the SQL the run executes reads a table outside `temp-tables`. Its SQL is the author's, so SQL the
   parser cannot read is a refusal naming the expectation rather than the parser's own escape."
   [driver           :- :keyword
    expectation-name :- :string
@@ -236,6 +282,7 @@
     (let [sql (cond-> sql
                 output-token (data-testing.compile/replace-output-token output-token))]
       (check-expectation-tables driver expectation-name sql replacements default-schema)
+      (check-catalogs driver [:expectation expectation-name] sql default-schema)
       (let [query (data-testing.compile/replace-tables driver sql replacements nil
                                                        (sql-source-label [:expectation expectation-name]))]
         (check-rewrite driver query temp-tables [:expectation expectation-name])

@@ -359,9 +359,9 @@
 
   Throws the run's typed refusals — an archived subject, a current user whose connection to the database is
   impersonated, an untestable subject or driver, SQL that holds a comment form the database reads differently, SQL
-  that will not parse, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so
-  a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws
-  a 403 when no current user is bound."
+  that will not parse, SQL that names one table under two catalogs, a table reference that cannot be replaced in the
+  SQL's text, a test the validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by
+  asking for the plan and discarding it. Throws a 403 when no current user is bound."
   [subject-type                         :- ::data-testing.subject/subject-type
    subject                              :- ::data-testing.subject/subject
    {:keys [inputs expectations now]}    :- ::definition]
@@ -375,6 +375,7 @@
         input->table   (into {} (map (fn [input] [input (driver/temp-table-name driver)])) inputs)
         output-table   (driver/temp-table-name driver)
         default-schema (:default-schema database)
+        _              (data-testing.validator/check-catalogs driver nil (:query compiled) default-schema)
         replacements   (data-testing.compile/table-replacements output-tables input->table output-table default-schema)
         rewritten      (data-testing.compile/rewrite-query driver compiled replacements)
         input->query   (into {} (map (fn [input] [input (data-testing.compile/compile-input driver input)])) inputs)

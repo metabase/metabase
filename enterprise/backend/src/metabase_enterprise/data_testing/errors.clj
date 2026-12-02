@@ -25,6 +25,7 @@
    ::duplicate-input-table      400  ; Two inputs stand in for the same table.
    ::unparseable-source         400  ; The SQL of the query under test or of an expectation could not be parsed.
    ::ambiguous-comment          400  ; The SQL of the query under test or of an expectation holds a comment form that the parser and some database read differently.
+   ::ambiguous-catalog          400  ; The SQL of the query under test or of an expectation names one table under two catalogs.
    ::unremapped-reference       400  ; A real table survived the rewrite into the test's SQL.
    ::unreplaceable-reference    400  ; A table reference could not be replaced in the text of the test's SQL.
    ::no-expectations            400  ; The test checks nothing.
