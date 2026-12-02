@@ -6254,17 +6254,15 @@
   "A transient dashboard named `dashboard-name` with one new Card named `dashboard-name` that has `settings` and
   `card-id`, an `:id` that no Card has. With `series?` that Card is the series Card of a dashcard whose own new Card is
   named `dashboard-name` followed by \" card\", else it is the dashcard's Card."
-  ([dashboard-name settings]
-   (transient-dashboard-with-unknown-card-id dashboard-name Integer/MAX_VALUE settings false))
-  ([dashboard-name card-id settings series?]
-   (let [body (-> (transient-dashboard-body 1)
-                  (assoc :name dashboard-name)
-                  (assoc-in [:dashcards 0 :card :name] (str dashboard-name " card")))
-         card (assoc (get-in body [:dashcards 0 :card])
-                     :id card-id :name dashboard-name :visualization_settings settings)]
-     (if series?
-       (assoc-in body [:dashcards 0 :series] [card])
-       (assoc-in body [:dashcards 0 :card] card)))))
+  [dashboard-name card-id settings series?]
+  (let [body (-> (transient-dashboard-body 1)
+                 (assoc :name dashboard-name)
+                 (assoc-in [:dashcards 0 :card :name] (str dashboard-name " card")))
+        card (assoc (get-in body [:dashcards 0 :card])
+                    :id card-id :name dashboard-name :visualization_settings settings)]
+    (if series?
+      (assoc-in body [:dashcards 0 :series] [card])
+      (assoc-in body [:dashcards 0 :card] card))))
 
 (defn- count-card-goal [card-id]
   {:id card-id :type "card" :column "count"})
@@ -6309,13 +6307,15 @@
       (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
       (perms/revoke-collection-permissions! (perms-group/all-users) hidden-coll-id)
       (mt/with-model-cleanup [:model/Card :model/Dashboard]
-        (doseq [path [(str "dashboard/save/collection/" coll-id) "dashboard/save"]]
-          (testing (str path " refuses a new card that shows a timeline the user cannot read")
-            (let [dashboard-name (str path " unreadable timeline")]
+        (doseq [path            [(str "dashboard/save/collection/" coll-id) "dashboard/save"]
+                [place series?] [["card" false] ["series card" true]]]
+          (testing (str path " refuses a new " place " that shows a timeline the user cannot read")
+            (let [dashboard-name (str path " " place " unreadable timeline")]
               (mt/user-http-request :rasta :post 403 path
                                     (transient-dashboard-with-unknown-card-id
-                                     dashboard-name {:timeline.selected_timeline_ids [timeline-id]}))
-              (is (not (t2/exists? :model/Card :name dashboard-name)))
+                                     dashboard-name Integer/MAX_VALUE
+                                     {:timeline.selected_timeline_ids [timeline-id]} series?))
+              (is (not (t2/exists? :model/Card :name [:like (str dashboard-name "%")])))
               (is (not (t2/exists? :model/Dashboard :name dashboard-name))))))))))
 
 (deftest save-transient-dashboard-refuses-existing-card-the-user-cannot-read-test
