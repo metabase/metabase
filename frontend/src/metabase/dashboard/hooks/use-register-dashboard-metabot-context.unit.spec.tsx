@@ -11,7 +11,10 @@ import type {
   MetabotChatContext,
   ParameterValuesMap,
 } from "metabase-types/api";
-import { createMockDashboardTab } from "metabase-types/api/mocks";
+import {
+  createMockDashboardTab,
+  createMockParameter,
+} from "metabase-types/api/mocks";
 
 import { useRegisterDashboardMetabotContext } from "./use-register-dashboard-metabot-context";
 
@@ -31,17 +34,26 @@ const ContextProbe = ({
 const setup = ({
   tabs,
   selectedTabId = null,
+  parameterIds = [],
+  autoApplyFilters = true,
   parameterValues = {},
   draftParameterValues = {},
 }: {
   tabs?: ReturnType<typeof createMockDashboardTab>[];
   selectedTabId?: number | null;
+  parameterIds?: string[];
+  autoApplyFilters?: boolean;
   parameterValues?: ParameterValuesMap;
   draftParameterValues?: ParameterValuesMap;
 }) => {
   setupEnterprisePlugins();
   const onContext = jest.fn();
-  const dashboard = createMockStoreDashboard({ id: 42, tabs });
+  const dashboard = createMockStoreDashboard({
+    id: 42,
+    tabs,
+    parameters: parameterIds.map((id) => createMockParameter({ id })),
+    auto_apply_filters: autoApplyFilters,
+  });
 
   renderWithProviders(
     <MetabotProvider>
@@ -115,6 +127,7 @@ describe("useRegisterDashboardMetabotContext", () => {
 
   it("sends the applied filter values, with a cleared filter as null", async () => {
     const onContext = setup({
+      parameterIds: ["category", "date"],
       parameterValues: { category: ["Gizmo"], date: null },
     });
 
@@ -138,6 +151,7 @@ describe("useRegisterDashboardMetabotContext", () => {
 
   it("sends an empty value as null, as the dashboard runs it", async () => {
     const onContext = setup({
+      parameterIds: ["name", "category"],
       parameterValues: { name: "", category: [] },
     });
 
@@ -161,6 +175,9 @@ describe("useRegisterDashboardMetabotContext", () => {
 
   it("sends the applied values, not unapplied drafts", async () => {
     const onContext = setup({
+      parameterIds: ["category"],
+      // only a dashboard that applies filters with a button holds drafts the cards did not run with
+      autoApplyFilters: false,
       parameterValues: { category: ["Gizmo"] },
       draftParameterValues: { category: ["Widget"] },
     });
@@ -173,6 +190,31 @@ describe("useRegisterDashboardMetabotContext", () => {
               type: "dashboard",
               id: 42,
               parameters: [{ id: "category", value: ["Gizmo"] }],
+            },
+          ],
+        }),
+      ),
+    );
+  });
+
+  it("sends a filter missing from the applied values as null", async () => {
+    // a refetch that keeps the values on screen keeps the old map, which has no key for a filter added since
+    const onContext = setup({
+      parameterIds: ["category", "added"],
+      parameterValues: { category: ["Gizmo"] },
+    });
+
+    await waitFor(() =>
+      expect(onContext).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_is_viewing: [
+            {
+              type: "dashboard",
+              id: 42,
+              parameters: [
+                { id: "category", value: ["Gizmo"] },
+                { id: "added", value: null },
+              ],
             },
           ],
         }),
