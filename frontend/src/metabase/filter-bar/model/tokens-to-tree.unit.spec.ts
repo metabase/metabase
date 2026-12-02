@@ -11,8 +11,12 @@ import {
 } from "../test-utils";
 import type { FilterStages } from "../types";
 
-import type { ParseErrorCode, TokenStages } from "./tokens";
-import { normalizeTokens, tokensToTrees } from "./tokens-to-tree";
+import type { TokenStages } from "./tokens";
+import {
+  type ParseErrorCode,
+  normalizeTokens,
+  tokensToTrees,
+} from "./tokens-to-tree";
 import { treesToTokens } from "./tree-to-tokens";
 
 const A = pill("A");
