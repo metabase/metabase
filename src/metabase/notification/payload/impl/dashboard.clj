@@ -42,19 +42,21 @@
        (into #{} (keep :card_id))))
 
 (defn- remove-empty-parts
-  "Removes cards without rows, then the tab titles no other part follows before the next tab title."
+  "Removes cards without rows, then each tab, with its title and text, that has no card left."
   [parts]
-  (let [tab-title? #(= :tab-title (:type %))]
+  (let [tab-title? #(= :tab-title (:type %))
+        card?      #(= :card (:type %))]
     (->> parts
-         (remove (fn [{part-type :type :as part}]
-                   (and
-                    (= part-type :card)
-                    (zero? (get-in part [:result :row_count] 0)))))
-         (partition-all 2 1)
-         (keep (fn [[part next-part]]
-                 (when-not (and (tab-title? part)
-                                (or (nil? next-part) (tab-title? next-part)))
-                   part))))))
+         (remove #(and (card? %) (zero? (get-in % [:result :row_count] 0))))
+         (reduce (fn [sections part]
+                   (if (tab-title? part)
+                     (conj sections [part])
+                     (update sections (dec (count sections)) conj part)))
+                 [[]])
+         (filter (fn [[first-part :as section]]
+                   (or (not (tab-title? first-part))
+                       (some card? section))))
+         (apply concat))))
 
 (mu/defmethod notification.payload/payload :notification/dashboard
   [{:keys [creator_id dashboard_subscription handlers] :as _notification-info} :- ::notification.payload/Notification]
