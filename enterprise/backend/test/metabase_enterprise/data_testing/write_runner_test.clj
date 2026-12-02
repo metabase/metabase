@@ -729,3 +729,65 @@
                    (is (= ["only person 1 is refunded"] (names)))))
                (finally
                  (t2/delete! :model/CardTest :id test-id))))))))))
+
+(deftest write-naming-one-table-under-two-catalogs-is-refused-test
+  ;; The driver this test has run on.
+  (mt/test-drivers (set/intersection (drivers-that-write) #{:postgres})
+    (let [people      (data-testing.test-util/qualified :people)
+          ;; Postgres reads a three-part name only when its catalog is the connection's database.
+          own-catalog (str \" (get-in (mt/db) [:details :db]) \")
+          run!        (fn [sql]
+                        (data-testing.test-util/refusal-or
+                         #(run-write! sql ["refunded" 1] [(people-rows)] [(reading refunded-only-1)])
+                         :status
+                         :tables :catalogs))]
+      (testing "control: a write that names the table once, under the connection's catalog, runs on the input"
+        (is (= :passed
+               (run! (str "UPDATE " own-catalog "." people " SET name = ? WHERE id = ?")))))
+      (testing "a write to a table under one catalog that reads it under another is refused"
+        (is (=? {:error-type ::data-testing.errors/ambiguous-catalog
+                 :tables     [people]
+                 :catalogs   {people ["archive" "erp"]}
+                 :message    #"The SQL of the query under test reads one table from more than one catalog.*"}
+                (run! (str "UPDATE erp." people " SET name = ? WHERE id = ?"
+                           " AND EXISTS (SELECT 1 FROM archive." people ")"))))))))
+
+(deftest writing-test-runs-only-for-a-user-who-may-run-on-its-database-test
+  (mt/test-drivers (drivers-that-write)
+    (mt/with-temp [:model/Card     {card-id :id} (people-card)
+                   :model/CardTest {test-id :id} {:card_id      card-id
+                                                  :inputs       [(people-rows)]
+                                                  :expectations [(reading refunded-only-1)]}]
+      (do-with-write-plan!
+       (mt/id) (refund-1) ["refunded" 1]
+       (fn [_asked]
+         (let [created (atom 0)
+               create! (mt/original-fn #'data-testing.executor/create-temp-table!)
+               run-as! (fn [user]
+                         (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table!
+                                                     (fn [driver conn table query]
+                                                       (swap! created inc)
+                                                       (create! driver conn table query))]
+                           (mt/with-test-user user
+                             (data-testing.runner/run-test! :card
+                                                            (t2/select-one :model/Card :id card-id)
+                                                            (t2/select-one :model/CardTest :id test-id)))))
+               runs    #(t2/count :model/DataTestRun :test_type :card :test_id test-id)]
+           (try
+             (mt/with-no-data-perms-for-all-users!
+               (testing "control: an admin's run passes and is recorded"
+                 (is (=? {:status :passed} (run-as! :crowberto)))
+                 (is (= 1 (runs)))
+                 (is (pos? @created)))
+               (reset! created 0)
+               (testing "a user with no data permission on the database is refused with a 403"
+                 (is (= {:status-code 403}
+                        (try
+                          (run-as! :rasta)
+                          (catch ExceptionInfo e
+                            (select-keys (ex-data e) [:status-code :error-type])))))
+                 (testing "and no run is recorded and no temp table created"
+                   (is (= 1 (runs)))
+                   (is (= 0 @created)))))
+             (finally
+               (t2/delete! :model/DataTestRun :test_type :card :test_id test-id)))))))))
