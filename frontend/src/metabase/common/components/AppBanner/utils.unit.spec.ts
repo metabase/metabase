@@ -26,7 +26,7 @@ describe("app banner utils", () => {
     );
 
     describe("in the last 3 days", () => {
-      const now = "2026-07-29T20:00:00.000Z";
+      const now = "2026-07-29T20:00:00";
 
       beforeEach(() => {
         jest.useFakeTimers();
@@ -44,7 +44,7 @@ describe("app banner utils", () => {
             shouldShowTrialBanner({
               isWithinIframe: false,
               daysRemaining,
-              lastDismissed: "2026-07-28T23:59:00.000Z",
+              lastDismissed: dayjs("2026-07-28T23:59:00").toISOString(),
             }),
           ).toBe(true);
         },
@@ -57,17 +57,14 @@ describe("app banner utils", () => {
             shouldShowTrialBanner({
               isWithinIframe: false,
               daysRemaining,
-              lastDismissed: "2026-07-29T00:00:00.000Z",
+              lastDismissed: dayjs("2026-07-29T00:00:00").toISOString(),
             }),
           ).toBe(false);
         },
       );
 
       it("should return false when banner was dismissed today and remaining time is not whole number of days", () => {
-        const daysRemaining = dayjs("2026-08-01T08:00:00.000Z").diff(
-          now,
-          "days",
-        );
+        const daysRemaining = dayjs("2026-08-01T08:00:00").diff(now, "days");
 
         expect(
           shouldShowTrialBanner({

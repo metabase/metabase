@@ -49,7 +49,7 @@ export function shouldShowTrialBanner({
 
   // In the last 3 days, check that the banner was dismissed that day
   if (daysRemaining <= 3) {
-    const wasDismissedToday = dayjs.utc().isSame(lastDismissed, "day");
+    const wasDismissedToday = dayjs().isSame(lastDismissed, "day");
 
     return !wasDismissedToday;
   }
