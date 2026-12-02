@@ -18,7 +18,6 @@ import { X_AXIS_DATA_KEY } from "../constants/dataset";
 
 import {
   computeSplit,
-  getTimeSeriesXAxisModel,
   getXAxisDateRangeFromSortedXAxisValues,
   getXAxisModel,
   getYAxesModels,
@@ -122,7 +121,10 @@ describe("getXAxisModel", () => {
       "graph.x_axis.scale": "timeseries",
     });
 
-    const getTimeSeriesModel = (resultsTimezone: string) => {
+    const getTimeSeriesModel = (
+      resultsTimezone: string,
+      column: DatasetColumn = dateColumn,
+    ) => {
       const dataset = [
         { [X_AXIS_DATA_KEY]: "2025-03-30 00:00:00", "0": 10 },
         { [X_AXIS_DATA_KEY]: "2025-03-30 01:00:00", "0": 11 },
@@ -135,7 +137,12 @@ describe("getXAxisModel", () => {
       ];
       // graph.x_axis.scale is timeseries, so the model should be a TimeSeriesXAxisModel
       const model = getXAxisModel(
-        dimensionModel,
+        {
+          ...dimensionModel,
+          column,
+          columnByCardId: { 1: column },
+          columns: [column],
+        },
         rawSeries,
         dataset,
         settings,
@@ -184,28 +191,7 @@ describe("getXAxisModel", () => {
         unit: "hour",
         converted_timezone: "Asia/Tokyo",
       });
-      const dataset = [
-        { [X_AXIS_DATA_KEY]: "2026-09-09T09:00:00+09:00", "0": 10 },
-        { [X_AXIS_DATA_KEY]: "2026-09-09T10:00:00+09:00", "0": 20 },
-      ];
-      const rawSeries = [
-        createMockSingleSeries(
-          { display: "line" },
-          { data: { results_timezone: "UTC" } },
-        ),
-      ];
-      const model = getTimeSeriesXAxisModel(
-        {
-          column: convertedColumn,
-          columnIndex: 0,
-          columnByCardId: { 1: convertedColumn },
-          columns: [convertedColumn],
-        },
-        rawSeries,
-        dataset,
-        settings,
-        undefined,
-      );
+      const model = getTimeSeriesModel("UTC", convertedColumn);
 
       expect(model.toEChartsAxisValue("2026-09-09T09:00:00+09:00")).toBe(
         "2026-09-09T09:00:00Z",
