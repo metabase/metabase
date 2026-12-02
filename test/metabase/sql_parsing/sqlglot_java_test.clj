@@ -156,14 +156,22 @@
           (is (= form (protocol/ambiguous-comment java dialect sql)) "Java"))))))
 
 (deftest add-into-clause-matches-graalpy-test
-  (testing "both parsers rewrite each add_into_clause case to the same SELECT INTO"
+  (testing "both parsers rewrite each add_into_clause case to the same SELECT INTO, or fail with the same error"
     (let [graal (sql-parsing/parser :sqlglot)
           java  (sql-parsing/parser :sqlglot-java)]
-      (doseq [{:keys [name sql dialect table-name expected error]} (case-files/cases "add_into_clause")
-              :when (not error)]
+      (doseq [{:keys [name sql dialect table-name expected error]} (case-files/cases "add_into_clause")]
         (testing name
-          (is (= expected (protocol/add-into-clause graal dialect sql table-name)) "GraalPy")
-          (is (= expected (protocol/add-into-clause java dialect sql table-name)) "Java"))))))
+          (if error
+            (let [message (str "sqlglot call failed: " error)
+                  failure #(try
+                             (protocol/add-into-clause % dialect sql table-name)
+                             (catch clojure.lang.ExceptionInfo e
+                               (ex-message e)))]
+              (is (= message (failure graal)) "GraalPy")
+              (is (= message (failure java)) "Java"))
+            (do
+              (is (= expected (protocol/add-into-clause graal dialect sql table-name)) "GraalPy")
+              (is (= expected (protocol/add-into-clause java dialect sql table-name)) "Java"))))))))
 
 (defn- python-statement-count
   "`_postgres_statement_count` of `sql` with `standard_conforming_strings` as given, run by the GraalPy parser."
