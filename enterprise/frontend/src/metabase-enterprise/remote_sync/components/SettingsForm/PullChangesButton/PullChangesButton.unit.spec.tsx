@@ -1,33 +1,14 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import {
-  setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
-} from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
-import { createMockState } from "__support__/state";
+import { setupRemoteSyncEndpoints } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import { createMockSettings, createMockUser } from "metabase-types/api/mocks";
 
 import { PullChangesButton } from "./PullChangesButton";
 
 function setup() {
-  const settings = createMockSettings({
-    "remote-sync-enabled": true,
-    "remote-sync-url": "https://github.com/acme/metabase.git",
-    "remote-sync-type": "read-only",
-  });
-
-  setupPropertiesEndpoints(settings);
   setupRemoteSyncEndpoints();
-
-  renderWithProviders(<PullChangesButton />, {
-    storeInitialState: createMockState({
-      currentUser: createMockUser({ is_superuser: true }),
-      settings: mockSettings(settings),
-    }),
-  });
+  renderWithProviders(<PullChangesButton />);
 }
 
 async function getImportRequestBody(): Promise<unknown> {

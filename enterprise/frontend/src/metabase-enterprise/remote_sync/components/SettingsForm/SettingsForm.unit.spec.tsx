@@ -40,6 +40,8 @@ import {
 
 import { SettingsForm } from "./SettingsForm";
 
+const REPOSITORY_URL = "https://github.com/acme/metabase.git";
+
 const LIBRARY = createMockCollectionItem({
   id: 10,
   name: "Library",
@@ -96,13 +98,12 @@ const UNSYNCED_DEPENDENCIES_ERROR =
 
 type SetupOpts = {
   isEnabled?: boolean;
-  url?: string;
   syncType?: RemoteSyncType;
   library?: CollectionItem;
   collections?: CollectionItem[];
   dirty?: RemoteSyncDirtyItem[];
   isDirtyError?: boolean;
-  autoImportRate?: number;
+  autoImportRate?: number | null;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
@@ -118,7 +119,6 @@ function SessionPropertiesSubscription() {
 
 function setup({
   isEnabled = false,
-  url = "",
   syncType = "read-write",
   library = LIBRARY,
   collections = [MARKETING],
@@ -133,7 +133,7 @@ function setup({
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
     "remote-sync-enabled": isEnabled,
-    "remote-sync-url": url,
+    "remote-sync-url": isEnabled ? REPOSITORY_URL : "",
     "remote-sync-type": syncType,
     "remote-sync-branch": isEnabled ? "main" : null,
     "remote-sync-auto-import-rate": autoImportRate,
@@ -217,7 +217,7 @@ describe("SettingsForm", () => {
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
-      "https://github.com/acme/metabase.git",
+      REPOSITORY_URL,
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
@@ -235,7 +235,7 @@ describe("SettingsForm", () => {
       await screen.findByRole("button", { name: "Save changes" }),
     ).toBeInTheDocument();
     expect(await getSettingsRequestBody()).toEqual({
-      "remote-sync-url": "https://github.com/acme/metabase.git",
+      "remote-sync-url": REPOSITORY_URL,
       "remote-sync-type": "read-write",
       "remote-sync-branch": null,
       "remote-sync-auto-import": true,
@@ -248,7 +248,7 @@ describe("SettingsForm", () => {
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
-      "https://github.com/acme/metabase.git",
+      REPOSITORY_URL,
     );
     await userEvent.click(screen.getByLabelText(/Publish from Git/));
     await userEvent.click(
@@ -278,7 +278,7 @@ describe("SettingsForm", () => {
 
     await userEvent.type(
       screen.getByLabelText("Repository URL"),
-      "https://github.com/acme/metabase.git",
+      REPOSITORY_URL,
     );
     expect(setUpButton).toBeEnabled();
   });
@@ -314,7 +314,7 @@ describe("SettingsForm", () => {
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
-      "https://github.com/acme/metabase.git",
+      REPOSITORY_URL,
     );
     await userEvent.click(
       screen.getByRole("radio", { name: /Publish from Git/ }),
@@ -359,7 +359,6 @@ describe("SettingsForm", () => {
   it("blocks publishing from git while changes aren't pushed", async () => {
     setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
     });
 
@@ -369,10 +368,21 @@ describe("SettingsForm", () => {
     expect(screen.getByText(/Push your changes first/)).toBeInTheDocument();
   });
 
+  it("checks unpushed changes only on read-write instances", async () => {
+    setup({
+      isEnabled: true,
+      syncType: "read-only",
+      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+    });
+
+    expect(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    ).toBeEnabled();
+  });
+
   it("blocks publishing from git while unpushed changes can't be checked", async () => {
     setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       isDirtyError: true,
     });
 
@@ -384,7 +394,6 @@ describe("SettingsForm", () => {
   it("keeps automatic pulls off for existing setups that turned them off", async () => {
     setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       syncType: "read-only",
     });
 
@@ -400,7 +409,6 @@ describe("SettingsForm", () => {
   it("describes how advanced settings sync for current form values", async () => {
     setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       syncType: "read-only",
     });
 
@@ -431,10 +439,21 @@ describe("SettingsForm", () => {
     ).toBeInTheDocument();
   });
 
+  it("leaves out pull interval when its setting has no value", async () => {
+    setup({ isEnabled: true, syncType: "read-only", autoImportRate: null });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByText("Checks the branch for changes regularly."),
+    ).toBeInTheDocument();
+  });
+
   it("explains how often read-only instances pull changes", async () => {
     setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       syncType: "read-only",
       autoImportRate: 15,
     });
@@ -458,7 +477,6 @@ describe("SettingsForm", () => {
     async ({ syncType, isPullOffered }) => {
       setup({
         isEnabled: true,
-        url: "https://github.com/acme/metabase.git",
         syncType,
       });
 
@@ -493,7 +511,6 @@ describe("SettingsForm", () => {
   it("lists shared tenant collections and syncs the chosen ones", async () => {
     const { onSaved } = setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       library: { ...LIBRARY, is_remote_synced: true },
       tenantCollections: [SECOND_TENANT_COLLECTION, SYNCABLE_TENANT_COLLECTION],
     });
@@ -524,7 +541,7 @@ describe("SettingsForm", () => {
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
-      "https://github.com/acme/metabase.git",
+      REPOSITORY_URL,
     );
     await userEvent.click(
       screen.getByRole("button", { name: "Test connection" }),
@@ -541,14 +558,13 @@ describe("SettingsForm", () => {
       "path:/api/ee/remote-sync/test-connection",
     );
     expect(await call?.request?.json()).toEqual({
-      "remote-sync-url": "https://github.com/acme/metabase.git",
+      "remote-sync-url": REPOSITORY_URL,
     });
   });
 
   it("offers to sync the collections synced content depends on", async () => {
     const { onSaved } = setup({
       isEnabled: true,
-      url: "https://github.com/acme/metabase.git",
       collections: [MARKETING, SALES],
       settingsError: UNSYNCED_DEPENDENCIES_ERROR,
     });

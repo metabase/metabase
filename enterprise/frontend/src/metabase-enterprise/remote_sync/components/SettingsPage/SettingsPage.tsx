@@ -8,7 +8,7 @@ export function SettingsPage() {
   return (
     <SettingsPageWrapper
       title={t`Git integration`}
-      description={t`Pull in content from a connected git repository.`}
+      description={t`Keep your content in sync with a git repository.`}
     >
       <SettingsForm triggeredFrom="admin-settings" />
     </SettingsPageWrapper>
