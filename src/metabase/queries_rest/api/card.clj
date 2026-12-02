@@ -1,7 +1,6 @@
 (ns metabase.queries-rest.api.card
   "/api/card endpoints."
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
@@ -490,7 +489,7 @@
    [:size                   {:optional true} [:maybe [:map {:closed true}
                                                       [:size_x ms/PositiveInt]
                                                       [:size_y ms/PositiveInt]]]]
-   [:product_analysis       {:optional true} [:maybe {:decode/api u/deep-kebab-keys}
+   [:product_analysis       {:optional true} [:maybe {:decode/api u/kebab-keys}
                                               ::lib.schema/product-analysis]]
    [:source_card_id         {:optional true} [:maybe ms/PositiveInt]]])
 
@@ -514,6 +513,10 @@
       (queries.card/place-new-dashboard-questions! [created] [card])
       created)))
 
+;; TODO: this belongs in the planner, because it's modifying the base query, but
+;; presently it depends on a JVM-specific namespace of params.dates. we should
+;; factor out the jvm-specific bits because they aren't relevant to what we need
+;; and move this functionality into lib.analysis.
 (defn- add-date-range-filter [base-query date-range timestamp-key]
   (let [mp (lib-be/application-database-metadata-provider (:database base-query))
         query (lib/query mp base-query)
@@ -527,14 +530,13 @@
                               (tru "unsupported date_range"))]
     (lib/filter query filter)))
 
-(defn- maybe-update-analysis-query [{card-type :type analysis :product_analysis :as card}]
-  (if (= :product-analysis card-type)
+(defn- maybe-update-analysis-query [{analysis :product_analysis :as card-update} old-card]
+  (if (and analysis (= :product-analysis (or (:type card-update) (:type old-card))))
     (let [analysis (update analysis :base-query
                            add-date-range-filter
                            (:date-range analysis)
                            (:columns.timestamp analysis))]
-      (assoc card :dataset_query (lib.analysis/->mbql analysis)))
-    card))
+      (assoc card-update :dataset_query (lib.analysis/->mbql analysis)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -549,7 +551,7 @@
    _query-params
    {card-type :type, collection-id :collection_id, source-card-id :source_card_id, :as card} :- CardCreateSchema]
   (let [source-card (some->> source-card-id (api/read-check :model/Card))
-        card        (maybe-update-analysis-query card)
+        card        (maybe-update-analysis-query card nil)
         card        (cond-> (dissoc card :source_card_id)
                       (some? collection-id)
                       (update :collection_id #(eid-translation/->id-or-404 :collection %)))
@@ -639,13 +641,13 @@
   [id :- ::lib.schema.id/card
    {metadata :result_metadata, card-type :type, :as card-updates} :- CardUpdateSchema
    delete-old-dashcards? :- :boolean]
-  (let [card-updates (maybe-update-analysis-query card-updates)
+  (let [card-before-update (api/write-check :model/Card id)
+        card-updates (maybe-update-analysis-query card-updates card-before-update)
         query (:dataset_query card-updates)]
     (queries/check-card-can-be-saved! query card-type)
     (check-parameter-permissions (:parameters card-updates)
                                  (or query (queries-rest.db/card-query id)))
-    (let [card-before-update (api/write-check :model/Card id)
-          card-updates       (maybe-populate-collection-id
+    (let [card-updates       (maybe-populate-collection-id
                               card-before-update
                               (api/updates-without-collection-when-archiving card-before-update card-updates))]
       (queries/check-allowed-to-update-card! card-before-update card-updates)
@@ -877,7 +879,7 @@
         _                (some-> (data-apps/request-data-app request) (data-apps/check-card resolved-card-id))
         card             (-> (queries-rest.db/card resolved-card-id)
                              (api/check-404)
-                             (maybe-update-analysis-query))]
+                             (maybe-update-analysis-query nil))]
     (if stored_result_id
       (do
         (api/read-check card)
@@ -922,7 +924,7 @@
   (some-> (data-apps/request-data-app request) (data-apps/check-card card-id))
   (let [card (-> (queries-rest.db/card card-id)
                  (api/check-404)
-                 (maybe-update-analysis-query))]
+                 (maybe-update-analysis-query nil))]
     (qp.card/process-query-for-card
      card export-format
      :parameters  parameters
