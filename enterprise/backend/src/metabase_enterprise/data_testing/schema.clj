@@ -208,10 +208,16 @@
    [:fn {:error/fn (fn [error opts] (now-error (update error :value ->offset-date-time) opts))}
     #(or (not (string? %)) (mr/validate ::now (->offset-date-time %)))]])
 
+(def ^:private subject-keys-with-now
+  "The subject keys of the test types that have `now`: those whose table has a `now` column."
+  #{:card_id :transform_id :segment_id})
+
 (defn- with-now
-  "`map-schema`, a closed map schema of a test, with an optional `now` entry of schema `now-schema`."
-  [map-schema now-schema]
-  (conj map-schema [:now {:optional true} [:maybe now-schema]]))
+  "`map-schema`, a closed map schema of a test of the subject under `subject-key`, with an optional `now` entry of
+  schema `now-schema` when that test type has `now`."
+  [map-schema subject-key now-schema]
+  (cond-> map-schema
+    (subject-keys-with-now subject-key) (conj [:now {:optional true} [:maybe now-schema]])))
 
 (def ^:private definition
   "A test as a client writes it, without the subject it covers or its `now`."
@@ -234,12 +240,12 @@
    [:merge
     [:map {:closed true}
      [subject-key subject-id-schema]]
-    (with-now definition now-schema)]))
+    (with-now definition subject-key now-schema)]))
 
 (defn- saved-test
   "A saved test: the id of its subject under `subject-key`, of schema `subject-id-schema`, the subject itself when
   hydrated under `subject`, of schema `subject-schema`, the inputs that stand in for the tables the subject reads, the
-  expectations checked against its output, and its `now`."
+  expectations checked against its output, and its `now` when its test type has one."
   [subject-key subject-id-schema subject subject-schema]
   (with-now [:map {:closed true}
              [:id           ms/PositiveInt]
@@ -253,7 +259,7 @@
              [:creator_id   {:optional true} ::lib.schema.id/user]
              [:created_at   {:optional true} ms/TemporalInstant]
              [:updated_at   {:optional true} ms/TemporalInstant]]
-    ::now))
+    subject-key ::now))
 
 (defn test-update
   "What a client sends to update a test: any of its fields, with the id of its subject under `subject-key`, of schema
@@ -267,7 +273,7 @@
               [:description  {:optional true} [:maybe :string]]
               [:inputs       {:optional true} ::inputs]
               [:expectations {:optional true} ::expectations]]
-     now-schema)))
+     subject-key now-schema)))
 
 (mr/def ::transform-test
   "A saved transform test."
@@ -654,14 +660,14 @@
 
 (defn- external-test
   "A saved test of schema `saved-test-schema` as serialization writes it, with references in place of ids: its subject
-  under `subject-key`, and its `now` as an ISO-8601 string."
+  under `subject-key`, and its `now` as an ISO-8601 string when its test type has one."
   [saved-test-schema subject-key]
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
     [:select-keys saved-test-schema [:entity_id :name :description :inputs :expectations subject-key :creator_id]]
     (with-now [:map {:closed true}
                [:serdes/meta {:optional true} ::models.schema/external-meta]]
-      ::now-string)]])
+      subject-key ::now-string)]])
 
 (mr/def ::external-transform-test
   "A TransformTest as serialization writes it, with references in place of ids."
