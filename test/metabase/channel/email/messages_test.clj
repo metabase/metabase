@@ -45,6 +45,22 @@
               (get-in [0 :body 0 :content])
               (str/includes? "deactivated"))))))
 
+(deftest admin-initiated-password-reset-email-test
+  (mt/with-temporary-setting-values [admin-email "admin@example.com"]
+    (et/with-fake-inbox
+      (messages/send-admin-initiated-password-reset-email! "test@test.com" "http://localhost/some/url")
+      (let [[email] (@et/inbox "test@test.com")
+            content (get-in email [:body 0 :content])]
+        (testing "subject"
+          (is (= "[Metabase] Set a new password" (:subject email))))
+        (testing "says an administrator asked for it, and links to the reset URL"
+          (is (str/includes? content "An administrator has reset the password"))
+          (is (str/includes? content "http://localhost/some/url")))
+        (testing "doesn't tell the user to ignore a reset they didn't request"
+          (is (not (str/includes? content "safe to ignore"))))
+        (testing "points the user at the administrator"
+          (is (str/includes? content "mailto:admin@example.com")))))))
+
 (deftest user-joined-admin-notification-email-test
   (testing "the joined user's email links to the joined user, not to an admin"
     (mt/with-temporary-setting-values [admin-email "admin@example.com"]

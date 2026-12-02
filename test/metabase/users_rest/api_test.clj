@@ -2359,6 +2359,9 @@
         (let [body  (-> (get @mt/inbox (:email user)) first :body first :content)
               token (second (re-find #"/auth/reset_password/([^\"<\s]+)" body))]
           (is (some? token))
+          (testing "says an administrator reset it, rather than that it's safe to ignore"
+            (is (str/includes? body "An administrator has reset the password"))
+            (is (not (str/includes? body "safe to ignore"))))
           (mt/client :post 200 "session/reset_password" {:token token, :password "new-pw-2!Abc"}))))))
 
 (deftest force-password-reset-sso-user-test

@@ -704,7 +704,7 @@
   (Semaphore/.acquire reset-email-permits)
   (try
     (let [reset-token (auth-identity/create-password-reset! id)]
-      (messages/send-password-reset-email! email nil (str (system/site-url) "/auth/reset_password/" reset-token) true)
+      (messages/send-admin-initiated-password-reset-email! email (str (system/site-url) "/auth/reset_password/" reset-token))
       (events/publish-event! :event/password-reset-initiated
                              {:object (assoc user :token (auth-identity/reset-token-hash id))}))
     (catch Exception e
