@@ -3,13 +3,22 @@
   state and decision logic can be shared by both the CLJ and CLJS expansions of the macro (mirroring
   `metabase.util.log.capture`).")
 
-(defonce ^{:doc "Map of throttle key -> epoch-ms the key last fired. Bounded by the number of call sites."}
+(defonce ^{:doc "Map of throttle key -> the [[now-ms]] reading when it last fired. Bounded by the number of call sites."}
   state
   (atom {}))
 
-(defn- now-ms ^long []
-  #?(:clj  (System/currentTimeMillis)
-     :cljs (.now js/Date)))
+(defn- now-ms
+  "A monotonic clock reading in milliseconds, unaffected by wall-clock changes.
+  Only differences between readings mean anything: the origin is arbitrary, and can be negative on the JVM."
+  ^long []
+  #?(:clj  (quot (System/nanoTime) 1000000)
+     :cljs (js/performance.now)))
+
+(defn- elapsed?
+  "Whether `interval-ms` has passed since `fired-at`, a [[now-ms]] reading, at `now`. A key that never fired has."
+  [fired-at now interval-ms]
+  (or (nil? fired-at)
+      (>= (- now fired-at) interval-ms)))
 
 (defn allow?
   "Return `true` (and record the current time against `k`) if `k` has not fired within the last
@@ -21,12 +30,12 @@
   to keep it race-correct."
   [k ^long interval-ms]
   (let [now (now-ms)]
-    (if (< (- now (long (get @state k 0))) interval-ms)
+    (if-not (elapsed? (get @state k) now interval-ms)
       ;; fast path: still within the window — no write, no allocation
       false
       ;; slow path: window elapsed; try to claim the slot.
       (let [[old _] (swap-vals! state (fn [m]
-                                        (if (>= (- now (long (get m k 0))) interval-ms)
+                                        (if (elapsed? (get m k) now interval-ms)
                                           (assoc m k now)
                                           m)))]
-        (>= (- now (long (get old k 0))) interval-ms)))))
+        (elapsed? (get old k) now interval-ms)))))

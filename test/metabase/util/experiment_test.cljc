@@ -248,3 +248,12 @@
                                  :a)))
       (is (empty? @default-results))
       (is (= 1 (count @custom-results))))))
+
+(deftest throttle-test
+  (let [throttle-allows? #'experiment/throttle-allows?
+        exp-name         (keyword "test" (str (gensym "throttled")))]
+    (testing "an experiment that has never run is allowed, then throttled inside its interval"
+      (is (= [true nil] [(throttle-allows? exp-name 60000) (throttle-allows? exp-name 60000)])))
+    (testing "once its interval has passed, it runs again"
+      (swap! @#'experiment/last-run-times assoc exp-name (- (#'experiment/current-time-ms) 60000))
+      (is (true? (throttle-allows? exp-name 60000))))))

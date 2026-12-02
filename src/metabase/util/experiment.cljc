@@ -51,18 +51,23 @@
 
 ;;; -------------------------------------------------- Throttling -------------------------------------------------
 
+;; experiment name -> the [[current-time-ms]] reading of its last run
 (defonce ^:private last-run-times (atom {}))
 
-(defn- current-time-ms []
-  #?(:clj  (System/currentTimeMillis)
-     :cljs (js/Date.now)))
+(defn- current-time-ms
+  "A monotonic clock reading in milliseconds, unaffected by wall-clock changes.
+  Only differences between readings mean anything: the origin is arbitrary, and can be negative on the JVM."
+  []
+  #?(:clj  (quot (System/nanoTime) 1000000)
+     :cljs (js/performance.now)))
 
 (defn- throttle-allows?
-  "Returns true if enough time has elapsed since the last run of this experiment."
+  "Returns true if enough time has elapsed since the last run of this experiment, or it has never run."
   [experiment-name min-interval-ms]
   (let [now      (current-time-ms)
-        last-run (get @last-run-times experiment-name 0)]
-    (when (>= (- now last-run) min-interval-ms)
+        last-run (get @last-run-times experiment-name)]
+    (when (or (nil? last-run)
+              (>= (- now last-run) min-interval-ms))
       (swap! last-run-times assoc experiment-name now)
       true)))
 
