@@ -94,7 +94,21 @@ interface SetupOpts {
 
 function setup({ database = DATABASE, tableId = TABLE.id }: SetupOpts = {}) {
   setupDatabaseEndpoints(database);
-  fetchMock.get(`path:/api/database/${database.id}/metadata`, database);
+  // The backend leaves table fields out of the database metadata when the
+  // request sets `skip_fields`, so the fields can only come from the table's
+  // query metadata.
+  fetchMock.get(`path:/api/database/${database.id}/metadata`, (call) => {
+    const skipFields =
+      new URL(call.url).searchParams.get("skip_fields") === "true";
+    return skipFields
+      ? {
+          ...database,
+          tables: database.tables?.map(
+            ({ fields: _fields, ...table }) => table,
+          ),
+        }
+      : database;
+  });
 
   return renderWithProviders(
     <Route
