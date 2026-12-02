@@ -11,7 +11,8 @@
 
 (defn- now-ms
   "A monotonic clock reading in milliseconds, unaffected by wall-clock changes.
-  Only differences between readings mean anything: the origin is arbitrary, and can be negative on the JVM."
+  Only differences between readings mean anything: the origin is arbitrary, and can be negative on the JVM.
+  In a JS runtime without `performance`, such as static viz's GraalJS context, it reads the wall clock instead."
   ^long []
   #?(:clj  (quot (System/nanoTime) 1000000)
      ;; static viz's GraalJS context has no `performance`, so it falls back to the wall clock
