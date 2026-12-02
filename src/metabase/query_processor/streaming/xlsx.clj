@@ -255,30 +255,29 @@
   [format-settings {semantic-type  :semantic_type
                     effective-type :effective_type
                     base-type      :base_type
-                    unit           :unit :as col}
+                    unit           :unit}
    format-rows?]
   (when format-rows?
-    (let [col-type (streaming.common/col-type col)]
-      (u/one-or-many
-       (cond
-         ;; Primary key or foreign key
-         (isa? col-type :Relation/*)
-         "0"
+    (u/one-or-many
+     (cond
+       ;; Primary key or foreign key
+       (isa? semantic-type :Relation/*)
+       "0"
 
-         (isa? semantic-type :type/Coordinate)
-         nil
+       (isa? semantic-type :type/Coordinate)
+       nil
 
-         ;; This logic is a guard against someone setting the semantic type of a non-temporal value like 1.0 to temporal.
-         ;; It will not apply formatting to the value in this case.
-         (and (or (some #(contains? datetime-setting-keys %) (keys format-settings))
-                  (isa? semantic-type :type/Temporal))
-              (or (isa? effective-type :type/Temporal)
-                  (isa? base-type :type/Temporal)))
-         (datetime-format-string format-settings unit)
+       ;; This logic is a guard against someone setting the semantic type of a non-temporal value like 1.0 to temporal.
+       ;; It will not apply formatting to the value in this case.
+       (and (or (some #(contains? datetime-setting-keys %) (keys format-settings))
+                (isa? semantic-type :type/Temporal))
+            (or (isa? effective-type :type/Temporal)
+                (isa? base-type :type/Temporal)))
+       (datetime-format-string format-settings unit)
 
-         (or (some #(contains? number-setting-keys %) (keys format-settings))
-             (isa? col-type :type/Currency))
-         (number-format-strings format-settings))))))
+       (or (some #(contains? number-setting-keys %) (keys format-settings))
+           (isa? semantic-type :type/Currency))
+       (number-format-strings format-settings)))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                             XLSX export logic                                                  |
