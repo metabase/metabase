@@ -260,13 +260,13 @@
                (is (= ["public"] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))))
 
 (deftest output-schema-in-other-case-is-not-added-test
-  (testing "on SQL Server, whose default collation compares names without case, an add of
-            another workspace's output schema spelled in upper case is refused. The notify endpoint records a Table row
-            under the spelling it is given, and SQL Server resolves GRANT ... ON SCHEMA::[MB__ISOLATION_...] to the
-            output schema."
+  (testing "an add of another workspace's output schema spelled in upper case is refused. SQL Server's default
+            collation compares names without case, so it would resolve GRANT ... ON SCHEMA::[MB__ISOLATION_...] to the
+            output schema; the notify endpoint records a Table row under the spelling it is given. The refusal is in
+            core, so a Postgres database, whose driver every test run loads, checks it."
     (mt/with-premium-features #{:workspaces}
       (do-with-provisioned-row
-       :sqlserver ["dbo" "MB__ISOLATION_OTHER_1"] ["dbo"]
+       :postgres ["public" "MB__ISOLATION_OTHER_1"] ["public"]
        (fn [{:keys [db-id url]}]
          (let [calls (atom [])]
            (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls)]
