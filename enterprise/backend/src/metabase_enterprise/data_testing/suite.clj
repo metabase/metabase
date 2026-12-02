@@ -127,10 +127,9 @@
     rows))
 
 (mu/defn runs-for-reader :- [:sequential ::data-testing.schema/test-suite-run]
-  "`runs` with the `:error` removed from each member unless the current user is an admin, or started the suite run and
-  may still run the member's test. An error can quote the SQL of the test's query and warehouse values the run read,
-  which no data permission limited. When the permission check throws, the error is withheld and the history is still
-  returned. Every member keeps its status."
+  "`runs` with the `:error` removed from each member unless the member's test exists, the current user may run it, and
+  they are an admin or started the suite run. An error can quote SQL and warehouse values that no data permission
+  limited. When the permission check throws, the error is withheld. Every member keeps its status."
   [runs :- [:sequential ::data-testing.schema/test-suite-run]]
   (let [refs  (into [] (comp (mapcat :members) (filter :error) (map member-ref) (distinct)) runs)
         tests (saved-tests-by :entity_id refs)

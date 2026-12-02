@@ -6,6 +6,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib.core :as lib]
@@ -287,8 +288,8 @@
   {:table {:schema "PUBLIC" :name "PEOPLE"} :format :sql :sql "SELECT 1 AS ID, 'abc' AS NAME"})
 
 (def ^:private created-before-its-runs
-  "A `created_at` for a data test created in a deftest: `created_at` is the JVM's clock and the run's start time is the
-  app DB's, so the data test is dated in the past."
+  "A `created_at` before the runs of a test made in a deftest: it is the JVM's clock, and the run's start time the app
+  DB's."
   #t "2025-01-01T00:00:00Z")
 
 (defn- newest-run
@@ -578,12 +579,12 @@
                  :model/TransformTest {test-id :id}      {:transform_id transform-id}]
     (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)]
       (try
-        ;; production builds do not check the schema of the write
+        ;; production builds do not check schemas
         (mu/disable-enforcement
           (data-testing.run-tracking/finish-run! run-id :failed {:bogus 1}))
         (is (=? {:status :failed :end_time some?}
                 (t2/select-one :model/DataTestRun :id run-id)))
-        ;; the stored column, which the model's reader would hide
+        ;; the raw column, which the model hides
         (is (nil? (t2/select-one-fn :result :data_test_run :id run-id)))
         (is (not (contains? @@#'data-testing.run-tracking/active-runs run-id)))
         (finally
@@ -608,7 +609,7 @@
           (is (logged-finish (messages))))
         (finally
           (t2/delete! :model/DataTestRun :id run-id)))
-      (testing "when the write without the result fails too, the run stays started and the log does not say it finished"
+      (testing "when the write without the result fails too, the run stays started and is not logged as finished"
         (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)]
           (try
             (mt/with-log-messages-for-level [messages [metabase-enterprise.data-testing :trace]]
@@ -646,6 +647,56 @@
                 (is (not (str/includes? (pr-str (messages)) row-value))))
               (finally
                 (t2/delete! :model/DataTestRun :id run-id)))))))))
+
+(deftest failed-write-of-a-result-does-not-log-a-finish-that-updated-no-run-test
+  (mt/with-temp [:model/Transform     {transform-id :id} {}
+                 :model/TransformTest {test-id :id}      {:transform_id transform-id}]
+    (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)
+          finish!      (mt/original-fn #'data-testing.db/finish-started-test-run!)
+          result       {:message "The query under test failed to run." :error-code "transform-test.query-failed"}]
+      (try
+        (mt/with-log-messages-for-level [messages [metabase-enterprise.data-testing :trace]]
+          (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run!
+                                      (fn [run-id status result]
+                                        (when result
+                                          ;; the cluster reaper times the run out while the write of its result fails
+                                          (t2/update! :model/DataTestRun :id run-id {:status :timeout})
+                                          (throw (ex-info "Packet too large" {})))
+                                        (finish! run-id status result))]
+            (data-testing.run-tracking/finish-run! run-id :failed result))
+          (is (=? {:status :timeout :end_time nil}
+                  (t2/select-one :model/DataTestRun :id run-id)))
+          (is (= []
+                 (filterv #(str/includes? % "finished the run without it") (map (comp str :message) (messages))))))
+        (finally
+          (t2/delete! :model/DataTestRun :id run-id))))))
+
+(deftest run-stores-a-result-with-a-blank-column-name-test
+  (mt/test-driver :h2
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Transform     {transform-id :id :as transform}
+                     {:source {:type  :query
+                               :query (lib/native-query (mt/metadata-provider) "SELECT * FROM PUBLIC.PEOPLE")}
+                      :target {:type "table" :schema "PUBLIC" :name "PEOPLE_SUMMARY" :database (mt/id)}}
+                     :model/TransformTest {test-id :id :as transform-test}
+                     {:transform_id transform-id
+                      :inputs       [{:table  {:schema "PUBLIC" :name "PEOPLE"}
+                                      :format :sql
+                                      :sql    "SELECT 1 AS ID, 'abc' AS NAME"}]
+                      :expectations [{:type :empty
+                                      :name "blank column name"
+                                      :sql  "SELECT ID AS \" \" FROM PUBLIC.PEOPLE_SUMMARY"}]}]
+        (try
+          (let [result (mt/with-current-user (mt/user->id :crowberto)
+                         ;; production builds do not check the schema of what an expectation reports
+                         (mu/disable-enforcement
+                           (data-testing.runner/run-test! :transform transform transform-test)))]
+            (is (=? {:status :failed :expectations [{:status :failed :columns [{:name " "}]}]}
+                    result))
+            (is (= result
+                   (t2/select-one-fn :result [:model/DataTestRun :result] :test_type :transform :test_id test-id))))
+          (finally
+            (t2/delete! :model/DataTestRun :test_type :transform :test_id test-id)))))))
 
 (deftest get-run-result-not-for-its-initiator-who-cannot-see-every-row-of-its-database-test
   (mt/with-premium-features #{:transforms-testing :sandboxes :advanced-permissions}

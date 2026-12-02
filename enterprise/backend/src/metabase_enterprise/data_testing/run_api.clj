@@ -70,8 +70,8 @@
      :total  (data-testing.db/test-run-count filters)}))
 
 (defn- can-read-rows-of-database?
-  "Whether the current user may see every row of the Database `database-id`: unrestricted view-data on it, no sandbox
-  and no connection impersonation there."
+  "Whether the current user sees every row of the Database `database-id`: unrestricted view-data, no sandbox, no
+  connection impersonation."
   [database-id]
   (and (perms/at-least-as-permissive? :perms/view-data
                                       (get (perms/every-table-in-database-permissions-for-user
@@ -84,8 +84,8 @@
 (mu/defn- can-read-result? :- :boolean
   "Whether the current user may read the stored result of `run`, a run of `saved-test`.
 
-  The result holds rows the run's SQL read on its Database, which no data permission limited. So it goes to an admin,
-  and to the user who started the run while they may still run the test and see every row of that Database."
+  The result can hold rows that no data permission limited. So it goes to an admin, and to the user who started the
+  run while they may still run the test and see every row of its Database. A run with no Database is admin-only."
   [run        :- ::data-testing.schema/stored-data-test-run
    saved-test :- ::data-testing.schema/saved-test]
   (boolean
@@ -96,22 +96,20 @@
             (some-> (:database_id run) can-read-rows-of-database?)))))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/data-test-run.detail
-  "Get a run with the user who started it and the result it stored: what each expectation found, or the refusal that
-  ended the run. The caller needs read access to the run's test. The run of a test that was deleted is not found.
+  "Get a run with the user who started it and its stored result. The caller needs read access to the run's test. The
+  run of a deleted test is not found.
 
-  The stored result holds rows that the run read, so only the user who started the run, while they may still run the
-  test, and an admin get it. For any other caller `:result` is nil and `:can_read_result` is false."
+  `:result` is nil and `:can_read_result` false unless [[can-read-result?]] allows the caller."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [{:keys [test_type test_id] :as run} (api/check-404 (data-testing.db/test-run id))
         model                               (:model (data-testing.test-type/spec test_type))]
     (api/check-404 (and model test_id))
-    (let [saved-test       (api/read-check model test_id)
-          can-read-result? (can-read-result? run saved-test)]
+    (let [readable? (can-read-result? run (api/read-check model test_id))]
       (-> (api/check-404 (data-testing.db/test-run-with-result test_type test_id id))
           (t2/hydrate :initiated_by_user)
-          (cond-> (not can-read-result?) (assoc :result nil))
-          (assoc :can_read_result can-read-result?)))))
+          (cond-> (not readable?) (assoc :result nil))
+          (assoc :can_read_result readable?)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/data-test-run` routes."

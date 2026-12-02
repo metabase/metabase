@@ -51,7 +51,7 @@
   (data-testing.db/add-members-to-ended-suite-run! run-id members))
 
 (mu/defn delete-test-suite-runs! :- :int
-  "Delete the TestSuiteRuns with `ids`, and return how many rows that deleted."
+  "Delete the TestSuiteRuns with `ids`, and return how many rows were deleted."
   [ids :- [:sequential ms/PositiveInt]]
   (if (seq ids)
     (data-testing.db/delete-test-suite-runs! (vec ids))

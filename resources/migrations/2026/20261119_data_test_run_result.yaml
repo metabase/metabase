@@ -1,5 +1,5 @@
-## Adds result to data_test_run: what the run reported to its caller, so that the run history can show why a past run
-## failed. Null when no result was stored or the stored result was cleared.
+## Stores the result and the database of each data test run, so the history can show why a run failed. Adds two indexes
+## on start_time, and drops the test_type and test_id index that the first one covers.
 
 databaseChangeLog:
   - changeSet:
@@ -13,12 +13,12 @@ databaseChangeLog:
               - column:
                   name: result
                   type: ${text.type}
-                  remarks: JSON of what the run reported, the result of its expectations or the refusal that ended it, or null when none was stored
+                  remarks: JSON of the run's result or the refusal that ended it; null when none was stored or it was cleared
 
   - changeSet:
       id: k4wq9z
       author: undrfined
-      comment: Index data_test_run by test and start time, to find the newest run of a test
+      comment: Index data_test_run by test and start time
       changes:
         - createIndex:
             tableName: data_test_run
@@ -34,7 +34,7 @@ databaseChangeLog:
   - changeSet:
       id: p7dm2x
       author: undrfined
-      comment: Index data_test_run by start time, to find the runs older than a retention period
+      comment: Index data_test_run by start time
       changes:
         - createIndex:
             tableName: data_test_run
@@ -46,7 +46,7 @@ databaseChangeLog:
   - changeSet:
       id: x8rn3v
       author: sloansparger
-      comment: Drop the index on data_test_run.test_type and test_id, a prefix of idx_data_test_run_test_start_time
+      comment: Drop idx_data_test_run_test_type_test_id, a prefix of idx_data_test_run_test_start_time
       changes:
         - dropIndex:
             tableName: data_test_run
@@ -72,4 +72,4 @@ databaseChangeLog:
               - column:
                   name: database_id
                   type: int
-                  remarks: The Database the run read, or null for a run from before this column existed
+                  remarks: The Database the run read; null when not recorded

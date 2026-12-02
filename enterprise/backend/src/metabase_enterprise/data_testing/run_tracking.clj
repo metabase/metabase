@@ -27,8 +27,8 @@
   (atom #{}))
 
 (mu/defn start-run! :- ::data-testing.schema/data-test-run
-  "Create a started run of the `test-type` test `test-id` that reads the Database `database-id`, publish the start event
-  of `test-type`, and register the run as owned by this process."
+  "Create a started run of the `test-type` test `test-id` that reads `database-id`, publish the start event of
+  `test-type`, and register the run as owned by this process."
   ([test-type :- ::data-testing.schema/test-type
     test-id   :- ms/PositiveInt]
    (start-run! test-type test-id nil))
@@ -48,15 +48,14 @@
      run)))
 
 (defn finish-run!
-  "Finish `run-id` with `status` and `result`, what the run reported or nil, if it is still started, then release this
-  process's ownership. When the result cannot be stored, the run is finished without one.
+  "Finish `run-id` with `status` and `result` if it is still started, then release this process's ownership. A `result`
+  that is not a stored run result, or that cannot be written, is dropped and the run finishes without it.
 
   The status guard prevents a late completion from overwriting a timeout assigned by the cluster reaper."
   ([run-id status]
    (finish-run! run-id status nil))
   ([run-id status result]
-   ;; no schema on the arguments: a `result` that is not a stored run result is finished without one, and the
-   ;; ownership is released whatever was passed
+   ;; no schema on the arguments: ownership is released whatever was passed
    (try
      (let [storable (when (mr/validate ::data-testing.schema/stored-run-result result)
                       result)]
@@ -69,10 +68,13 @@
          (catch Throwable e
            (when-not storable
              (throw e))
-           (data-testing.models.data-test-run/finish-data-test-run! run-id status nil)
-           ;; the message is left out of the log, since it can quote the values of rows
-           (log/warnf "Failed to store the result of test run %s, finished the run without it: %s"
-                      run-id (or (:type (ex-data e)) (class e))))))
+           (let [finished (data-testing.models.data-test-run/finish-data-test-run! run-id status nil)]
+             ;; only the error type is logged: the message can quote row values
+             (log/warnf "Failed to store the result of test run %s%s: %s"
+                        run-id
+                        (if (pos? finished) ", finished the run without it" ", and the run was no longer started")
+                        (or (:type (ex-data e)) (class e)))
+             finished))))
      (finally
        (swap! active-runs disj run-id)))))
 

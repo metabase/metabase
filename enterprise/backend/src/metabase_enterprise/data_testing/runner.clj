@@ -386,8 +386,7 @@
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
-  "What the run endpoint of `subject-type` tells its caller about `e` when it is a typed refusal: its message and its
-  error code. Nil for any other exception."
+  "The message and error code the run endpoint of `subject-type` gives for `e` when it is a typed refusal, else nil."
   [subject-type :- ::data-testing.subject/subject-type
    e            :- (ms/InstanceOfClass Throwable)]
   (when-let [error-type (:error-type (ex-data e))]
@@ -396,8 +395,8 @@
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, on temp tables and report what each expectation found,
-  recording the run under the test with what it reported: the result, or the typed refusal that ended it. The optional
-  last argument is a map; its `:on-start`, when given, is called with the run's id once the run is recorded.
+  recording the run under the test with its result, or with the typed refusal that ended it. The optional last argument
+  is a map; its `:on-start`, when given, is called with the run's id once the run is recorded.
 
   Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen. A
   failing expectation is not a refusal: it rides back as that expectation's own result."

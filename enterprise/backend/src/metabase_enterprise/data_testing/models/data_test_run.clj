@@ -23,16 +23,15 @@
   data-testing.db/run-columns)
 
 (def ^:private max-stored-string-length
-  "How many characters of any one string of a result are stored. A cell or a message can be as long as the warehouse
-  makes it."
+  "How many characters of any one string of a result are stored."
   1000)
 
 (def ^:private max-stored-result-length
-  "How many characters of JSON a stored result may take. A larger result is stored without its rows, and not at all when it is still larger."
+  "How many characters of JSON a stored result may take."
   1000000)
 
 (defn- shortened
-  "`x` with every string value in it cut to [[max-stored-string-length]]. Map keys stay whole."
+  "`x` with every string value cut to [[max-stored-string-length]]."
   [x]
   (cond
     (string? x)     (u.str/elide x max-stored-string-length)
@@ -41,23 +40,19 @@
     :else           x))
 
 (defn- without-rows
-  "`result` with the rows of each expectation left out and counted in its `:truncated`, so that what remains is still
-  a result: every status, the columns and the row counts."
+  "`result` with the rows of each expectation dropped and counted in its `:truncated`."
   [result]
-  (letfn [(expectation-without-rows [expectation]
+  (letfn [(drop-rows [expectation]
             (let [dropped (transduce (map #(count (get expectation %))) + 0 [:extra-rows :missing-rows :sample])]
-              (cond-> (reduce (fn [expectation k]
-                                (cond-> expectation
-                                  (contains? expectation k) (assoc k [])))
+              (cond-> (reduce #(cond-> %1 (contains? %1 %2) (assoc %2 []))
                               expectation
                               [:extra-rows :missing-rows :sample :cell-mismatches])
                 (contains? expectation :truncated) (update :truncated + dropped))))]
     (cond-> result
-      (:expectations result) (update :expectations #(mapv expectation-without-rows %)))))
+      (:expectations result) (update :expectations #(mapv drop-rows %)))))
 
 (defn- text-length
-  "The characters in the strings of `x`, its map keys included. Never more than the length of the JSON of `x`, which
-  escapes and delimits them."
+  "The characters in the strings of `x`, map keys included."
   [x]
   (cond
     (string? x)     (count x)
@@ -65,23 +60,25 @@
     (sequential? x) (transduce (map text-length) + 0 x)
     :else           0))
 
+(defn- json-within-limit
+  "The JSON of `x` if it fits [[max-stored-result-length]], else nil. The JSON is never shorter than the text of `x`, so
+  a large `x` is rejected without being serialized."
+  [x]
+  (when (<= (text-length x) max-stored-result-length)
+    (let [json (mi/json-in x)]
+      (when (<= (count json) max-stored-result-length)
+        json))))
+
 (defn- result-in
-  "The JSON to store for `result`, with its long strings cut. A result that is still too large is stored without its
-  rows, and not at all, as nil, when that is too large as well."
+  "The JSON to store for `result`: with long strings cut, without its rows if still too large, and nil if that is too
+  large as well."
   [result]
-  (let [result (shortened result)
-        ;; a result whose text alone is too large is not serialized whole
-        text   (text-length result)
-        json   (when (<= text max-stored-result-length)
-                 (mi/json-in result))]
-    (if (and json (<= (count json) max-stored-result-length))
-      json
-      (let [smaller (mi/json-in (without-rows result))]
-        (if (<= (count smaller) max-stored-result-length)
-          (do
-            (log/warnf "Storing the result of a test run without its rows: %d characters of JSON" (if json (count json) text))
-            smaller)
-          (log/warnf "Not storing the result of a test run: %d characters of JSON" (count smaller)))))))
+  (let [result (shortened result)]
+    (or (json-within-limit result)
+        (if-let [json (json-within-limit (without-rows result))]
+          (do (log/warn "Storing the result of a test run without its rows, which are too large")
+              json)
+          (log/warn "Not storing the result of a test run, which is too large")))))
 
 (def ^:private decode-result
   (:out (mi/transform-json-with-schema "data_test_run.result" ::data-testing.schema/stored-run-result)))
@@ -115,8 +112,8 @@
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (mu/defn start-data-test-run! :- ::data-testing.schema/data-test-run
-  "Insert a started DataTestRun of the `test-type` test `test-id`, started by the user `initiated-by` and reading the
-  Database `database-id`, and return it."
+  "Insert a started DataTestRun of the `test-type` test `test-id`, started by `initiated-by` and reading `database-id`,
+  and return it."
   [test-type    :- ::data-testing.schema/test-type
    test-id      :- ms/PositiveInt
    initiated-by :- [:maybe ::lib.schema.id/user]
@@ -124,24 +121,23 @@
   (data-testing.db/insert-test-run! test-type test-id initiated-by database-id))
 
 (mu/defn finish-data-test-run! :- :int
-  "Set `status`, the end time and the stored `result` of the DataTestRun `run-id` if it is still started, returning the
-  number of rows updated."
+  "Set `status`, the end time and the stored `result` of the DataTestRun `run-id` if it is still started, and return
+  how many rows changed."
   [run-id :- ms/PositiveInt
    status :- ::data-testing.schema/run-status
    result :- [:maybe ::data-testing.schema/stored-run-result]]
   (data-testing.db/finish-started-test-run! run-id status result))
 
 (mu/defn clear-results-of-runs! :- :int
-  "Set the stored result of the DataTestRuns with `ids` to nil, and return how many rows that touched."
+  "Set the stored result of the DataTestRuns with `ids` to nil, and return how many rows changed."
   [ids :- [:sequential ms/PositiveInt]]
   (if (seq ids)
-    ;; not `app-db/update-batched!`: it reads each row before updating it, and these rows hold the large results this
-    ;; clears
+    ;; not `app-db/update-batched!`, which reads every row first, results included
     (data-testing.db/clear-test-run-results! (vec ids))
     0))
 
 (mu/defn delete-data-test-runs! :- :int
-  "Delete the DataTestRuns with `ids`, and return how many rows that deleted."
+  "Delete the DataTestRuns with `ids`, and return how many rows were deleted."
   [ids :- [:sequential ms/PositiveInt]]
   (if (seq ids)
     (data-testing.db/delete-test-runs! (vec ids))

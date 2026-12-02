@@ -202,3 +202,33 @@
               (is (= (not runs-deleted?) (t2/exists? :model/DataTestRun :id orphan-id))))
             (testing "the stored results are cleared, unless that step failed"
               (is (= (not results-cleared?) (some? (stored-result last-id)))))))))))
+
+(deftest prune-job-uses-one-cutoff-for-every-step-test
+  (let [boundary (days-ago 7)
+        calls    (atom {})]
+    (mt/with-temp [:model/Transform     {transform-id :id} {}
+                   :model/TransformTest {test-id :id}      {:transform_id transform-id, :created_at (days-ago 60)}
+                   :model/TestSuite     {suite-id :id}     {}
+                   :model/DataTestRun   {member-id :id}    {:test_id    test-id
+                                                            :status     :failed
+                                                            :start_time (t/plus boundary (t/seconds 2))}
+                   :model/DataTestRun   _                  {:test_id test-id, :status :passed, :start_time (days-ago 1)}
+                   :model/TestSuiteRun  {suite-run-id :id} {:suite_id   suite-id
+                                                            :status     :failed
+                                                            :start_time (t/plus boundary (t/seconds 1))
+                                                            :members    [{:test_type        :transform
+                                                                          :test_entity_id   "x"
+                                                                          :position         0
+                                                                          :status           :failed
+                                                                          :data_test_run_id member-id}]}]
+      (mt/with-temporary-setting-values [data-test-run-retention-days 7]
+        ;; in each worktree, every call to the cutoff is 3 seconds later than the one before, as if the steps ran apart
+        (mt/with-dynamic-fn-redefs [data-testing.run-retention/retention-cutoff
+                                    #(let [id (mdb/worktree-id)
+                                           n  (get (swap! calls update id (fnil inc 0)) id)]
+                                       (t/plus boundary (t/seconds (* 3 (dec n)))))]
+          (mdb/with-default-worktree-scope
+            (run-job!))))
+      (testing "no suite run is kept without the run it names"
+        (is (= (t2/exists? :model/TestSuiteRun :id suite-run-id)
+               (t2/exists? :model/DataTestRun :id member-id)))))))

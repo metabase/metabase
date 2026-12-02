@@ -59,10 +59,11 @@
    [:cast_type ::lib.schema.common/non-blank-string]])
 
 (mr/def ::result-column
-  "A column reported by a test run, with its database native type."
+  "A column reported by a test run, with its database native type. The name can be empty: SQL Server names no column
+  of an unaliased expression."
   [:map {:closed true}
-   [:name          ::lib.schema.common/non-blank-string]
-   [:database_type ::lib.schema.common/non-blank-string]])
+   [:name          :string]
+   [:database_type :string]])
 
 (mr/def ::row
   "A row of inline test data, keyed by column name, with `:string` first so request decoding keeps every cell as sent."
@@ -576,28 +577,23 @@
    [:tables       (ms/string-keyed-map :string)]])
 
 (mr/def ::run-refusal
-  "What the run endpoint tells its caller about a run that was refused after it started: the message, and the
-  `:error-code` naming which refusal it was."
+  "A run refused after it started: the message, and the `:error-code` naming the refusal."
   [:map {:closed true}
    [:message    :string]
    [:error-code :string]])
 
 (mr/def ::stored-run-result
-  "What a finished run keeps of its outcome: the result its caller received, or the refusal that ended it, with every
-  string cut to 1,000 characters.
-
-  A result over the size limit is stored without its rows: it keeps every status, its columns and its row counts; the
-  row lists and `:cell-mismatches` of each expectation are empty, and its `:truncated` counts the rows left out as
-  well."
+  "What a finished run keeps: the result its caller received, or the refusal that ended it, with every string cut to
+  1,000 characters. A result over the size limit keeps its statuses, columns and row counts but no rows, which
+  `:truncated` counts."
   [:or ::run-result ::run-refusal])
 
 (mr/def ::data-test-run.detail
-  "One test run as the API returns it, with the user who started it and the result it stored. `:can_read_result` is
-  whether the caller may see the result: the user who started the run, while they may still run the test, and an
-  admin. `:result` is nil for a caller who may not, and for a run that is still started, that timed out, that ended in
-  an error the endpoint gave no error code for, that finished before results were stored, whose result could not be
-  written or was too large to store, whose stored result this version cannot read, or whose result was cleared after
-  the retention period."
+  "One test run with the user who started it and its stored result. `:can_read_result` is whether the caller may see
+  the result: an admin, or the user who started the run while they may still run the test and see every row of the
+  database it read. `:result` is nil when the caller may not, or when none is stored: the run is still started, timed
+  out or ended in an untyped error, predates stored results, was too large, could not be written or read, or was
+  cleared by retention."
   [:merge
    ::data-test-run.response
    [:map {:closed true}
