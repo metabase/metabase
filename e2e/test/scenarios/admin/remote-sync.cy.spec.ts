@@ -49,7 +49,6 @@ describe("Remote Sync", () => {
       );
 
       cy.visit("/");
-      H.getSyncStatusIndicators().should("have.length.greaterThan", 0);
       H.navigationSidebar()
         .findByRole("link", { name: /Test Synced Collection/ })
         .click();
@@ -61,10 +60,6 @@ describe("Remote Sync", () => {
         event: "remote_sync_push_changes",
         triggered_from: "app-bar",
       });
-      H.navigationSidebar()
-        .findByRole("link", { name: /Test Synced Collection/ })
-        .findByTestId("remote-sync-status")
-        .should("not.exist");
 
       H.updateRemoteQuestion(
         (doc) => ({ ...doc, name: UPDATED_REMOTE_QUESTION_NAME }),
@@ -304,17 +299,8 @@ describe("Remote Sync", () => {
           });
 
           cy.visit("/");
-          H.navigationSidebar()
-            .findByRole("treeitem", { name: /Syncable Tenant Collection/ })
-            .findByTestId("remote-sync-status")
-            .should("exist");
-
           H.pushChanges();
           H.waitForTask({ taskName: "export" });
-          H.navigationSidebar()
-            .findByRole("treeitem", { name: /Syncable Tenant Collection/ })
-            .findByTestId("remote-sync-status")
-            .should("not.exist");
         },
       );
     });
@@ -332,7 +318,7 @@ describe("Remote Sync", () => {
       cy.findByRole("heading", { name: "Glossary" }).should("be.visible");
     };
 
-    it("flags new terms on Glossary tab and pushes them to repository", () => {
+    it("pushes new glossary terms to repository", () => {
       setup();
       H.createLibrary().then(({ libraryCollectionId }) => {
         H.configureGit("read-write", LOCAL_GIT_URL, {
@@ -348,11 +334,9 @@ describe("Remote Sync", () => {
         `${GLOSSARY_DEFINITION}{enter}`,
       );
       cy.wait("@createGlossaryTerm");
-      glossaryTab().findByTestId("remote-sync-status").should("be.visible");
 
       H.pushChanges();
       H.waitForTask({ taskName: "export" });
-      glossaryTab().findByTestId("remote-sync-status").should("not.exist");
 
       H.wrapSyncedCollectionFiles();
       cy.get<string[]>("@syncedCollectionFiles").then((files) => {

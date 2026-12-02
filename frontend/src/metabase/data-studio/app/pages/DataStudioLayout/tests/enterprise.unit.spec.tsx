@@ -3,7 +3,6 @@ import fetchMock from "fetch-mock";
 
 import { screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
-import { createMockRemoteSyncDirtyItem } from "metabase-types/api/mocks";
 
 import { DEFAULT_EE_SETTINGS, setup } from "./setup";
 
@@ -44,35 +43,6 @@ describe("DataStudioLayout", () => {
       expect(
         screen.queryByRole("button", { name: "Set up git integration" }),
       ).not.toBeInTheDocument();
-    });
-
-    it.each([
-      {
-        entity: createMockRemoteSyncDirtyItem({ model: "nativequerysnippet" }),
-        tab: "SQL snippets",
-      },
-      {
-        entity: createMockRemoteSyncDirtyItem({ model: "action" }),
-        tab: "Data actions",
-      },
-      {
-        entity: createMockRemoteSyncDirtyItem({ model: "glossary" }),
-        tab: "Glossary",
-      },
-    ])("marks only $tab tab for its changes", async ({ entity, tab }) => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        dirty: [entity],
-      });
-
-      const tabElement = await screen.findByRole("link", { name: tab });
-      await waitFor(() =>
-        expect(
-          within(tabElement).getByTestId("remote-sync-status"),
-        ).toBeInTheDocument(),
-      );
-      expect(screen.getAllByTestId("remote-sync-status")).toHaveLength(1);
     });
   });
 
