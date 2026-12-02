@@ -17,7 +17,6 @@
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
-   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.query-permissions.core :as query-perms]
    [metabase.remote-sync.core :as remote-sync]
@@ -166,15 +165,6 @@
       (when saved-test
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
-(defn- runnable-database-ids
-  "Those of `db-ids` where the current user may see what native SQL returns and their connection is not impersonated:
-  a run sends a test's SQL on a connection of its own, which no impersonation role confines."
-  [db-ids]
-  (let [viewable (query-perms/native-results-database-ids db-ids)]
-    ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
-    (cond->> viewable
-      (and (seq viewable) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
-
 (defn assoc-can-query
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it, all answered at
   once. A run needs that they read the test, as its `:can_read` says, may run its subject, the one its `subject-key`
@@ -183,7 +173,7 @@
   impersonated. A subject with no Database needs no more than the first two: a run of its test sends no SQL."
   [tests k subject-key subjects db-id]
   (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))
-        runnable    (runnable-database-ids (into [] (keep db-id) subjects))]
+        runnable    (data-testing.runner/runnable-database-ids (into [] (keep db-id) subjects))]
     (for [saved-test (t2/hydrate tests :can_read)]
       (when saved-test
         (assoc saved-test k (boolean (and (mi/can-read? saved-test)
