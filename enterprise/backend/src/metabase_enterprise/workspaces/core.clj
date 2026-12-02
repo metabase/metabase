@@ -730,12 +730,11 @@
   - a schema in both `adds` and `removes`;
   - an add of a workspace output schema (`mb__isolation_*`), whatever `synced` holds;
   - an add of a schema not in `synced`;
-  - a remove of `output-schema`, whose revoke would take away access the workspace user needs there.
-
-  A remove of a schema in neither `current` nor `synced` is dropped: nothing of it is revoked, and only stored or
-  synced names reach the warehouse. Such a schema is one an earlier, failed request already revoked and took out of
-  the list, so a repeat of that request still works; a part-way add leaves only synced schemas to repair. On a driver
-  without schemas (MySQL), where both sets are empty, every remove changes nothing."
+  - a remove of `output-schema`, whose revoke would take away access the workspace user needs there;
+  - a remove of a schema in neither `current` nor `synced`, so a misspelled name fails rather than revoke nothing,
+    and only stored or synced names reach the warehouse. A request that failed after its revoke has already taken the
+    removed schemas out of `current`, so its repeat must leave them out. A part-way add leaves only synced schemas to
+    repair. On a driver without schemas (MySQL), where both sets are empty, every remove is refused."
   [current output-schema synced adds removes]
   (let [current (set current)
         adds    (set adds)
@@ -755,8 +754,13 @@
     (when (contains? removes output-schema)
       (throw (ex-info (str "Cannot remove the workspace's output schema " output-schema)
                       {:status-code 400})))
+    (when-let [unknown (seq (remove (set/union current synced) removes))]
+      (throw (ex-info (str "Schemas the workspace does not read and the database has no synced tables in: "
+                           (str/join ", " (sort unknown)) ". To repeat a request that failed, leave out the removes "
+                           "it already applied: they are no longer in input_schemas.")
+                      {:status-code 400})))
     {:grant         (vec (sort adds))
-     :revoke        (vec (sort (filter (set/union current synced) removes)))
+     :revoke        (vec (sort removes))
      :input_schemas (vec (sort (set/difference (set/union current adds) removes)))}))
 
 (defn- assert-database-allows-schema-change
@@ -808,8 +812,9 @@
   An added schema must be one the database has synced tables in, as for [[create-workspace!]], and not a workspace
   output schema. A schema created since the last sync needs a sync first, and an empty schema cannot be added. Each
   schema in `add` is granted, and each in `remove` revoked, also when the list already says so, so the request is
-  safe to repeat. A remove of a schema the list does not name and that has no synced tables changes nothing. Schema
-  names reach the warehouse only when they come from the stored list or from synced tables.
+  safe to repeat, except that a request whose grant failed after its revoke has already taken the removed schemas out
+  of the list, and its repeat must leave them out. Schema names reach the warehouse only when they come from the
+  stored list or from synced tables.
 
   Refuses with:
   - 404 when the workspace does not exist or does not have the database;

@@ -1251,9 +1251,10 @@
        (testing "400 for a remove of the workspace's output schema"
          (is (= "Cannot remove the workspace's output schema mb_iso_stub"
                 (post :crowberto 400 {:database_id db-id :remove ["mb_iso_stub"]}))))
-       (testing "a remove of a schema the workspace does not read and that has no synced tables changes nothing, so a made-up name never reaches the warehouse"
-         (is (=? {:databases [{:input_schemas ["public"]}]}
-                 (post :crowberto 200 {:database_id db-id :remove ["nope"]}))))
+       (testing "400 for a remove of a schema the workspace does not read and that has no synced tables, so a misspelled name fails and never reaches the warehouse"
+         (is (= (str "Schemas the workspace does not read and the database has no synced tables in: nope. To repeat a "
+                     "request that failed, leave out the removes it already applied: they are no longer in input_schemas.")
+                (post :crowberto 400 {:database_id db-id :remove ["nope"]}))))
        (testing "400 for a dry_run query parameter, whatever its value: there is no dry run, so nothing may change"
          (doseq [value ["true" "false" ""]]
            (is (= "This server has no dry run for schema changes, so nothing was changed. Send the request without dry_run to change the grants."

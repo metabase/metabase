@@ -80,16 +80,15 @@
                    (mt/user-http-request :crowberto :post 200 url {:database_id db-id})))
            (is (= [] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))
 
-(deftest mysql-remove-changes-nothing-test
-  (testing "on MySQL a remove naming any schema changes nothing and reaches no driver method, which MySQL lacks"
+(deftest mysql-remove-is-a-client-error-test
+  (testing "on MySQL a remove naming any schema is a 400 that reaches no driver method, which MySQL lacks"
     (mt/with-premium-features #{:workspaces}
       (do-with-provisioned-row
        :mysql [] []
        (fn [{:keys [db-id url]}]
          (let [calls (atom [])]
            (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls)]
-             (is (=? {:databases [{:input_schemas []}]}
-                     (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["anything"]})))
+             (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["anything"]})
              (is (= [] @calls)))))))))
 
 (deftest stale-provisioning-row-is-not-busy-test
@@ -207,9 +206,9 @@
                (mt/user-http-request-full-response :crowberto :post url {:database_id db-id :add ["b"] :remove ["a"]})
                (is (seq (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))))
 
-(deftest repeat-after-a-failed-grant-works-once-the-removed-schema-is-gone-test
+(deftest repeat-after-a-failed-grant-leaves-out-applied-removes-test
   (testing "after a failed grant took a removed schema out of the list, and that schema has since lost its synced
-            tables, the same request again applies the add instead of refusing the remove"
+            tables, the same request is refused (400), and the request without the applied remove applies the add"
     (mt/with-premium-features #{:workspaces}
       (do-with-provisioned-row
        :postgres ["a" "gone" "y"] ["a" "gone"]
@@ -223,7 +222,10 @@
                (is (<= 500 (:status (mt/user-http-request-full-response :crowberto :post url request))))
                (is (= ["a"] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id))))
              (t2/delete! :model/Table :db_id db-id :schema "gone")
-             (testing "the same request again succeeds and adds y"
+             (testing "the same request again is refused, naming the remove it already applied"
+               (is (re-find #"no synced tables in: gone\."
+                            (mt/user-http-request :crowberto :post 400 url request))))
+             (testing "without that remove, the request adds y"
                (is (=? {:databases [{:input_schemas ["a" "y"]}]}
-                       (mt/user-http-request :crowberto :post 200 url request)))
+                       (mt/user-http-request :crowberto :post 200 url (dissoc request :remove))))
                (is (= #{"a" "y"} @granted))))))))))

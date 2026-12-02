@@ -626,8 +626,9 @@ paths:
         (`POST /api/database/{id}/sync_schema` on the parent), and an empty schema cannot be added.
 
         Each schema in `add` is granted, and each in `remove` revoked, also when `input_schemas` already says so.
-        The request is safe to repeat, and repeating one that failed part-way repairs the access it left. A remove of
-        a schema that `input_schemas` does not name and that has no synced tables changes nothing. Revoking runs
+        The request is safe to repeat, and repeating one that failed part-way repairs the access it left. Before a
+        repeat, read the workspace and leave out the removes that `input_schemas` no longer names: a failed grant has
+        already applied them, and a remove of a name that is neither listed nor synced is a 400. Revoking runs
         first, so a failed grant never leaves a removed schema readable. When the revoke succeeds and a grant then
         fails, `input_schemas` drops the removed schemas and keeps the old ones, unless that would leave none; any
         other failure records nothing. A failed revoke on Redshift, ClickHouse or SQL Server keeps the revokes that
@@ -674,6 +675,8 @@ paths:
             - an added schema is a workspace output schema (`mb__isolation_*`);
             - an added schema has no synced tables on the parent: check the name; a schema whose tables were created
               since the parent's last sync needs that sync first;
+            - a removed schema is neither in `input_schemas` nor has synced tables, such as a misspelled name, or one
+              that a failed request already removed (read the workspace before a repeat);
             - a removed schema is the database's `output_namespace`;
             - the change leaves no input schema on a database that has schemas.
             - a `dry_run` query parameter, whatever its value. There is no dry run, so a request that asks for one

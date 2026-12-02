@@ -175,14 +175,14 @@
   An added schema must have tables that Metabase has synced from the database, as at create, and must not be a
   workspace output schema (`mb__isolation_*`). A schema created since the last sync needs a sync first
   (`POST /api/database/:id/sync_schema`), and an empty schema cannot be added. Each schema in `add` is granted, and
-  each in `remove` revoked, also when `input_schemas` already says so, so the request is safe to repeat. A remove of
-  a schema that `input_schemas` does not name and that has no synced tables changes nothing.
+  each in `remove` revoked, also when `input_schemas` already says so, so the request is safe to repeat.
 
   Refusals:
   - 400 for a router or destination database; for an add when the database is no longer eligible for workspaces (a
     remove still works with only the `database-enable-workspaces` setting off); for a schema in both lists; an added
-    schema that is a workspace output schema or has no synced tables; a removed schema that is the workspace's output
-    schema; a change that leaves no schema on a driver with schemas; and for a `dry_run` query parameter, whatever its
+    schema that is a workspace output schema or has no synced tables; a removed schema that `input_schemas` does not
+    name and that has no synced tables, a misspelling for one; a removed schema that is the workspace's output schema;
+    a change that leaves no schema on a driver with schemas; and for a `dry_run` query parameter, whatever its
     value: there is no dry run, so a client that expects one never changes grants by mistake.
   - 404 when the workspace does not exist or does not have the database.
   - 409 `workspace_busy` while a create or delete is running on the workspace, by the rule DELETE uses; 409
@@ -196,8 +196,9 @@
   A request that fails leaves `input_schemas` unchanged, except that when the revoke succeeds and a grant then fails,
   `input_schemas` drops the removed schemas, unless that would leave none. The warehouse may already have revoked or
   granted part of the change: a failed revoke on Redshift, ClickHouse or SQL Server keeps the revokes that ran. Repeat
-  the same request once the cause is fixed: that brings the workspace user's access back in line with
-  `input_schemas`.
+  the request once the cause is fixed: that brings the workspace user's access back in line with `input_schemas`.
+  First read the workspace, and leave out the removes that `input_schemas` no longer names: a failed grant has
+  already applied them, and a remove of a name that is neither listed nor synced is a 400.
 
   A remove guarantees that no grant made directly to the workspace user reads the schema. It does not take away what
   the user can read through PUBLIC or through a role it is a member of, as grant does not police those either."
