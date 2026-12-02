@@ -112,9 +112,32 @@
 
 (defn- check-channel
   [{:keys [channel target]}]
-  (case channel
-    "email" (check-email)
-    "slack" (check-slack target)))
+  (try
+    (case channel
+      "email" (check-email)
+      "slack" (check-slack target))
+    (catch Throwable e
+      (log/warnf e "Security Center notifications: couldn't check %s" channel)
+      "error")))
+
+(def ^:private check-timeout-ms
+  "How long the channels' checks may run together. Under the refresh timeout of the health checks, so a slow channel
+  doesn't lose the results of the others."
+  45000)
+
+(defn- check-channels
+  "The result of each of `channels`, checked at the same time: each check can wait for its own timeouts."
+  [channels]
+  (let [deadline (+ (System/currentTimeMillis) check-timeout-ms)]
+    (mapv (fn [{:keys [channel]} check]
+            (let [result (deref check (max 0 (- deadline (System/currentTimeMillis))) ::timeout)]
+              (if (= result ::timeout)
+                (do (future-cancel check)
+                    (log/warnf "Security Center notifications: the check of %s timed out" channel)
+                    "error")
+                result)))
+          channels
+          (mapv #(future (check-channel %)) channels))))
 
 (defn- same-channel?
   [a b]
@@ -154,8 +177,7 @@
   [previous :- [:maybe :map]]
   (let [now      (str (t/offset-date-time))
         channels (configured-channels)
-        ;; at the same time: each check can wait for its own timeouts
-        results  (mapv deref (mapv #(future (check-channel %)) channels))]
+        results  (check-channels channels)]
     {:channels (mapv (fn [channel result]
                        (u/prog1 (with-failure-times (assoc channel :result result)
                                   (m/find-first #(same-channel? channel %) (:channels previous))
@@ -179,6 +201,7 @@
     ["slack" "channel-archived"]  (tru "The Slack channel {0} is archived" target)
     ["slack" "missing-scope"]     (tru "The Slack app lacks a permission needed to check the channel {0}" target)
     ["slack" "not-cached"]        (tru "Couldn''t check {0}: it isn''t in the list of Slack channels Metabase can see. If it''s a private channel, make sure the Metabase bot is in it." target)
+    ["email" "error"]             (tru "Couldn''t check email. Check the server logs for the underlying error.")
     ["slack" "error"]             (tru "Couldn''t check Slack. Check the server logs for the underlying error.")
     (tru "Couldn''t check this channel. Check the server logs for the underlying error.")))
 

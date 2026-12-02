@@ -73,6 +73,19 @@
       "not-cached"        {:cached nil}
       "ok"                {:cached       {:id "U123", :type "user"}
                            :conversation (slack-error "channel_not_found" :slack/channel-not-found)}))
+  (testing "an unexpected error in one channel's check keeps the result of the other"
+    (mt/with-dynamic-fn-redefs [notification-channels/check-email (fn [] (throw (ex-info "boom" {})))]
+      (is (= {"email" "error", "slack" "ok"}
+             (results (probe! nil :slack-channel "#security"))))))
+  (testing "a check that outlasts the timeout reads as an error, and keeps the result of the other"
+    (let [release (promise)]
+      (try
+        (with-redefs [notification-channels/check-timeout-ms 100]
+          (mt/with-dynamic-fn-redefs [notification-channels/check-email (fn [] @release "ok")]
+            (is (= {"email" "error", "slack" "ok"}
+                   (results (probe! nil :slack-channel "#security"))))))
+        (finally
+          (deliver release true)))))
   (testing "the stored value survives the JSON round trip"
     (let [stored (probe! nil :slack-channel "#security" :smtp (MessagingException. "timeout"))]
       (is (mr/validate ::notification-channels/stored stored))
