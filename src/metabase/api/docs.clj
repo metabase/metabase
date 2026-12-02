@@ -104,7 +104,10 @@
                 (:value current)
 
                 (and error (not (retry-failed-build? failed-timer)))
-                (throw (ex-info "The OpenAPI spec build failed less than a minute ago" {} error))
+                (throw (ex-info (format "The OpenAPI spec build failed less than %d seconds ago"
+                                        (quot failed-build-retry-ms 1000))
+                                {}
+                                error))
 
                 :else
                 (try

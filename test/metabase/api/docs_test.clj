@@ -87,7 +87,7 @@
                  later-e (thrown handler)]
              (is (=? {:first-is-the-failure? true
                       :cause-is-the-failure? true
-                      :later-message         #"(?s).*less than a minute ago.*"}
+                      :later-message         #"(?s).*failed less than 60 seconds ago.*"}
                      {:first-is-the-failure? (identical? failure first-e)
                       :cause-is-the-failure? (identical? failure (ex-cause later-e))
                       :later-message         (ex-message later-e)})))))))))
@@ -107,14 +107,15 @@
               (run-requests true [true false false]))))))
 
 (deftest ^:parallel retry-failed-build?-test
-  (testing "a failed build is retried once a minute has passed"
-    (let [retry-after (fn [elapsed-ms]
+  (testing "a failed build is retried once the retry interval has passed"
+    (let [interval    @#'api.docs/failed-build-retry-ms
+          retry-after (fn [elapsed-ms]
                         (mt/with-dynamic-fn-redefs [u/since-ms (constantly elapsed-ms)]
                           (#'api.docs/retry-failed-build? (u/start-timer))))]
       (is (= [false false true]
-             (mapv retry-after [0 59999 60000]))))))
+             (mapv retry-after [0 (dec interval) interval]))))))
 
-(deftest ^:parallel json-handler-rebuilds-each-request-in-development-test
+(deftest ^:parallel json-handler-rebuilds-each-request-from-source-test
   (is (=? {:builds    2
            :responses [{:status 200, :body mock-spec} {:status 200, :body mock-spec}]}
           (run-requests false [false false]))))
@@ -156,15 +157,16 @@
                ;; The other requests must be waiting on the first build, not finding the cache already full.
                waited?       (await-blocked threads 3 10000)]
            (deliver finish true)
-           (is (=? {:started? true
-                    :waited?  true
-                    :builds   1
-                    :bodies   (repeat 4 mock-spec)}
-                   {:started? started?
-                    :waited?  waited?
-                    :builds   @calls
-                    :bodies   (for [request (cons first-request others)]
-                                (:body (decode-body (deref request 10000 ::timeout))))}))))))))
+           ;; Every request finishes before the build count is read, so a waiting request that built again counts.
+           (let [bodies (mapv #(:body (decode-body (deref % 10000 ::timeout))) (cons first-request others))]
+             (is (=? {:started? true
+                      :waited?  true
+                      :builds   1
+                      :bodies   (repeat 4 mock-spec)}
+                     {:started? started?
+                      :waited?  waited?
+                      :builds   @calls
+                      :bodies   bodies})))))))))
 
 (deftest ^:parallel json-handler-builds-the-cached-spec-in-english-test
   (testing "the first caller's locale does not decide the language of the spec every later caller gets"
@@ -202,38 +204,29 @@
       (cond-> result
         (map? result) (update :body #(json/decode+kw (if (string? %) % (slurp %))))))))
 
-(deftest openapi-json-serves-the-cached-spec-through-the-middleware-test
-  (testing "the cached JSON text is served through the server's middleware, and later requests reuse it"
-    (let [calls (atom 0)]
-      (do-with-mock-spec
-       true
-       #(swap! calls inc)
-       (fn []
-         (let [handler   (server-handler)
-               responses (doall (repeatedly 2 #(get-openapi-json handler)))]
-           (is (=? {:builds    1
-                    :responses [{:status  200
-                                 :headers {"Content-Type" "application/json; charset=utf-8"}
-                                 :body    mock-spec}
-                                {:status 200
-                                 :body   mock-spec}]}
-                   {:builds    @calls
-                    :responses responses}))))))))
-
-(deftest openapi-json-encodes-the-per-request-spec-through-the-middleware-test
-  (testing "from source, the spec map each request builds goes out as JSON"
-    (let [calls (atom 0)]
-      (do-with-mock-spec
-       false
-       #(swap! calls inc)
-       (fn []
-         (let [handler   (server-handler)
-               responses (doall (repeatedly 2 #(get-openapi-json handler)))]
-           (is (=? {:builds    2
-                    :responses [{:status  200
-                                 :headers {"Content-Type" #"application/json.*"}
-                                 :body    mock-spec}
-                                {:status 200
-                                 :body   mock-spec}]}
-                   {:builds    @calls
-                    :responses responses}))))))))
+(deftest openapi-json-through-the-middleware-test
+  (doseq [{:keys [label cache? builds content-type]}
+          [{:label        "from a jar, the cached JSON text is served, and later requests reuse it"
+            :cache?       true
+            :builds       1
+            :content-type "application/json; charset=utf-8"}
+           {:label        "from source, the spec map each request builds goes out as JSON"
+            :cache?       false
+            :builds       2
+            :content-type #"application/json.*"}]]
+    (testing label
+      (let [calls (atom 0)]
+        (do-with-mock-spec
+         cache?
+         #(swap! calls inc)
+         (fn []
+           (let [handler   (server-handler)
+                 responses (doall (repeatedly 2 #(get-openapi-json handler)))]
+             (is (=? {:builds    builds
+                      :responses [{:status  200
+                                   :headers {"Content-Type" content-type}
+                                   :body    mock-spec}
+                                  {:status 200
+                                   :body   mock-spec}]}
+                     {:builds    @calls
+                      :responses responses})))))))))
