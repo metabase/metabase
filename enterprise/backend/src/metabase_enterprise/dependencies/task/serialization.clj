@@ -2,6 +2,10 @@
   "Implements a task that keeps the SerializedEntities of the rows remote sync syncs current, see
   [[metabase-enterprise.dependencies.serialization]]."
   (:require
+   [clojurewerkz.quartzite.jobs :as jobs]
+   [clojurewerkz.quartzite.schedule.cron :as cron]
+   [clojurewerkz.quartzite.triggers :as triggers]
+   [metabase-enterprise.dependencies.models.serialized-entity :as models.serialized-entity]
    [metabase-enterprise.dependencies.serialization :as deps.serialization]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase-enterprise.dependencies.task.util :as task.util]
@@ -57,3 +61,30 @@
 
 (defmethod task/init! ::SerializeEntities [_]
   (task.util/init-job! job))
+
+(defn- refresh!
+  "Mark every SerializedEntity of every worktree stale and trigger the SerializeEntities job, when remote sync is on."
+  []
+  (when (premium-features/has-feature? :remote-sync)
+    (log/debug "Marking every SerializedEntity stale for the daily refresh")
+    (models.serialized-entity/mark-all-serialized-entities-stale!)
+    (trigger-serialization-job!)))
+
+(task/defjob RefreshSerializedEntities
+  "Export every row again once a day, which corrects a YAML that no write marked, such as one naming a User by an old
+  email."
+  {:saved-class    "metabase_enterprise.dependencies.task.serialization.RefreshSerializedEntities"
+   :concurrent?    false
+   :worktree-scope :main}
+  [_]
+  (refresh!))
+
+(defmethod task/init! ::RefreshSerializedEntities [_]
+  (task/schedule-task!
+   (jobs/build
+    (jobs/of-type RefreshSerializedEntities)
+    (jobs/with-identity (jobs/key "metabase.dependencies.task.serialization-refresh.job")))
+   (triggers/build
+    (triggers/with-identity (triggers/key "metabase.dependencies.task.serialization-refresh.trigger"))
+    (triggers/start-now)
+    (triggers/with-schedule (cron/cron-schedule (format "0 %d %d * * ? *" (rand-int 60) (rand-int 24)))))))

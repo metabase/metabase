@@ -4,17 +4,26 @@
    [clojure.test :refer :all]
    [environ.core :as env]
    [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.models.serialized-entity :as models.serialized-entity]
    [metabase-enterprise.dependencies.serialization :as deps.serialization]
    [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.dependencies.task.serialization :as task.serialization]
+   [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.timeline.models.timeline-event :as timeline-event]
    [metabase.users.models.user :as user]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -45,8 +54,10 @@
                                                   :time_matters false
                                                   :creator_id   (:id creator)}])
         (is (str/includes? (stored-yaml! :model/Timeline (:id timeline)) "name: Launch")))
-      (testing "email of user that exports refer to marks every row"
+      (testing "email of user that exports refer to reaches YAML with daily refresh"
         (user/update-users! [{:id (:id creator) :email "renamed@example.com"}])
+        (is (not (str/includes? (stored-yaml! :model/Card (:id question)) "renamed@example.com")))
+        (#'task.serialization/refresh!)
         (is (str/includes? (stored-yaml! :model/Card (:id question)) "renamed@example.com")))
       (testing "row that is no longer synced loses its SerializedEntity"
         (mt/with-temp [:model/Collection unsynced {:name "Unsynced" :location "/"}]
@@ -77,6 +88,90 @@
       (collection/delete-collections! [(:id resources)])
       (is (not (str/includes? (stored-yaml! :model/DataApp (:id app)) (:entity_id resources)))))))
 
+(deftest write-before-first-export-inserts-stale-row-test
+  (mt/with-premium-features #{:remote-sync}
+    (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
+                   :model/Collection unsynced {:name "Unsynced" :location "/"}
+                   :model/Card       question {:name "Question" :collection_id (:id synced)}
+                   :model/Card       other    {:name "Other" :collection_id (:id unsynced)}]
+      (t2/delete! :model/SerializedEntity :entity_type "Card" :entity_id [:in [(:id question) (:id other)]])
+      (card/update-cards! [{:id (:id question) :name "Renamed question"}
+                           {:id (:id other) :name "Renamed other"}])
+      (is (=? {:stale pos-int? :yaml nil}
+              (t2/select-one :model/SerializedEntity :entity_type "Card" :entity_id (:id question))))
+      (is (not (t2/exists? :model/SerializedEntity :entity_type "Card" :entity_id (:id other)))))))
+
+(deftest pinning-card-marks-dashboards-it-shifts-test
+  (mt/with-premium-features #{:remote-sync}
+    (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
+                   :model/Card       question  {:name "Question" :collection_id (:id synced)}
+                   :model/Dashboard  dashboard {:name "Dashboard" :collection_id (:id synced) :collection_position 1}]
+      (is (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) "collection_position: 1"))
+      (mt/user-http-request :crowberto :put 200 (str "card/" (:id question)) {:collection_position 1})
+      (is (= 2 (t2/select-one-fn :collection_position :model/Dashboard :id (:id dashboard))))
+      (is (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) "collection_position: 2")))))
+
+(deftest deleted-card-marks-dashboards-using-it-as-values-source-test
+  (mt/with-premium-features #{:remote-sync :dependencies}
+    (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
+                   :model/Card       source    {:name "Source" :collection_id (:id synced)}
+                   :model/Dashboard  dashboard {:name       "Dashboard"
+                                                :collection_id (:id synced)
+                                                :parameters [{:id                   "p"
+                                                              :name                 "P"
+                                                              :slug                 "p"
+                                                              :type                 :category
+                                                              :values_source_type   :card
+                                                              :values_source_config {:card_id (:id source)}}]}]
+      (task.util/drain! [task.dependency/run-batch-in-place!])
+      (is (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id source)))
+      (card/delete-cards! [(:id source)])
+      (is (not (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id source)))))))
+
+(deftest renamed-table-marks-cards-querying-it-test
+  (mt/with-premium-features #{:remote-sync :dependencies}
+    (mt/with-temp [:model/Database   database {:name "Warehouse"}
+                   :model/Table      table    {:db_id (:id database) :name "orders" :schema "public"}
+                   :model/Field      _        {:table_id (:id table) :name "id" :base_type :type/Integer}
+                   :model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}]
+      (let [mp       (lib-be/application-database-metadata-provider (:id database))
+            question (first (card/create-cards! [{:name          "Question"
+                                                  :collection_id (:id synced)
+                                                  :display       :table
+                                                  :creator_id    (mt/user->id :crowberto)
+                                                  :dataset_query (lib/query mp (lib.metadata/table mp (:id table)))
+                                                  :visualization_settings {}}]))]
+        (try
+          (task.util/drain! [task.dependency/run-batch-in-place!])
+          (is (str/includes? (stored-yaml! :model/Card (:id question)) "orders"))
+          (table/update-tables! [{:id (:id table) :name "archived_orders"}])
+          (is (str/includes? (stored-yaml! :model/Card (:id question)) "archived_orders"))
+          (finally
+            (card/delete-cards! [(:id question)])))))))
+
+(deftest drain-stops-at-time-limit-test
+  (with-redefs-fn {#'task.util/drain-millis 50}
+    (fn []
+      (is (= :limited (task.util/drain! [(constantly :worked)]))))))
+
+(deftest refused-store-counts-failure-of-its-row-only-test
+  (mt/with-premium-features #{:remote-sync}
+    (mt/with-temp [:model/Collection synced  {:name "Synced" :is_remote_synced true :location "/"}
+                   :model/Card       refused {:name "Refused" :collection_id (:id synced)}
+                   :model/Card       stored  {:name "Stored" :collection_id (:id synced)}]
+      (serialized-entities/drain!)
+      (card/update-cards! [{:id (:id refused) :name "Refused again"} {:id (:id stored) :name "Stored again"}])
+      (let [store! (mt/original-fn #'models.serialized-entity/store-serialized-entities!)]
+        (mt/with-dynamic-fn-redefs [models.serialized-entity/store-serialized-entities!
+                                    (fn [model id->columns id->stale]
+                                      (when (contains? id->columns (:id refused))
+                                        (throw (ex-info "Packet too large" {})))
+                                      (store! model id->columns id->stale))]
+          (serialized-entities/drain!)))
+      (is (=? {:terminal true :stale pos-int?}
+              (t2/select-one :model/SerializedEntity :entity_type "Card" :entity_id (:id refused))))
+      (is (str/includes? (stored-yaml! :model/Card (:id stored)) "Stored again")))))
+
 (deftest store-batches-bound-size-test
   (let [store-batches (var-get #'dependencies.db/store-batches)
         max-chars     (var-get #'dependencies.db/store-partition-chars)
@@ -88,9 +183,9 @@
       (is (= [(range 1 (inc max-ids)) [(inc max-ids)]]
              (store-batches (range 1 (+ 2 max-ids)) (constantly {:yaml "a"})))))))
 
-(deftest email-change-marks-rows-of-every-worktree-test
+(deftest database-rename-marks-rows-of-every-worktree-test
   (mt/with-premium-features #{:remote-sync}
-    (mt/with-temp [:model/User               user           {:email "before@example.com"}
+    (mt/with-temp [:model/Database           database       {:name "Before"}
                    :model/RemoteSyncWorktree {worktree :id} {:branch "other" :is_default false :creator_id (mt/user->id :rasta)}]
       (let [stale (fn [worktree-id]
                     (mdb/with-worktree-scope worktree-id
@@ -100,7 +195,7 @@
             (mdb/with-worktree-scope worktree-id
               (t2/insert! :model/SerializedEntity {:entity_type "Card" :entity_id 999999 :stale 0 :yaml "name: x"
                                                    :blob_id "0" :version "x"})))
-          (user/update-users! [{:id (:id user) :email "after@example.com"}])
+          (database/update-databases! [{:id (:id database) :name "After"}])
           (is (= [1 1] (mapv stale [1 worktree])))
           (finally
             (mdb/with-all-worktrees-scope
