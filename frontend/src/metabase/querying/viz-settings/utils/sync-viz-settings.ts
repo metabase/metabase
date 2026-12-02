@@ -263,13 +263,16 @@ function syncGraphDimensions(
     return settings;
   }
 
+  const syncedDimensions = syncColumnNames({
+    settings: graphDimensions,
+    newColumns,
+    oldColumns,
+  });
+
   return {
     ...settings,
-    "graph.dimensions": syncColumnNames({
-      settings: graphDimensions,
-      newColumns,
-      oldColumns,
-    }),
+    "graph.dimensions":
+      syncedDimensions.length < graphDimensions.length ? [] : syncedDimensions,
   };
 }
 
