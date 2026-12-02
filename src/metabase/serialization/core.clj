@@ -84,21 +84,16 @@
   update!]
  [serialization.files
   blob-id
-  entity-file-path
   entity-file-path?
   entity-file-paths
   entity-yaml
   file-namer
   legal-top-level-paths
-  parse-key
+  parse-entity-yaml
   read-resources
-  read-timestamps
-  replaced-top-level-paths
   resolve-storage-paths
   resource-files
-  serialization-deep-sort
   serialization-sorted-map
-  shared-top-level-paths
   slugify-name
   without-resources
   yaml-content
@@ -162,8 +157,10 @@
   link-card-model->toucan-model
   visualization-settings-transform]
  [serialization.spec
+  children
   columns
   identity-columns
+  parent
   spec
   spec-of]
  [serialization.transform

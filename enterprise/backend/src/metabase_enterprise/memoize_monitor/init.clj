@@ -8,7 +8,7 @@
 
   - `:metabase-memoize/cache-size`             -- number of entries
 
-  OSS-only builds get no memoize-cache telemetry.
+  It is an enterprise feature, so OSS-only builds get no memoize-cache telemetry.
 
   Only caches built with [[clojure.core.memoize]] (`memo`, `ttl`, and
   [[metabase.app-db.core/memoize-for-application-db]], which is built on `memo`) can be measured, because their
