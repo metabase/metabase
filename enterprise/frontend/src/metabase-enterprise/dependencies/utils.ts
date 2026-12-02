@@ -164,6 +164,14 @@ function getCardLinkUrl(
     : Urls.card({ id, name, type });
 }
 
+function getCardCollectionUrl(collection: Collection): string {
+  return isLibraryCollection(collection)
+    ? Urls.dataStudioLibrary({
+        expandedIds: getCollectionPathAsArray(collection),
+      })
+    : Urls.collection(collection);
+}
+
 export function getNodeLink(node: DependencyNode): NodeLink | null {
   switch (node.type) {
     case "card":
@@ -287,7 +295,7 @@ export function getNodeLocationInfo(
           links: [
             {
               label: node.data.collection.name,
-              url: Urls.collection(node.data.collection),
+              url: getCardCollectionUrl(node.data.collection),
             },
           ],
         };

@@ -312,6 +312,32 @@ describe("getNodeLink", () => {
       });
       expect(getNodeLink(node)?.url).toBe("/metric/1-my-metric");
     });
+
+    it("should link metric's library collection to Data Studio library", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          dashboard: null,
+          document: null,
+          collection: createMockCollection({
+            id: 7,
+            name: "Metrics",
+            type: "library-metrics",
+            location: "/5/",
+          }),
+        }),
+      });
+      expect(getNodeLocationInfo(node)).toEqual({
+        icon: "collection",
+        links: [
+          {
+            label: "Metrics",
+            url: "/data-studio/library?expandedId=5&expandedId=7",
+          },
+        ],
+      });
+    });
   });
 });
 
