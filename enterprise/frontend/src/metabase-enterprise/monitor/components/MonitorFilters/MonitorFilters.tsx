@@ -34,9 +34,10 @@ const CUSTOM_RANGE_DEFAULT: Record<
   relative: "past30days~",
 };
 
-type ConversationDateFilterProps = {
+type MonitorDateFilterProps = {
   value: string | null;
   onChange: (val: string) => void;
+  width: number;
 };
 
 function getShortcutStartDate(value: string): dayjs.Dayjs | null {
@@ -50,10 +51,7 @@ function getShortcutStartDate(value: string): dayjs.Dayjs | null {
     .startOf(parsed.unit);
 }
 
-function ConversationDateFilter({
-  value,
-  onChange,
-}: ConversationDateFilterProps) {
+function MonitorDateFilter({ value, onChange, width }: MonitorDateFilterProps) {
   const [activeDropdown, setActiveDropdown] =
     useState<ActiveDropdown>("default");
   const retentionDays = useSetting("ai-usage-max-retention-days");
@@ -172,13 +170,13 @@ function ConversationDateFilter({
           onSearchChange={() => {}}
           onOptionSubmit={handleSelect}
           onDropdownOpen={() => setActiveDropdown("default")}
-          w={FILTER_WIDTH}
+          w={width}
           bdrs="xs"
           allowDeselect={false}
           leftSection={<Icon name="calendar" />}
           title={displayLabel}
           styles={{ groupLabel: { display: "none" } }}
-          data-testid="conversation-filters-date-select"
+          data-testid="monitor-filters-date-select"
         />
       </Popover.Target>
       <Popover.Dropdown>
@@ -212,37 +210,45 @@ type GroupFilter = SelectFilter & {
   noFilterValue: string;
 };
 
-type ConversationFiltersProps = {
+type MonitorFiltersProps = {
   date: string | null;
   onDateChange: (val: string) => void;
   // Each filter shows only when it's passed.
   userFilter?: SelectFilter;
   groupFilter?: GroupFilter;
   tenantFilter?: SelectFilter;
+  /** Rendered first, before the Tenant select — for a caller's own filters that lead the bar. */
+  leadingFilter?: ReactNode;
   /** Rendered right after the Group select, before User/Date — for a caller-specific filter that
    * belongs grouped with Group rather than after the rest of this shared bar. */
   extraFilter?: ReactNode;
+  /** The width of each select, for a page that fits more filters in a row. */
+  filterWidth?: number;
 };
 
-export function ConversationFilters({
+export function MonitorFilters({
   date,
   onDateChange,
   userFilter,
   groupFilter,
   tenantFilter,
+  leadingFilter,
   extraFilter,
-}: ConversationFiltersProps) {
+  filterWidth = FILTER_WIDTH,
+}: MonitorFiltersProps) {
   return (
     <Flex gap="sm" wrap="wrap" align="center">
+      {leadingFilter}
       {tenantFilter && (
         <Select
           data={[{ value: "", label: t`All tenants` }, ...tenantFilter.options]}
           value={tenantFilter.value ?? ""}
           onChange={(val) => tenantFilter.onChange(val === "" ? null : val)}
           searchable
-          w={FILTER_WIDTH}
+          w={filterWidth}
           bdrs="xs"
-          data-testid="conversation-filters-tenant-select"
+          aria-label={t`Tenant`}
+          data-testid="monitor-filters-tenant-select"
         />
       )}
       {groupFilter && (
@@ -254,9 +260,10 @@ export function ConversationFilters({
             groupFilter.onChange(val === groupFilter.noFilterValue ? null : val)
           }
           searchable
-          w={FILTER_WIDTH}
+          w={filterWidth}
           bdrs="xs"
-          data-testid="conversation-filters-group-select"
+          aria-label={t`Group`}
+          data-testid="monitor-filters-group-select"
         />
       )}
       {extraFilter}
@@ -266,12 +273,17 @@ export function ConversationFilters({
           value={userFilter.value ?? ""}
           onChange={(val) => userFilter.onChange(val === "" ? null : val)}
           searchable
-          w={FILTER_WIDTH}
+          w={filterWidth}
           bdrs="xs"
-          data-testid="conversation-filters-user-select"
+          aria-label={t`User`}
+          data-testid="monitor-filters-user-select"
         />
       )}
-      <ConversationDateFilter value={date} onChange={onDateChange} />
+      <MonitorDateFilter
+        value={date}
+        onChange={onDateChange}
+        width={filterWidth}
+      />
     </Flex>
   );
 }

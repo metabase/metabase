@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { Skeleton, useMantineTheme } from "metabase/ui";
+import { useAdhocBreakoutQuery } from "metabase-enterprise/monitor/hooks/useAdhocBreakoutQuery";
 import type {
   CardMetadata,
   MetadataProvider,
@@ -12,7 +13,6 @@ import type { VisualizationDisplay } from "metabase-types/api";
 
 import { BreakoutChartCard } from "../../metabot-analytics/components/ConversationStatsPage/BreakoutChartCard";
 import { mapBreakoutDimension } from "../../metabot-analytics/components/ConversationStatsPage/breakout-raw-series";
-import { useAdhocBreakoutQuery } from "../../metabot-analytics/hooks/useAdhocBreakoutQuery";
 import type { McpFilters } from "../query-utils";
 import {
   buildCountBreakoutQuery,
