@@ -139,13 +139,21 @@
                                          parameters (assoc :parameters parameters))]
                                       {:dashcard_id dashcard-id})))]
         (testing "without values from the frontend"
-          (is (=? #"(?s).*\| 6 \|.*A variable uses its default.*" (run nil))))
+          (is (=? #"(?s).*\| 6 \|.*can use its default.*" (run nil))))
         (testing "for a filter marked `value_unknown`"
-          (is (=? #"(?s).*\| 6 \|.*value_unknown.*A variable uses its default.*" (run []))))
+          (is (=? #"(?s).*\| 6 \|.*value_unknown.*can use its default.*" (run []))))
         (testing "a cleared filter applies no value, not the variable's default"
           (is (= 100 (count-shown (run [{:id "price", :value nil}])))))
         (testing "a value on screen replaces the default"
-          (is (= 22 (count-shown (run [{:id "price", :value [1]}])))))))))
+          (is (= 22 (count-shown (run [{:id "price", :value [1]}])))))))
+    (testing "and so does a SQL question that the card reads, which no dashboard filter reaches"
+      (mt/with-temp [:model/Card          {sql-id :id}       {:dataset_query (native-venues-count)}
+                     :model/Card          {card-id :id}      {:dataset_query (let [mp (mt/metadata-provider)]
+                                                                               (lib/query mp (lib.metadata/card mp sql-id)))}
+                     :model/Dashboard     {dashboard-id :id} {}
+                     :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+        (is (=? #"(?s).*\| 6 \|.*can use its default.*"
+                (:output (run-card! [{:type "dashboard", :id dashboard-id}] {:dashcard_id dashcard-id}))))))))
 
 (deftest text-filter-ignores-case-test
   (testing "a contains filter matches as the dashboard runs it, ignoring case"

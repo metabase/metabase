@@ -83,17 +83,19 @@
 
 (defn- check-questions-read!
   "Refuse unless the current user can read every saved question that `card` reads, and none of them, nor `card`,
-   is SQL that Metabot saved."
+   is SQL that Metabot saved. Returns those questions."
   [dashcard-id card]
   (let [questions (some-> (:dataset_query card) not-empty run-query/saved-questions-read)]
     ;; Checked first, so that the refusal of Metabot's SQL says nothing about a question the user can't read
     (when-not (and (every? some? questions) (every? mi/can-read? (t2/hydrate (vec questions) :can_read)))
       (no-permission! {:dashcard-id dashcard-id}))
     (when (some run-query/metabot-sql-card? (cons card questions))
-      (metabot-sql-card! {:dashcard-id dashcard-id}))))
+      (metabot-sql-card! {:dashcard-id dashcard-id}))
+    questions))
 
 (defn- runnable-dashcard
-  "The map `{:dashboard :dashcard :card}` for `dashcard-id` on the dashboard with `dashboard-id`.
+  "The map `{:dashboard :dashcard :card :questions}` for `dashcard-id` on the dashboard with `dashboard-id`, where
+   `:questions` are the saved questions the card reads.
    Refuses a dashcard the user can't see, and one with no question.
    Refuses a question that reads a question the user can't read, or that holds or reads SQL that Metabot saved."
   [dashboard-id dashcard-id]
@@ -108,10 +110,10 @@
     (when (or (:action_id dashcard) (nil? (:card_id dashcard)))
       (dashcard-not-runnable! {:dashcard-id dashcard-id}))
     (let [card (metabot.db/card (:card_id dashcard))]
-      (check-questions-read! dashcard-id card)
       {:dashboard dashboard
        :dashcard  dashcard
-       :card      card})))
+       :card      card
+       :questions (check-questions-read! dashcard-id card)})))
 
 (defn- filter-values
   "The filter values of the viewed dashboard `item` for the filters `dashboard` has, as the dashboard's runner takes
@@ -183,15 +185,15 @@
                          " not listed here.")]))))))
 
 (defn- variable-defaults-note
-  "The line saying that a variable of `card`'s SQL uses its default value when no filter value reaches it, or nil
-   when none of its variables has one."
-  [card]
-  ;; The query processor applies a variable's default when no filter targets it, or when the filter sent no value.
-  ;; A cleared filter sends a value, which applies no value instead, unless the variable is required.
-  (when (some #(some? (:default %)) (some-> (:dataset_query card) not-empty lib/template-tags))
-    (str "This card is a SQL question, and some of its variables have default values. A variable uses its default"
-         " when no dashboard filter is connected to it, or when the connected filter's value is unknown, so these rows"
-         " can be filtered by that default.")))
+  "The line saying that the SQL of `questions`, the card and the saved questions it reads, can use the default
+   values of its variables, or nil when no variable of theirs has one."
+  [questions]
+  ;; The query processor applies a variable's default when no filter value targets it, which is always so for a
+  ;; question the card reads, and also when a cleared filter targets a required variable. A cleared filter on an
+  ;; optional variable turns it off instead.
+  (when (some #(some? (:default %)) (mapcat #(some-> (:dataset_query %) not-empty lib/template-tags) questions))
+    (str "This card reads SQL whose variables have default values. A variable that gets no value from a dashboard"
+         " filter can use its default, so these rows can be filtered by it even where no filter value is listed.")))
 
 (defn- combined-note
   "The line saying that only `card` ran, when `dashcard` shows more than one question on the user's screen, or nil.
@@ -222,7 +224,7 @@
     (cond
       (nil? item)                 (no-viewed-dashboard! {})
       (not (pos-int? (:id item))) (automatic-dashboard! {}))
-    (let [{:keys [dashboard dashcard card] :as runnable} (runnable-dashcard (:id item) dashcard_id)
+    (let [{:keys [dashboard dashcard card questions] :as runnable} (runnable-dashcard (:id item) dashcard_id)
           values                                         (filter-values item dashboard)
           page                                           (run-query/do-with-run-errors
                                                           #(no-permission! {:dashcard-id dashcard_id})
@@ -237,7 +239,7 @@
            [["dashcard_id" dashcard_id] [(str card-type "_id") (:id card)]]
            page
            {:notes [(filters-note dashboard dashcard card values)
-                    (variable-defaults-note card)
+                    (variable-defaults-note (cons card questions))
                     (combined-note dashcard card card-type)
                     (pivot-note card)
                     (format "Link to the %s as `metabase://%s/%d`." card-type card-type (:id card))]})]
