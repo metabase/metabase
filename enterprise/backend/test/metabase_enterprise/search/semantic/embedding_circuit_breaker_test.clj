@@ -372,10 +372,16 @@
   (let [state (recovery-state :claim (Object.), :last-start-ns 0, :delay-ms (* 30 60 1000), :failures 5)
         idle  @(recovery-state)]
     (with-redefs [embedding-health/recovery-state state]
-      (#'embedding-health/reset-recovery-on-close! :half-open)
-      (is (= 5 (:failures @state)))
-      (#'embedding-health/reset-recovery-on-close! :closed)
-      (is (= idle @state)))))
+      (mt/with-dynamic-fn-redefs [semantic.embedding/embedder-circuit-untrusted? (constantly true)]
+        (testing "another endpoint's breaker closing leaves the configured one's pending trial alone"
+          (#'embedding-health/reset-recovery-on-close! :closed)
+          (is (= 5 (:failures @state)))
+          (is (some? (:claim @state)))))
+      (mt/with-dynamic-fn-redefs [semantic.embedding/embedder-circuit-untrusted? (constantly false)]
+        (#'embedding-health/reset-recovery-on-close! :half-open)
+        (is (= 5 (:failures @state)))
+        (#'embedding-health/reset-recovery-on-close! :closed)
+        (is (= idle @state))))))
 
 (deftest ^:synchronized a-new-outage-does-not-wait-for-a-trial-from-before-the-close-test
   (testing "traffic closes the breaker while a backed-off trial is pending, and it reopens before that trial fires"
@@ -389,7 +395,8 @@
           [semantic.embedding/embedder-circuit-untrusted? (constantly true)
            embedding-health/run-recovery-probe!           #(swap! probes inc)
            embedding-health/schedule-recovery!            (fn [f delay-ms] (swap! scheduled conj [f delay-ms]))]
-          (#'embedding-health/reset-recovery-on-close! :closed)
+          (mt/with-dynamic-fn-redefs [semantic.embedding/embedder-circuit-untrusted? (constantly false)]
+            (#'embedding-health/reset-recovery-on-close! :closed))
           (#'embedding-health/request-recovery-on-open! :open)
           (testing "the new outage schedules its own trial at the base delay"
             (is (= [30000] (map second @scheduled))))

@@ -161,10 +161,12 @@
     (memoize/memo-clear! embedding-service-reachable?*)))
 
 (defn- reset-recovery-on-close!
-  "On close, start recovery afresh: drop the backoff, the cooldown and any pending trial's claim, so a later outage
-  schedules its own trial at the base delay instead of waiting out this one's."
+  "When the configured embedder's breaker closes, start recovery afresh: drop the backoff, the cooldown and any
+  pending trial's claim, so a later outage schedules its own trial at the base delay instead of waiting out this
+  one's. Every endpoint's breaker runs this hook, and recovery serves only the configured one, so a close
+  elsewhere, while the configured breaker is still untrusted, leaves its pending trial alone."
   [state]
-  (when (= :closed state)
+  (when (and (= :closed state) (not (embedding/embedder-circuit-untrusted?)))
     (reset! recovery-state initial-recovery-state)))
 
 (defn- request-recovery-on-open! [state]
