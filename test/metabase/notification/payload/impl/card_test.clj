@@ -892,6 +892,11 @@
             (fn [emails]
               (is (= 11 (email->attachment-line-count (first emails)))))}))))))
 
+(defn- latest-run-id
+  [notification-id]
+  (or (t2/select-one-pk :model/TaskRun :notification_id notification-id {:order-by [[:id :desc]]})
+      (throw (ex-info "No task run found" {:notification-id notification-id}))))
+
 (deftest audit-alert-send-event-test
   (testing "When we send an alert, we also log the event:"
     (mt/when-ee-evailable
@@ -908,7 +913,47 @@
                   :model_id (:id notification)
                   :details  {:recipients [{:id (mt/user->id :rasta)}
                                           "ngoc@metabase.com"]
-                             :filters    nil}}
+                             :filters    nil
+                             :status     "delivered"
+                             :run_id     (latest-run-id (:id notification))}}
+                 (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
+
+(deftest audit-alert-send-event-failed-test
+  (testing "When no message of an alert went out, the alert-send event is logged with status failed"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:audit-app}
+       (notification.tu/with-card-notification
+         [notification {:handlers [{:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :rasta)}]}]}]
+         (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [_ _ _ _]
+                                                                                {:message "SMTP is down"})]
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                 (notification/send-notification! notification :notification/sync? true))))
+         (is (=? {:topic   :alert-send
+                  :details {:recipients [{:id (mt/user->id :rasta)}]
+                            :status     "failed"
+                            :run_id     (latest-run-id (:id notification))}}
+                 (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
+
+(deftest audit-alert-send-event-partial-test
+  (testing "When one handler of an alert delivered and another failed, the alert-send event is logged with status partial"
+    (mt/when-ee-evailable
+     (mt/with-premium-features #{:audit-app}
+       (notification.tu/with-card-notification
+         [notification {:handlers [{:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :rasta)}]}
+                                   {:channel_type :channel/email
+                                    :recipients   [{:type    :notification-recipient/user
+                                                    :user_id (mt/user->id :lucky)}]}]}]
+         (let [rasta?   (fn [handler] (some #(= (mt/user->id :rasta) (:user_id %)) (:recipients handler)))
+               refused! (fn [_ _ handler _] (when (rasta? handler) {:message "SMTP is down"}))]
+           (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! refused!]
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                   (notification/send-notification! notification :notification/sync? true)))))
+         (is (=? {:topic   :alert-send
+                  :details {:status "partial"}}
                  (mt/latest-audit-log-entry :alert-send (:id notification)))))))))
 
 (deftest ^:parallel progress-value-column-test

@@ -9,6 +9,7 @@
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.payload.impl.dashboard :as notification.dashboard]
    [metabase.notification.send :as notification.send]
+   [metabase.task-history.core :as task-history]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.visualization-settings.ui-logic :as ui-logic]))
@@ -76,7 +77,8 @@
 (mu/defmethod notification.send/do-after-notification-sent :notification/card
   [{:keys [id creator_id handlers] :as notification-info} :- ::models.notification/FullyHydratedNotification
    notification-payload
-   skipped?]
+   skipped?
+   delivery-status]
   (when (and (-> notification-info :payload :send_once)
              (not skipped?))
     (log/info "Archiving due to send_once")
@@ -91,4 +93,6 @@
                            {:id      id
                             :user-id creator_id
                             :object  {:recipients (notification.dashboard/handlers->audit-recipients handlers)
-                                      :filters    (-> notification-info :alert :parameters)}})))
+                                      :filters    (-> notification-info :alert :parameters)
+                                      :status     delivery-status
+                                      :run_id     (task-history/current-run-id)}})))

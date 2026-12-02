@@ -184,12 +184,25 @@
     notification-info))
 
 (defmulti do-after-notification-sent
-  "Performs post-notification actions based on the notification type."
-  {:arglists '([notification-info notification-payload skipped?])}
-  (fn [notification-info _notification-payload _skipped?]
+  "Runs after the handlers of a send, by `:payload_type`: also when the send was skipped or failed, and before the
+  send throws its delivery failure. `skipped?` is true when the payload gave a skip reason and no handler ran.
+  `delivery-status` is `:failed` when a message failed or a handler failed to render, and no message was delivered;
+  `:partial` when such a failure happened and at least one message was delivered; and `:delivered` otherwise, also
+  for a skipped send. A message is one item that `channel/render-notification` returned, for example one email to
+  several recipients; it counts as delivered when `channel/send!` returned for it."
+  {:arglists '([notification-info notification-payload skipped? delivery-status])}
+  (fn [notification-info _notification-payload _skipped? _delivery-status]
     (:payload_type notification-info)))
 
-(defmethod do-after-notification-sent :default [_notification-info _notification-payload _skipped?] nil)
+(defmethod do-after-notification-sent :default [_notification-info _notification-payload _skipped? _delivery-status]
+  nil)
+
+(defn- delivery-status
+  [failures delivered]
+  (cond
+    (empty? failures) :delivered
+    (zero? delivered) :failed
+    :else             :partial))
 
 (def ^:private payload-labels         (for [payload-type (keys (methods notification.payload/payload))]
                                         {:payload-type payload-type}))
@@ -231,7 +244,8 @@
         (let [hydrated-notification (-> (hydrate-notification notification-info)
                                         (update :handlers models.notification/remove-disallowed-email-recipients))
               handlers              (:handlers hydrated-notification)
-              failures              (volatile! [])]
+              failures              (volatile! [])
+              delivered             (volatile! 0)]
           (task-history/with-task-history {:task          "notification-send"
                                            :task_details {:notification_id       id
                                                           :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}
@@ -260,15 +274,17 @@
                                       (handler->channel-name handler)
                                       (-> handler :template :id))
                           (doseq [message messages]
-                            (when-let [error (channel-send-retrying! id payload_type handler message)]
-                              (vswap! failures conj (handler-failure handler error)))))
+                            (if-let [error (channel-send-retrying! id payload_type handler message)]
+                              (vswap! failures conj (handler-failure handler error))
+                              (vswap! delivered inc))))
                         (catch Exception e
                           (log/errorf "Error sending to channel %s: %s" (handler->channel-name handler) (failure-message e))
                           (vswap! failures conj (handler-failure handler (failure-error e))))
                         (finally
                           (channel/delete-attachment-dir! attachment-dir)))))
                   (log/info "Done processing notification")))
-              (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason))
+              (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason)
+                                          (delivery-status @failures @delivered))
               (throw-when-handlers-failed id @failures)
               (analytics/inc! :metabase-notification/send-ok {:payload-type payload_type})
               (if skip-reason

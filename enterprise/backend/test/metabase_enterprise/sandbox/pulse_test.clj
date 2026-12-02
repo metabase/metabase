@@ -16,7 +16,8 @@
    [metabase.pulse.send :as pulse.send]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (use-fixtures :each (fn [thunk]
                       (notification.tu/with-send-notification-sync
@@ -39,6 +40,11 @@
     (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
       (let [pulse (models.pulse/retrieve-pulse pulse)]
         (-> (notification.payload.execute/execute-card (:creator_id pulse) (-> pulse :cards first :id)) :result)))))
+
+(defn- latest-run-id
+  [dashboard-id]
+  (or (t2/select-one-pk :model/TaskRun :entity_type "dashboard" :entity_id dashboard-id {:order-by [[:id :desc]]})
+      (throw (ex-info "No task run found" {:dashboard-id dashboard-id}))))
 
 (deftest dashboard-subscription-send-event-test
   (testing "When we send a pulse, we also log the event:"
@@ -66,8 +72,39 @@
                     :model    "Pulse"
                     :model_id (:id pulse)
                     :details  {:recipients [(select-keys (mt/fetch-user :rasta) [:id :email :first_name :last_name])]
-                               :filters    []}}
+                               :filters    []
+                               :status     "delivered"
+                               :run_id     (latest-run-id (:id dashboard))}}
                    (mt/latest-audit-log-entry :subscription-send (:id pulse))))))))))
+
+(deftest dashboard-subscription-send-event-failed-test
+  (testing "When no message of a dashboard subscription went out, the subscription-send event is logged with status failed"
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-temp
+        [:model/Card                  pulse-card {:dataset_query (mt/mbql-query venues {:limit 1})}
+         :model/Dashboard             dashboard {:name "Test Dashboard"}
+         :model/Pulse                 pulse {:creator_id (mt/user->id :crowberto)
+                                             :name "Test Pulse"
+                                             :alert_condition "rows"
+                                             :dashboard_id (:id dashboard)}
+         :model/PulseCard             _ {:pulse_id (:id pulse)
+                                         :card_id (:id pulse-card)}
+         :model/PulseChannel          pc {:channel_type :email
+                                          :pulse_id     (:id pulse)
+                                          :enabled      true}
+         :model/PulseChannelRecipient _ {:pulse_channel_id (:id pc)
+                                         :user_id          (mt/user->id :rasta)}]
+        (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
+          (mt/with-fake-inbox
+            (mt/with-dynamic-fn-redefs [notification.send/channel-send-retrying! (fn [_ _ _ _]
+                                                                                   {:message "SMTP is down"})]
+              (mt/with-test-user :lucky
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to deliver"
+                                      (pulse.send/send-pulse! pulse)))))
+            (is (=? {:topic   :subscription-send
+                     :details {:status "failed"
+                               :run_id (latest-run-id (:id dashboard))}}
+                    (mt/latest-audit-log-entry :subscription-send (:id pulse))))))))))
 
 (deftest e2e-sandboxed-pulse-test
   (testing "Sending Pulses w/ sandboxing, end-to-end"
