@@ -733,12 +733,12 @@ describe("syncVizSettingsWithQuery", () => {
         createQuery("CREATED_AT"),
       );
       expect(newSettings).toEqual({
-        "graph.dimensions": [],
+        "graph.dimensions": ["TAX"],
         "graph.metrics": ["count"],
       });
     });
 
-    it("should drop all dimensions when one of two breakouts is replaced", () => {
+    it("should replace removed breakout in dimensions when one of two breakouts is replaced", () => {
       const createQuery = (breakoutName: string) =>
         Lib.createTestQuery(SAMPLE_PROVIDER, {
           stages: [
@@ -763,7 +763,37 @@ describe("syncVizSettingsWithQuery", () => {
         createQuery("TAX"),
       );
       expect(newSettings).toEqual({
-        "graph.dimensions": [],
+        "graph.dimensions": ["CREATED_AT", "TOTAL"],
+        "graph.metrics": ["count"],
+      });
+    });
+
+    it("should keep swapped dimension order when series breakout is replaced", () => {
+      const createQuery = (breakoutName: string) =>
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [{ type: "operator", operator: "count", args: [] }],
+              breakouts: [
+                { type: "column", name: breakoutName },
+                { type: "column", name: "QUANTITY" },
+              ],
+            },
+          ],
+        });
+      const oldSettings = createMockVisualizationSettings({
+        "graph.dimensions": ["QUANTITY", "CREATED_AT"],
+        "graph.metrics": ["count"],
+      });
+
+      const newSettings = syncVizSettingsWithQuery(
+        oldSettings,
+        createQuery("TAX"),
+        createQuery("CREATED_AT"),
+      );
+      expect(newSettings).toEqual({
+        "graph.dimensions": ["QUANTITY", "TAX"],
         "graph.metrics": ["count"],
       });
     });

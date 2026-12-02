@@ -23,6 +23,7 @@ export type ColumnInfo = {
   key: string;
   name: string;
   isAggregation?: boolean;
+  isBreakout?: boolean;
 };
 
 export function syncVizSettingsWithQuery(
@@ -100,6 +101,7 @@ function getReturnedColumns(query: Lib.Query): ColumnInfo[] {
       key: Lib.columnKey(column),
       name: columnInfo.name,
       isAggregation: columnInfo.isAggregation,
+      isBreakout: columnInfo.isBreakout,
     };
   });
 }
@@ -263,11 +265,20 @@ function syncGraphDimensions(
     return settings;
   }
 
-  const syncedDimensions = syncColumnNames({
+  const keptDimensions = syncColumnNames({
     settings: graphDimensions,
     newColumns,
     oldColumns,
   });
+  const syncedDimensions =
+    keptDimensions.length < graphDimensions.length
+      ? syncColumnNames({
+          settings: graphDimensions,
+          newColumns,
+          oldColumns,
+          shouldCreateSetting: (column) => column.isBreakout,
+        })
+      : keptDimensions;
 
   return {
     ...settings,
