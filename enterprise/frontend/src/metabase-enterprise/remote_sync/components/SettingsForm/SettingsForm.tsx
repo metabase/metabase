@@ -46,6 +46,7 @@ import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
 import {
   type SyncableCollections,
+  useNonDefaultWorktrees,
   useSettingsFormValues,
   useSyncableCollections,
 } from "./hooks";
@@ -60,19 +61,29 @@ type SettingsFormProps = {
 export function SettingsForm(props: SettingsFormProps) {
   const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
   const syncableCollections = useSyncableCollections();
+  const nonDefaultWorktrees = useNonDefaultWorktrees();
 
-  if (isLoadingSettings || syncableCollections.isLoading) {
+  if (
+    isLoadingSettings ||
+    syncableCollections.isLoading ||
+    nonDefaultWorktrees.isLoading
+  ) {
     return <Loader />;
   }
 
   return (
-    <LoadedSettingsForm {...props} syncableCollections={syncableCollections} />
+    <LoadedSettingsForm
+      {...props}
+      syncableCollections={syncableCollections}
+      hasNonDefaultWorktrees={nonDefaultWorktrees.hasNonDefaultWorktrees}
+    />
   );
 }
 
 type LoadedSettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
   syncableCollections: SyncableCollections;
+  hasNonDefaultWorktrees: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
 };
@@ -80,6 +91,7 @@ type LoadedSettingsFormProps = {
 function LoadedSettingsForm({
   triggeredFrom,
   syncableCollections: { library, regularCollections, tenantCollections },
+  hasNonDefaultWorktrees,
   onSaved,
   onCancel,
 }: LoadedSettingsFormProps) {
@@ -144,12 +156,14 @@ function LoadedSettingsForm({
               <PageFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                hasNonDefaultWorktrees={hasNonDefaultWorktrees}
               />
             ))
             .with("data-studio", () => (
               <ModalFormBody
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
+                hasNonDefaultWorktrees={hasNonDefaultWorktrees}
                 onCancel={onCancel}
               />
             ))
@@ -176,11 +190,13 @@ function LoadedSettingsForm({
 type PageFormBodyProps = {
   regularCollections: SyncableCollection[];
   tenantCollections: SyncableCollection[];
+  hasNonDefaultWorktrees: boolean;
 };
 
 function PageFormBody({
   regularCollections,
   tenantCollections,
+  hasNonDefaultWorktrees,
 }: PageFormBodyProps) {
   return (
     <Form>
@@ -190,7 +206,7 @@ function PageFormBody({
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <SyncTypeRadioGroup />
+          <SyncTypeRadioGroup hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
         </SettingsSection>
         <SettingsSection
           title={t`Connect to a repository`}
@@ -220,18 +236,23 @@ function PageFormBody({
 type ModalFormBodyProps = {
   regularCollections: SyncableCollection[];
   tenantCollections: SyncableCollection[];
+  hasNonDefaultWorktrees: boolean;
   onCancel?: () => void;
 };
 
 function ModalFormBody({
   regularCollections,
   tenantCollections,
+  hasNonDefaultWorktrees,
   onCancel,
 }: ModalFormBodyProps) {
   return (
     <Form>
       <Stack gap="lg">
-        <SyncTypeRadioGroup label={t`How do you want to sync with git?`} />
+        <SyncTypeRadioGroup
+          label={t`How do you want to sync with git?`}
+          hasNonDefaultWorktrees={hasNonDefaultWorktrees}
+        />
         <ConnectionSection />
         <SyncSection
           regularCollections={regularCollections}

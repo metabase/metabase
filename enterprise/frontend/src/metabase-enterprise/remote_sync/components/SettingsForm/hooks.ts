@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useListCollectionItemsQuery } from "metabase/api";
 import { useSelector } from "metabase/redux";
 import { getSettings, useSetting } from "metabase/settings";
+import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type {
   CollectionItem,
   ListCollectionItemsRequest,
@@ -60,6 +61,23 @@ export function useSyncableCollections(): SyncableCollections {
     isLoadingCollections,
     isLoadingTenantCollections,
   ]);
+}
+
+export type NonDefaultWorktrees = {
+  isLoading: boolean;
+  hasNonDefaultWorktrees: boolean;
+};
+
+export function useNonDefaultWorktrees(): NonDefaultWorktrees {
+  const isEnabled = useSetting("remote-sync-enabled");
+  const syncType = useSetting("remote-sync-type");
+  const { data: worktrees = [], isLoading } = useListWorktreesQuery();
+
+  return {
+    isLoading,
+    hasNonDefaultWorktrees:
+      isEnabled === true && syncType === "read-write" && worktrees.length > 0,
+  };
 }
 
 export function useSettingsFormValues(
