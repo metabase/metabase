@@ -274,12 +274,12 @@
   "Parse an MCP session id into a UUID correlator plus optional client-capability hint.
 
   New session ids have the form `<uuid>.<base64url-json>.<signature>`.
-  An id whose signature is absent or wrong is still a VALID session — it is a
-  stateless correlator and any well-formed one works for its presenter — but its capability claim is not
-  believed, so a client cannot self-assert MCP Apps support by forging a payload. We keep
-  the UUID as the first segment because existing MCP session behavior derives the embedding session key from this
-  server-created id, while the JSON segment lets us remember initialize-time UI capability statelessly across multiple
-  Metabase webservers."
+  An id whose signature is absent or wrong is still a VALID session — it is a stateless correlator and any well-formed
+  one works for its presenter — but its capability claim is not believed, so a client cannot self-assert MCP Apps
+  support by forging a payload.
+  We keep the UUID as the first segment because existing MCP session behavior derives the embedding session key from
+  this server-created id, while the JSON segment lets us remember initialize-time UI capability statelessly across
+  multiple Metabase webservers."
   [session-id]
   (when (and (string? session-id)
              (<= (count session-id) max-session-id-length))

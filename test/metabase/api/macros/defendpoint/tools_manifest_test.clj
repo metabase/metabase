@@ -148,7 +148,7 @@
               [:pick   {:optional true} [:maybe {:description "Pick."} [:= {:json-schema/type "string"} "x"]]]
               [:filter {:optional true} [:maybe [:map [:x :string] [:y {:optional true} [:maybe :int]]]]]
               [:either {:optional true} [:maybe [:or {:description "A string or an id."} :string :int]]]
-              ;; a required argument keeps its `null`, the only way to send it unset
+              ;; a required argument is left as it is
               [:id                      [:maybe :int]]])))))
   (testing "a required argument named by a string keeps its `null`"
     (is (= {"id" {:type ["integer" "null"]}}
