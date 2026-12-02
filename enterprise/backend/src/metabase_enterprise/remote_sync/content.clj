@@ -8,7 +8,6 @@
    [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.protocol :as protocol]
-   [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util.yaml :as yaml]))
@@ -28,7 +27,7 @@
 (defn- document
   "The document of `entity`, whose YAML file is at `path` and holds `yaml`, its YAML by default."
   ([path entity]
-   (document path entity (ee.serialization/entity-yaml entity)))
+   (document path entity (serialization/entity-yaml entity)))
   ([path entity yaml]
    {:path      path
     :entity    entity
@@ -70,8 +69,8 @@
   "The entity of the YAML file content `yaml-content`, without its resources."
   [yaml-content]
   (-> yaml-content
-      (yaml/parse-string {:key-fn ee.serialization/parse-key})
-      ee.serialization/read-timestamps
+      (yaml/parse-string {:key-fn serialization/parse-key})
+      serialization/read-timestamps
       serialization/restore-identity))
 
 (defn- synced-entities
@@ -86,19 +85,19 @@
             (if-let [{:keys [yaml resources]} (cached pk)]
               [pk (cond-> (parse-entity yaml) (seq resources) (assoc :serdes/resources resources)) yaml]
               (let [entity (exported pk)]
-                [pk entity (ee.serialization/entity-yaml entity)])))
+                [pk entity (serialization/entity-yaml entity)])))
           pks)))
 
 (defn local-documents
   "The documents of the synced rows, each with the `:row` `[model pk]` it is exported from."
   []
   (serialized-entities/drain!)
-  (let [namer (ee.serialization/file-namer)]
+  (let [namer (serialization/file-namer)]
     (serialization/with-export-transaction
       (into {}
             (mapcat (fn [model]
                       (let [synced (synced-entities model)
-                            paths  (ee.serialization/entity-file-paths namer (mapv second synced))]
+                            paths  (serialization/entity-file-paths namer (mapv second synced))]
                         (map (fn [[pk entity yaml] path]
                                [(serialization/key-of entity)
                                 (assoc (document path entity yaml) :row [model pk])])
@@ -118,12 +117,12 @@
                             :yaml         yaml-content
                             :blob-id      (get ids path)
                             :resource-ids (:serdes/resources
-                                           (ee.serialization/read-resources entity #(get ids (resource-file-path path %)))
+                                           (serialization/read-resources entity #(get ids (resource-file-path path %)))
                                            {})}))
                        paths)
         contents (protocol/read-blobs repo (into [] (comp (mapcat (comp vals :resource-ids)) (remove nil?)) docs))]
     (mapv (fn [{:keys [entity resource-ids] :as doc}]
-            (let [entity (ee.serialization/read-resources entity #(some->> (get resource-ids %) (get contents)))]
+            (let [entity (serialization/read-resources entity #(some->> (get resource-ids %) (get contents)))]
               (assoc doc :entity entity :resources (or (:serdes/resources entity) {}))))
           docs)))
 
@@ -148,7 +147,7 @@
      (let [exported? (set (remote-sync/exported-models))
            ids       (protocol/file-ids repo version)
            by-id     (into {} (map (juxt :blob-id identity)) (vals known))
-           paths     (filterv ee.serialization/entity-file-path? (keys ids))
+           paths     (filterv serialization/entity-file-path? (keys ids))
            reused    (into {} (keep #(some->> (reused-document by-id ids %) (vector %))) paths)
            fresh     (into {} (map (juxt :path identity)) (read-documents repo ids (filterv (complement reused) paths)))]
        (into {}
