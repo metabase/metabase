@@ -354,11 +354,11 @@
 
 (defn refuse-invalid-preview-token
   "Middleware that answers a request whose preview token is no live preview's with a 401, so it never reaches a route
-  as the admin. It must run inside the exception handler, so a refusal is formatted like any other API error."
+  as the admin."
   [handler]
   (fn [{:keys [preview-token-refused?], :as request} respond raise]
     (if preview-token-refused?
-      (raise (ex-info (str (i18n/tru "The preview has ended or its token is invalid."))
+      (raise (ex-info (i18n/tru "The preview has ended or its token is invalid.")
                       {:status-code 401}))
       (handler request respond raise))))
 

@@ -103,7 +103,10 @@
                 {:uri uri :metabase-user-id 1 :is-superuser? true :metabase/authed-session-key-hash "hash"}))))
       (testing "a signed-in person who isn't an admin is refused"
         (is (= 403 (:status (permission-preview-content-response
-                             {:uri uri :metabase-user-id 2 :is-superuser? false :metabase/authed-session-key-hash "hash"})))))
+                             {:uri                              uri
+                              :metabase-user-id                 2
+                              :is-superuser?                    false
+                              :metabase/authed-session-key-hash "hash"})))))
       (testing "an admin who is signed in by something other than a session, such as an API key, is refused"
         (is (= 403 (:status (permission-preview-content-response
                              {:uri uri :metabase-user-id 1 :is-superuser? true}))))))))

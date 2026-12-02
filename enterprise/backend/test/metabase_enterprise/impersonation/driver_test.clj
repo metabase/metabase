@@ -398,21 +398,23 @@
             (with-impersonation-db!
               (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
                                                              :attributes     {"impersonation_attr" role-a}}
-                (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
-                      {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))
-                      as-preview    #(session.tu/as-preview token :post %1 "dataset" %2)
-                      as-admin      #(client/client admin-session :post 202 "dataset" %)
-                      count-of      (fn [table]
-                                      {:database (mt/id)
-                                       :type     :query
-                                       :query    {:source-table (mt/id table), :aggregation [[:count]]}})]
-                  (testing "guard: the admin, who is never impersonated, reads the table the role can't"
-                    (is (= [[1000]] (-> (as-admin (count-of :checkins)) :data :rows))))
-                  (testing "the preview reads the table the role can"
-                    (is (= [[100]] (-> (as-preview 202 (count-of :venues)) :data :rows))))
-                  (testing "the preview is refused the table the role can't"
-                    (is (=? {:status "failed", :error "ERROR: permission denied for table checkins"}
-                            (as-preview 400 (count-of :checkins))))))))))))))
+                (mt/with-model-cleanup [:model/Session]
+                  (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
+                        {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))
+                        as-preview    #(session.tu/as-preview token :post %1 "dataset" %2)
+                        as-admin      #(client/client admin-session :post 202 "dataset" %)
+                        count-of      (fn [table]
+                                        (let [mp (mt/metadata-provider)]
+                                          (-> (lib/query mp (lib.metadata/table mp (mt/id table)))
+                                              (lib/aggregate (lib/count))
+                                              (dissoc :lib/metadata))))]
+                    (testing "guard: the admin, who is never impersonated, reads the table the role can't"
+                      (is (= [[1000]] (-> (as-admin (count-of :checkins)) :data :rows))))
+                    (testing "the preview reads the table the role can"
+                      (is (= [[100]] (-> (as-preview 202 (count-of :venues)) :data :rows))))
+                    (testing "the preview is refused the table the role can't"
+                      (is (=? {:status "failed", :error "ERROR: permission denied for table checkins"}
+                              (as-preview 400 (count-of :checkins)))))))))))))))
 
 (deftest pooled-connections-get-impersonation-role-test
   (testing "a connection taken straight from the pool, without do-with-connection-with-options, has the current user's role"

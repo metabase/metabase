@@ -16,8 +16,6 @@
    [metabase.test.http-client :as client]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (use-fixtures :once (fixtures/initialize :db :test-users :web-server))
 
 (def ^:private refused-post-routes

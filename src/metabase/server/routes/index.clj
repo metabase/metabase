@@ -163,8 +163,7 @@
 
 (defn permission-preview-content
   "`/embed/permission-preview-content/*` entrypoint, the page the Preview access page frames. Only an admin's session
-  gets it, whatever the Embedding SDK's own setting and licence say; the document is the embed entrypoint, and its
-  client code picks the preview out by the path."
+  gets it, whatever the Embedding SDK's own setting and licence say."
   [{:keys [is-superuser?], :as request} respond raise]
   (if (and is-superuser? (:metabase/authed-session-key-hash request))
     (embed request respond raise)
