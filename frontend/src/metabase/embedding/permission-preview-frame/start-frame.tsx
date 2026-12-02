@@ -13,7 +13,6 @@ import { addPreviewTokenHeader } from "./preview-requests";
 export function startFrame() {
   EMBEDDING_SDK_CONFIG.isEmbeddingSdk = true;
   EMBEDDING_SDK_CONFIG.isPermissionPreview = true;
-  EMBEDDING_SDK_CONFIG.metabaseClientRequestHeader = "embedding-sdk-react";
   EMBEDDING_SDK_IFRAME_EMBEDDING_CONFIG.useExistingUserSession = true;
   PLUGIN_API.onBeforeRequestHandlers.setEmbeddingRequestAuthHeaders =
     addPreviewTokenHeader;

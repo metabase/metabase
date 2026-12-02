@@ -49,7 +49,8 @@ describe("LeafletTilePinMap tiles", () => {
 
   function renderMap() {
     const mapRef = createRef<LeafletTilePinMap>();
-    const props: ComponentProps<typeof LeafletTilePinMap> = {
+    type Props = ComponentProps<typeof LeafletTilePinMap>;
+    const props: Props = {
       bounds: L.latLngBounds([0, 0], [1, 1]),
       settings: {
         "map.latitude_column": "LATITUDE",
@@ -75,11 +76,14 @@ describe("LeafletTilePinMap tiles", () => {
           },
         ),
       ],
-      buildQuestion: jest.fn(),
-      onMapCenterChange: jest.fn(),
-      onMapZoomChange: jest.fn(),
-      onRenderError: jest.fn(),
-      onFiltering: jest.fn(),
+      buildQuestion: jest.fn<
+        ReturnType<Props["buildQuestion"]>,
+        Parameters<Props["buildQuestion"]>
+      >(),
+      onMapCenterChange: jest.fn<void, [number, number]>(),
+      onMapZoomChange: jest.fn<void, [number]>(),
+      onRenderError: jest.fn<void, [unknown?]>(),
+      onFiltering: jest.fn<void, [boolean]>(),
     };
 
     render(<LeafletTilePinMap {...props} ref={mapRef} />);

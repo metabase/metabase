@@ -9,7 +9,7 @@ import {
 
 import { PermissionPreviewFrame } from "./PermissionPreviewFrame";
 
-const mockComponentProvider = jest.fn();
+const mockComponentProvider = jest.fn<void, [{ children: React.ReactNode }]>();
 
 jest.mock("embedding-sdk-bundle/components/public/ComponentProvider", () => ({
   ComponentProvider: (props: { children: React.ReactNode }) => {
@@ -39,10 +39,16 @@ interface SetupOpts {
   path?: string;
 }
 
+interface ParentStub {
+  postMessage: jest.Mock<void, [unknown, string]>;
+}
+
 function setup({
   path = "/embed/permission-preview-content/question/12",
 }: SetupOpts = {}) {
-  const parent = { postMessage: jest.fn() };
+  const parent: ParentStub = {
+    postMessage: jest.fn<void, [unknown, string]>(),
+  };
   Object.defineProperty(window, "parent", {
     value: parent,
     configurable: true,
@@ -52,7 +58,7 @@ function setup({
   return { parent };
 }
 
-function asWindow(parent: { postMessage: jest.Mock }) {
+function asWindow(parent: ParentStub) {
   // The frame only compares `event.source` with `window.parent`, which setup() replaces with this stand-in.
   return parent as unknown as MessageEventSource;
 }
@@ -63,7 +69,7 @@ function receive({ data, origin, source }: MessageEventInit) {
   });
 }
 
-function receiveToken(parent: { postMessage: jest.Mock }) {
+function receiveToken(parent: ParentStub) {
   receive({
     data: createTokenMessage("mbpv_a"),
     origin: PARENT_ORIGIN,
