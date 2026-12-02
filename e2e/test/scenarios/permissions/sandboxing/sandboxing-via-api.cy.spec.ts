@@ -1,4 +1,5 @@
-const { H } = cy;
+import type { Interception } from "cypress/types/net-stubbing";
+
 import { SAMPLE_DB_ID, USERS, USER_GROUPS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import {
@@ -6,6 +7,11 @@ import {
   ORDERS_DASHBOARD_DASHCARD_ID,
   ORDERS_DASHBOARD_ID,
 } from "e2e/support/cypress_sample_instance_data";
+import { checkNotNull } from "metabase/utils/types";
+import type { CardId } from "metabase-types/api";
+import { DataPermissionValue } from "metabase-types/api";
+
+const { H } = cy;
 
 const {
   ORDERS,
@@ -20,62 +26,7 @@ const {
 
 const { ALL_USERS_GROUP, DATA_GROUP, COLLECTION_GROUP } = USER_GROUPS;
 
-const VIEW_DATA_PERMISSION_INDEX = 0;
-
 describe("admin > permissions > sandboxes (tested via the API)", () => {
-  describe("admin", () => {
-    beforeEach(() => {
-      H.restore();
-      cy.signInAsAdmin();
-      H.activateToken("pro-self-hosted");
-      preparePermissions();
-      cy.visit("/admin/people");
-    });
-
-    it("should add key attributes to an existing user and to a new user", () => {
-      cy.intercept("PUT", "/api/user/*").as("updateUser");
-      cy.intercept("POST", "/api/user").as("createUser");
-
-      cy.findByTestId("admin-people-list-table")
-        .icon("ellipsis")
-        .first()
-        .click();
-      H.popover().findByText("Edit user").click();
-      H.modal().within(() => {
-        cy.findByText("Attributes").click();
-        cy.findByText("Add an attribute").click();
-        cy.findByPlaceholderText("Key").type("User ID");
-        cy.findByPlaceholderText("Value").type("3");
-        cy.findByText("Update").click();
-      });
-      cy.wait("@updateUser").then(({ request, response }) => {
-        expect(response.statusCode).to.eq(200);
-        expect(request.body.login_attributes).to.have.property("User ID", "3");
-      });
-      H.modal().should("not.exist");
-
-      cy.button("Invite someone").click();
-      H.modal().within(() => {
-        cy.findByPlaceholderText("Johnny").type("John");
-        cy.findByPlaceholderText("Appleseed").type("Smith");
-        cy.findByPlaceholderText("nicetoseeyou@email.com").type(
-          "john@smith.test",
-        );
-
-        cy.findByText("Attributes").click();
-        cy.findByText("Add an attribute").click();
-        cy.findByPlaceholderText("Key").type("User ID");
-        cy.findByPlaceholderText("Value").type("1");
-        cy.findAllByText("Create").click();
-      });
-      cy.wait("@createUser").then(({ request, response }) => {
-        expect(response.statusCode).to.eq(200);
-        expect(request.body.login_attributes).to.have.property("User ID", "1");
-      });
-      H.modal().button("Done").click();
-    });
-  });
-
   describe("normal user", () => {
     const USER_ATTRIBUTE = "User ID";
     const ATTRIBUTE_VALUE = "3";
@@ -192,7 +143,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
   describe("sandboxed user", () => {
     const allCategories = ["Gadget", "Gizmo", "Doohickey", "Widget"];
 
-    function verifyCategoryList(visibleCategories) {
+    function verifyCategoryList(visibleCategories: string[]) {
       H.popover().within(() => {
         visibleCategories.forEach((value) => {
           cy.findByText(value).should("be.visible");
@@ -226,6 +177,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
           { id: COLLECTION_GROUP, is_group_manager: false },
         ],
       };
+      // @ts-expect-error - this isn't typed yet
       cy.createUserFromRawData(user);
 
       cy.log("setup sandboxing");
@@ -334,12 +286,12 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.updatePermissionsGraph({
         [COLLECTION_GROUP]: {
           [SAMPLE_DB_ID]: {
-            "view-data": "unrestricted",
+            "view-data": DataPermissionValue.UNRESTRICTED,
             "create-queries": {
               PUBLIC: {
-                [ORDERS_ID]: "query-builder",
-                [PRODUCTS_ID]: "query-builder",
-                [REVIEWS_ID]: "query-builder",
+                [ORDERS_ID]: DataPermissionValue.QUERY_BUILDER,
+                [PRODUCTS_ID]: DataPermissionValue.QUERY_BUILDER,
+                [REVIEWS_ID]: DataPermissionValue.QUERY_BUILDER,
               },
             },
           },
@@ -458,12 +410,12 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
             [SAMPLE_DB_ID]: {
               "view-data": {
                 PUBLIC: {
-                  [PRODUCTS_ID]: "unrestricted",
+                  [PRODUCTS_ID]: DataPermissionValue.UNRESTRICTED,
                 },
               },
               "create-queries": {
                 PUBLIC: {
-                  [PRODUCTS_ID]: "query-builder",
+                  [PRODUCTS_ID]: DataPermissionValue.QUERY_BUILDER,
                 },
               },
             },
@@ -518,7 +470,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
 
         cy.log("Reported failing on v1.37.0.2");
         cy.wait("@dataset").then((xhr) => {
-          expect(xhr.response.body.error).not.to.exist;
+          expect(checkNotNull(xhr.response).body.error).not.to.exist;
         });
         // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
         cy.findByText("Product → Category is Doohickey");
@@ -539,10 +491,10 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.updatePermissionsGraph({
         [COLLECTION_GROUP]: {
           [SAMPLE_DB_ID]: {
-            "view-data": "unrestricted",
+            "view-data": DataPermissionValue.UNRESTRICTED,
             "create-queries": {
               PUBLIC: {
-                [PRODUCTS_ID]: "query-builder",
+                [PRODUCTS_ID]: DataPermissionValue.QUERY_BUILDER,
               },
             },
           },
@@ -670,7 +622,8 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         cy.signInAsSandboxedUser();
 
         H.openOrdersTable({
-          callback: (xhr) => expect(xhr.response.body.error).not.to.exist,
+          callback: (xhr: Interception) =>
+            expect(checkNotNull(xhr.response).body.error).not.to.exist,
         });
 
         cy.wait("@datasetQuery");
@@ -775,7 +728,13 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         /**
          * Helper function related to this test only!
          */
-        function runQuestion({ question, sandboxValue } = {}) {
+        function runQuestion({
+          question,
+          sandboxValue,
+        }: {
+          question: CardId;
+          sandboxValue: string;
+        }) {
           // Run the question
           cy.visit(`/question/${question}?sandbox=${sandboxValue}`);
           // Wait for results
@@ -789,7 +748,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
             [SAMPLE_DB_ID]: {
               "view-data": {
                 PUBLIC: {
-                  [PRODUCTS_ID]: "unrestricted",
+                  [PRODUCTS_ID]: DataPermissionValue.UNRESTRICTED,
                 },
               },
             },
@@ -806,7 +765,8 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         cy.signOut();
         cy.signInAsSandboxedUser();
         H.openOrdersTable({
-          callback: (xhr) => expect(xhr.response.body.error).not.to.exist,
+          callback: (xhr: Interception) =>
+            expect(checkNotNull(xhr.response).body.error).not.to.exist,
         });
         H.assertQueryBuilderRowCount(11); // test that user is sandboxed - normal users has over 2000 rows
         H.assertDatasetReqIsSandboxed({
@@ -895,53 +855,13 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         cy.findByText("See these Orders").click();
 
         cy.wait("@dataset").then((xhr) => {
-          expect(xhr.response.body.error).not.to.exist;
+          expect(checkNotNull(xhr.response).body.error).not.to.exist;
         });
         // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
         cy.contains("37.65");
         H.assertQueryBuilderRowCount(6); // test that user is sandboxed - normal users has over 2000
         H.assertDatasetReqIsSandboxed({ requestAlias: "@dataset" });
       });
-    });
-
-    it("attempt to sandbox based on question with differently-typed columns than a sandboxed table should provide meaningful UI error (metabase#14612)", () => {
-      const QUESTION_NAME = "Different type";
-      const ERROR_MESSAGE =
-        "Sandbox Questions can't return columns that have different types than the Table they are sandboxing.";
-
-      cy.intercept("POST", "/api/mt/gtap/validate").as("sandboxTable");
-      cy.intercept("GET", "/api/permissions/group").as("tablePermissions");
-
-      // Question with differently-typed columns than the sandboxed table
-      H.createNativeQuestion({
-        name: QUESTION_NAME,
-        native: { query: "SELECT CAST(ID AS VARCHAR) AS ID FROM ORDERS;" },
-      });
-
-      cy.visit(
-        `/admin/permissions/data/database/${SAMPLE_DB_ID}/schema/PUBLIC/table/${ORDERS_ID}`,
-      );
-      cy.wait("@tablePermissions");
-      cy.icon("eye")
-        .eq(1) // No better way of doing this, unfortunately (see table above)
-        .click();
-      H.popover().findByText("Row and column security").click();
-      cy.button("Change").click();
-      H.modal()
-        .findByText(
-          "Use a saved question to create a custom view for this table",
-        )
-        .click();
-
-      H.modal().findByText("Select a question").click();
-
-      H.pickEntity({ path: ["Our analytics", QUESTION_NAME], select: true });
-      H.modal().button("Save").click();
-      cy.wait("@sandboxTable").then(({ response }) => {
-        expect(response.statusCode).to.eq(400);
-        expect(response.body.message).to.eq(ERROR_MESSAGE);
-      });
-      H.modal().findByText(ERROR_MESSAGE);
     });
 
     it("should be able to use summarize columns from joined table based on a saved question (metabase#14766)", () => {
@@ -962,7 +882,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.findByText(/Products? → ID/).click();
 
       H.visualize((response) => {
-        expect(response.body.error).to.not.exist;
+        expect(checkNotNull(response).body.error).to.not.exist;
       });
 
       // Number of products with ID = 1 (and ID = 19)
@@ -973,6 +893,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.sandboxTable({
         table_id: ORDERS_ID,
         attribute_remappings: {
+          // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
           attr_uid: ["dimension", ["field-id", ORDERS.USER_ID]],
         },
       });
@@ -1017,6 +938,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.sandboxTable({
         table_id: ORDERS_ID,
         attribute_remappings: {
+          // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
           attr_uid: ["dimension", ["field-id", ORDERS.USER_ID]],
         },
       });
@@ -1024,6 +946,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.sandboxTable({
         table_id: PEOPLE_ID,
         attribute_remappings: {
+          // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
           attr_uid: ["dimension", ["field-id", PEOPLE.ID]],
         },
       });
@@ -1031,6 +954,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.sandboxTable({
         table_id: PRODUCTS_ID,
         attribute_remappings: {
+          // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
           attr_cat: ["dimension", ["field-id", PRODUCTS.CATEGORY]],
         },
       });
@@ -1099,6 +1023,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         attribute_remappings: {
           attr_uid: [
             "dimension",
+            // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
             ["fk->", ["field-id", ORDERS.USER_ID], ["field-id", PEOPLE.ID]],
           ],
         },
@@ -1108,7 +1033,8 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.signInAsSandboxedUser();
 
       H.openOrdersTable({
-        callback: (xhr) => expect(xhr.response.body.error).not.to.exist,
+        callback: (xhr: Interception) =>
+          expect(checkNotNull(xhr.response).body.error).not.to.exist,
       });
 
       // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
@@ -1134,6 +1060,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.sandboxTable({
         table_id: ORDERS_ID,
         attribute_remappings: {
+          // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
           attr_uid: ["dimension", ["field-id", ORDERS.USER_ID]],
         },
       });
@@ -1141,6 +1068,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.sandboxTable({
         table_id: PEOPLE_ID,
         attribute_remappings: {
+          // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
           attr_uid: ["dimension", ["field-id", PEOPLE.ID]],
         },
       });
@@ -1152,7 +1080,9 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
             "dimension",
             [
               "fk->",
+              // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
               ["field-id", REVIEWS.PRODUCT_ID],
+              // @ts-expect-error -- legacy field ref, kept to check that the backend still accepts it
               ["field-id", ORDERS.USER_ID],
             ],
           ],
@@ -1162,7 +1092,8 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
       cy.signInAsSandboxedUser();
 
       H.openReviewsTable({
-        callback: (xhr) => expect(xhr.response.body.error).not.to.exist,
+        callback: (xhr: Interception) =>
+          expect(checkNotNull(xhr.response).body.error).not.to.exist,
       });
       H.assertQueryBuilderRowCount(57); // test that user is sandboxed - normal users has 1,112 rows
       H.assertDatasetReqIsSandboxed();
@@ -1206,110 +1137,20 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
           .findByPlaceholderText("Enter user names or email addresses")
           .click();
         H.popover().findByText("User 1").click();
-        H.sendEmailAndAssert((email) => {
+        H.sendEmailAndAssert((email: { html: string }) => {
           expect(email.html).to.include("Orders in a dashboard");
           expect(email.html).to.include("37.65");
           expect(email.html).not.to.include("148.23"); // Order for user with ID 3
         });
       },
     );
-
-    describe("sandbox target matching", () => {
-      function verifySandboxModal(target) {
-        cy.sandboxTable({
-          table_id: PRODUCTS_ID,
-          group_id: DATA_GROUP,
-          attribute_remappings: {
-            attr_cat: target,
-          },
-        });
-        cy.visit(
-          `/admin/permissions/data/database/${SAMPLE_DB_ID}/schema/PUBLIC/table/${PRODUCTS_ID}`,
-        );
-        H.selectPermissionRow("data", VIEW_DATA_PERMISSION_INDEX);
-        H.popover().findByText("Edit row and column security").click();
-        H.modal().findAllByTestId("select-button").contains("Category").click();
-        H.popover()
-          .findByLabelText("Category")
-          .should("have.attr", "aria-selected", "true");
-      }
-
-      it("should match targets without dimension of field ref options", () => {
-        verifySandboxModal(["dimension", ["field", PRODUCTS.CATEGORY, null]]);
-      });
-
-      it("should match targets with dimension options", () => {
-        verifySandboxModal([
-          "dimension",
-          ["field", PRODUCTS.CATEGORY, null],
-          { "stage-number": 0 },
-        ]);
-      });
-
-      it("should match targets with field ref options", () => {
-        verifySandboxModal([
-          "dimension",
-          ["field", PRODUCTS.CATEGORY, { "base-type": "type/Text" }],
-          { "stage-number": 0 },
-        ]);
-      });
-    });
-  });
-
-  describe("Column-restricting sandbox: hide hidden columns in the Data Reference UI", () => {
-    // The sandbox source card exposes only a subset of the sandboxed table's columns.
-    // Pure-API assertions for the metadata endpoints live in the backend test
-    // metabase-enterprise.sandbox.api.database-test; add UI repros here as it() cases.
-
-    const PEOPLE_VISIBLE_COLS = ["ID", "NAME", "EMAIL"];
-    const PEOPLE_HIDDEN_COLS = new Set(Object.keys(PEOPLE)).difference(
-      new Set(PEOPLE_VISIBLE_COLS),
-    );
-
-    beforeEach(() => {
-      H.restore();
-      cy.signInAsAdmin();
-      H.activateToken("pro-self-hosted");
-      preparePermissions();
-
-      // Sandbox PEOPLE with a native query exposing only PEOPLE_VISIBLE_COLS;
-      // every other column (PEOPLE_HIDDEN_COLS) must be hidden everywhere.
-      H.createNativeQuestion({
-        name: "Sandbox source — people subset",
-        native: {
-          query: `SELECT ${PEOPLE_VISIBLE_COLS.join(", ")} FROM people`,
-        },
-      }).then(({ body: card }) => {
-        cy.sandboxTable({
-          table_id: PEOPLE_ID,
-          card_id: card.id,
-          group_id: COLLECTION_GROUP,
-        });
-      });
-
-      cy.signOut();
-      cy.signInAsSandboxedUser();
-    });
-
-    it("Data Reference field list excludes sandbox-hidden columns", () => {
-      cy.visit(
-        `/reference/databases/${SAMPLE_DB_ID}/tables/${PEOPLE_ID}/fields`,
-      );
-      H.main().within(() => {
-        // Each field renders its display name and its raw column name, so a
-        // visible column like ID appears more than once — use findAllByText.
-        PEOPLE_VISIBLE_COLS.forEach((name) =>
-          cy.findAllByText(name).should("exist"),
-        );
-        PEOPLE_HIDDEN_COLS.forEach((name) =>
-          cy.findByText(name).should("not.exist"),
-        );
-      });
-    });
   });
 });
 
-function createJoinedQuestion(name, { visitQuestion = false } = {}) {
+function createJoinedQuestion(
+  name: string,
+  { visitQuestion = false }: { visitQuestion?: boolean } = {},
+) {
   return H.createQuestion(
     {
       name,

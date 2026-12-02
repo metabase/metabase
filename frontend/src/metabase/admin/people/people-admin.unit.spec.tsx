@@ -13,6 +13,7 @@ import {
 } from "__support__/state";
 import { renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { getRoutes } from "metabase/admin/routes";
+import { reinitialize } from "metabase/plugins";
 import { Outlet, toRouteObjects } from "metabase/router";
 import type {
   ApiKey,
@@ -150,6 +151,17 @@ const getGroupIds = (value: unknown) => {
 
 const getId = (call: CallLog) => Number(call.expressParams?.id);
 
+const getLoginAttributes = (value: unknown) => {
+  const field = isRecord(value) ? value.login_attributes : undefined;
+  return isRecord(field)
+    ? Object.fromEntries(
+        Object.entries(field).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      )
+    : null;
+};
+
 /**
  * An in-memory stand-in for the users and groups endpoints. Every handler
  * branches on the request and mutates the stored data itself, so the UI only
@@ -271,6 +283,7 @@ function setupPeopleBackend({
       ...seed,
       common_name: getFullName(seed) || email,
       is_superuser: groupIds.includes(ADMIN_GROUP_ID),
+      login_attributes: getLoginAttributes(body),
     });
     users = [...users, user];
     memberships = [
@@ -311,6 +324,7 @@ function setupPeopleBackend({
         first_name: firstName ?? null,
         last_name: getString(body, "last_name") ?? null,
         email: getString(body, "email") ?? user.email,
+        login_attributes: getLoginAttributes(body) ?? user.login_attributes,
       };
       return { ...updated, common_name: getFullName(updated) };
     });
@@ -457,6 +471,12 @@ function setup({
 }: SetupOpts = {}) {
   const backend = setupPeopleBackend({ users, groups, memberships, apiKeys });
 
+  // The EE plugins read the token features when they initialize.
+  const settingsState = mockSettings({
+    "token-features": createMockTokenFeatures(tokenFeatures),
+    ...settings,
+  });
+
   if (hasEnterprisePlugins) {
     setupEnterprisePlugins();
   }
@@ -474,10 +494,7 @@ function setup({
           email: "admin@metabase.test",
           is_superuser: true,
         }),
-        settings: mockSettings({
-          "token-features": createMockTokenFeatures(tokenFeatures),
-          ...settings,
-        }),
+        settings: settingsState,
         admin: createMockAdminState({
           app: createMockAdminAppState({
             paths: [
@@ -557,7 +574,22 @@ async function openInviteModal() {
   return screen.findByRole("dialog", { name: "Create user" });
 }
 
+async function addLoginAttribute(
+  modal: HTMLElement,
+  { key, value }: { key: string; value: string },
+) {
+  await userEvent.click(await within(modal).findByText("Attributes"));
+  await userEvent.click(
+    await within(modal).findByRole("button", { name: /Add an attribute/ }),
+  );
+  await userEvent.type(within(modal).getByPlaceholderText("Key"), key);
+  await userEvent.type(within(modal).getByPlaceholderText("Value"), value);
+}
+
 describe("admin > people", () => {
+  // Each test that sets up the EE plugins registers their slots again.
+  afterEach(reinitialize);
+
   describe("people list", () => {
     it("searches people by name or email (metabase#12693)", async () => {
       setup();
@@ -1031,6 +1063,40 @@ describe("admin > people", () => {
         screen.queryByRole("menuitem", { name: "Reset password" }),
       ).not.toBeInTheDocument();
     });
+
+    it("creates a user with a login attribute", async () => {
+      setup({
+        hasEnterprisePlugins: true,
+        tokenFeatures: PRO_SELF_HOSTED_FEATURES,
+      });
+
+      const modal = await openInviteModal();
+      await userEvent.type(within(modal).getByLabelText("First name"), "John");
+      await userEvent.type(within(modal).getByLabelText("Last name"), "Smith");
+      await userEvent.type(
+        within(modal).getByLabelText(/Email/),
+        "john@smith.test",
+      );
+      await addLoginAttribute(modal, { key: "User ID", value: "1" });
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Create" }),
+      );
+
+      const successModal = await screen.findByRole("dialog", {
+        name: "John Smith has been added",
+      });
+      expect(await getRequestBody("path:/api/user", "POST")).toMatchObject({
+        first_name: "John",
+        last_name: "Smith",
+        email: "john@smith.test",
+        login_attributes: { "User ID": "1" },
+      });
+
+      await userEvent.click(
+        within(successModal).getByRole("button", { name: "Done" }),
+      );
+      expect(await findPeopleRow("John Smith")).toBeInTheDocument();
+    });
   });
 
   describe("deactivating users", () => {
@@ -1157,6 +1223,50 @@ describe("admin > people", () => {
         last_name: "Tableton",
         email: "normal@metabase.test",
       });
+    });
+
+    it("adds a login attribute to an existing user", async () => {
+      setup({
+        hasEnterprisePlugins: true,
+        tokenFeatures: PRO_SELF_HOSTED_FEATURES,
+      });
+
+      await openUserMenu(NORMAL_NAME);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Edit user" }),
+      );
+      const modal = await screen.findByRole("dialog", { name: "Edit user" });
+      await addLoginAttribute(modal, { key: "User ID", value: "3" });
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Update" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: "Edit user" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(getRequestUrl("express:/api/user/:id", "PUT")?.pathname).toBe(
+        `/api/user/${NORMAL_USER_ID}`,
+      );
+      expect(
+        await getRequestBody("express:/api/user/:id", "PUT"),
+      ).toMatchObject({ login_attributes: { "User ID": "3" } });
+
+      await openUserMenu(NORMAL_NAME);
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "Edit user" }),
+      );
+      const reopenedModal = await screen.findByRole("dialog", {
+        name: "Edit user",
+      });
+      await userEvent.click(
+        await within(reopenedModal).findByText("Attributes"),
+      );
+      expect(
+        await within(reopenedModal).findByDisplayValue("User ID"),
+      ).toBeInTheDocument();
+      expect(within(reopenedModal).getByDisplayValue("3")).toBeInTheDocument();
     });
   });
 
