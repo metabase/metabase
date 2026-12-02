@@ -1230,7 +1230,4 @@
     :discouraged-java-method
     {java.lang.System {exit
                        {:level :error
-                        :message "Don't use System/exit directly. Instead use mage.util/exit and let mage handle exiting the process"}
-                       ;; mage runs under babashka, where metabase.util and its u/now-epoch-ms are not on the classpath.
-                       currentTimeMillis
-                       {:level :off}}}}}}}
+                        :message "Don't use System/exit directly. Instead use mage.util/exit and let mage handle exiting the process"}}}}}}}

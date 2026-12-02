@@ -22,7 +22,7 @@
                                 :def-fn                                                    1
                                 :deprecated-namespace                                      27
                                 :deprecated-var                                            43
-                                :discouraged-java-method                                   5
+                                :discouraged-java-method                                   7
                                 :duplicate-require                                         1
                                 :main-without-gen-class                                    1
                                 :metabase/change-log-raw-write                             8
@@ -85,7 +85,6 @@
  :config-counts                {:constant-condition                      1
                                 :deprecated-namespace                    7
                                 :deprecated-var                          16
-                                :discouraged-java-method                 1
                                 :discouraged-namespace                   20
                                 :discouraged-var                         8
                                 :inline-def                              1
