@@ -5,25 +5,25 @@ import { FormSwitch } from "metabase/forms";
 import { useSetting } from "metabase/settings";
 import { Input } from "metabase/ui";
 
-import { DEFAULT_AUTO_IMPORT_RATE_MINUTES } from "../../../constants";
-
 const AUTO_IMPORT_ID = "remote-sync-auto-import";
 
 export function AutoImportSwitch() {
   const [{ value: isAutoImport }] = useField<boolean>("autoImport");
-  const rate =
-    useSetting("remote-sync-auto-import-rate") ??
-    DEFAULT_AUTO_IMPORT_RATE_MINUTES;
+  const rate = useSetting("remote-sync-auto-import-rate");
 
   return (
     <Input.Wrapper
       id={AUTO_IMPORT_ID}
       label={t`Pull changes automatically`}
-      description={ngettext(
-        msgid`Checks the branch for changes every ${rate} minute.`,
-        `Checks the branch for changes every ${rate} minutes.`,
-        rate,
-      )}
+      description={
+        rate != null
+          ? ngettext(
+              msgid`Checks the branch for changes every ${rate} minute.`,
+              `Checks the branch for changes every ${rate} minutes.`,
+              rate,
+            )
+          : t`Checks the branch for changes regularly.`
+      }
     >
       <FormSwitch
         id={AUTO_IMPORT_ID}

@@ -1,4 +1,4 @@
-import { match } from "ts-pattern";
+import { P, match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
 import type {
@@ -103,23 +103,50 @@ function getLibraryChanges(
 
 export function getAdvancedDescription(
   values: SettingsFormValues,
-  autoImportRate: number,
+  autoImportRate: number | null | undefined,
 ): string {
   const branch = values.branch.trim();
-  return match({ type: values.type, autoImport: values.autoImport, branch })
-    .with({ type: "read-only", autoImport: true, branch: "" }, () =>
-      ngettext(
-        msgid`Checks the default branch for changes every ${autoImportRate} minute.`,
-        `Checks the default branch for changes every ${autoImportRate} minutes.`,
-        autoImportRate,
-      ),
+  return match({
+    type: values.type,
+    autoImport: values.autoImport,
+    branch,
+    autoImportRate,
+  })
+    .with(
+      {
+        type: "read-only",
+        autoImport: true,
+        branch: "",
+        autoImportRate: P.nullish,
+      },
+      () => t`Checks the default branch for changes regularly.`,
     )
-    .with({ type: "read-only", autoImport: true }, () =>
-      ngettext(
-        msgid`Checks ${branch} for changes every ${autoImportRate} minute.`,
-        `Checks ${branch} for changes every ${autoImportRate} minutes.`,
-        autoImportRate,
-      ),
+    .with(
+      { type: "read-only", autoImport: true, autoImportRate: P.nullish },
+      () => t`Checks ${branch} for changes regularly.`,
+    )
+    .with(
+      {
+        type: "read-only",
+        autoImport: true,
+        branch: "",
+        autoImportRate: P.number,
+      },
+      ({ autoImportRate }) =>
+        ngettext(
+          msgid`Checks the default branch for changes every ${autoImportRate} minute.`,
+          `Checks the default branch for changes every ${autoImportRate} minutes.`,
+          autoImportRate,
+        ),
+    )
+    .with(
+      { type: "read-only", autoImport: true, autoImportRate: P.number },
+      ({ autoImportRate }) =>
+        ngettext(
+          msgid`Checks ${branch} for changes every ${autoImportRate} minute.`,
+          `Checks ${branch} for changes every ${autoImportRate} minutes.`,
+          autoImportRate,
+        ),
     )
     .with(
       { type: "read-only", branch: "" },
