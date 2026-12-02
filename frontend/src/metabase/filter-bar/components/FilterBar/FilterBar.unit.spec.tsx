@@ -5,6 +5,7 @@ import { createRef } from "react";
 
 import {
   act,
+  getConfig,
   renderWithProviders,
   screen,
   waitFor,
@@ -96,27 +97,27 @@ const getTiptapEditor = () => {
     : null;
 };
 
-const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-
-const typeText = async (text: string) => {
-  act(() => {
-    const editor = getTiptapEditor();
-    if (!editor) {
-      return;
-    }
-    const { view } = editor;
-    const { from, to } = view.state.selection;
-    const isHandled = view.someProp(
-      "handleTextInput",
-      (handle: NonNullable<EditorProps["handleTextInput"]>) =>
-        handle(view, from, to, text, () => view.state.tr),
-    );
-    if (!isHandled) {
-      view.dispatch(view.state.tr.insertText(text, from, to));
-    }
-  });
-  await flush();
-};
+const typeText = (text: string) =>
+  // workaround for timer-scheduled events (Mantime popover showing its dropdown)
+  // causing test discrepancies between jest runners
+  getConfig().asyncWrapper(async () =>
+    getConfig().eventWrapper(() => {
+      const editor = getTiptapEditor();
+      if (!editor) {
+        return;
+      }
+      const { view } = editor;
+      const { from, to } = view.state.selection;
+      const isHandled = view.someProp(
+        "handleTextInput",
+        (handle: NonNullable<EditorProps["handleTextInput"]>) =>
+          handle(view, from, to, text, () => view.state.tr),
+      );
+      if (!isHandled) {
+        view.dispatch(view.state.tr.insertText(text, from, to));
+      }
+    }),
+  );
 
 const click = (element: Element) => userEvent.click(element);
 
@@ -276,7 +277,7 @@ describe("FilterBar", () => {
       });
       act(() => {
         const editor = getTiptapEditor();
-        editor?.commands.focus();
+        editor?.view.focus();
         editor?.state.doc.descendants((node, pos) => {
           if (node.type.name === "connector") {
             editor.commands.setNodeSelection(pos);
@@ -527,7 +528,9 @@ describe("FilterBar", () => {
     it("moves the draft after then once a Summaries column is picked", async () => {
       await setup({ value: [leaf(mockSegment("Active users"))] });
       act(() => {
-        getTiptapEditor()?.commands.focus("end");
+        const editor = getTiptapEditor();
+        editor?.view.focus();
+        editor?.commands.setTextSelection(editor.state.doc.content.size);
       });
       await typeText("count");
       await userEvent.keyboard("{Enter}");
