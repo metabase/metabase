@@ -10,9 +10,11 @@
    [metabase-enterprise.dependencies.models.result-metadata-status :as models.result-metadata-status]
    [metabase-enterprise.dependencies.result-metadata :as deps.result-metadata]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
+   [metabase-enterprise.dependencies.serialization :as deps.serialization]
    [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
+   [metabase-enterprise.dependencies.task.serialization :as task.serialization]
    [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.dependencies.core :as dependencies]
@@ -380,6 +382,32 @@
   [topic event]
   (when-let [events (not-empty (filterv jobs-read? (u.events/row-events topic event)))]
     (mark-events! events)))
+
+;;; ------------------------------------------- Serialized entities -------------------------------------------
+
+(def ^:private serialization-writes-queue
+  (delay (grouper/start! (fn [_writes]
+                           (try
+                             (task.serialization/trigger-serialization-job!)
+                             (catch Throwable e
+                               (log/warnf "Failed to trigger the serialization job: %s" (ex-message e)))))
+                         :capacity 500 :interval 1000)))
+
+(defn- mark-serialized-entities!
+  "Mark the SerializedEntities the row `events` make stale, in batches of `delete-partition-size` events, and trigger
+  the serialized entity job once the transaction commits when any is of a model it exports."
+  [events]
+  (when (some true? (doall (map deps.serialization/mark-events! (partition-all mdb/delete-partition-size events))))
+    (when (premium-features/has-feature? :remote-sync)
+      (mdb/do-after-commit #(grouper/submit! @serialization-writes-queue {:serialization-job true})))))
+
+(events/derive! :metabase/lifecycle-event ::serialized-entities)
+
+(methodical/defmethod events/publish-event! ::serialized-entities
+  "Mark what the writes change of the YAML of the rows remote sync syncs, whether or not remote sync is on, so the
+  YAML is current whenever it is turned on again."
+  [topic event]
+  (mark-serialized-entities! (u.events/row-events topic event)))
 
 (events/derive! ::transform-run :metabase/event)
 (events/derive! :event/transform-run-complete ::transform-run)

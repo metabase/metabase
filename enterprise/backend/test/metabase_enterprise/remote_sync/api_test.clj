@@ -9,6 +9,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.queries.models.card :as card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -521,7 +522,7 @@
                       :force_push_casualties {:deleted [] :overwritten ["Renamed remotely"]}
                       :reason                nil}
                      (preflight))))
-            (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+            (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
             (testing "a local change to the entity the remote changed conflicts"
               (is (=? {:has_changes true :clean false :conflicts ["Renamed locally"]}
                       (preflight))))
