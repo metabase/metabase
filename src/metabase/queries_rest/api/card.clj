@@ -16,6 +16,7 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata.column :as lib.metadata.column]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -37,6 +38,7 @@
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.middleware.permissions :as qp.perms]
+   [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.streaming :as qp.streaming]
@@ -207,6 +209,7 @@
                                                (fn [fields]
                                                  (filterv #(viewable? (:table_id %)) fields))))))
         (update :dashboard #(some-> % (select-keys [:name :id :moderation_status])))
+        (u/update-some :product_analysis u/snake-keys)
         (cond->
          ;; can_manage_db determines whether we should enable model persistence settings
          (queries/model? card) (t2/hydrate :persisted :can_manage_db)))))
@@ -219,7 +222,6 @@
     (-> raw-card
         api/read-check
         hydrate-card-details
-        (cond-> (= :product-analysis (:type raw-card)) (dissoc :dataset_query))
         ;; Cal 2023-11-27: why is last-edit-info hydrated differently for GET vs PUT and POST
         with-last-edit-info
         collection.root/hydrate-root-collection
@@ -488,8 +490,7 @@
    [:size                   {:optional true} [:maybe [:map {:closed true}
                                                       [:size_x ms/PositiveInt]
                                                       [:size_y ms/PositiveInt]]]]
-   [:product_analysis       {:optional true} [:maybe {:decode/api
-                                                      #(set/rename-keys % {:base_query :base-query})}
+   [:product_analysis       {:optional true} [:maybe {:decode/api u/deep-kebab-keys}
                                               ::lib.schema/product-analysis]]
    [:source_card_id         {:optional true} [:maybe ms/PositiveInt]]])
 
@@ -513,11 +514,26 @@
       (queries.card/place-new-dashboard-questions! [created] [card])
       created)))
 
-(defn- maybe-update-analysis-query [{card-type :type :as card}]
+(defn- add-date-range-filter [base-query date-range timestamp-key]
+  (let [mp (lib-be/application-database-metadata-provider (:database base-query))
+        query (lib/query mp base-query)
+        timestamp (api/check-400 (lib.metadata.column/column-with-unique-key query
+                                                                             timestamp-key)
+                                 (tru "columns.timestamp must refer to column in query"))
+        filter (api/check-400 (try
+                                (params.dates/date-string->filter date-range
+                                                                  (lib/ref timestamp))
+                                (catch Exception _))
+                              (tru "unsupported date_range"))]
+    (lib/filter query filter)))
+
+(defn- maybe-update-analysis-query [{card-type :type analysis :product_analysis :as card}]
   (if (= :product-analysis card-type)
-    (let [mp (lib-be/application-database-metadata-provider (-> card :product_analysis
-                                                                :base-query :database))]
-      (assoc card :dataset_query (lib.analysis/raw->mbql mp (:product_analysis card))))
+    (let [analysis (update analysis :base-query
+                           add-date-range-filter
+                           (:date-range analysis)
+                           (:columns.timestamp analysis))]
+      (assoc card :dataset_query (lib.analysis/->mbql analysis)))
     card))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -596,8 +612,7 @@
    [:cache_ttl              {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_id           {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]
-   [:product_analysis {:optional true} [:maybe {:decode/api
-                                                #(set/rename-keys % {:base_query :base-query})}
+   [:product_analysis {:optional true} [:maybe {:decode/api u/deep-kebab-keys}
                                         ::lib.schema/product-analysis]]])
 
 (defn- populate-collection-id

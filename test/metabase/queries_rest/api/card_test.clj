@@ -6547,6 +6547,7 @@
                                               (lib/returned-columns base-query)))
               analysis {:kind "habit"
                         :base_query base-query
+                        :date_range "past100years"
                         :columns.person user-id-field
                         :columns.timestamp created-at-field
                         :habit.values "count"
@@ -6557,6 +6558,7 @@
                               :product_analysis analysis))
               {:keys [id] :as response} (mt/user-http-request :rasta :post 200 "card" card)]
           (is (=? {:type "product-analysis"
+                   :dataset_query {:lib/type "mbql/query"}
                    :product_analysis {:kind "habit"
                                       :columns.person user-id-field
                                       :columns.timestamp created-at-field
@@ -6570,11 +6572,17 @@
                                       :habit.values :count
                                       :granularity :day}}
                   (t2/select-one :model/Card :id id)))
-          (testing "updating a card"
+          (testing "updating that card"
             (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
                                   {:product_analysis (assoc analysis :granularity :week)})
             (is (= :week
                    (:granularity (t2/select-one-fn :product_analysis :model/Card :id id)))))
+          (testing "creating a bogus card"
+            (mt/user-http-request :rasta :post 400 "card"
+                                  (assoc-in card [:product_analysis :kind] "determination"))
+            (mt/user-http-request :rasta :post 400 "card"
+                                  (assoc-in card [:product_analysis :date_range]
+                                            "since the dawn of time")))
           (testing "running a card's query"
             (is (=? {:row_count 35
                      :status "completed"}
@@ -6584,4 +6592,11 @@
             (is (= 35
                    (count (mt/user-http-request :crowberto :post 200
                                                 (format "card/%d/query/json" id)
-                                                {:format_rows true}))))))))))
+                                                {:format_rows true})))))
+          (testing "updating date range affects results"
+            (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
+                                  {:product_analysis (assoc analysis :date_range "past1days")})
+            (is (=? {:row_count 0
+                     :status "completed"}
+                    (mt/user-http-request :crowberto :post 202
+                                          (format "card/%d/query" id))))))))))
