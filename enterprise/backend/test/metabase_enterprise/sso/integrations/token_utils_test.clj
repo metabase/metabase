@@ -33,7 +33,7 @@
               timestamp       (Long/parseLong ts)
               expiration      (Long/parseLong exp)]
           ;; Timestamp should be recent (within last 5 seconds)
-          (is (> timestamp (- (/ (u/now-epoch-ms) 1000) 5)))
+          (is (> timestamp (- (u/now-epoch-seconds) 5)))
           ;; Expiration should be about 5 minutes (300 seconds) in the future
           (is (< (- expiration timestamp) 301))
           (is (> (- expiration timestamp) 299))

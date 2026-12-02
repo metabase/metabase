@@ -72,7 +72,7 @@
         (let [ai (t2/select-one :model/AuthIdentity :id ai-id)]
           (t2/update! :model/AuthIdentity :id ai-id
                       {:credentials (assoc-in (:credentials ai) [:email_otp :exp]
-                                              (dec (quot (u/now-epoch-ms) 1000)))}))
+                                              (dec (u/now-epoch-seconds)))}))
         (is (false? (boolean (verification/verify-attempt! user-id code (fresh-jti)))))))))
 
 (deftest send-email-otp-e2e-test

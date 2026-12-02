@@ -17,7 +17,7 @@
 (def default-jwt-idp-uri "http://test.idp.metabase.com")
 
 (defn- current-epoch-seconds []
-  (quot (u/now-epoch-ms) 1000))
+  (u/now-epoch-seconds))
 
 (defn sign-jwt
   "Sign a JWT with the test secret. Automatically adds `iat` claim if not present."

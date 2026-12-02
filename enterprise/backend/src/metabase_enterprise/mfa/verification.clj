@@ -65,7 +65,7 @@
   [credentials jti]
   (if-not jti
     credentials
-    (let [now (quot (u/now-epoch-ms) 1000)]
+    (let [now (u/now-epoch-seconds)]
       (update credentials :used_jtis
               (fn [jtis]
                 (conj (filterv #(> (:exp % 0) now) jtis)
@@ -108,7 +108,7 @@
   single-use — and return true."
   [auth-identity code jti]
   (let [{:keys [hash exp]} (get-in auth-identity [:credentials :email_otp])
-        now                (quot (u/now-epoch-ms) 1000)]
+        now                (u/now-epoch-seconds)]
     (when (and hash
                (> (long (or exp 0)) now)
                (string? code)
@@ -152,6 +152,6 @@
           (models.auth-identity/update-auth-identities! [{:id          (:id auth-identity)
                                                           :credentials (assoc (:credentials auth-identity)
                                                                               :email_otp {:hash (u.password/hash-bcrypt code)
-                                                                                          :exp  (+ (quot (u/now-epoch-ms) 1000)
+                                                                                          :exp  (+ (u/now-epoch-seconds)
                                                                                                    (* 10 60))})}])
           code)))))

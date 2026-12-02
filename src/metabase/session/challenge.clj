@@ -25,7 +25,7 @@
              :provider (name provider)
              :purpose  purpose
              :jti      (str (random-uuid))
-             :exp      (+ (quot (u/now-epoch-ms) 1000) ttl-seconds)}
+             :exp      (+ (u/now-epoch-seconds) ttl-seconds)}
             (session.settings/mfa-challenge-signing-key)
             {:alg :hs256}))
 

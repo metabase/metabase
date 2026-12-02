@@ -1268,6 +1268,13 @@
      (System/currentTimeMillis)))
 
 #?(:clj
+   (defn now-epoch-seconds
+     "Return the current wall-clock time in whole epoch seconds, as JWT claims, TOTP and request signatures use.
+     The same rules as [[now-epoch-ms]] apply."
+     ^long []
+     (quot (now-epoch-ms) 1000)))
+
+#?(:clj
    (defn since-ms-wall-clock
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."

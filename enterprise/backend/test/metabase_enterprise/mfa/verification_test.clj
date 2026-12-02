@@ -37,7 +37,7 @@
 (deftest verify-rejects-used-jti-test
   (let [secret (totp/generate-secret)
         jti    (fresh-jti)
-        now    (quot (u/now-epoch-ms) 1000)]
+        now    (u/now-epoch-seconds)]
     (mt/with-temp [:model/User        {user-id :id} {}
                    :model/AuthIdentity _ {:user_id     user-id
                                           :provider    "totp"
@@ -69,7 +69,7 @@
 
 (deftest expired-jtis-are-pruned-test
   (let [secret (totp/generate-secret)
-        now    (quot (u/now-epoch-ms) 1000)]
+        now    (u/now-epoch-seconds)]
     (mt/with-temp [:model/User        {user-id :id} {}
                    :model/AuthIdentity {ai-id :id} {:user_id     user-id
                                                     :provider    "totp"

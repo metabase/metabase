@@ -19,7 +19,7 @@
 (defn- current-unix-timestamp
   "Returns current Unix timestamp in seconds. Extracted for testability."
   []
-  (quot (u/now-epoch-ms) 1000))
+  (u/now-epoch-seconds))
 
 (defn- slack-timestamp-valid?
   "Check if the Slack request timestamp is within the acceptable time window.
