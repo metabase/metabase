@@ -525,7 +525,8 @@
   reserves is quoted in both places. A replaced table with no alias that is not in FROM or a JOIN, such as the table
   a statement writes, is given no alias, since not every dialect takes one there; no unaliased reference to a table
   of that name then takes an alias in that statement, and `orders.id` and `public.orders.id` become
-  `<replacement>.id`. A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written.
+  `<replacement>.id`. A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written, or becomes
+  `<replacement>` when it names a table given no alias.
 
   Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
   `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap;
