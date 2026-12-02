@@ -67,7 +67,7 @@
      (is (= :ready-global-db @db-handle))
      (is (= :ready-global-db (scheduler-sees)))
      (testing "a dynamic binding is seen only from its dynamic scope"
-       (mc/binding [db-handle :uninit-dynamic-db]
+       (mc/with-bindings {db-handle :uninit-dynamic-db}
          (is (= :uninit-dynamic-db @db-handle))
          (is (= :ready-global-db (scheduler-sees)))
          (mc/reset! db-handle :ready-dynamic-db)
@@ -99,7 +99,7 @@
      (fn []
        (global-setup!)
        (mc/alter-root other-handle :root-other)
-       (mc/binding [db-handle :bound-db]
+       (mc/with-bindings {db-handle :bound-db}
          (testing "an unbound component still reads its root"
            (is (= :root-other @other-handle)))
          (testing "a mutation to another component made on another thread is visible in here"
@@ -133,7 +133,7 @@
       (is (= :root-other (::other snap)))
       (is (= :mutated-other (::other (system/snapshot))))))
   (testing "a snapshot agrees with dereferencing each handle, bound components included"
-    (mc/binding [db-handle :bound-db]
+    (mc/with-bindings {db-handle :bound-db}
       (is (= :bound-db @db-handle))
       (is (= :bound-db (::db (system/snapshot)))))))
 
@@ -142,8 +142,8 @@
    (fn []
      (mc/alter-root db-handle :root-db)
      (mc/alter-root other-handle :root-other)
-     (mc/binding [db-handle    :bound-db
-                  other-handle 0]
+     (mc/with-bindings {db-handle    :bound-db
+                        other-handle 0}
        (mc/reset! db-handle :written-db)
        (mc/swap! other-handle inc)
        (testing "every component written in the scope reads back what this thread wrote"
@@ -177,7 +177,7 @@
     (testing "the failed writes leave the component uninstalled"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo no-value @never-set)))
     (testing "a binding works without a root, and writes inside it go to the binding"
-      (mc/binding [never-set 1]
+      (mc/with-bindings {never-set 1}
         (is (= 2 (mc/swap! never-set inc)))
         (is (= 2 @never-set)))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo no-value @never-set)))))
@@ -187,7 +187,7 @@
     (do-with-scheduler
      (fn []
        (mc/alter-root db-handle :root-db)
-       (mc/binding [db-handle nil]
+       (mc/with-bindings {db-handle nil}
          (is (nil? @db-handle))
          (is (= :root-db (scheduler-sees))))
        (is (= :root-db @db-handle))))))
@@ -196,7 +196,7 @@
   (do-with-scheduler
    (fn []
      (mc/alter-root db-handle :root-db)
-     (mc/binding [db-handle :bound-db]
+     (mc/with-bindings {db-handle :bound-db}
        (testing "alter-root returns the root it replaced, not the bound value"
          (is (= :root-db (mc/alter-root db-handle :new-root-db))))
        (testing "the binding still hides the new root on this thread"
@@ -208,15 +208,15 @@
 
 (deftest ^:synchronized nested-binding-test
   (mc/alter-root db-handle :root-db)
-  (mc/binding [db-handle :outer-db]
-    (mc/binding [db-handle :inner-db]
+  (mc/with-bindings {db-handle :outer-db}
+    (mc/with-bindings {db-handle :inner-db}
       (mc/reset! db-handle :inner-written-db)
       (is (= :inner-written-db @db-handle)))
     (testing "the outer binding comes back, untouched by the inner write"
       (is (= :outer-db @db-handle)))
     (testing "and comes back when the inner thunk throws"
       (is (thrown? clojure.lang.ExceptionInfo
-                   (mc/binding [db-handle :inner-db]
+                   (mc/with-bindings {db-handle :inner-db}
                      (throw (ex-info "boom" {})))))
       (is (= :outer-db @db-handle))))
   (is (= :root-db @db-handle)))
@@ -226,13 +226,16 @@
   (mc/alter-root other-handle :root-other)
   (testing "every value is evaluated before any component is bound"
     (is (= [:bound-db :root-db]
-           (mc/binding [db-handle    :bound-db
-                        other-handle @db-handle]
+           (mc/with-bindings {db-handle    :bound-db
+                              other-handle @db-handle}
              [@db-handle @other-handle]))))
-  (testing "a handle bound twice reads its last value"
-    (is (= :second (mc/binding [db-handle :first, db-handle :second] @db-handle))))
-  (testing "an empty vector just runs the body"
-    (is (= :root-db (mc/binding [] @db-handle))))
+  (testing "an empty map just runs the body"
+    (is (= :root-db (mc/with-bindings {} @db-handle))))
+  (testing "with-bindings* calls the function with the extra args, under the bindings"
+    (is (= [:bound-db :root-other 1 2]
+           (mc/with-bindings* {db-handle :bound-db}
+             (fn [a b] [@db-handle @other-handle a b])
+             1 2))))
   (is (= [:root-db :root-other] [@db-handle @other-handle])))
 
 (deftest ^:synchronized writes-to-another-component-test
@@ -242,13 +245,13 @@
        (mc/alter-root db-handle :root-db)
        (mc/alter-root other-handle 41)
        (testing "an unbound component is written at its root, so the write outlives the binding"
-         (mc/binding [db-handle :bound-db]
+         (mc/with-bindings {db-handle :bound-db}
            (is (= 42 (mc/swap! other-handle inc)))
            (is (= 42 (scheduler-runs (fn [] @other-handle)))))
          (is (= 42 @other-handle)))
        (testing "a component bound further out keeps the write after an inner binding ends"
-         (mc/binding [other-handle 0]
-           (mc/binding [db-handle :bound-db]
+         (mc/with-bindings {other-handle 0}
+           (mc/with-bindings {db-handle :bound-db}
              (mc/reset! other-handle 7))
            (is (= 7 @other-handle))
            (is (= 42 (scheduler-runs (fn [] @other-handle))))))
@@ -260,7 +263,7 @@
     (is (= {:n 2} (mc/swap! other-handle update :n inc)))
     (is (= {:n 2} @other-handle)))
   (testing "in a binding"
-    (mc/binding [other-handle {:n 10}]
+    (mc/with-bindings {other-handle {:n 10}}
       (is (= {:n 15} (mc/swap! other-handle update :n + 5)))
       (is (= {:n 15} @other-handle))))
   (is (= {:n 2} @other-handle)))
@@ -268,7 +271,7 @@
 (deftest ^:synchronized binding-is-shared-with-conveyed-threads-test
   (testing "a future started inside a binding sees it, and its writes land in that binding"
     (mc/alter-root db-handle :root-db)
-    (mc/binding [db-handle :bound-db]
+    (mc/with-bindings {db-handle :bound-db}
       (is (= :bound-db @(future @db-handle)))
       @(future (mc/reset! db-handle :written-by-future))
       (is (= :written-by-future @db-handle)))
@@ -277,8 +280,8 @@
 (deftest ^:synchronized without-binding-test
   (mc/alter-root db-handle :root-db)
   (mc/alter-root other-handle :root-other)
-  (mc/binding [db-handle    :bound-db
-               other-handle :bound-other]
+  (mc/with-bindings {db-handle    :bound-db
+                     other-handle :bound-other}
     (mc/without-binding db-handle
                         (fn []
                           (testing "the component reads its root"
@@ -309,7 +312,7 @@
     (is (= [1 2] (mc/swap-vals! other-handle inc)))
     (is (= [2 5] (mc/reset-vals! other-handle 5))))
   (testing "and in a binding, leaving the root alone"
-    (mc/binding [other-handle 10]
+    (mc/with-bindings {other-handle 10}
       (is (= [10 11] (mc/swap-vals! other-handle inc)))
       (is (= [11 0] (mc/reset-vals! other-handle 0)))))
   (is (= 5 @other-handle)))
@@ -324,7 +327,7 @@
       (mc/alter-root handle nil)
       (is (= [::root-entry nil] (mc/root-entry handle))))
     (testing "the root entry ignores a binding"
-      (mc/binding [handle :bound]
+      (mc/with-bindings {handle :bound}
         (is (= [::root-entry nil] (mc/root-entry handle)))))
     (testing "remove-root uninstalls the component, so reads and writes throw again"
       (mc/remove-root handle)
@@ -339,12 +342,12 @@
       (is (identical? root-lock (mc/slot-lock db-handle)))
       (is (not (identical? root-lock (mc/slot-lock other-handle)))))
     (testing "each binding has its own lock, shared with threads that inherit it"
-      (mc/binding [db-handle :bound-db]
+      (mc/with-bindings {db-handle :bound-db}
         (let [bound-lock (mc/slot-lock db-handle)]
           (is (not (identical? root-lock bound-lock)))
           (is (identical? bound-lock @(future (mc/slot-lock db-handle))))
           (testing "and a nested binding has another"
-            (mc/binding [db-handle :inner-db]
+            (mc/with-bindings {db-handle :inner-db}
               (is (not (identical? bound-lock (mc/slot-lock db-handle))))))
           (testing "without-binding gives the root's lock back"
             (mc/without-binding db-handle
@@ -386,7 +389,7 @@
 (deftest ^:synchronized writes-wait-for-slot-lock-test
   (testing "a write to a slot waits until a with-slot-lock section on that slot ends"
     (let [in-root    (fn [f] (f))
-          in-binding (fn [f] (mc/binding* db-handle :bound-db f))
+          in-binding (fn [f] (mc/with-bindings* {db-handle :bound-db} f))
           value      #(deref db-handle)
           root-entry #(mc/root-entry db-handle)]
       (doseq [[label run write read expected]
@@ -453,9 +456,9 @@
           (is (= {:starts 1, :one-value? true}
                  {:starts @starts, :one-value? (every? #(identical? (first results) %) results)}))))
       (testing "a thread that binds the component gets the binding and starts nothing, nil included"
-        (mc/binding [handle :bound]
+        (mc/with-bindings {handle :bound}
           (is (= :bound (system/ensure-started! handle start stop))))
-        (mc/binding [handle nil]
+        (mc/with-bindings {handle nil}
           (is (nil? (system/ensure-started! handle start stop))))
         (is (= 1 @starts)))
       (testing "stop! stops the running value once, and leaves the root nil"
@@ -476,7 +479,7 @@
   (deref [_] @handle)
 
   mc/MutableComponentHandle
-  (binding* [_ new-value thunk] (mc/binding* handle new-value thunk))
+  (call-with-binding [_ new-value thunk] (mc/call-with-binding handle new-value thunk))
   (swap-vals!* [_ f args] (mc/swap-vals!* handle f args))
   (alter-root [_ new-value] (mc/alter-root handle new-value))
   (root-entry [_] (mc/root-entry handle))
@@ -853,7 +856,7 @@
     (let [handle (system/mutable-component-handle ::start-unbound (constantly nil))]
       (mc/alter-root other-handle :root-other)
       (try
-        (mc/binding [other-handle :bound-other]
+        (mc/with-bindings {other-handle :bound-other}
           (system/ensure-started! handle (fn [] [:made-from @other-handle]) (constantly nil)))
         (is (= [:made-from :root-other] @handle))
         (finally

@@ -59,7 +59,7 @@
 ;; brings a fresh circuit breaker that a failure in one test cannot trip for the next.
 (defmacro ^:private with-fresh-token-state
   [& body]
-  `(mc/binding [(token-check/state-handle) (token-check/initial-state)]
+  `(mc/with-bindings {(token-check/state-handle) (token-check/initial-state)}
      ~@body))
 
 (deftest post-token-refresh-returns-fresh-status-test

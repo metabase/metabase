@@ -592,7 +592,7 @@
       (binding [*mocking-tables* true]
         ;; test support: only this thread, and threads that inherit its bindings, see the temporary table as the index
         #_{:clj-kondo/ignore [:discouraged-var]}
-        (mc/binding [indexes-component {:active table-name}]
+        (mc/with-bindings {indexes-component {:active table-name}}
           (try
             (search-index-metadata/create-search-index-metadata! {:engine     :appdb
                                                                   :version    version

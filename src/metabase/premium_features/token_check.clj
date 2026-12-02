@@ -659,7 +659,7 @@
               ;; tick asked for under a bound state fills that state from the root app DB, with the refresher's own
               ;; permissions
               #_{:clj-kondo/ignore [:discouraged-var]}
-              (.execute exec ^Runnable (fn [] (mc/binding* state-component box safe-tick!)))
+              (.execute exec ^Runnable (fn [] (mc/with-bindings* {state-component box} safe-tick!)))
               (catch RejectedExecutionException _e
                 nil))))))))
 

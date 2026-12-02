@@ -971,7 +971,7 @@
   (testing "an early tick asked for under a bound state fills that state, not the root's"
     (do-with-refresher-started!
      (fn []
-       (mc/binding [(token-check/state-handle) (token-check/initial-state)]
+       (mc/with-bindings {(token-check/state-handle) (token-check/initial-state)}
          (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
            (with-fetch-for-every-thread! (fn [& _] {:status 200 :body (json/encode good-status)})
              (premium-features/has-feature? :sandboxes)
@@ -1031,10 +1031,10 @@
                                                            :same-state? (identical? box @(token-check/state-handle))
                                                            :app-db      @app-db})]
         (global-system.tu/with-root @#'token-check/refresher-component (recording-executor tasks)
-          (mc/binding [(token-check/state-handle) box]
+          (mc/with-bindings {(token-check/state-handle) box}
             (mt/with-current-user (mt/user->id :rasta)
               ;; nothing reads the app DB while the tick is asked for, so a stand-in can be bound
-              (mc/binding [app-db ::bound-app-db]
+              (mc/with-bindings {app-db ::bound-app-db}
                 (#'token-check/tick-for-new-token! "new-token-hash")))))
         (doto (Thread. ^Runnable (first @tasks))
           (.start)

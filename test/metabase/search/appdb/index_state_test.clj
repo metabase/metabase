@@ -23,7 +23,7 @@
           root   @handle]
       (is (some? (:next-sync-at root)))
       (is (= {:inside nil, :root-after root}
-             {:inside     (mc/binding [handle {:active ::bound-active, :pending nil}]
+             {:inside     (mc/with-bindings {handle {:active ::bound-active, :pending nil}}
                             (search.engine/reset-tracking! :search.engine/appdb)
                             @handle)
               :root-after @handle})))))
@@ -34,7 +34,7 @@
           created (atom [])
           release (promise)
           held    (promise)]
-      (mc/binding [handle {:active nil, :pending nil}]
+      (mc/with-bindings {handle {:active nil, :pending nil}}
         (with-bindings {#'search.index/*mocking-tables* true}
           (mt/with-dynamic-fn-redefs [search.index/create-table! #(swap! created conj %)]
             (let [holder  (future (mc/with-slot-lock handle
@@ -56,7 +56,7 @@
     (let [handle  (search.index/indexes-handle)
           release (promise)
           held    (promise)]
-      (mc/binding [handle {:active ::active, :pending nil, :next-sync-at Long/MAX_VALUE}]
+      (mc/with-bindings {handle {:active ::active, :pending nil, :next-sync-at Long/MAX_VALUE}}
         (let [holder (future (mc/with-slot-lock handle
                                (deliver held true)
                                @release))]
@@ -74,7 +74,7 @@
           syncs    (atom 0)
           release  (promise)
           held     (promise)]
-      (mc/binding [handle {:active ::active, :pending nil, :next-sync-at nil}]
+      (mc/with-bindings {handle {:active ::active, :pending nil, :next-sync-at nil}}
         (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! #(swap! syncs inc)]
           (let [holder (future (mc/with-slot-lock handle
                                  (deliver held true)

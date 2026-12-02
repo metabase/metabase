@@ -145,10 +145,10 @@ through the system is stopped at shutdown.
   started it. `halt!` then stops it at shutdown. Don't install a resource with `mc/reset!`, since the halt only stops
   what the lifecycle started. If it uses another component, add the edge to `system-dependencies` in
   `metabase.core.core`.
-- In tests, override a component with `(mc/binding [handle value] ...)`, or with `mc/binding*` when you already have
-  a thunk. Threads that inherit the binding, like a `future`, share the value and its writes. This is safe in
-  `^:parallel` tests. Use `metabase.global-system.test-util/with-root` only when other threads, like Quartz workers or
-  the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
+- In tests, override a component with `(mc/with-bindings {handle value} ...)`, or with `mc/with-bindings*` when you
+  already have a function. Threads that inherit the binding, like a `future`, share the value and its writes. This is
+  safe in `^:parallel` tests. Use `metabase.global-system.test-util/with-root` only when other threads, like Quartz
+  workers or the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
 - See `metabase.change-log.numbering` (a lazily started resource), `metabase.premium-features.token-check` (explicit
   start and stop) and `metabase.search.appdb.index` (plain state) for examples.
 

@@ -172,7 +172,7 @@
                      (Thread/sleep 100)
                      (swap! attaches conj (some? (task/scheduler))))
           go       (promise)]
-      (mc/binding [(task.impl/scheduler-handle) nil]
+      (mc/with-bindings {(task.impl/scheduler-handle) nil}
         (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
                                     task.impl/set-jdbc-backend-properties! (constantly nil)
                                     task.impl/delete-jobs-with-no-class!   (constantly nil)
@@ -198,7 +198,7 @@
                       (swap! shutdowns inc)
                       (some-> shutdown-error throw)))
         failure   (ex-info "attach failed" {})]
-    (mc/binding [(task.impl/scheduler-handle) nil]
+    (mc/with-bindings {(task.impl/scheduler-handle) nil}
       (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
                                   task.impl/set-jdbc-backend-properties! (constantly nil)
                                   job-factory/add-to-scheduler           (fn [_] (throw failure))]
@@ -562,7 +562,7 @@
                              (isInStandbyMode [_] false)
                              (^void scheduleJob [_ ^JobDetail _job ^java.util.Set _triggers ^boolean _replace]
                                (throw (SchedulerException. "job store is down"))))]
-    (mc/binding [(task.impl/scheduler-handle) refusing-scheduler]
+    (mc/with-bindings {(task.impl/scheduler-handle) refusing-scheduler}
       (is (nil? (task/schedule-once! (blocking-job) (one-shot-trigger "first")))))))
 
 (def ^:private ^LinkedBlockingQueue scope-job-scopes (LinkedBlockingQueue.))
