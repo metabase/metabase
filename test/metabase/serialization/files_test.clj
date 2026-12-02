@@ -139,7 +139,7 @@ type: question
              java.lang.String
              clojure.lang.Keyword}
            (datastructure-node-types
-            (serialization/serialization-deep-sort
+            (serialization.files/serialization-deep-sort
              [[:=
                {}
                [:field
@@ -153,9 +153,9 @@ type: question
              clojure.lang.PersistentTreeMap                 ; Sorted maps, not unsorted maps
              java.lang.String
              clojure.lang.Keyword}
-           (datastructure-node-types (serialization/serialization-deep-sort example-card [:Card]))))
-    (is (= (pr-str (serialization/serialization-deep-sort example-card [:Card]))
-           (pr-str (serialization/serialization-deep-sort (serialization/serialization-deep-sort example-card [:Card]) [:Card]))))
+           (datastructure-node-types (serialization.files/serialization-deep-sort example-card [:Card]))))
+    (is (= (pr-str (serialization.files/serialization-deep-sort example-card [:Card]))
+           (pr-str (serialization.files/serialization-deep-sort (serialization.files/serialization-deep-sort example-card [:Card]) [:Card]))))
     (is (= expected-yaml (serialization/yaml-content example-card)))))
 
 (deftest ^:parallel resolve-path-test

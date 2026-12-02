@@ -11,7 +11,6 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
-   [metabase.util.yaml :as yaml]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
 
@@ -31,9 +30,7 @@
 (defn- through-yaml
   "What a file-based import reads back: YAML carries no keywords, so keyword values come back as strings."
   [entity]
-  (-> (serialization/yaml-content entity)
-      (yaml/parse-string {:key-fn serialization/parse-key})
-      serialization/read-timestamps))
+  (serialization/parse-entity-yaml (serialization/yaml-content entity)))
 
 (defn- by-model [entities model-name]
   (filter #(-> % :serdes/meta last :model (= model-name)) entities))

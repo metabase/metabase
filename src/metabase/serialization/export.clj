@@ -44,11 +44,9 @@
 
 (defn row-keys
   "The `[model ref]` key of the entity each of `rows`, rows of `model` holding at least its identity columns, exports
-  to from `store`, the app DB by default, without exporting the rest of it."
-  ([model rows]
-   (row-keys model protocol.app-db/store rows))
-  ([model store rows]
-   (serialization.entity/row-keys model store (vec rows))))
+  to from the app DB, without exporting the rest of it."
+  [model rows]
+  (serialization.entity/row-keys model protocol.app-db/store (vec rows)))
 
 (defn do-with-export-transaction
   "Calls `thunk`, which should do the whole export, reducing what it exports, in one REPEATABLE READ transaction, so

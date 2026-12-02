@@ -6,7 +6,6 @@
    [clojure.string :as str]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
-   [metabase.util.date-2 :as u.date]
    [metabase.util.log :as log]
    [metabase.util.yaml :as yaml]
    [potemkin.types :as p])
@@ -31,13 +30,9 @@
     Returns [] if no errors occurred."))
 
 (defn- ingest-file
-  "Reads an entity YAML file and clean it up (eg. parsing timestamps)
-  The returned entity is in \"extracted\" form, ready to be passed to the `load` step."
+  "The entity of the YAML file `file`, ready to be passed to the `load` step."
   [file]
-  (-> file
-      (yaml/from-file {:key-fn serialization/parse-key})
-      serialization/read-timestamps
-      serialization/restore-identity))
+  (serialization/parse-entity-yaml (slurp file)))
 
 (defn- ingestible-file?
   "Whether `file` is a regular file that [[serialization/entity-file-path?]] accepts. Dotfiles are excluded (editor temp files, see
