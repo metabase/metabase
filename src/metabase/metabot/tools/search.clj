@@ -312,9 +312,14 @@
               (sort-by (fn [{:keys [rrf seen]}] [(- rrf) seen]))
               (map :search-result)))))))
 
+(def ^:private max-concurrent-searches
+  "Most searches one call runs at once."
+  5)
+
 (defn- run-searches
-  "Execute multiple search queries in parallel. Returns one `{:ranked results}` per query, or `{:error e}` for a
-  query whose search threw, so one failed query doesn't discard the others' results."
+  "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time.
+  Returns one `{:ranked results}` per query, in order, or `{:error e}` for a query whose search threw, so one failed
+  query doesn't discard the others' results."
   [search-fn search-engine all-queries]
   (let [attempt (fn [query]
                   (try
@@ -324,8 +329,11 @@
     ;; Zero queries case is handled nicely by the >1 branch
     (if (= 1 (count all-queries))
       [(attempt (first all-queries))]
-      ;; Create futures for parallel execution
-      (mapv deref (mapv #(future (attempt %)) all-queries)))))
+      ;; Each search holds an app-DB connection, so a call with many queries runs them in batches rather than
+      ;; taking most of the pool at once.
+      (into []
+            (mapcat (fn [batch] (mapv deref (mapv #(future (attempt %)) batch))))
+            (partition-all max-concurrent-searches all-queries)))))
 
 (defn- confined-collection-id
   "The collection that a search for `metabot` must stay inside, or nil. A confined metabot (embedded, or

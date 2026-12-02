@@ -369,6 +369,27 @@
       ;; Item 99 appears in all 5 lists at position 2, so should rank very high
       (is (= 99 (:id (first result)))))))
 
+(deftest search-concurrency-test
+  (testing "a search with many queries runs at most five at once, and still searches every one"
+    (let [running  (atom 0)
+          peak     (atom 0)
+          searched (atom #{})
+          terms    (mapv #(str "term " %) (range 8))
+          phrases  (mapv #(str "phrase " %) (range 4))]
+      (mt/with-test-user :rasta
+        ;; No semantic engine, so all twelve queries go to appdb together.
+        (do-with-search-stub!
+         [:search.engine/appdb]
+         (fn [query]
+           (swap! peak max (swap! running inc))
+           (swap! searched conj query)
+           (Thread/sleep 50)
+           (swap! running dec)
+           [{:id 1 :model "card" :name query}])
+         #(search/search {:term-queries terms :semantic-queries phrases :entity-types ["question"] :limit 10})))
+      (is (<= 2 @peak 5))
+      (is (= (set (concat terms phrases)) @searched)))))
+
 (deftest multi-query-total-is-deduped-not-summed-test
   (testing "under multi-query fusion, :total is the size of the deduped fused set, not the sum of
             per-query counts — the real reciprocal-rank-fusion feeds search-results, so an item
