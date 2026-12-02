@@ -207,6 +207,58 @@ describe("scenarios > admin > permissions > view data > save", () => {
   );
 });
 
+describe("scenarios > admin > permissions > view data > impersonated", () => {
+  beforeEach(() => {
+    H.restore("postgres-12");
+    H.createTestRoles({ type: "postgres" });
+    cy.signInAsAdmin();
+    H.activateToken("pro-self-hosted");
+  });
+
+  it(
+    "impersonation modal should be positioned behind the page leave confirmation modal",
+    { tags: "@external" },
+    () => {
+      cy.visit(`/admin/permissions/data/group/${ALL_USERS_GROUP}`);
+
+      H.modifyPermission("QA Postgres12", DATA_ACCESS_PERM_IDX, "Impersonated");
+
+      H.selectImpersonatedAttribute("role");
+      H.saveImpersonationSettings();
+
+      H.modifyPermission(
+        "QA Postgres12",
+        DATA_ACCESS_PERM_IDX,
+        "Edit Impersonated",
+      );
+
+      cy.findByRole("dialog").findByText("Edit settings").click();
+
+      // .click() fails when another element covers the target, so these
+      // clicks check that the confirmation is on top
+      cy.log("Page leave confirmation should be on top");
+      cy.findByTestId("leave-confirmation")
+        .as("leaveConfirmation")
+        .findByText("Discard your changes?")
+        .should("be.visible");
+
+      cy.log("Cancel page leave");
+      cy.get("@leaveConfirmation").findByText("Cancel").click();
+
+      cy.log("Ensure the impersonation modal is still open");
+      cy.findByRole("dialog")
+        .findByText("Map a user attribute to database roles")
+        .should("be.visible");
+
+      cy.log("Go to settings");
+      cy.findByRole("dialog").findByText("Edit settings").click();
+      cy.get("@leaveConfirmation").findByText("Discard changes").click();
+
+      cy.focused().should("have.attr", "placeholder", "username");
+    },
+  );
+});
+
 describe("scenarios > admin > permissions > create queries > save", () => {
   beforeEach(() => {
     H.restore();

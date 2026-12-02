@@ -611,6 +611,12 @@ describe("view data permissions", () => {
       expect(
         within(leaveConfirmation).getByText("Discard your changes?"),
       ).toBeInTheDocument();
+      // jsdom has no layout. Every modal has the same z-index, so the one
+      // rendered later in the document is on top.
+      expect(
+        impersonationModal.compareDocumentPosition(leaveConfirmation) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
 
       await userEvent.click(
         within(leaveConfirmation).getByRole("button", { name: "Cancel" }),
