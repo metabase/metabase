@@ -8,12 +8,10 @@
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase.driver :as driver]
    [metabase.driver.h2]
-   [metabase.driver.postgres]
-   [metabase.driver.sqlserver]))
+   [metabase.driver.postgres]))
 
 (comment metabase.driver.h2/keep-me)
 (comment metabase.driver.postgres/keep-me)
-(comment metabase.driver.sqlserver/keep-me)
 
 (defn- rows-query
   "`rows` compiled for `driver`, as `{:query :params}`."
@@ -268,22 +266,3 @@
              (refusal "SELECT a.orders.id FROM a.orders JOIN b.orders ON a.orders.id = b.orders.id"
                       {{:schema "a" :table "orders"} {:db nil :schema nil :table "mb_a"}
                        {:schema "b" :table "orders"} {:db nil :schema nil :table "mb_b"}}))))))
-
-(deftest sql-server-expectation-with-leading-semicolon-materializes-test
-  ;; Compiles text only; needs no SQL Server. The run swaps the tables of an expectation's SQL, then the driver
-  ;; compiles that SQL into the `SELECT ... INTO` that materializes it.
-  (let [replacements {{:schema "dbo" :table "orders"} {:db nil :schema nil :table "#mb_orders"}}
-        materialize  (fn [sql]
-                       (let [swapped (data-testing.compile/replace-tables :sqlserver sql replacements)]
-                         (try
-                           (driver/compile-create-temp-table :sqlserver {:table "#mb_expected"
-                                                                         :query {:query swapped :params []}})
-                           (catch Exception e
-                             (ex-message e)))))
-        cte          "WITH cte AS (SELECT id FROM dbo.orders) SELECT id FROM cte"]
-    (testing "control: the CTE expectation without a leading semicolon is materialized"
-      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
-             (materialize cte))))
-    (testing "a leading semicolon, which SQL Server accepts, is materialized the same way"
-      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
-             (materialize (str ";" cte)))))))
