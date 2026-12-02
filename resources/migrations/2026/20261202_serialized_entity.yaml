@@ -88,7 +88,7 @@ databaseChangeLog:
         - addUniqueConstraint:
             tableName: serialized_entity
             columnNames: entity_type, entity_id, worktree_id
-            constraintName: idx_unique_serialized_entity
+            constraintName: uq_serialized_entity_entity_worktree
 
   - changeSet:
       id: 23ocbf

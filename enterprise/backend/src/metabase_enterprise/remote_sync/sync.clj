@@ -108,8 +108,8 @@
    :conflicts (labels repo conflicts ours theirs)})
 
 (defn retry-when-changed
-  "Calls `f`, again up to twice when a synced row changed while it read the documents of the app DB, returning what it
-  returns; `f` must read them all before it writes."
+  "Calls `f`, again up to `retries` times (twice by default) when a synced row changed while it read the documents of
+  the app DB, returning what it returns; `f` must read them all before it writes."
   ([f]
    (retry-when-changed f 2))
   ([f retries]

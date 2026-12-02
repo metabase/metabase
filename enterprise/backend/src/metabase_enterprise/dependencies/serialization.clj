@@ -137,10 +137,10 @@
   (boolean (::changed (ex-data e))))
 
 (mu/defn serialized-contents :- [:map-of ms/PositiveInt Contents]
-  "The `{:yaml :resources}` of the rows of `model` by id, read from their SerializedEntities, throwing an exception
-  [[changed-exception?]] holds for when one is gone or no longer has the `{:blob-id :resource-blob-ids}` that
-  `id->blob-ids` gives it, as after the job exported it again."
-  [model       :- :keyword
+  "The `{:yaml :resources}` of the rows of `model` by id, read from their SerializedEntities; when a SerializedEntity is
+  gone or no longer has the `{:blob-id :resource-blob-ids}` that `id->blob-ids` gives it, as after the job exported it
+  again, it throws an exception that [[changed-exception?]] recognizes."
+  [model        :- :keyword
    id->blob-ids :- [:map-of ms/PositiveInt [:map {:closed true}
                                             [:blob-id           :string]
                                             [:resource-blob-ids [:map-of :string [:maybe :string]]]]]]
@@ -176,8 +176,8 @@
       parents)))
 
 (defn- fk-columns
-  "The map from each model whose ids a column of an exported model or a child model with `parents` holds to its
-  `[model column]` pairs, whose rows a delete of a row of that model can delete or change."
+  "The map from each referenced model to the `[model column]` pairs, of exported models and of the child models of
+  `parents`, whose column holds its ids, the rows that a delete of its rows can delete or change."
   [parents]
   (u/group-by (comp :fk peek) pop conj []
               (for [model               (concat (remote-sync/exported-models) (keys parents))
