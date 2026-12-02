@@ -77,20 +77,19 @@ export function MappingCanvas({
     }
     return undefined;
   };
+  const rowRank = (componentId: string, dimension: Dimension) => {
+    const index = matches.findIndex(
+      (match) => match.members[componentId]?.id === dimension.id,
+    );
+    return index >= 0
+      ? index
+      : matches.length +
+          Number(Boolean(unavailableReason({ componentId, dimension })));
+  };
   const displayedComponents = components.map((component) => ({
     ...component,
     dimensions: component.dimensions.toSorted(
-      (a, b) =>
-        Number(
-          Boolean(
-            unavailableReason({ componentId: component.id, dimension: a }),
-          ),
-        ) -
-        Number(
-          Boolean(
-            unavailableReason({ componentId: component.id, dimension: b }),
-          ),
-        ),
+      (a, b) => rowRank(component.id, a) - rowRank(component.id, b),
     ),
   }));
   const handleConnect = (endpoint: Endpoint) => {
@@ -185,102 +184,117 @@ export function MappingCanvas({
                   c="text-secondary"
                 >{`${component.dimensions.length} dimensions`}</Text>
               </div>
-              {component.dimensions.map((dimension) => {
-                const endpoint = { componentId: component.id, dimension };
-                const match = matchOf(matches, component.id, dimension.id);
-                const isDropTarget = canConnect(endpoint);
-                const reason = unavailableReason(endpoint);
-                const isUnavailable = reason !== undefined;
-                const isSelected =
-                  selected?.componentId === component.id &&
-                  selected.dimension.id === dimension.id;
-                return (
-                  <Tooltip
-                    key={dimension.id}
-                    label={reason}
-                    disabled={!isUnavailable}
-                    multiline
-                    maw={280}
-                    openDelay={250}
-                  >
-                    <button
-                      type="button"
-                      className={S.dimension}
-                      data-unavailable={isUnavailable}
-                      aria-disabled={isUnavailable}
-                      data-selected={isSelected}
-                      data-compatible={isDropTarget}
-                      data-drop-target={
-                        dropTarget?.componentId === component.id &&
-                        dropTarget.dimension.id === dimension.id
-                      }
-                      data-connected={Boolean(match)}
-                      aria-pressed={isSelected}
-                      aria-label={`${component.name}: ${dimension.label}${match ? ", connected" : ""}`}
-                      draggable={!isUnavailable}
-                      onDragStart={(event) => {
-                        if (isUnavailable) {
-                          event.preventDefault();
-                          return;
-                        }
-                        setSelected(endpoint);
-                        event.dataTransfer.setData("text/plain", dimension.id);
-                        event.dataTransfer.effectAllowed = "link";
-                      }}
-                      onDragOver={(event) => {
-                        if (isDropTarget) {
-                          event.preventDefault();
-                          event.dataTransfer.dropEffect = "link";
-                          if (
-                            dropTarget?.componentId !== component.id ||
-                            dropTarget.dimension.id !== dimension.id
-                          ) {
-                            setDropTarget(endpoint);
-                          }
-                        }
-                      }}
-                      onDragLeave={(event) => {
-                        const row = event.currentTarget;
-                        if (
-                          event.relatedTarget instanceof Node &&
-                          row.contains(event.relatedTarget)
-                        ) {
-                          return;
-                        }
-                        setDropTarget((target) =>
-                          target?.componentId === component.id &&
-                          target.dimension.id === dimension.id
-                            ? null
-                            : target,
-                        );
-                      }}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        setDropTarget(null);
-                        if (canConnect(endpoint)) {
-                          handleConnect(endpoint);
-                        }
-                      }}
-                      onDragEnd={() => {
-                        setDropTarget(null);
-                        setSelected(null);
-                      }}
-                      onClick={() =>
-                        isSelected ? setSelected(null) : handleConnect(endpoint)
-                      }
-                      onMouseEnter={() => setHoveredMatch(match?.id ?? null)}
-                      onMouseLeave={() => setHoveredMatch(null)}
+              <div
+                className={S.rows}
+                style={{ height: component.dimensions.length * ROW_HEIGHT }}
+              >
+                {component.dimensions.map((dimension, index) => {
+                  const endpoint = { componentId: component.id, dimension };
+                  const match = matchOf(matches, component.id, dimension.id);
+                  const isDropTarget = canConnect(endpoint);
+                  const reason = unavailableReason(endpoint);
+                  const isUnavailable = reason !== undefined;
+                  const isSelected =
+                    selected?.componentId === component.id &&
+                    selected.dimension.id === dimension.id;
+                  return (
+                    <Tooltip
+                      key={dimension.id}
+                      label={reason}
+                      disabled={!isUnavailable}
+                      multiline
+                      maw={280}
+                      openDelay={250}
                     >
-                      <Icon
-                        name={dimension.kind === "date" ? "calendar" : "string"}
-                        size={14}
-                      />
-                      <span>{dimension.label}</span>
-                      <span className={S.port} />
-                    </button>
-                  </Tooltip>
-                );
-              })}
+                      <button
+                        type="button"
+                        className={S.dimension}
+                        style={{
+                          transform: `translateY(${index * ROW_HEIGHT}px)`,
+                        }}
+                        data-unavailable={isUnavailable}
+                        aria-disabled={isUnavailable}
+                        data-selected={isSelected}
+                        data-compatible={isDropTarget}
+                        data-drop-target={
+                          dropTarget?.componentId === component.id &&
+                          dropTarget.dimension.id === dimension.id
+                        }
+                        data-connected={Boolean(match)}
+                        aria-pressed={isSelected}
+                        aria-label={`${component.name}: ${dimension.label}${match ? ", connected" : ""}`}
+                        draggable={!isUnavailable}
+                        onDragStart={(event) => {
+                          if (isUnavailable) {
+                            event.preventDefault();
+                            return;
+                          }
+                          setSelected(endpoint);
+                          event.dataTransfer.setData(
+                            "text/plain",
+                            dimension.id,
+                          );
+                          event.dataTransfer.effectAllowed = "link";
+                        }}
+                        onDragOver={(event) => {
+                          if (isDropTarget) {
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = "link";
+                            if (
+                              dropTarget?.componentId !== component.id ||
+                              dropTarget.dimension.id !== dimension.id
+                            ) {
+                              setDropTarget(endpoint);
+                            }
+                          }
+                        }}
+                        onDragLeave={(event) => {
+                          const row = event.currentTarget;
+                          if (
+                            event.relatedTarget instanceof Node &&
+                            row.contains(event.relatedTarget)
+                          ) {
+                            return;
+                          }
+                          setDropTarget((target) =>
+                            target?.componentId === component.id &&
+                            target.dimension.id === dimension.id
+                              ? null
+                              : target,
+                          );
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          setDropTarget(null);
+                          if (canConnect(endpoint)) {
+                            handleConnect(endpoint);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDropTarget(null);
+                          setSelected(null);
+                        }}
+                        onClick={() =>
+                          isSelected
+                            ? setSelected(null)
+                            : handleConnect(endpoint)
+                        }
+                        onMouseEnter={() => setHoveredMatch(match?.id ?? null)}
+                        onMouseLeave={() => setHoveredMatch(null)}
+                      >
+                        <Icon
+                          name={
+                            dimension.kind === "date" ? "calendar" : "string"
+                          }
+                          size={14}
+                        />
+                        <span>{dimension.label}</span>
+                        <span className={S.port} />
+                      </button>
+                    </Tooltip>
+                  );
+                })}
+              </div>
               {selected &&
                 component.id !== selected.componentId &&
                 !selectedMatch?.members[component.id] &&

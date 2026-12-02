@@ -122,3 +122,22 @@
   background: var(--mb-color-core-brand);
   border-color: var(--mb-color-core-brand);
 }
+
+.rows {
+  position: relative;
+}
+
+.rows > .dimension {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dimension {
+    transition: transform 200ms ease-out;
+  }
+
+  .lines path {
+    transition: d 200ms ease-out;
+  }
+}
