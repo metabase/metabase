@@ -47,6 +47,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-tools.core :as sql-tools]
@@ -319,6 +320,24 @@
             (tru "A user whose connection to this database is impersonated can''t create or run data tests, or change what they test.")
             {}))))
 
+(defn runnable-database-ids
+  "Those of `db-ids` where the current user may see what native SQL returns and their connection is not impersonated:
+  a run sends a test's SQL on a connection of its own, which no impersonation role confines."
+  [db-ids]
+  (let [viewable (query-perms/native-results-database-ids db-ids)]
+    ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
+    (cond->> viewable
+      (and (seq viewable) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
+
+(mu/defn- check-runnable :- :nil
+  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
+  impersonated, and a 403 unless [[runnable-database-ids]] holds it; do nothing when `db-id` is nil."
+  [db-id :- [:maybe ::lib.schema.id/database]]
+  (check-not-impersonated db-id)
+  (when db-id
+    (api/check-403 (contains? (runnable-database-ids [db-id]) db-id))
+    nil))
+
 (def definition-keys
   "The keys of a test that a run reads: its inputs, its expectations, and the moment its subject reads as the current
   time."
@@ -355,7 +374,8 @@
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output, the subject's query rewritten to read them, and the labels a
-  message renders them as.
+  message renders them as. `check-user` is called with the id of the database, or nil, before anything is read of the
+  subject's SQL, and throws when the current user may not go on.
 
   Throws the run's typed refusals — an archived subject, a current user whose connection to the database is
   impersonated, an untestable subject or driver, SQL that holds a comment form the database reads differently, SQL
@@ -364,11 +384,12 @@
   asking for the plan and discarding it. Throws a 403 when no current user is bound."
   [subject-type                         :- ::data-testing.subject/subject-type
    subject                              :- ::data-testing.subject/subject
-   {:keys [inputs expectations now]}    :- ::definition]
+   {:keys [inputs expectations now]}    :- ::definition
+   check-user                           :- ifn?]
   (data-testing.subject/check-not-archived subject-type subject)
   (let [{:keys [database compiled output-tables output-token output-label]}
         (subject-plan subject-type subject inputs now)
-        _              (check-not-impersonated (:id database))
+        _              (check-user (:id database))
         driver         (keyword (:engine database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
@@ -410,7 +431,7 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition)
+  (validated-plan subject-type subject definition check-not-impersonated)
   nil)
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
@@ -418,8 +439,9 @@
   recording the run under the test. The optional last argument is a map; its `:on-start`, when given, is called with
   the run's id once the run is recorded.
 
-  Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen. A
-  failing expectation is not a refusal: it rides back as that expectation's own result."
+  Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen, and a 403, with
+  nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs against. A failing
+  expectation is not a refusal: it rides back as that expectation's own result."
   ([subject-type :- ::data-testing.subject/subject-type
     subject      :- ::data-testing.subject/subject
     saved-test   :- ::data-testing.schema/saved-test]
@@ -430,7 +452,7 @@
     {:keys [on-start]}                                       :- [:map {:closed true}
                                                                  [:on-start {:optional true} ifn?]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled]}
-         (validated-plan subject-type subject (test-definition saved-test))
+         (validated-plan subject-type subject (test-definition saved-test) check-runnable)
          {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*)
          final-status (atom :error)]
      (try
