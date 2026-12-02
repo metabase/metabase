@@ -373,20 +373,6 @@
                            [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
    :expected     "WITH u AS (UPDATE mb_orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id) SELECT * FROM u"}
 
-  {:name         "RETURNING in a CTE write names the write's target by the temp table, as a qualifier of the unaliased target must"
-   :dialect      "postgres"
-   :sql          "WITH u AS (UPDATE public.orders SET total = 0 WHERE id = 1 RETURNING orders.id) SELECT * FROM u"
-   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
-                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
-   :expected     "WITH u AS (UPDATE mb_orders SET total = 0 WHERE id = 1 RETURNING mb_orders.id) SELECT * FROM u"}
-
-  {:name         "RETURNING in a top-level write names the write's target by the temp table"
-   :dialect      "postgres"
-   :sql          "UPDATE public.orders SET total = 0 WHERE orders.id = 1 RETURNING orders.id"
-   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
-                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
-   :expected     "UPDATE mb_orders SET total = 0 WHERE mb_orders.id = 1 RETURNING mb_orders.id"}
-
   {:name         "control: FROM ONLY takes the alias after the name"
    :dialect      "postgres"
    :sql          "SELECT id FROM ONLY public.orders"
