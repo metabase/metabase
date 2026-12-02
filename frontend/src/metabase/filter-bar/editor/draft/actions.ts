@@ -80,17 +80,16 @@ const draftActions = (() => {
     };
   };
 
-  const commitValues = <F>(
+  const commitDraft = <F>(
     context: ExtensionContext<F>,
     editor: Editor,
     draft: Draft,
-    {
-      column,
-      targetStage,
-      operator,
-      values,
-    }: NonNullable<ReturnType<typeof getValueStep>>,
   ) => {
+    const step = getValueStep(draft);
+    if (!step) {
+      return false;
+    }
+    const { column, targetStage, operator, values } = step;
     const hasValues = match(operator.valueKind)
       .with("none", () => true)
       .with(
@@ -116,23 +115,6 @@ const draftActions = (() => {
     );
   };
 
-  const commitDraft = <F>(
-    context: ExtensionContext<F>,
-    editor: Editor,
-    draft: Draft,
-  ) => {
-    const step = getValueStep(draft);
-    return step ? commitValues(context, editor, draft, step) : false;
-  };
-
-  const commitDraftAtCaret = <F>(
-    context: ExtensionContext<F>,
-    editor: Editor,
-  ) => {
-    const draft = findDraftAt(editor.state.selection.$from);
-    return draft ? commitDraft(context, editor, draft) : false;
-  };
-
   const advanceValues = <F>(
     context: ExtensionContext<F>,
     editor: Editor,
@@ -143,7 +125,7 @@ const draftActions = (() => {
     if (!draft || !step) {
       return false;
     }
-    const commit = () => commitValues(context, editor, draft, step);
+    const commit = () => commitDraft(context, editor, draft);
     const isTab = key === "Tab";
     const hasText = readDraft(draft).text.trim() !== "";
     return match(step.operator.valueKind)
@@ -227,7 +209,10 @@ const draftActions = (() => {
       "value",
     );
     if (operator.valueKind === "none") {
-      commitDraftAtCaret(context, editor);
+      const placedDraft = findDraftAt(editor.state.selection.$from);
+      if (placedDraft) {
+        commitDraft(context, editor, placedDraft);
+      }
     }
   };
 
