@@ -106,7 +106,7 @@
         (= current-fp (:fingerprint claim))
         (when-let [ts (:claimed-at claim)]
           (and (int? ts)
-               (< (- (u/now-epoch-ms) (long ts)) scoring-claim-ttl-ms))))))
+               (< (u/since-ms-wall-clock (long ts)) scoring-claim-ttl-ms))))))
 
 (defn- claim-scoring-run!
   "Cluster-safe claim on one Data Complexity Score run — shared by the cron job and the boot-time
