@@ -395,6 +395,16 @@ describe("scenarios > visualizations > line chart", () => {
         cy.button("Done").click();
       });
 
+      // The brush uses the point positions, so wait until the chart fills the
+      // space of the closed sidebar
+      H.leftSidebar().should(($sidebar) => {
+        expect($sidebar[0].getBoundingClientRect().width).to.equal(0);
+      });
+      H.echartsContainer().should(($container) => {
+        const svgWidth = Number($container.find("svg").first().attr("width"));
+        expect(svgWidth).to.be.closeTo($container[0].clientWidth, 1);
+      });
+
       H.applyBrushToPoints(6, 10);
 
       cy.wait("@dataset");
