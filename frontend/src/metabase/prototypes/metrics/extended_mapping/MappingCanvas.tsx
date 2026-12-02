@@ -2,10 +2,13 @@ import { useElementSize } from "@mantine/hooks";
 import { useState } from "react";
 
 import { Box, Group, Icon, Stack, Text, Title, Tooltip } from "metabase/ui";
+import type { IconName } from "metabase-types/api";
 
+import type { Kind } from "../explorer_v3/catalog";
 import type { Dimension } from "../explorer_v3/dimensions";
 
 import S from "./MappingCanvas.module.css";
+import { sampleOf } from "./catalog";
 import { grainOf, grainPairs, grainWarning, levelOf } from "./grain";
 import {
   type Component,
@@ -19,6 +22,12 @@ const MIN_COLUMN_WIDTH = 160;
 const MAX_COLUMN_WIDTH = 260;
 const HEADER_HEIGHT = 80;
 const ROW_HEIGHT = 48;
+const KIND_ICONS: Record<Kind, IconName> = {
+  string: "string",
+  number: "int",
+  boolean: "io",
+  date: "calendar",
+};
 type Endpoint = { componentId: string; dimension: Dimension };
 
 export function MappingCanvas({
@@ -123,22 +132,6 @@ export function MappingCanvas({
 
   return (
     <Stack px="xl" pb="xl" h="100%">
-      {mixedGrains.map(({ finer, coarser, finerGrain, coarserGrain }) => (
-        <Group
-          key={`${finer.id}:${coarser.id}`}
-          className={S.grainNote}
-          gap="sm"
-          wrap="nowrap"
-          align="flex-start"
-          role="note"
-        >
-          <Icon name="info" c="text-secondary" mt={2} flex="none" />
-          <Text size="sm">
-            <strong>Mixed grain.</strong>{" "}
-            {`One ${coarserGrain} has many ${finerGrain}s. ${finer.name} is totalled per ${finerGrain} and ${coarser.name} per ${coarserGrain}, each by itself before they're combined, so no ${coarserGrain} is counted twice. ${finer.name} can use every ${coarserGrain} dimension; a ${finerGrain}'s own dimensions don't describe ${coarser.name}.`}
-          </Text>
-        </Group>
-      ))}
       <Box ref={viewportRef} className={S.viewport} flex={1}>
         <div className={S.canvas} style={{ width, gap, minHeight: height }}>
           <svg
@@ -224,6 +217,7 @@ export function MappingCanvas({
                   const isUnavailable = reason !== undefined;
                   const warning = match && grainWarning(match);
                   const level = levelOf(dimension);
+                  const sample = sampleOf(dimension);
                   const isSelected =
                     selected?.componentId === component.id &&
                     selected.dimension.id === dimension.id;
@@ -312,16 +306,18 @@ export function MappingCanvas({
                         onMouseEnter={() => setHoveredMatch(match?.id ?? null)}
                         onMouseLeave={() => setHoveredMatch(null)}
                       >
-                        <Icon
-                          name={
-                            dimension.kind === "date" ? "calendar" : "string"
-                          }
-                          size={14}
-                        />
-                        <span>{dimension.label}</span>
-                        {mixedGrains.length > 0 && level && (
-                          <span className={S.level}>{`per ${level}`}</span>
-                        )}
+                        <Tooltip
+                          label={`e.g. ${sample}`}
+                          disabled={!sample}
+                          position="left"
+                        >
+                          <Icon
+                            name={KIND_ICONS[dimension.kind]}
+                            size={14}
+                            flex="none"
+                          />
+                        </Tooltip>
+                        <span className={S.name}>{dimension.label}</span>
                         {warning && (
                           <Icon
                             name="warning"
@@ -329,6 +325,9 @@ export function MappingCanvas({
                             c="feedback-warning"
                             flex="none"
                           />
+                        )}
+                        {mixedGrains.length > 0 && level && (
+                          <span className={S.level}>{`per ${level}`}</span>
                         )}
                         <span className={S.port} />
                       </button>

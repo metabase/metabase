@@ -64,6 +64,9 @@ export function grainWarning(match: Match): string | undefined {
         finerLevel &&
         coarserLevel
       ) {
+        if (match.kind === "date") {
+          return `Each period will compare the ${finerLevel}s with ${finer.label} in it against only the ${coarserLevel}s with ${coarser.label} in it. One ${coarserLevel} keeps getting ${finerLevel}s after that period, so the two sides cover different ${coarserLevel}s.`;
+        }
         return `${finer.label} is per ${finerLevel}, ${coarser.label} is per ${coarserLevel}. One ${coarserLevel} has many ${finerLevel}s, so the two sides may not line up.`;
       }
     }

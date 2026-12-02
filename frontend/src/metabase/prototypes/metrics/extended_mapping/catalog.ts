@@ -137,6 +137,34 @@ const INHERITED_COLUMNS = Object.entries(PARENTS).flatMap(
 /** Iteration 2's catalog plus the event log, a source unrelated to payments. */
 export const ALL_COLUMNS: ColumnSpec[] = [...OWN_COLUMNS, ...INHERITED_COLUMNS];
 
+/** Scripted: what a few values of a column look like, by the column itself. */
+const SAMPLES: Record<string, string> = {
+  "Orders.Total": "$52.72, $118.40",
+  "Orders.Subtotal": "$49.21, $110.93",
+  "Orders.Tax": "$2.90, $6.10",
+  "Orders.Discount": "$6.42, empty",
+  "Orders.Quantity": "2, 5",
+  "Reviews.Rating": "4, 5",
+  "Accounts.Country": "US, DE, BR",
+  "Accounts.Seats": "5, 12, 40",
+  "Invoices.Payment": "$29.00, $290.00",
+  [`${EVENTS}.Timestamp`]: "Oct 3, 2024, 2:15 PM",
+  [`${EVENTS}.Event`]: "Page Viewed, Button Clicked",
+  [`${EVENTS}.Page URL`]: "/pricing, /signup",
+};
+
+const KIND_SAMPLES: Partial<Record<ColumnSpec["kind"], string>> = {
+  date: "Oct 3, 2024",
+  boolean: "true, false",
+};
+
+/** A few of the dimension's values, to tell what it holds and in what format. */
+export const sampleOf = ({ columns: [column] }: Dimension) =>
+  column &&
+  (column.values?.join(", ") ??
+    SAMPLES[column.field] ??
+    KIND_SAMPLES[column.kind]);
+
 /** The dimensions a measure exposes. */
 export const dimensionsOf = (table: string): Dimension[] =>
   ALL_COLUMNS.filter((column) => column.table === table).map((column) => ({
