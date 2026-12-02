@@ -121,6 +121,32 @@ const renderDatabaseEditApp = (
   );
 };
 
+const openDatabaseRemoval = async () => {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Remove this database" }),
+  );
+  return screen.findByRole("dialog");
+};
+
+const submitDatabaseRemoval = async (databaseName: string) => {
+  const modal = await openDatabaseRemoval();
+  await userEvent.type(
+    within(modal).getByPlaceholderText("Are you completely sure?"),
+    databaseName,
+  );
+  await userEvent.click(within(modal).getByRole("button", { name: "Delete" }));
+  return modal;
+};
+
+const cancelDatabaseRemoval = async () => {
+  await userEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+  );
+};
+
 describe("DatabaseEditApp", () => {
   afterEach(() => {
     reinitialize();
@@ -329,7 +355,7 @@ describe("DatabaseEditApp", () => {
     expect(await screen.findByLabelText("Data actions")).toBeChecked();
   });
 
-  it("keeps removal modal open with server error when database removal fails (metabase#69309)", async () => {
+  it("shows removal error in open modal and clears it on reopen (metabase#69309)", async () => {
     const database = createMockDatabase({ name: "Test Database" });
     setup({ database });
     setupDeleteDatabaseEndpointError({
@@ -338,61 +364,37 @@ describe("DatabaseEditApp", () => {
       body: { message: "Cannot remove this database" },
     });
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Remove this database" }),
-    );
-    const modal = await screen.findByRole("dialog");
-    await userEvent.type(
-      within(modal).getByPlaceholderText("Are you completely sure?"),
-      database.name,
-    );
-    await userEvent.click(
-      within(modal).getByRole("button", { name: "Delete" }),
-    );
-
+    const modal = await submitDatabaseRemoval(database.name);
     expect(
       await within(modal).findByText("Cannot remove this database"),
     ).toBeInTheDocument();
-    expect(modal).toBeInTheDocument();
+
+    await cancelDatabaseRemoval();
+    expect(
+      within(await openDatabaseRemoval()).queryByText(
+        "Cannot remove this database",
+      ),
+    ).not.toBeInTheDocument();
   });
 
-  it("clears removal error when removal modal is reopened after failed removal (metabase#69309)", async () => {
+  it("does not show removal error on reopen when removal fails after cancel (metabase#69309)", async () => {
     const database = createMockDatabase({ name: "Test Database" });
     setup({ database });
     setupDeleteDatabaseEndpointError({
       databaseId: database.id,
       status: 400,
       body: { message: "Cannot remove this database" },
+      delay: 300,
     });
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Remove this database" }),
-    );
-    const modal = await screen.findByRole("dialog");
-    await userEvent.type(
-      within(modal).getByPlaceholderText("Are you completely sure?"),
-      database.name,
-    );
-    await userEvent.click(
-      within(modal).getByRole("button", { name: "Delete" }),
-    );
-    expect(
-      await within(modal).findByText("Cannot remove this database"),
-    ).toBeInTheDocument();
-
-    await userEvent.click(
-      within(modal).getByRole("button", { name: "Cancel" }),
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Remove this database" }),
-    );
-    const reopenedModal = await screen.findByRole("dialog");
+    await submitDatabaseRemoval(database.name);
+    await cancelDatabaseRemoval();
+    await fetchMock.callHistory.flush(true);
 
     expect(
-      within(reopenedModal).queryByText("Cannot remove this database"),
+      within(await openDatabaseRemoval()).queryByText(
+        "Cannot remove this database",
+      ),
     ).not.toBeInTheDocument();
   });
 
