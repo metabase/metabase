@@ -416,8 +416,7 @@
           (is (= #{1 2 3} (set (map :id results)))))))))
 
 (deftest best-rank-fusion-test
-  (testing "within one engine, an entity's best rank decides its place, so one matching every query lower doesn't
-            outrank the entity a single query found first"
+  (testing "an entity matching every query lower stays below the one a single query found first"
     (mt/with-test-user :rasta
       (do-with-search-stub!
        [:search.engine/appdb]
@@ -429,9 +428,11 @@
                                {:id 2 :model "card" :name "Long document"}]}
        (fn []
          ;; Summed, the long document's three second places would put it first.
-         (is (= 2 (last (map :id (search/search {:term-queries ["weekly active users" "internal usage" "product analytics"]
-                                                 :entity-types ["question"]
-                                                 :limit        10}))))))))))
+         (is (= 2 (->> (search/search {:term-queries ["weekly active users" "internal usage" "product analytics"]
+                                       :entity-types ["question"]
+                                       :limit        10})
+                       (map :id)
+                       last)))))))))
 
 (deftest fusion-tie-break-test
   (testing "entities that tie in the fusion keep the order they first appeared in, so the earlier query's comes first"

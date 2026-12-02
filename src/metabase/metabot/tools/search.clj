@@ -309,7 +309,7 @@
                           result-lists)]
          (->> rrf-results
               vals
-              (sort-by (fn [{:keys [rrf seen]}] [(- rrf) seen]))
+              (sort-by (juxt (comp - :rrf) :seen))
               (map :search-result)))))))
 
 (def ^:private max-concurrent-searches
@@ -381,7 +381,7 @@
               :collection-id        collection-id
               :offset               offset
               :filters-only?        filters-only?})
-  ;; A repeated query would add its ranking to the fusion twice, so each list is searched without repeats.
+  ;; A repeated query would only repeat a search, so each list is searched without repeats.
   (let [terms           (vec (distinct term-queries))
         phrases         (vec (distinct semantic-queries))
         ;; The tool schema caps the lists too; this also covers callers that skip it, such as the Agent API.
