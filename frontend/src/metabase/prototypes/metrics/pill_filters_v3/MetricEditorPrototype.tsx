@@ -105,6 +105,7 @@ import {
   segmentItems,
   toSegments,
 } from "../explorer_v3/segments";
+import { InvestigationCanvas } from "../investigation/InvestigationModePrototype";
 
 import {
   ComponentDimensionsTab,
@@ -114,7 +115,14 @@ import {
 import { DefinitionEditor } from "./DefinitionEditor";
 import { NewMeasureModal } from "./NewMeasureModal";
 
-const TABS = ["About", "Overview", "Definition", "Dimensions", "Dependencies"];
+const TABS = [
+  "About",
+  "Overview",
+  "Definition",
+  "Dimensions",
+  "Dependencies",
+  "Metric tree",
+];
 const NEW_TABS = ["Definition", "Dimensions"];
 const NEW = "new";
 const NEW_SEGMENT_SEP = "::";
@@ -525,6 +533,7 @@ function MetricEditorPage({
           />
         }
       />
+      {tab === "Metric tree" && <InvestigationCanvas />}
       {tab === "Dimensions" ? (
         <ComponentDimensionsTab
           pills={pillsOf(draft, resolver)}

@@ -1,6 +1,7 @@
 import "@xyflow/react/dist/style.css";
 import {
   Background,
+  Controls,
   type Edge,
   type EdgeProps,
   Handle,
@@ -266,6 +267,15 @@ export function InvestigationModePrototype() {
   );
 }
 
+/** The investigation canvas alone, to embed as a tab in other prototypes. */
+export function InvestigationCanvas() {
+  return (
+    <ReactFlowProvider>
+      <Investigation />
+    </ReactFlowProvider>
+  );
+}
+
 function Investigation() {
   const [period, setPeriod] = useState(PERIODS[0].value);
   const [filter, setFilter] = useState<Filter | null>(null);
@@ -376,6 +386,7 @@ function TreeCanvas({
         nodesConnectable={false}
       >
         <Background />
+        <Controls showInteractive={false} />
       </ReactFlow>
     </Box>
   );
