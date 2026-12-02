@@ -126,10 +126,6 @@ export function otherSeriesChartPaths() {
   return chartPathWithFillColor("#949AAB");
 }
 
-export function scatterBubbleWithColor(color) {
-  return echartsContainer().find(`path[d="${CIRCLE_PATH}"][fill="${color}"]`);
-}
-
 export function getValueLabels() {
   return echartsContainer().find("text[stroke-width='3']");
 }
