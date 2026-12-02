@@ -11,6 +11,7 @@
    [metabase.lib-metric.core :as lib-metric]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.params :as params]
    [metabase.permissions.core :as perms]
@@ -49,11 +50,8 @@
 
 (defn- default-metric-dimension
   [provider query card]
-  (let [metric-metadata {:lib/type           :metadata/metric
-                         :id                 (:id card)
-                         :dataset-query      (:dataset_query card)
-                         :dimensions         (:dimensions card)
-                         :dimension-mappings (:dimension_mappings card)}
+  (let [metric-metadata (first (lib.metadata.protocols/metadatas provider {:lib/type :metadata/metric
+                                                                           :id       #{(:id card)}}))
         dimensions      (lib-metric/get-persisted-dimensions metric-metadata)
         mappings        (lib-metric/get-persisted-dimension-mappings metric-metadata)]
     (when-let [dimension (u/seek #(and (:default %)

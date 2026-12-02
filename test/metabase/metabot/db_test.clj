@@ -5,7 +5,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.util :as metabot.tools.u]
-   [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -29,7 +28,7 @@
                 (str "can-read? disagrees for " user))))))))
 
 (deftest card-source-info-classifies-legacy-metrics-test
-  (testing "Reading stored metric sources preserves stage structure without upgrading curated dimensions"
+  (testing "Reading stored metric sources preserves stage structure"
     (let [mp (mt/metadata-provider)]
       (mt/with-temp [:model/Card {source-id :id} {:name          "Orders source"
                                                   :database_id   (mt/id)
@@ -44,19 +43,12 @@
                          :model/Card {two-stage-card-metric :id}
                          (metric (-> on-card lib/append-stage (lib/aggregate (lib/count))))]
             (let [metric-ids [table-metric card-metric two-stage-card-metric]]
-              ;; A raw UPDATE, because before-insert forces `:card_schema` to current and `with-temp` would
-              ;; silently ignore it.
-              (t2/query-one {:update (t2/table-name :model/Card)
-                             :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                             :where  [:in :id metric-ids]})
-              (mt/with-dynamic-fn-redefs [metrics/compute-full-dimension-set
-                                          (fn [& _] (throw (ex-info "compute-full-dimension-set was armed" {})))]
-                (is (= {table-metric          {:kind :table, :table-id (mt/id :orders), :bare-table-only? false}
-                        card-metric           {:kind :card, :card-id source-id}
-                        ;; the QP reads the last stage, which carries no `:source-card`: only the base table works
-                        two-stage-card-metric {:kind :table, :table-id (mt/id :orders), :bare-table-only? true}}
-                       (update-vals (metabot.db/card-source-info metric-ids)
-                                    metabot.tools.u/metric-required-source)))))))))))
+              (is (= {table-metric          {:kind :table, :table-id (mt/id :orders), :bare-table-only? false}
+                      card-metric           {:kind :card, :card-id source-id}
+                      ;; the QP reads the last stage, which carries no `:source-card`: only the base table works
+                      two-stage-card-metric {:kind :table, :table-id (mt/id :orders), :bare-table-only? true}}
+                     (update-vals (metabot.db/card-source-info metric-ids)
+                                  metabot.tools.u/metric-required-source))))))))))
 
 (deftest card-source-rows-are-permission-checkable-test
   (testing "Narrowed card rows preserve collection and document permission checks"

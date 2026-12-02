@@ -62,7 +62,7 @@
      dimension
      dimension-target->field-id
      dimensionable-query
-     dimensions-changed?
+     dimension-skeletons
      dimensions-for-measure
      dimensions-for-metric
      dimensions-for-table
@@ -72,17 +72,18 @@
      get-persisted-dimensions
      group-by-source
      main-group?
-     mappings-changed?
      reconcile-dimensions-and-mappings
      reconcile-existing-dimensions
      remove-dimensions
      reorder-dimensions
      same-source?
+     seed-dimensions
      set-default-dimension
      update-dimension
      resolve-dimension-to-field-id]
     [lib-metric.dimension.jvm
-     compute-dimension-pairs]
+     compute-dimension-pairs
+     entity-dimension-pairs]
     [lib-metric.metadata.provider
      database-provider-for-table
      metric-context-metadata-provider]

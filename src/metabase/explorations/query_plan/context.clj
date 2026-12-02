@@ -192,7 +192,8 @@
   [blocks]
   (let [card-ids (distinct (mapcat #(map :card_id (:metrics %)) blocks))
         cards    (when (seq card-ids)
-                   (explorations.db/metric-cards-by-id card-ids))
+                   (u/index-by :id (metrics/hydrate-metric-dimensions
+                                    (vals (explorations.db/metric-cards-by-id card-ids)))))
         mp-by-db (memoize (fn [db-id] (lib-be/application-database-metadata-provider db-id)))]
     {:blocks (mapv #(block-context % cards mp-by-db) blocks)}))
 

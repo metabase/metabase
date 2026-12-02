@@ -82,9 +82,10 @@
 
 (mu/defn- hydrated-metric [id :- ms/PositiveInt
                            include-orphaned? :- :boolean]
-  (api/read-check (metrics.db/metric-card id))
-  (metrics/sync-dimensions! :metadata/metric [id])
-  (cond-> (-> (metrics.db/metric-card id)
+  (cond-> (-> (api/read-check (metrics.db/metric-card id))
+              vector
+              metrics/hydrate-metric-dimensions
+              first
               metrics.perms/filter-dimensions-for-user
               (update :dimensions #(or % []))
               (update :dimension_mappings #(or % [])))
@@ -370,7 +371,6 @@
                                                      [:with-addable     {:optional true} [:maybe ms/BooleanValue]]
                                                      [:include-orphaned {:optional true} [:maybe ms/BooleanValue]]]]
   (read-check-metric! id)
-  (metrics/sync-dimensions! :metadata/metric [id])
   (metrics/list-dimensions :metadata/metric id {:query             query
                                                 :with-addable?     (boolean with-addable)
                                                 :include-orphaned? (boolean include-orphaned)}))

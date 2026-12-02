@@ -1,7 +1,6 @@
 (ns metabase.permissions.metric
   "Filters dimensions and dimension-mappings by user permissions at the API boundary.
-   Dimensions are persisted system-wide by `sync-dimensions!`, but returned to individual
-   users filtered by:
+   Dimensions are computed or stored system-wide, but returned to individual users filtered by:
    1. Field visibility_type (hidden/sensitive excluded)
    2. Table-level view-data permissions
    3. Column-level sandbox restrictions (EE, via defenterprise)"

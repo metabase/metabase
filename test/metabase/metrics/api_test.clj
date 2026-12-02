@@ -5,6 +5,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.core :as metrics]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
@@ -183,10 +184,8 @@
       (is (= "Not found."
              (mt/user-http-request :rasta :get 404 (str "metric/" (:id card))))))))
 
-(deftest fetch-metric-saves-dimensions-on-read-test
-  (testing "a metric Card's dimensions are computed lazily, on first read, not eagerly on insert —
-            matching how measures have always behaved. Creating the Card writes none, and the GET
-            both returns and persists them."
+(deftest fetch-metric-computes-dimensions-on-read-test
+  (testing "metric Card's dimensions are computed on read and saved by neither insert nor GET"
     (mt/with-temp [:model/Card metric {:name          "Metric with Dimensions"
                                        :type          :metric
                                        :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
@@ -199,10 +198,9 @@
           (is (seq (:dimensions response)))
           (is (seq (:dimension_mappings response)))
           (is (every? #(= "status/active" (:status %)) (:dimensions response)))))
-      (testing "dimensions persisted to database"
-        (let [updated-card (t2/select-one :model/Card :id (:id metric))]
-          (is (seq (:dimensions updated-card)))
-          (is (seq (:dimension_mappings updated-card))))))))
+      (testing "nothing saved by GET"
+        (is (= {:dimensions nil :dimension_mappings nil}
+               (select-keys (t2/select-one :model/Card :id (:id metric)) [:dimensions :dimension_mappings])))))))
 
 (deftest fetch-metric-excludes-orphaned-dimensions-test
   (testing "GET /api/metric/:id excludes orphaned dimensions unless explicitly requested"
@@ -211,8 +209,8 @@
                                        :database_id   (mt/id)
                                        :table_id      (mt/id :venues)
                                        :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
-      (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id metric))
+      (let [{:keys [dimensions dimension_mappings]} (first (metrics/hydrate-metric-dimensions
+                                                            [(t2/select-one :model/Card :id (:id metric))]))
             orphan-id      (:id (first dimensions))
             orphan-mapping (some #(when (= orphan-id (:dimension-id %)) %) dimension_mappings)
             mappings       (mapv #(if (= orphan-id (:dimension-id %))
@@ -220,7 +218,7 @@
                                     %)
                                  dimension_mappings)]
         (is (some? orphan-mapping))
-        (t2/update! :model/Card :id (:id metric) {:dimension_mappings mappings})
+        (t2/update! :model/Card :id (:id metric) {:dimensions dimensions :dimension_mappings mappings})
         (let [response             (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
               response-ids         (into #{} (map :id) (:dimensions response))
               response-mapping-ids (into #{} (map :dimension_id) (:dimension_mappings response))]
@@ -231,10 +229,7 @@
                                              :include-orphaned true)
               orphan   (some #(when (= orphan-id (:id %)) %) (:dimensions response))]
           (is (= "status/orphaned" (:status orphan)))
-          (is (some #(= orphan-id (:dimension_id %)) (:dimension_mappings response))))
-        (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id (:id metric))]
-          (is (= :status/orphaned (:status (some #(when (= orphan-id (:id %)) %) dimensions))))
-          (is (some #(= orphan-id (:dimension-id %)) dimension_mappings)))))))
+          (is (some #(= orphan-id (:dimension_id %)) (:dimension_mappings response))))))))
 
 (deftest fetch-metric-dimensions-have-has-field-values-test
   (testing "GET /api/metric/:id returns dimensions with has-field-values populated"

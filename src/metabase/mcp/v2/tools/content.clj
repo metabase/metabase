@@ -195,17 +195,15 @@
 ;;; -------------------------------------------------- dimensions --------------------------------------------------
 
 (defn- dimensions-section
-  "The `dimensions` include for metrics and measures: the same permission-filtered
-   `dimensions`/`dimension_mappings` pair `GET /api/metric/:id` and `GET /api/measure/:id`
-   return — computed on read but, unlike those endpoints, never persisted, so this stays within
-   the tool's `readOnlyHint` contract."
+  "The `dimensions` include for metrics and measures: the same permission-filtered `dimensions`/`dimension_mappings`
+   pair `GET /api/metric/:id` and `GET /api/measure/:id` return, computed on read without writing anything, so this
+   stays within the tool's `readOnlyHint` contract."
   [type row]
-  (let [[metadata-type model] (case type
-                                :metric  [:metadata/metric :model/Card]
-                                :measure [:metadata/measure :model/Measure])]
-    (when-let [computed (metrics/compute-dimensions metadata-type (:id row))]
-      (let [fresh (-> (mcp.db/select-one-by-id model (:id row))
-                      (merge computed)
+  (let [entity (case type
+                 :metric  (first (metrics/hydrate-metric-dimensions [(mcp.db/select-one-by-id :model/Card (:id row))]))
+                 :measure (first (metrics/hydrate-measure-dimensions [(mcp.db/select-one-by-id :model/Measure (:id row))])))]
+    (when (some? (:dimensions entity))
+      (let [fresh (-> entity
                       metrics/filter-dimensions-for-user
                       ;; Both endpoints drop orphaned dimensions unless asked for them; an agent
                       ;; that grouped by one would be querying a column that no longer exists.

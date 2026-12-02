@@ -222,6 +222,35 @@
 
 ;;; -------------------------------------------------- Persistence Helpers --------------------------------------------------
 
+(deftest ^:parallel dimension-skeletons-keep-only-ids-and-overrides-test
+  (let [computed-pairs [{:dimension {:id uuid-1 :name "col1" :display-name "Col 1" :effective-type :type/Integer}
+                         :mapping   {:type :table :table-id 1 :target target-1}}
+                        {:dimension {:id uuid-2 :name "col2" :display-name "Col 2" :effective-type :type/Date}
+                         :mapping   {:type :table :table-id 1 :target target-2}}]
+        dimensions     [{:id uuid-1 :name "col1" :display-name "Col 1" :effective-type :type/Integer
+                         :status :status/active}
+                        {:id uuid-2 :name "col2" :display-name "Renamed" :effective-type :type/Date
+                         :default-temporal-unit :week :default true :status :status/active}
+                        {:id uuid-orphaned :name "old_column" :status :status/orphaned
+                         :status-message "Column 'old_column' no longer exists in the data source"}]
+        mappings       [{:type :table :table-id 1 :dimension-id uuid-1 :target target-1}
+                        {:type :table :table-id 1 :dimension-id uuid-2 :target target-2}
+                        {:type :table :table-id 1 :dimension-id uuid-orphaned :target target-99}]
+        skeletons      (lib-metric.dimension/dimension-skeletons computed-pairs dimensions mappings)]
+    (testing "stored dimensions hold their ids and the values that differ from computed ones"
+      (is (= {:dimensions         [{:id uuid-1}
+                                   {:id uuid-2 :display-name "Renamed" :default-temporal-unit :week :default true}
+                                   {:id uuid-orphaned :name "old_column"}]
+              :dimension-mappings [{:type :table :dimension-id uuid-1 :target target-1}
+                                   {:type :table :dimension-id uuid-2 :target target-2}
+                                   {:type :table :table-id 1 :dimension-id uuid-orphaned :target target-99}]}
+             skeletons)))
+    (testing "reading stored skeletons back gives dimensions and mappings stored whole"
+      (is (= (lib-metric.dimension/reconcile-existing-dimensions computed-pairs dimensions mappings)
+             (lib-metric.dimension/reconcile-existing-dimensions computed-pairs
+                                                                 (:dimensions skeletons)
+                                                                 (:dimension-mappings skeletons)))))))
+
 (deftest ^:parallel extract-persisted-dimensions-filters-by-status-test
   (let [dimensions [{:id uuid-1 :name "col1" :status :status/active}
                     {:id uuid-2 :name "col2"}
@@ -236,73 +265,6 @@
   (let [dimensions [{:id uuid-1 :name "col1"}
                     {:id uuid-2 :name "col2"}]]
     (is (= [] (lib-metric.dimension/extract-persisted-dimensions dimensions)))))
-
-(deftest ^:parallel dimensions-changed?-true-when-dimensions-differ-test
-  (is (lib-metric.dimension/dimensions-changed?
-       [{:id uuid-1 :name "old" :status :status/active}]
-       [{:id uuid-1 :name "new" :status :status/active}])))
-
-(deftest ^:parallel dimensions-changed?-true-when-dimension-added-test
-  (is (lib-metric.dimension/dimensions-changed?
-       [{:id uuid-1 :status :status/active}]
-       [{:id uuid-1 :status :status/active} {:id uuid-2 :status :status/active}])))
-
-(deftest ^:parallel dimensions-changed?-true-when-dimension-removed-test
-  (is (lib-metric.dimension/dimensions-changed?
-       [{:id uuid-1 :status :status/active} {:id uuid-2 :status :status/active}]
-       [{:id uuid-1 :status :status/active}])))
-
-(deftest ^:parallel dimensions-changed?-true-when-status-changes-test
-  (is (lib-metric.dimension/dimensions-changed?
-       [{:id uuid-1 :name "col1" :status :status/active}]
-       [{:id uuid-1 :name "col1" :status :status/orphaned}])))
-
-(deftest ^:parallel dimensions-changed?-true-when-default-temporal-unit-changes-test
-  (is (lib-metric.dimension/dimensions-changed?
-       [{:id uuid-1 :name "col1" :status :status/active :default-temporal-unit :month}]
-       [{:id uuid-1 :name "col1" :status :status/active :default-temporal-unit :week}])))
-
-(deftest ^:parallel dimensions-changed?-false-when-equal-test
-  (is (not (lib-metric.dimension/dimensions-changed?
-            [{:id uuid-1 :name "col1" :status :status/active}]
-            [{:id uuid-1 :name "col1" :status :status/active}]))))
-
-(deftest ^:parallel dimensions-changed?-false-when-order-differs-test
-  (is (not (lib-metric.dimension/dimensions-changed?
-            [{:id uuid-1 :status :status/active} {:id uuid-2 :status :status/active}]
-            [{:id uuid-2 :status :status/active} {:id uuid-1 :status :status/active}]))))
-
-(deftest ^:parallel dimensions-changed?-ignores-extra-keys-test
-  (is (not (lib-metric.dimension/dimensions-changed?
-            [{:id uuid-1 :name "col1" :status :status/active :lib/source :source/table-defaults}]
-            [{:id uuid-1 :name "col1" :status :status/active :lib/source :source/card}]))))
-
-(deftest ^:parallel dimensions-changed?-handles-nil-old-dimensions-test
-  (is (lib-metric.dimension/dimensions-changed?
-       nil
-       [{:id uuid-1 :status :status/active}])))
-
-(deftest ^:parallel dimensions-changed?-handles-empty-dimensions-test
-  (is (not (lib-metric.dimension/dimensions-changed? [] [])))
-  (is (lib-metric.dimension/dimensions-changed? [] [{:id uuid-1 :status :status/active}]))
-  (is (lib-metric.dimension/dimensions-changed? [{:id uuid-1 :status :status/active}] [])))
-
-(deftest ^:parallel mappings-changed?-true-when-mappings-differ-test
-  (is (lib-metric.dimension/mappings-changed?
-       [{:type :table :table-id 1 :dimension-id uuid-1 :target target-1}]
-       [{:type :table :table-id 1 :dimension-id uuid-1 :target target-2}])))
-
-(deftest ^:parallel mappings-changed?-false-when-only-lib-uuid-differs-test
-  (let [target-a [:field {:lib/uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"} 1]
-        target-b [:field {:lib/uuid "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"} 1]]
-    (is (not (lib-metric.dimension/mappings-changed?
-              [{:type :table :table-id 1 :dimension-id uuid-1 :target target-a}]
-              [{:type :table :table-id 1 :dimension-id uuid-1 :target target-b}])))))
-
-(deftest ^:parallel mappings-changed?-handles-nil-old-mappings-test
-  (is (lib-metric.dimension/mappings-changed?
-       nil
-       [{:type :table :table-id 1 :dimension-id uuid-1 :target target-1}])))
 
 ;;; -------------------------------------------------- Always Save Behavior --------------------------------------------------
 

@@ -3800,7 +3800,6 @@
            parameters.schema
            permissions
            premium-features
-           queries
            query-permissions
            query-processor
            remote-sync

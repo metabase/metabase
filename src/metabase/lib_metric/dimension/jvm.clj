@@ -1,37 +1,44 @@
 (ns metabase.lib-metric.dimension.jvm
-  "JVM-only dimension computation. Moved from `dimension.cljc` so that
-   `compute-dimension-pairs` can enrich columns with `:has-field-values`
-   via a direct database lookup, which is only available on the JVM."
+  "JVM-only dimension computation, which reads the `has_field_values` of Fields and resolves a metric's source card
+  and database through the app DB."
   (:require
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-metric.db :as lib-metric.db]
    [metabase.lib-metric.dimension :as lib-metric.dimension]
    [metabase.lib-metric.metadata.provider :as lib-metric.provider]
+   [metabase.lib-metric.projection :as lib-metric.projection]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.util :as lib.util]
+   [metabase.util.log :as log]
    [metabase.util.performance :as perf])
   (:import (java.util UUID)))
 
 (set! *warn-on-reflection* true)
 
+(defn- field-has-field-values
+  "The `:has-field-values` of the Fields with `field-ids`, by id, read once per Field and kept in the cache of
+  `metadata-provider`."
+  [metadata-provider field-ids]
+  (let [k       ::field-has-field-values
+        cached  (lib.metadata.protocols/cached-value metadata-provider k {})
+        missing (into #{} (remove #(contains? cached %)) field-ids)]
+    (if (perf/empty? missing)
+      cached
+      (let [fetched (into (zipmap missing (repeat nil))
+                          (map (fn [field]
+                                 [(:id field)
+                                  (lib/infer-has-field-values (lib-be/instance->metadata field :metadata/column))]))
+                          (lib-metric.db/fields missing))
+            id->hfv (merge cached fetched)]
+        (lib.metadata.protocols/cache-value! metadata-provider k id->hfv)
+        id->hfv))))
+
 (defn enrich-columns-with-has-field-values
-  "Batch-fetch `has_field_values` from Field and assoc `:has-field-values` onto each column."
-  [cols]
-  (if (perf/empty? cols)
-    cols
-    (let [col-ids           (into #{} (keep :id) cols)
-          field-values-map  (when (seq col-ids)
-                              (into {}
-                                    (map (fn [field]
-                                           [(:id field)
-                                            (lib/infer-has-field-values
-                                             (lib-be/instance->metadata field :metadata/column))]))
-                                    (lib-metric.db/fields col-ids)))]
-      (perf/mapv (fn [col]
-                   (if-let [hfv (get field-values-map (:id col))]
-                     (assoc col :has-field-values hfv)
-                     col))
-                 cols))))
+  "`cols` with the `:has-field-values` of their Fields, read with `metadata-provider`."
+  [metadata-provider cols]
+  (let [id->hfv (field-has-field-values metadata-provider (into #{} (keep #(when (pos-int? (:id %)) (:id %))) cols))]
+    (perf/mapv #(if-let [hfv (get id->hfv (:id %))] (assoc % :has-field-values hfv) %) cols)))
 
 (defn- field-id-ref
   "Build a field ref using the column's integer ID rather than its name.
@@ -54,15 +61,14 @@
   "Id for a computed dimension, derived from the entity it belongs to and the column it maps to rather than
    generated.
 
-   Un-curated metrics recompute their whole dimension set on every read (the `card_schema` 23->24 backfill) and
-   persist nothing, so a generated id would hand the same metric a different dimension set — and therefore a
-   different serialization — on every SELECT. Its remote-sync content hash would never settle, and anything that
-   stored one of those ids would be pointing at nothing by the next read.
+   A metric with no stored dimensions computes them wherever they are read and saves them only on its first edit,
+   so a generated id would hand the same metric a different dimension set on every read, and anything that stored
+   one of those ids would be pointing at nothing by the next one.
 
    `owner-key` scopes the id to its entity, so two metrics over the same column do not collide. That matters
    because ids are resolved entity-wide (`dimensions-for-table`) and instance-wide
    ([[metabase.lib-metric.dimension/dimension]]), not only against their own entity's `dimension_mappings`, and
-   because the measure sync path persists these ids the first time it sees a column.
+   because a dimension edit stores these ids with the edit.
 
    Contrast [[group-id]], which is deliberately NOT scoped: a column group is the same group wherever it appears,
    and its id is already persisted unscoped on curated entities.
@@ -143,12 +149,7 @@
     (:group-type/join.explicit :group-type/join.implicit) "connection"))
 
 (defn- group-id
-  "Id for a column group, derived from the group's identity rather than generated.
-
-   The id is persisted on every dimension that belongs to the group and is one of the keys
-   `metabase.lib-metric.dimension/dimensions-changed?` compares, so a freshly generated id would
-   make every sync look like a change and rewrite the row — including on the read paths that sync
-   first."
+  "Id for a column group, derived from the group's identity, so that computing the same group twice gives the same id."
   ^String [type-str display-name]
   (str (UUID/nameUUIDFromBytes (.getBytes (str type-str "/" display-name) "UTF-8"))))
 
@@ -171,7 +172,7 @@
                                -1
                                {:include-implicitly-joinable?                 (boolean db-mp)
                                 :include-implicitly-joinable-for-source-card? false})
-                        true enrich-columns-with-has-field-values)
+                        true (->> (enrich-columns-with-has-field-values mp)))
         col-groups    (lib/group-columns columns)]
     (into []
           (mapcat
@@ -192,3 +193,87 @@
                     (remove #(= :source/expressions (:lib/source %)))
                     (perf/mapv #(column->computed-pair owner-key % group-desc))))))
           col-groups)))
+
+(defn- dimension-owner-key
+  "The salt that scopes the computed dimension ids of `entity` to it: a metric's `:entity-id`, which survives an
+  export/import round trip, and a measure's local id, since its closed metadata schema has no `:entity-id`."
+  [entity]
+  (case (:lib/type entity)
+    :metadata/measure (str "measure/" (:id entity))
+    (:entity-id entity)))
+
+(defn entity-dimension-pairs
+  "The computed dimension pairs of `entity`, a metric or measure, from the columns of its query with
+  `metadata-provider`, or `[]` without a dimensionable query, kept in the cache of `metadata-provider`."
+  [metadata-provider entity]
+  (let [k [::dimension-pairs (:lib/type entity) (:id entity)]]
+    (or (lib.metadata.protocols/cached-value metadata-provider k nil)
+        (let [pairs (if-let [query (lib-metric.dimension/dimensionable-query entity)]
+                      (compute-dimension-pairs metadata-provider (dimension-owner-key entity) query)
+                      [])]
+          (lib.metadata.protocols/cache-value! metadata-provider k pairs)
+          pairs))))
+
+(defn- assoc-breakout-default
+  "`dimensions` with the one mapped to the column of the first breakout of `query` that has one marked as the default,
+  with the breakout's temporal unit when its type takes it, as metrics defined by a breakout had their default."
+  [dimensions dimension-mappings query]
+  (let [key->dimension-id (into {}
+                                (map (juxt #(lib-metric.dimension/field-ref->key (:target %)) :dimension-id))
+                                dimension-mappings)
+        [dimension-id breakout] (perf/some (fn [breakout]
+                                             (when-let [id (-> breakout
+                                                               (lib/with-temporal-bucket nil)
+                                                               (lib/with-binning nil)
+                                                               lib-metric.dimension/field-ref->key
+                                                               key->dimension-id)]
+                                               [id breakout]))
+                                           (lib/breakouts query))]
+    (if-not dimension-id
+      dimensions
+      (let [effective-type (:effective-type (perf/some #(when (= dimension-id (:id %)) %) dimensions))
+            unit           (lib/raw-temporal-bucket breakout)
+            dimensions     (lib-metric.dimension/set-default-dimension dimensions dimension-id)]
+        (if (lib-metric.projection/valid-temporal-unit-for-type? effective-type unit)
+          (:dimensions (lib-metric.dimension/update-dimension dimensions dimension-mappings dimension-id
+                                                              {:default-temporal-unit unit}))
+          dimensions)))))
+
+(defn entity-dimensions
+  "The `{:dimensions :dimension-mappings}` of `entity`, a metric or measure, reconciled with the columns of its query
+  computed with `metadata-provider`: a measure's with every column, a metric's stored ones with their `:status`
+  refreshed, or else its own-table and explicit-join seed with the default of its first breakout."
+  [metadata-provider entity]
+  (let [pairs    (entity-dimension-pairs metadata-provider entity)
+        dims     (lib-metric.dimension/get-persisted-dimensions entity)
+        mappings (lib-metric.dimension/get-persisted-dimension-mappings entity)]
+    (cond
+      (= :metadata/measure (:lib/type entity))
+      (update (lib-metric.dimension/reconcile-dimensions-and-mappings pairs dims mappings)
+              :dimensions lib-metric.dimension/extract-persisted-dimensions)
+
+      (some? dims)
+      (update (lib-metric.dimension/reconcile-existing-dimensions pairs dims mappings)
+              :dimensions lib-metric.dimension/extract-persisted-dimensions)
+
+      :else
+      (let [{:keys [dimensions dimension-mappings] :as seed} (lib-metric.dimension/seed-dimensions pairs)
+            query (lib-metric.dimension/dimensionable-query entity)]
+        (cond-> seed
+          query (assoc :dimensions (assoc-breakout-default dimensions dimension-mappings
+                                                           (lib/query metadata-provider query))))))))
+
+(defn assoc-entity-dimensions
+  "`entities`, metrics or measures, with the `:dimensions` and `:dimension-mappings` of those with a dimensionable query
+  computed with `metadata-provider`, logging and leaving unchanged those whose computation fails."
+  [metadata-provider entities]
+  (perf/mapv (fn [entity]
+               (if-not (lib-metric.dimension/dimensionable-query entity)
+                 entity
+                 (try
+                   (merge entity (entity-dimensions metadata-provider entity))
+                   (catch Exception e
+                     (log/warnf "Failed to compute dimensions for %s %d: %s"
+                                (name (:lib/type entity)) (:id entity) (ex-message e))
+                     entity))))
+             entities))

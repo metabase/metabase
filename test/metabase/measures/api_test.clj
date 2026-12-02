@@ -239,8 +239,8 @@
                  :definition  map?}
                 (mt/user-http-request :rasta :get 200 (format "measure/%d" id))))))))
 
-(deftest fetch-measure-saves-dimensions-on-read-test
-  (testing "GET /api/measure/:id saves dimensions and dimension_mappings to the database"
+(deftest fetch-measure-computes-dimensions-on-read-test
+  (testing "GET /api/measure/:id returns computed dimensions and dimension_mappings without storing them"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
       (testing "no dimensions saved initially"
@@ -253,10 +253,10 @@
             (is (seq (:dimensions response)))
             (is (seq (:dimension_mappings response)))
             (is (every? #(= "status/active" (:status %)) (:dimensions response))))))
-      (testing "dimensions persisted to database"
+      (testing "nothing stored"
         (let [updated-measure (t2/select-one :model/Measure :id id)]
-          (is (seq (:dimensions updated-measure)))
-          (is (seq (:dimension_mappings updated-measure))))))))
+          (is (nil? (:dimensions updated-measure)))
+          (is (nil? (:dimension_mappings updated-measure))))))))
 
 (deftest fetch-measure-dimensions-have-has-field-values-test
   (testing "GET /api/measure/:id returns dimensions with has-field-values populated"
@@ -329,7 +329,9 @@
                   :definition_description string?}]
                 (filter (fn [{measure-id :id}]
                           (contains? #{id-1 id-2 id-3} measure-id))
-                        (mt/user-http-request :rasta :get 200 "measure/"))))))))
+                        (mt/user-http-request :rasta :get 200 "measure/"))))
+        (testing "leaves out dimensions, which only GET /api/measure/:id computes"
+          (is (not-any? #(contains? % :dimensions) (mt/user-http-request :rasta :get 200 "measure/"))))))))
 
 ;;; ------------------------------------------------ MBQL4 API Support Tests ------------------------------------------------
 ;;; The API layer accepts MBQL4 definitions (for Cypress e2e test support) and converts them to MBQL5.
@@ -463,8 +465,8 @@
             revs     (t2/count :model/Revision :model "Measure" :model_id id)]
         (t2/update! :model/Measure :id id {:dimensions nil :dimension_mappings nil})
         (mt/user-http-request :rasta :get 200 (str "measure/" id))
-        (testing "the read syncs the dimensions"
-          (is (seq (t2/select-one-fn :dimensions :model/Measure :id id))))
-        (testing "the sync is not an update by the reader"
+        (testing "the read stores no dimensions"
+          (is (nil? (t2/select-one-fn :dimensions :model/Measure :id id))))
+        (testing "the read is not an update by the reader"
           (is (= [] (t2/select :model/AuditLog :id [:> before])))
           (is (= revs (t2/count :model/Revision :model "Measure" :model_id id))))))))

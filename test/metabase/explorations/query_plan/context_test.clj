@@ -7,6 +7,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.core :as metrics]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -86,7 +87,7 @@
           (is (= ["d2"] (map :dimension-id (:dimensions bb)))))))))
 
 (deftest metric-context-builds-the-metric-query-once-test
-  (testing "metric-and-dim-context builds each metric Card's Lib query exactly once"
+  (testing "metric-and-dim-context builds each metric Card's Lib query exactly once, apart from computing its dimensions"
     ;; Every derived field on a metric entry (applicability, default temporal breakout, segments,
     ;; aggregation summary, result column name) used to re-run `lib/query` against the same
     ;; `dataset_query`, so a block of N metrics paid 5N query builds. They share one base query now.
@@ -102,10 +103,11 @@
                                      :effective-type :type/Number}]}
             builds    (atom 0)
             real-query lib/query]
-        (with-redefs [lib/query (fn [mp q]
-                                  (when (= card-dq q)
-                                    (swap! builds inc))
-                                  (real-query mp q))]
+        (with-redefs [metrics/hydrate-metric-dimensions identity
+                      lib/query                         (fn [mp q]
+                                                          (when (= card-dq q)
+                                                            (swap! builds inc))
+                                                          (real-query mp q))]
           (qp.context/metric-and-dim-context [block]))
         (is (= 1 @builds)
             "the metric Card's dataset_query should be turned into a Lib query exactly once")))))

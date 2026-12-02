@@ -471,12 +471,12 @@
                (is (str/includes? contents "export const checkins = {"))))))))))
 
 (deftest generate-schema-metric-ids-statement-count-test
-  (testing "generating schema of many new metrics saves their dimensions with one write and reads them in as many statements as of few"
+  (testing "generating schema of many new metrics reads them in as many statements as of few and saves no dimensions"
     (mt/with-premium-features #{:data-apps}
       (data-apps.tu/do-with-library!
        (fn [{:keys [metrics-id]}]
          (mt/with-model-cleanup [:model/Card]
-           (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/enrich-columns-with-has-field-values identity]
+           (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/enrich-columns-with-has-field-values (fn [_mp cols] cols)]
              (let [mp       (mt/metadata-provider)
                    query    (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))
                    metrics! (fn [n]
@@ -493,19 +493,19 @@
                                                                 (mapcat (fn [id] [:metric-ids id]) metric-ids))]
                                 (is (every? #(str/includes? contents (str "id: " % ",")) metric-ids))))
                    saved?   (fn [metric-ids]
-                              (every? (comp some? :dimensions)
+                              (some (comp some? :dimensions)
                                       (t2/query {:select [:dimensions]
                                                  :from   [(t2/table-name :model/Card)]
                                                  :where  [:in :id metric-ids]})))]
                (generate (metrics! 1))
                (let [small (metrics! 2)
                      large (metrics! 6)]
-                 (testing "the consumers of the dimension writes run once"
+                 (testing "event consumers run as many statements for many metrics as for few"
                    (is (= (events.tu/delivery-statement-count! #(generate small))
                           (events.tu/delivery-statement-count! #(generate large))))
-                   (is (saved? small))
-                   (is (saved? large)))
-                 (testing "metrics with saved dimensions"
+                   (is (not (saved? small)))
+                   (is (not (saved? large))))
+                 (testing "generating again"
                    (is (= (t2/with-call-count [call-count] (generate small) (call-count))
                           (t2/with-call-count [call-count] (generate large) (call-count))))))))))))))
 

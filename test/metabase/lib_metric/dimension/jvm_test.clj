@@ -17,7 +17,7 @@
           table    (lib.metadata/table mp (mt/id :venues))
           query    (lib/query mp table)
           columns  (lib/visible-columns query)
-          enriched (dimension.jvm/enrich-columns-with-has-field-values columns)]
+          enriched (dimension.jvm/enrich-columns-with-has-field-values mp columns)]
       (is (= (count columns) (count enriched))
           "should return same number of columns")
       (testing "columns with field IDs should have :has-field-values"
@@ -28,7 +28,7 @@
           (is (#{:list :search :none} (:has-field-values col))
               (str "column " (:name col) " should have a valid :has-field-values value"))))))
   (testing "returns empty collection unchanged"
-    (is (= [] (dimension.jvm/enrich-columns-with-has-field-values [])))))
+    (is (= [] (dimension.jvm/enrich-columns-with-has-field-values (mt/metadata-provider) [])))))
 
 ;;; ---------------------------------------- compute-dimension-pairs ----------------------------------------
 

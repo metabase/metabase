@@ -69,27 +69,41 @@
                       e)))))
 
 (defn- fetch-dimensions
-  "Fetch dimensions by aggregating from metrics and measures.
-   Dimensions are extracted from their parent entities and annotated with source info."
-  [{id-set :id, :keys [metric-id measure-id table-ids]}]
+  "Fetch the dimensions of the metrics and measures matching the spec, annotated with their source, fetching them with
+   `fetch-metrics-fn` and `fetch-measures-fn`."
+  [fetch-metrics-fn fetch-measures-fn {id-set :id, :keys [metric-id measure-id table-ids]}]
   (let [;; Fetch from metrics if not a measure-specific query
         metric-dims (when-not measure-id
                       (let [metric-spec (cond-> {:lib/type :metadata/metric}
                                           metric-id (assoc :id #{metric-id})
-                                          table-ids (assoc :table-ids table-ids))
-                            metrics (fetch-metrics metric-spec)]
-                        (mapcat #(extract-dimensions-from-entity % :metric) metrics)))
+                                          table-ids (assoc :table-ids table-ids))]
+                        (mapcat #(extract-dimensions-from-entity % :metric) (fetch-metrics-fn metric-spec))))
         ;; Fetch from measures if not a metric-specific query
         measure-dims (when-not metric-id
                        (let [measure-spec (cond-> {:lib/type :metadata/measure}
                                             measure-id (assoc :id #{measure-id})
-                                            table-ids  (assoc :table-ids table-ids))
-                             measures (fetch-measures-for-dimensions measure-spec)]
-                         (mapcat #(extract-dimensions-from-entity % :measure) measures)))
+                                            table-ids  (assoc :table-ids table-ids))]
+                         (mapcat #(extract-dimensions-from-entity % :measure) (fetch-measures-fn measure-spec))))
         all-dims (concat metric-dims measure-dims)]
     (cond->> all-dims
       id-set (filter #(contains? id-set (:id %)))
       true   vec)))
+
+(defn- context-metadata-provider
+  "A MetricMetadataProvider whose metrics and measures go through `entities-fn` once fetched, sharing `table->db` and
+   `db-provider-fn`."
+  [entities-fn table->db db-provider-fn]
+  (let [mp             (volatile! nil)
+        fetch-metrics  #(entities-fn (fetch-metrics %))
+        fetch-measures #(entities-fn (fetch-measures-for-dimensions %))]
+    (vreset! mp (provider/metric-context-metadata-provider
+                 fetch-metrics
+                 fetch-measures
+                 #(fetch-dimensions fetch-metrics fetch-measures %)
+                 table->db
+                 db-provider-fn
+                 setting/get
+                 #(lib-metric.dimension.jvm/enrich-columns-with-has-field-values @mp %)))))
 
 (mu/defn metadata-provider :- ::lib.metadata.protocols/metadata-provider
   "Create a MetricMetadataProvider for the JVM.
@@ -101,6 +115,9 @@
    - Fetches dimensions extracted from metrics and measures
    - Routes table/column metadata to database-specific providers
    - Uses global Metabase settings
+
+   Metrics and measures carry their dimensions computed together for each fetch, with a second provider that computes
+   none, so a metric whose query reaches other metrics never recurses.
 
    Example usage:
    ```clojure
@@ -119,15 +136,7 @@
    (lib.metadata.protocols/metadatas mp {:lib/type :metadata/column :table-ids #{1}})
    ```"
   []
-  (let [table->db (table->database-id)
-        db-provider-fn (memoize/lru
-                        lib-be/application-database-metadata-provider
-                        :lru/threshold 50)]
-    (provider/metric-context-metadata-provider
-     fetch-metrics
-     fetch-measures-for-dimensions  ; measure-fetcher-fn - direct fetching by ID
-     fetch-dimensions               ; dimension-fetcher-fn
-     table->db
-     db-provider-fn
-     setting/get
-     lib-metric.dimension.jvm/enrich-columns-with-has-field-values)))
+  (let [table->db      (table->database-id)
+        db-provider-fn (memoize/lru lib-be/application-database-metadata-provider :lru/threshold 50)
+        inner          (context-metadata-provider identity table->db db-provider-fn)]
+    (context-metadata-provider #(lib-metric.dimension.jvm/assoc-entity-dimensions inner %) table->db db-provider-fn)))

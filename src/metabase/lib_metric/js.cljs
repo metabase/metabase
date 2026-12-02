@@ -852,7 +852,7 @@
 
 (defn ^:export dimensionValuesInfo
   "Get dimension values info. Prefers has-field-values stored directly on the
-   dimension (computed during sync). Falls back to resolving the underlying field
+   dimension (inferred when the dimension is computed). Falls back to resolving the underlying field
    for backward compatibility with older dimensions that lack the key."
   [definition dimension]
   (let [raw-hfv (:has-field-values dimension)

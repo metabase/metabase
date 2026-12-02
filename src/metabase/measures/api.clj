@@ -62,9 +62,11 @@
 
 (mu/defn- hydrated-measure [id :- ms/PositiveInt
                             include-orphaned? :- :boolean]
-  (api/read-check (measures.db/measure id))
-  (metrics/sync-dimensions! :metadata/measure [id])
-  (cond-> (-> (t2/hydrate (measures.db/measure id) :creator)
+  (cond-> (-> (api/read-check (measures.db/measure id))
+              (t2/hydrate :creator)
+              vector
+              metrics/hydrate-measure-dimensions
+              first
               metrics/filter-dimensions-for-user)
     (not include-orphaned?) metrics/without-orphaned-dimensions))
 
@@ -89,10 +91,10 @@
         with-api-dimensions)))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::measure]
-  "Fetch *all* `Measures`."
+  "Fetch *all* `Measures`, without the dimensions `GET /api/measure/:id` computes."
   []
   (->> (t2/hydrate (mi/readable (measures.db/unarchived-measures)) :creator :definition_description)
-       (mapv with-api-dimensions)))
+       (mapv #(dissoc % :dimensions :dimension_mappings))))
 
 (defn write-check-and-update-measure!
   "Applies `body` to the Measure with `id` after its update check, with `revision_message` as the message of the

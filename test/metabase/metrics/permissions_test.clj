@@ -2,8 +2,9 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.permissions-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [metabase.lib-metric.core :as lib-metric]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
    [metabase.metrics.permissions :as metrics.perms]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
@@ -40,9 +41,15 @@
   (into #{} (map #(get-in % [:group :display_name])) dims))
 
 (defn- persist-full-dimension-set!
+  "Store on `metric` the dimensions of every column its query reaches, implicitly joined ones included."
   [metric]
-  (let [{:keys [dimensions dimension-mappings]}
-        (metrics/compute-full-dimension-set (:entity_id metric) (:dataset_query metric))]
+  (let [mp (lib-metric/metadata-provider)
+        {:keys [dimensions dimension-mappings]}
+        (lib-metric/reconcile-dimensions-and-mappings
+         (lib-metric/compute-dimension-pairs mp (:entity_id metric) (lib/query mp (:dataset_query metric)))
+         nil
+         nil)
+        dimensions (lib-metric/extract-persisted-dimensions dimensions)]
     (t2/update! :model/Card :id (:id metric)
                 {:dimensions dimensions, :dimension_mappings dimension-mappings})))
 

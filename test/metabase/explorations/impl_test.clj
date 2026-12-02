@@ -5,7 +5,6 @@
    [metabase.explorations.impl :as explorations.impl]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.metrics.core :as metrics]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -35,20 +34,19 @@
       (thunk))))
 
 (defn- insert-n-metrics!
-  "Insert and sync `n` metric Cards, returning the set of their IDs."
+  "Insert `n` metric Cards, returning the set of their IDs."
   [n]
   (let [q (count-metric-query :orders)]
     (set (for [_ (range n)]
-           (u/prog1 (t2/insert-returning-pk! :model/Card
-                                             {:name                   (mt/random-name)
-                                              :type                   :metric
-                                              :creator_id             (mt/user->id :crowberto)
-                                              :database_id            (mt/id)
-                                              :table_id               (mt/id :orders)
-                                              :display                :scalar
-                                              :visualization_settings {}
-                                              :dataset_query          q})
-             (metrics/sync-dimensions! :metadata/metric [<>]))))))
+           (t2/insert-returning-pk! :model/Card
+                                    {:name                   (mt/random-name)
+                                     :type                   :metric
+                                     :creator_id             (mt/user->id :crowberto)
+                                     :database_id            (mt/id)
+                                     :table_id               (mt/id :orders)
+                                     :display                :scalar
+                                     :visualization_settings {}
+                                     :dataset_query          q})))))
 
 (deftest target-resolvable?-test
   (testing "target-resolvable? reuses a prebuilt query and breakoutable columns"
@@ -86,7 +84,7 @@
         (is (= 2 @calls))))))
 
 (deftest query-count-does-not-scale-with-metric-count-test
-  (testing "exploration-data issues a ~constant number of DB queries for synced metrics"
+  (testing "exploration-data issues ~constant number of DB queries for metrics"
     ;; Before batching, each extra metric added ~2 permission queries (an N+1). After batching,
     ;; adding metrics must not add per-metric queries.
     (mt/with-test-user :rasta
@@ -448,12 +446,12 @@
         (lib/aggregate (lib/count)))))
 
 (defn- wipe-dimensions!
-  "Simulate a metric row whose dimensions were never synced, bypassing Card transforms/hooks."
+  "Simulate a metric row with no stored dimensions, bypassing Card transforms/hooks."
   [metric-id]
   (t2/update! (t2/table-name :model/Card) :id metric-id {:dimensions nil :dimension_mappings nil}))
 
-(deftest exploration-data-heals-missing-dimensions-test
-  (testing "a metric on an MBQL model with NULL dimensions is synced and persisted on read"
+(deftest exploration-data-computes-missing-dimensions-test
+  (testing "metric on MBQL model with NULL dimensions gets them computed on read, without storing them"
     (mt/with-test-user :crowberto
       (mt/with-temp [:model/Card model  {:name          "MBQL Model"
                                          :type          :model
@@ -467,13 +465,11 @@
         (wipe-dimensions! (:id metric))
         (let [res  (explorations.impl/exploration-data {:metric-ids [(:id metric)]})
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
-          (is (seq (:dimension_ids mine))
-              "response includes the freshly synced dimensions")
-          (is (seq (:dimensions (t2/select-one :model/Card :id (:id metric))))
-              "healed dimensions are persisted"))))))
+          (is (seq (:dimension_ids mine)))
+          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))))))))
 
-(deftest exploration-data-heals-missing-dimensions-sql-model-test
-  (testing "a metric on a native-SQL model with NULL dimensions is synced and persisted on read"
+(deftest exploration-data-computes-missing-dimensions-sql-model-test
+  (testing "metric on native-SQL model with NULL dimensions gets dimensions of model's result_metadata columns on read"
     (mt/with-test-user :crowberto
       (mt/with-temp [:model/Card model  {:name            "SQL Model"
                                          :type            :model
@@ -490,10 +486,8 @@
         (wipe-dimensions! (:id metric))
         (let [res  (explorations.impl/exploration-data {:metric-ids [(:id metric)]})
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
-          (is (seq (:dimension_ids mine)))
-          (is (= #{"ID" "NAME" "CATEGORY_ID"}
-                 (into #{} (map :name) (:dimensions (t2/select-one :model/Card :id (:id metric)))))
-              "healed dimensions match the model's result_metadata columns"))))))
+          (is (= 3 (count (:dimension_ids mine))))
+          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))))))))
 
 (deftest exploration-data-uncomputable-metric-does-not-break-test
   (testing "a metric whose model has no result_metadata computes no dimensions but doesn't break the response"

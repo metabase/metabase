@@ -48,8 +48,7 @@
         (lib/breakout (lib/with-temporal-bucket created-at :month)))))
 
 (defn- set-default-metric-dimension! [metric-id display-name]
-  (metrics/sync-dimensions! :metadata/metric [metric-id])
-  (let [metric    (t2/select-one :model/Card :id metric-id)
+  (let [metric    (first (metrics/hydrate-metric-dimensions [(t2/select-one :model/Card :id metric-id)]))
         dimension (some #(when (= display-name (:display-name %)) %) (:dimensions metric))
         dimensions (mapv #(if (= (:id dimension) (:id %))
                             (assoc % :default true)
@@ -57,7 +56,8 @@
                          (:dimensions metric))]
     (is (some? dimension) (str "Missing metric dimension " display-name))
     (when dimension
-      (t2/update! :model/Card :id metric-id {:dimensions dimensions}))))
+      (t2/update! :model/Card :id metric-id {:dimensions         dimensions
+                                             :dimension_mappings (:dimension_mappings metric)}))))
 
 (defn- default-metric-dimension [metric]
   (let [provider (lib-metric/metadata-provider)]
@@ -252,10 +252,11 @@
                 (let [metric (t2/select-one :model/Card :id metric-id)]
                   (is (nil? (mt/as-admin (default-metric-dimension metric))))))))
           (let [metric     (t2/select-one :model/Card :id metric-id)
-                dimensions (mapv #(cond-> %
-                                    (:default %) (assoc :status :status/orphaned))
-                                 (:dimensions metric))]
-            (t2/update! :model/Card :id metric-id {:dimensions dimensions}))
+                default-id (some #(when (:default %) (:id %)) (:dimensions metric))
+                mappings   (mapv #(cond-> %
+                                    (= (:dimension-id %) default-id) (assoc-in [:target 2] (mt/id :users :name)))
+                                 (:dimension_mappings metric))]
+            (t2/update! :model/Card :id metric-id {:dimension_mappings mappings}))
           (testing "an orphaned curated default falls back to the saved breakout"
             (let [result (run-query-for-dashcard dashboard-id metric-id dashcard-id)]
               (is (= "CREATED_AT" (-> result mt/cols first :name))))))))))

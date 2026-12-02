@@ -149,15 +149,6 @@
                                                    mapping-source-field-id)))
           dimensions)))
 
-(defn- sync-and-fetch-metric-dimensions!
-  "Syncs and returns persisted dimensions with mapping metadata of the metrics with `metric-ids`, by metric id."
-  [metric-ids]
-  (metrics/sync-dimensions! :metadata/metric metric-ids)
-  (into {}
-        (map (fn [{:keys [id dimensions dimension_mappings]}]
-               [id (enrich-dimensions-with-mappings dimensions dimension_mappings)]))
-        (data-apps.db/cards-dimensions metric-ids)))
-
 (defn- table-source-rows
   "Returns table rows for table-backed metric dimensions."
   [table-ids]
@@ -203,9 +194,9 @@
    :jsType      "unknown"})
 
 (defn- metric-dimensions
-  "Returns the dimensions of a metric: its persisted ones, else the queryable ones of its `details`."
-  [details persisted-dimensions]
-  (or (seq persisted-dimensions)
+  "Returns the dimensions of a metric: its stored or computed ones, else the queryable ones of its `details`."
+  [details dimensions]
+  (or (seq dimensions)
       (:queryable-dimensions details)))
 
 (defn- metric-dimensions-with-table-ids
@@ -252,12 +243,15 @@
 
 (defn- database-metric-schemas
   "Returns the schemas of metric `cards` of the Database with `database-id`, by card id, read with one metadata
-  provider and their dimensions synced and read at once."
+  provider and their dimensions hydrated at once."
   [database-id cards]
   (let [metadata-provider (lib-be/application-database-metadata-provider database-id)
         details           (metrics-details database-id cards)
-        persisted         (sync-and-fetch-metric-dimensions! (mapv :id cards))
-        dimensions        (mapv #(metric-dimensions %1 (persisted (:id %2))) details cards)
+        hydrated          (into {}
+                                (map (fn [{:keys [id dimensions dimension_mappings]}]
+                                       [id (enrich-dimensions-with-mappings dimensions dimension_mappings)]))
+                                (metrics/hydrate-metric-dimensions cards))
+        dimensions        (mapv #(metric-dimensions %1 (hydrated (:id %2))) details cards)
         field-table-ids   (field-table-ids (into [] cat dimensions))
         pairs             (mapv #(metric-dimensions-with-table-ids %1 (source-card-id %2) field-table-ids) dimensions cards)
         table-ids         (into [] (comp cat (keep second) (filter integer?) (distinct)) pairs)
