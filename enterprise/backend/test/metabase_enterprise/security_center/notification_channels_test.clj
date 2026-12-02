@@ -146,7 +146,7 @@
     (testing "a channel that open advisories couldn't be delivered through gets a failing item, even when its probe passes"
       (is (= [:pass :pass :fail]
              (item-statuses ok-probe :slack-channel "#security" :undelivered {"slack" 2})))
-      (is (=? [{} {:message "1 open advisory couldn't be delivered by email. Metabase retries on the next sync."} {}]
+      (is (=? [{} {:message "1 open advisory couldn't be delivered by email."} {}]
               (items ok-probe :slack-channel "#security" :undelivered {"email" 1}))))
     (testing "nothing undelivered, nothing added"
       (is (= [:pass :pass] (item-statuses ok-probe :slack-channel "#security" :undelivered {}))))

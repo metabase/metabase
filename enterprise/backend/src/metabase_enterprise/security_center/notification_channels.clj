@@ -212,11 +212,11 @@
   (when (pos? (or undelivered-count 0))
     {:status  :fail
      :message (case channel
-                "email" (trun "{0} open advisory couldn''t be delivered by email. Metabase retries on the next sync."
-                              "{0} open advisories couldn''t be delivered by email. Metabase retries on the next sync."
+                "email" (trun "{0} open advisory couldn''t be delivered by email."
+                              "{0} open advisories couldn''t be delivered by email."
                               undelivered-count)
-                "slack" (trun "{0} open advisory couldn''t be delivered by Slack. Metabase retries on the next sync."
-                              "{0} open advisories couldn''t be delivered by Slack. Metabase retries on the next sync."
+                "slack" (trun "{0} open advisory couldn''t be delivered by Slack."
+                              "{0} open advisories couldn''t be delivered by Slack."
                               undelivered-count))}))
 
 (mu/defn items :- [:sequential {:min 1} ::security-center.schema/health-check-item]

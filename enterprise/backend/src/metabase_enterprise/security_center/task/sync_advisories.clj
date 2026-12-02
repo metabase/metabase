@@ -43,14 +43,12 @@
 
 (defn send-repeat-notifications!
   "Check all unacknowledged active/error advisories and send repeat notifications
-   for those that are due based on their severity cadence. An advisory that isn't
-   due is resent through the channels whose last notification of it failed."
+   for those that are due based on their severity cadence."
   []
-  (doseq [advisory (unacknowledged-active-advisories)]
+  (doseq [advisory (unacknowledged-active-advisories)
+          :when (due-for-notification? advisory)]
     (try
-      (if (due-for-notification? advisory)
-        (notification/notify-advisory! advisory)
-        (notification/retry-failed-channels! advisory))
+      (notification/notify-advisory! advisory)
       (catch Exception e
         (log/errorf "Failed to send repeat notification for advisory %s: %s"
                     (:advisory_id advisory) (ex-message e))))))

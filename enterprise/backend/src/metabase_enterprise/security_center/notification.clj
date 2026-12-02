@@ -186,26 +186,25 @@
    notified?))
 
 (defn- send-advisory!
-  "Sends `notif` for `advisory` and records per channel whether it delivered. When a channel delivered and
-  `set-notified?`, sets `last_notified_at`. Throws when no channel delivered."
-  [advisory notif config triggered-from set-notified?]
+  "Sends `notif` for `advisory` and records per channel whether it delivered. Sets `last_notified_at` when a channel
+  delivered. Throws when no channel delivered."
+  [advisory notif config triggered-from]
   (try
     (notification/send-notification! notif :notification/sync? true)
     (track-notification-sent! notif triggered-from "success")
-    (record-deliveries! advisory notif config #{} set-notified?)
+    (record-deliveries! advisory notif config #{} true)
     (catch Exception e
       (let [undelivered               (undelivered-channel-types e)
             {failed    true
              delivered false}         (group-by #(contains? undelivered (:channel_type %)) (:handlers notif))]
         (if (and undelivered (seq delivered))
-          ;; a partial delivery sets last_notified_at (unless `set-notified?` is false, for a retry), so the next sync
-          ;; resends only the failed channel
+          ;; a partial delivery sets last_notified_at: the failed channel waits for the next repeat notification
           (do
             (log/errorf "Advisory %s was not delivered to %s" (:advisory_id advisory)
                         (str/join ", " (map (comp u/qualified-name :channel_type) failed)))
             (track-notification-sent! (assoc notif :handlers delivered) triggered-from "success")
             (track-notification-sent! (assoc notif :handlers failed) triggered-from "failure")
-            (record-deliveries! advisory notif config undelivered set-notified?))
+            (record-deliveries! advisory notif config undelivered true))
           (do
             (track-notification-sent! notif triggered-from "failure")
             (when undelivered
@@ -230,7 +229,7 @@
        (throw (ex-info (format "Advisory %s was not delivered: no notification channels are configured"
                                (:advisory_id advisory))
                        {:advisory_id (:advisory_id advisory)})))
-     (send-advisory! advisory notif config triggered-from true))))
+     (send-advisory! advisory notif config triggered-from))))
 
 (defn- configured-channel-types
   [{:keys [slack-channel]}]
@@ -253,15 +252,3 @@
                                    (= target slack-channel)))
                       channel-type))))
           (:notification_deliveries advisory))))
-
-(defn retry-failed-channels!
-  "Resends `advisory` through only the channels whose last notification of it failed. Publishes no event and leaves
-  `last_notified_at` alone. Does nothing when no channel failed."
-  [advisory]
-  (when-let [channel-types (not-empty (failed-channel-types advisory))]
-    (log/infof "Retrying the notification of advisory %s on %s" (:advisory_id advisory)
-               (str/join ", " (map u/qualified-name channel-types)))
-    (let [config (saved-config)
-          notif  (update (build-notification advisory config) :handlers
-                         (partial filterv #(contains? channel-types (:channel_type %))))]
-      (send-advisory! advisory notif config "retry" false))))
