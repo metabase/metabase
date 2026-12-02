@@ -81,8 +81,7 @@ export const createDraftSuggestion = <F>({
         Suggestion<DraftPick<F>, DraftPick<F>>({
           editor: this.editor,
           findSuggestionMatch: ({ $position }) => findPartStep($position),
-          shouldShow: ({ editor, transaction }) =>
-            editor.isFocused && !transaction.getMeta("focus"),
+          shouldShow: ({ editor }) => editor.isFocused,
           shouldResetDismissed: ({ transaction }) => transaction.docChanged,
           command: ({ editor, range, props }) => pick(editor, range, props),
           render: () => ({
