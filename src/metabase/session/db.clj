@@ -236,7 +236,7 @@
 (mu/defn tenant-active? :- :boolean
   "Whether the Tenant with `tenant-id` is active."
   [tenant-id :- ms/PositiveInt]
-  (boolean (t2/select-one-fn :is_active :tenant :id tenant-id)))
+  (t2/exists? :tenant :id tenant-id :is_active true))
 
 (mu/defn admin-permission-preview-session-ids :- [:sequential ms/PositiveInt]
   "The ids among `ids` of the previews that the admin with `admin-user-id` started."
