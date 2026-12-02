@@ -136,8 +136,8 @@
 (defn- remove-replace-location
   [query stage-number unmodified-query-for-stage location target-clause remove-replace-fn]
   (let [target-uuid  (lib.options/uuid target-clause)
-        ;; For expressions and aggregations, remove the local references before the clause, so that each intermediate
-        ;; query stays valid.
+        ;; For expressions and aggregations, remove the clauses that use the target first. Otherwise, calculating this
+        ;; stage's columns throws, because those clauses refer to a target that is gone.
         without-refs (match/match-one location
                        [:expressions]
                        (remove-local-references query stage-number unmodified-query-for-stage
