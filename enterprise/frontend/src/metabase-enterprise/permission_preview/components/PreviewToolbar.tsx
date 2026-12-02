@@ -4,9 +4,9 @@ import { Badge, Button, Flex, Icon, Text, Tooltip } from "metabase/ui";
 import type { User } from "metabase-types/api";
 
 import { AddressBox } from "./AddressBox";
-import S from "./PreviewBand.module.css";
+import S from "./PreviewToolbar.module.css";
 
-interface PreviewBandProps {
+interface PreviewToolbarProps {
   user: User;
   isStarted: boolean;
   linkText: string;
@@ -16,17 +16,29 @@ interface PreviewBandProps {
 }
 
 /** Says whose view the frame shows and that it is read-only, above the address box. */
-export function PreviewBand({
+export function PreviewToolbar({
   user,
   isStarted,
   linkText,
   frameKey,
   onOpen,
   onGoHome,
-}: PreviewBandProps) {
+}: PreviewToolbarProps) {
   return (
-    <div className={S.band} role="status" aria-label={t`Previewing as`}>
-      <div className={S.who}>
+    <Flex
+      role="status"
+      aria-label={t`Previewing as`}
+      wrap="wrap"
+      align="flex-start"
+      columnGap="md"
+      rowGap="sm"
+      px="lg"
+      py="sm"
+      bg="feedback-warning"
+      bdrs="md"
+    >
+      {/* As tall as the controls, so a wrapped toolbar is 8 + 32 + 8 + 32 + 8. */}
+      <Flex wrap="wrap" align="center" columnGap="md" rowGap="sm" mih="2rem">
         <Flex align="center" gap="sm">
           <Icon name="eye" c="text-primary" />
           <Text fw="bold" c="text-primary">
@@ -40,18 +52,19 @@ export function PreviewBand({
         >
           <Badge variant="outline" color="neutral">{t`Read-only`}</Badge>
         </Tooltip>
-      </div>
-      <div className={S.controls}>
+      </Flex>
+      {/* Take the room that is left, and drop to a row of their own when narrower than 26rem. */}
+      <Flex align="flex-start" flex="1000 1 26rem" gap="md" miw={0}>
         <Tooltip label={t`Back to all collections`}>
           <Button
-            className={S.bandButton}
+            className={S.toolbarButton}
             aria-label={t`Back to all collections`}
             leftSection={<Icon name="home" />}
             onClick={onGoHome}
           />
         </Tooltip>
         <AddressBox linkText={linkText} frameKey={frameKey} onOpen={onOpen} />
-      </div>
-    </div>
+      </Flex>
+    </Flex>
   );
 }
