@@ -119,6 +119,14 @@
         (log/errorf "Error calculating Measure description: %s" (ex-message e))
         nil))))
 
+(methodical/defmethod t2/batched-hydrate [:model/Measure :table]
+  "The Table of each of `measures`, with its id, Database id, schema and name, which an address of the Measure needs."
+  [_model k measures]
+  (mi/instances-with-hydrated-data
+   measures k
+   #(measures.db/tables-by-ids (distinct (keep :table_id measures)))
+   :table_id))
+
 (methodical/defmethod t2.hydrate/batched-hydrate [:model/Measure :definition_description]
   [_model _key measures]
   (for [measure measures]
