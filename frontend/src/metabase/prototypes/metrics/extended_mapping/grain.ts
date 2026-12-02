@@ -73,3 +73,29 @@ export function grainWarning(match: Match): string | undefined {
   }
   return undefined;
 }
+
+/** Why a match may mislead: the two sides' known values don't line up. */
+export function overlapWarning(match: Match): string | undefined {
+  const [first, ...others] = Object.values(match.members);
+  for (const other of others) {
+    const [a] = first?.columns ?? [];
+    const [b] = other.columns;
+    if (!first || !a?.values || !b?.values || a.field === b.field) {
+      continue;
+    }
+    const all = new Set([...a.values, ...b.values]);
+    const common = a.values.filter((value) => b.values?.includes(value));
+    if (common.length === 0) {
+      return `No values in common: ${first.label} has ${a.values.join(", ")}; ${other.label} has ${b.values.join(", ")}. Split by this, each group has only one side of the metric.`;
+    }
+    if (common.length < all.size) {
+      return `Only ${common.length} of ${all.size} values in common between ${first.label} and ${other.label}.`;
+    }
+  }
+  return undefined;
+}
+
+/** Everything the author should know before trusting a match. */
+export const matchWarning = (match: Match) =>
+  [overlapWarning(match), grainWarning(match)].filter(Boolean).join(" ") ||
+  undefined;

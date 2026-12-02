@@ -31,7 +31,7 @@ import type { ColumnSpec, Kind } from "../explorer_v3/catalog";
 import type { Dimension } from "../explorer_v3/dimensions";
 
 import S from "./DimensionsPanel.module.css";
-import { grainWarning } from "./grain";
+import { matchWarning } from "./grain";
 import {
   type Component,
   type Match,
@@ -95,6 +95,7 @@ export function DimensionsPanel({
   tableOfSource,
   previewRequest,
   compact = false,
+  startsOverTime = !compact,
 }: {
   previewRequest?: {
     matching: Matching;
@@ -102,6 +103,8 @@ export function DimensionsPanel({
     dimensionId: string;
   } | null;
   compact?: boolean;
+  /** The chart opens on the date dimension, not on the number. */
+  startsOverTime?: boolean;
   components: Component[];
   matching: Matching;
   onChange: (matching: Matching) => void;
@@ -121,9 +124,9 @@ export function DimensionsPanel({
   const { matches, isPassThrough } = matchDimensions(components, matching);
   const metricDimensions = matches.filter((match) => match.isComplete);
   // With no date matched there is no "over time": the chart is the number.
-  const defaultDimension = compact
-    ? undefined
-    : metricDimensions.find((match) => match.kind === "date");
+  const defaultDimension = startsOverTime
+    ? metricDimensions.find((match) => match.kind === "date")
+    : undefined;
 
   /** The Explorer's breakout for it: what each measure reads, by its own dimension id. */
   const breakoutInfoFor = (match: Match): DimensionBreakoutInfo | null => {
@@ -285,8 +288,8 @@ export function DimensionsPanel({
                 <Text truncate className={RowS.rowName} title={label}>
                   {label}
                 </Text>
-                {grainWarning(match) && (
-                  <Tooltip label={grainWarning(match)} multiline maw={280}>
+                {matchWarning(match) && (
+                  <Tooltip label={matchWarning(match)} multiline maw={280}>
                     <Icon
                       name="warning"
                       size={14}

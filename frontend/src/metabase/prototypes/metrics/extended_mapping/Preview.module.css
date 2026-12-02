@@ -24,6 +24,11 @@
   height: 96px;
 }
 
+.frame[data-size="large"]:not([data-display="scalar"]) {
+  height: 100%;
+  min-height: 280px;
+}
+
 .frame[data-display="map"] [data-testid="chart-legend-spacer"] {
   display: none;
 }
