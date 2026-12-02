@@ -257,6 +257,7 @@ type SetupOpts = {
   settings?: VisualizationSettings;
   initialRoute?: string;
   getOrderedRows?: SetupPivotEndpointsOpts["getOrderedRows"];
+  withAppBar?: boolean;
 };
 
 async function setupPivotQuestion({
@@ -269,6 +270,7 @@ async function setupPivotQuestion({
   initialRoute,
   cardResponse,
   getOrderedRows,
+  withAppBar,
 }: SetupOpts) {
   const question =
     card ??
@@ -295,6 +297,7 @@ async function setupPivotQuestion({
             includeDisplayIsLocked: true,
           })}`),
     waitForLoad: false,
+    withAppBar,
   });
   overrideSetupEndpoints();
   return result;
@@ -976,6 +979,7 @@ describe("QueryBuilder > pivot table", () => {
     const { store } = await setupPivotQuestion({
       fixture: SOURCE_CATEGORY,
       card,
+      withAppBar: true,
     });
 
     await waitForPivotTableText(store, "3,520");
@@ -1007,6 +1011,12 @@ describe("QueryBuilder > pivot table", () => {
         "Count by User → Source and Product → Category",
       ),
     ).toBeInTheDocument();
+    // The app bar links the changed question to the saved one
+    const appBar = screen.getByTestId("app-bar");
+    expect(within(appBar).getByText(/Started from/)).toBeInTheDocument();
+    expect(
+      within(appBar).getByRole("link", { name: "Cypress Pivot Table" }),
+    ).toHaveAttribute("href", "/question/1-cypress-pivot-table");
     expect(screen.queryByTestId("pivot-table")).not.toBeInTheDocument();
     const root = screen.getByTestId("query-visualization-root");
     expect(within(root).getByText(/User → Source/)).toBeInTheDocument();
