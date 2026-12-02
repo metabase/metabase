@@ -394,6 +394,24 @@
           (is (= 3 (:total (meta results))))
           (is (= #{1 2 3} (set (map :id results)))))))))
 
+(deftest best-rank-fusion-test
+  (testing "within one engine, an entity's best rank decides its place, so one matching every query lower doesn't
+            outrank the entity a single query found first"
+    (mt/with-test-user :rasta
+      (do-with-search-stub!
+       [:search.engine/appdb]
+       {"weekly active users" [{:id 1 :model "card" :name "Weekly active users"}
+                               {:id 2 :model "card" :name "Long document"}]
+        "internal usage"      [{:id 3 :model "card" :name "Internal usage"}
+                               {:id 2 :model "card" :name "Long document"}]
+        "product analytics"   [{:id 4 :model "card" :name "Product analytics"}
+                               {:id 2 :model "card" :name "Long document"}]}
+       (fn []
+         ;; Summed, the long document's three second places would put it first.
+         (is (= 2 (last (map :id (search/search {:term-queries ["weekly active users" "internal usage" "product analytics"]
+                                                 :entity-types ["question"]
+                                                 :limit        10}))))))))))
+
 (deftest partial-results-test
   (mt/with-test-user :rasta
     (doseq [[engines queries] [[[:search.engine/appdb]
