@@ -338,6 +338,27 @@ describe("getNodeLink", () => {
         ],
       });
     });
+
+    it("should link question's Library Dashboards collection to main app", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "question",
+          dashboard: null,
+          document: null,
+          collection: createMockCollection({
+            id: 9,
+            name: "Dashboards",
+            type: "library-dashboards",
+            location: "/5/",
+          }),
+        }),
+      });
+      expect(getNodeLocationInfo(node)).toEqual({
+        icon: "collection",
+        links: [{ label: "Dashboards", url: "/collection/9-dashboards" }],
+      });
+    });
   });
 });
 
