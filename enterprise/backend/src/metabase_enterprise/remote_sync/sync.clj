@@ -110,17 +110,15 @@
 (defn retry-when-changed
   "Calls `f`, again up to twice when a synced row changed while it read the documents of the app DB, returning what it
   returns; `f` must read them all before it writes."
-  [f]
-  (loop [attempt 1]
-    (let [result (try
-                   (f)
-                   (catch clojure.lang.ExceptionInfo e
-                     (if (and (< attempt 3) (serialized-entities/changed-exception? e))
-                       ::changed
-                       (throw e))))]
-      (if (= ::changed result)
-        (recur (inc attempt))
-        result))))
+  ([f]
+   (retry-when-changed f 2))
+  ([f retries]
+   (try
+     (f)
+     (catch clojure.lang.ExceptionInfo e
+       (if (and (pos? retries) (serialized-entities/changed-exception? e))
+         (retry-when-changed f (dec retries))
+         (throw e))))))
 
 (defn- push-once!
   "Pushes as [[push!]] does, once."

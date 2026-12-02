@@ -159,7 +159,6 @@
  [serialization.spec
   children
   columns
-  fk-columns
   identity-columns
   parent
   spec

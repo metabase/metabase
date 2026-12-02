@@ -1002,10 +1002,9 @@
 ;;; ------------------------------------------- Serialized entity job -------------------------------------------
 
 (mu/defn take-pending-serialized-entities! :- [:sequential ::dependencies.schema/pending-status]
-  "The `{:entity_id :stale}` of up to `batch-size` rows of `model` that remote sync syncs and the job exports, those
-  without a SerializedEntity or with one that counts a write or that another version than `current-version` exported,
-  and that the job has not given up on, rows counting a write first, after inserting a SerializedEntity counting one
-  write for each row without one, so a write while the job exports it counts."
+  "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose
+  SerializedEntity is missing, counts a write, or was exported by another version than `current-version`, those
+  exported by `current-version` first, after inserting each missing SerializedEntity with one write counted."
   [model           :- :keyword
    batch-size      :- ms/PositiveInt
    current-version :- :string]
@@ -1037,23 +1036,21 @@
   20)
 
 (def ^:private store-partition-chars
-  "How many characters of YAML and resources one update stores at most, unless one entity alone has more, well below the
-  smallest packet size of the app DBs, since resources such as data app bundles can take megabytes."
-  (* 8 1024 1024))
+  "How many characters of YAML and resources one update stores at most, unless one entity alone has more, since
+  resources such as data app bundles can take megabytes and MySQL and MariaDB refuse a statement over their
+  `max_allowed_packet`."
+  2000000)
 
 (defn- store-batches
   "The `ids` of `id->update` in batches of at most [[store-partition-size]] ids and [[store-partition-chars]]
   characters, or one id when its entity alone has more."
   [ids id->update]
-  (let [size (fn [id] (let [{:keys [yaml resources]} (id->update id)] (+ (count yaml) (count resources))))]
-    (loop [ids ids batch [] chars 0 batches []]
-      (if-let [id (first ids)]
-        (let [n (size id)]
-          (if (and (seq batch)
-                   (or (= store-partition-size (count batch)) (< store-partition-chars (+ chars n))))
-            (recur ids [] 0 (conj batches batch))
-            (recur (rest ids) (conj batch id) (+ chars n) batches)))
-        (cond-> batches (seq batch) (conj batch))))))
+  (lazy-seq
+   (when (seq ids)
+     (let [size  (fn [id] (let [{:keys [yaml resources]} (id->update id)] (+ (count yaml) (count resources))))
+           sizes (reductions + (map size (take store-partition-size ids)))
+           n     (max 1 (count (take-while #(<= % store-partition-chars) sizes)))]
+       (cons (take n ids) (store-batches (drop n ids) id->update))))))
 
 (mu/defn store-serialized-entities!
   "Store what the job exported, `id->update`, a map from the id of a row of `model` to the YAML, the JSON of the
@@ -1076,8 +1073,8 @@
                  :resources         (column :resources)
                  :resource_blob_ids (column :resource_blob_ids)
                  :blob_id           (column :blob_id)
-                 :version    current-version
-                 :stale      0
+                 :version           current-version
+                 :stale             0
                  :fail_count 0})))
 
 (mu/defn serialized-rows :- [:map-of ms/PositiveInt :map]
@@ -1127,7 +1124,7 @@
    column :- :keyword
    ids    :- [:sequential ms/PositiveInt]]
   (let [pk (first (t2/primary-keys model))]
-    (into [] (map pk) (mdb/select-batched #(t2/select [model pk] column [:in %]) ids))))
+    (mdb/select-batched #(t2/select-fn-vec pk [model pk] column [:in %]) ids)))
 
 (mu/defn mark-serialized-entities-stale!
   "Count one more write in the SerializedEntities of the rows `model->ids`, with fresh attempts."
