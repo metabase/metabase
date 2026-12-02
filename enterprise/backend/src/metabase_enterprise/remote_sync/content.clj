@@ -5,28 +5,15 @@
   of its YAML file and the `:resource-ids` of its resource files."
   (:require
    [clojure.string :as str]
+   [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
-   [metabase.util.yaml :as yaml]
-   [toucan2.core :as t2]))
+   [metabase.util.yaml :as yaml]))
 
 (set! *warn-on-reflection* true)
-
-(defn- child-models
-  "The models whose entities export nested in the entities of another model."
-  []
-  (into #{}
-        (mapcat #(vals (:children (serialization/spec-of %))))
-        (remote-sync/synced-models)))
-
-(defn exported-models
-  "The models whose rows export to files of their own."
-  []
-  (let [children (child-models)]
-    (filterv #(not (children %)) (remote-sync/synced-models))))
 
 (defn- directory
   "The directory of `path`, with its trailing slash."
@@ -39,12 +26,14 @@
   (str (directory path) (str/join "/" (serialization/resource-path-segments resource))))
 
 (defn- document
-  "The document of `entity`, whose YAML file is at `path`."
-  [path entity]
-  {:path      path
-   :entity    entity
-   :yaml      (ee.serialization/entity-yaml entity)
-   :resources (or (:serdes/resources entity) {})})
+  "The document of `entity`, whose YAML file is at `path` and holds `yaml`, its YAML by default."
+  ([path entity]
+   (document path entity (ee.serialization/entity-yaml entity)))
+  ([path entity yaml]
+   {:path      path
+    :entity    entity
+    :yaml      yaml
+    :resources (or (:serdes/resources entity) {})}))
 
 (defn same?
   "Whether documents `a` and `b`, either nil when absent, have the same content, wherever their files are."
@@ -66,35 +55,16 @@
         resources))
 
 (defn- exported
-  "The `[row entity]` of each of the synced rows of `model`."
-  [model]
+  "The entity of each of `rows` of `model`, exported in batches."
+  [model rows]
   (into []
         (comp (partition-all serialization/batch-size)
-              (mapcat (fn [rows]
-                        (map (fn [row entity]
-                               (when (instance? Exception entity)
-                                 (throw entity))
-                               [row entity])
-                             rows
-                             (serialization/export-batch model rows)))))
-        (remote-sync.db/synced-rows model)))
-
-(defn local-documents
-  "The documents of the synced rows, each with the `:row` `[model pk]` it is exported from."
-  []
-  (let [namer (ee.serialization/file-namer)]
-    (serialization/with-export-transaction
-      (into {}
-            (mapcat (fn [model]
-                      (let [pk      (first (t2/primary-keys model))
-                            pairs   (exported model)
-                            paths   (ee.serialization/entity-file-paths namer (mapv second pairs))]
-                        (map (fn [[row entity] path]
-                               [(serialization/key-of entity)
-                                (assoc (document path entity) :row [model (get row pk)])])
-                             pairs
-                             paths))))
-            (exported-models)))))
+              (mapcat #(serialization/export-batch model %))
+              (map (fn [entity]
+                     (when (instance? Exception entity)
+                       (throw entity))
+                     entity)))
+        rows))
 
 (defn- parse-entity
   "The entity of the YAML file content `yaml-content`, without its resources."
@@ -103,6 +73,38 @@
       (yaml/parse-string {:key-fn ee.serialization/parse-key})
       ee.serialization/read-timestamps
       serialization/restore-identity))
+
+(defn- synced-entities
+  "The `[pk entity yaml]` of each of the synced rows of `model`, in order of primary key, read from the YAML the
+  serialized entity job exported, and exported here when it is not current."
+  [model]
+  (let [cached   (serialized-entities/serialized-entities model)
+        pks      (remote-sync.db/synced-pks model)
+        missing  (filterv (complement cached) pks)
+        exported (zipmap missing (exported model (remote-sync.db/rows-by-pks model missing)))]
+    (mapv (fn [pk]
+            (if-let [{:keys [yaml resources]} (cached pk)]
+              [pk (cond-> (parse-entity yaml) (seq resources) (assoc :serdes/resources resources)) yaml]
+              (let [entity (exported pk)]
+                [pk entity (ee.serialization/entity-yaml entity)])))
+          pks)))
+
+(defn local-documents
+  "The documents of the synced rows, each with the `:row` `[model pk]` it is exported from."
+  []
+  (serialized-entities/drain!)
+  (let [namer (ee.serialization/file-namer)]
+    (serialization/with-export-transaction
+      (into {}
+            (mapcat (fn [model]
+                      (let [synced (synced-entities model)
+                            paths  (ee.serialization/entity-file-paths namer (mapv second synced))]
+                        (map (fn [[pk entity yaml] path]
+                               [(serialization/key-of entity)
+                                (assoc (document path entity yaml) :row [model pk])])
+                             synced
+                             paths))))
+            (remote-sync/exported-models)))))
 
 (defn- read-documents
   "The documents of the entity YAML files at `paths` of the tree whose file ids are `ids`, read from `repo`."
@@ -143,7 +145,7 @@
    (tree-documents repo version {}))
   ([repo version known]
    (if version
-     (let [exported? (set (exported-models))
+     (let [exported? (set (remote-sync/exported-models))
            ids       (protocol/file-ids repo version)
            by-id     (into {} (map (juxt :blob-id identity)) (vals known))
            paths     (filterv ee.serialization/entity-file-path? (keys ids))

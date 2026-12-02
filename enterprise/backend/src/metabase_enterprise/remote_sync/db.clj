@@ -35,6 +35,20 @@
                pk [:in (remote-sync/synced-ids-clause model nil)]
                {:order-by [[pk :asc]]})))
 
+(mu/defn synced-pks :- [:sequential [:or :int :string]]
+  "The primary keys of the rows of `model` remote sync syncs, in order."
+  [model :- :keyword]
+  (let [pk (first (t2/primary-keys model))]
+    (vec (t2/select-fn-vec pk [model pk] pk [:in (remote-sync/synced-ids-clause model nil)] {:order-by [[pk :asc]]}))))
+
+(mu/defn rows-by-pks :- [:sequential :map]
+  "The rows of `model` with the primary keys `pks` with the columns its export takes, ordered by primary key."
+  [model :- :keyword
+   pks   :- [:sequential [:or :int :string]]]
+  (let [pk (first (t2/primary-keys model))]
+    (sort-by #(get % pk)
+             (mdb/select-batched #(t2/select (into [model] (serialization/columns model)) pk [:in %]) pks))))
+
 (mu/defn synced-count :- :int
   "The number of rows of `model` remote sync syncs."
   [model :- :keyword]

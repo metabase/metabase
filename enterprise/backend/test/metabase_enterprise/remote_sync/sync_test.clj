@@ -5,8 +5,10 @@
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.queries.models.card :as card]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -39,7 +41,7 @@
               path          (remote-sync.tu/entity-path! url "main" card)]
           (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                                 "name: Synced card" "name: Renamed remotely")})
-          (t2/update! :model/Card :id (:id other) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id other) :name "Renamed locally"}])
           (testing "a push stops when the remote changed since the last sync"
             (is (=? {:status :conflict :outcome {:kind "remote-changed"}} (remote-sync.tu/push! url v1))))
           (testing "a merging push takes both changes, in git and in the app DB"
@@ -129,8 +131,8 @@
                      :model/Card       model     {:name "Pinned model" :type :model :collection_id (:id synced) :collection_position 2}
                      :model/Dashboard  dashboard {:name "Pinned dashboard" :collection_id (:id synced) :collection_position 3}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)]
-          (t2/update! :model/Card :id [:in [(:id card) (:id model)]] {:collection_position nil})
-          (t2/update! :model/Dashboard :id (:id dashboard) {:collection_position nil})
+          (card/update-cards! [{:id (:id card) :collection_position nil} {:id (:id model) :collection_position nil}])
+          (dashboard/update-dashboards! [{:id (:id dashboard) :collection_position nil}])
           (testing "a forced pull pins again what a push had pinned"
             (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
             (is (= [1 2] (mapv #(t2/select-one-fn :collection_position :model/Card :id (:id %)) [card model])))
@@ -193,7 +195,7 @@
               path          (remote-sync.tu/entity-path! url "main" other)]
           (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                                 "name: Other card" "name: Renamed remotely")})
-          (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
           (testing "a pull keeps the local changes to other entities"
             (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
             (is (= "Renamed locally" (t2/select-one-fn :name :model/Card :id (:id card))))
@@ -208,7 +210,7 @@
       (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)]
-          (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
           (testing "pull of unmoved tip reads no local documents and keeps local changes"
             (mt/with-dynamic-fn-redefs [content/local-documents (fn [] (throw (ex-info "read local documents" {})))]
               (is (=? {:status :success :version v1 :outcome {:kind "pull-skipped"}}
@@ -247,7 +249,7 @@
               path          (remote-sync.tu/entity-path! url "main" card)]
           (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                                 "name: Synced card" "name: Renamed remotely")})
-          (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
           (testing "a pull stops when both sides changed the same entity"
             (is (=? {:status :conflict :conflicts ["Renamed locally"]} (remote-sync.tu/pull! url v1)))
             (is (= "Renamed locally" (t2/select-one-fn :name :model/Card :id (:id card))))))))))
@@ -263,7 +265,7 @@
           (testing "nothing changed since the last sync"
             (is (= #{} (changes))))
           (mt/with-temp [:model/Card _ {:name "New card" :collection_id (:id synced)}]
-            (t2/update! :model/Card :id (:id card) {:name "Renamed card"})
+            (card/update-cards! [{:id (:id card) :name "Renamed card"}])
             (testing "a new entity is created and a changed one updated"
               (is (= #{["create" "New card"] ["update" "Renamed card"]} (changes))))))))))
 

@@ -54,6 +54,7 @@
     :model/Dependency
     :model/DependencyStatus
     :model/ResultMetadataStatus
+    :model/SerializedEntity
     ;; They are usage metadata and source replacement records keyed by entity ids.
     :model/ReplacementRun
     :model/StoredResult

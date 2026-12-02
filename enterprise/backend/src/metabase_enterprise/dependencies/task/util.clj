@@ -142,6 +142,19 @@
       :idle)
     :disabled))
 
+(mu/defn drain! :- [:enum :drained :disabled]
+  "Run batches of the jobs in place, a batch of each of `run-batches`, their `run-batch-in-place!` fns, in turn, until
+  each in a row finds nothing to do, so neither work one leaves for a later one nor a write made meanwhile is left
+  pending, or until one is disabled."
+  [run-batches :- [:sequential [:fn {:error/message "a function"} ifn?]]]
+  (loop [job 0, idle 0]
+    (if (< idle (count run-batches))
+      (case ((nth run-batches job))
+        :worked   (recur job 0)
+        :idle     (recur (rem (inc job) (count run-batches)) (inc idle))
+        :disabled :disabled)
+      :drained)))
+
 (mu/defn trigger-run! :- :any
   "Schedule a run of `job` a second from now, unless a batch size that isn't positive disables it."
   [{:keys [batch-size] :as job} :- Job]

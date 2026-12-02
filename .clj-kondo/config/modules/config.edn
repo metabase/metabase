@@ -4390,7 +4390,11 @@
   {:team       "Data Apps"
    :codeowners true
    :module-exports #{enterprise/dependencies.replacement}
-   :api  #{metabase-enterprise.dependencies.api metabase-enterprise.dependencies.findings metabase-enterprise.dependencies.init metabase-enterprise.dependencies.models.dependency}
+   :api  #{metabase-enterprise.dependencies.api
+           metabase-enterprise.dependencies.findings
+           metabase-enterprise.dependencies.init
+           metabase-enterprise.dependencies.models.dependency
+           metabase-enterprise.dependencies.serialized-entities}
    :uses #{actions
            api
            app-db
@@ -4414,16 +4418,20 @@
            premium-features
            queries
            query-processor
+           remote-sync
            request
            revisions
            segments.schema
+           serialization
            settings
            sql-tools
            task
            transforms.schema
            util
+           util.config
            util.graph
-           enterprise/permissions.sandbox}
+           enterprise/permissions.sandbox
+           enterprise/serialization}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
@@ -4434,7 +4442,8 @@
                     :model/Document
                     :model/Field
                     :model/FieldUserSettings
-                    :model/FieldValues}}
+                    :model/FieldValues
+                    :model/User}}
 
   enterprise/dependencies.replacement
   {:team "Data Apps"
@@ -4808,6 +4817,7 @@
            util
            warehouses.schema
            enterprise/data-testing
+           enterprise/dependencies
            enterprise/serialization
            enterprise/transforms.python}
    :model-imports #{:model/Action

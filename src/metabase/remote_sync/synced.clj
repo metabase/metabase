@@ -14,6 +14,12 @@
   []
   (sort (keys (methods remote-sync.spec/spec))))
 
+(defn exported-models
+  "The synced models whose rows export to files of their own, not nested in the entities of another synced model."
+  []
+  (let [children (into #{} (mapcat #(vals (:children (serialization/spec-of %)))) (synced-models))]
+    (filterv #(not (children %)) (synced-models))))
+
 (defn synced-name
   "The name for people of `entity`, an exported entity of `model`, or nil."
   [model entity]

@@ -3,7 +3,6 @@
   collections checks, and of the documents a push or pull keeps."
   (:require
    [clojure.string :as str]
-   [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase.remote-sync.core :as remote-sync]
@@ -57,7 +56,7 @@
   []
   (let [synced  (into {}
                       (map (juxt identity remote-sync.db/synced-rows))
-                      (content/exported-models))
+                      (remote-sync/exported-models))
         rows    (into {}
                       (for [[model model-rows] synced
                             :let [pk (first (t2/primary-keys model))]

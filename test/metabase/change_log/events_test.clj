@@ -457,6 +457,7 @@
     :model/SearchIndexMetadata
     :model/Secret
     :model/SecurityAdvisory
+    :model/SerializedEntity
     :model/Segment
     :model/SegmentTest
     :model/SemanticSearchTokenTracking

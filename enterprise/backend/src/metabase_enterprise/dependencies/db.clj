@@ -11,6 +11,8 @@
    [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -530,7 +532,7 @@
 
 (def ^:private StatusModel
   "A job's status model."
-  [:enum :model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus])
+  [:enum :model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus :model/SerializedEntity])
 
 (def ^:private one-more-write
   "The `stale` count of a status after one more write changed what its job reads, as Honey SQL."
@@ -996,3 +998,141 @@
   [entity-type :- ::dependencies.schema/entity-type
    entity-ids  :- [:sequential ms/PositiveInt]]
   (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/AnalysisFindingError :analyzed_entity_type entity-type :analyzed_entity_id [:in %]) entity-ids))
+
+;;; ------------------------------------------- Serialized entity job -------------------------------------------
+
+(def ^:private SerializedEntityUpdate
+  "What the serialized entity job exported for an entity: its YAML, the JSON of its resources or nil, and the git blob
+  id of its YAML."
+  [:map {:closed true}
+   [:yaml      :string]
+   [:resources [:maybe :string]]
+   [:blob_id   :string]])
+
+(mu/defn take-pending-serialized-entities! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` rows of `model` that remote sync syncs without a SerializedEntity, or whose SerializedEntity the
+  job has not given up on and that counts a write or was exported by another version than `current-version`, those
+  last, with the `stale` count the job clears afterwards, inserting a SerializedEntity counting one write for each row
+  without one before the job reads it, so a write while it is exported counts."
+  [model           :- :keyword
+   batch-size      :- ms/PositiveInt
+   current-version :- :string]
+  (let [pk       (u/qualified-key :entity (first (t2/primary-keys model)))
+        outdated [:or [:= :se.version nil] [:not= :se.version current-version]]
+        statuses (mapv #(select-keys % [:entity_id :stale])
+                       (t2/query
+                        {:select    [[pk :entity_id] [:se.stale :stale]]
+                         :from      [[(t2/table-name model) :entity]]
+                         :left-join [[(t2/table-name :model/SerializedEntity) :se] [:and
+                                                                                    [:= :se.entity_type (name model)]
+                                                                                    [:= :se.entity_id pk]]]
+                         :where     [:and
+                                     (remote-sync/synced-filter-clause model :entity nil)
+                                     [:or [:= :se.id nil]
+                                      [:and [:= :se.terminal false] [:or [:> :se.stale 0] outdated]]]]
+                         :order-by  [[[:case outdated [:inline 1] :else [:inline 0]]]]
+                         :limit     batch-size}))
+        missing  (remove :stale statuses)]
+    (when (seq missing)
+      (t2/insert! :model/SerializedEntity (for [{:keys [entity_id]} missing]
+                                            {:entity_type (name model)
+                                             :entity_id   entity_id
+                                             :stale       1})))
+    (mapv #(update % :stale (fnil identity 1)) statuses)))
+
+(def ^:private store-partition-size
+  "How many exported entities one update stores, few since one YAML can take megabytes."
+  20)
+
+(mu/defn store-serialized-entities!
+  "Store what the job exported, `id->update`, a map from the id of a row of `model` to its [[SerializedEntityUpdate]],
+  as exported by `current-version`, clearing the `stale` count `id->stale` gives each unless a write raised it, with one
+  update for each distinct count and [[store-partition-size]] of ids."
+  [model           :- :keyword
+   id->update      :- [:map-of ms/PositiveInt SerializedEntityUpdate]
+   id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
+   current-version :- :string]
+  (doseq [[stale ids] (u/group-by #(id->stale (key %)) key conj [] id->update)
+          batch       (partition-all store-partition-size ids)
+          :let        [column (fn [k] (into [:case] (mapcat (fn [id] [[:= :entity_id id] (get-in id->update [id k])])) batch))]]
+    (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)] :stale stale
+                {:yaml       (column :yaml)
+                 :resources  (column :resources)
+                 :blob_id    (column :blob_id)
+                 :version    current-version
+                 :stale      0
+                 :fail_count 0})))
+
+(mu/defn serialized-rows :- [:map-of ms/PositiveInt :map]
+  "The rows of `model` with the primary keys `ids`, with the columns its export takes, by primary key."
+  [model :- :keyword
+   ids   :- [:sequential ms/PositiveInt]]
+  (let [pk (first (t2/primary-keys model))]
+    (into {}
+          (map (juxt #(get % pk) identity))
+          (mdb/select-batched #(t2/select (into [model] (serialization/columns model)) pk [:in %]) ids))))
+
+(mu/defn record-serialized-entity-failure! :- :boolean
+  "Record that the job failed to export the row of `model` with `entity-id`, giving up on it until a write changes it
+  once it failed `max-failures` times in a row, returning whether it gave up."
+  [model        :- :keyword
+   entity-id    :- ms/PositiveInt
+   max-failures :- ms/PositiveInt]
+  (record-failure! :model/SerializedEntity (name model) entity-id max-failures))
+
+(mu/defn unsynced-serialized-entity-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` ids of rows of `model` that have a SerializedEntity but are deleted or no longer synced."
+  [model      :- :keyword
+   batch-size :- ms/PositiveInt]
+  (let [table (t2/table-name :model/SerializedEntity)
+        pk    (u/qualified-key :entity (first (t2/primary-keys model)))]
+    (vec (t2/select-fn-vec :entity_id [:model/SerializedEntity :entity_id]
+                           :entity_type (name model)
+                           {:where [:not [:exists ^:allow-subquery
+                                          {:select [1]
+                                           :from   [[(t2/table-name model) :entity]]
+                                           :where  [:and
+                                                    [:= pk (u/qualified-key table :entity_id)]
+                                                    (remote-sync/synced-filter-clause model :entity nil)]}]]
+                            :limit batch-size}))))
+
+(mu/defn delete-serialized-entities!
+  "Delete the SerializedEntities of the rows of `model` with `entity-ids`, returning the number deleted."
+  [model      :- :keyword
+   entity-ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   #(t2/delete! :model/SerializedEntity :entity_type (name model) :entity_id [:in %])
+                   entity-ids))
+
+(mu/defn mark-serialized-entities-stale! :- :int
+  "Count one more write in the SerializedEntities of the rows `model->ids`, with fresh attempts, returning how many
+  it marked."
+  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
+  (reduce + 0 (for [[model ids] model->ids
+                    batch       (partition-all mdb/update-partition-size ids)]
+                (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)]
+                            (assoc fresh-attempts :stale one-more-write)))))
+
+(mu/defn mark-all-serialized-entities-stale! :- :int
+  "Count one more write in every SerializedEntity, with fresh attempts, returning how many it marked."
+  []
+  (t2/update! :model/SerializedEntity :id [:> 0] (assoc fresh-attempts :stale one-more-write)))
+
+(mu/defn fresh-serialized-entities :- [:sequential [:map
+                                                    [:entity_id ms/PositiveInt]
+                                                    [:yaml      :string]
+                                                    [:resources [:maybe :string]]
+                                                    [:blob_id   :string]]]
+  "The SerializedEntities of the rows of `model` that remote sync syncs, exported by `current-version` and counting no
+  write since."
+  [model           :- :keyword
+   current-version :- :string]
+  (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
+    (t2/query {:select [:se.entity_id :se.yaml :se.resources :se.blob_id]
+               :from   [[(t2/table-name :model/SerializedEntity) :se]]
+               :join   [[(t2/table-name model) :entity] [:= pk :se.entity_id]]
+               :where  [:and
+                        [:= :se.entity_type (name model)]
+                        [:= :se.stale 0]
+                        [:= :se.version current-version]
+                        (remote-sync/synced-filter-clause model :entity nil)]})))
