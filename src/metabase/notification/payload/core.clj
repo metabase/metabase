@@ -2,11 +2,11 @@
   (:require
    [malli.util :as mut]
    [metabase.appearance.core :as appearance]
-   [metabase.channel.models.channel :as models.channel]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.payload.temp-storage :as notification.payload.temp-storage]
+   [metabase.notification.schema :as notification.schema]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.premium-features.core :as premium-features]
    [metabase.system.core :as system]
@@ -48,16 +48,7 @@
    [:triggering_subscription {:optional true} ::models.notification/NotificationSubscription]
    [:creator                 {:optional true} [:maybe :metabase.users.schema/user]]
    [:handlers                {:optional true}
-    [:maybe [:sequential
-             [:merge
-              ::models.notification/NotificationHandler
-              [:map {:closed true}
-               [:channel         {:optional true} [:maybe ::models.channel/Channel]]
-               [:template        {:optional true} [:maybe ::models.channel/ChannelTemplate]]
-               [:recipients      {:optional true} [:sequential ::models.notification/NotificationRecipient]]
-               [:attachment_only {:optional true} [:maybe :boolean]]
-               [:include_pdf     {:optional true} [:maybe :boolean]]
-               [:subject         {:optional true} [:maybe :string]]]]]]]
+    [:maybe [:sequential ::notification.schema/notification-handler.hydrated]]]
    [:payload_id              {:optional true} [:maybe ms/PositiveInt]]])
 
 (def ^:private NotificationBase

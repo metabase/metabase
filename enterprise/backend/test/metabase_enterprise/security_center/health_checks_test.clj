@@ -445,6 +445,18 @@
         (is (=? [{:status :fail, :items [{:message "The connection user can write"}]}]
                 (health-checks/refresh-and-run-checks)))))))
 
+(deftest refresh-that-times-out-keeps-the-stored-result-test
+  (mt/with-premium-features #{:admin-security-center}
+    (mt/with-temporary-setting-values [security-center-health-check-results nil]
+      (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh (atom 0)))}]
+        (health-checks/refresh-and-run-checks))
+      (with-redefs [health-checks/refresh-timeout-ms 100
+                    health-checks/checks             {:supported-version
+                                                      (background-check #(do (Thread/sleep 5000)
+                                                                             {:status :pass, :message "Read-only"}))}]
+        (is (=? [{:status :fail, :items [{:message "The connection user can write"}]}]
+                (health-checks/refresh-and-run-checks)))))))
+
 (deftest refresh-skips-a-check-that-does-not-apply-test
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results nil]
@@ -466,6 +478,34 @@
         (is (= {:status "fail", :message "The connection user can write"}
                (health-checks/stored-result :supported-version))
             "the stored result is read back from JSON: keywords that are values come back as strings")))))
+
+(deftest refreshing-test
+  (mt/with-premium-features #{:admin-security-center}
+    (mt/with-temporary-setting-values [security-center-health-check-results              nil
+                                       security-center-health-check-refresh-started-at nil]
+      (let [during (atom nil)]
+        (with-redefs [health-checks/checks {:supported-version
+                                            (background-check
+                                             (fn []
+                                               (reset! during {:refreshing? (health-checks/refreshing?)
+                                                               :started-at  (settings/security-center-health-check-refresh-started-at)})
+                                               ((writable-refresh (atom 0)))))}]
+          (is (false? (health-checks/refreshing?)))
+          (health-checks/refresh-and-run-checks)
+          (testing "while the refresh runs, it is refreshing and its start time is stored"
+            (is (=? {:refreshing? true, :started-at some?} @during)))
+          (testing "the end of the refresh clears its start time"
+            (is (nil? (settings/security-center-health-check-refresh-started-at)))
+            (is (false? (health-checks/refreshing?)))))))))
+
+(deftest refreshing-elsewhere-test
+  (mt/with-premium-features #{:admin-security-center}
+    (testing "a start time stored by another node counts as refreshing"
+      (mt/with-temporary-setting-values [security-center-health-check-refresh-started-at (t/offset-date-time)]
+        (is (true? (health-checks/refreshing?)))))
+    (testing "a start time older than an hour is a refresh that never ended, not a running one"
+      (mt/with-temporary-setting-values [security-center-health-check-refresh-started-at (t/minus (t/offset-date-time) (t/hours 2))]
+        (is (false? (health-checks/refreshing?)))))))
 
 (defn- lock-timeout
   "Throws what the cluster lock throws when another process holds `lock-name` past the timeout."

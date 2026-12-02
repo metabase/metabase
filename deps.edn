@@ -515,7 +515,7 @@
              :main-opts ["-m" "antq.core" "--skip=github-action"]}
 
   :cljs
-  {:extra-paths ["test"]
+  {:extra-paths ["test" "dev/shadow"]
    :jvm-opts    ["-Dmb.run.mode=dev"
                  "-Dmb.warehouse.allowed.networks=allow-all"]
    :extra-deps
@@ -652,6 +652,7 @@
                  "modules/drivers/druid-jdbc/src"
                  "modules/drivers/hive-like/src"
                  "modules/drivers/mongo/src"
+                 "modules/drivers/motherduck/src"
                  "modules/drivers/oracle/src"
                  "modules/drivers/presto-jdbc/src"
                  "modules/drivers/redshift/src"

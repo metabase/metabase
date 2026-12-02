@@ -13,6 +13,7 @@
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.json-schema :as mu.json-schema]))
 
@@ -543,9 +544,23 @@
     (let [free? (fn [schema] (= schema (mu.json-schema/postwalk-schemas #(dissoc % :oneOf :allOf) schema)))]
       (is (= []
              (for [{tool-name :name :as tool} (@#'registry/manifest)
-                   schema                     ((juxt :inputSchema :outputSchema) tool)
+                   schema                     ((juxt :inputSchema ::registry/standard-input-schema :outputSchema) tool)
                    :when                      (not (free? schema))]
                tool-name))))))
+
+(deftest ^:parallel standard-schemas-drop-null-from-optional-arguments-test
+  (testing "an optional argument in a standard schema accepts no `null`, so a client leaves it unset by omitting it"
+    (let [null? (fn [{:keys [type anyOf]}]
+                  (or (= "null" type)
+                      (and (sequential? type) (some #{"null"} type))
+                      (some #{{:type "null"}} anyOf)))]
+      (is (= []
+             (for [tool                  (@#'registry/manifest)
+                   :let                  [{:keys [properties required]} (::registry/standard-input-schema tool)
+                                          required?                     (set (map u/qualified-name required))]
+                   [arg-name arg-schema] properties
+                   :when                 (and (not (required? (u/qualified-name arg-name))) (null? arg-schema))]
+               [(:name tool) arg-name]))))))
 
 ;; not ^:parallel: flushes the shared manifest cache
 (deftest description-permission-text-ignores-caller-locale-test

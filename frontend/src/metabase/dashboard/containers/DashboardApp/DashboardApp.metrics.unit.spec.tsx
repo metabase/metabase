@@ -13,7 +13,10 @@ import {
   setupRecentViewsAndSelectionsEndpoints,
   setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
+import {
+  setupNotificationChannelsEndpoints,
+  setupSubscriptionsEndpoint,
+} from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -40,7 +43,9 @@ import type {
   CardId,
   Dashboard,
   DashboardCard,
+  DashboardTab,
   Dataset,
+  Parameter,
 } from "metabase-types/api";
 import {
   createMockCard,
@@ -51,9 +56,11 @@ import {
   createMockDashboard,
   createMockDashboardCard,
   createMockDashboardQueryMetadata,
+  createMockDashboardTab,
   createMockDataset,
   createMockDatetimeColumn,
   createMockNumericColumn,
+  createMockParameter,
   createMockSearchResult,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -69,7 +76,8 @@ registerVisualizations();
 registerDashboardVisualizations();
 
 const DATABASE = createSampleDatabase();
-const DASHBOARD_ID = 1;
+// Unlike any card id, so a query for the dashboard id instead of the card id fails
+const DASHBOARD_ID = 20;
 
 const PERSONAL_COLLECTION = createMockCollection({
   id: 50,
@@ -300,13 +308,23 @@ function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
   );
 }
 
-function setup({ dashcards }: { dashcards: DashboardCard[] }) {
+function setup({
+  dashcards,
+  parameters = [],
+  tabs = [],
+}: {
+  dashcards: DashboardCard[];
+  parameters?: Parameter[];
+  tabs?: DashboardTab[];
+}) {
   const dashboard = createMockDashboard({
     id: DASHBOARD_ID,
     name: "Metrics dashboard",
     collection_id: null,
     collection: createMockCollection({ ...ROOT_COLLECTION, can_write: true }),
     dashcards,
+    parameters,
+    tabs,
   });
   const rootCollection = createMockCollection({
     ...ROOT_COLLECTION,
@@ -500,6 +518,106 @@ describe("DashboardApp > metrics", () => {
     // The dashboard leaves editing once the save response, with the stored dashcards, lands
     expect(await screen.findByLabelText("Edit dashboard")).toBeInTheDocument();
     await assertTwoScalarMetricsAndATimeseriesMetric();
+  });
+
+  it("runs a card added during editing through the card endpoint after a filter is mapped and the tab changes (metabase#38245)", async () => {
+    // The dashboard with a filter checks its subscriptions
+    setupSubscriptionsEndpoint([]);
+    setup({
+      dashcards: [],
+      parameters: [
+        createMockParameter({
+          id: "3",
+          name: "Text filter",
+          slug: "filter-text",
+          type: "string/contains",
+        }),
+      ],
+      tabs: [
+        createMockDashboardTab({
+          id: 1,
+          dashboard_id: DASHBOARD_ID,
+          name: "Tab 1",
+        }),
+        createMockDashboardTab({
+          id: 2,
+          dashboard_id: DASHBOARD_ID,
+          name: "Tab 2",
+        }),
+      ],
+    });
+    await waitForDashboardToLoad();
+
+    await userEvent.click(screen.getByLabelText("Edit dashboard"));
+    await userEvent.click(screen.getByLabelText("Add questions"));
+    const sidebar = await screen.findByTestId("add-card-sidebar");
+    await userEvent.click(
+      await within(sidebar).findByRole("menuitem", {
+        name: ORDERS_QUESTION.name,
+      }),
+    );
+    expect(
+      await within(screen.getByTestId("dashcard")).findByText("Order row"),
+    ).toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("card-query")).toHaveLength(1);
+
+    // Map the filter to the card that is not saved yet
+    await userEvent.click(
+      within(
+        screen.getByTestId("edit-dashboard-parameters-widget-container"),
+      ).getByText("Text filter"),
+    );
+    await userEvent.click(
+      within(screen.getByTestId("dashcard")).getByText("Select…"),
+    );
+    const option = await screen.findByRole("option", { name: "Source" });
+    await userEvent.click(within(option).getByText("Source"));
+    expect(
+      within(screen.getByTestId("dashcard")).getByText("User.Source"),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      within(
+        await screen.findByTestId("dashboard-parameter-sidebar"),
+      ).getByRole("button", { name: "Done" }),
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Tab 2" }));
+    expect(screen.queryByTestId("dashcard")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Tab 1" }));
+
+    const dashcard = await screen.findByTestId("dashcard");
+    expect(
+      within(dashcard).getByText(ORDERS_QUESTION.name),
+    ).toBeInTheDocument();
+    expect(await within(dashcard).findByText("Order row")).toBeInTheDocument();
+    expect(
+      within(dashcard).queryByText(/(Problem|Error)/i),
+    ).not.toBeInTheDocument();
+    // The card is not saved to the dashboard yet, so it has no dashcard id
+    // the dashcard endpoint could take
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls("card-query")).toHaveLength(2),
+    );
+    expect(
+      fetchMock.callHistory.calls("card-query").map((call) => ({
+        url: new URL(call.url).pathname,
+        body: parseBody(call.options.body),
+      })),
+    ).toEqual([
+      {
+        url: `/api/card/${ORDERS_QUESTION.id}/query`,
+        body: expect.objectContaining({ dashboard_id: DASHBOARD_ID }),
+      },
+      {
+        url: `/api/card/${ORDERS_QUESTION.id}/query`,
+        body: expect.objectContaining({ dashboard_id: DASHBOARD_ID }),
+      },
+    ]);
+    expect(
+      fetchMock.callHistory
+        .calls()
+        .filter((call) => call.url.includes("/dashcard/")),
+    ).toEqual([]);
   });
 
   it("replaces a question with a metric and the metric with a question", async () => {

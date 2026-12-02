@@ -48,10 +48,10 @@
                    "22021"   ; invalid byte sequence for the encoding
                    "23502"]] ; not-null violation
       (testing state
-        (is (= :permanent (semantic.dlq/categorize-error (SQLException. "boom" state))))
+        (is (= :permanent (semantic.dlq/categorize-error (SQLException. "boom" ^String state))))
         (testing "when wrapped, as the pooled index upsert does"
           (is (= :permanent (semantic.dlq/categorize-error
-                             (ExecutionException. (SQLException. "boom" state)))))))))
+                             (ExecutionException. (SQLException. "boom" ^String state)))))))))
   (testing "other SQL errors stay transient"
     (doseq [state ["08006"   ; connection failure
                    "40001"   ; serialization failure
