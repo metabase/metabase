@@ -1,6 +1,5 @@
 /* eslint-disable i18next/no-literal-string */
 import userEvent from "@testing-library/user-event";
-import { getInstanceByDom } from "echarts/core";
 import fetchMock from "fetch-mock";
 import type { ComponentPropsWithoutRef } from "react";
 
@@ -30,7 +29,6 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
-  fireEvent,
   renderWithProviders,
   screen,
   waitFor,
@@ -43,7 +41,6 @@ import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
 import type { State } from "metabase/redux/store";
 import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
-import { ECHARTS_TOOLTIP_CONTAINER_CLASS } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
@@ -575,117 +572,6 @@ export const waitForFaviconReady = async (container: HTMLElement) => {
     expect(faviconLink).toHaveAttribute("href", LOAD_COMPLETE_FAVICON);
   });
 };
-
-export type ChartPoint = { x: number; y: number };
-export type ChartInstance = NonNullable<ReturnType<typeof getInstanceByDom>>;
-export type ChartElement = { type: string; style?: { fill?: unknown } };
-
-export async function getChartInstance() {
-  const chart = await screen.findByTestId("chart-container");
-  await waitFor(() => expect(getInstanceByDom(chart)).toBeDefined());
-  return checkNotNull(getInstanceByDom(chart));
-}
-
-export function getSeriesColor(instance: ChartInstance, seriesIndex: number) {
-  const { series } = instance.getOption();
-  const seriesOption = Array.isArray(series) ? series[seriesIndex] : undefined;
-  return checkNotNull(seriesOption?.itemStyle?.color);
-}
-
-/**
- * The coordinates of a point that hits a chart element. zrender finds the
- * hovered element by geometry rather than by DOM target. Matching elements are
- * ordered from left to right.
- */
-export function getChartElementPoint(
-  instance: ChartInstance,
-  isTarget: (element: ChartElement) => boolean,
-  index: number,
-): ChartPoint {
-  const zr = instance.getZr();
-  const elements = zr.storage
-    .getDisplayList()
-    .filter((element) => isTarget(element))
-    .map((element) => {
-      const rect = element.getBoundingRect().clone();
-      rect.applyTransform(element.getComputedTransform());
-      return { element, rect };
-    })
-    .filter(({ rect }) => rect.width > 0 && rect.height > 0)
-    .sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
-  const { element, rect } = checkNotNull(elements.at(index));
-  const STEPS = 20;
-  for (let i = 1; i < STEPS; i++) {
-    for (let j = 1; j < STEPS; j++) {
-      const x = rect.x + (rect.width * i) / STEPS;
-      const y = rect.y + (rect.height * j) / STEPS;
-      if (zr.handler.findHover(x, y).target === element) {
-        return { x, y };
-      }
-    }
-  }
-  throw new Error(`No point hits the chart element at ${index}`);
-}
-
-export function moveChartPointer(
-  instance: ChartInstance,
-  { x, y }: ChartPoint,
-  { click }: { click: boolean },
-) {
-  const root = instance.getZr().painter.getViewportRoot();
-  fireEvent.mouseMove(root, { clientX: x, clientY: y });
-  if (click) {
-    fireEvent.mouseDown(root, { clientX: x, clientY: y });
-    fireEvent.mouseUp(root, { clientX: x, clientY: y });
-    fireEvent.click(root, { clientX: x, clientY: y });
-  }
-}
-
-export function assertTooltipRow(
-  tooltip: HTMLElement,
-  { name, value, color }: TooltipRow,
-) {
-  // a tooltip row is a table row with no accessible name
-  const row = checkNotNull(within(tooltip).getByText(name).closest("tr"));
-  expect(within(row).getByText(value)).toBeInTheDocument();
-  if (color) {
-    // the series color is a styled marker with no role or label
-    expect(row.querySelector("td span")).toHaveClass(
-      `marker-${color.replace("#", "")}`,
-    );
-  }
-}
-
-export interface TooltipRow {
-  name: string;
-  value: string;
-  color?: string;
-}
-
-/**
- * Checks the tooltip header, its rows, and that the tooltip is drawn in a
- * fixed container, so it is not clipped by the chart. ECharts redraws its
- * tooltip as it updates, so each try queries it again.
- */
-export async function assertTooltip({
-  header,
-  rows,
-}: {
-  header: string;
-  rows: TooltipRow[];
-}) {
-  await waitFor(() => {
-    const tooltip = screen.getByTestId("echarts-tooltip");
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header").textContent,
-    ).toBe(header);
-    rows.forEach((row) => assertTooltipRow(tooltip, row));
-    const container = checkNotNull(
-      tooltip.closest(`.${ECHARTS_TOOLTIP_CONTAINER_CLASS}`),
-    );
-    expect(window.getComputedStyle(container).position).toBe("fixed");
-  });
-}
 
 /** Closes the open drill popover, as a user does before the next click */
 export async function closeDrillPopover() {

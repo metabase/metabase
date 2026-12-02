@@ -1,6 +1,12 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import {
+  clickChartElement,
+  expectTooltip,
+  hoverChartElement,
+  waitForChartIdle,
+} from "__support__/echarts-interaction";
 import { screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
 import { registerVisualizations } from "metabase/visualizations/register";
@@ -23,17 +29,11 @@ import {
 } from "metabase-types/api/mocks";
 
 import {
-  type ChartInstance,
-  type ChartPoint,
-  assertTooltip,
   clickCell,
   closeDrillPopover,
   expectHeaderIcons,
   expectTexts,
-  getChartElementPoint,
-  getChartInstance,
   matchesShape,
-  moveChartPointer,
   setup,
 } from "./test-utils";
 
@@ -286,30 +286,6 @@ function getRowValues() {
         .map((cell) => cell.textContent),
     )
     .filter((cells) => cells.length > 1);
-}
-
-/**
- * The position of a point of the first series of a line chart. jsdom has no
- * layout, so the position comes from the chart itself.
- */
-function getPointPosition(
-  instance: ChartInstance,
-  point: [string, number],
-): ChartPoint {
-  const position = instance.convertToPixel({ seriesIndex: 0 }, point);
-  if (!Array.isArray(position)) {
-    throw new Error("The chart did not return the position of the point");
-  }
-  const [x, y] = position;
-  return { x, y };
-}
-
-/** Clicks a point of the rendered line chart */
-async function clickChartPoint(point: [string, number]) {
-  const instance = await getChartInstance();
-  moveChartPointer(instance, getPointPosition(instance, point), {
-    click: true,
-  });
 }
 
 describe("QueryBuilder > native query drills", () => {
@@ -701,7 +677,10 @@ describe("QueryBuilder > native query drills", () => {
       dataset: TIMESERIES_DATASET,
     });
 
-    await clickChartPoint(["2027-05-15T00:00:00", 3]);
+    const chartRoot = await screen.findByTestId("chart-container");
+    await waitForChartIdle(chartRoot);
+    // the point of 2027-05-15, the second one from the left
+    clickChartElement(chartRoot, { type: "path", color: "#F2A86F", index: 1 });
 
     const popover = await screen.findByTestId("click-actions-view");
     expect(
@@ -872,30 +851,19 @@ describe("QueryBuilder > native query drills", () => {
           ["2026-01-02T00:00:00", 4],
         ]),
       });
-      const instance = await getChartInstance();
+      const chartRoot = await screen.findByTestId("chart-container");
 
-      moveChartPointer(
-        instance,
-        getPointPosition(instance, ["2026-01-01", 10]),
-        {
-          click: false,
-        },
-      );
-      await assertTooltip({
+      // the chart sums the rows of each date into one point
+      await hoverChartElement(chartRoot, { seriesIndex: 0, dataIndex: 0 });
+      await expectTooltip({
         header: "January 1, 2026",
-        rows: [{ color: "#EF8C8C", name: "c", value: "10" }],
+        rows: ["#EF8C8C | c | 10"],
       });
 
-      moveChartPointer(
-        instance,
-        getPointPosition(instance, ["2026-01-02", 5]),
-        {
-          click: false,
-        },
-      );
-      await assertTooltip({
+      await hoverChartElement(chartRoot, { seriesIndex: 0, dataIndex: 1 });
+      await expectTooltip({
         header: "January 2, 2026",
-        rows: [{ color: "#EF8C8C", name: "c", value: "5" }],
+        rows: ["#EF8C8C | c | 5 | -50%"],
       });
     });
 
@@ -922,23 +890,12 @@ describe("QueryBuilder > native query drills", () => {
           [2, 6, 10],
         ]),
       });
-      const instance = await getChartInstance();
+      const chartRoot = await screen.findByTestId("chart-container");
 
-      moveChartPointer(
-        instance,
-        getChartElementPoint(
-          instance,
-          (element) => element.style?.fill === "#7172AD",
-          0,
-        ),
-        { click: false },
-      );
-      await assertTooltip({
+      await hoverChartElement(chartRoot, { type: "rect", color: "#7172AD" });
+      await expectTooltip({
         header: "2",
-        rows: [
-          { color: "#88BF4D", name: "9", value: "(empty)" },
-          { color: "#7172AD", name: "10", value: "12" },
-        ],
+        rows: ["#88BF4D | 9 | (empty)", "#7172AD | 10 | 12"],
       });
     });
   });

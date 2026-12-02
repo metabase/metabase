@@ -1,8 +1,17 @@
 import userEvent from "@testing-library/user-event";
+import { getInstanceByDom } from "echarts/core";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import {
+  type ChartElementTarget,
+  clickChartElement,
+  expectTooltip,
+  hoverChartElement,
+  waitForChartIdle,
+} from "__support__/echarts-interaction";
 import { screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
+import { color } from "metabase/ui/colors";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -36,17 +45,11 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import {
-  type ChartElement,
-  assertTooltip,
   clickCell,
   closeDrillPopover,
   expectHeaderIcons,
   expectTexts,
-  getChartElementPoint,
-  getChartInstance,
-  getSeriesColor,
   matchesShape,
-  moveChartPointer,
   setup,
 } from "./test-utils";
 
@@ -341,22 +344,11 @@ const US_STATES_GEOJSON = {
   })),
 };
 
-/** Clicks a bar or a point of a series, by its index from left to right */
-async function clickChartElement({
-  seriesIndex,
-  index,
-}: {
-  seriesIndex: number;
-  index: number;
-}) {
-  const instance = await getChartInstance();
-  const color = getSeriesColor(instance, seriesIndex);
-  const point = getChartElementPoint(
-    instance,
-    (element) => element.style?.fill === color,
-    index,
-  );
-  moveChartPointer(instance, point, { click: true });
+/** Clicks a chart element when the chart has drawn its final layout */
+async function clickChart(target: ChartElementTarget) {
+  const chartRoot = await screen.findByTestId("chart-container");
+  await waitForChartIdle(chartRoot);
+  clickChartElement(chartRoot, target);
 }
 
 describe("QueryBuilder > drills", () => {
@@ -611,7 +603,11 @@ describe("QueryBuilder > drills", () => {
         await closeDrillPopover();
 
         // the May 2025 series at the Widget category
-        await clickChartElement({ seriesIndex: 1, index: 3 });
+        await clickChart({
+          type: display === "bar" ? "rect" : "path",
+          color: "#F9D45C",
+          index: 3,
+        });
         popover = await screen.findByTestId("click-actions-view");
         expectTexts(popover, [
           "See these Orders",
@@ -695,11 +691,10 @@ describe("QueryBuilder > drills", () => {
         },
       });
 
-      // the slices that are not folded into "Other", and the "Other" slice
-      const isSlice = (element: ChartElement) =>
-        element.type === "sector" || element.type === "path";
-      const isOtherSlice = (element: ChartElement) =>
-        isSlice(element) && String(element.style?.fill).startsWith("hsla");
+      const OTHER_SLICE = {
+        type: "sector",
+        color: color("text-disabled"),
+      } as const;
 
       it("should only show the 'See these records' option for the 'Other' pie slice (metabase#5334)", async () => {
         await setup({
@@ -707,25 +702,27 @@ describe("QueryBuilder > drills", () => {
           dataset: PRODUCTS_BY_CATEGORY_DATASET,
           settings: XRAY_SETTINGS,
         });
-        const instance = await getChartInstance();
+        const chartRoot = await screen.findByTestId("chart-container");
+        await waitForChartIdle(chartRoot);
         // Doohickey and Gizmo are under the threshold and fold into "Other"
-        const slices = instance
+        const slices = checkNotNull(getInstanceByDom(chartRoot))
           .getZr()
           .storage.getDisplayList()
-          .filter((element) => isSlice(element) && element.style?.fill);
+          .filter(
+            (element) =>
+              (element.type === "sector" || element.type === "path") &&
+              element.style?.fill,
+          );
         expect(slices.length).toBe(3);
-        const otherSlicePoint = getChartElementPoint(instance, isOtherSlice, 0);
 
-        moveChartPointer(instance, otherSlicePoint, { click: false });
-        await assertTooltip({
+        await hoverChartElement(chartRoot, OTHER_SLICE);
+        await expectTooltip({
           header: "Category",
-          rows: [
-            { name: "Doohickey", value: "42" },
-            { name: "Gizmo", value: "51" },
-          ],
+          rows: ["Gizmo | 51 | 54.84 %", "Doohickey | 42 | 45.16 %"],
+          footer: "Total | 93 | 100 %",
         });
 
-        moveChartPointer(instance, otherSlicePoint, { click: true });
+        clickChartElement(chartRoot, OTHER_SLICE);
         const popover = await screen.findByTestId("click-actions-view");
         expect(
           within(popover).getByText("See these Products"),
@@ -739,17 +736,7 @@ describe("QueryBuilder > drills", () => {
           dataset: PRODUCTS_BY_CATEGORY_DATASET,
           settings: XRAY_SETTINGS,
         });
-        const instance = await getChartInstance();
-        const slicePoint = getChartElementPoint(
-          instance,
-          (element) =>
-            isSlice(element) &&
-            element.style?.fill !== undefined &&
-            !isOtherSlice(element),
-          0,
-        );
-
-        moveChartPointer(instance, slicePoint, { click: true });
+        await clickChart({ type: "sector", color: "#F9D45C" });
         const popover = await screen.findByTestId("click-actions-view");
         expect(
           within(popover).getByText("See these Products"),
@@ -791,7 +778,7 @@ describe("QueryBuilder > drills", () => {
       );
 
       // the last bar, Widget
-      await clickChartElement({ seriesIndex: 0, index: 3 });
+      await clickChart({ type: "rect", color: "#509EE3", index: 3 });
       await userEvent.click(
         within(await screen.findByTestId("click-actions-view")).getByText(
           "See these Products",
