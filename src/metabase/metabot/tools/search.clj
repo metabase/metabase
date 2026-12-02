@@ -285,7 +285,7 @@
 
   The RRF score is calculated as: 1 / (k + r) where k defaults to 60 (typical RRF constant)"
   ([result-lists]
-   (reciprocal-rank-fusion result-lists 60 +))
+   (reciprocal-rank-fusion result-lists 60 #(reduce + %)))
   ([result-lists k combine]
    ;; Remove empty result lists, as they're common, and can save a lot of work.
    (let [result-lists (keep seq result-lists)]
@@ -298,16 +298,16 @@
                                (let [id        (search-result-id search-result)
                                      rrf-score (/ 1.0 (+ k (inc rank)))]
                                  (if (contains? acc id)
-                                   (update-in acc [id :rrf] combine rrf-score)
+                                   (update-in acc [id :rrfs] conj rrf-score)
                                    (assoc acc id {:search-result search-result
-                                                  :rrf           rrf-score}))))
+                                                  :rrfs          [rrf-score]}))))
                              acc-map
                              (vec result-list)))
                           {}
                           result-lists)]
          (->> rrf-results
               vals
-              (sort-by :rrf >)
+              (sort-by #(combine (:rrfs %)) >)
               (map :search-result)))))))
 
 (defn- run-searches
@@ -470,9 +470,12 @@
                             (log/error error "[METABOT-SEARCH] A search query failed; returning the other queries' results")))
         fused-ranked    (reciprocal-rank-fusion
                          (for [engine-outcome engine-outcomes]
-                           ;; Within one engine, an entity keeps its best rank across the queries, so a long
-                           ;; document that matches every query doesn't outrank the entity one query found first.
-                           (reciprocal-rank-fusion (keep :ranked engine-outcome) 60 max)))
+                           ;; Within one engine, an entity scores its best rank plus 0.30 of its other ranks, so a
+                           ;; long document that matches every query doesn't outrank the entity one query found first.
+                           (reciprocal-rank-fusion (keep :ranked engine-outcome) 60
+                                                   (fn [scores]
+                                                     (let [best (apply max scores)]
+                                                       (+ best (* 0.30 (- (reduce + scores) best))))))))
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit) and reports `:total` as the size of the full fused set — so the
         ;; total is knowable even under multi-query fusion, and only the returned page is hydrated.
