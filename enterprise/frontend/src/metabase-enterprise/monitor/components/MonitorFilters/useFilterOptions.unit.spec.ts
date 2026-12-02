@@ -7,33 +7,35 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
-import type { Group } from "metabase-types/api";
+import type { Group, UserListResult } from "metabase-types/api";
 import {
   createMockGroup,
   createMockTokenFeatures,
+  createMockUserListResult,
 } from "metabase-types/api/mocks";
 
 import { useFilterOptions } from "./useFilterOptions";
 
+type SetupOpts = {
+  tenantsEnabled: boolean;
+  groups: Partial<Group>[];
+  users?: UserListResult[];
+  tenantUsers?: UserListResult[];
+};
+
 const setup = ({
   tenantsEnabled,
   groups,
-  hasGroupAndTenantFilters,
-}: {
-  tenantsEnabled: boolean;
-  groups: Partial<Group>[];
-  hasGroupAndTenantFilters?: boolean;
-}) => {
-  setupUsersEndpoints([]);
+  users = [],
+  tenantUsers = [],
+}: SetupOpts) => {
+  setupUsersEndpoints(users, { tenantUsers });
   setupGroupsEndpoint(groups.map(createMockGroup));
   fetchMock.get("path:/api/ee/tenant", { data: [] });
 
   return renderHookWithProviders(
     () =>
-      useFilterOptions(
-        { date: null, user: null, group: null, tenant: null },
-        { hasGroupAndTenantFilters },
-      ),
+      useFilterOptions({ date: null, user: null, group: null, tenant: null }),
     {
       storeInitialState: createMockState({
         settings: mockSettings({
@@ -95,20 +97,31 @@ describe("useFilterOptions", () => {
     expect(labels).not.toContain("All Users");
   });
 
-  it("loads neither groups nor tenants for a page without those filters", async () => {
+  it("offers tenant users as well as internal ones in the user filter", async () => {
     const { result } = setup({
       tenantsEnabled: true,
-      groups: [{ id: 1, name: "All Users" }],
-      hasGroupAndTenantFilters: false,
+      groups: [],
+      users: [
+        createMockUserListResult({
+          id: 1,
+          first_name: "Ada",
+          last_name: "Lovelace",
+        }),
+      ],
+      tenantUsers: [
+        createMockUserListResult({
+          id: 2,
+          first_name: "Tina",
+          last_name: "Tenant",
+        }),
+      ],
     });
 
     await waitFor(() => {
-      expect(result.current.isLoading).toBe(false);
+      expect(result.current.userOptions).toEqual([
+        { value: "1", label: "Ada Lovelace" },
+        { value: "2", label: "Tina Tenant" },
+      ]);
     });
-    expect(fetchMock.callHistory.called("path:/api/permissions/group")).toBe(
-      false,
-    );
-    expect(fetchMock.callHistory.called("path:/api/ee/tenant")).toBe(false);
-    expect(result.current.hasTenants).toBe(false);
   });
 });

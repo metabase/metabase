@@ -1,4 +1,4 @@
-export { ConversationFilters } from "./ConversationFilters";
+export { MonitorFilters } from "./MonitorFilters";
 export {
   DEFAULT_DATE,
   DEFAULT_DATE_FILTER,
