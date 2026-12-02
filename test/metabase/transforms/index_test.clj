@@ -8,6 +8,7 @@
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.indexes.reconcile :as reconcile]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
@@ -35,6 +36,12 @@
   []
   {:type  :query
    :query (lib/native-query (mt/metadata-provider) "SELECT 1")})
+
+(defn- native-source-on
+  "A SQL transform source that selects a constant from the Database with `db-id`."
+  [db-id]
+  {:type  :query
+   :query (lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1")})
 
 (defn- python-source
   "A Python transform source that returns `transforms_products` unchanged (built via `create-table!`)."
@@ -312,10 +319,11 @@
 
 (deftest ^:synchronized unreadable-warehouse-marks-running-indexes-failed-test
   (testing "a failed warehouse read fails the requests this run started, carrying the driver's own reason"
-    (mt/with-temp [:model/Transform {tid :id} {:name (mt/random-name)
-                                               :source (native-source)
-                                               :source_database_id (mt/id)
-                                               :target {:database (mt/id) :type "table" :schema "public" :name "t"}}
+    (mt/with-temp [:model/Database {pg-id :id} {:engine :postgres :details {}}
+                   :model/Transform {tid :id} {:name (mt/random-name)
+                                               :source (native-source-on pg-id)
+                                               :source_database_id pg-id
+                                               :target {:database pg-id :type "table" :schema "public" :name "t"}}
                    :model/TableIndex {running-id :id} {:transform_id tid :index_name "running_idx"
                                                        :status :running
                                                        :structured {:kind :btree :name "running_idx"
@@ -326,12 +334,32 @@
       (with-redefs [driver/fetch-table-indexes (fn [& _] (throw (ex-info access-denied-message {})))]
         (transforms-base.u/verify-managed-indexes!
          {:id     tid
-          :source (native-source)
-          :target {:database (mt/id) :type "table" :schema "public" :name "t"}}))
+          :source (native-source-on pg-id)
+          :target {:database pg-id :type "table" :schema "public" :name "t"}}))
       (testing "the running request is failed, with the driver message trimmed of its version tail"
         (is (= :failed (t2/select-one-fn :status :model/TableIndex :id running-id)))
         (is (= (str "Couldn't read the table's indexes to verify this one: "
-                    (reconcile/driver-error-message (:engine (mt/db)) (ex-info access-denied-message {})))
+                    (reconcile/driver-error-message :postgres (ex-info access-denied-message {})))
                (t2/select-one-fn :error_message :model/TableIndex :id running-id))))
       (testing "a request this run never started is left for the next one"
         (is (= :create-pending (t2/select-one-fn :status :model/TableIndex :id pending-id)))))))
+
+(deftest ^:synchronized unreadable-index-catalog-not-queried-on-verify-test
+  (testing "verification on a driver without :index/fetch fails the running requests without reading the warehouse"
+    (mt/with-temp [:model/Database {h2-id :id} {:engine :h2 :details {}}
+                   :model/Transform {tid :id} {:name (mt/random-name)
+                                               :source (native-source-on h2-id)
+                                               :source_database_id h2-id
+                                               :target {:database h2-id :type "table" :schema "public" :name "t"}}
+                   :model/TableIndex {running-id :id} {:transform_id tid :index_name "running_idx"
+                                                       :status :running
+                                                       :structured {:kind :btree :name "running_idx"
+                                                                    :columns [{:name "a"}]}}]
+      (with-redefs [driver/fetch-table-indexes (fn [& _] (throw (ex-info "catalog read" {})))]
+        (transforms-base.u/verify-managed-indexes!
+         {:id     tid
+          :source (native-source-on h2-id)
+          :target {:database h2-id :type "table" :schema "public" :name "t"}}))
+      (is (= {:status        :failed
+              :error_message "Index was not found on the target table after the transform ran."}
+             (t2/select-one [:model/TableIndex :status :error_message] :id running-id))))))
