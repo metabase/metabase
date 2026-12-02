@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCollectionItemsEndpoint,
+  setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncEndpoints,
   setupRemoteSyncSettingsEndpoint,
@@ -95,6 +96,7 @@ type SetupOpts = {
   isEnabled?: boolean;
   url?: string;
   syncType?: RemoteSyncType;
+  library?: CollectionItem;
   collections?: CollectionItem[];
   autoImportRate?: number;
   tenantCollections?: CollectionItem[];
@@ -114,7 +116,8 @@ function setup({
   isEnabled = false,
   url = "",
   syncType = "read-write",
-  collections = [LIBRARY, MARKETING],
+  library = LIBRARY,
+  collections = [MARKETING],
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
@@ -155,6 +158,7 @@ function setup({
       collectionItems: collections,
     });
   }
+  setupLibraryEndpoints({ hasLibrary: true, library });
   setupRemoteSyncEndpoints({ worktrees });
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
@@ -405,7 +409,7 @@ describe("SettingsForm", () => {
     const { onSaved } = setup({
       isEnabled: true,
       url: "https://github.com/acme/metabase.git",
-      collections: [{ ...LIBRARY, is_remote_synced: true }, MARKETING],
+      library: { ...LIBRARY, is_remote_synced: true },
       tenantCollections: [SECOND_TENANT_COLLECTION, SYNCABLE_TENANT_COLLECTION],
     });
 
@@ -460,7 +464,7 @@ describe("SettingsForm", () => {
     const { onSaved } = setup({
       isEnabled: true,
       url: "https://github.com/acme/metabase.git",
-      collections: [LIBRARY, MARKETING, SALES],
+      collections: [MARKETING, SALES],
       settingsError: UNSYNCED_DEPENDENCIES_ERROR,
     });
 
