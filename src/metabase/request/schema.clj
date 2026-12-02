@@ -95,7 +95,7 @@
    [:is-superuser?           {:optional true} :boolean]
    [:is-data-analyst?        {:optional true} :boolean]
    [:is-group-manager?       {:optional true} :boolean]
-   ;; see `::current-user-info`; `:preview-token-refused?` marks a request whose preview token is no live preview's
+   ;; see `::current-user-info`; `:preview-token-refused?` means no active preview session was found for the token
    [:previewing-admin-id     {:optional true} [:maybe :int]]
    [:preview-token-refused?  {:optional true} :boolean]
    [:user-locale             {:optional true} [:maybe :string]]
