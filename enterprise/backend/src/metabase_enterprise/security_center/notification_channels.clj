@@ -164,12 +164,11 @@
   "Per configured channel, the item of `stored`, the last [[refresh]] result (nil before the first one), and a failing
   item when open advisories couldn't be delivered through it."
   [stored :- [:maybe ::stored]]
-  (let [channels (configured-channels)]
-    (if (empty? channels)
-      [{:status :fail, :message (tru "No notification channel is set up for Security Center")}]
-      (let [undelivered (undelivered-counts)]
-        (vec (for [{:keys [channel] :as c} channels
-                   item                    [(probe-item c stored)
-                                            (delivery-item c (get undelivered channel))]
-                   :when item]
-               item))))))
+  (if-let [channels (seq (configured-channels))]
+    (let [undelivered (undelivered-counts)]
+      (vec (for [{:keys [channel] :as c} channels
+                 item                    [(probe-item c stored)
+                                          (delivery-item c (get undelivered channel))]
+                 :when item]
+             item)))
+    [{:status :fail, :message (tru "No notification channel is set up for Security Center")}]))
