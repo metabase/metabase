@@ -359,19 +359,21 @@
   formatting to the measure value cells."
   [rows {:keys [color-data color-settings left-width measure-names]}]
   (let [measure-count (max 1 (count measure-names))
-        colorable-cell (fn [cell ^long c]
-                         ;; value cells are NumericWrapper; map each value column back to its measure column
-                         ;; so the matching conditional-formatting rule applies. Row highlighting is disabled
-                         ;; for pivots (:table.pivot in pivot-table-content and simple-pivot-content), so the
-                         ;; row index is unused.
-                         (when (and color-data (formatter/NumericWrapper? cell))
+        colorable-cell (fn [cell ^long r ^long c]
+                         ;; value cells are NumericWrapper, or nil below the header row when empty or null; map each
+                         ;; value column back to its measure column so the matching conditional-formatting rule
+                         ;; applies. Row highlighting is disabled for pivots (:table.pivot in pivot-table-content and
+                         ;; simple-pivot-content), so the color JS gets row index 0.
+                         (when (and color-data
+                                    (or (formatter/NumericWrapper? cell)
+                                        (and (nil? cell) (pos? r))))
                            (let [vpos (- c (long left-width))]
                              (when (nat-int? vpos)
                                [cell 0 (nth measure-names (mod vpos measure-count))]))))
         ;; all value-cell colors are fetched in one batched JS call up front, keyed by [row col] position
         keyed-cells (for [[r row]  (map-indexed vector rows)
                           [c cell] (map-indexed vector row)
-                          :let     [colorable (colorable-cell cell c)]
+                          :let     [colorable (colorable-cell cell r c)]
                           :when    colorable]
                       [[r c] colorable])
         cell-colors (zipmap (map first keyed-cells)
