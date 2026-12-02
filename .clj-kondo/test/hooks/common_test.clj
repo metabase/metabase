@@ -46,3 +46,10 @@
                                         :ns         {:name 'hooks.common-test}}]
     (is (= 'metabase.util.i18n/tru
            (hooks.common/node->qualified-symbol (api/parse-string "i18n/tru"))))))
+
+(deftest ^:parallel node->qualified-symbol-java-static-test
+  (testing "a Java static member names no var, so it is not resolved"
+    (binding [clj-kondo.impl.utils/*ctx* {:namespaces (atom nil)}]
+      (is (= [nil nil]
+             (mapv #(hooks.common/node->qualified-symbol (api/parse-string %))
+                   ["System/currentTimeMillis" "java.lang.System/currentTimeMillis"]))))))

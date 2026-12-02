@@ -386,6 +386,10 @@
    toucan2.core/debug                                 {:message "Don't commit code using t2/debug"}
    toucan2.tools.debug/debug                          {:message "Don't commit code using t2/debug"}}
 
+  :discouraged-java-method
+  {java.lang.System {currentTimeMillis {:level   :warning
+                                        :message "Measure durations with u/start-timer and u/since-ms, time out with u/deadline-in and u/deadline-passed?, and use u/now-epoch-ms for timestamps that are stored or sent elsewhere."}}}
+
   :discouraged-namespace
   {camel-snake-kebab.core {:message "CSK is not Turkish-safe, use the versions in metabase.util instead."}
    cheshire.core          {:message "Use metabase.util.json instead of cheshire.core directly."}
@@ -1229,4 +1233,7 @@
     :discouraged-java-method
     {java.lang.System {exit
                        {:level :error
-                        :message "Don't use System/exit directly. Instead use mage.util/exit and let mage handle exiting the process"}}}}}}}
+                        :message "Don't use System/exit directly. Instead use mage.util/exit and let mage handle exiting the process"}
+                       ;; mage runs under babashka, where metabase.util and its u/now-epoch-ms are not on the classpath.
+                       currentTimeMillis
+                       {:level :off}}}}}}}

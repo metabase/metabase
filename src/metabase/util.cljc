@@ -1254,13 +1254,21 @@
          (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
 
 #?(:clj
+   (defn now-epoch-ms
+     "Return the current wall-clock time in epoch milliseconds, for timestamps that are stored or sent elsewhere.
+     Never use it to measure a duration or to time out: the wall clock can jump, so use [[start-timer]] or
+     [[deadline-in]] for those."
+     ^long []
+     ;; the one sanctioned read of the wall clock in epoch millis; everything else calls this
+     #_{:clj-kondo/ignore [:discouraged-java-method]}
+     (System/currentTimeMillis)))
+
+#?(:clj
    (defn since-ms-wall-clock
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."
      [start-ms]
-     ;; the sanctioned wall-clock helper: nanoTime timers can't cross process or external-source boundaries
-     #_{:clj-kondo/ignore [:metabase/discourage-millis-duration]}
-     (- (System/currentTimeMillis) start-ms)))
+     (- (now-epoch-ms) start-ms)))
 
 (defn group-by
   "(group-by first                  [[1 3]   [1 4]   [2 5]])   => {1 [[1 3] [1 4]], 2 [[2 5]]}
