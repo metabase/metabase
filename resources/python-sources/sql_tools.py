@@ -332,12 +332,18 @@ def simple_query(sql: str, dialect: str = None) -> str:
     except Exception as e:
         return json.dumps({"is_simple": False, "reason": f"Unexpected error: {str(e)}"})
 
+def _last_identifier(name):
+    """The last identifier of `name`, an identifier or a dotted name of any depth."""
+    while isinstance(name, exp.Dot):
+        name = name.expression
+    return name
+
 def _wrap_base_table(table):
     """Build a self-UNION subquery that scans `table` once but strips any IDENTITY property inherited from it (see
-    `add_into_clause`). Its alias is the identifier `table` is known by, quoted as it was, so a reserved word such as
-    `[order]` keeps its brackets."""
+    `add_into_clause`). Its alias is `table`'s alias or, without one, the last identifier of its name (the table part
+    of `[srv].[erp].[dbo].[orders]`), quoted as it was, so a reserved word such as `[order]` keeps its brackets."""
     alias = table.args.get("alias")
-    alias = (alias.this if alias is not None and alias.this is not None else table.this).copy()
+    alias = (alias.this if alias is not None and alias.this is not None else _last_identifier(table.this)).copy()
     bare_table = table.copy()
     bare_table.set("alias", None)
     self_union = exp.union(
@@ -347,12 +353,21 @@ def _wrap_base_table(table):
     )
     return self_union.subquery(alias=alias)
 
+def _parse_one_nonempty(sql, dialect):
+    """`sqlglot.parse_one` of `sql` without its empty statements (see `_nonempty_statements`): the statement, or a
+    Block of them when there are several. Raises `ParseError` when there is none."""
+    stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
+    if not stmts:
+        raise ParseError(f"No expression was parsed from '{sql}'")
+    return exp.Block(expressions=stmts) if len(stmts) > 1 else stmts[0]
+
 def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
     """
     Add an INTO clause to a SELECT statement for SQL Server SELECT INTO syntax, and rewrite every
     base-table reference into a self-UNION subquery so the new table doesn't inherit a source
     column's IDENTITY property. A set operation (UNION, INTERSECT, EXCEPT) takes the INTO in its
-    first SELECT.
+    first SELECT. Empty statements around the SELECT (`;WITH ...`, trailing semicolons) are skipped;
+    a second statement is an error.
 
     Transforms: SELECT * FROM products
     Into:       SELECT * INTO "new_table" FROM (SELECT * FROM products UNION ALL SELECT * FROM products WHERE 1 = 0) AS products
@@ -379,7 +394,7 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
         add_into_clause("SELECT * FROM products", '"PRODUCTS_COPY"', "tsql")
         => 'SELECT * INTO [PRODUCTS_COPY] FROM (SELECT * FROM products UNION ALL SELECT * FROM products WHERE 1 = 0) AS products'
     """
-    ast = sqlglot.parse_one(sql, read=dialect)
+    ast = _parse_one_nonempty(sql, dialect)
 
     # T-SQL takes the INTO of a set operation (UNION, INTERSECT, EXCEPT) in its first SELECT.
     into_select = ast

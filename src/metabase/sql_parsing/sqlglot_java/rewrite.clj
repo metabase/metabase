@@ -6,9 +6,9 @@
    [metabase.sql-parsing.sqlglot-java.references :as references]
    [metabase.sql-parsing.sqlglot-java.statements :as statements])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Alias Expressions$Column Expressions$CTE Expressions$Final Expressions$From
-                             Expressions$Identifier Expressions$Join Expressions$Query Expressions$Select
-                             Expressions$SetOperation Expressions$Subquery Expressions$Table)
+   (com.metabase.sqlglot.ast Expressions$Alias Expressions$Column Expressions$CTE Expressions$Dot Expressions$Final
+                             Expressions$From Expressions$Identifier Expressions$Join Expressions$Query
+                             Expressions$Select Expressions$SetOperation Expressions$Subquery Expressions$Table)
    (com.metabase.sqlglot.reference Scope)
    (java.util Collections IdentityHashMap Set)))
 
@@ -20,12 +20,20 @@
   (ast/create "Select" {"expressions" [(ast/create "Star")]
                         "from_"       (ast/create "From" {"this" table})}))
 
+(defn- last-identifier
+  "The last identifier of `table-name`, an identifier or a dotted name of any depth. Port of `_last_identifier`."
+  [table-name]
+  (if (instance? Expressions$Dot table-name)
+    (recur (ast/arg table-name "expression"))
+    table-name))
+
 (defn- wrap-base-table
   "A self-UNION subquery that scans `table` once but strips any IDENTITY property inherited from it (see
-  [[add-into-clause]]). Its alias is the identifier `table` is known by, quoted as it was, so a reserved word such as
-  `[order]` keeps its brackets. Port of `_wrap_base_table`."
+  [[add-into-clause]]). Its alias is `table`'s alias or, without one, the last identifier of its name (the table part
+  of `[srv].[erp].[dbo].[orders]`), quoted as it was, so a reserved word such as `[order]` keeps its brackets. Port of
+  `_wrap_base_table`."
   [table]
-  (let [table-alias (ast/copy (or (some-> (ast/arg table "alias") ast/this) (ast/this table)))
+  (let [table-alias (ast/copy (or (some-> (ast/arg table "alias") ast/this) (last-identifier (ast/this table))))
         bare-table  (ast/set-arg! (ast/copy table) "alias" nil)
         empty-side (ast/set-arg! (select-star-from (ast/copy bare-table))
                                  "where"
@@ -37,10 +45,21 @@
     (ast/create "Subquery" {"this"  self-union
                             "alias" (ast/create "TableAlias" {"this" table-alias})})))
 
+(defn- parse-one-nonempty
+  "[[ast/parse-one]] of `sql` without its empty statements (see [[ast/nonempty-statements]]): the statement, or a
+  Block of them when there are several. Throws a ParseError when there is none. Port of `_parse_one_nonempty`."
+  [sql dialect]
+  (let [stmts (ast/nonempty-statements (ast/parse sql dialect))]
+    (case (count stmts)
+      0 (throw (ast/python-error "ParseError" (str "No expression was parsed from '" sql "'")))
+      1 (first stmts)
+      (ast/create "Block" {"expressions" stmts}))))
+
 (defn add-into-clause
   "`sql`, a SELECT, as a SQL Server `SELECT ... INTO table-name`, with every base table read through a self-UNION
   subquery so the new table does not inherit a source column's IDENTITY property. A set operation (UNION, INTERSECT,
-  EXCEPT) takes the INTO in its first SELECT.
+  EXCEPT) takes the INTO in its first SELECT. Empty statements around the SELECT (`;WITH ...`, trailing semicolons)
+  are skipped; a second statement is an error.
 
   A plain `SELECT ... INTO` copies a directly-projected IDENTITY column onto the new table, which later breaks an
   incremental append with SQL Server error 8101. The UNION's second branch is always empty and SQL Server elides it,
@@ -48,7 +67,7 @@
   alone. A column that reached a wrapped table by a schema-qualified name loses the qualifier, since a derived table
   is only reachable by its alias. Port of `add_into_clause`."
   [dialect sql table-name]
-  (let [stmt        (ast/parse-one sql dialect)
+  (let [stmt        (parse-one-nonempty sql dialect)
         ;; T-SQL takes the INTO of a set operation (UNION, INTERSECT, EXCEPT) in its first SELECT.
         into-select (loop [node stmt]
                       (if (instance? Expressions$SetOperation node)
