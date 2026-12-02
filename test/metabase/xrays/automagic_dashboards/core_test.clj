@@ -396,7 +396,7 @@
         (mt/with-temp [:model/Collection {collection-id :id} {}
                        :model/Card {model-id :id} {:type            :model
                                                    :collection_id   collection-id
-                                                   :dataset_query   (lib/->legacy-MBQL query)
+                                                   :dataset_query   query
                                                    :result_metadata (-> query
                                                                         qp/process-query
                                                                         (get-in [:data :results_metadata :columns]))}]
