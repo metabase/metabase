@@ -882,7 +882,8 @@
 
 (deftest delete-unreadable-jobs-logs-a-job-it-keeps-test
   (doseq [[label cause] [["a class version mismatch" (java.io.InvalidClassException. "x.Y" "local class incompatible")]
-                         ["a database error"         (java.sql.SQLException. "connection reset")]]]
+                         ["a database error"         (java.sql.SQLException. "connection reset")]
+                         ["a broken BLOB stream"     (java.io.IOException. "stream closed")]]]
     (testing (str "a job that fails to load with " label ", which another node may not see, is logged and left")
       (let [deleted (atom [])]
         (mc/binding (task.impl/scheduler-handle) (reify Scheduler

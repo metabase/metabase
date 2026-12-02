@@ -33,7 +33,7 @@
   ;; Widening this list needs care in a cluster. A node that refuses a class fails trigger acquisition on job data
   ;; holding it, and at startup ([[metabase.task.impl]]) deletes jobs and sets triggers to ERROR over it. Ship the
   ;; wider reader in one release before anything writes the new class. The same goes for the reader's array-length and
-  ;; depth limits: raise one, or write job data near one, a release after the reader that accepts it.
+  ;; depth limits: raise a limit in one release, and write job data past the old limit only in a later one.
   (conj deserialization-allowlist/clojure-data-prefixes "org.quartz."))
 
 (defn object-from-blob-std

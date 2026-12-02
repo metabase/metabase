@@ -36,7 +36,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
   (:import
-   (java.io InvalidClassException)
+   (java.io IOException InvalidClassException ObjectStreamException)
    (java.sql SQLException)
    (java.util Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
@@ -106,7 +106,7 @@
   "Whether reading job data failed with `e` the same way on every node running this version.
   An allow-list refusal anywhere in the cause chain does, and so does any failure that comes from the bytes alone, such
   as corrupt data, data that is not a map, or nesting that exhausts the stack.
-  A missing class, a class that cannot link, another `InvalidClassException` or a database error does not."
+  A missing class, a class that cannot link, or another `InvalidClassException` does not."
   [^Throwable e]
   (let [chain (u/full-exception-chain e)]
     (or (boolean (some deserialization-allowlist/refusal? chain))
@@ -114,11 +114,19 @@
                        (instance? LinkageError %)
                        ;; a `serialVersionUID` mismatch, or a rejection by this node's JVM-wide filter: another node
                        ;; may have the class version that wrote the bytes, or another filter
-                       (instance? InvalidClassException %)
-                       ;; only the job pass reads through the database, where a failed query says nothing about the
-                       ;; bytes
-                       (instance? SQLException %))
+                       (instance? InvalidClassException %))
                   chain))))
+
+(defn- database-read-failure?
+  "Whether `e`, from loading a job, may come from reading its job data out of the database rather than from the bytes:
+  a database error, or an I/O failure other than a malformed serialization stream."
+  [^Throwable e]
+  ;; On H2 and MySQL the delegate deserializes straight from the `Blob`'s stream, so a broken connection surfaces as an
+  ;; `IOException` while reading.
+  (some #(or (instance? SQLException %)
+             (and (instance? IOException %)
+                  (not (instance? ObjectStreamException %))))
+        (u/full-exception-chain e)))
 
 (defn- failed-read
   "The result of [[read-trigger-job-data]] for the failure `e`."
@@ -164,7 +172,8 @@
 (defn- delete-unreadable-jobs!
   "Delete any jobs in the default group that this node cannot load because its class, or a class its job data names,
   is missing, or because no node can read its job data, as [[fails-on-every-node?]] decides.
-  Log and leave a job whose job data another node may read, such as one naming a class this node cannot link.
+  Log and leave a job whose job data another node may read, such as one naming a class this node cannot link, and one
+  whose read may have failed in the database, as [[database-read-failure?]] decides.
   [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
   (when-let [scheduler (scheduler)]
@@ -179,7 +188,9 @@
                                            job-key (ex-message cause))
                                 (delete-job-at-startup! scheduler job-key))
 
-                              (and cause (fails-on-every-node? cause))
+                              (and cause
+                                   (fails-on-every-node? cause)
+                                   (not (database-read-failure? cause)))
                               (do
                                 (log/errorf e "Deleting Quartz job %s: no node can read its job data" job-key)
                                 (delete-job-at-startup! scheduler job-key))
