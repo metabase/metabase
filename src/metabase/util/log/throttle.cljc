@@ -14,7 +14,8 @@
   Only differences between readings mean anything: the origin is arbitrary, and can be negative on the JVM."
   ^long []
   #?(:clj  (quot (System/nanoTime) 1000000)
-     :cljs (js/performance.now)))
+     ;; static viz's GraalJS context has no `performance`, so it falls back to the wall clock
+     :cljs (if (exists? js/performance) (js/performance.now) (js/Date.now))))
 
 (defn- elapsed?
   "Whether `interval-ms` has passed since `fired-at`, a [[now-ms]] reading, at `now`.
