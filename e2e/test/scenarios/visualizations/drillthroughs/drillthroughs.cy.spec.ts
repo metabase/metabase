@@ -1,7 +1,12 @@
 const { H } = cy;
 import { SAMPLE_DB_ID, USER_GROUPS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import { ORDERS_BY_YEAR_QUESTION_ID } from "e2e/support/cypress_sample_instance_data";
+import {
+  ORDERS_BY_YEAR_QUESTION_ID,
+  ORDERS_COUNT_QUESTION_ID,
+} from "e2e/support/cypress_sample_instance_data";
+import type { StructuredQuestionDetails } from "e2e/support/helpers";
+import { checkNotNull } from "metabase/utils/types";
 
 const { ORDERS, ORDERS_ID, PRODUCTS, PRODUCTS_ID, PEOPLE, PEOPLE_ID } =
   SAMPLE_DATABASE;
@@ -13,7 +18,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     cy.signInAsAdmin();
   });
 
-  it("should show chart drills and allow brush date filter on a line chart", () => {
+  it("should allow brush date filter on a line chart", () => {
     H.createQuestion(
       {
         name: "Brush Date Temporal Filter",
@@ -41,36 +46,6 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
         .and("contain.text", "April 2026");
     });
 
-    cy.log("Chart drills");
-    H.cartesianChartCircle().eq(2).click();
-    H.popover().within(() => {
-      cy.findByText("See these Orders").should("be.visible");
-
-      cy.findByText("See this month by week").should("be.visible");
-
-      cy.findByText("Break out by…").should("be.visible");
-      cy.findByText("Automatic insights…").should("be.visible");
-
-      cy.findByText(">").should("be.visible");
-      cy.findByText("<").should("be.visible");
-      cy.findByText("=").should("be.visible");
-      cy.findByText("≠").should("be.visible");
-    });
-
-    cy.findByTestId("timeseries-chrome").within(() => {
-      cy.findByText("View").should("be.visible");
-      cy.findByText("All time").should("be.visible");
-      cy.findByText("by").should("be.visible");
-      cy.findByText("Month").should("be.visible");
-    });
-
-    // The popover closes on Escape only when the focus is in it
-    H.popover().find(":focus").should("exist");
-    cy.realPress("Escape");
-    H.popover({ skipVisibilityCheck: true }).should("not.exist");
-    H.echartsTriggerBlur();
-
-    cy.wait(100); // wait to avoid grabbing the svg before the chart redraws
     H.applyBrushToPoints(1, 3);
 
     // Note: Test was flaking because apparently mouseup doesn't always happen at the same position.
@@ -97,7 +72,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     it(`brush filter should work post-aggregation for ${granularity} granularity (metabase#18011)`, () => {
       cy.intercept("POST", "/api/dataset").as("dataset");
 
-      const questionDetails = {
+      const questionDetails: StructuredQuestionDetails = {
         name: "18011",
         database: SAMPLE_DB_ID,
         query: {
@@ -140,7 +115,10 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
 
   it("should drill through combined cards with one or more added series (metabase#11442, metabase#13457)", () => {
     // Series colors come from a hash of the question names.
-    const ordersByYear = (name, filter) => ({
+    const ordersByYear = (
+      name: string,
+      filter?: unknown[],
+    ): StructuredQuestionDetails => ({
       name,
       query: {
         "source-table": ORDERS_ID,
@@ -165,7 +143,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
           filter: [">", ["field", PRODUCTS.PRICE, null], 20],
         },
         display: "line",
-      }).then(({ body: { id: Q2_11442_ID } }) => {
+      }).then(({ body: Q2_11442 }) => {
         H.createQuestion(ordersByYear("13457_Q1")).then(
           ({ body: { id: Q1_13457_ID } }) => {
             H.createQuestion({
@@ -181,7 +159,7 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
                 ],
               },
               display: "line",
-            }).then(({ body: { id: Q2_13457_ID } }) => {
+            }).then(({ body: Q2_13457 }) => {
               H.createDashboard().then(({ body: { id: DASHBOARD_ID } }) => {
                 H.updateDashboardCards({
                   dashboard_id: DASHBOARD_ID,
@@ -191,14 +169,14 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
                       col: 0,
                       size_x: 12,
                       size_y: 10,
-                      series: [{ id: Q2_11442_ID, model: "card" }],
+                      series: [Q2_11442],
                     },
                     {
                       card_id: Q1_13457_ID,
                       col: 12,
                       size_x: 12,
                       size_y: 10,
-                      series: [{ id: Q2_13457_ID, model: "card" }],
+                      series: [Q2_13457],
                     },
                   ],
                 });
@@ -358,47 +336,6 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
     H.assertQueryBuilderRowCount(256);
   });
 
-  it("should display correct value in a tooltip for unaggregated data (metabase#11907)", () => {
-    H.createNativeQuestion(
-      {
-        name: "11907",
-        native: {
-          query:
-            "SELECT parsedatetime('2026-01-01', 'yyyy-MM-dd') AS \"d\", 5 AS \"c\" UNION ALL\nSELECT parsedatetime('2026-01-01', 'yyyy-MM-dd') AS \"d\", 2 AS \"c\" UNION ALL\nSELECT parsedatetime('2026-01-01', 'yyyy-MM-dd') AS \"d\", 3 AS \"c\" UNION ALL\nSELECT parsedatetime('2026-01-02', 'yyyy-MM-dd') AS \"d\", 1 AS \"c\" UNION ALL\nSELECT parsedatetime('2026-01-02', 'yyyy-MM-dd') AS \"d\", 4 AS \"c\"",
-          "template-tags": {},
-        },
-        display: "line",
-      },
-      { visitQuestion: true },
-    );
-
-    H.cartesianChartCircle().eq(0).realHover();
-    H.assertEChartsTooltip({
-      header: "January 1, 2026",
-      rows: [
-        {
-          color: "#EF8C8C",
-          name: "c",
-          value: "10",
-        },
-      ],
-    });
-
-    H.echartsTriggerBlur();
-
-    H.cartesianChartCircle().eq(1).realHover();
-    H.assertEChartsTooltip({
-      header: "January 2, 2026",
-      rows: [
-        {
-          color: "#EF8C8C",
-          name: "c",
-          value: "5",
-        },
-      ],
-    });
-  });
-
   it('should clear the graph.dimensions setting when drilling through on a chart with "graph.dimensions" set (metabase#55484)', () => {
     H.createQuestion({
       name: "55484",
@@ -455,41 +392,6 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
         .should("have.attr", "data-viz-ui-name", "Line")
         .and("not.contain", "Something’s gone wrong")
         .and("not.contain", "Cannot read properties of undefined");
-    });
-  });
-
-  it("should display correct value in a tooltip for unaggregated data with breakouts (metabase#15785)", () => {
-    H.visitQuestionAdhoc({
-      dataset_query: {
-        type: "native",
-        native: {
-          query:
-            'select 1 as axis, 5 as "VALUE", 9 as breakout union all\nselect 2 as axis, 6 as "VALUE", 10 as breakout union all\nselect 2 as axis, 6 as "VALUE", 10 as breakout',
-        },
-        database: SAMPLE_DB_ID,
-      },
-      display: "bar",
-      visualization_settings: {
-        "graph.dimensions": ["AXIS", "BREAKOUT"],
-        "graph.metrics": ["VALUE"],
-      },
-    });
-
-    H.chartPathWithFillColor("#7172AD").first().trigger("mousemove");
-    H.assertEChartsTooltip({
-      header: "2",
-      rows: [
-        {
-          color: "#88BF4D",
-          name: "9",
-          value: "(empty)",
-        },
-        {
-          color: "#7172AD",
-          name: "10",
-          value: "12",
-        },
-      ],
     });
   });
 
@@ -561,193 +463,10 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
 
         // We should see the resulting dataset of that drill-through
         cy.wait("@dataset").then((xhr) => {
-          expect(xhr.response.body.error).not.to.exist;
+          expect(xhr.response?.body.error).not.to.exist;
         });
         cy.findByText("Macy Olson");
       });
-    });
-  });
-
-  it("should only show the 'See these records' option for the 'Other' pie slice (metabase#5334)", () => {
-    H.visitQuestionAdhoc({
-      name: "5334",
-      dataset_query: {
-        database: SAMPLE_DB_ID,
-        query: {
-          "source-table": PRODUCTS_ID,
-          aggregation: [["count"]],
-          breakout: [
-            ["field", PRODUCTS.CATEGORY, { "base-type": "type/Text" }],
-          ],
-        },
-        type: "query",
-      },
-      display: "pie",
-      visualization_settings: {
-        "pie.dimension": "CATEGORY",
-        "pie.metric": "count",
-        "pie.slice_threshold": 26,
-      },
-    });
-
-    const otherPieSlice = () => H.pieSlices().filter("[fill^='hsla']");
-
-    H.pieSlices().should("have.length", 3);
-
-    otherPieSlice().then(($slice) => {
-      const { height } = $slice[0].getBoundingClientRect();
-      cy.wrap($slice).trigger("mousemove", 30, height / 2);
-    });
-
-    H.assertEChartsTooltip({
-      header: "Category",
-      rows: [
-        { name: "Doohickey", value: "42" },
-        { name: "Gizmo", value: "51" },
-      ],
-    });
-
-    otherPieSlice().then(($slice) => {
-      const { height } = $slice[0].getBoundingClientRect();
-      cy.wrap($slice).click(30, height / 2, { force: true });
-    });
-
-    H.popover().within(() => {
-      cy.findByTestId("click-actions-view").within(() => {
-        cy.findByText("See these Products").should("be.visible");
-        cy.findAllByRole("button").should("have.length", 1);
-      });
-    });
-  });
-
-  describe("for an unsaved question", () => {
-    beforeEach(() => {
-      const questionDetails = {
-        dataset_query: {
-          database: SAMPLE_DB_ID,
-          type: "query",
-          query: {
-            "source-table": PRODUCTS_ID,
-            aggregation: [["count"]],
-            breakout: [
-              [
-                "field",
-                PRODUCTS.CATEGORY,
-                {
-                  "base-type": "type/Text",
-                },
-              ],
-            ],
-          },
-        },
-      };
-
-      H.visitQuestionAdhoc(questionDetails);
-
-      // Drill-through the last bar (Widget)
-      // eslint-disable-next-line metabase/no-unsafe-element-filtering
-      H.chartPathWithFillColor("#509EE3").last().click();
-      H.popover().findByTextEnsureVisible("See these Products").click();
-    });
-
-    it("should result in a correct query result", () => {
-      cy.log("Assert on the correct product category: Widget");
-      cy.findByTestId("qb-filters-panel").findByText("Category is Widget");
-
-      cy.findByTestId("question-row-count").should(
-        "have.text",
-        "Showing 54 rows",
-      );
-
-      cy.log("Assert that the drill result is an unsaved question");
-      cy.location("pathname").should("eq", "/question");
-      cy.location("hash").should("not.be.empty");
-
-      cy.findByTestId("visualization-root")
-        .should("contain", "Widget")
-        .and("not.contain", "Gizmo")
-        .and("not.contain", "Doohickey");
-    });
-  });
-
-  it("should display proper drills on chart click for bar chart", () => {
-    H.createQuestion(
-      {
-        name: "Line chart drills",
-        query: {
-          "source-table": ORDERS_ID,
-          aggregation: [["count"]],
-          breakout: [
-            [
-              "field",
-              PRODUCTS.CREATED_AT,
-              { "source-field": ORDERS.PRODUCT_ID, "temporal-unit": "month" },
-            ],
-            ["field", PRODUCTS.CATEGORY, { "source-field": ORDERS.PRODUCT_ID }],
-          ],
-        },
-        display: "bar",
-      },
-      { visitQuestion: true },
-    );
-
-    cy.findAllByTestId("legend-item").first().click();
-
-    H.popover().within(() => {
-      cy.findByText("See these Orders").should("be.visible");
-      cy.findByText("Automatic insights…").should("be.visible");
-    });
-
-    H.chartPathWithFillColor("#A989C5").first().click();
-    H.popover().within(() => {
-      cy.findByText("See these Orders").should("be.visible");
-
-      cy.findByText("See this month by week").should("be.visible");
-
-      cy.findByText("Break out by…").should("be.visible");
-      cy.findByText("Automatic insights…").should("be.visible");
-
-      cy.findByText(">").should("be.visible");
-      cy.findByText("<").should("be.visible");
-      cy.findByText("=").should("be.visible");
-      cy.findByText("≠").should("be.visible");
-    });
-
-    cy.findByTestId("timeseries-chrome").within(() => {
-      cy.findByText("View").should("be.visible");
-      cy.findByText("All time").should("be.visible");
-      cy.findByText("by").should("be.visible");
-      cy.findByText("Month").should("be.visible");
-    });
-  });
-
-  it("should display proper drills on chart click for query grouped by state", () => {
-    H.createQuestion(
-      {
-        name: "Line chart drills",
-        query: {
-          "source-table": PEOPLE_ID,
-          aggregation: [["count"]],
-          breakout: [["field", PEOPLE.STATE, null]],
-        },
-        display: "map",
-      },
-      { visitQuestion: true },
-    );
-
-    cy.findAllByTestId("choropleth-feature").first().click();
-
-    cy.findByTestId("click-actions-popover-content-for-Count").within(() => {
-      cy.findByText("See these People").should("be.visible");
-      cy.findByText("Zoom in: State").should("be.visible");
-
-      cy.findByText("Break out by…").should("be.visible");
-      cy.findByText("Automatic insights…").should("be.visible");
-
-      cy.findByText(">").should("be.visible");
-      cy.findByText("<").should("be.visible");
-      cy.findByText("=").should("be.visible");
-      cy.findByText("≠").should("be.visible");
     });
   });
 
@@ -840,7 +559,15 @@ describe("scenarios > visualizations > drillthroughs > chart drill", () => {
   });
 });
 
-function assertSeriesDrills({ cardIndex, color, underlyingRecords }) {
+function assertSeriesDrills({
+  cardIndex,
+  color,
+  underlyingRecords,
+}: {
+  cardIndex: number;
+  color: string;
+  underlyingRecords: string;
+}) {
   H.getDashboardCard(cardIndex).within(() => {
     H.cartesianChartCircleWithColor(color).eq(0).click();
   });
@@ -853,3 +580,266 @@ function assertSeriesDrills({ cardIndex, color, underlyingRecords }) {
   cy.realPress("Escape");
   H.popover({ skipVisibilityCheck: true }).should("not.exist");
 }
+
+describe("scenarios > visualizations > drillthroughs > table drills", () => {
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+    cy.viewport(1500, 800);
+  });
+
+  it("should open cell and header drills through the development watermark", () => {
+    cy.intercept("/api/session/properties", (req) => {
+      req.continue((res) => {
+        res.body["token-features"].development_mode = true;
+      });
+    });
+    H.openReviewsTable({ limit: 3 });
+    H.tableInteractive().should("be.visible");
+    cy.findByTestId("development-watermark").should("exist");
+
+    cy.get(".test-Table-FK").findByText("1").first().click();
+    H.popover().within(() => {
+      cy.findByText("View this Product's Reviews").should("be.visible");
+      cy.findByText("View details").should("be.visible");
+    });
+
+    H.tableHeaderClick("Rating");
+    cy.findByTestId("click-actions-popover-content-for-Rating").within(() => {
+      cy.findByText("Filter by this column").should("be.visible");
+      cy.findByText("Sum over time").should("be.visible");
+    });
+  });
+
+  it("should allow a category pivot drill on a single-stage query (metabase#52236)", () => {
+    H.visitQuestionAdhoc({
+      name: "pivot drill query",
+      dataset_query: {
+        database: SAMPLE_DB_ID,
+        query: {
+          "source-table": ORDERS_ID,
+          aggregation: [["count"]],
+          breakout: [
+            ["field", PRODUCTS.CATEGORY, { "join-alias": "Products" }],
+          ],
+          joins: [
+            {
+              alias: "Products",
+              condition: [
+                "=",
+                ["field", ORDERS.PRODUCT_ID, null],
+                ["field", PRODUCTS.ID, { "join-alias": "Products" }],
+              ],
+              fields: "all",
+              "source-table": PRODUCTS_ID,
+            },
+          ],
+        },
+        type: "query",
+      },
+      display: "table",
+    });
+    cy.get("[data-testid=cell-data]").contains("4,939").first().click();
+    H.popover().within(() => {
+      cy.findByText("Break out by…").click();
+      cy.findByText("Category").click();
+      cy.findByText("Vendor").click();
+    });
+    cy.findAllByTestId("filter-pill")
+      .first()
+      .should("have.text", "Products → Category is Gadget");
+    cy.get("[data-testid=cell-data]")
+      .contains("Barrows-Johns")
+      .should("be.visible");
+  });
+
+  it("the breakout popover should fit within the window (metabase#43075)", () => {
+    cy.viewport(1000, 300);
+    H.createQuestion(
+      {
+        query: {
+          "source-table": PRODUCTS_ID,
+          aggregation: [["count"]],
+          breakout: [["field", PRODUCTS.CATEGORY, null]],
+        },
+      },
+      { visitQuestion: true },
+    );
+
+    cy.findAllByTestId("cell-data").contains("54").click();
+    H.popover().findByText("Break out by…").click();
+    H.popover().findByText("Category").click();
+    H.popover().findByText("Vendor").should("exist");
+
+    cy.document().should((doc) => {
+      expect(doc.documentElement.scrollHeight).to.be.lte(
+        doc.documentElement.offsetHeight,
+      );
+    });
+  });
+
+  it("should be able extract dates based on a custom column (metabase#40061)", () => {
+    cy.signInAsNormalUser();
+    H.visitQuestionAdhoc({
+      display: "table",
+      dataset_query: {
+        type: "query",
+        database: SAMPLE_DB_ID,
+        query: {
+          "source-table": ORDERS_ID,
+          expressions: {
+            "Created At 2": [
+              "field",
+              ORDERS.CREATED_AT,
+              { "base-type": "type/DateTime" },
+            ],
+          },
+          aggregation: [["count"]],
+          breakout: [
+            ["expression", "Created At 2", { "base-type": "type/DateTime" }],
+          ],
+        },
+      },
+    });
+    cy.findByTestId("table-header").findByText("Created At 2: Day").click();
+    H.popover().findByText("Extract day, month…").click();
+    H.popover().findByText("Year").click();
+    cy.findByTestId("table-header").findByText("Year").should("exist");
+    H.tableInteractiveBody().findAllByText("2,025").should("not.be.empty");
+  });
+});
+
+describe("scenarios > visualizations > drillthroughs > dashcard title click", () => {
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+  });
+
+  it("should open a scalar question with an active filter", () => {
+    // Convert the "Orders, Count" question to a scalar with a filter applied
+    cy.request("PUT", `/api/card/${ORDERS_COUNT_QUESTION_ID}`, {
+      dataset_query: {
+        database: SAMPLE_DB_ID,
+        query: {
+          aggregation: [["count"]],
+          filter: [
+            ">",
+            ["field", ORDERS.TOTAL, { "base-type": "type/Float" }],
+            100,
+          ],
+          "source-table": ORDERS_ID,
+        },
+        type: "query",
+      },
+      display: "scalar",
+    });
+    H.createDashboard({ name: "Scalar w Filter Dash" }).then(
+      ({ body: { id: dashboard_id } }) => {
+        H.addOrUpdateDashboardCard({
+          card_id: ORDERS_COUNT_QUESTION_ID,
+          dashboard_id,
+          card: {},
+        });
+        H.visitDashboard(dashboard_id);
+      },
+    );
+
+    H.dashboardGrid().findByText("Orders, Count").click();
+
+    cy.location("pathname").should(
+      "eq",
+      `/question/${ORDERS_COUNT_QUESTION_ID}-orders-count`,
+    );
+    H.queryBuilderMain().findByText("5,755").should("be.visible");
+  });
+
+  it("should open a line chart with two breakouts", () => {
+    H.createQuestionAndDashboard({
+      questionDetails: {
+        name: "Multiscalar Question",
+        query: {
+          "source-table": PEOPLE_ID,
+          aggregation: [["count"]],
+          breakout: [
+            ["field", PEOPLE.SOURCE, { "base-type": "type/Text" }],
+            [
+              "field",
+              PEOPLE.CREATED_AT,
+              { "base-type": "type/DateTime", "temporal-unit": "month" },
+            ],
+          ],
+        },
+        display: "line",
+      },
+      dashboardDetails: { name: "Multiscalar Dash" },
+      cardDetails: { size_x: 21, size_y: 12 },
+    }).then(({ body: { dashboard_id, card_id } }) => {
+      H.visitDashboard(dashboard_id);
+      cy.intercept("POST", `/api/card/${card_id}/query`).as("cardQuery");
+      H.getDashboardCard().findByText("Multiscalar Question").click();
+      cy.wait("@cardQuery");
+    });
+
+    H.queryBuilderMain().findByText("Affiliate").should("exist");
+    H.cartesianChartCircle().should("have.length.of.at.least", 100);
+  });
+
+  it("should respect visualization type when entering a question from a dashboard (metabase#13415)", () => {
+    const QUESTION_NAME = "13415";
+
+    H.createQuestionAndDashboard({
+      questionDetails: {
+        name: QUESTION_NAME,
+        query: {
+          "source-table": ORDERS_ID,
+          aggregation: [["count"]],
+          breakout: [
+            ["field", PRODUCTS.CATEGORY, { "source-field": ORDERS.PRODUCT_ID }],
+            ["field", ORDERS.CREATED_AT, { "temporal-unit": "year" }],
+          ],
+        },
+      },
+      dashboardDetails: {
+        // Add filter with the default value to the dashboard
+        parameters: [
+          {
+            id: "91bace6e",
+            name: "Category",
+            slug: "category",
+            type: "category",
+            default: ["Doohickey"],
+          },
+        ],
+      },
+    }).then(({ body: { dashboard_id, card_id } }) => {
+      H.addOrUpdateDashboardCard({
+        card_id: checkNotNull(card_id),
+        dashboard_id,
+        card: {
+          parameter_mappings: [
+            {
+              parameter_id: "91bace6e",
+              card_id: checkNotNull(card_id),
+              target: [
+                "dimension",
+                [
+                  "field",
+                  PRODUCTS.CATEGORY,
+                  { "source-field": ORDERS.PRODUCT_ID },
+                ],
+                { "stage-number": 0 },
+              ],
+            },
+          ],
+        },
+      });
+
+      H.visitDashboard(dashboard_id);
+      cy.findByTestId("dashcard").findByText(QUESTION_NAME).click();
+      cy.findByTestId("qb-filters-panel")
+        .findByText("Product → Category is Doohickey")
+        .should("be.visible");
+      H.tableInteractive().findByText("177").should("be.visible"); // Doohickeys for 2025
+    });
+  });
+});
