@@ -1,7 +1,6 @@
 import type { PrototypeDefinition } from "../types";
 
 import { BaselinePrototype } from "./baseline/BaselinePrototype";
-import { BlankPrototype } from "./blank/BlankPrototype";
 import { DimensionMappingPrototype } from "./dimension_mapping/DimensionMappingPrototype";
 import { ImprovedDimensionsPrototype } from "./dimensions/ImprovedDimensionsPrototype";
 import {
@@ -17,6 +16,7 @@ import {
 } from "./explorer_v3/MetricEditorPrototype";
 import { InvestigationModePrototype } from "./investigation/InvestigationModePrototype";
 import { InvestigationModePrototype as InvestigationModePrototypeV2 } from "./investigation_v2/InvestigationModePrototype";
+import { MetricCreationPrototype } from "./metric_creation_v3/MetricCreationPrototype";
 import { MetricDependencyTreePrototype } from "./tree/MetricDependencyTreePrototype";
 import { MetricTreeHiFiPrototype } from "./tree/MetricTreeHiFiPrototype";
 import { MetricTreePrototype } from "./tree/MetricTreePrototype";
@@ -166,10 +166,11 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
   },
   // Last, so /prototypes opens it.
   {
-    id: "iteration-3-blank",
-    name: "Blank",
-    description: "Empty for now.",
+    id: "metric-creation-v3",
+    name: "Metric creation v3",
+    description:
+      "The definition editor after the 27 Nov review. A term's filters live inside its pill, as segments or as an ad hoc filter saved as a segment on the spot, and every term is a named measure or metric. Dimensions belong to the terms: when they all have the same ones the metric gets them, and when they differ, matching them is a job next to the chart. Try the last two examples.",
     group: "Iteration 3",
-    Component: BlankPrototype,
+    Component: MetricCreationPrototype,
   },
 ];
