@@ -1,3 +1,6 @@
+import { match } from "ts-pattern";
+import { msgid, ngettext, t } from "ttag";
+
 import type {
   Collection,
   CollectionItem,
@@ -88,4 +91,44 @@ function getLibraryChanges(
     !library.is_remote_synced;
 
   return isUnsyncedLibrary ? [[library.id, true]] : [];
+}
+
+export function getAdvancedDescription(
+  values: SettingsFormValues,
+  autoImportRate: number,
+): string {
+  const branch = values.branch.trim();
+  return match({ type: values.type, autoImport: values.autoImport, branch })
+    .with({ type: "read-only", autoImport: true, branch: "" }, () =>
+      ngettext(
+        msgid`Checks the default branch for changes every ${autoImportRate} minute.`,
+        `Checks the default branch for changes every ${autoImportRate} minutes.`,
+        autoImportRate,
+      ),
+    )
+    .with({ type: "read-only", autoImport: true }, () =>
+      ngettext(
+        msgid`Checks ${branch} for changes every ${autoImportRate} minute.`,
+        `Checks ${branch} for changes every ${autoImportRate} minutes.`,
+        autoImportRate,
+      ),
+    )
+    .with(
+      { type: "read-only", branch: "" },
+      () => t`Pulls changes from the default branch when you pull them.`,
+    )
+    .with(
+      { type: "read-only" },
+      () => t`Pulls changes from ${branch} when you pull them.`,
+    )
+    .with(
+      { type: "read-write", branch: "" },
+      () =>
+        t`Pushes and pulls changes on the default branch when you choose to.`,
+    )
+    .with(
+      { type: "read-write" },
+      () => t`Pushes and pulls changes on ${branch} when you choose to.`,
+    )
+    .exhaustive();
 }
