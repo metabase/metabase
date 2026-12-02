@@ -6,6 +6,7 @@
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
@@ -115,6 +116,29 @@
         (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
         (is (nil? (mt/user-http-request :crowberto :get 204 "setting/remote-sync-url")))
         (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection))))))))
+
+(deftest read-only-setup-replaces-library-with-branch-test
+  (testing "read-only setup from branch without Library removes the synced Library and its content"
+    (remote-sync.tu/with-repository [url]
+      (mt/with-model-cleanup [:model/Card :model/Collection :model/RemoteSyncTask]
+        (mt/with-additional-premium-features #{:remote-sync :library}
+          (mt/with-temporary-setting-values [remote-sync-url nil remote-sync-branch nil remote-sync-type nil]
+            (let [library (collection/create-library-collection!)
+                  metrics (t2/select-one :model/Collection :type collection/library-metrics-collection-type)
+                  mp      (mt/metadata-provider)]
+              (mt/with-temp [:model/Card card {:name          "Revenue metric"
+                                               :type          :metric
+                                               :collection_id (:id metrics)
+                                               :dataset_query (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                             (lib/count))}]
+                (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                              {:remote-sync-url    url
+                                                               :remote-sync-branch "main"
+                                                               :remote-sync-type   "read-only"
+                                                               :collections        nil})]
+                  (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+                (is (not (t2/exists? :model/Collection :id (:id library))))
+                (is (not (t2/exists? :model/Card :id (:id card))))))))))))
 
 (deftest test-connection-test
   (remote-sync.tu/with-repository [url]
