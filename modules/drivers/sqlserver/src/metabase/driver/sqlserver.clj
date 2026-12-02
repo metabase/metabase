@@ -1,6 +1,6 @@
 (ns metabase.driver.sqlserver
   "Driver for SQLServer databases. Uses the official Microsoft JDBC driver under the hood (pre-0.25.0, used jTDS)."
-  (:refer-clojure :exclude [empty? mapv get-in not-empty some])
+  (:refer-clojure :exclude [empty? mapv get-in not-empty])
   (:require
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
@@ -37,7 +37,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :refer [empty? mapv get-in not-empty some]]
+   [metabase.util.performance :refer [empty? mapv get-in not-empty]]
    [next.jdbc :as next.jdbc])
   (:import
    (com.microsoft.sqlserver.jdbc ISQLServerConnection)
@@ -1519,20 +1519,68 @@
     nil))
 
 (def ^:private workspace-lock-timeout-ms
-  "The most milliseconds a teardown statement waits for a lock that another session holds, such as a session of a login
-  other than the workspace user's on one of the workspace's tables."
+  "The most milliseconds a workspace teardown, grant or revoke statement waits for a lock that another session holds,
+  such as a session of a login other than the workspace user's on one of the workspace's tables."
   30000)
+
+(defn- call-with-workspace-lock-timeout
+  "Calls `(f stmt)` with a statement of `conn` whose session waits for a lock at most [[workspace-lock-timeout-ms]], and
+  returns what `f` returns. Afterwards the lock timeout is reset to -1, the value every connection starts with, which
+  waits without a bound. A failed reset discards the connection, and is attached as suppressed to an error of `f`, or
+  logged."
+  [^Connection conn f]
+  (with-open [^Statement stmt (.createStatement conn)]
+    ;; SET LOCK_TIMEOUT lasts for the session, and the connection returns to the pool
+    (.execute stmt (format "SET LOCK_TIMEOUT %d" workspace-lock-timeout-ms))
+    (let [[result ^Throwable error] (try
+                                      [(f stmt) nil]
+                                      (catch Throwable t
+                                        [nil t]))]
+      (try
+        (.execute stmt "SET LOCK_TIMEOUT -1")
+        (catch Throwable reset-error
+          ;; the pool cannot be trusted to reset the lock timeout of this connection
+          (sql-jdbc.conn/discard-pooled-connection! conn)
+          (if error
+            (.addSuppressed error reset-error)
+            (log/warn reset-error "Could not reset the lock timeout of a workspace connection, so it was discarded"))))
+      (when error
+        (throw error))
+      result)))
+
+(defn- lock-timeout-error
+  "`e`, or a 409 with `message` when `e` is a lock timeout (error 1222), which the caller can retry."
+  ^Throwable [^Throwable e message]
+  (if (and (instance? java.sql.SQLException e)
+           (= 1222 (.getErrorCode ^java.sql.SQLException e)))
+    (ex-info message {:status-code 409} e)
+    e))
+
+(defn- execute-workspace-batch!
+  "Runs `sqls` on `stmt` as one batch. A failure throws the error of the statement that failed, and a lock timeout a 409
+  with `lock-message`."
+  [^Statement stmt sqls lock-message]
+  (doseq [^String sql sqls]
+    (.addBatch stmt sql))
+  (try
+    (.executeBatch stmt)
+    (catch Throwable t
+      (throw (lock-timeout-error (driver.u/batch-exception t) lock-message)))))
+
+(defn- bracket
+  "`identifier` in brackets, with each `]` in it doubled, as QUOTENAME does: a statement that holds it runs whatever
+  the session's QUOTED_IDENTIFIER setting, and a name such as `*` stays a name."
+  [identifier]
+  (str "[" (str/replace identifier "]" "]]") "]"))
 
 (defn- teardown-error
   "The error that teardown throws for `errors`, the errors of its failed statements in the order they ran: the first
   one, with each later one attached as suppressed. A first error of 1222, a lock timeout, becomes a 409 the caller can
   retry."
   ^Throwable [[^java.sql.SQLException first-error & later-errors]]
-  (let [^Throwable error (if (= 1222 (.getErrorCode first-error))
-                           (ex-info (str "Another session holds a lock that removing this workspace needs, such as a "
-                                         "session on one of its tables. Retry once that session ends.")
-                                    {:status-code 409} first-error)
-                           first-error)]
+  (let [error (lock-timeout-error first-error
+                                  (str "Another session holds a lock that removing this workspace needs, such as a "
+                                       "session on one of its tables. Retry once that session ends."))]
     (doseq [^Throwable later-error later-errors]
       (.addSuppressed error later-error))
     error))
@@ -1576,48 +1624,30 @@
     (sql-jdbc.execute/do-with-connection-with-options
      driver (driver.u/ensure-lib-database database) {:write? true}
      (fn [^Connection conn]
-       (with-open [^Statement stmt (.createStatement conn)]
-         ;; Each statement waits for a lock at most [[workspace-lock-timeout-ms]]. SET LOCK_TIMEOUT lasts for the
-         ;; session, and the connection returns to the pool, so it is reset to -1 afterwards: the value every connection
-         ;; starts with, which waits without a bound.
-         (.execute stmt (format "SET LOCK_TIMEOUT %d" workspace-lock-timeout-ms))
-         (let [^Throwable error
-               (try
-                 ;; One statement at a time, not a batch, so that each error is that of the statement that failed. A
-                 ;; failed statement does not stop the ones after it: the user and the login are dropped whenever SQL
-                 ;; Server allows it. A user that owns no securable can be dropped while its schema stays, and a login
-                 ;; can be dropped while a user is mapped to it. DROP SCHEMA is skipped after DROP TABLE fails, such as
-                 ;; on a lock timeout (1222): a schema that holds a table cannot be dropped. The schema stays when it
-                 ;; holds an object that no statement drops, such as a sequence.
-                 (let [{:keys [errors]} (reduce (fn [{:keys [failed] :as result} [step ^String sql]]
-                                                  (if (and (= :drop-schema step) (contains? failed :drop-tables))
-                                                    result
-                                                    (try
-                                                      (.execute stmt sql)
-                                                      result
-                                                      (catch java.sql.SQLException e
-                                                        (-> result
-                                                            (update :failed conj step)
-                                                            (update :errors conj e))))))
-                                                {:failed #{}, :errors []}
-                                                steps)]
-                   (when (seq errors)
-                     (teardown-error errors)))
-                 (catch Throwable t
-                   t))
-               ;; A failed reset must not replace the teardown error, and leaves a connection whose lock timeout the
-               ;; pool cannot be trusted to reset, so the connection is discarded.
-               reset-error
-               (try
-                 (.execute stmt "SET LOCK_TIMEOUT -1")
-                 nil
-                 (catch Throwable reset-error
-                   (sql-jdbc.conn/discard-pooled-connection! conn)
-                   reset-error))]
-           (when (and error reset-error)
-             (.addSuppressed error reset-error))
-           (when-let [^Throwable e (or error reset-error)]
-             (throw e))))))))
+       (call-with-workspace-lock-timeout
+        conn
+        (fn [^Statement stmt]
+          ;; One statement at a time, not a batch, so that each error is that of the statement that failed. A failed
+          ;; statement does not stop the ones after it: the user and the login are dropped whenever SQL Server allows
+          ;; it. A user that owns no securable can be dropped while its schema stays, and a login can be dropped while a
+          ;; user is mapped to it. DROP SCHEMA is skipped after DROP TABLE fails, such as on a lock timeout (1222): a
+          ;; schema that holds a table cannot be dropped. The schema stays when it holds an object that no statement
+          ;; drops, such as a sequence.
+          (let [{:keys [errors]} (reduce (fn [{:keys [failed] :as result} [step ^String sql]]
+                                           (if (and (= :drop-schema step) (contains? failed :drop-tables))
+                                             result
+                                             (try
+                                               (.execute stmt sql)
+                                               result
+                                               (catch java.sql.SQLException e
+                                                 (-> result
+                                                     (update :failed conj step)
+                                                     (update :errors conj e))))))
+                                         {:failed #{}, :errors []}
+                                         steps)]
+            (when (seq errors)
+              (throw (teardown-error errors))))))))
+    nil))
 
 (defmethod driver/grant-workspace-read-access! :sqlserver
   [driver database workspace schemas]
@@ -1631,128 +1661,119 @@
                       {:database-id (:id database) :step :grant})))
     ;; SQL Server connection is bound to one DB (`:db` in details). Per-schema
     ;; grant: SELECT on the schema covers existing + future objects within it.
-    (let [quoted-user (quote-field username)]
-      (doseq [schema schemas]
-        (when (str/blank? schema)
-          (throw (ex-info (tru "Cannot grant workspace read access. Input schema name is blank. Remove the blank entry from the workspace input schemas and retry.")
-                          {:database-id (:id database) :step :grant}))))
-      (sql-jdbc.execute/do-with-connection-with-options
-       driver (driver.u/ensure-lib-database database) {:write? true}
-       (fn [^Connection conn]
-         (with-open [^Statement stmt (.createStatement conn)]
-           (doseq [schema schemas]
-             (.addBatch ^Statement stmt
-                        ^String (format "GRANT SELECT ON SCHEMA::%s TO %s"
-                                        (quote-schema schema)
-                                        quoted-user)))
-           (try
-             (.executeBatch ^Statement stmt)
-             (catch Throwable t
-               (throw (driver.u/batch-exception t))))))))))
+    (doseq [schema schemas]
+      (when (str/blank? schema)
+        (throw (ex-info (tru "Cannot grant workspace read access. Input schema name is blank. Remove the blank entry from the workspace input schemas and retry.")
+                        {:database-id (:id database) :step :grant}))))
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver (driver.u/ensure-lib-database database) {:write? true}
+     (fn [^Connection conn]
+       (call-with-workspace-lock-timeout
+        conn
+        (fn [^Statement stmt]
+          (execute-workspace-batch!
+           stmt
+           (for [schema schemas]
+             (format "GRANT SELECT ON SCHEMA::%s TO %s" (bracket schema) (bracket username)))
+           (str "Another session holds a lock that the grant needs, such as a session that changes permissions on a "
+                "schema to add. Retry once that session ends."))))))
+    nil))
+
+(def ^:private workspace-read-permissions-sql
+  "The permissions of a database user, by name, that can read a schema: on a schema or an object, and the database-wide
+  ones [[workspace-read-permissions]] lists."
+  (str "SELECT p.class, p.permission_name, p.state, "
+       "       COALESCE(s.name, os.name) AS schema_name, o.name AS object_name, "
+       "       USER_NAME(p.grantor_principal_id) AS grantor, "
+       "       CASE WHEN p.class = 4 THEN USER_NAME(p.major_id) END AS principal_name "
+       "FROM sys.database_permissions p "
+       "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
+       "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
+       "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
+       "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
+       "  AND p.state IN ('G', 'W') "
+       "  AND (p.class IN (1, 3) "
+       "       OR (p.class = 0 AND p.permission_name IN ('SELECT', 'EXECUTE', 'CONTROL')) "
+       "       OR (p.class = 4 AND p.permission_name IN ('IMPERSONATE', 'CONTROL')))"))
 
 (defn- workspace-read-permissions
   "The distinct permissions the database user `username` holds, from any grantor, that read a schema in `schemas`. Each
-  is `{:sql :grantor :database-wide?}`, where `:sql` is the REVOKE that takes it away:
+  is `{:sql :grantor :revoke?}`: `:sql` is the REVOKE that takes it away, `:grantor` the database user who must run it,
+  and `:revoke?` is false for one that a remove reports and does not revoke. They are:
 
-  - on the schema, on an object or a column in it; a REVOKE on an object also takes the same grantor's column
-    permissions on it;
-  - when one of `schemas` exists, `:database-wide?` ones that read every schema: SELECT or CONTROL on the whole
-    database, and IMPERSONATE on a database user, through which the user reads what that user reads.
+  - every permission on the schema, or on an object or a column in it; a REVOKE on an object also takes the same
+    grantor's column permissions on it;
+  - when one of `schemas` exists, the ones that read every schema: SELECT or EXECUTE on the whole database, and, not
+    revoked, CONTROL on the whole database, and IMPERSONATE or CONTROL on a database user, through which the user reads
+    what that user reads.
 
-  Read from the catalog, so a schema that no longer exists, or one the user holds nothing on, gets none. A permission
-  granted WITH GRANT OPTION needs CASCADE."
+  `schemas` match the catalog's names as SQL Server resolves names, under the database's collation, so a name in
+  another letter case finds its schema. A schema that no longer exists, or one the user holds nothing on, gets none. A
+  permission granted WITH GRANT OPTION needs CASCADE."
   [conn username schemas]
-  (let [quoted-user (quote-field username)
-        rows        (jdbc/query conn [(str "SELECT p.class, p.permission_name, p.state, "
-                                           "       COALESCE(s.name, os.name) AS schema_name, o.name AS object_name, "
-                                           "       USER_NAME(p.grantor_principal_id) AS grantor, "
-                                           "       CASE WHEN p.class = 4 THEN USER_NAME(p.major_id) END AS principal_name "
-                                           "FROM sys.database_permissions p "
-                                           "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
-                                           "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
-                                           "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
-                                           "WHERE p.grantee_principal_id = DATABASE_PRINCIPAL_ID(?) "
-                                           "  AND p.state IN ('G', 'W') "
-                                           "  AND (p.class IN (1, 3) "
-                                           "       OR (p.class = 0 AND p.permission_name IN ('SELECT', 'CONTROL')) "
-                                           "       OR (p.class = 4 AND p.permission_name = 'IMPERSONATE'))")
-                                      username])
-        ;; a database-wide permission reads a removed schema only when the schema exists
-        any-exists? (delay (some (set schemas) (map :name (jdbc/query conn ["SELECT name FROM sys.schemas"]))))]
-    (distinct
-     (for [{:keys [class permission_name state schema_name object_name grantor principal_name]} rows
-           :let  [database-wide? (contains? #{0 4} class)]
-           :when (if database-wide? @any-exists? (contains? schemas schema_name))]
-       {:sql            (format "REVOKE %s%s FROM %s%s"
-                                permission_name
-                                (cond
-                                  (= 0 class)   ""
-                                  (= 4 class)   (str " ON USER::" (quote-field principal_name))
-                                  object_name   (str " ON OBJECT::" (quote-schema schema_name) "." (quote-field object_name))
-                                  :else         (str " ON SCHEMA::" (quote-schema schema_name)))
-                                quoted-user
-                                (if (= "W" state) " CASCADE" ""))
-        :grantor        grantor
-        :database-wide? database-wide?
-        :revoke?        (not (or (and (= 0 class) (= "CONTROL" permission_name)) (= 4 class)))}))))
+  (when (seq schemas)
+    (let [existing (into #{} (map :name)
+                         (jdbc/query conn (into [(str "SELECT name FROM sys.schemas WHERE name IN ("
+                                                      (str/join ", " (repeat (count schemas) "?")) ")")]
+                                                schemas)))
+          rows     (when (seq existing)
+                     (jdbc/query conn [workspace-read-permissions-sql username]))]
+      (distinct
+       (for [{:keys [class permission_name state schema_name object_name grantor principal_name]} rows
+             ;; a database-wide permission reads every schema, so it counts once a removed schema exists
+             :when (or (contains? #{0 4} class) (contains? existing schema_name))]
+         {:sql     (format "REVOKE %s%s FROM %s%s"
+                           permission_name
+                           (cond
+                             (= 0 class)   ""
+                             (= 4 class)   (str " ON USER::" (bracket principal_name))
+                             object_name   (str " ON OBJECT::" (bracket schema_name) "." (bracket object_name))
+                             :else         (str " ON SCHEMA::" (bracket schema_name)))
+                           (bracket username)
+                           (if (= "W" state) " CASCADE" ""))
+          :grantor grantor
+          :revoke? (not (or (and (= 0 class) (= "CONTROL" permission_name)) (= 4 class)))})))))
 
 (defn- left-permissions-error
   "The 412 for the permissions `left` that the database user `username` still holds after the revoke, from
   [[workspace-read-permissions]]."
   [username left]
-  (let [quoted-user                 (quote-field username)
-        {wide true scoped false}    (group-by (comp boolean :database-wide?) left)
-        {wide-kept     false
-         wide-survived true}        (group-by (comp boolean :revoke?) wide)
-        survived                    (concat scoped wide-survived)]
+  (let [{survived true, kept false} (group-by :revoke? left)
+        statements                  (fn [permissions]
+                                      (str/join "; " (for [{:keys [grantor sql]} permissions]
+                                                       (str "as " (bracket grantor) ": " sql))))]
     (ex-info (str/join
               " "
-              (cond-> [(format "Workspace user %s can still read a schema to remove. The permissions this login could revoke are revoked."
-                               quoted-user)]
+              (cond-> [(format (str "Workspace user %s may still read a schema to remove. This login revoked the "
+                                    "permissions it could, and those revokes stay.")
+                               (bracket username))]
                 (seq survived)
-                (conj (format "Other users granted these, and this login cannot revoke them; have each grantor run its statement: %s."
-                              (str/join "; " (map #(str "as " (quote-field (:grantor %)) ": " (:sql %)) survived))))
-                (seq wide-kept)
-                (conj (format (str "These read every schema, and a remove does not take them away; revoke them, or keep "
-                                   "the schema: %s.")
-                              (str/join "; " (map :sql wide-kept))))
+                (conj (format "Other users granted these, and this login cannot revoke them: %s."
+                              (statements survived)))
+                (seq kept)
+                (conj (format (str "These let the workspace user control the whole database, or act as another "
+                                   "database user, who may read the schema; a remove does not take them away: %s.")
+                              (statements kept)))
                 :always
-                (conj "Then retry.")))
+                (conj (str "To finish the remove, have each grantor run its statement, then retry. To keep the schema, "
+                           "add it again."))))
              {:status-code 412, :user username})))
 
 (defmethod driver/revoke-workspace-read-access! :sqlserver
   [driver database workspace schemas]
-  (let [username (-> workspace :database_details :user)
-        schemas  (set schemas)]
+  (let [username (-> workspace :database_details :user)]
     (sql-jdbc.execute/do-with-connection-with-options
      driver (driver.u/ensure-lib-database database) {:write? true}
      (fn [^Connection conn]
        (let [spec {:connection conn}]
-         (with-open [^Statement stmt (.createStatement conn)]
-           ;; each REVOKE waits for a lock at most [[workspace-lock-timeout-ms]], as teardown's statements do. SET
-           ;; LOCK_TIMEOUT lasts for the session, and the connection returns to the pool, so it is reset to -1.
-           (.execute stmt (format "SET LOCK_TIMEOUT %d" workspace-lock-timeout-ms))
-           (try
-             (doseq [{:keys [sql revoke?]} (workspace-read-permissions spec username schemas)
-                     :when revoke?]
-               (.addBatch stmt ^String sql))
-             (try
-               (.executeBatch stmt)
-               (catch Throwable t
-                 (let [e (driver.u/batch-exception t)]
-                   (throw (if (and (instance? java.sql.SQLException e)
-                                   (= 1222 (.getErrorCode ^java.sql.SQLException e)))
-                            (ex-info (str "Another session holds a lock that the revoke needs, such as a session on a "
-                                          "table in a schema to remove. Retry once that session ends.")
-                                     {:status-code 409} e)
-                            e)))))
-             (finally
-               (try
-                 (.execute stmt "SET LOCK_TIMEOUT -1")
-                 (catch Throwable reset-error
-                   ;; the pool cannot be trusted to reset the lock timeout of this connection, so it is discarded
-                   (log/warn reset-error "Could not reset the lock timeout after a workspace revoke")
-                   (sql-jdbc.conn/discard-pooled-connection! conn))))))
+         (call-with-workspace-lock-timeout
+          conn
+          (fn [^Statement stmt]
+            (execute-workspace-batch!
+             stmt
+             (keep #(when (:revoke? %) (:sql %)) (workspace-read-permissions spec username schemas))
+             (str "Another session holds a lock that the revoke needs, such as a session on a table in a schema to "
+                  "remove. Retry once that session ends."))))
          ;; a permission that survived its REVOKE, such as one another grantor made, throws rather than report a schema
          ;; removed that the user can still read
          (when-let [left (seq (workspace-read-permissions spec username schemas))]
