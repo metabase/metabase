@@ -43,6 +43,7 @@ import {
   trackBranchSwitched,
   trackRemoteSyncSettingsChanged,
 } from "../../analytics";
+import { DEFAULT_AUTO_IMPORT_RATE_MINUTES } from "../../constants";
 import type { SettingsFormValues } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
@@ -58,6 +59,7 @@ import { TurnOffButton } from "./TurnOffButton";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
 import {
+  getAdvancedDescription,
   getInitialValues,
   getSettingsRequest,
   isLibraryCreated,
@@ -246,6 +248,11 @@ function PageFormBody({
   tenantCollections,
   hasUnpushedChanges,
 }: PageFormBodyProps) {
+  const { values } = useFormikContext<SettingsFormValues>();
+  const autoImportRate =
+    useSetting("remote-sync-auto-import-rate") ??
+    DEFAULT_AUTO_IMPORT_RATE_MINUTES;
+
   return (
     <Form>
       <Stack gap="xl">
@@ -265,7 +272,7 @@ function PageFormBody({
         </SettingsSection>
         <CollapsibleSettingsSection
           title={t`Advanced`}
-          description={t`By default, this instance will regularly auto-sync with the main branch in git.`}
+          description={getAdvancedDescription(values, autoImportRate)}
         >
           <Stack gap="xl">
             <SyncSection

@@ -361,6 +361,40 @@ describe("SettingsForm", () => {
     ).not.toBeChecked();
   });
 
+  it("describes how advanced settings sync for current form values", async () => {
+    setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      syncType: "read-only",
+    });
+
+    expect(
+      await screen.findByText("Pulls changes from main when you pull them."),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await screen.findByRole("switch", { name: /Pull changes automatically/ }),
+    );
+    expect(
+      screen.getByText("Checks main for changes every 5 minutes."),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
+    );
+    expect(
+      screen.getByText("Pushes and pulls changes on main when you choose to."),
+    ).toBeInTheDocument();
+
+    await userEvent.clear(screen.getByLabelText("Branch"));
+    expect(
+      screen.getByText(
+        "Pushes and pulls changes on the default branch when you choose to.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("explains how often read-only instances pull changes", async () => {
     setup({
       isEnabled: true,
