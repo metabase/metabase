@@ -181,4 +181,26 @@ describe("PermissionPreviewEmbed", () => {
 
     expect(await screen.findByText(READ_ONLY_TEXT)).toBeVisible();
   });
+
+  it("takes the read-only message away after 4 seconds", async () => {
+    jest.useFakeTimers();
+    const { parent } = setup();
+    receiveToken(parent);
+    fetchMock.post("path:/api/card", {
+      status: 403,
+      body: { "error-code": "preview-read-only" },
+    });
+
+    await act(async () => {
+      await window.fetch("/api/card", { method: "POST" });
+    });
+    expect(await screen.findByText(READ_ONLY_TEXT)).toBeVisible();
+
+    act(() => {
+      jest.advanceTimersByTime(4000);
+    });
+
+    expect(screen.queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument();
+    jest.useRealTimers();
+  });
 });

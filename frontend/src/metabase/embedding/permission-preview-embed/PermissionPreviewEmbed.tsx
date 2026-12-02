@@ -14,8 +14,6 @@ import { PermissionPreviewEmbedContent } from "./PermissionPreviewEmbedContent";
 import { ReadOnlyToast } from "./ReadOnlyToast";
 import { installPreviewFetch, setPreviewToken } from "./preview-requests";
 
-const TOAST_DURATION_MS = 4000;
-
 export function PermissionPreviewEmbed() {
   const [hasToken, setHasToken] = useState(false);
   const [isToastOpen, setIsToastOpen] = useState(false);
@@ -53,14 +51,6 @@ export function PermissionPreviewEmbed() {
     [],
   );
 
-  useEffect(() => {
-    if (!isToastOpen) {
-      return;
-    }
-    const timeout = setTimeout(() => setIsToastOpen(false), TOAST_DURATION_MS);
-    return () => clearTimeout(timeout);
-  }, [isToastOpen]);
-
   const handleNavigate = useCallback((item: string) => {
     window.parent.postMessage(
       createLocationMessage(item),
@@ -88,7 +78,7 @@ export function PermissionPreviewEmbed() {
         missingItem={missingItem}
         onNavigate={handleNavigate}
       />
-      {isToastOpen && <ReadOnlyToast />}
+      {isToastOpen && <ReadOnlyToast onClose={() => setIsToastOpen(false)} />}
     </ComponentProvider>
   );
 }

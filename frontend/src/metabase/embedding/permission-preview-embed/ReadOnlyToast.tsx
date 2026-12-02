@@ -1,25 +1,36 @@
+import { useTimeout } from "@mantine/hooks";
 import { t } from "ttag";
 
-import { Flex, Icon, Text } from "metabase/ui";
+import { Flex, Icon, Paper, Text } from "metabase/ui";
 
-export function ReadOnlyToast() {
+import S from "./ReadOnlyToast.module.css";
+
+const TOAST_DURATION_MS = 4000;
+
+interface ReadOnlyToastProps {
+  onClose: () => void;
+}
+
+export function ReadOnlyToast({ onClose }: ReadOnlyToastProps) {
+  useTimeout(onClose, TOAST_DURATION_MS, { autoInvoke: true });
+
   return (
-    <Flex pos="fixed" bottom="1rem" left={0} right={0} justify="center">
-      <Flex
+    <Flex pos="fixed" bottom="1.5rem" left={0} right={0} justify="center">
+      <Paper
         role="status"
-        align="center"
-        gap="sm"
-        px="md"
-        py="sm"
-        bdrs="sm"
-        bg="tooltip-background"
-        c="tooltip-text"
+        px="xl"
+        py="lg"
+        radius="sm"
+        shadow="lg"
+        className={S.toast}
       >
-        <Icon name="lock" />
-        <Text fw="bold" c="inherit">
-          {t`This preview is read-only, so your change wasn't saved.`}
-        </Text>
-      </Flex>
+        <Flex align="center" gap="md">
+          <Icon name="lock" size={20} />
+          <Text fz="lg" fw="bold" c="inherit">
+            {t`This preview is read-only, so your change wasn't saved.`}
+          </Text>
+        </Flex>
+      </Paper>
     </Flex>
   );
 }
