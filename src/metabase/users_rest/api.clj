@@ -739,8 +739,8 @@
 
 (mu/defn- force-password-reset-users! :- ::ForcePasswordResetResult
   "Lock each of `users` out until they set a new password (see `auth-identity/force-password-reset!`). When
-  `send-email?` and `users` is exactly one person who signs in with a password, also email them a link to set one, on
-  a background thread after the lockout; a bulk reset sends no email, and people get a link through forgot-password."
+  `send-email?`, also email each one who signs in with a password a link to set one, on a background thread after
+  their lockout."
   [users       :- [:sequential [:map {:closed true}
                                 [:id         ms/PositiveInt]
                                 [:email      :string]
@@ -755,7 +755,6 @@
                                      api/*current-user-id*)
             actually-send-emails?  (and send-email?
                                         had-password?
-                                        (= 1 (count users))
                                         (not (sso-user? user))
                                         (channel.settings/email-configured?))]
         (record-forced-password-reset! user)
@@ -774,9 +773,8 @@
   stops their current password from working, and invalidates any password reset link already sent. Their new password
   must differ from the current one.
 
-  When exactly one person is reset, they are also emailed a new reset link (unless `send_email` is false), in the
-  background once the lockout is done; `emails_queued` says whether one will be sent. A bulk reset sends no email:
-  each person gets a new link through forgot-password, or from an admin.
+  Each person reset is also emailed a new reset link (unless `send_email` is false), in the background once their
+  lockout is done; `emails_queued` says how many will be sent.
 
   A user who signs in through an enabled SSO provider is logged out but gets no email: their provider decides whether
   they can sign in again. LDAP passwords live in the directory and must be reset there.

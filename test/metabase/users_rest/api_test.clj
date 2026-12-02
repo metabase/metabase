@@ -2408,11 +2408,13 @@
       (testing "refuses inactive or missing users in user_ids"
         (mt/user-http-request :crowberto :post 400 "user/force-password-reset" {:user_ids [a inactive-id]})
         (mt/user-http-request :crowberto :post 400 "user/force-password-reset" {:user_ids [a 999999]}))
-      (testing "user_ids resets exactly those users, and emails none of them"
+      (testing "user_ids resets exactly those users, and emails each of them"
         (mt/with-fake-inbox
-          (is (= {:users_reset 2, :emails_queued 0}
-                 (mt/user-http-request :crowberto :post 200 "user/force-password-reset" {:user_ids [a b a]})))
-          (is (empty? @mt/inbox)))
+          (is (= {:users_reset 2, :emails_queued 2}
+                 (mt/with-expected-messages 2
+                   (mt/user-http-request :crowberto :post 200 "user/force-password-reset" {:user_ids [a b a]}))))
+          (is (= (t2/select-fn-set :email :model/User :id [:in [a b]])
+                 (set (keys @mt/inbox)))))
         (is (= {:password_reset_required true}
                (mt/client :post 200 "session" {:username (t2/select-one-fn :email :model/User :id a)
                                                :password "old-pw-1!Abc"}))))
