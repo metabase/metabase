@@ -159,7 +159,7 @@
                :absent-class    #"an array of 2147483632 elements"
                :nested-at-limit :read
                :nested-too-deep #".* nested 201 deep"}
-              {:array-at-limit  (read-it (serialize-bytes {:a (int-array dal/max-array-length)}))
+              {:array-at-limit  (read-it (serialize-bytes {:a (int-array @#'dal/max-array-length)}))
                :forged-length   (read-it (forge-int-array-length array-bytes 0x7FFFFFF0))
                ;; an array of a class this JVM lacks reaches the filter without its class
                :absent-class    (read-it (-> {:a (into-array java.awt.Point (repeat 3 (java.awt.Point.)))}

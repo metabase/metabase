@@ -37,7 +37,7 @@
   [prefixes ^String class-name]
   (boolean (some #(.startsWith class-name ^String %) prefixes)))
 
-(def max-array-length
+(def ^:private max-array-length
   "The longest array [[allow-list-filter]] accepts."
   ;; Clojure's vectors, sets and hash maps serialize as arrays of at most 32 elements, so this is far above any real
   ;; value. A forged length would otherwise make the reader allocate the array, which can exhaust the heap.
