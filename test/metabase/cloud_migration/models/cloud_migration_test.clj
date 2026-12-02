@@ -6,6 +6,7 @@
    [clojurewerkz.quartzite.scheduler :as qs]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.quartz :as app-db.quartz]
    [metabase.cloud-migration.models.cloud-migration :as cloud-migration]
    [metabase.cloud-migration.settings :as cloud-migration.settings]
    [metabase.cmd.copy :as copy]
@@ -146,6 +147,24 @@
               (is (scheduler-started?))
               (finally
                 (task/stop-scheduler!)))))))))
+
+(deftest migrate!-scheduler-restart-failure-test
+  (testing "a cloud migration whose scheduler restart fails is marked as an error and retries the restart once"
+    (let [migration     (start-migration!)
+          restart-calls (atom 0)]
+      (mt/with-dynamic-fn-redefs [cloud-migration/cluster?                   (constantly false)
+                                  dump-to-h2/dump-to-h2!                     (fn [path & _] (spit path "dump"))
+                                  app-db.quartz/set-jdbc-backend-properties! (fn [_db-type]
+                                                                               (swap! restart-calls inc)
+                                                                               (throw (ex-info "restart failed" {})))]
+        (http-fake/with-fake-routes-in-isolation (fake-upload-route-handler migration)
+          (try
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error performing migration"
+                                  (#'cloud-migration/migrate! migration)))
+            (is (= :error (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+            (is (= 2 @restart-calls))
+            (finally
+              (task/stop-scheduler!))))))))
 
 (deftest migrate!-cancelled-during-dump-test
   (testing "a cloud migration cancelled during the h2 dump stays cancelled"

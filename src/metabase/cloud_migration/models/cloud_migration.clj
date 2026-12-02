@@ -216,18 +216,16 @@
                                   :multipart_etags     etags}
                    :content-type :json})))))
 
-(defn- restart-scheduler!
-  "Start the scheduler again after [[migrate!]] stopped it, logging instead of throwing so that it cannot hide the
-  migration's own outcome."
-  []
-  (try
+(defn- maybe-restart-scheduler!
+  "Start the scheduler again if [[migrate!]] stopped it."
+  [scheduler-stopped?]
+  (when @scheduler-stopped?
     ;; Need to restore the previous scheduler configuration because the database quartz is pointing at has changed
     ;; after finishing the dump to h2 migration
     (app-db.quartz/set-jdbc-backend-properties! (mdb/db-type))
     (log/info "Restarting scheduler")
     (task/start-scheduler!)
-    (catch Throwable e
-      (log/error e "Failed to restart the scheduler after the cloud migration"))))
+    (vreset! scheduler-stopped? false)))
 
 (defn migrate!
   "Migrate this instance to Metabase Cloud.
@@ -267,6 +265,7 @@
       (upload migration dump-file)
       (log/info "Notifying store that upload is done")
       (http/put (migration-url external_id "/uploaded"))
+      (maybe-restart-scheduler! scheduler-stopped?)
       (log/info "Migration finished")
       (set-cloud-migration-progress! id :done 100)
       (catch Exception e
@@ -280,8 +279,10 @@
         (cloud-migration.settings/read-only-mode! false)
         (io/delete-file dump-file :silently)
         ;; A cancelled or failed migration must not leave the scheduler stopped.
-        (when @scheduler-stopped?
-          (restart-scheduler!))))))
+        (try
+          (maybe-restart-scheduler! scheduler-stopped?)
+          (catch Throwable e
+            (log/error e "Failed to restart the scheduler after the cloud migration")))))))
 
 (defn get-store-migration
   "Calls Store and returns {:external_id ,,, :upload_url ,,,}."
