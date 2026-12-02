@@ -10,22 +10,9 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms])
-  (:import
-   (java.nio.charset StandardCharsets)
-   (java.security MessageDigest)
-   (java.util HexFormat)))
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
-
-(mu/defn blob-id :- :string
-  "The id git gives a file with the content `content`: the SHA-1 of its header and its UTF-8 bytes."
-  [content :- :string]
-  (let [bytes  (.getBytes ^String content StandardCharsets/UTF_8)
-        digest (MessageDigest/getInstance "SHA-1")]
-    (.update digest (.getBytes (str "blob " (alength bytes) "\u0000") StandardCharsets/UTF_8))
-    (.update digest bytes)
-    (.formatHex (HexFormat/of) (.digest digest))))
 
 ;;; ------------------------------------------------- Exporting ----------------------------------------------------
 
@@ -35,7 +22,7 @@
   (let [yaml (serialization/entity-yaml entity)]
     {:yaml      yaml
      :resources (some-> (not-empty (:serdes/resources entity)) json/encode)
-     :blob_id   (blob-id yaml)}))
+     :blob_id   (serialization/blob-id yaml)}))
 
 (defn- handle-failure!
   "Count the failure `e` to export the row of `model` with `id`, rethrowing an Error."

@@ -3,12 +3,15 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.content :as content]
+   [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -185,6 +188,42 @@
             (is (= [path path] [(get-in state [:base k :path]) (get-in state [:theirs k :path])]))
             (is (false? (:remote-changed? state)))))))))
 
+(defn- recording-repository!
+  "`repo`, adding the ids of the files it reads to the atom `read`."
+  [repo read]
+  (reify protocol/Repository
+    (has-version? [_ version] (protocol/has-version? repo version))
+    (file-ids [_ version] (protocol/file-ids repo version))
+    (read-blobs [_ ids] (swap! read into ids) (protocol/read-blobs repo ids))
+    (fetch! [_] (protocol/fetch! repo))
+    (branches [_] (protocol/branches repo))
+    (default-branch [_] (protocol/default-branch repo))
+    (version [_ branch] (protocol/version repo branch))
+    (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
+    (create-branch! [_ branch version] (protocol/create-branch! repo branch version))))
+
+(deftest state-reads-only-files-app-db-lacks-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card   {:name "Synced card" :collection_id (:id synced)}
+                     :model/Card       other  {:name "Other card" :collection_id (:id synced)}
+                     :model/Card       _      {:name "Unchanged card" :collection_id (:id synced)}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)
+              card-yaml     (remote-sync.tu/read-file! url "main" (remote-sync.tu/entity-path! url "main" card))
+              other-path    (remote-sync.tu/entity-path! url "main" other)
+              _             (remote-sync.tu/commit! url "main" {other-path (str/replace (remote-sync.tu/read-file! url "main" other-path)
+                                                                                        "name: Other card" "name: Renamed remotely")})
+              other-yaml    (remote-sync.tu/read-file! url "main" other-path)
+              _             (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
+              read          (atom [])
+              state         (with-open [repo (remote-sync.tu/repository! url)]
+                              (sync/state (recording-repository! repo read) "main" v1))]
+          (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
+            (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
+          (testing "no YAML of app DB is parsed"
+            (is (every? #(and (delay? (:entity %)) (not (realized? (:entity %)))) (vals (:ours state))))))))))
+
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -260,7 +299,7 @@
       (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)
-              changes       #(set (map (juxt :status (comp :name :entity :doc))
+              changes       #(set (map (juxt :status (comp :name content/entity :doc))
                                        (remote-sync.tu/local-changes! url v1)))]
           (testing "nothing changed since the last sync"
             (is (= #{} (changes))))

@@ -3,6 +3,7 @@
   collections checks, and of the documents a push or pull keeps."
   (:require
    [clojure.string :as str]
+   [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase.remote-sync.core :as remote-sync]
@@ -24,19 +25,22 @@
 
 (defn missing-dependencies
   "For people, what the entities of `docs` depend on that is of a synced model but not among `docs` nor on every
-  instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for."
+  instance, keeping only the dependencies `dependency?` holds for, of the entities `referrer?` holds for, which are
+  the only ones it parses."
   ([docs]
    (missing-dependencies docs (constantly true) (constantly true)))
   ([docs referrer? dependency?]
    (let [synced?   (set (remote-sync/synced-models))
-         by-model  (reduce-kv (fn [m [model] doc] (update m model (fnil conj []) (:entity doc))) {} docs)
+         by-model  (reduce-kv (fn [m [model :as k] doc]
+                                (cond-> m (referrer? k) (update model (fnil conj []) (content/entity doc))))
+                              {}
+                              docs)
          escapes   (into {}
-                         (filter (fn [[k]] (and (synced? (first k)) (dependency? k))))
+                         (filter (fn [[k]] (and (synced? (first k)) (dependency? k) (not (contains? docs k)))))
                          (serialization/import-escapes by-model))
          built-in? (built-in-keys (keys escapes))]
      (for [[[model ref :as k] referrers] escapes
-           :let  [referrers (filter referrer? referrers)]
-           :when (and (not (built-in? k)) (seq referrers))]
+           :when (not (built-in? k))]
        (tru "{0} uses {1} {2}, which isn''t synced. Sync it too, or remove the reference."
             (str/join ", " (map #(remote-sync.merge/label % (get docs %)) referrers))
             (name model)

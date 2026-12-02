@@ -63,8 +63,9 @@
           known?       #(protocol/has-version? repo base-version)]
       (when (and base-version (not (known?)))
         (protocol/fetch! repo))
-      (sync/local-changes (content/tree-documents repo (when (and base-version (known?)) base-version))
-                          (content/local-documents)))))
+      (let [ours (content/local-documents)]
+        (sync/local-changes (content/tree-documents repo (when (and base-version (known?)) base-version) ours)
+                            ours)))))
 
 (defn- removed-rows
   "The rows of the app DB the deleted changes among `changes` still find, which remote sync no longer syncs, by the
@@ -72,7 +73,7 @@
   [changes]
   (into {}
         (for [[model deletes] (group-by (comp first :key) (filter #(= "delete" (:status %)) changes))
-              [{k :key} row]  (map vector deletes (serialization/local-rows model (mapv (comp :entity :doc) deletes)))
+              [{k :key} row]  (map vector deletes (serialization/local-rows model (mapv (comp content/entity :doc) deletes)))
               :when row]
           [k row])))
 

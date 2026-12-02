@@ -63,6 +63,7 @@
  [serialization.export
   export
   export-batch
+  row-keys
   with-export-transaction]
  [serialization.load
   after-load
@@ -82,6 +83,7 @@
   insert-stub-users!
   update!]
  [serialization.files
+  blob-id
   entity-file-path
   entity-file-path?
   entity-file-paths
@@ -161,6 +163,7 @@
   visualization-settings-transform]
  [serialization.spec
   columns
+  identity-columns
   spec
   spec-of]
  [serialization.transform
