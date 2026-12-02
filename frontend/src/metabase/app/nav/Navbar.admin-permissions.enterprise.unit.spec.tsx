@@ -211,9 +211,10 @@ describe("admin routes for a database manager (enterprise)", () => {
     });
 
     await waitFor(() => expect(getPathname()).toBe("/unauthorized"));
-    expect(
-      await screen.findByText("Sorry, you don’t have permission to see that."),
-    ).toBeInTheDocument();
+    const statuses = await screen.findAllByRole("status");
+    expect(statuses.map((status) => status.textContent)).toContain(
+      "Sorry, you don’t have permission to see that.",
+    );
     expect(screen.getByRole("img", { name: /key/ })).toBeInTheDocument();
   });
 });
