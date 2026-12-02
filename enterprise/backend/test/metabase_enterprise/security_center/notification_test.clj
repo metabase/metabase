@@ -18,6 +18,11 @@
 
 (use-fixtures :once (fixtures/initialize :test-users))
 
+;; without the feature the recipients setting reads as nil, not as the admin group
+(use-fixtures :each (fn [thunk]
+                      (mt/with-premium-features #{:admin-security-center}
+                        (thunk))))
+
 (defn- advisory-fixture
   "Common fixture map for a SecurityAdvisory row."
   [overrides]
@@ -248,7 +253,7 @@
 
 (deftest notify-advisory-audit-log-test
   (testing "notify-advisory! records which advisory matched in the audit log"
-    (mt/with-premium-features #{:audit-app}
+    (mt/with-premium-features #{:admin-security-center :audit-app}
       (mt/with-temp [:model/SecurityAdvisory advisory
                      (advisory-fixture {:advisory_id  "SC-AUDIT-001"
                                         :severity     "high"
@@ -595,7 +600,7 @@
           (is (not (contains? addresses "gone@example.com")))
           (is (not (contains? addresses "not an email")))))))
   (testing "leaves out the external addresses that subscription-allowed-domains doesn't allow, as the send does"
-    (mt/with-premium-features #{:email-allow-list}
+    (mt/with-premium-features #{:admin-security-center :email-allow-list}
       (mt/with-temporary-setting-values [subscription-allowed-domains "example.com"]
         (mt/with-dynamic-fn-redefs [settings/security-center-email-recipients
                                     (constantly [{:type :notification-recipient/raw-value, :details {:value "sec@example.com"}}
