@@ -2899,19 +2899,14 @@
 (deftest ^:synchronized segment-created-by-filter-test
   (testing "Segments are filtered by their creator"
     (let [segment-name "Creator Filter Segment Probe"
-          search       (fn [engine user-id]
-                         (search-request-data :crowberto :q segment-name :models "segment"
-                                              :created_by user-id :search_engine engine))]
-      (search.tu/with-temp-index-table-if-supported
+          search       (fn [user-id]
+                         (search-request-data :crowberto :q segment-name :models "segment" :created_by user-id))]
+      (search.tu/with-appdb-search-and-legacy-search
         (mt/with-model-cleanup [:model/Segment]
           (segment/create-segments! [(assoc (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
                                             :name       segment-name
                                             :creator_id (mt/user->id :rasta))])
-          (doseq [engine (cond-> ["in-place"] (search/supports-index?) (conj "appdb"))]
-            (testing engine
-              (when (= engine "appdb")
-                (search/reindex! {:async? false :in-place? true}))
-              (is (=? [{:model "segment" :name segment-name}]
-                      (search engine (mt/user->id :rasta))))
-              (is (= []
-                     (search engine (mt/user->id :crowberto)))))))))))
+          (is (=? [{:model "segment" :name segment-name}]
+                  (search (mt/user->id :rasta))))
+          (is (= []
+                 (search (mt/user->id :crowberto)))))))))
