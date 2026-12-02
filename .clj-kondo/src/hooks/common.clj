@@ -523,10 +523,11 @@
   (try
     (when (hooks/token-node? node)
       (let [sexpr (hooks/sexpr node)]
-        ;; Java static members such as `System/currentTimeMillis` name no var. Resolving one makes Kondo report
-        ;; `:discouraged-java-method` again without a position, which an inline ignore can't suppress.
+        ;; Resolving `System/currentTimeMillis` makes Kondo report `:discouraged-java-method` a second time, without a
+        ;; position, which an inline ignore can't suppress. Other Java statics still resolve: `:parallel/unsafe` names
+        ;; some, such as `java.lang.System/setProperty`.
         (when (and (symbol? sexpr)
-                   (not (some->> (namespace sexpr) (re-find #"(?:^|\.)[A-Z][^.]*$"))))
+                   (not= "currentTimeMillis" (name sexpr)))
           (let [resolved (hooks/resolve {:name sexpr})]
             (cond
               (and resolved (:ns resolved))

@@ -47,9 +47,12 @@
     (is (= 'metabase.util.i18n/tru
            (hooks.common/node->qualified-symbol (api/parse-string "i18n/tru"))))))
 
-(deftest ^:parallel node->qualified-symbol-java-static-test
-  (testing "a Java static member names no var, so it is not resolved"
-    (binding [clj-kondo.impl.utils/*ctx* {:namespaces (atom nil)}]
+(deftest ^:parallel node->qualified-symbol-current-time-millis-test
+  (binding [clj-kondo.impl.utils/*ctx* {:namespaces (atom nil)}]
+    (testing "System/currentTimeMillis is not resolved"
       (is (= [nil nil]
              (mapv #(hooks.common/node->qualified-symbol (api/parse-string %))
-                   ["System/currentTimeMillis" "java.lang.System/currentTimeMillis"]))))))
+                   ["System/currentTimeMillis" "java.lang.System/currentTimeMillis"]))))
+    (testing "other Java statics still are, so :parallel/unsafe can name them"
+      (is (= 'java.lang.System/setProperty
+             (hooks.common/node->qualified-symbol (api/parse-string "java.lang.System/setProperty")))))))
