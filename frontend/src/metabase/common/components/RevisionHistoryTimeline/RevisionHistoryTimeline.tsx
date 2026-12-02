@@ -116,12 +116,8 @@ export function RevisionHistoryTimeline({
                       className={S.revertButton}
                       variant="subtle"
                       size="sm"
-                      data-disabled={!revision.is_revertible}
-                      onClick={
-                        revision.is_revertible
-                          ? () => handleRevert(revision)
-                          : undefined
-                      }
+                      disabled={!revision.is_revertible}
+                      onClick={() => handleRevert(revision)}
                       data-testid="question-revert-button"
                       aria-label={t`revert to ${title}`}
                     >
