@@ -166,7 +166,7 @@
                 (try
                   (read-resources (ingest-file file)
                                   (fn [path]
-                                    (let [resource (apply io/file (.getParentFile ^File file) (serialization/resource-path-segments path))]
+                                    (let [^File resource (apply io/file (.getParentFile ^File file) (serialization/resource-path-segments path))]
                                       (when (.isFile resource)
                                         (slurp resource)))))
                   (catch Exception e

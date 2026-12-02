@@ -59,7 +59,7 @@
   (with-open [repo (git/repository url nil)]
     (.getDirectory (.getRepository ^Git (:git repo)))))
 
-(defn- branches
+(defn- branches!
   "The branches of the repository at `url`, fetched."
   [url]
   (with-open [repo (doto (git/repository url nil) protocol/fetch!)]
@@ -68,14 +68,14 @@
 (deftest open-damaged-clone-test
   (remote-sync.tu/with-repository [url]
     (testing "a healthy clone reads the branches"
-      (is (= ["main"] (branches url))))
+      (is (= ["main"] (branches! url))))
     (testing "a clone without an origin remote is cloned again"
       (with-open [repo (git/repository url nil)]
         (let [config (.getConfig (.getRepository ^Git (:git repo)))]
           (.unsetSection config "remote" "origin")
           (.save ^StoredConfig config)))
-      (is (= ["main"] (branches url))))
+      (is (= ["main"] (branches! url))))
     (testing "an empty clone directory is cloned again"
       (let [dir (clone-dir url)]
         (run! io/delete-file (reverse (rest (file-seq dir)))))
-      (is (= ["main"] (branches url))))))
+      (is (= ["main"] (branches! url))))))
