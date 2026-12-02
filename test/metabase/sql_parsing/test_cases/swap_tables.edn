@@ -317,6 +317,97 @@
    :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
    :expected     "DELETE FROM mb_tmp WHERE id = 1"}
 
+  {:name         "control: a FOR UPDATE with no OF is left as written"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR UPDATE"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR UPDATE"}
+
+  {:name         "control: a lock target that is an alias stays"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders o FOR UPDATE OF o"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders o FOR UPDATE OF o"}
+
+  {:name         "the lock target after FOR KEY SHARE OF is the name the table is visible as, not the temp table"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR KEY SHARE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR KEY SHARE OF orders"}
+
+  {:name         "the lock target after FOR UPDATE OF is the name the table is visible as, not the temp table"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR UPDATE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR UPDATE OF orders"}
+
+  {:name         "the lock target after FOR SHARE OF is the name the table is visible as, not the temp table"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders FOR SHARE OF orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders AS orders FOR SHARE OF orders"}
+
+  {:name         "control: a write with an alias and RETURNING its alias"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE mb_orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id"}
+
+  {:name         "control: a write in a CTE with RETURNING and no qualifier"
+   :dialect      "postgres"
+   :sql          "WITH u AS (UPDATE public.orders SET total = 0 WHERE id = 1 RETURNING id) SELECT * FROM u"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "WITH u AS (UPDATE mb_orders SET total = 0 WHERE id = 1 RETURNING id) SELECT * FROM u"}
+
+  {:name         "control: a write in a CTE with an alias and RETURNING its alias"
+   :dialect      "postgres"
+   :sql          "WITH u AS (UPDATE public.orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id) SELECT * FROM u"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "WITH u AS (UPDATE mb_orders AS o SET total = 0 WHERE o.id = 1 RETURNING o.id) SELECT * FROM u"}
+
+  {:name         "RETURNING in a CTE write names the write's target by the temp table, as a qualifier of the unaliased target must"
+   :dialect      "postgres"
+   :sql          "WITH u AS (UPDATE public.orders SET total = 0 WHERE id = 1 RETURNING orders.id) SELECT * FROM u"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "WITH u AS (UPDATE mb_orders SET total = 0 WHERE id = 1 RETURNING mb_orders.id) SELECT * FROM u"}
+
+  {:name         "RETURNING in a top-level write names the write's target by the temp table"
+   :dialect      "postgres"
+   :sql          "UPDATE public.orders SET total = 0 WHERE orders.id = 1 RETURNING orders.id"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "UPDATE mb_orders SET total = 0 WHERE mb_orders.id = 1 RETURNING mb_orders.id"}
+
+  {:name         "control: FROM ONLY takes the alias after the name"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM ONLY public.orders"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM ONLY mb_orders AS orders"}
+
+  {:name         "the inheritance star stays on the table name, before the alias"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM public.orders*"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM mb_orders* AS orders"}
+
+  {:name         "ONLY with parentheses takes the alias after the closing parenthesis"
+   :dialect      "postgres"
+   :sql          "SELECT id FROM ONLY (public.orders)"
+   :replacements {:tables [[{:schema "public" :table "orders"} {:db nil :schema nil :table "mb_orders"}]
+                           [{:table "orders"} {:db nil :schema nil :table "mb_orders"}]]}
+   :expected     "SELECT id FROM ONLY (mb_orders) AS orders"}
+
   {:name         "a comment between the parts of a name is refused"
    :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
    :sql          "SELECT * FROM public /* c */ . orders"
