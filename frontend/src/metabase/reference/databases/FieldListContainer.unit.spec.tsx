@@ -137,7 +137,10 @@ describe("FieldListContainer", () => {
     });
 
     expect(await screen.findAllByText("Fields in People")).not.toHaveLength(0);
-    const list = (await screen.findByText("Email")).closest("ul");
+    expect(await screen.findByText("Email")).toBeInTheDocument();
+    const list = screen
+      .getAllByRole("list")
+      .find((element) => within(element).queryByText("Email"));
     if (list == null) {
       throw new Error("The field list did not render");
     }
