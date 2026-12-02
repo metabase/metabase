@@ -1287,6 +1287,30 @@
                (driver/compile-transform :sqlserver {:query        {:query "SELECT 1 AS id UNION ALL SELECT 2 AS id"}
                                                      :output-table "t"})))))))
 
+(deftest ^:parallel compile-transform-multi-part-table-name-test
+  ;; Compiles text only; needs no SQL Server.
+  (testing "a derived table takes one alias, so a multi-part table name is aliased by its table part alone"
+    (testing "control: an explicit alias on a four-part name is kept"
+      (is (= ["SELECT o.id INTO [out_t] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS o" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT o.id FROM [srv].[erp].[dbo].[orders] AS o"}
+                                                   :output-table "out_t"}))))
+    (testing "control: a bracketed reserved word keeps its brackets"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [order] UNION ALL SELECT * FROM [order] WHERE 1 = 0) AS [order]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [order]"}
+                                                   :output-table "out_t"}))))
+    (testing "a four-part linked-server name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [srv].[erp].[dbo].[orders]"}
+                                                   :output-table "out_t"}))))
+    (testing "a three-part name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [erp].[dbo].[orders] UNION ALL SELECT * FROM [erp].[dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [erp].[dbo].[orders]"}
+                                                   :output-table "out_t"}))))
+    (testing "a two-part name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [dbo].[orders] UNION ALL SELECT * FROM [dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [dbo].[orders]"}
+                                                   :output-table "out_t"}))))))
+
 (deftest ^:parallel compile-transform-test
   (mt/test-driver :sqlserver
     (testing "compile-transform wraps each base table in a self-UNION subquery so the target doesn't inherit

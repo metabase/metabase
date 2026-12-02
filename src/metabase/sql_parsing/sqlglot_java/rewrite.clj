@@ -6,9 +6,9 @@
    [metabase.sql-parsing.sqlglot-java.references :as references]
    [metabase.sql-parsing.sqlglot-java.statements :as statements])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Alias Expressions$Column Expressions$CTE Expressions$Final Expressions$From
-                             Expressions$Identifier Expressions$Join Expressions$Query Expressions$Select
-                             Expressions$SetOperation Expressions$Subquery Expressions$Table
+   (com.metabase.sqlglot.ast Expressions$Alias Expressions$Column Expressions$CTE Expressions$Dot Expressions$Final
+                             Expressions$From Expressions$Identifier Expressions$Join Expressions$Lock Expressions$Query
+                             Expressions$Select Expressions$SetOperation Expressions$Subquery Expressions$Table
                              Expressions$TableAlias)
    (com.metabase.sqlglot.reference Scope)
    (java.util Collections IdentityHashMap Set)))
@@ -21,12 +21,20 @@
   (ast/create "Select" {"expressions" [(ast/create "Star")]
                         "from_"       (ast/create "From" {"this" table})}))
 
+(defn- last-identifier
+  "The last identifier of `table-name`, an identifier or a dotted name of any depth. Port of `_last_identifier`."
+  [table-name]
+  (if (instance? Expressions$Dot table-name)
+    (recur (ast/arg table-name "expression"))
+    table-name))
+
 (defn- wrap-base-table
   "A self-UNION subquery that scans `table` once but strips any IDENTITY property inherited from it (see
-  [[add-into-clause]]). Its alias is the identifier `table` is known by, quoted as it was, so a reserved word such as
-  `[order]` keeps its brackets. Port of `_wrap_base_table`."
+  [[add-into-clause]]). Its alias is `table`'s alias or, without one, the last identifier of its name (the table part
+  of `[srv].[erp].[dbo].[orders]`), quoted as it was, so a reserved word such as `[order]` keeps its brackets. Port of
+  `_wrap_base_table`."
   [table]
-  (let [table-alias (ast/copy (or (some-> (ast/arg table "alias") ast/this) (ast/this table)))
+  (let [table-alias (ast/copy (or (some-> (ast/arg table "alias") ast/this) (last-identifier (ast/this table))))
         bare-table  (ast/set-arg! (ast/copy table) "alias" nil)
         empty-side (ast/set-arg! (select-star-from (ast/copy bare-table))
                                  "where"
@@ -38,10 +46,21 @@
     (ast/create "Subquery" {"this"  self-union
                             "alias" (ast/create "TableAlias" {"this" table-alias})})))
 
+(defn- parse-one-nonempty
+  "[[ast/parse-one]] of `sql` without its empty statements (see [[ast/nonempty-statements]]): the statement, or a
+  Block of them when there are several. Throws a ParseError when there is none. Port of `_parse_one_nonempty`."
+  [sql dialect]
+  (let [stmts (ast/nonempty-statements (ast/parse sql dialect))]
+    (case (count stmts)
+      0 (throw (ast/python-error "ParseError" (str "No expression was parsed from '" sql "'")))
+      1 (first stmts)
+      (ast/create "Block" {"expressions" stmts}))))
+
 (defn add-into-clause
   "`sql`, a SELECT, as a SQL Server `SELECT ... INTO table-name`, with every base table read through a self-UNION
   subquery so the new table does not inherit a source column's IDENTITY property. A set operation (UNION, INTERSECT,
-  EXCEPT) takes the INTO in its first SELECT.
+  EXCEPT) takes the INTO in its first SELECT. Empty statements around the SELECT (`;WITH ...`, trailing semicolons)
+  are skipped; a second statement is an error.
 
   A plain `SELECT ... INTO` copies a directly-projected IDENTITY column onto the new table, which later breaks an
   incremental append with SQL Server error 8101. The UNION's second branch is always empty and SQL Server elides it,
@@ -49,7 +68,7 @@
   alone. A column that reached a wrapped table by a schema-qualified name loses the qualifier, since a derived table
   is only reachable by its alias. Port of `add_into_clause`."
   [dialect sql table-name]
-  (let [stmt        (ast/parse-one sql dialect)
+  (let [stmt        (parse-one-nonempty sql dialect)
         ;; T-SQL takes the INTO of a set operation (UNION, INTERSECT, EXCEPT) in its first SELECT.
         into-select (loop [node stmt]
                       (if (instance? Expressions$SetOperation node)
@@ -334,6 +353,32 @@
                        (partition 2 1 spans)))
       spans)))
 
+(defn- only-parens
+  "`[open close]`, the offsets of the two parentheses, for each `ONLY (name)` among `tokens`, each
+  `[type text start end]`. Postgres reads it as `ONLY name`. Empty outside Postgres and Redshift.
+  Port of `_only_parens`."
+  [tokens dialect]
+  (when (#{"postgres" "redshift"} dialect)
+    (let [token-type (fn [i] (first (get tokens i)))]
+      (for [i     (range (count tokens))
+            :when (and (= "ONLY" (token-type i)) (= "L_PAREN" (token-type (inc i))))
+            :let  [close (first (filter #(= "R_PAREN" (token-type %)) (range (+ i 2) (count tokens))))
+                   ;; The parts of a name, a dot between each two.
+                   inner (when close (map token-type (range (+ i 2) close)))]
+            :when (and (odd? (count inner))
+                       (every? true? (map-indexed (fn [n part]
+                                                    (if (odd? n) (= "DOT" part) (not (#{"DOT" "L_PAREN"} part))))
+                                                  inner)))]
+        [(nth (get tokens (inc i)) 2) (nth (get tokens close) 2)]))))
+
+(defn- blanked
+  "`sql` with a space in place of the character at each of `offsets`. Port of `_blanked`."
+  ^String [^String sql offsets]
+  (let [sb (StringBuilder. sql)]
+    (doseq [offset offsets]
+      (.setCharAt sb (int offset) \space))
+    (str sb)))
+
 (defn- query-source?
   "Whether the Table node `table` stands where a query reads rows from: in FROM or a JOIN, where every dialect takes
   a table alias. The target of an INSERT, UPDATE, DELETE or MERGE does not. Port of `_query_source`."
@@ -408,20 +453,23 @@
 (defn- table-edit
   "For the table reference `table`, which `replacement` replaces: `{:edit [start end text]}`, with
   `:alias [name replacement]`, the name lower-cased, when the reference takes its table name as its alias, or
-  `{:refusal result}`. `renamed` holds the table names whose references take no alias."
-  [table replacement renamed ^String sql token-spans inserts dialect]
+  `{:refusal result}`. `renamed` holds the table names whose references take no alias. `suffix-end` gives, for the
+  offset after a table name, the offset after what follows the name and comes before an alias."
+  [table replacement renamed ^String sql token-spans inserts dialect suffix-end]
   (let [spans (when (empty? (references/temp-table-prefix table))
                 (located-parts table ["catalog" "db" "this"] sql token-spans inserts))]
     (if-not spans
       (not-located (str/join "." (remove nil? (references/table-parts table))))
       (let [[name-start name-end] (peek spans)
             table-name            (ast/lower (ast/node-name table))
-            aliased?              (and (nil? (ast/arg table "alias")) (not (contains? renamed table-name)))]
+            aliased?              (and (nil? (ast/arg table "alias")) (not (contains? renamed table-name)))
+            end                   (if aliased? (suffix-end name-end) name-end)]
         (cond-> {:edit [(ffirst spans)
-                        name-end
+                        end
                         (cond-> (swapped-name table "this" replacement dialect)
                           ;; Oracle takes no AS before a table alias.
-                          aliased? (str (if (= dialect "oracle") " " " AS ")
+                          aliased? (str (subs sql name-end end)
+                                        (if (= dialect "oracle") " " " AS ")
                                         (table-alias (ast/this table) (subs sql name-start name-end) dialect)))]}
           aliased? (assoc :alias [table-name replacement]))))))
 
@@ -442,8 +490,9 @@
     (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))))
 
 (defn- statement-edits
-  "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`."
-  [stmt table-map ^String sql token-spans inserts dialect]
+  "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`, and an edit or a refusal for
+  each lock target with a renamed name. `suffix-end` is as for [[table-edit]]."
+  [stmt table-map ^String sql token-spans inserts dialect suffix-end]
   (let [replaced    (vec (for [table (references/table-references stmt dialect)
                                :let  [replacement (usable (find-table-replacement
                                                            table-map
@@ -463,11 +512,23 @@
                       (into (into #{} (map table-name) (ast/find-all stmt Expressions$TableAlias))
                             (comp (filter #(nil? (ast/arg % "alias")))
                                   (remove (fn [table] (some #(identical? table (first %)) replaced)))
+                                  (remove #(instance? Expressions$Lock (ast/parent %)))
                                   (map table-name))
-                            (ast/find-all stmt Expressions$Table)))]
+                            (ast/find-all stmt Expressions$Table)))
+        ;; For a renamed name that stands alone as a column qualifier or a lock target: `edit` of its replacement, or
+        ;; a refusal.
+        renamed-edit (fn [renamed-name edit]
+                       (if (contains? @other-names renamed-name)
+                         (refusal "unaliased-name-reused" renamed-name)
+                         (let [candidates (distinct (for [[table replacement] unaliased
+                                                          :when (= renamed-name (table-name table))]
+                                                      replacement))]
+                           (if (next candidates)
+                             (refusal "ambiguous-table-name" renamed-name)
+                             (edit (first candidates))))))]
     (concat
      (for [[table replacement] replaced]
-       (table-edit table replacement renamed sql token-spans inserts dialect))
+       (table-edit table replacement renamed sql token-spans inserts dialect suffix-end))
      (for [column (ast/find-all stmt Expressions$Column)
            :let   [qualifier (ast/lower (ast/text column "table"))
                    renamed?  (contains? renamed qualifier)
@@ -489,18 +550,22 @@
                                (not renamed?)
                                nil
 
-                               (contains? @other-names qualifier)
-                               (refusal "unaliased-name-reused" qualifier)
-
                                :else
-                               (let [candidates (distinct (for [[table replacement] unaliased
-                                                                :when (= qualifier (table-name table))]
-                                                            replacement))]
-                                 (if (next candidates)
-                                   (refusal "ambiguous-table-name" qualifier)
-                                   (qualifier-edit column (first candidates) true sql token-spans inserts dialect))))]
+                               (renamed-edit qualifier
+                                             #(qualifier-edit column % true sql token-spans inserts dialect)))]
            :when  result]
-       result))))
+       result)
+     ;; A lock target names a table as its query's FROM shows it. A renamed table has no alias there.
+     (for [lock   (ast/find-all stmt Expressions$Lock)
+           target (ast/expressions lock)
+           :when  (and (instance? Expressions$Table target)
+                       (empty? (ast/text target "db"))
+                       (contains? renamed (table-name target)))]
+       (renamed-edit (table-name target)
+                     (fn [replacement]
+                       (if-let [[[start end]] (located-parts target ["this"] sql token-spans inserts)]
+                         {:edit [start end (swapped-name target "this" replacement dialect)]}
+                         (not-located (ast/node-name target)))))))))
 
 (defn swap-tables
   "`sql` with each table reference that [[replace-names]] would replace under the `tables` of `replacements` written
@@ -521,23 +586,39 @@
     qualifier that names such a table becomes the replacement's name. A renamed name is in no alias, so a reserved
     one is not quoted.
 
+  A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
+  A renamed name there becomes the replacement's name, as a column qualifier does.
+
   Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
   no position for a name part, the text there is not that name, something other than a dot stands between two parts,
   or the reference is a T-SQL `#` temp table); `\"ambiguous-table-name\"`, detail the table name (two references in
   FROM or a JOIN without an alias have the same table name and different replacements, or a column qualifier without
   a schema has a renamed name that two replaced tables with different replacements have); and
-  `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema has a renamed name that the
-  statement also gives to an alias, a CTE or a table that is not replaced). A `replacements` holding `schemas` or
-  `columns` is a ValueError. Port of `swap_tables`."
+  `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema, or a lock target, has a
+  renamed name that the statement also gives to an alias, a CTE or a table that is not replaced). A `replacements`
+  holding `schemas` or `columns` is a ValueError. Port of `swap_tables`."
   [dialect ^String sql replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
   (let [table-map   (table-replacement-map replacements)
         inserts     (statements/placeholder-cast-offsets sql dialect)
         token-spans (ast/token-spans sql dialect)
+        tokens      (ast/tokenize sql dialect)
+        ;; The token after each token, by the offset after the earlier token's last character.
+        following   (into {} (map (fn [[_ _ _ end] after] [end after]) tokens (rest tokens)))
+        only-parens (only-parens tokens dialect)
+        only-closes (into #{} (map second) only-parens)
+        ;; An inheritance star, `orders*`, and the parenthesis that closes `ONLY (orders)` come before the alias.
+        suffix-end  (fn [name-end]
+                      (let [[token-type _ start end] (get following name-end)]
+                        (if (or (= "STAR" token-type) (contains? only-closes start))
+                          end
+                          name-end)))
+        ;; The parse reads `ONLY name` where the text has `ONLY (name)`: no offset moves.
+        parsed-sql  (blanked sql (mapcat identity only-parens))
         results     (vec
-                     (for [stmt   (references/statements (statements/split-placeholder-casts sql dialect) dialect)
-                           result (statement-edits stmt table-map sql token-spans inserts dialect)]
+                     (for [stmt   (references/statements (statements/split-placeholder-casts parsed-sql dialect) dialect)
+                           result (statement-edits stmt table-map sql token-spans inserts dialect suffix-end)]
                        result))
         ambiguous   (first (sort (for [[table-name aliases] (group-by first (keep :alias results))
                                        :when (< 1 (count (distinct (map second aliases))))]
