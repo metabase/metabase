@@ -2,6 +2,12 @@ import userEvent from "@testing-library/user-event";
 import { getInstanceByDom } from "echarts/core";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import {
+  expectTooltip,
+  getChartSurface,
+  hoverChartElement,
+  waitForChartIdle,
+} from "__support__/echarts-interaction";
 import { setupNativeQuerySnippetEndpoints } from "__support__/server-mocks";
 import {
   act,
@@ -186,24 +192,19 @@ function getSankeyEdges(chart: HTMLElement, color: string) {
   );
 }
 
-type ChartStyle = { fill?: unknown; opacity?: unknown };
-type ChartPoint = { x: number; y: number };
-
 /**
- * The coordinates of a point that hits a chart element. zrender finds the
- * hovered element by geometry rather than by DOM target. Matching elements are
- * in the order zrender paints them, which is the order of the data.
+ * The coordinates of a point that hits a sankey edge. zrender finds the
+ * hovered element by geometry rather than by DOM target. Edges are in the
+ * order zrender paints them, which is the order of the data.
  */
-function getChartElementPoint(
-  chart: HTMLElement,
-  isTarget: (style: ChartStyle) => boolean,
-  index = 0,
-): ChartPoint {
+function getSankeyEdgePoint(chart: HTMLElement, color: string, index: number) {
   const zr = checkNotNull(getInstanceByDom(chart)).getZr();
   const element = checkNotNull(
     zr.storage
       .getDisplayList()
-      .filter((element) => isTarget(element.style))
+      .filter(
+        ({ style }) => style.fill === color && style.opacity === EDGE_OPACITY,
+      )
       .at(index),
   );
   const rect = element.getBoundingRect().clone();
@@ -218,80 +219,28 @@ function getChartElementPoint(
       }
     }
   }
-  throw new Error(`No point hits the chart element at ${index}`);
+  throw new Error(`No point hits the sankey edge at ${index}`);
 }
 
-function hoverChartElement(
-  chart: HTMLElement,
-  isTarget: (style: ChartStyle) => boolean,
-  index = 0,
-) {
-  const { x, y } = getChartElementPoint(chart, isTarget, index);
-  // eslint-disable-next-line testing-library/no-node-access -- zrender listens on the chart's svg surface, which has no role
-  fireEvent.mouseMove(checkNotNull(chart.querySelector("svg")), {
-    clientX: x,
-    clientY: y,
-  });
-}
-
-function assertTooltipRow(
-  tooltip: HTMLElement,
-  { name, color, values }: { name: string; color: string; values: string[] },
-) {
-  // eslint-disable-next-line testing-library/no-node-access -- a tooltip row is a table row with no accessible name
-  const row = checkNotNull(within(tooltip).getByText(name).closest("tr"));
-  values.forEach((value) =>
-    expect(within(row).getByText(value)).toBeInTheDocument(),
-  );
-  // eslint-disable-next-line testing-library/no-node-access -- the series color is a styled marker with no role or label
-  expect(row.querySelector("td span")).toHaveClass(
-    `marker-${color.replace("#", "")}`,
-  );
-}
-
-/** `header` matches the whole header text */
 /**
- * The tooltip renders in the shared overlay on the page body, fixed to the
- * viewport (metabase#51904) and stacked above overlays such as modals
- * (metabase#52732), not inside the chart.
+ * Moves the mouse over a sankey edge after every element has its final style.
+ * The test then waits for the tooltip.
  */
-function assertTooltipPlacement(tooltip: HTMLElement) {
-  // eslint-disable-next-line testing-library/no-node-access -- the overlay is a plain div with no role or label
-  const overlay = tooltip.closest(".echarts-tooltip-container");
-  expect(overlay).not.toBeNull();
-  // eslint-disable-next-line testing-library/no-node-access -- the overlay must be a direct child of the page body
-  expect(overlay?.parentElement).toBe(document.body);
-  expect(overlay).toHaveStyle({ position: "fixed" });
-  expect(overlay).toHaveStyle({
-    zIndex: "calc(var(--mb-overlay-z-index) + 1)",
-  });
-  expect(screen.getByTestId("chart-container").contains(tooltip)).toBe(false);
+async function hoverSankeyEdge(
+  chart: HTMLElement,
+  color: string,
+  index: number,
+) {
+  await waitForChartIdle(chart);
+  const { x, y } = getSankeyEdgePoint(chart, color, index);
+  fireEvent.mouseMove(getChartSurface(chart), { clientX: x, clientY: y });
 }
 
-async function assertOnboardingTooltip(header: RegExp) {
-  // getBy fails unless exactly one tooltip is in the page
-  const tooltip = await screen.findByTestId("echarts-tooltip");
-  assertTooltipPlacement(tooltip);
-  await waitFor(() =>
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent(header),
-  );
-  assertTooltipRow(tooltip, {
-    name: "Active Users",
-    color: ACTIVE_USERS_COLOR,
-    values: ["25,000", "83.33 %"],
-  });
-  assertTooltipRow(tooltip, {
-    name: "Churned After Onboarding",
-    color: CHURNED_AFTER_ONBOARDING_COLOR,
-    values: ["5,000", "16.67 %"],
-  });
-  const footer = within(tooltip).getByTestId("echarts-tooltip-footer");
-  expect(within(footer).getByText("Total")).toBeInTheDocument();
-  expect(within(footer).getByText("30,000")).toBeInTheDocument();
-  expect(within(footer).getByText("100 %")).toBeInTheDocument();
-}
+const ONBOARDING_TOOLTIP_ROWS = [
+  `${ACTIVE_USERS_COLOR} | Active Users | 25,000 | 83.33 %`,
+  `${CHURNED_AFTER_ONBOARDING_COLOR} | Churned After Onboarding | 5,000 | 16.67 %`,
+];
+const ONBOARDING_TOOLTIP_FOOTER = "Total | 30,000 | 100 %";
 
 describe("QueryBuilder > sankey chart", () => {
   beforeEach(() => {
@@ -345,16 +294,26 @@ describe("QueryBuilder > sankey chart", () => {
     expect(within(chart).queryByText("60,000")).not.toBeInTheDocument();
 
     // the tooltip of an edge
-    hoverChartElement(
+    await hoverSankeyEdge(
       chart,
-      (style) =>
-        style.fill === GRAY_EDGE_COLOR && style.opacity === EDGE_OPACITY,
+      GRAY_EDGE_COLOR,
       ONBOARDING_TO_ACTIVE_USERS_EDGE_INDEX,
     );
-    await assertOnboardingTooltip(/^Onboarding → Active Users$/);
+    await expectTooltip({
+      header: "Onboarding → Active Users",
+      rows: ONBOARDING_TOOLTIP_ROWS,
+      footer: ONBOARDING_TOOLTIP_FOOTER,
+    });
 
     // the tooltip of a node
-    hoverChartElement(chart, (style) => style.fill === ONBOARDING_NODE_COLOR);
-    await assertOnboardingTooltip(/^Onboarding$/);
+    await hoverChartElement(chart, {
+      type: "rect",
+      color: ONBOARDING_NODE_COLOR,
+    });
+    await expectTooltip({
+      header: "Onboarding",
+      rows: ONBOARDING_TOOLTIP_ROWS,
+      footer: ONBOARDING_TOOLTIP_FOOTER,
+    });
   });
 });
