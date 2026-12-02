@@ -74,9 +74,9 @@
    Returns what `f` returns."
   [binding-map f & args]
   (when (next binding-map)
-    (let [ks (map component-key (keys binding-map))]
-      (when-not (apply distinct? ks)
-        (throw (ex-info "with-bindings got two handles for the same component" {:components (vec ks)})))))
+    (when-let [k (some (fn [[k n]] (when (> n 1) k))
+                       (frequencies (map component-key (keys binding-map))))]
+      (throw (ex-info (str "with-bindings got two handles for the same component, " k) {:component k}))))
   (let [thunk (reduce-kv (fn [inner handle value]
                            ;; the one intended caller of call-with-binding
                            #_{:clj-kondo/ignore [:discouraged-var]}

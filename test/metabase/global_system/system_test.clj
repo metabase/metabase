@@ -494,9 +494,12 @@
                                         ["a handle of another class for it"   (ForeignHandle. db-handle)]]]
     (testing (str description " can't be bound beside the first, and the body doesn't run")
       (let [ran? (atom false)]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"two handles for the same component"
-                              (mc/with-bindings {db-handle :first, same-component :second}
-                                (reset! ran? true))))
+        (is (=? {:component ::db}
+                (try
+                  (mc/with-bindings {db-handle :first, same-component :second}
+                    (reset! ran? true))
+                  (catch clojure.lang.ExceptionInfo e
+                    (ex-data e)))))
         (is (false? @ran?)))))
   (is (= :root-db @db-handle)))
 
