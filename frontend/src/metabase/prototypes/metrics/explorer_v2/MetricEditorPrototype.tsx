@@ -508,10 +508,9 @@ function MetricEditorPage({
       ),
     ),
   ];
-  const inline = useInlineAggregations(measures, aggregationIds);
-  /** The saved measure or metric a pill runs as, or null until it exists. */
-  const sourceOf = (id: string) =>
-    isAggregationId(id) ? inline.sourceOf(id) : id;
+  const inline = useInlineAggregations(aggregationIds);
+  /** The saved measure or metric a pill runs as: none for an inline aggregation. */
+  const sourceOf = (id: string) => (isAggregationId(id) ? null : id);
 
   const replacePill = (from: string, to: string) =>
     setDraft((d) => ({
@@ -922,9 +921,7 @@ function EmbeddedExplorer({
               onChange={onChange}
               measureItems={items}
               aggregationItems={aggregationItems}
-              canSaveAsMeasure={(id) =>
-                sourceOf(id) != null && isAggregationId(id)
-              }
+              canSaveAsMeasure={isAggregationId}
               onSaveAsMeasure={onSaveAsMeasure}
               equivalentOf={equivalentOf}
               measureName={nameOf}

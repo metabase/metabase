@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 
-import { useListMeasuresQuery } from "metabase/api";
+import { useListMeasuresQuery, useListTablesQuery } from "metabase/api";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
@@ -146,6 +146,7 @@ function useSourceItems() {
   const { metrics, isLoading: isLoadingMetrics } = useMetrics();
   const { data: measures = [], isLoading: isLoadingMeasures } =
     useListMeasuresQuery();
+  const { data: tables = [] } = useListTablesQuery();
 
   const items = useMemo((): BarItem[] => {
     const measureItems = measures
@@ -157,11 +158,14 @@ function useSourceItems() {
           icon: "ruler",
           info:
             measure.description ?? measure.definition_description ?? undefined,
-          section: TABLES[measure.name] ?? "Measures",
-          sectionIcon: "table",
+          // A term is a named thing: its table only tells same-named ones apart.
+          description: tables.find((table) => table.id === measure.table_id)
+            ?.display_name,
+          section: "Measures",
+          sectionIcon: "ruler",
         }),
       )
-      .toSorted((a, b) => (a.section ?? "").localeCompare(b.section ?? ""));
+      .toSorted((a, b) => a.label.localeCompare(b.label));
     const metricItems = metrics.map(
       (metric): BarItem => ({
         id: `metric:${metric.id}`,
@@ -186,8 +190,8 @@ function useSourceItems() {
         sectionIcon: "metric",
       }),
     );
-    return [...measureItems, ...savedItems, ...metricItems];
-  }, [measures, metrics]);
+    return [...savedItems, ...metricItems, ...measureItems];
+  }, [measures, metrics, tables]);
 
   const nameOf = (id: string) =>
     items.find((item) => item.id === id)?.label ?? id;

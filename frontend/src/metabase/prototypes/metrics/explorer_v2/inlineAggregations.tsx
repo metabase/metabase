@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback } from "react";
 
 import {
   skipToken,
   useCreateMeasureMutation,
   useListDatabasesQuery,
   useListTablesQuery,
-  useUpdateMeasureMutation,
 } from "metabase/api";
 import { useMetadataProvider } from "metabase/metadata-store";
 import type { Measure, MeasureId, TableId } from "metabase-types/api";
@@ -30,10 +29,7 @@ export type InlineAggregation = {
 
 export const AGG_PREFIX = "agg:";
 
-/**
- * The metric API runs saved measures only, so each inline aggregation gets a
- * measure behind it, marked by its description and kept out of the picker.
- */
+/** Marks the measures an earlier version created by itself, to keep them out of the picker. */
 const BACKING_PREFIX = "prototype:inline:";
 
 const OPERATORS: { operator: AggregationOperator; label: string }[] = [
@@ -243,105 +239,55 @@ export function useSampleTables() {
 }
 
 /**
- * The measures behind the draft's inline aggregations: creates the missing
- * ones, and turns one into a named measure on "Save as measure".
+ * An inline aggregation has no measure behind it, so it doesn't run until
+ * "Save as measure" creates the named measure its pill becomes.
  */
-export function useInlineAggregations(measures: Measure[], ids: string[]) {
+export function useInlineAggregations(ids: string[]) {
   const { sample, tables } = useSampleTables();
   const provider = useMetadataProvider(sample?.id ?? null);
   const [createMeasure] = useCreateMeasureMutation();
-  const [updateMeasure] = useUpdateMeasureMutation();
-  const pending = useRef(new Set<string>());
 
-  const backing = useMemo(
-    () =>
-      new Map(
-        measures
-          .filter((measure) => !measure.archived && isBackingMeasure(measure))
-          .map((measure) => [
-            measure.description?.slice(BACKING_PREFIX.length) ?? "",
-            measure.id,
-          ]),
-      ),
-    [measures],
-  );
+  const tableOf = (name: string) =>
+    // The list isn't narrowed to one database, and others have a People too.
+    tables.find(
+      (table) => table.db_id === sample?.id && table.display_name === name,
+    );
 
-  const tableOf = useCallback(
-    (name: string) =>
-      // The list isn't narrowed to one database, and others have a People too.
-      tables.find(
-        (table) => table.db_id === sample?.id && table.display_name === name,
-      ),
-    [tables, sample],
-  );
-
-  const missing = ids.filter((id) => !backing.has(id));
-  const missingKey = missing.join("|");
   const needed = [
     ...new Set(
-      missing.flatMap((id) => {
+      ids.flatMap((id) => {
         const aggregation = parseAggregation(id);
         return (aggregation && tableOf(aggregation.table)?.id) ?? [];
       }),
     ),
   ];
 
-  useEffect(() => {
-    for (const id of missing) {
-      const aggregation = parseAggregation(id);
-      const table = aggregation && tableOf(aggregation.table);
-      const definition =
-        table &&
-        buildDefinition(
-          provider,
-          table,
-          aggregation.operator,
-          aggregation.column,
-        );
-      if (!aggregation || !definition || pending.current.has(id)) {
-        continue;
-      }
-      pending.current.add(id);
-      createMeasure({
-        name: aggregationName(aggregation),
-        definition,
-        description: `${BACKING_PREFIX}${id}`,
-      }).finally(() => pending.current.delete(id));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on what's missing
-  }, [missingKey, provider, tableOf, createMeasure]);
-
-  /** The saved measure an inline aggregation runs as, once it exists. */
-  const sourceOf = useCallback(
-    (id: string) => {
-      const measureId = backing.get(id);
-      return measureId != null ? `measure:${measureId}` : null;
-    },
-    [backing],
-  );
-
-  /** Names the measure behind it, so the picker lists it like any other. */
   const saveAsMeasure = async (
     id: string,
     name: string,
   ): Promise<MeasureId | null> => {
-    const measureId = backing.get(id);
     const aggregation = parseAggregation(id);
-    if (measureId == null || aggregation == null) {
+    const table = aggregation && tableOf(aggregation.table);
+    const definition =
+      table &&
+      buildDefinition(
+        provider,
+        table,
+        aggregation.operator,
+        aggregation.column,
+      );
+    if (!aggregation || !definition) {
       return null;
     }
-    // Replacing the marker; an empty description fails the metric API's schema.
-    const result = await updateMeasure({
-      id: measureId,
+    const result = await createMeasure({
       name,
+      definition,
       description: describeAggregation(aggregation),
-      revision_message: "Saved from the metric editor",
     });
-    return result.error ? null : measureId;
+    return result.data?.id ?? null;
   };
 
   return {
-    sourceOf,
     saveAsMeasure,
     loaders: needed.map((tableId) => <LoadTable key={tableId} id={tableId} />),
   };
