@@ -99,4 +99,25 @@ describe("ValuesSourceSettings", () => {
       ),
     ).not.toBeInTheDocument();
   });
+
+  it("should store default query type when its checked radio is clicked (metabase#84852)", async () => {
+    const { onChangeQueryType } = setup({
+      parameter: createMockParameter({ type: "string/=" }),
+    });
+
+    await userEvent.click(screen.getByRole("radio", { name: "Dropdown list" }));
+    expect(onChangeQueryType).toHaveBeenCalledWith("list");
+  });
+
+  it("should not store query type again when its checked radio is clicked", async () => {
+    const { onChangeQueryType } = setup({
+      parameter: createMockParameter({
+        type: "string/=",
+        values_query_type: "list",
+      }),
+    });
+
+    await userEvent.click(screen.getByRole("radio", { name: "Dropdown list" }));
+    expect(onChangeQueryType).not.toHaveBeenCalled();
+  });
 });
