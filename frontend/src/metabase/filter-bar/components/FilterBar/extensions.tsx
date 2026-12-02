@@ -3,8 +3,8 @@ import { ReactNodeViewRenderer } from "@tiptap/react";
 import {
   type DraftActionsOptions,
   type DraftSuggestionOptions,
-  createDraftActionKeys,
   createDraftActions,
+  createDraftKeysBeforeSuggestion,
   createDraftSuggestion,
   createEditorExtensions,
 } from "../../editor";
@@ -22,18 +22,19 @@ type ExtensionsOptions<F> = DraftActionsOptions<F> & {
   onSuggestionKeyDown: DraftSuggestionOptions<F>["onKeyDown"];
 };
 
+const withDecorations = {
+  update: ({ updateProps }: { updateProps: () => void }) => {
+    updateProps();
+    return true;
+  },
+};
+
 export const createExtensions = <F,>({
   onSuggestionChange,
   onSuggestionKeyDown,
   ...options
 }: ExtensionsOptions<F>) => {
   const actions = createDraftActions(options);
-  const withDecorations = {
-    update: ({ updateProps }: { updateProps: () => void }) => {
-      updateProps();
-      return true;
-    },
-  };
 
   return [
     ...createEditorExtensions({
@@ -50,7 +51,7 @@ export const createExtensions = <F,>({
         rangeAnd: ReactNodeViewRenderer(RangeAndNodeView),
       },
     }),
-    createDraftActionKeys(actions),
+    createDraftKeysBeforeSuggestion(actions),
     createDraftSuggestion({
       actions,
       onChange: onSuggestionChange,

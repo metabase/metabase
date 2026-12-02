@@ -10,9 +10,10 @@ import { findDraftAt, readDraft } from "../read";
 
 import { finishPartEditAtCaret } from "./keys";
 
-export const createDraftActionKeys = <F>(actions: DraftActions<F>) =>
+// Keyboard shortcuts that apply *before* the suggestions extension
+export const createDraftKeysBeforeSuggestion = <F>(actions: DraftActions<F>) =>
   Extension.create({
-    name: "draftActionKeys",
+    name: "draftKeysBeforeSuggestion",
     priority: 1160,
     addKeyboardShortcuts: () => ({
       Enter: ({ editor }) => {

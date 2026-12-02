@@ -16,7 +16,7 @@ export {
 } from "./draft/actions";
 export { getClickedField } from "./draft/clicked-field";
 export { editClickedPart, placeCaretInField } from "./draft/layout";
-export { createDraftActionKeys } from "./draft/plugins/action-keys";
+export { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-suggestion";
 export { createDraftKeys } from "./draft/plugins/keys";
 export { createDraftLifecycle } from "./draft/plugins/lifecycle";
 export { createDraftPlaceholders } from "./draft/plugins/placeholders";

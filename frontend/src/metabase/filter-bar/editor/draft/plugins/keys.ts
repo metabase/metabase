@@ -160,6 +160,7 @@ const moveCaretInDraft = (editor: Editor, edge: "start" | "end") => {
   return target !== undefined && editor.commands.setTextSelection(target);
 };
 
+// Keyboard shortcuts that apply *after* the suggestions extension
 export const createDraftKeys = () =>
   Extension.create({
     name: "draftKeys",

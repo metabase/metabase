@@ -21,7 +21,7 @@ import { tokensToContent } from "../document";
 import { createEditorExtensions } from "../extensions";
 
 import { addListValues, createDraftActions } from "./actions";
-import { createDraftActionKeys } from "./plugins/action-keys";
+import { createDraftKeysBeforeSuggestion } from "./plugins/keys-before-suggestion";
 import { getDraftRange, getInputRange, readDraft, readValues } from "./read";
 import type { DraftStep } from "./types";
 
@@ -104,7 +104,7 @@ const setupEditor = ({
   const editor = new Editor({
     extensions: [
       ...createEditorExtensions({ caretClassName: "caret" }),
-      createDraftActionKeys(actions),
+      createDraftKeysBeforeSuggestion(actions),
     ],
     content: tokensToContent(stages),
   });
