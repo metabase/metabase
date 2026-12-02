@@ -14,6 +14,7 @@ import {
   PillFiltersPrototype,
   SegmentsPrototype,
 } from "./explorer_v3/MetricEditorPrototype";
+import { ExtendedMappingPrototype } from "./extended_mapping/MetricCreationPrototype";
 import { InvestigationModePrototype } from "./investigation/InvestigationModePrototype";
 import { InvestigationModePrototype as InvestigationModePrototypeV2 } from "./investigation_v2/InvestigationModePrototype";
 import { MetricCreationPrototype } from "./metric_creation_v3/MetricCreationPrototype";
@@ -172,6 +173,14 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
       "The definition editor after the 27 Nov review. A term's filters live inside its pill, as segments or as an ad hoc filter saved as a segment on the spot, and every term is a named measure or metric. Dimensions belong to the terms: when they all have the same ones the metric gets them, and when they differ, matching them is a job next to the chart. Try the last two examples.",
     group: "Iteration 3",
     Component: MetricCreationPrototype,
+  },
+  {
+    id: "extended-mapping",
+    name: "Metric creation v3 (extended mapping)",
+    description:
+      "The expression bar drives a full dimension mapping canvas, with one column per component and a compact chart preview on the right. Connect dimensions by dragging or clicking.",
+    group: "Iteration 3",
+    Component: ExtendedMappingPrototype,
   },
   // Last, so /prototypes opens it.
   {
