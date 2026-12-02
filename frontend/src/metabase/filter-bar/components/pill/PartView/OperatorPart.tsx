@@ -1,4 +1,4 @@
-import type { FilterOperator } from "../../types";
+import type { FilterOperator } from "../../../types";
 import { PillPart } from "../PillPart/PillPart";
 
 type OperatorPartProps = {

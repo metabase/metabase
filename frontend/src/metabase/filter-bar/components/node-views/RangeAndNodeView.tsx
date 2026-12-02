@@ -1,7 +1,7 @@
 import { NodeViewWrapper } from "@tiptap/react";
 import { t } from "ttag";
 
-import { PillPart } from "../PillPart/PillPart";
+import { PillPart } from "../pill/PillPart/PillPart";
 
 export const RangeAndNodeView = () => (
   <NodeViewWrapper as="span">

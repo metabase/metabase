@@ -8,12 +8,14 @@ import {
   createDraftSuggestion,
   createEditorExtensions,
 } from "../../editor";
-import { ConnectorNodeView } from "../ConnectorNodeView/ConnectorNodeView";
-import { PartNodeView } from "../PartNodeView/PartNodeView";
-import { PillNodeView } from "../PillNodeView/PillNodeView";
-import PillS from "../PillNodeView/PillNodeView.module.css";
-import { RangeAndNodeView } from "../RangeAndNodeView/RangeAndNodeView";
-import { ThenNodeView } from "../ThenNodeView/ThenNodeView";
+import {
+  ConnectorNodeView,
+  PartNodeView,
+  PillNodeView,
+  RangeAndNodeView,
+  ThenNodeView,
+} from "../node-views";
+import PartsS from "../pill/PartsCommon.module.css";
 
 import S from "./FilterBar.module.css";
 
@@ -39,7 +41,7 @@ export const createExtensions = <F,>({
   return [
     ...createEditorExtensions({
       caretClassName: S.caret,
-      inputClassName: PillS.input,
+      inputClassName: PartsS.input,
       nodeViews: {
         pill: ReactNodeViewRenderer(PillNodeView, withDecorations),
         connector: ReactNodeViewRenderer(ConnectorNodeView, withDecorations),

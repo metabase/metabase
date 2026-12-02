@@ -7,7 +7,7 @@ import {
   getDraftPart,
   placeCaretInField,
 } from "../../editor";
-import { PartView } from "../PartView/PartView";
+import { PartView } from "../pill/PartView/PartView";
 
 export const PartNodeView = ({ editor, node, getPos }: NodeViewProps) => {
   const part = getDraftPart(node);

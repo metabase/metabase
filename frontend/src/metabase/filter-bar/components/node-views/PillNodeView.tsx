@@ -18,11 +18,10 @@ import {
   isOpaquePillContent,
   isPartsPillContent,
 } from "../../types";
-import { PartView } from "../PartView/PartView";
-import { PillFrame } from "../PillFrame/PillFrame";
-import { PillPart } from "../PillPart/PillPart";
-
-import S from "./PillNodeView.module.css";
+import { PartView } from "../pill/PartView/PartView";
+import PartsS from "../pill/PartsCommon.module.css";
+import { PillFrame } from "../pill/PillFrame/PillFrame";
+import { PillPart } from "../pill/PillPart/PillPart";
 
 export const PillNodeView = (props: NodeViewProps) => {
   const { node, selected, decorations, deleteNode } = props;
@@ -31,7 +30,7 @@ export const PillNodeView = (props: NodeViewProps) => {
     return (
       <NodeViewWrapper as="span">
         <PillFrame isEditing onRemove={deleteNode}>
-          <NodeViewContent<"span"> as="span" className={S.parts} />
+          <NodeViewContent<"span"> as="span" className={PartsS.parts} />
         </PillFrame>
       </NodeViewWrapper>
     );
@@ -54,7 +53,7 @@ export const PillNodeView = (props: NodeViewProps) => {
         onRemove={deleteNode}
       >
         <Flex
-          className={S.parts}
+          className={PartsS.parts}
           component="span"
           align="center"
           gap={isOpaque ? "xxxs" : 0}
