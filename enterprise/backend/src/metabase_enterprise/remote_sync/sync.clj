@@ -3,6 +3,7 @@
   of the tip of the branch (theirs), a push committing what their merge keeps and a pull loading it into the app DB."
   (:require
    [clojure.string :as str]
+   [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
@@ -41,7 +42,7 @@
   [repo branch base-version]
   (tip-state repo (fetch-tip! repo branch) base-version))
 
-(defn- changed-keys
+(defn changed-keys
   "The keys of the entities whose documents differ between `a` and `b`, maps from key to document."
   [a b]
   (filterv #(not (content/same? (get a %) (get b %)))
@@ -53,9 +54,8 @@
   (into {} (mapcat content/file-ids) (vals docs)))
 
 (defn- commit!
-  "Commits the files of the `merged` documents in place of those of the `theirs` documents of the tip of `branch`,
-  reading the content of only the documents with a file that changes, returning the new version, or nil when no file
-  changes."
+  "Commits the files of the loaded `merged` documents whose blob ids differ from those of the `theirs` documents of the
+  tip of `branch`, and deletes the files only `theirs` has, returning the new version, or nil when no file changes."
   [repo branch tip theirs merged message]
   (let [current (file-ids theirs)
         desired (file-ids merged)
@@ -107,10 +107,23 @@
   {:status    :conflict
    :conflicts (labels repo conflicts ours theirs)})
 
-(defn push!
-  "Pushes the synced content of the app DB to `branch` of `repo` with the commit `message`, overwriting a remote that
-  changed since `base-version` when `force?`, merging it in, also into the app DB, when `merge?`, and stopping
-  otherwise."
+(defn retry-when-changed
+  "Calls `f`, again up to twice when a synced row changed while it read the documents of the app DB, returning what it
+  returns; `f` must read them all before it writes."
+  [f]
+  (loop [attempt 1]
+    (let [result (try
+                   (f)
+                   (catch clojure.lang.ExceptionInfo e
+                     (if (and (< attempt 3) (serialized-entities/changed-exception? e))
+                       ::changed
+                       (throw e))))]
+      (if (= ::changed result)
+        (recur (inc attempt))
+        result))))
+
+(defn- push-once!
+  "Pushes as [[push!]] does, once."
   [repo branch base-version {:keys [force? merge? message report] :or {report no-report}}]
   (let [{:keys [tip base ours theirs remote-changed?]} (state repo branch base-version)
         ours                       (content/assoc-paths (content/load-documents repo ours (keys ours)))
@@ -143,6 +156,13 @@
          :outcome (if version
                     {:kind "pushed" :count (count (changed-keys theirs merged))}
                     {:kind "push-skipped"})}))))
+
+(defn push!
+  "Pushes the synced content of the app DB to `branch` of `repo` with the commit `message`, overwriting a remote that
+  changed since `base-version` when `force?`, merging it in, also into the app DB, when `merge?`, and stopping
+  otherwise."
+  [repo branch base-version options]
+  (retry-when-changed #(push-once! repo branch base-version options)))
 
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
@@ -184,20 +204,14 @@
       {:status  :success
        :version tip
        :outcome {:kind "pull-skipped"}}
-      (pull-tip! repo tip base-version options))))
-
-(defn local-change-keys
-  "The keys of the synced entities of the app DB, whose documents are `ours`, that changed since the `base` documents of
-  the tree it last synced with."
-  [base ours]
-  (filterv #(not (content/same? (get ours %) (get base %))) (into (set (keys ours)) (keys base))))
+      (retry-when-changed #(pull-tip! repo tip base-version options)))))
 
 (defn local-changes
   "The `{:key :status :doc}` of each synced entity of the app DB that changed since the `base` documents of the tree it
   last synced with: `create`, `update`, or `delete` for one `ours` lacks, with the loaded document of the side that has
   it, documents of `repo`."
   [repo base ours]
-  (let [changed (local-change-keys base ours)
+  (let [changed (changed-keys ours base)
         ours    (content/load-documents repo ours changed)
         base    (content/load-documents repo base changed)]
     (for [k changed]

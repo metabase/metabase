@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.sync :as sync]
@@ -199,19 +200,24 @@
             (is (= [path path] [(get-in state [:base k :path]) (get-in state [:theirs k :path])]))
             (is (false? (:remote-changed? state)))))))))
 
-(defn- recording-repository!
-  "`repo`, adding the ids of the files it reads to the atom `read`."
-  [repo read]
-  (reify protocol/Repository
-    (has-version? [_ version] (protocol/has-version? repo version))
-    (file-ids [_ version] (protocol/file-ids repo version))
-    (read-blobs [_ ids] (swap! read into ids) (protocol/read-blobs repo ids))
-    (fetch! [_] (protocol/fetch! repo))
-    (branches [_] (protocol/branches repo))
-    (default-branch [_] (protocol/default-branch repo))
-    (version [_ branch] (protocol/version repo branch))
-    (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
-    (create-branch! [_ branch version] (protocol/create-branch! repo branch version))))
+(defn- instrumented-repository!
+  "`repo`, adding the ids of the files it reads to the atom `read` when given, and calling `before-file-ids` before it
+  lists the files of a version the first time, when given."
+  [repo {:keys [read before-file-ids]}]
+  (let [listed? (atom false)]
+    (reify protocol/Repository
+      (has-version? [_ version] (protocol/has-version? repo version))
+      (file-ids [_ version]
+        (when (and before-file-ids (compare-and-set! listed? false true))
+          (before-file-ids))
+        (protocol/file-ids repo version))
+      (read-blobs [_ ids] (some-> read (swap! into ids)) (protocol/read-blobs repo ids))
+      (fetch! [_] (protocol/fetch! repo))
+      (branches [_] (protocol/branches repo))
+      (default-branch [_] (protocol/default-branch repo))
+      (version [_ branch] (protocol/version repo branch))
+      (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
+      (create-branch! [_ branch version] (protocol/create-branch! repo branch version)))))
 
 (deftest state-reads-only-files-app-db-lacks-test
   (remote-sync.tu/with-repository [url]
@@ -229,11 +235,29 @@
               _             (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
               read          (atom [])
               state         (with-open [repo (remote-sync.tu/repository! url)]
-                              (sync/state (recording-repository! repo read) "main" v1))]
+                              (sync/state (instrumented-repository! repo {:read read}) "main" v1))]
           (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
             (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
           (testing "no YAML of app DB is read"
             (is (not-any? #(some % [:yaml :resources :entity]) (vals (:ours state))))))))))
+
+(deftest push-retries-when-synced-row-changes-during-push-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       renamed {:name "Renamed card" :collection_id (:id synced)}
+                     :model/Card       deleted {:name "Deleted card" :collection_id (:id synced)}
+                     :model/Card       changed {:name "Changed card" :collection_id (:id synced)}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)
+              push!         (fn [write!]
+                              (with-open [repo (remote-sync.tu/repository! url)]
+                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (serialized-entities/drain!))})
+                                            "main" v1 {:message "Push" :force? true})))]
+          (card/update-cards! [{:id (:id changed) :name "Changed locally"}])
+          (testing "row exported again between reading blob ids and content"
+            (is (=? {:status :success} (push! #(card/update-cards! [{:id (:id renamed) :name "Renamed meanwhile"}])))))
+          (testing "row deleted between reading blob ids and content"
+            (is (=? {:status :success} (push! #(card/delete-cards! [(:id deleted)]))))))))))
 
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]
