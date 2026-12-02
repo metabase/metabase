@@ -1,10 +1,10 @@
 (ns ^:mb/app-db-migrations-test metabase.app-db.snapshot-test
-  "Guards the checked-in app DB snapshots against drift.
+  "Guards the pinned app DB snapshots against drift.
 
   A snapshot stands in for every changeset up to its boundary, so it is only safe while loading it and migrating the
   rest produces the same DB as migrating the whole changelog from scratch.
   That is what these tests check, and it is what breaks if someone edits a changeset at or below the boundary without
-  regenerating the snapshot.
+  regenerating the snapshot (see [[metabase.app-db.snapshot-test-util.generate]]).
 
   The comparison always runs on H2, where a full replay takes seconds, so drift Liquibase cannot see, such as an edit
   to a custom migration's code, is caught on every backend run.
@@ -323,17 +323,31 @@
 
 ;;; --------------------------------------------------- the tests ---------------------------------------------------
 
+(defn- is-pinned
+  "Fail unless SHA256SUMS pins the SQL of `version` and `flavor`. Without a pin, tests cannot fetch the snapshot and
+  would skip it."
+  [version flavor]
+  (is (some? (snapshot/pin version flavor))
+      (format "test_resources/app_db_snapshots/SHA256SUMS should pin %s, since its meta.edn has a :generated-at"
+              (snapshot/sql-path version flavor))))
+
+(deftest every-published-snapshot-is-pinned-test
+  (testing "SHA256SUMS pins every flavor of every published snapshot"
+    (is (seq snapshot/snapshot-versions))
+    (doseq [version snapshot/snapshot-versions
+            flavor  (sort snapshot/flavors)]
+      (is-pinned version flavor))))
+
 (deftest snapshot-loads-cleanly-test
-  (testing "the checked-in snapshot loads into an empty app DB and leaves the changelog where its metadata says"
+  (testing "the pinned snapshot loads into an empty app DB and leaves the changelog where its metadata says"
     (mt/test-drivers #{:h2 :mysql :postgres}
       (doseq [version snapshot/snapshot-versions
               :let    [driver driver/*driver*]]
         (testing version
           (impl/with-temp-empty-app-db [conn driver]
-            (let [flavor    (snapshot/flavor conn driver)
-                  loadable? (snapshot/loadable? conn driver version)]
-              (is loadable? (format "a %s snapshot should be checked in for %s" version flavor))
-              (when loadable?
+            (let [flavor (snapshot/flavor conn driver)]
+              (is-pinned version flavor)
+              (when (snapshot/loadable? conn driver version)
                 (snapshot/load-snapshot! conn driver version)
                 (let [changesets (snapshot/changesets conn)
                       through    (snapshot/through-changeset-id version)
@@ -360,7 +374,7 @@
 
 (defn- migrate-from-snapshot!
   "Load the snapshot of `version` into the empty DB behind `conn` and migrate the rest of the way.
-  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is checked in for
+  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is available for
   the flavor."
   [^java.sql.Connection conn driver version]
   (merge {:flavor (snapshot/flavor conn driver)}
@@ -388,7 +402,6 @@
           ;; the snapshot is dumped without the sample content, the way `setup-db!` builds a test app DB, so neither
           ;; side gets it
           (binding [custom-migrations/*create-sample-content* false]
-            ;; snapshot side first, so a dialect with no snapshot checked in costs nothing to skip
             (let [scratch (delay (impl/with-temp-empty-app-db [conn driver]
                                    (migrate-from-scratch! conn driver)))]
               (doseq [version snapshot/snapshot-versions
@@ -396,7 +409,7 @@
                                (impl/with-temp-empty-app-db [conn driver]
                                  (migrate-from-snapshot! conn driver version))]]
                 (testing (format "snapshot %s" version)
-                  (is (some? from-snapshot) (format "a %s snapshot should be checked in for %s" version flavor)))
+                  (is-pinned version flavor))
                 (when from-snapshot
                   (let [{full-ms :ms, from-scratch :fingerprint} @scratch]
                     (log-timings! flavor version full-ms snapshot-ms)
@@ -425,10 +438,11 @@
 (deftest skip-ran-replays-only-what-the-snapshot-does-not-record-test
   (testing "replaying the whole changelog over a loaded snapshot runs none of the changesets it records again"
     (impl/with-temp-empty-app-db [conn :h2]
-      (snapshot/load-snapshot! conn :h2)
-      (let [recorded (recorded-changesets conn)]
-        (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
-        (is (= []
-               (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
-        (is (= (set (snapshot/changesets conn))
-               (set/union recorded (recorded-changesets conn))))))))
+      (when (snapshot/loadable? conn :h2)
+        (snapshot/load-snapshot! conn :h2)
+        (let [recorded (recorded-changesets conn)]
+          (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
+          (is (= []
+                 (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
+          (is (= (set (snapshot/changesets conn))
+                 (set/union recorded (recorded-changesets conn)))))))))
