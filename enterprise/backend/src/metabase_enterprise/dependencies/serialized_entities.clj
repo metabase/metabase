@@ -20,7 +20,9 @@
 
 (mu/defn drain! :- :nil
   "Run the result metadata job, whose writes of cards change their YAML, and the serialized entity job until neither
-  has work left or one is disabled, unless Metabase is in read-only mode, where their writes can't run."
+  has work left, one is disabled or the drain's time limit passed, leaving the rows still stale to
+  [[serialized-entities]], which exports them in place, unless Metabase is in read-only mode, where their writes can't
+  run."
   []
   (when-not (cloud-migration/read-only-mode)
     (task.util/drain! [task.result-metadata/run-batch-in-place!

@@ -3,8 +3,10 @@
   and the serialized entity job exports them again."
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.models.serialized-entity :as models.serialized-entity]
    [metabase-enterprise.dependencies.settings :as deps.settings]
+   [metabase.dependencies.core :as dependencies]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
@@ -56,6 +58,19 @@
   (when (models.serialized-entity/record-serialized-entity-failure! model id (deps.settings/dependency-max-failures))
     (log/warnf "Giving up on serializing %s %s until it changes" (name model) id)))
 
+(defn- store!
+  "Store the exported `columns` of the rows of `model` by id, clearing their `stale` counts, together, or one at a time
+  when that fails, counting the failure of each row the app DB refuses."
+  [model columns stale]
+  (try
+    (models.serialized-entity/store-serialized-entities! model columns stale)
+    (catch Exception _
+      (doseq [[id row-columns] columns]
+        (try
+          (models.serialized-entity/store-serialized-entities! model {id row-columns} stale)
+          (catch Exception e
+            (record-failure! model id e)))))))
+
 (defn- export-model!
   "Export up to `batch-size` pending rows of `model`, after deleting the SerializedEntities of the rows it no longer
   syncs, returning how many it took."
@@ -73,7 +88,7 @@
                                     [id x])))
                           (export-columns model (dependencies.db/serialized-rows model (vec (keys stale)))))]
         (when (seq columns)
-          (models.serialized-entity/store-serialized-entities! model columns stale))))
+          (store! model columns stale))))
     (+ (count unsynced) (count statuses))))
 
 (mu/defn export-serialized-entities! :- ms/IntGreaterThanOrEqualToZero
@@ -159,10 +174,24 @@
 ;;; -------------------------------------------------- Marking -----------------------------------------------------
 
 (def ^:private reference-columns
-  "The columns that exports refer to a row by, by model, which the app can change: a change of any changes the YAML of
-  every row that refers to the row. The app never changes the names of Tables and Fields, which sync matches by name."
-  {:model/Database #{:name}
-   :model/User     #{:email}})
+  "The columns that exports refer to a row by, by model, whose change marks every SerializedEntity stale: the rows that
+  refer to a Database are not in the dependency graph, and a User's email changes no YAML until the daily refresh."
+  {:model/Database #{:name}})
+
+(def ^:private dependent-columns
+  "The columns that exports refer to a row of the dependency graph by, by model, whose change marks the rows that
+  depend on it, as its delete does."
+  {:model/Table #{:name :schema}})
+
+(defn- dependency-node
+  "The `[entity-type id]` of the row of the `event` when it changes what the rows depending on it in the dependency
+  graph export, its delete or the change of a column [[dependent-columns]] holds, or nil."
+  [{:keys [model operation object previous-object] :as event}]
+  (when-let [entity-type (dependencies/model-type model)]
+    (case operation
+      :delete [entity-type (:id previous-object)]
+      :update (when (some (:changed event) (dependent-columns model)) [entity-type (:id object)])
+      nil)))
 
 (defn- child-parents
   "The map from each model whose rows export nested in the entities of another model, at any depth, to the
@@ -193,8 +222,10 @@
                        (into (keys parents))
                        (into (keys reference-columns)))
         referenced (set (keys (fk-columns parents)))]
-    (filterv (fn [{:keys [model operation]}]
-               (or (models model) (and (= :delete operation) (referenced model))))
+    (filterv (fn [{:keys [model operation] :as event}]
+               (or (models model)
+                   (and (= :delete operation) (referenced model))
+                   (some? (dependency-node event))))
              events)))
 
 (defn- marks-all?
@@ -220,30 +251,38 @@
 
 (mu/defn mark-events!
   "Mark stale the SerializedEntities whose YAML the row `events`, those [[marked-events]] keeps, change, including
-  those whose own or child rows refer to the deleted rows, which the app DB deletes or changes with them, with a number
-  of statements that does not grow with the events."
+  those whose own or child rows refer to the deleted rows, which the app DB deletes or changes with them, and those
+  that depend on a deleted or renamed row in the dependency graph, with a number of statements that does not grow
+  with the events."
   [events :- [:sequential :map]]
   (if (some marks-all? events)
     (models.serialized-entity/mark-all-serialized-entities-stale!)
-    (let [parents  (child-parents)
-          fks      (fk-columns parents)
-          exported (set (remote-sync/exported-models))
-          own      (fn [{:keys [model operation object previous-object]}]
-                     (cond
-                       (and (exported model) (= :update operation))
-                       [[model (:id object)]]
+    (let [parents     (child-parents)
+          fks         (fk-columns parents)
+          exported    (set (remote-sync/exported-models))
+          own         (fn [{:keys [model operation object previous-object]}]
+                        (cond
+                          (and (exported model) (= :update operation))
+                          [[model (:id object)]]
 
-                       (parents model)
-                       (let [{parent :model column :key} (parents model)]
-                         (for [row   [previous-object object]
-                               :let  [id (get row column)]
-                               :when id]
-                           [parent id]))))
-          deleted  (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
-          fk-rows  (for [[model ids]        deleted
-                         [referrer column] (fks model)
-                         id                (dependencies.db/referencing-ids referrer column (vec ids))]
-                     [referrer id])
-          rows     (u/group-by first second conj #{} (concat (mapcat own events) fk-rows))]
+                          (parents model)
+                          (let [{parent :model column :key} (parents model)]
+                            (for [row   [previous-object object]
+                                  :let  [id (get row column)]
+                                  :when id]
+                              [parent id]))))
+          deleted     (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
+          fk-rows     (for [[model ids]        deleted
+                            [referrer column] (fks model)
+                            id                (dependencies.db/referencing-ids referrer column (vec ids))]
+                        [referrer id])
+          models      (into exported (keys parents))
+          type->model (dependencies/type->model)
+          dependents  (when-let [nodes (seq (keep dependency-node events))]
+                        (for [[entity-type id] (into #{} cat (vals (models.dependency/direct-dependents (vec nodes))))
+                              :let             [model (type->model entity-type)]
+                              :when            (models model)]
+                          [model id]))
+          rows        (u/group-by first second conj #{} (concat (mapcat own events) fk-rows dependents))]
       (when (seq rows)
         (models.serialized-entity/mark-serialized-entities-stale! (owner-ids parents rows))))))

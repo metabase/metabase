@@ -37,7 +37,8 @@
            {:status-code 503}))
 
 (mu/defn drain-pending! :- :nil
-  "Run the jobs until none has work left. Throws a 503 when Metabase is in read-only mode or a job is disabled."
+  "Run the jobs until none has work left or the drain's time limit passed. Throws a 503 when Metabase is in read-only
+  mode or a job is disabled."
   []
   (when (cloud-migration/read-only-mode)
     (throw (ex-info (tru "The analysis cannot run while Metabase is in read-only mode.")

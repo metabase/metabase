@@ -474,11 +474,12 @@
   (t2/select-one-fn column [model column] :id id))
 
 (mu/defn column-values :- [:map-of ms/PositiveInt [:maybe ms/PositiveInt]]
-  "The `column` of each of the rows of `model` with `ids`, by id."
+  "The `column` of each of the rows of `model` with `ids`, by primary key."
   [model  :- :keyword
    column :- :keyword
    ids    :- [:sequential {:min 1} ms/PositiveInt]]
-  (mdb/select-batched-map #(t2/select-fn->fn :id column [model :id column] :id [:in %]) ids))
+  (let [pk (first (t2/primary-keys model))]
+    (mdb/select-batched-map #(t2/select-fn->fn pk column [model pk column] pk [:in %]) ids)))
 
 (mu/defn field-table-ids :- [:map-of ::lib.schema.id/field [:maybe ::lib.schema.id/table]]
   "The `:table_id` of each of the Fields with `field-ids`, by Field id."
@@ -1001,6 +1002,48 @@
 
 ;;; ------------------------------------------- Serialized entity job -------------------------------------------
 
+(defn- upsert-serialized-entities-stale-query
+  "The statement that inserts a SerializedEntity counting one write for each of the `entity-ids` of `model`, or counts
+  one more write, with fresh attempts, in the one it has, on the app DB `db-type`."
+  [db-type model entity-ids]
+  (let [table  (t2/table-name :model/SerializedEntity)
+        fresh  {:fail_count [:inline 0] :terminal false}]
+    (case db-type
+      :postgres
+      {:insert-into   table
+       :values        (for [id entity-ids] {:entity_type (name model) :entity_id id :stale 1})
+       :on-conflict   [:entity_type :entity_id :worktree_id]
+       :do-update-set (assoc fresh :stale [:+ (u/qualified-key table :stale) [:inline 1]])}
+
+      :mysql
+      {:insert-into             table
+       :values                  (for [id entity-ids] {:entity_type (name model) :entity_id id :stale 1})
+       :on-duplicate-key-update (assoc fresh :stale [:+ :stale [:inline 1]])}
+
+      :h2
+      {:merge-into              [table :t]
+       :using                   [(with-meta
+                                  {:union-all (mapv (fn [id]
+                                                      ^:allow-subquery
+                                                      {:select [[[:cast (name model) [:varchar 254]] :entity_type]
+                                                                [[:cast id :integer] :entity_id]]})
+                                                    entity-ids)}
+                                  {:allow-subquery true})
+                                 :s]
+       :on                      [:and [:= :t.entity_type :s.entity_type] [:= :t.entity_id :s.entity_id]]
+       :when-matched-update-set (assoc fresh :stale [:+ :t.stale [:inline 1]])
+       :when-not-matched-insert [[:entity_type :entity_id :stale]
+                                 [:s.entity_type :s.entity_id [:inline 1]]]})))
+
+(mu/defn- upsert-serialized-entities-stale!
+  "Count one more write, with fresh attempts, in the SerializedEntities of the rows of `model` with `entity-ids`,
+  inserting those missing, so a write the job's first export of a row misses still counts, with one statement for each
+  `mdb/create-partition-size` of them."
+  [model      :- :keyword
+   entity-ids :- [:set ms/PositiveInt]]
+  (doseq [batch (partition-all mdb/create-partition-size (sort entity-ids))]
+    (t2/query (upsert-serialized-entities-stale-query (mdb/db-type) model batch))))
+
 (mu/defn take-pending-serialized-entities! :- [:sequential ::dependencies.schema/pending-status]
   "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose
   SerializedEntity is missing, counts a write, or was exported by another version than `current-version`, those
@@ -1023,12 +1066,9 @@
                                       [:and [:= :se.terminal false] [:or [:> :se.stale 0] outdated]]]]
                          :order-by  [[[:case outdated [:inline 1] :else [:inline 0]]]]
                          :limit     batch-size}))
-        missing  (remove :stale statuses)]
+        missing  (into #{} (comp (remove :stale) (map :entity_id)) statuses)]
     (when (seq missing)
-      (t2/insert! :model/SerializedEntity (for [{:keys [entity_id]} missing]
-                                            {:entity_type (name model)
-                                             :entity_id   entity_id
-                                             :stale       1})))
+      (upsert-serialized-entities-stale! model missing))
     (mapv #(update % :stale (fnil identity 1)) statuses)))
 
 (def ^:private store-partition-size
@@ -1126,13 +1166,24 @@
   (let [pk (first (t2/primary-keys model))]
     (mdb/select-batched #(t2/select-fn-vec pk [model pk] column [:in %]) ids)))
 
+(mu/defn- synced-ids :- [:set ms/PositiveInt]
+  "Those of `ids` whose rows of `model` remote sync syncs."
+  [model :- :keyword
+   ids   :- [:set ms/PositiveInt]]
+  (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
+    (into #{} (mdb/select-batched #(t2/select-fn-vec :id [model [pk :id]]
+                                                     {:from  [[(t2/table-name model) :entity]]
+                                                      :where [:and [:in pk %] (remote-sync/synced-filter-clause model :entity nil)]})
+                                  ids))))
+
 (mu/defn mark-serialized-entities-stale!
-  "Count one more write in the SerializedEntities of the rows `model->ids`, with fresh attempts."
+  "Count one more write in the SerializedEntities of those of the rows `model->ids` that remote sync syncs, with fresh
+  attempts, inserting those missing."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
   (doseq [[model ids] model->ids
-          batch       (partition-all mdb/update-partition-size ids)]
-    (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)]
-                (assoc fresh-attempts :stale one-more-write))))
+          :let        [synced (synced-ids model ids)]
+          :when       (seq synced)]
+    (upsert-serialized-entities-stale! model synced)))
 
 (mu/defn mark-all-serialized-entities-stale!
   "Count one more write in every SerializedEntity of every worktree, with fresh attempts, since the rows whose names
