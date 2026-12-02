@@ -4,13 +4,13 @@
  */
 
 import { setIsStaticEmbedding } from "metabase/embedding/config";
-import { isContentPath } from "metabase/embedding/permission-preview/item";
+import { isPreviewContentPath } from "metabase/embedding/permission-preview/item";
 
 import { init } from "./app";
 import { publicReducers } from "./reducers-public";
 import { getRoutes } from "./routes-embed";
 
-if (isContentPath(window.location.pathname)) {
+if (isPreviewContentPath(window.location.pathname)) {
   import("./embedding/permission-preview-embed/start-embed").then(
     ({ startEmbed }) => startEmbed(),
   );

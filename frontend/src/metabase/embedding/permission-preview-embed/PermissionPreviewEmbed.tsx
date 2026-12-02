@@ -3,7 +3,7 @@ import { t } from "ttag";
 
 import { ComponentProvider } from "embedding-sdk-bundle/components/public/ComponentProvider";
 import { getCurrentMetabaseInstanceUrl } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
-import { getItemFromContentPath } from "metabase/embedding/permission-preview/item";
+import { getItemFromPreviewContentPath } from "metabase/embedding/permission-preview/item";
 import {
   createLocationMessage,
   createReadyMessage,
@@ -84,7 +84,7 @@ export function PermissionPreviewEmbed() {
       allowConsoleLog={false}
     >
       <PermissionPreviewEmbedContent
-        initialItem={getItemFromContentPath(window.location.pathname)}
+        initialItem={getItemFromPreviewContentPath(window.location.pathname)}
         missingItem={missingItem}
         onNavigate={handleNavigate}
       />
