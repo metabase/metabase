@@ -11,7 +11,10 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.string :as u.str]
-   [metabase.util.yaml :as yaml]))
+   [metabase.util.yaml :as yaml])
+  (:import
+   (java.nio.charset StandardCharsets)
+   (org.eclipse.jgit.lib Constants ObjectInserter$Formatter)))
 
 (set! *warn-on-reflection* true)
 
@@ -204,3 +207,8 @@
                   (if-let [entity-file-name (get shared-top-level-paths top)]
                     (= entity-file-name file-name)
                     true)))))
+
+(defn blob-id
+  "The id git gives a file with the content `content`."
+  [^String content]
+  (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB (.getBytes content StandardCharsets/UTF_8))))

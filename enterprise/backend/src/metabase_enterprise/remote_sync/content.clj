@@ -1,8 +1,10 @@
 (ns metabase-enterprise.remote-sync.content
   "The synced content of the app DB and of a git tree, each as a map from the `[model ref]` key of an entity to its
-  document: `{:path :entity :yaml :resources}`, the path of its YAML file, the entity, the content of its YAML file,
-  and the content of its resource files by their path relative to it; a document of a tree also has the `:blob-id`
-  of its YAML file and the `:resource-ids` of its resource files."
+  document: `{:yaml :resources :blob-id :resource-ids :entity :path}`, the content of its YAML file, the content of its
+  resource files by their path relative to it, the git ids of both, the entity, which [[entity]] reads since a
+  document of the app DB parses it only when it is read, and the path of its YAML file, which a document of the app DB
+  has only after [[with-paths]]. A document of the app DB also has the `:row` `[model pk]` it is exported from, and a
+  document of a tree whose files have the ids of a known document is that document, so its YAML is not parsed."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
@@ -10,7 +12,8 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
-   [metabase.util.yaml :as yaml]))
+   [metabase.util.yaml :as yaml]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -24,15 +27,20 @@
   [path resource]
   (str (directory path) (str/join "/" (serialization/resource-path-segments resource))))
 
+(defn entity
+  "The entity of the document `doc`, parsing its YAML the first time it is read."
+  [doc]
+  (force (:entity doc)))
+
 (defn- document
-  "The document of `entity`, whose YAML file is at `path` and holds `yaml`, its YAML by default."
-  ([path entity]
-   (document path entity (serialization/entity-yaml entity)))
-  ([path entity yaml]
-   {:path      path
-    :entity    entity
-    :yaml      yaml
-    :resources (or (:serdes/resources entity) {})}))
+  "The document of the entity `entity`, or the delay of it, whose YAML file holds `yaml` with the git id `blob-id`, and
+  whose resource files hold `resources`."
+  [entity yaml blob-id resources]
+  {:entity       entity
+   :yaml         yaml
+   :blob-id      blob-id
+   :resources    resources
+   :resource-ids (update-vals resources serialization/blob-id)})
 
 (defn same?
   "Whether documents `a` and `b`, either nil when absent, have the same content, wherever their files are."
@@ -73,36 +81,46 @@
       serialization/read-timestamps
       serialization/restore-identity))
 
-(defn- synced-entities
-  "The `[pk entity yaml]` of each of the synced rows of `model`, in order of primary key, read from the YAML the
-  serialized entity job exported, and exported here when it is not current."
+(defn- synced-documents
+  "The `[key document]` of each of the synced rows of `model`, keyed by their identity columns, from the YAML the
+  serialized entity job exported, which is parsed only when its entity is read, and exported here when it is not
+  current."
   [model]
-  (let [cached   (serialized-entities/serialized-entities model)
-        pks      (remote-sync.db/synced-pks model)
+  (let [pk       (first (t2/primary-keys model))
+        rows     (remote-sync.db/synced-identity-rows model)
+        pks      (mapv #(get % pk) rows)
+        cached   (serialized-entities/serialized-entities model)
         missing  (filterv (complement cached) pks)
         exported (zipmap missing (exported model (remote-sync.db/rows-by-pks model missing)))]
-    (mapv (fn [pk]
-            (if-let [{:keys [yaml resources]} (cached pk)]
-              [pk (cond-> (parse-entity yaml) (seq resources) (assoc :serdes/resources resources)) yaml]
-              (let [entity (exported pk)]
-                [pk entity (serialization/entity-yaml entity)])))
+    (mapv (fn [k pk]
+            [k (assoc (if-let [{:keys [yaml resources blob-id]} (cached pk)]
+                        (document (delay (cond-> (parse-entity yaml) (seq resources) (assoc :serdes/resources resources)))
+                                  yaml blob-id resources)
+                        (let [entity (exported pk)
+                              yaml   (serialization/entity-yaml entity)]
+                          (document entity yaml (serialization/blob-id yaml) (or (:serdes/resources entity) {}))))
+                      :row [model pk])])
+          (serialization/row-keys model rows)
           pks)))
 
 (defn local-documents
-  "The documents of the synced rows, each with the `:row` `[model pk]` it is exported from."
+  "The documents of the synced rows, without the paths of their files (see [[with-paths]])."
   []
   (serialized-entities/drain!)
-  (let [namer (serialization/file-namer)]
+  (serialization/with-export-transaction
+    (into {} (mapcat synced-documents) (remote-sync/exported-models))))
+
+(defn with-paths
+  "The documents of the app DB `docs` with the paths of their YAML files, named as an export of all of them names them."
+  [docs]
+  (let [namer    (serialization/file-namer)
+        by-model (group-by (comp first :row val) docs)]
     (serialization/with-export-transaction
       (into {}
             (mapcat (fn [model]
-                      (let [synced (synced-entities model)
-                            paths  (serialization/entity-file-paths namer (mapv second synced))]
-                        (map (fn [[pk entity yaml] path]
-                               [(serialization/key-of entity)
-                                (assoc (document path entity yaml) :row [model pk])])
-                             synced
-                             paths))))
+                      (let [model-docs (sort-by (comp second :row val) (by-model model))
+                            paths      (serialization/entity-file-paths namer (mapv (comp entity val) model-docs))]
+                        (map (fn [[k doc] path] [k (assoc doc :path path)]) model-docs paths))))
             (remote-sync/exported-models)))))
 
 (defn- read-documents
@@ -127,32 +145,31 @@
           docs)))
 
 (defn- reused-document
-  "The document of `known`, a map from the id of the YAML file of a document to the document, whose YAML file has the
-  id that `ids` gives `path`, and whose resource files have the ids that `ids` gives their paths beside `path`, moved
-  to `path`, or nil."
+  "The `[key document]` of `known`, a map from the id of the YAML file of a document to its `[key document]`, whose
+  YAML file has the id that `ids` gives `path`, and whose resource files have the ids that `ids` gives their paths
+  beside `path`, moved to `path` as a document of the tree, or nil."
   [known ids path]
-  (when-let [doc (get known (get ids path))]
+  (when-let [[k doc] (get known (get ids path))]
     (when (every? (fn [[resource id]] (= id (get ids (resource-file-path path resource))))
                   (:resource-ids doc))
-      (assoc doc :path path))))
+      [k (-> doc (assoc :path path) (dissoc :row))])))
 
 (defn tree-documents
-  "The documents of the entity YAML files of the tree of `version` of `repo`, a [[protocol/Repository]], in tree order,
-  reusing a document of the tree documents `known` whose YAML file and resource files have the same ids; none for a
-  nil `version`."
+  "The documents of the entity YAML files of the tree of `version` of `repo`, a [[protocol/Repository]], reusing a
+  document of `known`, documents of a tree or of the app DB, whose YAML file and resource files have the same ids, and
+  reading and parsing only the other files; none for a nil `version`."
   ([repo version]
    (tree-documents repo version {}))
   ([repo version known]
    (if version
      (let [exported? (set (remote-sync/exported-models))
            ids       (protocol/file-ids repo version)
-           by-id     (into {} (map (juxt :blob-id identity)) (vals known))
+           by-id     (into {} (map (fn [[k doc]] [(:blob-id doc) [k doc]])) known)
            paths     (filterv serialization/entity-file-path? (keys ids))
            reused    (into {} (keep #(some->> (reused-document by-id ids %) (vector %))) paths)
            fresh     (into {} (map (juxt :path identity)) (read-documents repo ids (filterv (complement reused) paths)))]
        (into {}
-             (comp (map #(or (reused %) (fresh %)))
-                   (map (juxt (comp serialization/key-of :entity) identity))
+             (comp (map #(or (reused %) (let [doc (fresh %)] [(serialization/key-of (:entity doc)) doc])))
                    (filter (comp exported? ffirst)))
              paths))
      {})))

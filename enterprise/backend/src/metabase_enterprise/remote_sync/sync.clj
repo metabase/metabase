@@ -24,9 +24,9 @@
   "The map [[state]] returns for a branch of `repo` whose tip is the fetched version `tip`."
   [repo tip base-version]
   (let [known? (and base-version (protocol/has-version? repo base-version))
-        base   (content/tree-documents repo (when known? base-version))
-        theirs (if (= tip base-version) base (content/tree-documents repo tip base))
-        ours   (content/local-documents)]
+        ours   (content/local-documents)
+        base   (content/tree-documents repo (when known? base-version) ours)
+        theirs (if (= tip base-version) base (content/tree-documents repo tip (merge ours base)))]
     {:tip                tip
      :base               base
      :ours               ours
@@ -66,7 +66,7 @@
 (defn- delete-rows!
   "Deletes the rows `ours` exports the documents with the keys `ks` from, each after the rows that depend on it."
   [ours ks]
-  (doseq [{:keys [model keys]} (reverse (serialization/load-order ks #(mapv (comp :entity ours) %)))]
+  (doseq [{:keys [model keys]} (reverse (serialization/load-order ks #(mapv (comp content/entity ours) %)))]
     (serialization/delete! model (mapv (comp second :row ours) keys))))
 
 (defn- apply!
@@ -77,7 +77,7 @@
         removed (filterv #(not (contains? merged %)) ks)]
     (serialization/with-import-transaction
       (when (seq loaded)
-        (serialization/load-all loaded #(mapv (comp :entity merged) %)))
+        (serialization/load-all loaded #(mapv (comp content/entity merged) %)))
       (when (seq removed)
         (delete-rows! ours removed)))
     (count ks)))
@@ -98,7 +98,7 @@
   changed since `base-version` when `force?`, merging it in, also into the app DB, when `merge?`, and stopping
   otherwise."
   [repo branch base-version {:keys [force? merge? message report] :or {report no-report}}]
-  (let [{:keys [tip base ours theirs remote-changed?]} (state repo branch base-version)
+  (let [{:keys [tip base ours theirs remote-changed?]} (update (state repo branch base-version) :ours content/with-paths)
         {:keys [merged conflicts]} (if (and merge? (not force?))
                                      (remote-sync.merge/merge-documents base ours theirs)
                                      {:merged ours})

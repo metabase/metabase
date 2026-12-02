@@ -35,11 +35,14 @@
                pk [:in (remote-sync/synced-ids-clause model nil)]
                {:order-by [[pk :asc]]})))
 
-(mu/defn synced-pks :- [:sequential [:or :int :string]]
-  "The primary keys of the rows of `model` remote sync syncs, in order."
+(mu/defn synced-identity-rows :- [:sequential :map]
+  "The rows of `model` remote sync syncs with their primary key and the identity columns of their export, ordered by
+  primary key."
   [model :- :keyword]
   (let [pk (first (t2/primary-keys model))]
-    (vec (t2/select-fn-vec pk [model pk] pk [:in (remote-sync/synced-ids-clause model nil)] {:order-by [[pk :asc]]}))))
+    (t2/select (into [model pk] (serialization/identity-columns model))
+               pk [:in (remote-sync/synced-ids-clause model nil)]
+               {:order-by [[pk :asc]]})))
 
 (mu/defn rows-by-pks :- [:sequential :map]
   "The rows of `model` with the primary keys `pks` with the columns its export takes, ordered by primary key."
