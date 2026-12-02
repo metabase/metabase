@@ -120,7 +120,7 @@ export function getSdkUsageProblem(
     })
       // MCP Apps uses temporary sessions created by MCP backend.
       .with({ isMcpApp: true }, () => null)
-      // The Preview access frame runs on the main origin for admins, whatever the SDK setting and license say.
+      // The Preview access frame never shows a license or SDK setting error, even on localhost: only admins can open it, on Metabase's own address.
       .with({ isPermissionPreview: true }, () => null)
       .with({ isSSO: true, hasTokenFeature: false, isLocalhost: true }, () =>
         toError("SSO_WITHOUT_LICENSE"),
