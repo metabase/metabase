@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { setupParameterValuesEndpoints } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import { fireEvent, renderWithProviders, screen } from "__support__/ui";
 import type { Parameter, ValuesQueryType } from "metabase-types/api";
 import { createMockParameter } from "metabase-types/api/mocks";
 
@@ -106,6 +106,17 @@ describe("ValuesSourceSettings", () => {
     });
 
     await userEvent.click(screen.getByRole("radio", { name: "Dropdown list" }));
+    expect(onChangeQueryType).toHaveBeenCalledWith("list");
+  });
+
+  it("should store default query type when space is released on its checked radio (metabase#84852)", () => {
+    const { onChangeQueryType } = setup({
+      parameter: createMockParameter({ type: "string/=" }),
+    });
+
+    fireEvent.keyUp(screen.getByRole("radio", { name: "Dropdown list" }), {
+      key: " ",
+    });
     expect(onChangeQueryType).toHaveBeenCalledWith("list");
   });
 

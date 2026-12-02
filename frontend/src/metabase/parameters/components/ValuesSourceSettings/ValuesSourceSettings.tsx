@@ -113,6 +113,11 @@ function RadioContainer({
         label={label}
         value={ownValue}
         onClick={isChecked ? onCheckedClick : undefined}
+        onKeyUp={(event) => {
+          if (isChecked && event.key === " ") {
+            onCheckedClick?.();
+          }
+        }}
       />
       {isChecked && !hideEdit && (
         <Tooltip
