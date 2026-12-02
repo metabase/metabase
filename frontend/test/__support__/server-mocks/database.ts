@@ -86,12 +86,18 @@ export function setupDeleteDatabaseEndpointError({
   databaseId,
   status,
   body,
+  delay = 0,
 }: {
   databaseId: DatabaseId;
   status: number;
   body: Record<string, unknown>;
+  delay?: number;
 }) {
-  fetchMock.delete(`path:/api/database/${databaseId}`, { status, body });
+  fetchMock.delete(
+    `path:/api/database/${databaseId}`,
+    { status, body },
+    { delay },
+  );
 }
 
 export function setupDatabaseNotFoundEndpoint(databaseId: DatabaseId) {
