@@ -3,6 +3,7 @@
   without sending anything, and [[items]] turns the stored result into the items of the check."
   (:require
    [java-time.api :as t]
+   [medley.core :as m]
    [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
@@ -62,7 +63,7 @@
   (if (empty? (notification/email-addresses))
     "no-recipients"
     (try
-      (email/check-smtp-connection!)
+      (email/check-smtp-connection)
       "ok"
       (catch Throwable e
         (if (some #(instance? AuthenticationFailedException %) (u/full-exception-chain e))
@@ -157,7 +158,7 @@
         results  (mapv deref (mapv #(future (check-channel %)) channels))]
     {:channels (mapv (fn [channel result]
                        (u/prog1 (with-failure-times (assoc channel :result result)
-                                  (some #(when (same-channel? channel %) %) (:channels previous))
+                                  (m/find-first #(same-channel? channel %) (:channels previous))
                                   now)
                          (log-result! <>)))
                      channels
@@ -191,7 +192,7 @@
 
 (defn- probe-item
   [channel stored]
-  (if-let [channel-result (some #(when (same-channel? channel %) %) (:channels stored))]
+  (if-let [channel-result (m/find-first #(same-channel? channel %) (:channels stored))]
     {:status (status channel-result), :message (str (message channel-result))}
     {:status  :unknown
      :message (if stored

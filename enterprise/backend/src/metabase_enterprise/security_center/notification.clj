@@ -15,6 +15,7 @@
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.analytics.core :as analytics]
+   [metabase.channel.email :as channel.email]
    [metabase.channel.settings :as channel.settings]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
@@ -71,20 +72,13 @@
       configured)))
 
 (defn email-addresses
-  "The email addresses that advisory notifications go to with the saved settings, as the email channel resolves them."
+  "The email addresses that advisory notifications go to with the saved settings."
   []
   (into #{}
-        (comp (mapcat (fn [{:keys [type user permissions_group details]}]
-                        (case type
-                          :notification-recipient/user      (when (not= :api-key (:type user))
-                                                              [(:email user)])
-                          :notification-recipient/group     (->> (:members permissions_group)
-                                                                 (remove #(= :api-key (:type %)))
-                                                                 (map :email))
-                          :notification-recipient/raw-value [(:value details)]
-                          nil)))
-              (filter u/email?))
-        (compute-email-recipients (settings/security-center-email-recipients))))
+        (filter u/email?)
+        (channel.email/notification-recipients->emails
+         (compute-email-recipients (settings/security-center-email-recipients))
+         nil)))
 
 (defn- compute-slack-recipients
   "Resolve Slack recipient from the given channel name.

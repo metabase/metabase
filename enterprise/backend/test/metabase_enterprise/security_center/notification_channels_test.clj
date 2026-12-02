@@ -33,7 +33,7 @@
   (let [outcome (fn [x] (if (instance? Throwable x) (throw x) x))]
     (mt/with-dynamic-fn-redefs [channel.settings/email-configured?                   (constantly email?)
                                 notification/email-addresses                         (constantly recipients)
-                                email/check-smtp-connection!                         #(outcome smtp)
+                                email/check-smtp-connection                         #(outcome smtp)
                                 settings/security-center-slack-channel               (constantly slack-channel)
                                 channel.settings/slack-configured?                   (constantly true)
                                 slack/auth-test                                      (constantly {:ok true})
@@ -117,7 +117,7 @@
     (is (= [:fail] (item-statuses (probe! nil :email? false :slack-channel "#security" :slack-valid? false)
                                   :email? false :slack-channel "#security")))))
 
-(deftest items-test
+(deftest ^:parallel items-test
   (testing "no channel configured fails, whatever was stored"
     (is (= [:fail] (item-statuses nil :email? false)))
     (is (= [:fail] (item-statuses {:channels [{:channel "email", :result "ok"}]} :email? false))))
@@ -140,7 +140,7 @@
                                       {:channel "slack", :target "#old", :result "channel-archived"}]}
                           :slack-channel "#new")))))
 
-(deftest undelivered-advisories-test
+(deftest ^:parallel undelivered-advisories-test
   (let [ok-probe {:channels [{:channel "email", :result "ok"}
                              {:channel "slack", :target "#security", :result "ok"}]}]
     (testing "a channel that open advisories couldn't be delivered through gets a failing item, even when its probe passes"
@@ -153,30 +153,24 @@
     (testing "shows before the first probe too"
       (is (= [:unknown :fail] (item-statuses nil :undelivered {"email" 1}))))))
 
+(defn- advisory
+  [advisory-id overrides]
+  (merge {:advisory_id       advisory-id
+          :severity          "critical"
+          :title             "t"
+          :description       "d"
+          :remediation       "r"
+          :affected_versions []
+          :matching_query    {:default {:select [1]}}
+          :match_status      "active"
+          :published_at      #t "2026-11-01T00:00:00Z"
+          :updated_at        #t "2026-11-01T00:00:00Z"}
+         overrides))
+
 (deftest undelivered-counts-test
-  (mt/with-temp [:model/SecurityAdvisory _ {:advisory_id             "SC-UNDELIV-001"
-                                            :severity                "critical"
-                                            :title                   "t"
-                                            :description             "d"
-                                            :remediation             "r"
-                                            :affected_versions       []
-                                            :matching_query          {:default {:select [1]}}
-                                            :match_status            "active"
-                                            :published_at            #t "2026-11-01T00:00:00Z"
-                                            :updated_at              #t "2026-11-01T00:00:00Z"
-                                            :notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}
-                 :model/SecurityAdvisory _ {:advisory_id             "SC-UNDELIV-002"
-                                            :severity                "critical"
-                                            :title                   "t"
-                                            :description             "d"
-                                            :remediation             "r"
-                                            :affected_versions       []
-                                            :matching_query          {:default {:select [1]}}
-                                            :match_status            "active"
-                                            :acknowledged_at         #t "2026-11-30T00:00:00Z"
-                                            :published_at            #t "2026-11-01T00:00:00Z"
-                                            :updated_at              #t "2026-11-01T00:00:00Z"
-                                            :notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}]
-    (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
-      (testing "counts open advisories only"
-        (is (= 1 (get (#'notification-channels/undelivered-counts) "email")))))))
+  (let [email-failed {:notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}]
+    (mt/with-temp [:model/SecurityAdvisory _ (advisory "SC-UNDELIV-001" email-failed)
+                   :model/SecurityAdvisory _ (advisory "SC-UNDELIV-002" (assoc email-failed :acknowledged_at #t "2026-11-30T00:00:00Z"))]
+      (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
+        (testing "counts open advisories only"
+          (is (= 1 (get (#'notification-channels/undelivered-counts) "email"))))))))

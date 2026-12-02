@@ -4,6 +4,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.channel.params :as channel.params]
    [metabase.channel.settings :as channel.settings]
    [metabase.permissions.core :as perms]
    [metabase.settings.core :as setting]
@@ -97,6 +98,29 @@
     body))
 
 ;; ## PUBLIC INTERFACE
+
+(defn notification-recipients->emails
+  "The email addresses of notification `recipients`, hydrated with `:recipients-detail`, leaving out API-key users. A
+  template recipient is filled from `notification-payload`."
+  [recipients notification-payload]
+  (into [] cat (for [recipient recipients
+                     :let [details (:details recipient)
+                           emails (case (:type recipient)
+                                    :notification-recipient/user
+                                    (when (not= :api-key (-> recipient :user :type))
+                                      [(-> recipient :user :email)])
+                                    :notification-recipient/group
+                                    (->> recipient :permissions_group :members
+                                         (remove #(= :api-key (:type %)))
+                                         (map :email))
+                                    :notification-recipient/raw-value
+                                    [(:value details)]
+                                    :notification-recipient/template
+                                    [(not-empty (channel.params/substitute-params (:pattern details) notification-payload :ignore-missing? (:is_optional details)))]
+                                    nil)]
+                     :let  [emails (filter some? emails)]
+                     :when (seq emails)]
+                 emails)))
 
 (defn send-email!
   "Internal function used to send messages. Should take 2 args - a map of SMTP credentials, and a map of email details.
@@ -249,22 +273,26 @@
    [:sender-name {:optional true} [:maybe :string]]
    [:reply-to    {:optional true} [:maybe [:sequential ms/Email]]]])
 
+(defn- smtp-connect
+  "Connects and authenticates as `sender` with `settings`, which carry the properties of [[add-ssl-settings]], then
+  disconnects. Throws when it can't."
+  [{:keys [host port user pass ssl] :as settings} sender {:keys [connect-timeout-ms read-timeout-ms]}]
+  (let [proto   (if ssl "smtps" "smtp")
+        props   (-> settings
+                    (select-keys [:host :port :user :tls :starttls.enable :starttls.required])
+                    (assoc :connectiontimeout (str connect-timeout-ms)
+                           :timeout           (str read-timeout-ms))
+                    add-mail-args)
+        session (Session/getInstance (make-props sender props))]
+    (with-open [transport (.getTransport session ^String proto)]
+      (.connect transport ^String host (int (or port (if ssl 465 25))) ^String user ^String pass))))
+
 (mu/defn- test-smtp-settings :- SMTPStatus
   "Tests an SMTP configuration by attempting to connect and authenticate if an authenticated method is passed
   in `:security`."
-  [{:keys [host port user pass sender security], :as details} :- SMTPSettings]
+  [{:keys [sender security], :as details} :- SMTPSettings]
   (try
-    (let [ssl?    (= (keyword security) :ssl)
-          proto   (if ssl? "smtps" "smtp")
-          details (-> details
-                      (assoc :proto proto
-                             :connectiontimeout "1000"
-                             :timeout "4000")
-                      (add-ssl-settings security))
-          session (doto (Session/getInstance (make-props sender (add-mail-args details)))
-                    (.setDebug false))]
-      (with-open [transport (.getTransport session proto)]
-        (.connect transport host port user pass)))
+    (smtp-connect (add-ssl-settings details security) sender {:connect-timeout-ms 1000, :read-timeout-ms 4000})
     {::error nil}
     (catch Throwable e
       (log/errorf "Error testing SMTP connection: %s" (ex-message e))
@@ -316,30 +344,14 @@
         (assoc details :security working-security-type)
         initial-attempt))))
 
-(def ^:private smtp-check-timeout-ms
-  "Connect and read timeout of [[check-smtp-connection!]]."
-  "10000")
-
-(defn- smtp-connect!
-  "Connects and authenticates with `settings`, as [[smtp-settings]] returns them, then disconnects."
-  [{:keys [host port user pass from-address ssl] :as settings}]
-  (let [proto   (if ssl "smtps" "smtp")
-        props   (-> settings
-                    (select-keys [:host :port :user :tls :starttls.enable :starttls.required])
-                    (assoc :connectiontimeout smtp-check-timeout-ms
-                           :timeout           smtp-check-timeout-ms)
-                    add-mail-args)
-        session (Session/getInstance (make-props from-address props))]
-    (with-open [transport (.getTransport session ^String proto)]
-      (.connect transport ^String host (int (or port (if ssl 465 25))) ^String user ^String pass))))
-
-(defn check-smtp-connection!
+(defn check-smtp-connection
   "Connects and authenticates to the SMTP server that sends email, the custom one when it is active, then disconnects
   without sending anything. Throws when it can't."
   []
   (when-not (channel.settings/email-configured?)
     (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
-  (smtp-connect! (smtp-settings)))
+  (let [settings (smtp-settings)]
+    (smtp-connect settings (:from-address settings) {:connect-timeout-ms 10000, :read-timeout-ms 10000})))
 
 (defn- smtp->mb-setting
   "Convert a SMTP setting to a Metabase setting name."

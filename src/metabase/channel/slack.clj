@@ -160,14 +160,14 @@
      (and channel-name (contains? channel-names channel-name)))))
 
 (defn auth-test
-  "Calls Slack API `auth.test` with the saved token. Throws a Slack API error when Slack rejects the token, and returns
-  nil when no token is saved."
+  "Calls Slack API `auth.test` with the saved token, and returns nil when no token is saved. When Slack rejects the
+  token, marks it invalid and emails the admins, as every Slack call does, then throws."
   []
   (GET "auth.test"))
 
 (mu/defn conversation-info
-  "Calls Slack API `conversations.info` and returns the channel with ID `channel-id`. Throws a Slack API error, e.g.
-  `channel_not_found`, when Slack can't return it, and returns nil when no token is saved."
+  "Calls Slack API `conversations.info` and returns the channel with ID `channel-id`, or nil when no token is saved.
+  Throws a Slack API error, e.g. `channel_not_found`; a rejected token is marked invalid, as for [[auth-test]]."
   [channel-id :- ms/NonBlankString]
   (some-> (GET "conversations.info" :channel channel-id) :channel))
 
