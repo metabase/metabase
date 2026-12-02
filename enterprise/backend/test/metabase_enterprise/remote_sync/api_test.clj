@@ -743,21 +743,21 @@
                      :model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
         (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
         (mt/with-temporary-setting-values [remote-sync-type :read-only]
-               (testing "requests naming worktree are refused"
-                 (mt/user-http-request :crowberto :get 400 "ee/remote-sync/is-dirty"
-                                       (worktree.tu/worktree-request-options worktree-id)))
-               (testing "admin who checked out worktree works in main app, which keeps synced content read-only"
-                 (is (nil? (:worktree (mt/user-http-request :crowberto :get 200 "user/current"))))
-                 (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"}))
-               (testing "main app cannot push"
-                 (is (= "You can only push when using git-backed version control."
-                        (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"}))))
-               (testing "worktrees cannot be created or checked out"
-                 (is (= "Worktrees are only available with git-backed version control."
-                        (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
-                 (is (= "Worktrees are only available with git-backed version control."
-                        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
-                                              {:worktree_id worktree-id})))))))))
+          (testing "requests naming worktree are refused"
+            (mt/user-http-request :crowberto :get 400 "ee/remote-sync/is-dirty"
+                                  (worktree.tu/worktree-request-options worktree-id)))
+          (testing "admin who checked out worktree works in main app, which keeps synced content read-only"
+            (is (nil? (:worktree (mt/user-http-request :crowberto :get 200 "user/current"))))
+            (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"}))
+          (testing "main app cannot push"
+            (is (= "You can only push when using git-backed version control."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"}))))
+          (testing "worktrees cannot be created or checked out"
+            (is (= "Worktrees are only available with git-backed version control."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
+            (is (= "Worktrees are only available with git-backed version control."
+                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
+                                         {:worktree_id worktree-id})))))))))
 
 (deftest worktree-pulls-its-branch-test
   (remote-sync.tu/with-repository [url]
