@@ -558,7 +558,7 @@
                   :user_id   user-id
                   :client_id client-id
                   :scope     scope
-                  :expiry    (+ (u/now-epoch-ms) 3600000)})
+                  :expiry    (u/wallclock-ms-in 3600000)})
      token)))
 
 (deftest deactivated-user-bearer-token-is-refused-test

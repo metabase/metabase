@@ -1279,7 +1279,19 @@
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."
      [start-ms]
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
      (- (now-epoch-ms) start-ms)))
+
+#?(:clj
+   (defn wallclock-ms-in
+     "Return the wall-clock time `ms` milliseconds from now, in epoch milliseconds.
+     Use it for a time that leaves the process, such as a token expiry that is stored or sent, or a Quartz fire time.
+     For a timeout or cooldown that only this process checks use [[deadline-in]]: the wall clock can jump."
+     ^long [ms]
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (+ (now-epoch-ms) (long ms))))
 
 (defn group-by
   "(group-by first                  [[1 3]   [1 4]   [2 5]])   => {1 [[1 3] [1 4]], 2 [[2 5]]}

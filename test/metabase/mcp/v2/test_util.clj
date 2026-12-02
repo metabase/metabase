@@ -40,7 +40,7 @@
                         :user_id   (mt/user->id user)
                         :client_id client-id
                         :scope     (vec scopes)
-                        :expiry    (+ (u/now-epoch-ms) 3600000)})
+                        :expiry    (u/wallclock-ms-in 3600000)})
            (f {"authorization" (str "Bearer " token)})))))))
 
 (defn data-parts

@@ -3046,7 +3046,7 @@
                                       :user_id    user-id
                                       :client_id  client-id
                                       :scope      (json/encode scopes)
-                                      :expiry     (+ (u/now-epoch-ms) 3600000)
+                                      :expiry     (u/wallclock-ms-in 3600000)
                                       :created_at [:now]}))
             dynamic-id      (insert-client! "dynamic-legacy" "dynamic" legacy-scopes)
             static-id       (insert-client! "static-legacy" "static" legacy-scopes)

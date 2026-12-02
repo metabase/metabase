@@ -67,7 +67,7 @@
   :metabase/defsetting-must-specify-export                   {:level :warning}
   :metabase/defsetting-namespace                             {:level :warning}
   :metabase/discourage-dynamic-vars                          {:level :warning}
-  :metabase/discourage-wall-clock-duration                   {:level :warning}
+  :metabase/discourage-wall-clock-arithmetic                 {:level :warning}
   :metabase/dynamic-redefs-captured-proxy                    {:level :warning}
   :metabase/mbql-query-first-arg                             {:level :warning}
   :metabase/missing-test-expr-requires-in-cljs               {:level :warning}
@@ -388,7 +388,7 @@
 
   :discouraged-java-method
   {java.lang.System {currentTimeMillis {:level   :warning
-                                        :message "Measure durations with u/start-timer and u/since-ms, time out with u/deadline-in and u/deadline-passed?, use u/now-epoch-ms for timestamps that are stored, sent elsewhere or compared with an outside wall-clock time, and u/since-ms-wall-clock to measure from such a time."}}}
+                                        :message "Measure durations with u/start-timer and u/since-ms, time out with u/deadline-in and u/deadline-passed?, use u/now-epoch-ms for timestamps that are stored, sent elsewhere or compared with an outside wall-clock time, u/wallclock-ms-in for such a time in the future, and u/since-ms-wall-clock to measure from one."}}}
 
   :discouraged-namespace
   {camel-snake-kebab.core {:message "CSK is not Turkish-safe, use the versions in metabase.util instead."}
@@ -646,7 +646,8 @@
    clojure.core/require                                                                                                      hooks.clojure.core.require/lint-require
    clojure.core/requiring-resolve                                                                                            hooks.clojure.core.require/lint-requiring-resolve
    clojure.core/with-redefs                                                                                                  hooks.clojure.core.with-redefs/lint-with-redefs
-   clojure.core/-                                                                                                            hooks.metabase.util.timing/discourage-wall-clock-duration
+   clojure.core/+                                                                                                            hooks.metabase.util.timing/discourage-wall-clock-arithmetic
+   clojure.core/-                                                                                                            hooks.metabase.util.timing/discourage-wall-clock-arithmetic
    clojure.test/deftest                                                                                                      hooks.clojure.test/deftest
    clojure.test/is                                                                                                           hooks.clojure.test/is
    clojure.test/testing                                                                                                      hooks.clojure.test/testing

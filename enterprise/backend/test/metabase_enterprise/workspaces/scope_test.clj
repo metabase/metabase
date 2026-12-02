@@ -91,7 +91,7 @@
         (oidc.store/save-access-token (:token-store (oauth-server/get-provider)) token
                                       (str (mt/user->id :crowberto)) client-id
                                       [api-scope.workspace-manager/workspace-manager]
-                                      (+ (u/now-epoch-ms) (* 60 60 1000)) nil)
+                                      (u/wallclock-ms-in (* 60 60 1000)) nil)
         (try
           (f {:headers {"authorization" (str "Bearer " token)}})
           (finally

@@ -27,6 +27,7 @@
                                 :main-without-gen-class                                    1
                                 :metabase/change-log-raw-write                             8
                                 :metabase/discourage-dynamic-vars                          280
+                                :metabase/discourage-wall-clock-arithmetic                 2
                                 :metabase/modules                                          15
                                 :metabase/namespace-name                                   3
                                 :metabase/validate-defendpoint-has-response-schema         327

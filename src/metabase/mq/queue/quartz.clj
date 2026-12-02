@@ -213,7 +213,7 @@
               (q.impl/handle-batch-failure-policy!
                queue payload attempt result
                #(schedule-message-trigger! scheduler queue payload next-attempt
-                                           (Date. (long (+ (u/now-epoch-ms) (retry-delay-ms next-attempt)))))
+                                           (Date. (u/wallclock-ms-in (retry-delay-ms next-attempt))))
                (constantly nil))))))
       ;; `with-slot` has returned, so the slot is already released — and a freed slot is invisible to
       ;; Quartz's acquire loop, which may be parked for up to `idleWaitTime` with this queue filtered

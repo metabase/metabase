@@ -2677,7 +2677,7 @@
                             :user_id   (mt/user->id user)
                             :client_id client-id
                             :scope     (vec scopes)
-                            :expiry    (+ (u/now-epoch-ms) (* 60 60 1000))}
+                            :expiry    (u/wallclock-ms-in (* 60 60 1000))}
                            overrides)))
 
 (defn- checkbox-states

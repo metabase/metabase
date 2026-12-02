@@ -1418,8 +1418,7 @@
         (let [current-fp    (#'task.complexity-score/current-fingerprint)
               ;; 1 hour ago — older than the 30-minute TTL, so this claim is treated as orphaned.
               expired-claim (pr-str {:fingerprint current-fp
-                                     :claimed-at (- (u/now-epoch-ms)
-                                                    (* 60 60 1000))})
+                                     :claimed-at (u/wallclock-ms-in (- (* 60 60 1000)))})
               scoring-ran?  (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
