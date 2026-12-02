@@ -58,7 +58,6 @@ import type * as LibMetric from "metabase-lib/metric";
 import type { Card as CardType, MathOperator } from "metabase-types/api";
 
 import { MetricTabContent, isRealTab } from "../MetricTabContent";
-import type { PillActions } from "../explorer_v2/DefinitionEditor";
 import {
   MetricsList,
   useMetrics,
@@ -100,6 +99,7 @@ import {
 
 import { DefinitionEditor } from "./DefinitionEditor";
 import { DimensionsPanel } from "./DimensionsPanel";
+import { MappingCanvas } from "./MappingCanvas";
 import { MissingMeasures } from "./MissingMeasures";
 import {
   DEFAULT_EXAMPLE_ID,
@@ -121,11 +121,6 @@ const NEW = "new";
 const EXAMPLE = "example-";
 
 // The three ways "Filters by dimension" offers to filter a pill.
-const PILL_ACTIONS: { value: PillActions; label: string }[] = [
-  { value: "inline", label: "Inline icon" },
-  { value: "menu", label: "Pill menu" },
-  { value: "chip", label: "Hover chip" },
-];
 
 const OP_TO_MATH: Record<Op, MathOperator> = {
   "+": "+",
@@ -304,7 +299,7 @@ export function MetricCreationPrototype() {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const [view, setView] = useState<"list" | "metric">("metric");
-  const [pillActions, setPillActions] = useState<PillActions>("inline");
+  const [mappingView, setMappingView] = useState("sidebar");
   /** The segment catalog, with the ones created here. */
   const [segments, setSegments] = useState<Segment[]>(SEGMENTS);
   const tableOf = (id: string) => TABLES[sources.nameOf(id)];
@@ -360,14 +355,13 @@ export function MetricCreationPrototype() {
         </Group>
         <Group gap="sm" wrap="nowrap">
           <SegmentedControl
-            value={pillActions}
-            onChange={(value) =>
-              setPillActions(
-                PILL_ACTIONS.find((option) => option.value === value)?.value ??
-                  "inline",
-              )
-            }
-            data={PILL_ACTIONS}
+            aria-label="Dimension mapping experience"
+            value={mappingView}
+            onChange={setMappingView}
+            data={[
+              { value: "sidebar", label: "Sidebar" },
+              { value: "canvas", label: "Mapping canvas" },
+            ]}
           />
           <SegmentedControl
             value={view}
@@ -422,7 +416,7 @@ export function MetricCreationPrototype() {
               param && setSaved((prev) => ({ ...prev, [param]: draft }))
             }
             onCancelNew={() => setView("list")}
-            pillActions={pillActions}
+            mappingView={mappingView}
             segments={segments}
             onCreateSegment={(segment) =>
               setSegments((prev) => [...prev, segment])
@@ -448,11 +442,11 @@ function MetricEditorPage({
   resolver,
   onSave,
   onCancelNew,
-  pillActions,
+  mappingView,
   segments,
   onCreateSegment,
 }: {
-  pillActions: PillActions;
+  mappingView: string;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
   cardId: CardType["id"] | undefined;
@@ -566,12 +560,23 @@ function MetricEditorPage({
       {isRealTab(tab) && !isNew && (
         <MetricTabContent tab={tab} cardId={cardId} />
       )}
+      {tab === "Definition" && mappingView === "canvas" && (
+        <Card withBorder shadow="none" p={0} h={720}>
+          <MappingCanvas
+            components={pillsOf(draft, resolver)}
+            matching={matching}
+            onChange={setMatching}
+          />
+        </Card>
+      )}
       <Card
         withBorder
         shadow="none"
         p={0}
         h={720}
-        display={tab === "Definition" ? undefined : "none"}
+        display={
+          tab === "Definition" && mappingView === "sidebar" ? undefined : "none"
+        }
       >
         <EmbeddedExplorer
           sidePanel={
@@ -590,7 +595,6 @@ function MetricEditorPage({
           nameOf={nameOf}
           resolver={resolver}
           filterProblem={filterProblem}
-          pillActions={pillActions}
           segments={segments}
           onCreateSegment={onCreateSegment}
           onChange={setDraft}
@@ -676,14 +680,12 @@ function EmbeddedExplorer({
   nameOf,
   resolver,
   filterProblem,
-  pillActions,
   segments,
   onCreateSegment,
   onChange,
   sidePanel,
 }: {
   sidePanel: ReactNode;
-  pillActions: PillActions;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
   draft: MetricDraft;
@@ -829,7 +831,6 @@ function EmbeddedExplorer({
             measureItems={items}
             measureName={nameOf}
             filtersForTerm={filtersForTerm}
-            pillActions={pillActions}
             segmentName={(filter) => segmentOf(filter)?.name}
             segmentFilter={(filter) => segmentOf(filter)?.conditions.join(", ")}
             canNameFilter={(id) => tableOf(id) != null}

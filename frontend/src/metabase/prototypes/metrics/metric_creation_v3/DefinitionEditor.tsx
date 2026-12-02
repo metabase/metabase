@@ -5,9 +5,7 @@ import {
   Box,
   Button,
   Group,
-  HoverCard,
   Icon,
-  Menu,
   Popover,
   Stack,
   Text,
@@ -15,7 +13,6 @@ import {
   Tooltip,
 } from "metabase/ui";
 
-import type { PillActions } from "../explorer_v2/DefinitionEditor";
 import S from "../explorer_v2/Explorer.module.css";
 import { type BarItem, InlineSuggest, TokenBar } from "../explorer_v2/TokenBar";
 import {
@@ -51,7 +48,6 @@ export function DefinitionEditor({
   measureName,
   filtersForTerm,
   extraProblem,
-  pillActions,
   segmentName,
   segmentFilter,
   canNameFilter,
@@ -70,7 +66,6 @@ export function DefinitionEditor({
   ) => BarItem[];
   /** A problem with the filters, shown once the formula itself is fine. */
   extraProblem?: FormulaProblem | null;
-  pillActions: PillActions;
   /** The segment's name, if the pill's filter is one. */
   segmentName: (filter: string) => string | undefined;
   /** What a segment filters, for its tooltip. */
@@ -336,7 +331,7 @@ export function DefinitionEditor({
     }
 
     const name = measureName(token.measureId);
-    const pill = (
+    return (
       <span
         className={cx(S.pill, {
           [S.selected]: isSelected,
@@ -360,38 +355,6 @@ export function DefinitionEditor({
               }}
             />
           </span>
-        ) : pillActions === "menu" ? (
-          <Menu position="bottom-start" offset={8}>
-            <Menu.Target>
-              <button
-                className={cx(S.seg, S.segMeasure, {
-                  [S.partSelected]: selectedPart === "measure",
-                })}
-              >
-                {name}
-              </button>
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Item
-                leftSection={<Icon name="filter" />}
-                onClick={() => startFilter(token.key)}
-              >
-                {`Filter ${name}`}
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<Icon name="refresh" />}
-                onClick={() => setEditing({ key: token.key, part: "measure" })}
-              >
-                Replace
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<Icon name="close" />}
-                onClick={() => removeToken(token.key)}
-              >
-                Remove
-              </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
         ) : (
           <button
             className={cx(S.seg, S.segMeasure, {
@@ -474,7 +437,7 @@ export function DefinitionEditor({
             </span>
           ),
         )}
-        {pillActions === "inline" && !isHost && (
+        {!isHost && (
           <Tooltip label={`Filter ${name}`}>
             <button
               className={S.pillAction}
@@ -501,30 +464,6 @@ export function DefinitionEditor({
           }}
         />
       </span>
-    );
-    if (pillActions !== "chip") {
-      return pill;
-    }
-    return (
-      <HoverCard
-        position="bottom-start"
-        offset={2}
-        openDelay={150}
-        closeDelay={100}
-        disabled={isHost || editing?.key === token.key}
-      >
-        <HoverCard.Target>{pill}</HoverCard.Target>
-        <HoverCard.Dropdown className={S.filterChipDropdown}>
-          <button
-            className={S.filterChip}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => startFilter(token.key)}
-          >
-            <Icon name="filter_plus" size={12} />
-            Filter
-          </button>
-        </HoverCard.Dropdown>
-      </HoverCard>
     );
   };
 
