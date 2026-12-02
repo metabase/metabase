@@ -4,7 +4,6 @@ import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 
 const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
 
-const DATA_ACCESS_PERMISSION_INDEX = 0;
 const DATA_MODEL_PERMISSION_INDEX = 3;
 const DETAILS_PERMISSION_INDEX = 4;
 
@@ -24,7 +23,7 @@ describe("scenarios > admin > permissions > data management permissions", () => 
 
     cy.visit(`/admin/permissions/data/database/${SAMPLE_DB_ID}`);
     // Change permission
-    H.modifyPermission("All Users", DATA_ACCESS_PERMISSION_INDEX, "Granular");
+    H.modifyPermission("All Users", DATA_MODEL_PERMISSION_INDEX, "Granular");
     H.modifyPermission("Orders", DATA_MODEL_PERMISSION_INDEX, "Yes");
 
     savePermissionsGraph();
