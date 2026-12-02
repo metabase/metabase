@@ -43,7 +43,7 @@ import {
   trackBranchSwitched,
   trackRemoteSyncSettingsChanged,
 } from "../../analytics";
-import { DEFAULT_AUTO_IMPORT_RATE_MINUTES } from "../../constants";
+import { getIsRemoteSyncReadOnly } from "../../selectors";
 import type { SettingsFormValues } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
@@ -85,6 +85,7 @@ type SettingsFormProps = {
 
 export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const savedType = useSetting("remote-sync-type");
   const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
   const { data: library, isLoading: isLoadingLibrary } =
     useGetLibraryCollectionQuery();
@@ -111,7 +112,9 @@ export function SettingsForm(props: SettingsFormProps) {
     <LoadedSettingsForm
       {...props}
       library={library}
-      hasUnpushedChanges={dirtyState?.is_dirty !== false}
+      hasUnpushedChanges={
+        savedType === "read-write" && dirtyState?.is_dirty !== false
+      }
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
     />
@@ -249,9 +252,7 @@ function PageFormBody({
   hasUnpushedChanges,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
-  const autoImportRate =
-    useSetting("remote-sync-auto-import-rate") ??
-    DEFAULT_AUTO_IMPORT_RATE_MINUTES;
+  const autoImportRate = useSetting("remote-sync-auto-import-rate");
 
   return (
     <Form>
@@ -379,7 +380,7 @@ function CollectionsSection({
 
 function ActionsSection() {
   const isEnabled = useSetting("remote-sync-enabled");
-  const syncType = useSetting("remote-sync-type");
+  const isReadOnly = useSelector(getIsRemoteSyncReadOnly);
 
   if (!isEnabled) {
     return null;
@@ -388,7 +389,7 @@ function ActionsSection() {
   return (
     <>
       <Divider />
-      {syncType === "read-only" && (
+      {isReadOnly && (
         <>
           <ActionRow
             title={t`Pull changes now`}
