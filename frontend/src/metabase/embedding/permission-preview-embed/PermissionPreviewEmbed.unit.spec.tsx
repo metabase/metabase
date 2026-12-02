@@ -20,14 +20,19 @@ jest.mock("embedding-sdk-bundle/components/public/ComponentProvider", () => ({
 jest.mock("./PermissionPreviewEmbedContent", () => ({
   PermissionPreviewEmbedContent: ({
     initialItem,
+    missingItem,
     onNavigate,
   }: {
     initialItem: string;
+    missingItem: string | null;
     onNavigate: (item: string) => void;
   }) => (
-    <button onClick={() => onNavigate("dashboard/3")}>
-      Preview of {initialItem}
-    </button>
+    <>
+      <button onClick={() => onNavigate("dashboard/3")}>
+        Preview of {initialItem}
+      </button>
+      {missingItem && <p>Missing {missingItem}</p>}
+    </>
   ),
 }));
 
@@ -145,6 +150,18 @@ describe("PermissionPreviewEmbed", () => {
         authConfig: { metabaseInstanceUrl: `${PARENT_ORIGIN}/metabase` },
       }),
     );
+  });
+
+  it("tells the preview's content about an item the server says doesn't exist", async () => {
+    const { parent } = setup();
+    receiveToken(parent);
+    fetchMock.get("path:/api/card/12", 404);
+
+    await act(async () => {
+      await window.fetch("/api/card/12");
+    });
+
+    expect(await screen.findByText("Missing question/12")).toBeVisible();
   });
 
   it("tells the person a write was refused because the preview is read-only", async () => {
