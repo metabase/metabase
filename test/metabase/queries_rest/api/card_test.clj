@@ -6539,9 +6539,9 @@
       (testing "creating a new product analysis card"
         (let [mp (mt/metadata-provider)
               base-query (lib/query mp (lib.metadata/table mp (u/the-id (mt/id :orders))))
-              user-id-field (lib.metadata.column/column-unique-key
-                             (m/find-first (comp #{"USER_ID"} :name)
-                                           (lib/returned-columns base-query)))
+              user-id-column (m/find-first (comp #{"USER_ID"} :name)
+                                           (lib/returned-columns base-query))
+              user-id-field (lib.metadata.column/column-unique-key user-id-column)
               created-at-field (lib.metadata.column/column-unique-key
                                 (m/find-first (comp #{"CREATED_AT"} :name)
                                               (lib/returned-columns base-query)))
@@ -6556,7 +6556,8 @@
                        (dissoc :dataset_query)
                        (assoc :type "product-analysis"
                               :product_analysis analysis))
-              {:keys [id] :as response} (mt/user-http-request :rasta :post 200 "card" card)]
+              {:keys [id] :as response} (mt/user-http-request :rasta :post 200 "card" card)
+              db-card (t2/select-one :model/Card :id id)]
           (is (=? {:type "product-analysis"
                    :dataset_query {:lib/type "mbql/query"}
                    :product_analysis {:kind "habit"
@@ -6571,12 +6572,25 @@
                                       :columns.timestamp created-at-field
                                       :habit.values :count
                                       :granularity :day}}
-                  (t2/select-one :model/Card :id id)))
+                  db-card))
           (testing "updating that card"
             (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
                                   {:product_analysis (assoc analysis :granularity :week)})
-            (is (= :week
-                   (:granularity (t2/select-one-fn :product_analysis :model/Card :id id)))))
+            (let [db-card2 (t2/select-one :model/Card :id id)]
+              (is (= :week (:granularity (:product_analysis db-card2))))
+              (is (not= (:dataset_query db-card) (:dataset_query db-card2)))
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
+                                    {:name "haha"})
+              (testing "with habit.active"
+                (let [active {:name "something" :conditions [(lib/!= user-id-column 999215)]}
+                      card2 (assoc-in db-card2 [:product_analysis :habit.active] active)
+                      response (mt/user-http-request :crowberto :put 200
+                                                     (str "card/" (:id response)) card2)
+                      db-card3 (t2/select-one :model/Card :id id)]
+                  (is (=? ["expression" {:effective-type "type/Boolean"} "something"]
+                          (-> (:dataset_query response) :stages first :filters second)))
+                  (is (=? [:expression {:effective-type :type/Boolean} "something"]
+                          (-> (:dataset_query db-card3) :stages first :filters second)))))))
           (testing "creating a bogus card"
             (mt/user-http-request :rasta :post 400 "card"
                                   (assoc-in card [:product_analysis :kind] "determination"))

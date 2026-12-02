@@ -361,6 +361,11 @@
   [m]
   (perf/update-keys m ->snake_case_en))
 
+(defn kebab-keys
+  "Convert the top-level keys in a map to `snake_case`."
+  [m]
+  (perf/update-keys m ->kebab-case-en))
+
 (defn kebab->snake-keys
   "Convert the top-level kebab-case keys in a map to snake_case by replacing hyphens.
   Preserves camelCase and other formatting."

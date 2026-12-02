@@ -24,6 +24,7 @@
    [:type       [:ref ::lib.schema.common/keyword]]
    [:dimensions [:sequential [:ref ::drill.dimension]]]])
 
+;; TODO: use this from lib.schema instead
 (mr/def ::analysis-state
   [:map {:decode/normalize lib.schema.common/normalize-map}
    [:kind         [:ref ::lib.schema.common/keyword]]
@@ -31,6 +32,7 @@
    [:drill        {:optional true} [:maybe [:ref ::drill]]]
    [:habit.values {:optional true} [:ref ::lib.schema.common/keyword]]
    [:habit.active {:optional true} [:maybe [:map {:decode/normalize lib.schema.common/normalize-map}
+                                            [:name :string]
                                             [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]]]]])
 
 (defn- named [aggregation column-name]
@@ -117,12 +119,13 @@
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
   (let [base-query (add-events base-query
                                (cond-> {}
-                                 habit-active (assoc "habit.active" (:conditions habit-active))))
+                                 habit-active (assoc (:name habit-active)
+                                                     (:conditions habit-active))))
         timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
         person-column (column/column-with-unique-key base-query person-column-key)
         actors-query (-> base-query
                          (cond-> habit-active
-                           (lib/filter (lib/expression-ref base-query "habit.active")))
+                           (lib/filter (lib/expression-ref base-query (:name habit-active))))
                          (lib/aggregate (named (lib/distinct
                                                 (lib/with-temporal-bucket timestamp-column granularity))
                                                "periods"))

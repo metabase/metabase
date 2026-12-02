@@ -851,10 +851,9 @@
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:habit.values {:optional? true :decode/normalize keyword} [:enum :count :percent]]
-   ;; TODO: this is not being actually treated as optional
-   ;; [:habit.active {:optional? true} [:maybe
-   ;;                                   [:map
-   ;;                                    [:conditions [:sequential {:min 1}
-   ;;                                                  ::expression/boolean]]]]]
+   [:habit.values {:optional true :decode/normalize keyword} [:enum :count :percent]]
+   [:habit.active {:optional true} [:map
+                                    [:name :string]
+                                    [:conditions [:sequential {:min 1}
+                                                  ::expression/boolean]]]]
    [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]])
