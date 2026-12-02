@@ -7,6 +7,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
+   [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :as premium-features]
    [metabase.session.db :as session.db]
@@ -47,8 +48,8 @@
 ;; The rows only: batched, no checks, no events.
 
 (mu/defn create-permission-preview-sessions! :- [:sequential ::session.schema/permission-preview-session]
-  "Insert the previews `rows` and return them as stored. Publishes no event: a preview's audit row is written by the
-  request that starts it."
+  "Insert the previews `rows` and return them as stored. Publishes no event: `start-preview!` publishes the
+  preview's audit event."
   [rows :- [:sequential ::session.schema/permission-preview-session.create]]
   (app-db/create-batched! :model/PermissionPreviewSession rows {}))
 
@@ -85,7 +86,7 @@
                             [:token      :string]
                             [:expires_at ms/TemporalInstant]]
   "Start a preview as the User `user-id` for the admin `admin-user-id`, whose live Session has the hashed key
-  `admin-session-key-hash`, and return it with its token, which is shown only here."
+  `admin-session-key-hash`, publish the audit event, and return it with its token, which is shown only here."
   [{:keys [user-id admin-user-id admin-session-key-hash]} :- [:map {:closed true}
                                                               [:user-id                ::lib.schema.id/user]
                                                               [:admin-user-id          ::lib.schema.id/user]
@@ -100,6 +101,8 @@
                                                                 :admin_user_id    admin-user-id
                                                                 :admin_session_id admin-session-id
                                                                 :expires_at       expires-at}])]
+    (events/publish-event! :event/permission-preview-start
+                           {:user-id admin-user-id, :model :model/User, :model-id user-id})
     {:id id, :token token, :expires_at expires-at}))
 
 (mu/defn end-preview! :- ms/IntGreaterThanOrEqualToZero

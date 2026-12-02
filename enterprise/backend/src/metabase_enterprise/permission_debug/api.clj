@@ -5,7 +5,6 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.events.core :as events]
    [metabase.session.core :as session]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]))
@@ -102,14 +101,9 @@
                          [:user_id ms/PositiveInt]]
    request]
   (check-session-can-start-preview! request)
-  (let [preview (session/start-preview! {:user-id                user_id
-                                         :admin-user-id          api/*current-user-id*
-                                         :admin-session-key-hash (:metabase/authed-session-key-hash request)})]
-    (events/publish-event! :event/permission-preview-start
-                           {:user-id  api/*current-user-id*
-                            :model    :model/User
-                            :model-id user_id})
-    preview))
+  (session/start-preview! {:user-id                user_id
+                           :admin-user-id          api/*current-user-id*
+                           :admin-session-key-hash (:metabase/authed-session-key-hash request)}))
 
 (api.macros/defendpoint :delete "/preview/session/:id" :- ::api/generic-204-no-content
   "End the preview `id` that the current admin started."
