@@ -59,6 +59,11 @@ describe("getSupportedCardsForSubscriptions", () => {
           visualization_settings: { "card.title": "Orders - West" },
         }),
         createMockDashboardCard({ id: 3, card }),
+        createMockDashboardCard({
+          id: 4,
+          card,
+          visualization_settings: { "card.title": "" },
+        }),
       ],
     });
 
@@ -67,6 +72,7 @@ describe("getSupportedCardsForSubscriptions", () => {
     expect(result.map(({ name }) => name)).toEqual([
       "Orders - East",
       "Orders - West",
+      "Orders",
       "Orders",
     ]);
   });
