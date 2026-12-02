@@ -492,3 +492,24 @@
         (testing "the unencrypted marker an older version's remove-encryption writes to value alone"
           (t2/update! (t2/table-name :model/Setting) :key "encryption-check" {:value "unencrypted"})
           (is (= :absent (mdb/encryption-check-status))))))))
+
+(deftest setup-db-in-non-public-postgres-schema-test
+  (testing "a fresh Postgres app DB installs into its connection's schema, ignoring another install in `public`"
+    (mt/test-driver :postgres
+      (mt/with-temp-empty-app-db [conn :postgres]
+        (let [exec!   #(jdbc/execute! {:connection conn} [%])
+              db-name (:current_database (first (jdbc/query {:connection conn} ["SELECT current_database()"])))
+              tables  (fn [schema]
+                        (into #{} (map :table_name)
+                              (jdbc/query {:connection conn}
+                                          ["SELECT table_name FROM information_schema.tables WHERE table_schema = ?"
+                                           schema])))]
+          (exec! "CREATE TABLE public.databasechangelog (id varchar(255))")
+          (exec! "CREATE TABLE public.core_user (id integer)")
+          (exec! "CREATE SCHEMA metabase_app")
+          ;; every connection setup-db! opens, and this one
+          (exec! (format "ALTER DATABASE \"%s\" SET search_path TO metabase_app" db-name))
+          (exec! "SET search_path TO metabase_app")
+          (mdb.setup/setup-db! :postgres (mdb.connection/data-source))
+          (is (= #{"databasechangelog" "core_user"} (tables "public")))
+          (is (every? (tables "metabase_app") ["databasechangelog" "core_user" "report_card" "setting"])))))))
