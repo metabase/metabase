@@ -535,7 +535,9 @@ describe("App", () => {
       async (_userDescription, user) => {
         setupNotebookWithNativePreview(user);
         await userEvent.click(await screen.findByLabelText("View SQL"));
-        await screen.findByTestId("native-query-preview-sidebar");
+        expect(
+          await screen.findByTestId("native-query-preview-sidebar"),
+        ).toBeVisible();
         await waitFor(() =>
           expect(
             fetchMock.callHistory.calls("path:/api/session/properties"),
