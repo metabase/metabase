@@ -396,9 +396,9 @@
   "A background check for the tests. `refresh` returns the result to store; `:run` turns the stored result into one
   item, or reports that nothing is stored yet."
   [refresh & {:as overrides}]
-  (fake-check (merge {:id      :read-only-connections
+  (fake-check (merge {:id      :supported-version
                       :refresh refresh
-                      :run     #(if-let [{:keys [status message]} (health-checks/stored-result :read-only-connections)]
+                      :run     #(if-let [{:keys [status message]} (health-checks/stored-result :supported-version)]
                                   [{:status (keyword status), :message message}]
                                   [{:status :unknown, :message "Not checked yet"}])}
                      overrides)))
@@ -414,22 +414,22 @@
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results nil]
       (let [calls (atom 0)]
-        (with-redefs [health-checks/checks {:read-only-connections (background-check (writable-refresh calls))
-                                            :https-redirect        (fake-check)}]
+        (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh calls))
+                                            :https-redirect    (fake-check)}]
           (testing "before the first refresh, the background check has no stored result"
             (is (=? [{:id :https-redirect}
-                     {:id :read-only-connections, :status :unknown, :items [{:message "Not checked yet"}]}]
+                     {:id :supported-version, :status :unknown, :items [{:message "Not checked yet"}]}]
                     (health-checks/run-checks)))
             (is (true? (health-checks/background-check-without-result?))))
           (testing "refreshes the background check, then runs every check"
             (is (=? [{:id :https-redirect, :status :pass}
-                     {:id :read-only-connections, :status :fail, :items [{:message "The connection user can write"}]}]
+                     {:id :supported-version, :status :fail, :items [{:message "The connection user can write"}]}]
                     (health-checks/refresh-and-run-checks)))
             (is (= 1 @calls))
             (is (false? (health-checks/background-check-without-result?))))
           (testing "a run without a refresh reads the stored result, with the time of the refresh"
             (let [stored-at (t/offset-date-time (get-in (settings/security-center-health-check-results)
-                                                        [:read-only-connections :checked_at]))
+                                                        [:supported-version :checked_at]))
                   [_ check] (health-checks/run-checks)]
               (is (=? {:status :fail, :items [{:message "The connection user can write"}]} check))
               (is (t/= stored-at (:checked_at check)))
@@ -438,10 +438,22 @@
 (deftest refresh-that-throws-keeps-the-stored-result-test
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results nil]
-      (with-redefs [health-checks/checks {:read-only-connections (background-check (writable-refresh (atom 0)))}]
+      (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh (atom 0)))}]
         (health-checks/refresh-and-run-checks))
-      (with-redefs [health-checks/checks {:read-only-connections
+      (with-redefs [health-checks/checks {:supported-version
                                           (background-check #(throw (ex-info "the database is gone" {})))}]
+        (is (=? [{:status :fail, :items [{:message "The connection user can write"}]}]
+                (health-checks/refresh-and-run-checks)))))))
+
+(deftest refresh-that-times-out-keeps-the-stored-result-test
+  (mt/with-premium-features #{:admin-security-center}
+    (mt/with-temporary-setting-values [security-center-health-check-results nil]
+      (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh (atom 0)))}]
+        (health-checks/refresh-and-run-checks))
+      (with-redefs [health-checks/refresh-timeout-ms 100
+                    health-checks/checks             {:supported-version
+                                                      (background-check #(do (Thread/sleep 5000)
+                                                                             {:status :pass, :message "Read-only"}))}]
         (is (=? [{:status :fail, :items [{:message "The connection user can write"}]}]
                 (health-checks/refresh-and-run-checks)))))))
 
@@ -449,8 +461,8 @@
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results nil]
       (let [calls (atom 0)]
-        (with-redefs [health-checks/checks {:read-only-connections (background-check (writable-refresh calls)
-                                                                                     :applicable? (constantly false))}]
+        (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh calls)
+                                                                                 :applicable? (constantly false))}]
           (is (= [] (health-checks/refresh-and-run-checks)))
           (is (zero? @calls))
           (is (false? (health-checks/background-check-without-result?))
@@ -460,12 +472,40 @@
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results {:https-redirect {:result     {:n 1}
                                                                                               :checked_at "2026-11-01T00:00:00Z"}}]
-      (with-redefs [health-checks/checks {:read-only-connections (background-check (writable-refresh (atom 0)))}]
+      (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh (atom 0)))}]
         (health-checks/refresh-and-run-checks)
         (is (= {:n 1} (health-checks/stored-result :https-redirect)))
         (is (= {:status "fail", :message "The connection user can write"}
-               (health-checks/stored-result :read-only-connections))
+               (health-checks/stored-result :supported-version))
             "the stored result is read back from JSON: keywords that are values come back as strings")))))
+
+(deftest refreshing-test
+  (mt/with-premium-features #{:admin-security-center}
+    (mt/with-temporary-setting-values [security-center-health-check-results              nil
+                                       security-center-health-check-refresh-started-at nil]
+      (let [during (atom nil)]
+        (with-redefs [health-checks/checks {:supported-version
+                                            (background-check
+                                             (fn []
+                                               (reset! during {:refreshing? (health-checks/refreshing?)
+                                                               :started-at  (settings/security-center-health-check-refresh-started-at)})
+                                               ((writable-refresh (atom 0)))))}]
+          (is (false? (health-checks/refreshing?)))
+          (health-checks/refresh-and-run-checks)
+          (testing "while the refresh runs, it is refreshing and its start time is stored"
+            (is (=? {:refreshing? true, :started-at some?} @during)))
+          (testing "the end of the refresh clears its start time"
+            (is (nil? (settings/security-center-health-check-refresh-started-at)))
+            (is (false? (health-checks/refreshing?)))))))))
+
+(deftest refreshing-elsewhere-test
+  (mt/with-premium-features #{:admin-security-center}
+    (testing "a start time stored by another node counts as refreshing"
+      (mt/with-temporary-setting-values [security-center-health-check-refresh-started-at (t/offset-date-time)]
+        (is (true? (health-checks/refreshing?)))))
+    (testing "a start time older than an hour is a refresh that never ended, not a running one"
+      (mt/with-temporary-setting-values [security-center-health-check-refresh-started-at (t/minus (t/offset-date-time) (t/hours 2))]
+        (is (false? (health-checks/refreshing?)))))))
 
 (defn- lock-timeout
   "Throws what the cluster lock throws when another process holds `lock-name` past the timeout."
@@ -479,7 +519,7 @@
   (mt/with-premium-features #{:admin-security-center}
     (mt/with-temporary-setting-values [security-center-health-check-results nil]
       (let [calls (atom 0)]
-        (with-redefs [health-checks/checks {:read-only-connections (background-check (writable-refresh calls))}]
+        (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh calls))}]
           (health-checks/refresh-and-run-checks)
           (testing "when another process holds the refresh lock, the checks run on the stored result without a refresh"
             (mt/with-dynamic-fn-redefs [cluster-lock/do-with-detached-cluster-lock
@@ -496,7 +536,7 @@
 (deftest refresh-skips-a-recent-refresh-test
   (mt/with-premium-features #{:admin-security-center}
     (let [calls (atom 0)]
-      (with-redefs [health-checks/checks {:read-only-connections (background-check (writable-refresh calls))}]
+      (with-redefs [health-checks/checks {:supported-version (background-check (writable-refresh calls))}]
         (mt/with-temporary-setting-values [security-center-health-check-results nil]
           (testing "without a stored result, the refresh runs"
             (health-checks/refresh-and-run-checks {:skip-if-refreshed-within (t/minutes 5)})
@@ -509,8 +549,8 @@
             (health-checks/refresh-and-run-checks)
             (is (= 2 @calls))))
         (mt/with-temporary-setting-values [security-center-health-check-results
-                                           {:read-only-connections {:result     {:status "pass", :message "Read-only"}
-                                                                    :checked_at "2026-01-01T00:00:00Z"}}]
+                                           {:supported-version {:result     {:status "pass", :message "Read-only"}
+                                                                :checked_at "2026-01-01T00:00:00Z"}}]
           (testing "a stored result older than the duration does not skip the refresh"
             (is (=? [{:status :fail}]
                     (health-checks/refresh-and-run-checks {:skip-if-refreshed-within (t/minutes 5)})))

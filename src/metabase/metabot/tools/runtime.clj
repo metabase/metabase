@@ -26,6 +26,7 @@
    [malli.util :as mut]
    [metabase.api-scope.core :as api-scope]
    [metabase.config.core :as config]
+   [metabase.lib-be.core :as lib-be]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.shared :as shared]
@@ -121,7 +122,7 @@
    [:failure [:map {:closed true}
               [:output :string]
               [:error  [:map {:closed true}
-                        [:class        [:enum :validation :recoverable :unrecoverable]]
+                        [:class        ::tools.error/error-class]
                         [:code         :keyword]
                         [:user-message {:optional true} :string]]]]]])
 
@@ -360,23 +361,21 @@
 
 ;;; ------------------------------------------------ Rendering -----------------------------------------------------
 
-(def ^:private undeclared-failure-sentence
-  "How the model's text about an ordinary exception that no tool declared starts, and all that a later
-  turn replays of it (see [[replay-text]])."
-  "This call failed with an unexpected error.")
-
 (defn- unrecoverable-output
   "What the model is told about an unrecoverable failure, which never includes the failure's own text.
 
   `:internal` is an ordinary exception that no tool declared. The agent loop can carry on after one,
-  so the model is told to try another way rather than make the same call again.
+  so the model is told to try another way rather than make the same call again. That instruction
+  ends at the user's next message, when the cause may be gone, so a later turn replays the text
+  as it was sent.
 
   For any other code the user is shown the real error on another channel, so the model's job is to
   stop rather than to explain. The code is safe to include because it is ours, a closed vocabulary
   we wrote, and it gives the model something stable to refer to if it says anything at all."
   [code]
   (if (undeclared? code)
-    (str undeclared-failure-sentence " Don't retry the same call. Try another approach, or tell the user it failed.")
+    (str "This call failed with an unexpected error. Don't retry the same call before the user's next message: "
+         "try another approach, or tell the user it failed.")
     (str "This call failed and the user was shown the error (" code "). Don't retry it.")))
 
 (def ^:private leak-patterns
@@ -433,17 +432,6 @@
      :error  (cond-> {:class class :code code}
                user-message (assoc :user-message user-message))}))
 
-(defn replay-text
-  "The text that a later turn replays to the model for the failure [[::outcome]] `outcome`.
-
-  An ordinary exception that no tool declared replays as one neutral sentence. Its live text also
-  tells the model not to make the same call again, and that holds only for the turn that failed: by a
-  later turn the cause may be gone. Every other failure replays the text the model read live."
-  [{:keys [output error]}]
-  (if (undeclared? (:code error))
-    undeclared-failure-sentence
-    output))
-
 ;;; ------------------------------------------------ Invocation ----------------------------------------------------
 
 (defn- validation-ex
@@ -499,7 +487,8 @@
     coerced))
 
 (defn- call-tool
-  "Call `tool` with `args` and `ctx`, with the dynamic vars bound from `ctx`.
+  "Call `tool` with `args` and `ctx`, with the dynamic vars bound from `ctx` and one metadata provider cache for the
+  whole call, which inside a request is the request's own cache, so a chat turn shares one cache across its tool calls.
 
   `tools.core/call` is the whole of it: whether this tool does one item or several is its own
   business, and the orchestration for the batched case lives in `tools.core` where every consumer
@@ -512,7 +501,8 @@
   (binding [shared/*metabot*     metabot
             shared/*profile-id*  profile-id
             shared/*memory-atom* memory-atom]
-    (tools/call tool args ctx)))
+    (lib-be/with-metadata-provider-cache
+      (tools/call tool args ctx))))
 
 (defn- rendered-output
   "`result` with its `:output` rendered to a string.

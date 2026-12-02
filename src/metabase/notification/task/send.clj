@@ -52,7 +52,8 @@
 
 (task/defjob SendNotification
   "Triggers that send a notification for a subscription."
-  {:saved-class "metabase.notification.task.send.SendNotification"}
+  {:saved-class "metabase.notification.task.send.SendNotification"
+   :worktree-scope :main}
   [context]
   (let [{:strs [subscription-id]} (qc/from-job-data context)
         ^JobExecutionContext ctx  context
@@ -83,7 +84,8 @@
   The fact that it runs on every startup is because we have no way to have it run only once.
   Ideally this should be a migration."
   {:saved-class "metabase.notification.task.send.InitNotificationTriggers"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_context]
   (log/info "Initializing SendNotification triggers")
   (notification.task.send-trigger/init-send-notification-triggers!))

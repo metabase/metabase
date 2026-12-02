@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupListDagRunTransformRunsEndpoint,
   setupListDagTransformsEndpoint,
@@ -8,19 +9,27 @@ import {
   setupListTransformTagsEndpoint,
   setupRunTransformDagEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
+import { Route } from "metabase/router";
+import * as Urls from "metabase/urls";
 import type {
   RunTransformDagResponse,
   Transform,
   TransformJob,
   TransformRunForJobRun,
+  User,
 } from "metabase-types/api";
 import {
+  createMockRemoteSyncWorktree,
+  createMockTokenFeatures,
   createMockTransform,
   createMockTransformJob,
   createMockTransformRun,
   createMockTransformRunForJobRun,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { RunSection } from "./RunSection";
@@ -36,19 +45,37 @@ const DEFAULT_DAG_MEMBERS: TransformRunForJobRun[] = [
   }),
 ];
 
-function setup({
-  transform,
-  runDagResponse,
-  dagMembers = DEFAULT_DAG_MEMBERS,
-  jobs = [],
-  noTitle,
-}: {
+type SetupOpts = {
+  currentUser?: User;
   transform?: Transform;
   runDagResponse?: RunTransformDagResponse;
   dagMembers?: TransformRunForJobRun[];
   jobs?: TransformJob[];
   noTitle?: boolean;
-} = {}) {
+  withRemoteSyncPlugin?: boolean;
+};
+
+function setup({
+  currentUser = createMockUser(),
+  transform,
+  runDagResponse,
+  dagMembers = DEFAULT_DAG_MEMBERS,
+  jobs = [],
+  noTitle,
+  withRemoteSyncPlugin = false,
+}: SetupOpts = {}) {
+  const state = createMockState({
+    currentUser,
+    settings: mockSettings({
+      "token-features": createMockTokenFeatures({
+        remote_sync: withRemoteSyncPlugin,
+      }),
+    }),
+  });
+  if (withRemoteSyncPlugin) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+  }
+
   const testTransform =
     transform ?? createMockTransform({ id: TRANSFORM_ID, last_run: null });
 
@@ -67,6 +94,7 @@ function setup({
       <RunSection transform={testTransform} noTitle={noTitle} />
       <UndoListing />
     </>,
+    { storeInitialState: state },
   );
 }
 
@@ -78,6 +106,72 @@ async function triggerUpstreamRun() {
   await screen.findByText("Upstream A");
   await userEvent.click(screen.getByRole("button", { name: "Run all" }));
 }
+
+describe("RunSection run button", () => {
+  it("disables run and hides run options when transform cannot be executed", () => {
+    setup({
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: false,
+      }),
+    });
+
+    expect(screen.getByTestId("run-button")).toBeDisabled();
+    expect(screen.queryByTestId("run-options-button")).not.toBeInTheDocument();
+  });
+
+  it("explains that transforms can't be run in worktree", async () => {
+    setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      withRemoteSyncPlugin: true,
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: false,
+      }),
+    });
+
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "Transforms can't be run in a worktree.",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no tooltip in worktree when transform can be run", async () => {
+    setup({
+      currentUser: createMockUser({ worktree: createMockRemoteSyncWorktree() }),
+      withRemoteSyncPlugin: true,
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: true,
+      }),
+    });
+
+    expect(screen.getByTestId("run-button")).toBeEnabled();
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("shows no tooltip without reason for disabled run", async () => {
+    setup({
+      transform: createMockTransform({
+        id: TRANSFORM_ID,
+        last_run: null,
+        can_execute: false,
+      }),
+    });
+
+    await userEvent.hover(screen.getByTestId("run-button"));
+
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+});
 
 describe("RunSection DAG run flow", () => {
   it("offers upstream and downstream run options", async () => {
@@ -259,5 +353,44 @@ describe("RunSection no active job note", () => {
 
     expect(screen.queryByText(NOTE_TEXT)).not.toBeInTheDocument();
     expect(fetchMock.callHistory.called("path:/api/transform-job")).toBe(false);
+  });
+});
+
+describe("RunSection run list link", () => {
+  const SQL_TRANSFORM = createMockTransform({
+    id: 2,
+    name: "SQL transform",
+    last_run: createMockTransformRun({ id: 102, status: "succeeded" }),
+  });
+
+  function setupWithRunListRoute() {
+    setupListTransformTagsEndpoint([]);
+    setupListTransformJobsEndpoint([]);
+
+    const { router } = renderWithProviders(
+      <>
+        <Route
+          path="/transform"
+          element={<RunSection transform={SQL_TRANSFORM} />}
+        />
+        <Route path={Urls.transformRunList()} element={<div>Run list</div>} />
+      </>,
+      { withRouter: true, initialRoute: "/transform" },
+    );
+    return { router };
+  }
+
+  it("opens the run list filtered by the current transform", async () => {
+    const { router } = setupWithRunListRoute();
+
+    const link = screen.getByRole("link", { name: "See all runs" });
+    expect(link).toHaveAttribute(
+      "href",
+      `/data-studio/transforms/runs/individual?transform-ids=${SQL_TRANSFORM.id}`,
+    );
+    await userEvent.click(link);
+
+    expect(router?.location.pathname).toBe(Urls.transformRunList());
+    expect(router?.location.search).toBe(`?transform-ids=${SQL_TRANSFORM.id}`);
   });
 });

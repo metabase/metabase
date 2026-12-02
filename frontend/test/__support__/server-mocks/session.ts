@@ -6,8 +6,12 @@ import type {
   Settings,
 } from "metabase-types/api";
 
+/** Pass a function to answer each request with the settings at request time. */
 export function setupPropertiesEndpoints(
-  settings: Settings | EnterpriseSettings,
+  settings:
+    | Settings
+    | EnterpriseSettings
+    | (() => Settings | EnterpriseSettings),
 ) {
   fetchMock.removeRoute("get-session-properties");
   fetchMock.get("path:/api/session/properties", settings, {
@@ -41,4 +45,12 @@ export function setupPasswordResetTokenEndpoint(
   fetchMock.get("path:/api/session/password_reset_token_valid", status, {
     name: "session-password-reset-token",
   });
+}
+
+export function setupSsoDiscoveryEndpointError() {
+  fetchMock.get(
+    "path:/auth/sso",
+    { status: 400, body: { status: "error-sso-disabled" } },
+    { name: "auth-sso" },
+  );
 }

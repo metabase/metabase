@@ -11,6 +11,7 @@
    [metabase.events.test-util :as events.tu]
    [metabase.explorations.db :as explorations.db]
    [metabase.explorations.derived-perms :as derived-perms]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
@@ -19,6 +20,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.core :as queries]
    [metabase.query-permissions.core :as query-perms]
+   [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -30,27 +32,27 @@
   "A count metric over `table-kw`, so different tables mean genuinely different required perms."
   [table-kw]
   (let [mp (mt/metadata-provider)]
-    ;; existing usage -- do not use going forward
-    #_{:clj-kondo/ignore [:deprecated-var]}
-    (lib/->legacy-MBQL (-> (lib/query mp (lib.metadata/table mp (mt/id table-kw)))
-                           (lib/aggregate (lib/count))))))
+    (-> (lib/query mp (lib.metadata/table mp (mt/id table-kw)))
+        (lib/aggregate (lib/count)))))
 
 (defn- thread-with-snapshots!
   "A thread whose queries are each finalized (`dataset_query` + `data_access_token` stamped, as the
   runner's `finalize-row!` does) and backed by one StoredResult built from `snapshot-specs`
   (`{:creator-id, :table, :token}`, or `:query` in place of `:table` for a shape `count-query`
-  can't express). Returns the thread id."
+  can't express, or to share one query between threads). Snapshots of one table share one query,
+  `:lib/uuid`s included. Returns the thread id."
   [snapshot-specs]
-  (let [creator (mt/user->id :lucky)
-        card    (t2/insert-returning-pk! :model/Card
-                                         {:name "m" :type :metric :creator_id creator
-                                          :database_id (mt/id) :dataset_query (count-query :venues)
-                                          :display "table" :visualization_settings {}})
-        expl    (t2/insert-returning-pk! :model/Exploration {:name "derived" :creator_id creator})
-        thread  (t2/insert-returning-pk! :model/ExplorationThread {:exploration_id expl :position 0})
-        block   (t2/insert-returning-pk! :model/ExplorationBlock {:exploration_thread_id thread})]
+  (let [creator      (mt/user->id :lucky)
+        table->query (memoize count-query)
+        card         (t2/insert-returning-pk! :model/Card
+                                              {:name "m" :type :metric :creator_id creator
+                                               :database_id (mt/id) :dataset_query (table->query :venues)
+                                               :display "table" :visualization_settings {}})
+        expl         (t2/insert-returning-pk! :model/Exploration {:name "derived" :creator_id creator})
+        thread       (t2/insert-returning-pk! :model/ExplorationThread {:exploration_id expl :position 0})
+        block        (t2/insert-returning-pk! :model/ExplorationBlock {:exploration_thread_id thread})]
     (doseq [[i {:keys [creator-id table token query]}] (map-indexed vector snapshot-specs)]
-      (let [dq   (or query (count-query table))
+      (let [dq   (or query (table->query table))
             page (t2/insert-returning-pk! :model/ExplorationPage
                                           {:exploration_block_id block :card_id card
                                            :dimension_id "d1" :query_type "default"})
@@ -240,7 +242,7 @@
                                              [:field (mt/id :venues :id) {:join-alias "J"}]]}]}})
 
 (deftest batching-does-not-merge-a-plain-query-with-a-card-joined-one-test
-  (testing "the verdict has a third projection the key must carry: `can-run-query?` reads `:card-ids`
+  (testing "the verdict has a third projection the key must carry: `query-run-answers` reads `:card-ids`
             off the *preprocessed* query and checks read perms on each card's collection. A plain
             breakout and one joined to a saved card over the same table agree on both projections the
             key does carry, so keyed on those alone they share a verdict — and a viewer who can query
@@ -282,7 +284,9 @@
                      (let [thread (thread-with-snapshots! (specs n))
                            calls  (atom 0)]
                        (dynamic-redefs/with-dynamic-fn-redefs
-                         [queries/viewer-can-view-cached-result? (fn [& _] (swap! calls inc) true)]
+                         [queries/cached-result-view-answers (fn [artifacts & _]
+                                                               (swap! calls + (count artifacts))
+                                                               (mapv (constantly true) artifacts))]
                          (request/with-current-user (mt/user->id :rasta)
                            (derived-perms/thread-ids-with-visible-derived-data [thread])))
                        @calls))]
@@ -299,9 +303,12 @@
                                            {:creator-id (mt/user->id :lucky) :table :venues :token token}))
           reads  (atom 0)]
       (dynamic-redefs/with-dynamic-fn-redefs
-        [data-access-token/sandbox-token-for-table (fn [table-id]
-                                                     (when (= venues table-id) (swap! reads inc))
-                                                     nil)]
+        [data-access-token/sandbox-token-for-table  (fn [table-id]
+                                                      (when (= venues table-id) (swap! reads inc))
+                                                      nil)
+         data-access-token/sandbox-tokens-for-tables (fn [table-ids]
+                                                       (swap! reads + (count (filter #{venues} table-ids)))
+                                                       (zipmap table-ids (repeat nil)))]
         (is (false? (visible? thread :rasta)) "the sandboxed creators' charts block an unsandboxed viewer"))
       (is (= 1 @reads)))))
 
@@ -324,28 +331,62 @@
       (is (= small large)
           (format "resolution must not grow with charts (2 charts: %d queries, 25 charts: %d)" small large)))))
 
+(deftest verdict-cost-does-not-grow-with-groups-test
+  (testing "charts on distinct Tables, each its own group, are adjudicated together"
+    (let [tables  [:venues :checkins :users :categories :orders :people :products :reviews]
+          verdict (fn [thread]
+                    (request/with-current-user (mt/user->id :rasta)
+                      (t2/with-call-count [call-count]
+                        (derived-perms/thread-ids-with-visible-derived-data [thread])
+                        (call-count))))
+          measure (fn [table-keys]
+                    (verdict (thread-with-snapshots! (map #(hash-map :creator-id (mt/user->id :lucky) :table % :token {})
+                                                          table-keys))))]
+      (measure (take 2 (drop 6 tables)))
+      (let [preprocess! (fn [table-keys]
+                          (lib-be/with-metadata-provider-cache
+                            (let [queries (mapv count-query table-keys)]
+                              (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
+                              (t2/with-call-count [call-count]
+                                (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
+                                (call-count)))))]
+        (testing "only preprocessing statements that read no metadata grow with the groups"
+          (is (= (- (measure (take 6 (drop 2 tables))) (measure (take 2 tables)))
+                 (- (preprocess! (take 6 (drop 2 tables))) (preprocess! (take 2 tables))))))))))
+
+(deftest artifacts-resolved-one-by-one-when-resolving-together-throws-test
+  (testing "when resolving the artifacts' queries together throws, each is resolved on its own, to the same verdict"
+    (let [thread (thread-with-snapshots! [{:creator-id (mt/user->id :lucky) :table :venues :token {}}
+                                          {:creator-id (mt/user->id :lucky) :table :checkins :token {}}
+                                          {:creator-id (mt/user->id :lucky) :table :users :token nil}])
+          base   (visible? thread :rasta)]
+      (dynamic-redefs/with-dynamic-fn-redefs [query-perms/resolved-source-ids-answers (fn [_] (throw (ex-info "boom" {})))]
+        (is (= base (visible? thread :rasta)))))))
+
 (deftest stored-resolved-source-ids-key-the-verdict-only-for-their-own-query-test
   (let [thread   (thread-with-snapshots! [{:creator-id (mt/user->id :lucky) :table :venues :token {}}])
         q-id     (t2/select-one-pk :model/ExplorationQuery :exploration_thread_id thread)
-        stamp!   (fn [stamped-from]
+        stamp!   (fn [query table-kw]
                    (t2/update! :model/ExplorationQuery :id q-id
                                {:resolved_source_ids (query-perms/stamped-resolved-source-ids
-                                                      (count-query stamped-from)
-                                                      {:table-ids #{(mt/id stamped-from)}})}))
+                                                      query
+                                                      {:table-ids #{(mt/id table-kw)}})}))
         resolves (fn []
                    (let [calls (atom 0)
-                         orig  (dynamic-redefs/original-fn #'query-perms/query->resolved-source-ids)]
+                         orig  (dynamic-redefs/original-fn #'query-perms/query->resolved-source-ids)
+                         bulk  (dynamic-redefs/original-fn #'query-perms/resolved-source-ids-answers)]
                      (dynamic-redefs/with-dynamic-fn-redefs
-                       [queries/viewer-can-view-cached-result? (constantly true)
-                        query-perms/query->resolved-source-ids (fn [& args] (swap! calls inc) (apply orig args))]
+                       [queries/cached-result-view-answers  (fn [artifacts & _] (mapv (constantly true) artifacts))
+                        query-perms/query->resolved-source-ids  (fn [& args] (swap! calls inc) (apply orig args))
+                        query-perms/resolved-source-ids-answers (fn [queries] (swap! calls + (count queries)) (bulk queries))]
                        (request/with-current-user (mt/user->id :rasta)
                          (derived-perms/thread-ids-with-visible-derived-data [thread])))
                      @calls))]
     (testing "a value stamped from the row's own query stands in for resolving it"
-      (stamp! :venues)
+      (stamp! (t2/select-one-fn :dataset_query :model/ExplorationQuery :id q-id) :venues)
       (is (zero? (resolves))))
     (testing "a value stamped from another query is ignored, and the row's query is resolved live"
-      (stamp! :checkins)
+      (stamp! (count-query :checkins) :checkins)
       (is (= 1 (resolves))))))
 
 ;;; --------------------------------- Summary-document content gate ---------------------------------
@@ -458,12 +499,13 @@
   "The number of statements of asking `:can_write` of `n` Summary documents whose Explorations have a thread each, as
   rasta, who writes their Collection."
   [n]
-  (let [lucky (mt/user->id :lucky)]
+  (let [lucky (mt/user->id :lucky)
+        query (count-query :venues)]
     (mt/with-temp [:model/Collection {coll-id :id} {}]
       (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
       (let [docs (doall
                   (for [_ (range n)
-                        :let [expl (exploration-of-thread (thread-with-snapshots! [{:creator-id lucky :table :venues :token {}}]))
+                        :let [expl (exploration-of-thread (thread-with-snapshots! [{:creator-id lucky :query query :token {}}]))
                               id   (t2/insert-returning-pk! :model/Document {:name         "Summary"
                                                                              :collection_id coll-id
                                                                              :creator_id   lucky
@@ -533,8 +575,8 @@
 (defn- page-id-for-thread [thread-id]
   (t2/select-one-fn :id :model/ExplorationPage
                     {:select [:p.id]
-                     :from   [[:exploration_page :p]]
-                     :join   [[:exploration_block :b] [:= :b.id :p.exploration_block_id]]
+                     :from   [[(t2/table-name :model/ExplorationPage) :p]]
+                     :join   [[(t2/table-name :model/ExplorationBlock) :b] [:= :b.id :p.exploration_block_id]]
                      :where  [:= :b.exploration_thread_id thread-id]}))
 
 (defn- comment-contexts [exploration-id user-kw]
@@ -601,8 +643,8 @@
                   calls (atom 0)]
               (try
                 (reset! gate (fn [docs]
-                               (let [visible? (orig docs)]
-                                 (fn [doc] (swap! calls inc) (visible? doc)))))
+                               (let [doc-visible? (orig docs)]
+                                 (fn [doc] (swap! calls inc) (doc-visible? doc)))))
                 (documents/with-content-gate-cache
                   (is (every? mi/can-read? (t2/hydrate cards :can_read))))
                 (is (= 1 @calls) "one verdict should serve every card")

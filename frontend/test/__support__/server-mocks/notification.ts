@@ -9,6 +9,7 @@ import type {
   Notification,
   NotificationId,
   UnsubscribeResponse,
+  UserId,
 } from "metabase-types/api";
 import { createMockNotification } from "metabase-types/api/mocks";
 
@@ -30,11 +31,23 @@ export const setupUndoUnsubscribeFromNotificationByEmailEndpoint = (
 
 export const setupListNotificationEndpoints = (
   { card_id }: Partial<ListNotificationsRequest>,
-  notifications: Notification[],
+  notifications: Notification[] | (() => Notification[]),
 ) => {
   fetchMock.get("path:/api/notification", notifications, {
     query: {
       card_id: card_id ? card_id.toString() : "",
+      include_inactive: false.toString(),
+    },
+  });
+};
+
+export const setupListUserNotificationsEndpoint = (
+  { creator_or_recipient_id }: { creator_or_recipient_id: UserId },
+  notifications: Notification[],
+) => {
+  fetchMock.get("path:/api/notification", notifications, {
+    query: {
+      creator_or_recipient_id: creator_or_recipient_id.toString(),
       include_inactive: false.toString(),
     },
   });
