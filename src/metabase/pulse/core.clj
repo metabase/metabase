@@ -3,15 +3,19 @@
 
   This namespace is deprecated, soon everything will be migrated to notifications."
   (:require
+   [metabase.pulse.db]
    [metabase.pulse.models.pulse]
    [metabase.pulse.update-alerts]
    [potemkin :as p]))
 
 (comment
+  metabase.pulse.db/keep-me
   metabase.pulse.models.pulse/keep-me
   metabase.pulse.update-alerts/keep-me)
 
 (p/import-vars
+ [metabase.pulse.db
+  active-pulse-count-for-channel]
  [metabase.pulse.models.pulse
   card->ref
   maybe-filter-pulse-recipients

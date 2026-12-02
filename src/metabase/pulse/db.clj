@@ -586,6 +586,15 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec :model/PulseChannel :channel_id [:in %]) channel-ids))
 
+(mu/defn active-pulse-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of unarchived Pulses with a PulseChannel that sends to the Channel with `channel-id`."
+  [channel-id :- ms/PositiveInt]
+  (or (:count (t2/query-one {:select [[[:count [:distinct :p.id]] :count]]
+                             :from   [[(t2/table-name :model/Pulse) :p]]
+                             :join   [[(t2/table-name :model/PulseChannel) :pc] [:= :pc.pulse_id :p.id]]
+                             :where  [:and [:= :p.archived false] [:= :pc.channel_id channel-id]]}))
+      0))
+
 (mu/defn positioned-pulses-in-collections :- [:sequential [:map {:closed true}
                                                            [:id                  ms/PositiveInt]
                                                            [:collection_id       [:maybe ms/PositiveInt]]

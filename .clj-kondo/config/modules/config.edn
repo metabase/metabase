@@ -644,7 +644,9 @@
            channel
            metabot.slackbot
            models
+           notification
            permissions
+           pulse
            settings
            system
            util

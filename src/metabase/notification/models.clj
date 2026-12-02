@@ -898,6 +898,21 @@
      :stopping-ids     (when (seq notification-ids)
                          (notification-ids-without-delivery notification-ids (set channel-ids)))}))
 
+(mr/def ::channel-usage
+  "How many active Notifications send to a Channel, and for how many of them it is the only destination that can
+  deliver."
+  [:map {:closed true}
+   [:notifications                           ms/IntGreaterThanOrEqualToZero]
+   [:notifications_with_no_other_destination ms/IntGreaterThanOrEqualToZero]])
+
+(mu/defn channel-usage :- ::channel-usage
+  "How many active Notifications send to the Channel with `channel-id`, and for how many of them it is the only
+  destination that can deliver, so that deactivating the Channel deactivates them."
+  [channel-id :- ms/PositiveInt]
+  (let [{:keys [notification-ids stopping-ids]} (channel-removal [channel-id])]
+    {:notifications                           (count notification-ids)
+     :notifications_with_no_other_destination (count stopping-ids)}))
+
 ;;; ---------------------------------------------- Writes ----------------------------------------------
 
 (defn- throw-template-mismatch!
