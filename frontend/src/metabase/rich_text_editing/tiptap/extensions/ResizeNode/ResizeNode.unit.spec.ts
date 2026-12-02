@@ -1,6 +1,6 @@
 import { Editor, type JSONContent, Node } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 
 import { FlexContainer } from "../FlexContainer/FlexContainer";
@@ -49,6 +49,24 @@ const pressKey = (editor: Editor, key: string) => {
   );
 };
 
+const createEditor = (docContent: JSONContent[]) =>
+  new Editor({
+    element: document.createElement("div"),
+    extensions: [
+      StarterKit,
+      CardEmbed,
+      FlexContainer,
+      ResizeNode,
+      SupportingText,
+    ],
+    content: { type: "doc", content: docContent },
+  });
+
+const paragraphAfter: JSONContent = {
+  type: "paragraph",
+  content: [{ type: "text", text: "after" }],
+};
+
 const content: JSONContent[] = [
   { type: "paragraph", content: [{ type: "text", text: "text" }] },
   {
@@ -59,17 +77,7 @@ const content: JSONContent[] = [
 
 describe("ResizeNode", () => {
   it("keeps chart wrapped in resize node when Delete is pressed at end of paragraph above it", () => {
-    const editor = new Editor({
-      element: document.createElement("div"),
-      extensions: [
-        StarterKit,
-        CardEmbed,
-        FlexContainer,
-        ResizeNode,
-        SupportingText,
-      ],
-      content: { type: "doc", content },
-    });
+    const editor = createEditor(content);
     const endOfParagraph = editor.state.doc.child(0).nodeSize - 1;
     editor.view.dispatch(
       editor.state.tr.setSelection(
@@ -93,4 +101,34 @@ describe("ResizeNode", () => {
 
     editor.destroy();
   });
+
+  it.each([
+    {
+      name: "followed by paragraph",
+      after: [paragraphAfter],
+      expected: [paragraphAfter],
+    },
+    {
+      name: "at end of document",
+      after: [],
+      expected: [{ type: "paragraph" }],
+    },
+  ])(
+    "removes resize node when its selected chart is deleted $name",
+    ({ after, expected }) => {
+      const editor = createEditor([...content, ...after]);
+      const chartPos = editor.state.doc.child(0).nodeSize + 1;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(
+          NodeSelection.create(editor.state.doc, chartPos),
+        ),
+      );
+
+      editor.commands.deleteSelection();
+
+      expect(editor.getJSON().content).toEqual([content[0], ...expected]);
+
+      editor.destroy();
+    },
+  );
 });
