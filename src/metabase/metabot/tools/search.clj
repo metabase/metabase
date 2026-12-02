@@ -661,7 +661,8 @@
 
 (def ^:private keyword-query-desc
   (str "A distinctive keyword matched against names and descriptions via full-text search. "
-       "Provide a few of the most salient terms from the request; entities matching more of them rank higher."))
+       "Each keyword runs as its own search and an entity ranks by its best match, so pass a few distinct terms "
+       "or synonyms from the request, not the words of one name split apart."))
 
 (def ^:private entity-types-desc
   "Restrict results to these entity types. Omit to search across all types this tool supports.")
