@@ -145,7 +145,7 @@ describe("handleBrokerRequest", () => {
     expect(call?.request?.headers.get("x-metabase-client")).toBe("data-app");
   });
 
-  it("forwards the SDK version and the data-app identifier", async () => {
+  it("forwards the SDK version", async () => {
     fetchMock.post("path:/api/dataset", { status: 200, body: {} });
 
     await handleBrokerRequest(
@@ -155,7 +155,6 @@ describe("handleBrokerRequest", () => {
         body: encode("{}"),
         headers: {
           "x-metabase-client-version": "1.2.3",
-          "x-metabase-client-identifier": "sales",
         },
       }),
     );
@@ -165,9 +164,23 @@ describe("handleBrokerRequest", () => {
     expect(call?.request?.headers.get("x-metabase-client-version")).toBe(
       "1.2.3",
     );
-    expect(call?.request?.headers.get("x-metabase-client-identifier")).toBe(
-      "sales",
+  });
+
+  it("forwards x-metabase-request-id", async () => {
+    fetchMock.post("path:/api/dataset", { status: 200, body: {} });
+
+    await handleBrokerRequest(
+      request({
+        method: "POST",
+        url: "/api/dataset",
+        body: encode("{}"),
+        headers: { "x-metabase-request-id": "req-1" },
+      }),
     );
+
+    const [call] = fetchMock.callHistory.calls();
+
+    expect(call?.request?.headers.get("x-metabase-request-id")).toBe("req-1");
   });
 
   it("forwards the embed referrer, so usage rows record the embedding host as they do same-origin", async () => {
@@ -432,7 +445,7 @@ describe("installHostBroker", () => {
     }
     frameWindow = iframe.contentWindow;
     Object.defineProperty(frameWindow, "postMessage", { value: postToFrame });
-    teardown = installHostBroker(iframe, FRAME_ORIGIN);
+    teardown = installHostBroker(iframe, FRAME_ORIGIN, "app-a");
   });
 
   afterEach(() => {
@@ -480,6 +493,28 @@ describe("installHostBroker", () => {
 
     expect(postToFrame).toHaveBeenCalledTimes(1);
     expect(await isRelayed(handedPort())).toBe(true);
+  });
+
+  it("stamps the loaded app's slug and ignores the iframe's", async () => {
+    sendReady();
+    const port = handedPort();
+    const answered = new Promise<void>((resolve) => {
+      port.onmessage = () => resolve();
+    });
+
+    port.postMessage(
+      request({
+        url: "/api/health",
+        headers: { "x-metabase-client-identifier": "other" },
+      }),
+    );
+    await answered;
+
+    const [call] = fetchMock.callHistory.calls();
+
+    expect(call?.request?.headers.get("x-metabase-client-identifier")).toBe(
+      "app-a",
+    );
   });
 
   it("passes the user's locale with the port, since the isolated origin serves the frame without a signed-in user", () => {

@@ -165,8 +165,8 @@ export function DataAppView({
     if (!iframeEl || !isCrossOrigin) {
       return undefined;
     }
-    return installHostBroker(iframeEl, frameOrigin);
-  }, [iframeEl, isCrossOrigin, frameOrigin]);
+    return installHostBroker(iframeEl, frameOrigin, slug);
+  }, [iframeEl, isCrossOrigin, frameOrigin, slug]);
 
   useEffect(() => {
     // This mirror reaches into the iframe's `history`, which works only same-origin.
