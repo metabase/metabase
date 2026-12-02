@@ -5,7 +5,7 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
 import { Button, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { useAuditTable } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAuditTable";
+import { useAuditTable } from "metabase-enterprise/monitor/hooks/useAuditTable";
 import * as Lib from "metabase-lib";
 
 type NewQuestionButtonProps = {

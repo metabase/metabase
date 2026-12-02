@@ -78,7 +78,9 @@
   (try
     (let [{:keys [status future]} (conversation-title/ensure-title!
                                    conversation-id
-                                   (metabot.usage/valid-usage-profile-id profile-id)
+                                   ;; the backfill serves no one audience, so either Metabot setting will do
+                                   {:audience   :any
+                                    :profile-id (some-> (metabot.usage/valid-usage-profile-id profile-id) keyword)}
                                    content)]
       (case status
         :ready   :already-titled

@@ -1721,7 +1721,6 @@
               metabase.metabot.schema
               metabase.metabot.schema.v2
               metabase.metabot.scope
-              metabase.metabot.self
               metabase.metabot.settings
               metabase.metabot.tools
               metabase.metabot.tools.construct
@@ -4097,6 +4096,8 @@
    :model-imports #{:model/CacheConfig
                     :model/Card
                     :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
                     :model/DatabaseRouter
                     :model/Query
                     :model/QueryCache
@@ -4919,6 +4920,7 @@
            core.initialization-status
            driver
            events
+           global-system
            lib.schema
            models
            notification

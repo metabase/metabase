@@ -395,8 +395,8 @@
           in-binding (fn [f] (mc/binding db-handle :bound-db f))
           value      #(deref db-handle)
           root-entry #(mc/root-entry db-handle)]
-      (doseq [[label run write read expected]
-              ;; label             slot        write                                    read        expected
+      (doseq [[label run write read-back expected]
+              ;; label             slot        write                                    read-back   expected
               [["root reset!"      in-root     #(mc/reset! db-handle :plain-write)      value       :plain-write]
                ["root alter-root"  in-root     #(mc/alter-root db-handle :plain-write)  value       :plain-write]
                ["root remove-root" in-root     #(mc/remove-root db-handle)              root-entry  nil]
@@ -425,7 +425,7 @@
                    @holder
                    @writer
                    (testing "the write lands after the section's own write"
-                     (is (= expected (read)))))))))
+                     (is (= expected (read-back)))))))))
       (mc/alter-root db-handle :root-db))))
 
 ;;; ------------------------------------------------ Lifecycle ------------------------------------------------
