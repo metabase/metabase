@@ -13,7 +13,7 @@ export function TurnOffButton() {
   const handleClick = () =>
     showConfirmation({
       title: t`Turn off git integration?`,
-      message: t`Content stays on this instance, but it won't sync with the repository any more.`,
+      message: t`Content stays on this instance, but it won't sync with the repository any more. Worktrees are deleted with their changes.`,
       confirmButtonText: t`Turn off`,
       onConfirm: async () => {
         await updateSettings({ "remote-sync-url": null }).unwrap();

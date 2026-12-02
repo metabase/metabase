@@ -221,6 +221,12 @@
   [worktree-id :- ms/PositiveInt]
   (t2/delete! :model/RemoteSyncWorktree :id worktree-id))
 
+(mu/defn delete-worktrees! :- :nil
+  "Delete every worktree but the default one, the database deleting their content and the checkouts of them."
+  []
+  (t2/delete! :model/RemoteSyncWorktree :is_default false)
+  nil)
+
 (mu/defn delete-checkout!
   "Delete the checkout of the user with `user-id`, who then works in the main app."
   [user-id :- ms/PositiveInt]

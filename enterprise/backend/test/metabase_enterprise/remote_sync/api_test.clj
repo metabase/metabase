@@ -471,9 +471,23 @@
                        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
                                              {:remote-sync-type :read-only})))
           (is (= "read-write" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties")))))
+        (testing "null type, which saves as read-only, is refused too"
+          (is (re-find #"Delete the worktrees before switching to read-only"
+                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                             {:remote-sync-type nil}))))
         (testing "other settings still save"
           (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                 {:remote-sync-type :read-write :remote-sync-auto-import true}))))))
+
+(deftest turning-off-deletes-worktrees-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
+        (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                              {:remote-sync-url nil :remote-sync-type :read-only})
+        (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
+        (is (not (t2/exists? :model/RemoteSyncWorktree :is_default false)))
+        (is (t2/exists? :model/RemoteSyncWorktree :is_default true))))))
 
 (deftest settings-refuse-unsynced-dependencies-test
   (remote-sync.tu/with-repository [url]

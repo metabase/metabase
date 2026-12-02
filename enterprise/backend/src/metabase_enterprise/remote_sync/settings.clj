@@ -170,22 +170,24 @@
   "Throws a 400 when `settings` make an instance that isn't read-only read-only while it has worktrees, which a
   read-only instance can't work in."
   [settings]
-  (when (and (= :read-only (:remote-sync-type settings))
+  (when (and (contains? settings :remote-sync-type)
+             (= :read-only (keyword (or (:remote-sync-type settings) :read-only)))
              (not (read-only?))
              (seq (remote-sync.db/worktrees)))
     (throw (ex-info (tru "Delete the worktrees before switching to read-only.") {:status-code 400}))))
 
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, checking the repository first when they
-  change it, refusing a switch to read-only while there are worktrees, turning remote sync off for a blank URL and
-  syncing the default branch when they name none."
+  change it, refusing a switch to read-only while there are worktrees, turning remote sync off and deleting the
+  worktrees for a blank URL and syncing the default branch when they name none."
   [settings]
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
-    (check-no-worktrees-for-read-only settings)
     (if (and (contains? settings :remote-sync-url) (str/blank? (:remote-sync-url settings)))
       (do (run! #(setting/set! % nil) [:remote-sync-url :remote-sync-token :remote-sync-branch])
-          (collections/clear-remote-synced-collection!))
+          (collections/clear-remote-synced-collection!)
+          (remote-sync.db/delete-worktrees!))
       (do
+        (check-no-worktrees-for-read-only settings)
         (when (some settings [:remote-sync-url :remote-sync-token :remote-sync-branch])
           (check-repository! settings))
         (t2/with-transaction [_conn]
