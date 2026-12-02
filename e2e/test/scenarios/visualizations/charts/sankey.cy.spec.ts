@@ -82,7 +82,7 @@ describe("scenarios > visualizations > sankey", () => {
     });
 
     H.echartsContainer().within(() => {
-      cy.findByText("Social Media").should("exist");
+      cy.findByText("Landing Page").should("exist");
       cy.findByText("Paid Subscription").should("exist");
       cy.findByText("60.0k").should("exist");
     });
