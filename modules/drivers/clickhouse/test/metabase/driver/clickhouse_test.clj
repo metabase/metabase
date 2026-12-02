@@ -1519,18 +1519,7 @@
              (testing "and revokes nothing: the user still reads the table, and an INSERT into it succeeds"
                (is (nil? (read-src)))
                (is (nil? (insert! "a"))))
-             (testing "a view made between the check and the REVOKE: the revoke grants SELECT back and refuses (409)"
-               (let [checks (atom 0)
-                     real   @#'clickhouse/output-materialized-views]
-                 ;; the first check misses the view, as it would when the view comes after it
-                 (with-redefs-fn {#'clickhouse/output-materialized-views
-                                  (fn [& args] (if (= 1 (swap! checks inc)) [] (apply real args)))}
-                   (fn []
-                     (let [e (is (thrown? clojure.lang.ExceptionInfo
-                                          (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])))]
-                       (is (= 409 (:status-code (ex-data e))))))))
-               (is (nil? (read-src)))
-               (is (nil? (insert! "c"))))
+             ;; a view made between the check and the REVOKE: see metabase.driver.clickhouse-workspace-revoke-test
              (jdbc/execute! admin [(format "DROP VIEW `%s`.mv SYNC" (:schema workspace))]))
            (testing "without such a view, the revoke succeeds, the user cannot read the table, and INSERTs succeed"
              (driver/revoke-workspace-read-access! :clickhouse (mt/db) workspace [input])
