@@ -99,7 +99,9 @@ const configureOrdersSandbox = async () => {
       "Configure row and column security for this table",
     ),
   ).toBeInTheDocument();
-  expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(
+    await within(dialog).findByRole("button", { name: "Save" }),
+  ).toBeDisabled();
 
   await userEvent.click(await within(dialog).findByText("Pick a column"));
   await userEvent.click(await screen.findByText("User ID"));
@@ -107,7 +109,9 @@ const configureOrdersSandbox = async () => {
     within(dialog).getByPlaceholderText("Pick a user attribute"),
   );
   await userEvent.click(await screen.findByText("attr_uid"));
-  await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  await userEvent.click(
+    await within(dialog).findByRole("button", { name: "Save" }),
+  );
 
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -401,7 +405,7 @@ describe("view data permissions", () => {
         await screen.findByRole("option", { name: attribute }),
       );
       await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
+        await within(dialog).findByRole("button", { name: "Save" }),
       );
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -788,7 +792,7 @@ describe("view data permissions", () => {
         ),
       ).toBeInTheDocument();
       await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
+        await within(dialog).findByRole("button", { name: "Save" }),
       );
       await waitFor(() =>
         expect(
@@ -862,7 +866,7 @@ describe("view data permissions", () => {
         ),
       ).toBeInTheDocument();
       await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
+        await within(dialog).findByRole("button", { name: "Save" }),
       );
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
