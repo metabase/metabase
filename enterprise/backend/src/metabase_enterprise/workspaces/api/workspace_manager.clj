@@ -182,8 +182,8 @@
     remove still works with only the `database-enable-workspaces` setting off); for a schema in both lists; an added
     schema that is a workspace output schema or has no synced tables; a removed schema that `input_schemas` does not
     name and that has no synced tables, a misspelling for one; a removed schema that is the workspace's output schema;
-    a change that leaves no schema on a driver with schemas; and for a `dry_run` query parameter, whatever its
-    value: there is no dry run, so a client that expects one never changes grants by mistake.
+    a change that leaves no schema on a driver with schemas; and for a `dry_run` query parameter other than `true`
+    or `false`.
   - 404 when the workspace does not exist or does not have the database.
   - 409 `workspace_busy` while a create or delete is running on the workspace, by the rule DELETE uses; 409
     `workspace_database_not_provisioned` when the database is in any other status but `provisioned`, a row a crashed
@@ -201,7 +201,13 @@
   already applied them, and a remove of a name that is neither listed nor synced is a 400.
 
   A remove guarantees that no grant made directly to the workspace user reads the schema. It does not take away what
-  the user can read through PUBLIC or through a role it is a member of, as grant does not police those either."
+  the user can read through PUBLIC or through a role it is a member of, as grant does not police those either.
+
+  `dry_run=true` runs every check above that comes before the warehouse, changes nothing, and answers with the
+  workspace as the change would leave it, or with the refusal. It runs no warehouse statement, so the refusals only
+  the warehouse gives come from the real request alone: a grant precondition or a surviving grant (412), the
+  ClickHouse materialized-view refusal (409), and a lock timeout. A dry run that answers 200 does not promise that the
+  change succeeds."
   {:scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
@@ -210,9 +216,10 @@
   (api/write-check :model/Workspace id)
   ;; read from the raw request: the endpoint's query schema strips keys it does not declare, and clients send the
   ;; snake_case `dry_run`
-  (api/check-400 (not (contains? (:query-params request) "dry_run"))
-                 "This server has no dry run for schema changes, so nothing was changed. Send the request without dry_run to change the grants.")
-  (present-workspace (ws/change-workspace-schemas! id params)))
+  (let [dry-run (get-in request [:query-params "dry_run"])]
+    (api/check-400 (contains? #{nil "true" "false"} dry-run)
+                   "dry_run must be true or false. Nothing was changed.")
+    (present-workspace (ws/change-workspace-schemas! id params {:dry-run? (= "true" dry-run)}))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete a Workspace: tear down each database's warehouse isolation (blocking),

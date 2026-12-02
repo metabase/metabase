@@ -1255,9 +1255,9 @@
          (is (= (str "Schemas the workspace does not read and the database has no synced tables in: nope. To repeat a "
                      "request that failed, leave out the removes it already applied: they are no longer in input_schemas.")
                 (post :crowberto 400 {:database_id db-id :remove ["nope"]}))))
-       (testing "400 for a dry_run query parameter, whatever its value: there is no dry run, so nothing may change"
-         (doseq [value ["true" "false" ""]]
-           (is (= "This server has no dry run for schema changes, so nothing was changed. Send the request without dry_run to change the grants."
+       (testing "400 for a dry_run query parameter other than true or false"
+         (doseq [value ["yes" "1" ""]]
+           (is (= "dry_run must be true or false. Nothing was changed."
                   (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["public"]} :dry_run value)))))
        (testing "with the database's workspaces setting off, an add is refused (400) and a remove still works"
          (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-enable-workspaces false}}
@@ -1334,3 +1334,34 @@
                  (is (= [[:revoke ["raw"]] [:grant ["marts"]]] @calls))
                  (is (= ["public"] (input-schemas-of ws-id)))))
              (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))))))
+
+(deftest change-workspace-schemas-dry-run-test
+  (do-with-schemas-workspace!
+   (fn [ws-id db-id calls]
+     (let [url  (str "ee/workspace-manager/" ws-id "/schemas")
+           wsd  (t2/select-one :model/WorkspaceDatabase :workspace_id ws-id)
+           post (fn [status body & query] (apply mt/user-http-request :crowberto :post status url body query))]
+       (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
+         (testing "a dry run answers with the workspace as the change would leave it, and changes nothing"
+           (is (=? {:id        ws-id
+                    :databases [{:database_id db-id :input_schemas ["raw"]}]}
+                   (post 200 {:database_id db-id :add ["raw"] :remove ["public"]} :dry_run "true")))
+           (is (= [] @calls) "no warehouse call")
+           (is (= ["public"] (input-schemas-of ws-id)) "the row is unchanged"))
+         (testing "a dry run refuses as the real request does"
+           (is (= "A workspace database must keep at least one input schema"
+                  (post 400 {:database_id db-id :remove ["public"]} :dry_run "true")))
+           (is (re-find #"^Schemas the workspace does not read"
+                        (post 400 {:database_id db-id :remove ["nope"]} :dry_run "true")))
+           (is (= "Cannot remove the workspace's output schema mb_iso_stub"
+                  (post 400 {:database_id db-id :remove ["mb_iso_stub"]} :dry_run "true")))
+           (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status :provisioning})
+           (is (=? {:error-code "workspace_busy"}
+                   (post 409 {:database_id db-id :add ["raw"]} :dry_run "true")))
+           (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status :provisioned})
+           (is (= [] @calls)))
+         (testing "dry_run=false makes the change"
+           (is (=? {:databases [{:input_schemas ["public" "raw"]}]}
+                   (post 200 {:database_id db-id :add ["raw"]} :dry_run "false")))
+           (is (= [[:grant ["raw"]]] @calls))
+           (is (= ["public" "raw"] (input-schemas-of ws-id)))))))))
