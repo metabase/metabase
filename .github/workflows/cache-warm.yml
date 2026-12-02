@@ -173,8 +173,8 @@ jobs:
             echo "::endgroup::"
           done
 
-          echo "::group::./bin/mage"
-          ./bin/mage
+          echo "::group::./bin/mage -cljfmt-prepare"
+          ./bin/mage -cljfmt-prepare
           echo "::endgroup::"
 
       - name: Save M2 cache
