@@ -130,6 +130,24 @@ describe("getVerdict", () => {
     },
   );
 
+  it("can't tell about a dashboard with an undecided card, and says its cards are why", () => {
+    expect(
+      getVerdict(
+        GROUP_TARGET,
+        {
+          read: createAnswer({}),
+          query: createAnswer({ decision: "undecided" }),
+        },
+        "dashboard",
+      ),
+    ).toEqual({
+      kind: "unknown",
+      text: "Can't tell if a member of Sales can see this dashboard.",
+      examplesIntro:
+        "Permission settings don't always give the answer, such as when one of its cards:",
+    });
+  });
+
   it("marks results filtered when a rule applies and the query couldn't be prepared", () => {
     expect(
       getVerdict(GROUP_TARGET, {

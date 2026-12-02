@@ -282,7 +282,9 @@ function ResultCard({ status, children }: ResultCardProps) {
   return (
     <SheetCard title={t`Result`}>
       <Flex gap="sm" align="flex-start" wrap="nowrap" py="sm">
-        <Icon name={status.icon} c={status.color} mt="xxs" flex="none" />
+        {status.icon && (
+          <Icon name={status.icon} c={status.color} mt="xxs" flex="none" />
+        )}
         <BodyText>{children}</BodyText>
       </Flex>
     </SheetCard>

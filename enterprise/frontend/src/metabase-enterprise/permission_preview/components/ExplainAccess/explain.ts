@@ -52,7 +52,10 @@ export function getVerdict(
     return {
       kind: "unknown",
       text: sentences.cannotTell,
-      examplesIntro: t`Permission settings don't always give the answer, such as when a question:`,
+      examplesIntro: {
+        question: t`Permission settings don't always give the answer, such as when a question:`,
+        dashboard: t`Permission settings don't always give the answer, such as when one of its cards:`,
+      }[itemType],
     };
   }
   // The segment is empty when the query couldn't be prepared, so the tables' rules count too
@@ -104,6 +107,7 @@ function getDashboardVerdictSentences(
         ? t`A member of ${group} can open this dashboard but can't see any of its cards.`
         : t`A member of ${group} can open this dashboard but can't see ${blocked} of its ${total} cards.`,
       canSee: t`A member of ${group} can see this dashboard.`,
+      cannotTell: t`Can't tell if a member of ${group} can see this dashboard.`,
     };
   }
   const userName = target.user.common_name;
@@ -113,6 +117,7 @@ function getDashboardVerdictSentences(
       ? t`${userName} can open this dashboard but can't see any of its cards.`
       : t`${userName} can open this dashboard but can't see ${blocked} of its ${total} cards.`,
     canSee: t`${userName} can see this dashboard.`,
+    cannotTell: t`Can't tell if ${userName} can see this dashboard.`,
   };
 }
 
