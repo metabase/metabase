@@ -36,7 +36,8 @@
     (^Blob getBlob [_ ^String _col]
       (reify Blob
         (length [_] (alength bs))
-        (getBinaryStream [_] (ByteArrayInputStream. bs))))))
+        (getBinaryStream [_] (ByteArrayInputStream. bs))
+        (getBytes [_ pos len] (java.util.Arrays/copyOfRange bs (int (dec pos)) (int (+ (dec pos) len))))))))
 
 (defn- getbytes-result-set ^ResultSet [^bytes bs]
   (reify ResultSet

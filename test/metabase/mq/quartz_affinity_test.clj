@@ -226,7 +226,8 @@
     (^Blob getBlob [_ ^String _col]
       (reify Blob
         (length [_] (alength bs))
-        (getBinaryStream [_] (ByteArrayInputStream. bs))))
+        (getBinaryStream [_] (ByteArrayInputStream. bs))
+        (getBytes [_ pos len] (java.util.Arrays/copyOfRange bs (int (dec pos)) (int (+ (dec pos) len))))))
     (^bytes getBytes [_ ^String _col] bs)))
 
 (defn- installed-delegate-reads!

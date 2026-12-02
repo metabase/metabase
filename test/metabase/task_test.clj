@@ -807,6 +807,11 @@
                 (rename-class "java.awt.Point" "java.awt.Poinx"))]
            ["is corrupt"
             (byte-array [1 2 3 4])]
+           ["is truncated"
+            (let [bs (serialize-job-data {"n" 1})]
+              (java.util.Arrays/copyOf bs (quot (alength bs) 2)))]
+           ["has malformed text"
+            (malformed-utf-job-data)]
            ["is not a map"
             (serialized "not a map")]]]
     (testing (str "a job whose job data " label " is logged at ERROR and deleted")
@@ -882,8 +887,7 @@
 
 (deftest delete-unreadable-jobs-logs-a-job-it-keeps-test
   (doseq [[label cause] [["a class version mismatch" (java.io.InvalidClassException. "x.Y" "local class incompatible")]
-                         ["a database error"         (java.sql.SQLException. "connection reset")]
-                         ["a broken BLOB stream"     (java.io.IOException. "stream closed")]]]
+                         ["a database error"         (java.sql.SQLException. "connection reset")]]]
     (testing (str "a job that fails to load with " label ", which another node may not see, is logged and left")
       (let [deleted (atom [])]
         (mc/binding (task.impl/scheduler-handle) (reify Scheduler

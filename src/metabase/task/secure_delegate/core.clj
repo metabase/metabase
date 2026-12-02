@@ -42,7 +42,8 @@
   [^ResultSet rs ^String col]
   (let [^Blob blob (.getBlob rs col)]
     (when (and blob (pos? (.length blob)))
-      (deserialization-allowlist/read-object (.getBinaryStream blob) blob-allowed-prefixes))))
+      ;; Read the bytes first, so a database failure is a `SQLException` and every `IOException` comes from the bytes.
+      (deserialization-allowlist/read-object-bytes (.getBytes blob 1 (int (.length blob))) blob-allowed-prefixes))))
 
 (defn object-from-blob-postgres
   "`getObjectFromBlob` for `PostgreSQLDelegate` — reads via `getBytes` like the base class, but through
@@ -118,7 +119,8 @@
     (^Blob getBlob [_ ^String _col]
       (reify Blob
         (length [_] (alength bs))
-        (getBinaryStream [_] (ByteArrayInputStream. bs))))
+        (getBinaryStream [_] (ByteArrayInputStream. bs))
+        (getBytes [_ pos len] (java.util.Arrays/copyOfRange bs (int (dec pos)) (int (+ (dec pos) len))))))
     (^bytes getBytes [_ ^String _col] bs)))
 
 (defn- allow-list-refusal-of-probe?

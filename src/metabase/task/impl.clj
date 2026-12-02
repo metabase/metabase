@@ -36,7 +36,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
   (:import
-   (java.io IOException InvalidClassException ObjectStreamException)
+   (java.io InvalidClassException)
    (java.sql SQLException)
    (java.util Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
@@ -118,15 +118,10 @@
                   chain))))
 
 (defn- database-read-failure?
-  "Whether `e`, from loading a job, may come from reading its job data out of the database rather than from the bytes:
-  a database error, or an I/O failure other than a malformed serialization stream."
+  "Whether `e`, from loading a job, came from reading its job data out of the database rather than from the bytes."
   [^Throwable e]
-  ;; On H2 and MySQL the delegate deserializes straight from the `Blob`'s stream, so a broken connection surfaces as an
-  ;; `IOException` while reading.
-  (some #(or (instance? SQLException %)
-             (and (instance? IOException %)
-                  (not (instance? ObjectStreamException %))))
-        (u/full-exception-chain e)))
+  ;; The delegates read the whole BLOB before deserializing, so a database failure is a `SQLException`.
+  (boolean (some #(instance? SQLException %) (u/full-exception-chain e))))
 
 (defn- failed-read
   "The result of [[read-trigger-job-data]] for the failure `e`."
