@@ -80,6 +80,7 @@
                 (is (some #(= (:id %) 2) results)))))
           (testing "with no semantic engine active, semantic queries fold into the default engine"
             (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                        search.engine/default-engine (constantly :search.engine/appdb)
                                         search-core/ranked-results (fn [context]
                                                                      (if (= (:search-string context) "orders")
                                                                        [order-table]

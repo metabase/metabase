@@ -49,6 +49,9 @@
   (mt/with-dynamic-fn-redefs [perms/impersonated-user?     (constantly false)
                               perms/sandboxed-user?        (constantly false)
                               search.engine/active-engines (constantly engines)
+                              ;; Without a semantic engine every query goes to the default one, which must keep them
+                              ;; apart whatever engine this test run is configured with.
+                              search.engine/default-engine (constantly :search.engine/appdb)
                               search-core/ranked-results   (fn [{:keys [search-string]}]
                                                              (or (string->ranked search-string)
                                                                  (throw (ex-info "Search index unavailable"
@@ -399,6 +402,7 @@
                                   perms/sandboxed-user? (fn [] false)
                                   ;; default engine only, so both queries run through the same ranked-fn* branch
                                   search.engine/active-engines (constantly [:search.engine/appdb])
+                                  search.engine/default-engine (constantly :search.engine/appdb)
                                   ;; two queries, overlapping on item 1 (in both) — union is {1 2 3}, sum is 4
                                   search-core/ranked-results (fn [context]
                                                                (if (= (:search-string context) "a")
