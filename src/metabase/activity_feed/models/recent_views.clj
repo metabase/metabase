@@ -339,12 +339,12 @@
 
 (mu/defn update-users-recent-views-of-each!
   "Updates the RecentViews table for a given user with a new view of each of the `model` rows with `model-ids`, and
-  prunes old views, together. While an admin previews the app as someone, nothing is queued: it would change the
-  person's Recents and search."
+  prunes old views, together. While an admin previews the app as someone, nothing is saved."
   [user-id   :- [:maybe ms/PositiveInt]
    model     :- [:enum :model/Card :model/Table :model/Dashboard :model/Collection :model/Document]
    model-ids :- [:sequential ms/PositiveInt]
    context   :- [:enum :view :selection]]
+  ;; a preview's views would change the person's Recents and search
   (when (and user-id (not api/*previewing-admin-id*))
     (grouper/submit-all! @recent-views-queue (for [model-id model-ids]
                                                {:user-id   user-id

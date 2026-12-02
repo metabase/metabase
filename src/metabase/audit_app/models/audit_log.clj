@@ -93,7 +93,7 @@
 
 (mu/defn audit-row :- [:maybe :map]
   "The Audit Log row that [[create-audit-logs!]] inserts for `topic` and `params`, or nil when it would insert none.
-  While an admin previews the app as someone, the row's user is the admin, whatever user `params` names."
+  While an admin previews the app as someone, the row names the admin, whatever user `params` names."
   [topic :- :keyword
    params :- ::event-params]
   (when (premium-features/log-enabled?)

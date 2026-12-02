@@ -309,8 +309,9 @@
                                         ;; external bootstrap shell allows HTTP(S) until the authorized
                                         ;; app policy is installed before bundle evaluation.
                                         (into ["'self'"] data-app-connect-hosts)
-                                        ;; The permission preview's document runs on the main origin with the admin's
-                                        ;; cookie, so it drops `'self'`: a frame of this Metabase would load with it.
+                                        ;; No `'self'` for the permission preview: a page of this Metabase
+                                        ;; framed in it would send the admin's cookie, not the preview token,
+                                        ;; so it would run as the admin and outside the preview's read-only rule.
                                         (cond->> (parse-allowed-iframe-hosts (server.settings/allowed-iframe-hosts))
                                           permission-preview? (into [] (remove #{"'self'"}))))
                                       ;; Every page needs it: the main app opens `/apps/<slug>` without a reload, under

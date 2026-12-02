@@ -97,7 +97,7 @@
   not be visible for up to [[save-execution-metadata-interval-seconds]] (and may be lost on non-graceful shutdown);
   this is analytics data, so we consider that an acceptable trade for not paying for an INSERT per query execution.
   Tests can bind [[qp.util/*execute-async?*]] to `false` to save synchronously on the current thread. While an admin
-  previews the app as someone, the row is saved as the admin's."
+  previews the app as someone, the row names the admin."
   [execution-info]
   (let [;; Capture SDK info and compute the running time now, on the query execution thread: by the time the batch is
         ;; processed the request (and its dynamic bindings and clock) is long gone. `include-sdk-info` also runs in

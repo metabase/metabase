@@ -330,16 +330,13 @@
      {:user-locale (i18n/normalized-locale-string x-metabase-locale)})))
 
 (defn wrap-current-user-info
-  "Add `:metabase-user-id`, `:is-superuser?`, `:is-group-manager?` and `:user-locale` to the request if a valid preview
-  token, session token, API key, OAuth bearer access token, OR MCP UI credential was passed. A bearer token
-  additionally sets `:token-scopes` (the access it was granted); precedence is preview token > session > API key >
-  bearer > MCP UI credential. Bearer tokens and MCP UI credentials authenticate only when `options` supplies their
-  `:oauth-bearer` and `:mcp-ui-credentials` fns. On a path in `:bearer-only-paths`, or below one, only a bearer token
-  authenticates.
+  "Add `:metabase-user-id`, `:is-superuser?`, `:is-group-manager?` and `:user-locale` to the request if a valid session
+  token, API key, OAuth bearer access token, OR MCP UI credential was passed. A bearer token additionally sets
+  `:token-scopes` (the access it was granted); precedence is session > API key > bearer > MCP UI credential.
+  Bearer tokens and MCP UI credentials authenticate only when `options` supplies their `:oauth-bearer` and
+  `:mcp-ui-credentials` fns. On a path in `:bearer-only-paths`, or below one, only a bearer token authenticates.
 
-  A request with an `X-Metabase-Preview-Token` header is authenticated by that token alone: a live preview adds its
-  person and `:previewing-admin-id` (the admin), and any other value adds `:preview-token-refused?`, which
-  [[refuse-invalid-preview-token]] turns into a 401. The request's session is dropped either way.
+  An `X-Metabase-Preview-Token` header, when present, is preferred over the other credentials, which are then ignored.
 
   `:metabase/authed-session-key-hash` is set only when it was the session that authenticated the request, and carries
   the `key_hashed` value of the one that did."

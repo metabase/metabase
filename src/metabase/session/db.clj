@@ -239,7 +239,8 @@
   (t2/exists? :tenant :id tenant-id :is_active true))
 
 (mu/defn admin-permission-preview-session-ids :- [:sequential ms/PositiveInt]
-  "The ids among `ids` of the previews that the admin with `admin-user-id` started."
+  "Of the preview `ids`, the ones that the admin `admin-user-id` started. A preview that doesn't exist, or that another
+  admin started, is left out."
   [ids           :- [:sequential ms/PositiveInt]
    admin-user-id :- ::lib.schema.id/user]
   (mdb/select-batched #(t2/select-pks-vec :model/PermissionPreviewSession
@@ -254,6 +255,8 @@
   `:previewing-admin-id` is the admin."
   [token-hash :- :string
    liveness   :- ::session.schema/liveness-params]
+  ;; The lookup of an ordinary request, `session-with-id-query` in `metabase.server.db`, for the admin's Session, with
+  ;; the preview and the person it runs as joined on: the person's fields come from `person`, the admin's from `user`.
   (t2/query-one
    {:select    [[:person.id :metabase-user-id]
                 [:person.is_superuser :is-superuser?]

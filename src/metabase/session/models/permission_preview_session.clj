@@ -62,19 +62,19 @@
 ;; What a request does with those rows: check the person can be previewed, mint the token, write the row.
 
 (defn- check-previewable-user
-  "Throw unless the User with `user-id` can be previewed: a 404 when there is none, and a 400 for
-  - an admin,
-  - a deactivated user,
-  - a user who isn't a person, and
-  - a tenant user who can't sign in."
+  "Throw a 404 when there is no User with `user-id`, and a 400 unless they can be previewed."
   [user-id]
   (let [user (api/check-404 (session.db/previewable-user user-id))]
+    ;; Not the internal user or an API key: they aren't people.
     (api/check (= :personal (:type user))
                400 (tru "Only active users who aren''t admins can be previewed."))
+    ;; An admin sees everything, so there is nothing to preview.
     (api/check (not (:is_superuser user))
                400 (tru "Admins can''t be previewed: they see everything."))
+    ;; A deactivated user can't use the app.
     (api/check (:is_active user)
                400 (tru "Only active users who aren''t admins can be previewed."))
+    ;; A tenant user needs tenants on and an active tenant, or they couldn't sign in.
     (when-let [tenant-id (:tenant_id user)]
       (api/check (and (premium-features/enable-tenants?)
                       (setting/get :use-tenants)
