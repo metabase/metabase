@@ -17,6 +17,7 @@ import {
 import { InvestigationModePrototype } from "./investigation/InvestigationModePrototype";
 import { InvestigationModePrototype as InvestigationModePrototypeV2 } from "./investigation_v2/InvestigationModePrototype";
 import { MetricCreationPrototype } from "./metric_creation_v3/MetricCreationPrototype";
+import { FiltersInPillPrototype } from "./pill_filters_v3/MetricEditorPrototype";
 import { MetricDependencyTreePrototype } from "./tree/MetricDependencyTreePrototype";
 import { MetricTreeHiFiPrototype } from "./tree/MetricTreeHiFiPrototype";
 import { MetricTreePrototype } from "./tree/MetricTreePrototype";
@@ -164,7 +165,6 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
     group: "Iteration 2",
     Component: MetricEditorPrototypeV2,
   },
-  // Last, so /prototypes opens it.
   {
     id: "metric-creation-v3",
     name: "Metric creation v3",
@@ -172,5 +172,14 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
       "The definition editor after the 27 Nov review. A term's filters live inside its pill, as segments or as an ad hoc filter saved as a segment on the spot, and every term is a named measure or metric. Dimensions belong to the terms: when they all have the same ones the metric gets them, and when they differ, matching them is a job next to the chart. Try the last two examples.",
     group: "Iteration 3",
     Component: MetricCreationPrototype,
+  },
+  // Last, so /prototypes opens it.
+  {
+    id: "filters-in-pill",
+    name: "Filters in the pill",
+    description:
+      "Pill filters below the bar, with filters back inside the pill: Filter Revenue opens the pill's segments and dimensions right there, and New segment saves one on the spot. The measure picker has New measure under each table. The Dimensions tab lists dimensions by component: shared ones pass through, the rest are a matching job.",
+    group: "Iteration 3",
+    Component: FiltersInPillPrototype,
   },
 ];
