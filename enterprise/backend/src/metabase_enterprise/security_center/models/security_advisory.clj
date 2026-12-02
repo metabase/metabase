@@ -69,11 +69,12 @@
   (security-center.db/record-advisory-evaluation! id changes))
 
 (mu/defn record-advisory-deliveries!
-  "Set `notification_deliveries` of the SecurityAdvisory with `id`, and `last_notified_at` to now when `notified?`."
+  "Set `notification_deliveries` of the SecurityAdvisory with `id` to the `failed` channels, and `last_notified_at` to
+  now when `notified?`."
   [id         :- ms/PositiveInt
-   deliveries :- ::security-center.schema/notification-deliveries
+   failed     :- ::security-center.schema/notification-deliveries
    notified?  :- :boolean]
-  (security-center.db/record-advisory-deliveries! id deliveries notified?))
+  (security-center.db/record-advisory-deliveries! id failed notified?))
 
 (mu/defn acknowledge!
   "Acknowledge a security advisory. Sets `acknowledged_by` and `acknowledged_at`,

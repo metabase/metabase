@@ -165,12 +165,6 @@
   []
   (GET "auth.test"))
 
-(mu/defn conversation-info
-  "Calls Slack API `conversations.info` and returns the channel with ID `channel-id`, or nil when no token is saved.
-  Throws a Slack API error, e.g. `channel_not_found`; a rejected token is marked invalid, as for [[auth-test]]."
-  [channel-id :- ms/NonBlankString]
-  (some-> (GET "conversations.info" :channel channel-id) :channel))
-
 (mu/defn valid-token?
   "Check whether a Slack token is valid by checking if the `conversations.list` Slack api accepts it."
   [token :- ms/NonBlankString]

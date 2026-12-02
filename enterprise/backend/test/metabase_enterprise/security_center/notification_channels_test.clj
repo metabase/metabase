@@ -1,7 +1,6 @@
 (ns metabase-enterprise.security-center.notification-channels-test
   (:require
    [clojure.test :refer :all]
-   [java-time.api :as t]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.notification-channels :as notification-channels]
    [metabase-enterprise.security-center.settings :as settings]
@@ -16,31 +15,25 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- slack-error
-  [error-code error-type]
-  (ex-info (str "Slack API error: " error-code) {:error-code error-code, :error-type error-type}))
-
 (defn- probe!
-  "Runs [[notification-channels/refresh]] on `previous` with the channels faked by `opts`. A function as `:smtp` or
-  `:conversation` is called; a Throwable is thrown."
-  [previous & {:keys [email? recipients smtp slack-channel slack-valid? cached conversation]
-               :or   {email?       true
-                      recipients   #{"admin@example.com"}
-                      smtp         nil
-                      slack-valid? true
-                      cached       {:id "C123", :type "channel"}
-                      conversation {:id "C123"}}}]
+  "Runs [[notification-channels/refresh]] with the channels faked by `opts`. A Throwable as `:smtp` or `:auth` is
+  thrown."
+  [& {:keys [email? recipients smtp slack-channel slack-valid? cached auth]
+      :or   {email?       true
+             recipients   #{"admin@example.com"}
+             slack-valid? true
+             cached       {:id "C123", :type "channel"}
+             auth         {:ok true}}}]
   (let [outcome (fn [x] (if (instance? Throwable x) (throw x) x))]
-    (mt/with-dynamic-fn-redefs [channel.settings/email-configured?                   (constantly email?)
-                                notification/email-addresses                         (constantly recipients)
-                                email/check-smtp-connection                         #(outcome smtp)
-                                settings/security-center-slack-channel               (constantly slack-channel)
-                                channel.settings/slack-configured?                   (constantly true)
-                                slack/auth-test                                      (constantly {:ok true})
-                                channel.settings/find-cached-slack-channel-or-username (constantly cached)
-                                slack/conversation-info                              (fn [_] (outcome conversation))]
+    (mt/with-dynamic-fn-redefs [channel.settings/email-configured?                     (constantly email?)
+                                notification/email-addresses                           (constantly recipients)
+                                email/check-smtp-connection                            #(outcome smtp)
+                                settings/security-center-slack-channel                 (constantly slack-channel)
+                                channel.settings/slack-configured?                     (constantly true)
+                                slack/auth-test                                        #(outcome auth)
+                                channel.settings/find-cached-slack-channel-or-username (constantly cached)]
       (mt/with-temporary-setting-values [slack-token-valid? slack-valid?]
-        (notification-channels/refresh previous)))))
+        (notification-channels/refresh)))))
 
 (defn- results
   [stored]
@@ -49,45 +42,32 @@
 (deftest refresh-test
   (testing "every configured channel works"
     (is (= {"email" "ok", "slack" "ok"}
-           (results (probe! nil :slack-channel "#security")))))
+           (results (probe! :slack-channel "#security")))))
   (testing "only configured channels are checked"
     (is (= {"slack" "ok"}
-           (results (probe! nil :email? false :slack-channel "#security"))))
+           (results (probe! :email? false :slack-channel "#security"))))
     (is (= {:channels []}
-           (probe! nil :email? false))))
+           (probe! :email? false))))
   (testing "email"
-    (are [expected opts] (= {"email" expected} (results (apply probe! nil (mapcat identity opts))))
+    (are [expected opts] (= {"email" expected} (results (apply probe! (mapcat identity opts))))
       "no-recipients" {:recipients #{}}
       "auth-failed"   {:smtp (AuthenticationFailedException. "535 bad credentials")}
       "auth-failed"   {:smtp (MessagingException. "wrapped" (AuthenticationFailedException. "535"))}
       "unreachable"   {:smtp (MessagingException. "Couldn't connect to host")}))
   (testing "slack"
     (are [expected opts] (= {"slack" expected}
-                            (results (apply probe! nil :email? false :slack-channel "#security" (mapcat identity opts))))
-      "not-connected"     {:slack-valid? false}
-      "channel-archived"  {:conversation {:id "C123", :is_archived true}}
-      "channel-not-found" {:conversation (slack-error "channel_not_found" :slack/channel-not-found)}
-      "not-connected"     {:conversation (slack-error "token_revoked" :slack/invalid-token)}
-      "missing-scope"     {:conversation (slack-error "missing_scope" :slack/unknown)}
-      "error"             {:conversation (ex-info "Read timed out" {})}
-      "not-cached"        {:cached nil}
-      "ok"                {:cached       {:id "U123", :type "user"}
-                           :conversation (slack-error "channel_not_found" :slack/channel-not-found)}))
+                            (results (apply probe! :email? false :slack-channel "#security" (mapcat identity opts))))
+      "not-connected" {:slack-valid? false}
+      "not-connected" {:auth (ex-info "Slack API error: token_revoked" {:error-type :slack/invalid-token})}
+      "error"         {:auth (ex-info "Read timed out" {})}
+      "not-cached"    {:cached nil}
+      "ok"            {:cached {:id "U123", :type "user"}}))
   (testing "an unexpected error in one channel's check keeps the result of the other"
     (mt/with-dynamic-fn-redefs [notification-channels/check-email (fn [] (throw (ex-info "boom" {})))]
       (is (= {"email" "error", "slack" "ok"}
-             (results (probe! nil :slack-channel "#security"))))))
-  (testing "a check that outlasts the timeout reads as an error, and keeps the result of the other"
-    (let [release (promise)]
-      (try
-        (with-redefs [notification-channels/check-timeout-ms 100]
-          (mt/with-dynamic-fn-redefs [notification-channels/check-email (fn [] @release "ok")]
-            (is (= {"email" "error", "slack" "ok"}
-                   (results (probe! nil :slack-channel "#security"))))))
-        (finally
-          (deliver release true)))))
+             (results (probe! :slack-channel "#security"))))))
   (testing "the stored value survives the JSON round trip"
-    (let [stored (probe! nil :slack-channel "#security" :smtp (MessagingException. "timeout"))]
+    (let [stored (probe! :slack-channel "#security" :smtp (MessagingException. "timeout"))]
       (is (mr/validate ::notification-channels/stored stored))
       (is (= stored (json/decode+kw (json/encode stored)))))))
 
@@ -102,32 +82,11 @@
   [stored & {:as opts}]
   (mapv :status (items stored opts)))
 
-(deftest transient-failure-test
-  (let [unreachable (MessagingException. "Couldn't connect to host")
-        at          (fn [hours thunk]
-                      (mt/with-clock (t/plus #t "2026-11-30T00:00:00Z[UTC]" (t/hours hours))
-                        (json/decode+kw (json/encode (thunk)))))
-        first-fail  (at 0 #(probe! nil :smtp unreachable))]
-    (testing "a transient failure reads as unknown at first"
-      (is (= [:unknown] (item-statuses first-fail))))
-    (let [still-failing (at 6 #(probe! first-fail :smtp unreachable))]
-      (testing "and while it has lasted less than 11 hours"
-        (is (= "2026-11-30T00:00Z" (-> still-failing :channels first :failing_since)))
-        (is (= [:unknown] (item-statuses still-failing))))
-      (let [failed (at 12 #(probe! still-failing :smtp unreachable))]
-        (testing "fails the check once it has lasted 11 hours"
-          (is (= [:fail] (item-statuses failed))))
-        (testing "one success clears it"
-          (let [ok (at 13 #(probe! failed))]
-            (is (= [:pass] (item-statuses ok)))
-            (testing "and the next failure starts a new run"
-              (let [again (at 14 #(probe! ok :smtp unreachable))]
-                (is (= [:unknown] (item-statuses again)))))))))))
-
-(deftest permanent-failure-test
-  (testing "a permanent failure fails the check at once"
-    (is (= [:fail] (item-statuses (probe! nil :smtp (AuthenticationFailedException. "535")))))
-    (is (= [:fail] (item-statuses (probe! nil :email? false :slack-channel "#security" :slack-valid? false)
+(deftest failure-test
+  (testing "a channel that can't be reached or logged in to fails the check"
+    (is (= [:fail] (item-statuses (probe! :smtp (AuthenticationFailedException. "535")))))
+    (is (= [:fail] (item-statuses (probe! :smtp (MessagingException. "Couldn't connect to host")))))
+    (is (= [:fail] (item-statuses (probe! :email? false :slack-channel "#security" :slack-valid? false)
                                   :email? false :slack-channel "#security")))))
 
 (deftest ^:parallel items-test
@@ -136,21 +95,16 @@
     (is (= [:fail] (item-statuses {:channels [{:channel "email", :result "ok"}]} :email? false))))
   (testing "not checked yet"
     (is (= [:unknown] (item-statuses nil))))
-  (testing "the third failure in a row fails the check, though the job started a little early"
-    (is (= [:fail] (item-statuses {:channels [{:channel       "email"
-                                               :result        "unreachable"
-                                               :failing_since "2026-11-30T00:00:00Z"
-                                               :failed_at     "2026-11-30T11:59:59.995Z"}]}))))
-  (testing "a Slack target missing from the cache never fails, however long it lasts"
+  (testing "a Slack target missing from the cache doesn't fail"
     (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#private", :result "not-cached"}]}
                                      :email? false :slack-channel "#private"))))
-  (testing "missing-scope never fails"
-    (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#security", :result "missing-scope"}]}
+  (testing "a check that couldn't run doesn't fail"
+    (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#security", :result "error"}]}
                                      :email? false :slack-channel "#security"))))
   (testing "a channel the last refresh didn't check, because the settings changed since, reads as unknown"
     (is (= [:pass :unknown]
            (item-statuses {:channels [{:channel "email", :result "ok"}
-                                      {:channel "slack", :target "#old", :result "channel-archived"}]}
+                                      {:channel "slack", :target "#old", :result "not-connected"}]}
                           :slack-channel "#new")))))
 
 (deftest ^:parallel undelivered-advisories-test
@@ -181,7 +135,7 @@
          overrides))
 
 (deftest undelivered-counts-test
-  (let [email-failed {:notification_deliveries {:email {:status "failed", :at "2026-11-30T10:00Z"}}}]
+  (let [email-failed {:notification_deliveries ["email"]}]
     (mt/with-temp [:model/SecurityAdvisory _ (advisory "SC-UNDELIV-001" email-failed)
                    :model/SecurityAdvisory _ (advisory "SC-UNDELIV-002" (assoc email-failed :acknowledged_at #t "2026-11-30T00:00:00Z"))]
       (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]

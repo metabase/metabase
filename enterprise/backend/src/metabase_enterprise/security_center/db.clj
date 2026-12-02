@@ -76,12 +76,12 @@
   (t2/update! :model/SecurityAdvisory :id id (assoc changes :last_evaluated_at [:now])))
 
 (mu/defn record-advisory-deliveries!
-  "Set `notification_deliveries` of the SecurityAdvisory with `id`, and `last_notified_at` to now when `notified?`,
-  returning the number updated."
+  "Set `notification_deliveries` of the SecurityAdvisory with `id` to the `failed` channels, and `last_notified_at` to
+  now when `notified?`, returning the number updated."
   [id         :- ms/PositiveInt
-   deliveries :- ::security-center.schema/notification-deliveries
+   failed     :- ::security-center.schema/notification-deliveries
    notified?  :- :boolean]
-  (t2/update! :model/SecurityAdvisory :id id (cond-> {:notification_deliveries deliveries}
+  (t2/update! :model/SecurityAdvisory :id id (cond-> {:notification_deliveries failed}
                                                notified? (assoc :last_notified_at [:now]))))
 
 (mu/defn upsert-advisory!

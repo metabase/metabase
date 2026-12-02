@@ -602,39 +602,35 @@
                                                  {:type :notification-recipient/raw-value, :details {:value "sec@vendor.com"}}])]
           (is (= #{"sec@example.com"} (notification/email-addresses))))))))
 
-;;; ------------------------------------------- Delivery outcomes (GDGT-3478) ------------------------------------------
+;;; ------------------------------------------- Failed channels (GDGT-3478) -------------------------------------------
 
-(defn- deliveries
-  "The `notification_deliveries` of `advisory`, without the times."
+(defn- failed-channels
   [advisory]
-  (some-> (t2/select-one-fn :notification_deliveries :model/SecurityAdvisory :id (:id advisory))
-          (update-vals #(dissoc % :at))))
+  (t2/select-one-fn :notification_deliveries :model/SecurityAdvisory :id (:id advisory)))
 
-(deftest notify-advisory-records-deliveries-test
+(deftest notify-advisory-records-failed-channels-test
   (mt/with-temporary-setting-values [slack-token-valid? true]
     (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
-      (testing "a full delivery records every channel as delivered"
+      (testing "a full delivery records no failed channel"
         (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-001", :match_status "active"})]
           (with-send-redef (constantly nil)
             (notification/notify-advisory! advisory))
-          (is (= {:email {:status "delivered"}
-                  :slack {:status "delivered", :target "#security-alerts"}}
-                 (deliveries advisory)))))
+          (is (= [] (failed-channels advisory)))))
       (testing "a partial delivery records the failed channel and sets last_notified_at"
         (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-002", :match_status "active"})]
           (with-send-redef (fn [& _] (throw (delivery-failure :channel/slack)))
             (notification/notify-advisory! advisory))
-          (is (= {:email {:status "delivered"}
-                  :slack {:status "failed", :target "#security-alerts"}}
-                 (deliveries advisory)))
-          (is (some? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))))
+          (is (= ["slack"] (failed-channels advisory)))
+          (is (some? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))
+          (testing "and the next full delivery clears it"
+            (with-send-redef (constantly nil)
+              (notification/notify-advisory! advisory))
+            (is (= [] (failed-channels advisory))))))
       (testing "a failure on every channel records both and leaves last_notified_at unset"
         (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-003", :match_status "active"})]
           (with-send-redef (fn [& _] (throw (delivery-failure :channel/email :channel/slack)))
             (is (thrown? Exception (notification/notify-advisory! advisory))))
-          (is (= {:email {:status "failed"}
-                  :slack {:status "failed", :target "#security-alerts"}}
-                 (deliveries advisory)))
+          (is (= ["email" "slack"] (failed-channels advisory)))
           (is (nil? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id advisory))))))
       (testing "an email that no address receives records as failed, though the pipeline sends it without an error"
         (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-005", :match_status "active"})]
@@ -642,36 +638,27 @@
             (mt/with-dynamic-fn-redefs [settings/security-center-email-recipients (constantly [])]
               (with-send-redef (constantly nil)
                 (notification/notify-advisory! advisory)
-                (is (= {:email {:status "failed"}
-                        :slack {:status "delivered", :target "#security-alerts"}}
-                       (deliveries advisory)))
+                (is (= ["email"] (failed-channels advisory)))
                 (testing "and when it is the only channel, the advisory isn't notified"
                   (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly nil)]
                     (mt/with-temp [:model/SecurityAdvisory email-only (advisory-fixture {:advisory_id "SC-DELIV-006", :match_status "active"})]
                       (is (thrown-with-msg? Exception #"no email recipient has an address"
                                             (notification/notify-advisory! email-only)))
-                      (is (= {:email {:status "failed"}} (deliveries email-only)))
+                      (is (= ["email"] (failed-channels email-only)))
                       (is (nil? (t2/select-one-fn :last_notified_at :model/SecurityAdvisory :id (:id email-only))))))))))))
       (testing "an error outside delivery records nothing"
         (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-DELIV-004", :match_status "active"})]
           (with-send-redef (fn [& _] (throw (ex-info "boom" {})))
             (is (thrown? Exception (notification/notify-advisory! advisory))))
-          (is (nil? (deliveries advisory))))))))
-
-(def ^:private slack-failed
-  {:email {:status "delivered", :at "2026-11-30T10:00Z"}
-   :slack {:status "failed", :at "2026-11-30T10:00Z", :target "#security-alerts"}})
+          (is (nil? (failed-channels advisory))))))))
 
 (deftest failed-channel-types-test
   (mt/with-temporary-setting-values [slack-token-valid? true]
     (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
-      (testing "a failed channel still configured to send to the same place"
+      (testing "a failed channel that is still configured"
         (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
           (is (= #{:channel/slack}
-                 (notification/failed-channel-types {:notification_deliveries slack-failed})))))
-      (testing "ignored once the Slack channel changed"
-        (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#other")]
-          (is (= #{} (notification/failed-channel-types {:notification_deliveries slack-failed})))))
+                 (notification/failed-channel-types {:notification_deliveries ["slack"]})))))
       (testing "ignored once Slack is turned off"
         (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly nil)]
-          (is (= #{} (notification/failed-channel-types {:notification_deliveries slack-failed}))))))))
+          (is (= #{} (notification/failed-channel-types {:notification_deliveries ["slack"]}))))))))

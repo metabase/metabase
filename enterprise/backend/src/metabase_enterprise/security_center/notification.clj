@@ -11,7 +11,6 @@
    targets the admin group (i.e. \"Send to all instance admins\" is on)."
   (:require
    [clojure.string :as str]
-   [java-time.api :as t]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.analytics.core :as analytics]
@@ -173,23 +172,6 @@
   (when (= :notification/delivery-failed (:error-code (ex-data e)))
     (into #{} (map :channel_type) (:failed-handlers (ex-data e)))))
 
-(defn- delivery-outcomes
-  "Per channel of `notif`, the outcome of sending it with `config`: failed when its channel type is in `undelivered`."
-  [notif config undelivered]
-  (let [now (str (t/offset-date-time))]
-    (into {} (for [{:keys [channel_type]} (:handlers notif)]
-               [(keyword (channel-type->name channel_type))
-                (cond-> {:status (if (contains? undelivered channel_type) "failed" "delivered")
-                         :at     now}
-                  (= channel_type :channel/slack) (assoc :target (:slack-channel config)))]))))
-
-(defn- record-deliveries!
-  [advisory notif config undelivered notified?]
-  (security-advisory/record-advisory-deliveries!
-   (:id advisory)
-   (merge (:notification_deliveries advisory) (delivery-outcomes notif config undelivered))
-   notified?))
-
 (defn- email-without-addresses?
   "Whether `notif` has an email handler that no address receives: the pipeline sends nothing for it, without an error."
   [notif config]
@@ -197,7 +179,7 @@
        (empty? (email-addresses (:email-recipients config)))))
 
 (defn- send-advisory!
-  "Sends `notif` for `advisory` and records per channel whether it delivered. Sets `last_notified_at` when a channel
+  "Sends `notif` for `advisory` and records the channels that failed. Sets `last_notified_at` when a channel
   delivered. Throws when no channel delivered."
   [advisory notif config triggered-from]
   (let [error       (try
@@ -219,7 +201,9 @@
       (when (seq failed)
         (track-notification-sent! (assoc notif :handlers failed) triggered-from "failure"))
       ;; a partial delivery sets last_notified_at: the failed channel waits for the next repeat notification
-      (record-deliveries! advisory notif config undelivered (boolean (seq delivered)))
+      (security-advisory/record-advisory-deliveries! (:id advisory)
+                                                     (mapv (comp channel-type->name :channel_type) failed)
+                                                     (boolean (seq delivered)))
       (cond
         (empty? delivered)
         (throw (or error
@@ -232,7 +216,7 @@
                     (str/join ", " (map (comp u/qualified-name :channel_type) failed)))))))
 
 (defn notify-advisory!
-  "Send notifications for a security advisory, update `last_notified_at`, and record per channel whether it delivered.
+  "Send notifications for a security advisory, update `last_notified_at`, and record the channels that failed.
    Publishes the system event for audit logging, then sends email (to admins or configured recipients) and Slack (to
    configured channel) via the notification pipeline."
   ([advisory]
@@ -258,17 +242,9 @@
     (compute-slack-recipients slack-channel) (conj :channel/slack)))
 
 (defn failed-channel-types
-  "The channel types whose last notification of `advisory` failed, among those still configured; for Slack, only when
-  the configured channel is the one that failed."
+  "The channel types whose last notification of `advisory` failed, among those still configured."
   [advisory]
-  (let [{:keys [slack-channel] :as config} (saved-config)
-        configured                         (configured-channel-types config)]
-    (into #{}
-          (keep (fn [[channel {:keys [status target]}]]
-                  (let [channel-type (keyword "channel" (name channel))]
-                    (when (and (= status "failed")
-                               (contains? configured channel-type)
-                               (or (not= channel-type :channel/slack)
-                                   (= target slack-channel)))
-                      channel-type))))
-          (:notification_deliveries advisory))))
+  (into #{}
+        (comp (map #(keyword "channel" %))
+              (filter (configured-channel-types (saved-config))))
+        (:notification_deliveries advisory)))

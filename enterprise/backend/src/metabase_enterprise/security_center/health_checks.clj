@@ -339,7 +339,7 @@
    :docs-anchor       "get-notified-about-security-issues"
    :requires-restart? false
    :applicable?       (constantly true)
-   :refresh           #(notification-channels/refresh (stored-result :notification-channels))
+   :refresh           notification-channels/refresh
    :run               #(notification-channels/items (stored-result :notification-channels))})
 
 ;;; The registry
