@@ -63,12 +63,18 @@ export const DeleteDatabaseModal = ({
   const [databaseNameConfirmation, setDatabaseNameConfirmation] = useState("");
   const [error, setError] = useState<any>(null);
 
+  const handleClose = () => {
+    setError(null);
+    onClose();
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    setError(null);
 
     try {
       await onDelete();
-      onClose();
+      handleClose();
     } catch (error) {
       setError(error);
     }
@@ -76,7 +82,7 @@ export const DeleteDatabaseModal = ({
 
   const handleEditConnectionDetailsClick: MouseEventHandler = (e) => {
     e.preventDefault();
-    onClose();
+    handleClose();
     navigate(Urls.editDatabase(database.id));
   };
 
@@ -107,7 +113,7 @@ export const DeleteDatabaseModal = ({
       density="relaxed"
       opened={opened}
       title={title || t`Delete the ${database.name} database?`}
-      onClose={onClose}
+      onClose={handleClose}
       {...props}
     >
       <LoadingAndErrorWrapper loading={loading}>
@@ -174,7 +180,7 @@ export const DeleteDatabaseModal = ({
                 {errorMessage}
               </Text>
             )}
-            <Button type="button" onClick={onClose}>{t`Cancel`}</Button>
+            <Button type="button" onClick={handleClose}>{t`Cancel`}</Button>
             <Button
               color="negative"
               variant="filled"

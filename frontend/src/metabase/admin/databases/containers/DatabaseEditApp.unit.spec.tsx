@@ -14,7 +14,7 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import type { Database, DatabaseId, TokenFeatures } from "metabase-types/api";
@@ -354,6 +354,46 @@ describe("DatabaseEditApp", () => {
       await within(modal).findByText("Cannot remove this database"),
     ).toBeInTheDocument();
     expect(modal).toBeInTheDocument();
+  });
+
+  it("clears removal error when removal modal is reopened after failed removal (metabase#69309)", async () => {
+    const database = createMockDatabase({ name: "Test Database" });
+    setup({ database });
+    setupDeleteDatabaseEndpointError({
+      databaseId: database.id,
+      status: 400,
+      body: { message: "Cannot remove this database" },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove this database" }),
+    );
+    const modal = await screen.findByRole("dialog");
+    await userEvent.type(
+      within(modal).getByPlaceholderText("Are you completely sure?"),
+      database.name,
+    );
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete" }),
+    );
+    expect(
+      await within(modal).findByText("Cannot remove this database"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Cancel" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove this database" }),
+    );
+    const reopenedModal = await screen.findByRole("dialog");
+
+    expect(
+      within(reopenedModal).queryByText("Cannot remove this database"),
+    ).not.toBeInTheDocument();
   });
 
   it("shows an error instead of the database sections when the database does not exist (metabase#11037)", async () => {
