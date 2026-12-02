@@ -441,34 +441,36 @@
 (deftest skip-ran-replays-only-what-the-snapshot-does-not-record-test
   (testing "replaying the whole changelog over a loaded snapshot runs none of the changesets it records again"
     (impl/with-temp-empty-app-db [conn :h2]
-      (snapshot/load-snapshot! conn :h2)
-      (let [recorded (recorded-changesets conn)]
-        (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
-        (is (= []
-               (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
-        (is (= (set (snapshot/changesets conn))
-               (set/union recorded (recorded-changesets conn))))))))
+      (when (snapshot/loadable? conn :h2)
+        (snapshot/load-snapshot! conn :h2)
+        (let [recorded (recorded-changesets conn)]
+          (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
+          (is (= []
+                 (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
+          (is (= (set (snapshot/changesets conn))
+                 (set/union recorded (recorded-changesets conn)))))))))
 
 (deftest snapshot-loaded-db-accepts-query-executions-test
   (testing "a Postgres test app DB loaded from the snapshot accepts query executions from now until 2099"
     (mt/test-driver :postgres
-      ;; with an encryption key set, test setup never loads a snapshot, so there is nothing to check
+      ;; with an encryption key set, or with no snapshot to fetch, test setup loads none, so there is nothing to check
       (when (snapshot/matches-environment?)
         (impl/with-temp-empty-app-db [conn :postgres]
-          (#'initialize.db/load-snapshot-if-empty!)
-          (doseq [started-at [(t/offset-date-time)
-                              (t/plus (t/offset-date-time) (t/years 50))]]
-            (testing (str "started at " started-at)
-              (is (=? [{:id pos-int?}]
-                      (jdbc/insert! {:connection conn} :query_execution
-                                    {:hash         (.getBytes "hash")
-                                     :started_at   started-at
-                                     :running_time 1
-                                     :result_rows  0
-                                     :native       false
-                                     :context      "ad-hoc"})))))
-          (testing "the partitioning job leaves the partitions as they are"
-            (let [before (set (partitions/current-partitions conn))]
-              (doseq [now [(t/local-date) (t/plus (t/local-date) (t/years 5))]]
-                (partitions/manage-partitions conn now nil))
-              (is (= before (set (partitions/current-partitions conn)))))))))))
+          (when (snapshot/loadable? conn :postgres)
+            (#'initialize.db/load-snapshot-if-empty!)
+            (doseq [started-at [(t/offset-date-time)
+                                (t/plus (t/offset-date-time) (t/years 50))]]
+              (testing (str "started at " started-at)
+                (is (=? [{:id pos-int?}]
+                        (jdbc/insert! {:connection conn} :query_execution
+                                      {:hash         (.getBytes "hash")
+                                       :started_at   started-at
+                                       :running_time 1
+                                       :result_rows  0
+                                       :native       false
+                                       :context      "ad-hoc"})))))
+            (testing "the partitioning job leaves the partitions as they are"
+              (let [before (set (partitions/current-partitions conn))]
+                (doseq [now [(t/local-date) (t/plus (t/local-date) (t/years 5))]]
+                  (partitions/manage-partitions conn now nil))
+                (is (= before (set (partitions/current-partitions conn))))))))))))

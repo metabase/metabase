@@ -40,9 +40,9 @@
 (defn- load-snapshot-if-empty!
   "Seed a not-yet-migrated test app DB from the pinned snapshot, so the Liquibase run that follows only applies
   what the snapshot does not record.
-  It does nothing when the DB already has tables (a reused app DB), when no snapshot is checked in for this server's
-  dialect, or when this JVM does not set up an app DB the way the snapshot was made (see
-  [[snapshot/matches-environment?]]).
+  It does nothing when the DB already has tables (a reused app DB), when no snapshot is available for this server's
+  dialect, for example without network (see [[snapshot/loadable?]]), or when this JVM does not set up an app DB the
+  way the snapshot was made (see [[snapshot/matches-environment?]]).
   On Postgres it then creates one `query_execution` partition from the end of the snapshot's newest one to 2099."
   []
   (let [db-type (mdb/db-type)]
