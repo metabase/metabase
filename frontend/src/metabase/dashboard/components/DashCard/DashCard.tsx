@@ -51,6 +51,8 @@ import {
   isVisualizerDashboardCard,
 } from "metabase-types/guards/dashboard";
 
+import { editCardQuery, isAdhocCard } from "../CardQuerySidebar";
+
 import S from "./DashCard.module.css";
 import { DashCardActionsPanel } from "./DashCardActionsPanel/DashCardActionsPanel";
 import { DashCardVisualization } from "./DashCardVisualization";
@@ -124,6 +126,7 @@ function DashCardInner({
     navigateToNewCardFromDashboard,
     reportAutoScrolledToDashcard,
     isGuestEmbed,
+    sidebar,
   } = useDashboardContext();
 
   const dashcardData = useSelector((state) =>
@@ -354,6 +357,11 @@ function DashCardInner({
       isQuestionCard(dashcard.card) ? dashcard.card : undefined,
     ) ?? null;
 
+  // PROTOTYPE: a card built on the dashboard opens the side panel on its query when clicked
+  const canBuildQuery = isEditing && isAdhocCard(mainCard);
+  const isBuildingQuery =
+    sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
+
   return (
     <ErrorBoundary>
       <Box
@@ -374,6 +382,8 @@ function DashCardInner({
             [S.shouldForceHiddenBackground]: shouldForceHiddenBackground,
             [S.isEmbeddingSdk]: isEmbeddingSdk(),
             [S.isAction]: isAction,
+            [S.canBuildQuery]: canBuildQuery,
+            [S.isBuildingQuery]: isBuildingQuery,
           },
           className,
         )}
@@ -384,6 +394,9 @@ function DashCardInner({
           }
         }}
         ref={cardRootRef}
+        onClick={
+          canBuildQuery ? () => dispatch(editCardQuery(dashcard.id)) : undefined
+        }
       >
         {isEditingDashboardLayout && (
           <DashCardActionsPanel

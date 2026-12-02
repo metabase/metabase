@@ -39,6 +39,7 @@ import {
   dropOnWell,
   getAvailableMetrics,
   getColumnLabel,
+  getColumnOperatorOptions,
   getColumnSections,
   getDefaultFormulaName,
   getItemKey,
@@ -109,10 +110,11 @@ function getSearchOptions(
   base: SummaryBase,
   wellId: SummaryWellId,
   searchText: string,
+  hasColumnValues: boolean,
 ): SummarySearchOption[] {
-  if (wellId !== "values") {
-    return getColumnSections(base, searchText).flatMap((section) =>
-      section.columns.map((column) => {
+  const getColumnOptions = (canPick: (column: Lib.ColumnMetadata) => boolean) =>
+    getColumnSections(base, searchText).flatMap((section) =>
+      section.columns.filter(canPick).map((column): SummarySearchOption => {
         const label = getColumnLabel(base, column);
         return {
           value: getItemKey(base, column),
@@ -129,7 +131,15 @@ function getSearchOptions(
         };
       }),
     );
+  if (wellId !== "values") {
+    return getColumnOptions(() => true);
   }
+  // PROTOTYPE: a column picked as a value gets its default calculation, as when it's dragged in
+  const columnOptions = hasColumnValues
+    ? getColumnOptions(
+        (column) => getColumnOperatorOptions(base, column).length > 0,
+      )
+    : [];
 
   const metricOptions = getAvailableMetrics(base, searchText).map(
     (metric): SummarySearchOption => ({
@@ -157,19 +167,25 @@ function getSearchOptions(
           group: t`Basic`,
           apply: addCountValue,
         },
+        ...columnOptions,
       ]
-    : metricOptions;
+    : [...metricOptions, ...columnOptions];
 }
 
 function getSearchPlaceholder({
   isValues,
   hasItems,
+  showsFieldsOnFocus,
 }: {
   isValues: boolean;
   hasItems: boolean;
+  showsFieldsOnFocus: boolean;
 }) {
   if (hasItems) {
     return isValues ? t`Add a value…` : t`Add a column…`;
+  }
+  if (showsFieldsOnFocus) {
+    return isValues ? t`Type a metric or column` : t`Type a column`;
   }
   // the half-width wells have no room for the "= for a formula" hint; typing = still starts one
   return isValues ? t`Drag or type a metric` : t`Drag or type a column`;
@@ -188,6 +204,11 @@ type SummaryWellInputProps = {
   formulaInput: PendingFormulaInput;
   /** Shift+Tab out of the field; returns whether it moved focus, so the browser shouldn't. */
   onShiftTab: () => boolean;
+  /**
+   * PROTOTYPE: the typeahead opens as soon as the field has focus and lists every field, in place
+   * of a field list beside the wells; Values lists columns too.
+   */
+  showsFieldsOnFocus?: boolean;
 };
 
 /** Where the AI draft for the typed text is: not asked for, on its way, or failed with a message. */
@@ -211,6 +232,7 @@ export function SummaryWellInput({
   onStartFormula,
   formulaInput,
   onShiftTab,
+  showsFieldsOnFocus = false,
 }: SummaryWellInputProps) {
   const [suggestFormula] = useSuggestSummaryFormulaMutation();
   const [generateState, setGenerateState] = useState<GenerateState>({
@@ -233,8 +255,8 @@ export function SummaryWellInput({
     hasFeature(database, isValues ? "expression-aggregations" : "expressions");
 
   const options = useMemo(
-    () => getSearchOptions(base, wellId, searchText),
-    [base, wellId, searchText],
+    () => getSearchOptions(base, wellId, searchText, showsFieldsOnFocus),
+    [base, wellId, searchText, showsFieldsOnFocus],
   );
   // highlight the best match once the filtered options render, so Enter picks it
   // rather than whatever sat first in the previous list; a failed AI draft re-enables Generate, so Enter retries
@@ -263,6 +285,7 @@ export function SummaryWellInput({
   const searchPlaceholder = getSearchPlaceholder({
     isValues,
     hasItems: wellItems.length > 0,
+    showsFieldsOnFocus,
   });
 
   const handleGenerate = async () => {
@@ -338,7 +361,7 @@ export function SummaryWellInput({
     }
     setSearchText(text);
     setGenerateState({ status: "idle" });
-    if (text.trim().length > 0) {
+    if (text.trim().length > 0 || showsFieldsOnFocus) {
       combobox.openDropdown();
     } else {
       combobox.closeDropdown();
@@ -405,6 +428,8 @@ export function SummaryWellInput({
                 handleSearchChange(event.currentTarget.value)
               }
               onKeyDown={handleKeyDown}
+              onFocus={() => showsFieldsOnFocus && combobox.openDropdown()}
+              onClick={() => showsFieldsOnFocus && combobox.openDropdown()}
               onBlur={() => {
                 if (!isGenerating) {
                   combobox.closeDropdown();

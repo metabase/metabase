@@ -1,0 +1,100 @@
+/*
+ * PROTOTYPE: the side panel that builds a dashboard card's query.
+ * Figma: "Replace the visualizer", nodes 63:5004 (pick data) and 63:5043 (wells).
+ */
+
+/* The panel: a fixed-width column on the right of the dashboard */
+.Sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 24rem;
+  min-height: 0;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+/* The top bar: the title on the left, close on the right */
+.Header {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+}
+
+/* The title ("New card") */
+.Title {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+/* The "pick data" step: a label above its field; `gap` is the space between them */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
+
+/* The label above the data field ("Data") */
+.Label {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+/* An invisible line along the bottom of the data field; the list of data opens under it */
+.PickerAnchor {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 0;
+}
+
+/* The Data and Display tabs fill the rest of the panel */
+.Tabs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The row of tab names; the padding lines them up with the title */
+.TabList {
+  flex: none;
+  padding: 0 var(--mantine-spacing-lg);
+}
+
+/* The content of a tab fills the panel below the tab names; a scroll area inside it scrolls
+   when the content is taller */
+.TabPanel {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The wells, with the formula bar above them while a formula is open */
+.Wells {
+  display: flex;
+  flex-direction: column;
+}
+
+/* On the question page the wells fill a fixed-height column and scroll on their own. Here they're
+   as tall as their content, and the tab's scroll area does the scrolling */
+.Wells > [data-testid="summary-wells"] {
+  flex: none;
+  overflow: visible;
+}
+
+/* The formula bar: the space around it matches the wells' */
+.FormulaBar {
+  margin: var(--mantine-spacing-md) var(--mantine-spacing-md) 0;
+}
+
+/* The placeholder text of the Display tab */
+.Note {
+  padding: var(--mantine-spacing-lg);
+  color: var(--mb-color-text-secondary);
+}

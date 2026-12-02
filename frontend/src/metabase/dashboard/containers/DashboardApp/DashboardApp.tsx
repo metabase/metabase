@@ -10,8 +10,8 @@ import {
   navigateToNewCardFromDashboard,
   openSubscriptionsSidebarIfAllowed,
   setEditingDashboard,
-  toggleSidebar,
 } from "metabase/dashboard/actions";
+import { addEmptyCard } from "metabase/dashboard/components/CardQuerySidebar";
 import { Dashboard } from "metabase/dashboard/components/Dashboard/Dashboard";
 import {
   DASHBOARD_EDITING_ACTIONS,
@@ -19,7 +19,6 @@ import {
 } from "metabase/dashboard/components/DashboardHeader/DashboardHeaderButtonRow/constants";
 import { DashboardLeaveConfirmationModal } from "metabase/dashboard/components/DashboardLeaveConfirmationModal";
 import { addDashboardQuestion } from "metabase/dashboard/components/QuestionPicker/actions";
-import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import {
   DashboardContextProvider,
   useDashboardContext,
@@ -201,7 +200,8 @@ export const DashboardApp = () => {
         onNewQuestion={() => dispatch(addDashboardQuestion("notebook"))}
         onAddQuestion={(dashboard: IDashboard | null) => {
           dispatch(setEditingDashboard(dashboard));
-          dispatch(toggleSidebar(SIDEBAR_NAME.addQuestion));
+          // PROTOTYPE: "Add a chart" adds an empty card to build on the dashboard
+          dispatch(addEmptyCard());
         }}
         dashboardActions={DASHBOARD_APP_ACTIONS}
         withTimelineEvents

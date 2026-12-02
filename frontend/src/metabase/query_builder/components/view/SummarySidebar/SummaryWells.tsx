@@ -78,6 +78,8 @@ type SummaryWellsProps = {
   itemLabels: Map<string, string>;
   draggedItem: SummaryDragItem | null;
   onChange: (definition: SummaryDefinition) => void;
+  /** PROTOTYPE: each well's field lists the fields it takes as soon as it has focus. */
+  showsFieldsOnFocus?: boolean;
 };
 
 /**
@@ -92,6 +94,7 @@ export function SummaryWells({
   itemLabels,
   draggedItem,
   onChange,
+  showsFieldsOnFocus,
 }: SummaryWellsProps) {
   const formulaBarSlot = useFormulaBarSlot();
   const wellsRef = useRef<HTMLDivElement>(null);
@@ -303,6 +306,7 @@ export function SummaryWells({
         handleStartFormula(wellId, source, name)
       }
       formulaInput={getFormulaInput(wellId)}
+      showsFieldsOnFocus={showsFieldsOnFocus}
       onShiftTab={() =>
         stepThroughFormulas(definition, wellId, null, "backward")
       }

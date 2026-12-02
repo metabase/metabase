@@ -8,6 +8,7 @@ import { createThunkAction } from "metabase/redux";
 import { UPDATE_DASHBOARD_AND_CARDS } from "metabase/redux/dashboard";
 import type { StoreDashboard, StoreDashcard } from "metabase/redux/store";
 import type { Location } from "metabase/router";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import type {
   DashCardId,
   ParameterId,
@@ -16,6 +17,7 @@ import type {
 import { clickBehaviorIsValid } from "metabase-types/guards";
 
 import { trackDashboardSaved } from "../analytics";
+import { isAdhocCard } from "../components/CardQuerySidebar/adhoc-card";
 import { getDashboardBeforeEditing } from "../selectors";
 import { getInlineParameterTabMap } from "../utils";
 
@@ -149,6 +151,36 @@ export const updateDashboardAndCards = createThunkAction(
         );
         return Object.assign({}, dc, { parameter_mappings });
       });
+
+      // PROTOTYPE: cards built on the dashboard become saved questions in the dashboard's
+      // collection, so the dashboard has something to point at
+      dashboard.dashcards = await Promise.all(
+        dashboard.dashcards.map(async (dc): Promise<StoreDashcard> => {
+          if (
+            dc.isRemoved ||
+            !isQuestionDashCard(dc) ||
+            !isAdhocCard(dc.card)
+          ) {
+            return dc;
+          }
+          const { name, dataset_query, display, visualization_settings } =
+            dc.card;
+          if (dataset_query == null || !("database" in dataset_query)) {
+            return dc;
+          }
+          const card = await dispatch(
+            cardApi.endpoints.createCard.initiate({
+              name,
+              dataset_query,
+              display,
+              visualization_settings,
+              type: "question",
+              collection_id: dashboard.collection_id,
+            }),
+          ).unwrap();
+          return { ...dc, card, card_id: card.id };
+        }),
+      );
 
       // update modified cards
       await Promise.all(
