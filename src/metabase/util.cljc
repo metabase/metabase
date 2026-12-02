@@ -1258,7 +1258,7 @@
    (defn now-epoch-ms
      "Return the current wall-clock time in epoch milliseconds.
      Use it for timestamps that are stored, sent elsewhere, or compared with a wall-clock time from outside the
-     process, such as a JWT `exp` claim or a stored expiry.
+     process, such as a stored expiry; [[now-epoch-seconds]] gives whole seconds, as JWT claims use.
      For an in-process duration or timeout use [[start-timer]] or [[deadline-in]]: the wall clock can jump.
      For a duration since a wall-clock time from outside the process use [[since-ms-wall-clock]]."
      ^long []
