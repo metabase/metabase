@@ -6264,6 +6264,11 @@
       (assoc-in body [:dashcards 0 :series] [card])
       (assoc-in body [:dashcards 0 :card] card))))
 
+(defn- transient-save-paths
+  "The paths of both transient dashboard save endpoints, saving into `coll-id` where the path names a Collection."
+  [coll-id]
+  [(str "dashboard/save/collection/" coll-id) "dashboard/save"])
+
 (defn- count-card-goal [card-id]
   {:id card-id :type "card" :column "count"})
 
@@ -6277,7 +6282,7 @@
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
         (perms/revoke-collection-permissions! (perms-group/all-users) secret-coll-id)
         (mt/with-model-cleanup [:model/Card :model/Dashboard]
-          (doseq [path               [(str "dashboard/save/collection/" coll-id) "dashboard/save"]
+          (doseq [path               (transient-save-paths coll-id)
                   [id-label card-id] [["made-up id" Integer/MAX_VALUE] ["string id" "unsaved"]]
                   [place series?]    [["card" false] ["series card" true]]]
             (testing (str path ", " place " with a " id-label)
@@ -6307,7 +6312,7 @@
       (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
       (perms/revoke-collection-permissions! (perms-group/all-users) hidden-coll-id)
       (mt/with-model-cleanup [:model/Card :model/Dashboard]
-        (doseq [path            [(str "dashboard/save/collection/" coll-id) "dashboard/save"]
+        (doseq [path            (transient-save-paths coll-id)
                 [place series?] [["card" false] ["series card" true]]]
           (testing (str path " refuses a new " place " that shows a timeline the user cannot read")
             (let [dashboard-name (str path " " place " unreadable timeline")]
@@ -6328,7 +6333,7 @@
       (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
       (perms/revoke-collection-permissions! (perms-group/all-users) secret-coll-id)
       (mt/with-model-cleanup [:model/Card :model/Dashboard]
-        (doseq [path [(str "dashboard/save/collection/" coll-id) "dashboard/save"]]
+        (doseq [path (transient-save-paths coll-id)]
           (testing path
             (let [dashboard-name (str path " unreadable existing card")]
               (mt/user-http-request :rasta :post 403 path
