@@ -147,6 +147,10 @@
                       {:statuses refused})))))
 
 (defrecord GitRepository [^Git git url token]
+  java.io.Closeable
+  (close [_]
+    (.close git))
+
   protocol/Repository
   (has-version? [_ version]
     (some? (object-id (.getRepository git) version)))
@@ -231,6 +235,6 @@
     nil))
 
 (defn repository
-  "The repository of the remote at `url`, authenticated with `token`."
-  [url token]
+  "The repository of the remote at `url`, authenticated with `token`, which the caller must close."
+  ^java.io.Closeable [url token]
   (->GitRepository (open url token) url token))

@@ -64,13 +64,13 @@
   "The changes to the synced content of the app DB since the last sync, all of it when the repository lacks the version
   of the last sync."
   []
-  (let [repo         (remote-sync.settings/repository)
-        base-version (tasks/base-version)
-        known?       #(protocol/has-version? repo base-version)]
-    (when (and base-version (not (known?)))
-      (protocol/fetch! repo))
-    (sync/local-changes (content/tree-documents repo (when (and base-version (known?)) base-version))
-                        (content/local-documents))))
+  (with-open [repo (remote-sync.settings/repository)]
+    (let [base-version (tasks/base-version)
+          known?       #(protocol/has-version? repo base-version)]
+      (when (and base-version (not (known?)))
+        (protocol/fetch! repo))
+      (sync/local-changes (content/tree-documents repo (when (and base-version (known?)) base-version))
+                          (content/local-documents)))))
 
 (defn- removed-rows
   "The rows of the app DB the deleted changes among `changes` still find, which remote sync no longer syncs, by the
@@ -161,8 +161,9 @@
                          :response/keys #{:conflicts}}))))
     (let [task (started (tasks/start! {:type "import" :branch branch :user-id user :event :event/remote-sync-import}
                                       (fn [report]
-                                        (sync/pull! (remote-sync.settings/repository) branch (tasks/base-version)
-                                                    {:force? force :report report}))))]
+                                        (with-open [repo (remote-sync.settings/repository)]
+                                          (sync/pull! repo branch (tasks/base-version)
+                                                      {:force? force :report report})))))]
       {:status :success :task_id (:id task)})))
 
 (api.macros/defendpoint :get "/is-dirty" :- ::remote-sync.schema/is-dirty-response
@@ -184,9 +185,9 @@
   []
   (api/check-superuser)
   (check-configured)
-  (let [repo  (remote-sync.settings/repository)
-        _     (protocol/fetch! repo)
-        tip   (protocol/version repo (remote-sync.settings/branch))
+  (let [tip   (with-open [repo (remote-sync.settings/repository)]
+                (protocol/fetch! repo)
+                (protocol/version repo (remote-sync.settings/branch)))
         local (tasks/base-version)]
     (cond-> {:has_changes    (and (some? tip) (not= tip local))
              :remote_version tip
@@ -210,11 +211,12 @@
     (check-branch branch)
     (let [task (started (tasks/start! {:type "export" :branch branch :user-id user :event :event/remote-sync-export}
                                       (fn [report]
-                                        (sync/push! (remote-sync.settings/repository) branch (tasks/base-version)
-                                                    {:force?  force
-                                                     :merge?  merge
-                                                     :message (or message "Exported from Metabase")
-                                                     :report  report}))))]
+                                        (with-open [repo (remote-sync.settings/repository)]
+                                          (sync/push! repo branch (tasks/base-version)
+                                                      {:force?  force
+                                                       :merge?  merge
+                                                       :message (or message "Exported from Metabase")
+                                                       :report  report})))))]
       {:message (tru "Pushing changes") :task_id (:id task)})))
 
 (api.macros/defendpoint :get "/export-preflight" :- ::remote-sync.schema/export-preflight-response
@@ -226,7 +228,8 @@
   (check-configured)
   (check-branch branch)
   (let [{:keys [base ours theirs remote-changed? history-rewritten?]}
-        (sync/state (remote-sync.settings/repository) branch (tasks/base-version))
+        (with-open [repo (remote-sync.settings/repository)]
+          (sync/state repo branch (tasks/base-version)))
         {:keys [conflicts summary casualties]} (remote-sync.merge/merge-documents base ours theirs)]
     {:has_changes           remote-changed?
      :clean                 (empty? conflicts)
@@ -310,8 +313,9 @@
       (let [branch (setting/get :remote-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]
-                                   (sync/pull! (remote-sync.settings/repository) branch (tasks/base-version)
-                                               {:force? true :report report})))]
+                                   (with-open [repo (remote-sync.settings/repository)]
+                                     (sync/pull! repo branch (tasks/base-version)
+                                                 {:force? true :report report}))))]
         (cond-> {:success true} task (assoc :task_id (:id task))))
       {:success true})))
 
@@ -321,7 +325,8 @@
   (api/check-superuser)
   (check-configured)
   (try
-    {:items (protocol/branches (remote-sync.settings/repository))}
+    {:items (with-open [repo (remote-sync.settings/repository)]
+              (protocol/branches repo))}
     (catch Exception e
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
 
@@ -339,12 +344,12 @@
     (check-writable)
     (let [task (started (tasks/start! {:type "export" :branch new-branch :user-id user :event :event/remote-sync-stash}
                                       (fn [report]
-                                        (let [repo (remote-sync.settings/repository)
-                                              base (or (tasks/base-version)
-                                                       (do (protocol/fetch! repo)
-                                                           (protocol/version repo (remote-sync.settings/branch))))]
-                                          (protocol/create-branch! repo new-branch base)
-                                          (sync/push! repo new-branch base {:message message :report report})))))]
+                                        (with-open [repo (remote-sync.settings/repository)]
+                                          (let [base (or (tasks/base-version)
+                                                         (do (protocol/fetch! repo)
+                                                             (protocol/version repo (remote-sync.settings/branch))))]
+                                            (protocol/create-branch! repo new-branch base)
+                                            (sync/push! repo new-branch base {:message message :report report}))))))]
       {:status "success" :message (tru "Pushing changes to {0}" new-branch) :task_id (:id task)})))
 
 (defn- present-user
@@ -380,15 +385,15 @@
     (api/create-check :model/RemoteSyncWorktree worktree)
     (check-configured)
     (check-worktrees-enabled)
-    (let [repo (remote-sync.settings/repository)]
+    (with-open [repo (remote-sync.settings/repository)]
       (protocol/fetch! repo)
-      (api/check-400 (protocol/version repo branch) (tru "The branch {0} doesn''t exist in the repository." branch))
-      (let [created (remote-sync-worktree/create-remote-sync-worktree! worktree)]
-        (analytics/track-event! :snowplow/simple_event
-                                {:event        "remote_sync_worktree_created"
-                                 :target_id    (:id created)
-                                 :event_detail (name (remote-sync.settings/remote-sync-type))})
-        (present-worktree (t2/hydrate created :creator :users))))))
+      (api/check-400 (protocol/version repo branch) (tru "The branch {0} doesn''t exist in the repository." branch)))
+    (let [created (remote-sync-worktree/create-remote-sync-worktree! worktree)]
+      (analytics/track-event! :snowplow/simple_event
+                              {:event        "remote_sync_worktree_created"
+                               :target_id    (:id created)
+                               :event_detail (name (remote-sync.settings/remote-sync-type))})
+      (present-worktree (t2/hydrate created :creator :users)))))
 
 (api.macros/defendpoint :delete "/worktree/:id" :- ::api/generic-204-no-content
   "Delete the worktree with `id` and its content, moving the users working in it to the main app."
@@ -425,23 +430,23 @@
    {branch-name :name} :- [:map {:closed true} [:name ms/NonBlankString]]]
   (api/check-superuser)
   (check-configured)
-  (let [repo        (remote-sync.settings/repository)
-        _           (protocol/fetch! repo)
-        base-branch (setting/get :remote-sync-branch)
-        base        (api/check-400 (protocol/version repo base-branch)
-                                   (tru "The synced branch {0} doesn''t exist in the repository." base-branch))]
-    (api/check-400 (nil? (protocol/version repo branch-name))
-                   (tru "The branch {0} already exists in the repository." branch-name))
-    (try
-      (protocol/create-branch! repo branch-name base)
-      (events/publish-event! :event/remote-sync-create-branch
-                             {:details {:branch_name branch-name
-                                        :base_branch base-branch}
-                              :user-id api/*current-user-id*})
-      {:status  "success"
-       :message (tru "Branch ''{0}'' created from ''{1}''" branch-name base-branch)}
-      (catch Exception e
-        (throw (ex-info (tasks/error-message e) {:status-code 400} e))))))
+  (with-open [repo (remote-sync.settings/repository)]
+    (protocol/fetch! repo)
+    (let [base-branch (setting/get :remote-sync-branch)
+          base        (api/check-400 (protocol/version repo base-branch)
+                                     (tru "The synced branch {0} doesn''t exist in the repository." base-branch))]
+      (api/check-400 (nil? (protocol/version repo branch-name))
+                     (tru "The branch {0} already exists in the repository." branch-name))
+      (try
+        (protocol/create-branch! repo branch-name base)
+        (events/publish-event! :event/remote-sync-create-branch
+                               {:details {:branch_name branch-name
+                                          :base_branch base-branch}
+                                :user-id api/*current-user-id*})
+        {:status  "success"
+         :message (tru "Branch ''{0}'' created from ''{1}''" branch-name base-branch)}
+        (catch Exception e
+          (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/remote-sync` routes."
