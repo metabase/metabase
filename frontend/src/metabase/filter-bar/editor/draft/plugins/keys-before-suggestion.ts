@@ -5,12 +5,11 @@ import type { ExtensionContext } from "../../extensions";
 import { getPillToken } from "../../nodes/nodes";
 import { isPillNode } from "../../nodes/types";
 import {
-  addTypedValues,
+  advanceValues,
   commitDraft,
   editPill,
   editSelectedPill,
   removeLastValue,
-  tabInValues,
 } from "../actions";
 import { getClickedField, getClickedPart } from "../clicked-field";
 import { placeCaretInField } from "../layout";
@@ -36,8 +35,8 @@ export const createDraftKeysBeforeSuggestion = <F>(
       ArrowDown: ({ editor }) => editSelectedPill(context, editor),
       Escape: ({ editor }) => finishPartEditAtCaret(editor),
       Backspace: ({ editor }) => removeLastValue(editor),
-      ",": ({ editor }) => addTypedValues(context, editor),
-      Tab: ({ editor }) => tabInValues(context, editor),
+      ",": ({ editor }) => advanceValues(context, editor, ","),
+      Tab: ({ editor }) => advanceValues(context, editor, "Tab"),
     }),
     addProseMirrorPlugins() {
       const { editor } = this;

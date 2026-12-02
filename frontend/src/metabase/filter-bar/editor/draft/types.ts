@@ -1,6 +1,12 @@
 import type { JSONContent } from "@tiptap/core";
 
-import type { FilterColumn, FilterOperator, FilterParts } from "../../types";
+import type { BoolOpToken } from "../../model";
+import type {
+  ColumnItem,
+  FilterColumn,
+  FilterOperator,
+  FilterParts,
+} from "../../types";
 import type { DraftNode } from "../nodes/types";
 
 export type Draft = { node: DraftNode; pos: number };
@@ -41,3 +47,8 @@ export type DraftParts = Pick<DraftState, "column" | "operator"> & {
 };
 
 export type DraftLayout = { content: JSONContent[]; caretIndex: number };
+
+export type DraftPick<F> =
+  | ColumnItem<F>
+  | { type: "operator"; operator: FilterOperator }
+  | { type: "boolOp"; boolOp: BoolOpToken["type"] };
