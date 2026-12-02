@@ -1163,6 +1163,20 @@
    :permission-level :read
    :root-namespace nil})
 
+(defn- effective-child-locations
+  "The locations of the effective children of `parent-coll`: its children location, and the locations of the visible
+  Collections below it whose ancestors below `parent-coll` the current user cannot see."
+  [parent-coll visibility-config]
+  (let [location       (children-location parent-coll)
+        visible-clause #(perms/visible-collections-filter-clause % (api/current-user-info) visibility-config)
+        below-parent   #(drop (count (location-path->ids location)) (location-path->ids %))
+        locations      (collections.db/locations-below-hidden-parents location
+                                                                      (visible-clause :collection.id)
+                                                                      (visible-clause :parent.id))
+        visible-ids    (collections.db/collection-ids-matching (mapcat below-parent locations)
+                                                               (visible-clause :collection.id))]
+    (into [location] (remove #(some visible-ids (below-parent %))) locations)))
+
 (defn- effective-child-of-filter-clause
   [parent-coll collection-table-alias visibility-config]
   (let [->col (fn [col-name]
@@ -1173,17 +1187,7 @@
      (perms/visible-collections-filter-clause (->col "id") (api/current-user-info) visibility-config)
      (if (is-trash? parent-coll)
        [:= (->col "archived_directly") true]
-       [:and
-        ;; an effective child is a descendant of the parent collection
-        [:like (->col "location") (str (children-location parent-coll) "%")]
-        ;; but NOT a descendant of any OTHER visible collection below the parent.
-        [:not [:exists ^:allow-subquery {:select 1
-                                         :from [[(t2/table-name :model/Collection) :c2]]
-                                         :where [:and
-                                                 (perms/visible-collections-filter-clause :c2.id (api/current-user-info)
-                                                                                          visibility-config)
-                                                 [:like :c2.location (str (children-location parent-coll) "%")]
-                                                 [:like (->col "location") [:concat :c2.location :c2.id [:literal "/%"]]]]}]]])]))
+       [:in (->col "location") (effective-child-locations parent-coll visibility-config)])]))
 
 (defn visible-collection-ids
   "The ids among `collection-ids` of the Collections the current user can see at `permission-level`, `:read` or
