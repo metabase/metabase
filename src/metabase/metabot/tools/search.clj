@@ -343,7 +343,7 @@
             (= profile-id "nlq"))
     (:collection_id metabot)))
 
-(def ^:private max-queries-per-list
+(def max-queries-per-list
   "Cap on keyword queries, and on semantic queries, per search. Each runs as its own search of the full ranked pool,
   concurrently."
   10)
