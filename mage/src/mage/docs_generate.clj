@@ -22,9 +22,7 @@
    ["backend"         ["clojure" "-M:ee:drivers:doc" "all-documentation"]]
    ["usage-analytics" [bb "bin/generate-usage-analytics-docs.bb"]]
    ["embedding-sdk"   ["bun" "run" "embedding-sdk:docs:generate"]]
-   ["embedding-eajs"  ["bun" "run" "embedding-eajs:docs:generate"]]
-   ;; Runs mage.docs-docker-tags from this checkout, with its own `bb.edn`, so target branches don't need it.
-   ["docker-tags"     [bb "--config" (str (fs/path u/project-root-directory "bb.edn")) "-m" "mage.docs-docker-tags"]]])
+   ["embedding-eajs"  ["bun" "run" "embedding-eajs:docs:generate"]]])
 
 (def ^:private suite->command (into {} suites))
 
