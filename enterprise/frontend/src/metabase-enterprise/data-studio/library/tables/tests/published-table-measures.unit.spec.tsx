@@ -13,7 +13,6 @@ import {
   getSourceTableId,
   setupMeasurePages,
 } from "metabase/data-studio/measures/tests/setup";
-import { IsAdmin } from "metabase/route-guards";
 import { Route } from "metabase/router";
 import { ORDERS, ORDERS_ID } from "metabase-types/api/mocks/presets";
 
@@ -29,9 +28,7 @@ function setup(opts: SetupOpts) {
     ...opts,
     isPublished: true,
     routes: (
-      <Route path="data-studio/library">
-        {getDataStudioTableRoutes(IsAdmin)}
-      </Route>
+      <Route path="data-studio/library">{getDataStudioTableRoutes()}</Route>
     ),
   });
 }

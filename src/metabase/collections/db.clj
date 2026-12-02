@@ -194,11 +194,6 @@
    types         :- [:sequential :string]]
   (t2/count :model/Collection :id collection-id :type [:in types]))
 
-(mu/defn remote-synced-collection-count
-  "The number of remote-synced Collections."
-  []
-  (t2/count :model/Collection :is_remote_synced true))
-
 (mu/defn collection-ids-with-location-like
   "The IDs of the Collections whose location matches the SQL `pattern`."
   [pattern :- :string]

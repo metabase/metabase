@@ -604,6 +604,28 @@
                   [2 "Stout Burgers & Beers" 11 34.0996 -118.329 2 "Burger"]]
                  (mt/rows results))))))))
 
+(deftest ^:parallel binned-internal-remap-e2e-test
+  (let [mp     (lib.tu/remap-metadata-provider (mt/metadata-provider)
+                                               (mt/id :venues :price)
+                                               {1 "One" 2 "Two" 3 "Three" 4 "Four"})
+        price  (lib.metadata/field mp (mt/id :venues :price))
+        query  (fn [breakout]
+                 (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                     (lib/aggregate (lib/count))
+                     (lib/breakout breakout)))
+        binned (query (lib/with-binning price {:strategy :bin-width :bin-width 3}))]
+    (testing "binned breakout keeps its bin values and gets no remapped column"
+      (doseq [[stages q] {"one stage" binned, "two stages" (lib/append-stage binned)}]
+        (testing stages
+          (let [results (qp/process-query q)]
+            (is (= ["PRICE" "count"] (mapv :name (get-in results [:data :cols]))))
+            (is (not-any? :remapped_to (get-in results [:data :cols])))
+            (is (= [[0 81] [3 19]] (mt/rows results)))))))
+    (testing "unbinned breakout of same column is still remapped"
+      (let [results (qp/process-query (query price))]
+        (is (= ["PRICE" "count" "Price [internal remap]"] (mapv :name (get-in results [:data :cols]))))
+        (is (= [[1 22 "One"] [2 59 "Two"] [3 13 "Three"] [4 6 "Four"]] (mt/rows results)))))))
+
 (deftest ^:parallel different-id-types-test
   (testing "Make sure different ID types like Integers vs BigDecimals (Oracle) are handled correctly\n"
     (doseq [{:keys [base-type cast-fn]} [{:base-type :type/Integer,    :cast-fn int}
