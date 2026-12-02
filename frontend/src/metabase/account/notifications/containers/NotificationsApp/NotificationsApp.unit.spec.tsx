@@ -3,7 +3,7 @@ import { setupListUserNotificationsEndpoint } from "__support__/server-mocks/not
 import { setupSubscriptionsEndpoint } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { Route } from "metabase/router";
 import {
   createMockChannel,
@@ -75,20 +75,24 @@ function setup({ canAccessSubscription }: SetupOpts) {
   );
 }
 
+const findNotificationsList = () => screen.findByTestId("notifications-list");
+
 describe("NotificationsApp > Enterprise", () => {
   it("lists the subscriptions a user receives without the unsubscribe and delete actions when the subscriptions permission is revoked", async () => {
     setup({ canAccessSubscription: false });
 
-    expect(await screen.findByText("Subscription")).toBeInTheDocument();
-    expect(screen.getByText("Own digest")).toBeInTheDocument();
-    expect(screen.queryByLabelText("close icon")).not.toBeInTheDocument();
+    const list = await findNotificationsList();
+    expect(within(list).getByText("Subscription")).toBeInTheDocument();
+    expect(within(list).getByText("Own digest")).toBeInTheDocument();
+    expect(within(list).queryByLabelText("close icon")).not.toBeInTheDocument();
   });
 
   it("offers the unsubscribe and delete actions when the subscriptions permission is granted", async () => {
     setup({ canAccessSubscription: true });
 
-    expect(await screen.findByText("Subscription")).toBeInTheDocument();
-    expect(screen.getByText("Own digest")).toBeInTheDocument();
-    expect(screen.getAllByLabelText("close icon")).toHaveLength(2);
+    const list = await findNotificationsList();
+    expect(within(list).getByText("Subscription")).toBeInTheDocument();
+    expect(within(list).getByText("Own digest")).toBeInTheDocument();
+    expect(within(list).getAllByLabelText("close icon")).toHaveLength(2);
   });
 });
