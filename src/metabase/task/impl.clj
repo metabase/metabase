@@ -37,7 +37,6 @@
    [metabase.util.malli.schema :as ms])
   (:import
    (java.io InvalidClassException)
-   (java.sql SQLException)
    (java.util Map)
    (org.quartz CronTrigger JobDetail JobExecutionContext JobExecutionException JobKey JobListener
                JobPersistenceException ObjectAlreadyExistsException Scheduler SchedulerException Trigger TriggerKey
@@ -114,14 +113,12 @@
   (or (instance? ClassNotFoundException e)
       ;; a `serialVersionUID` mismatch, or a rejection by this node's JVM-wide filter: another node may have the class
       ;; version that wrote the bytes, or another filter
-      (instance? InvalidClassException e)
-      ;; a dropped connection, say, which says nothing about the bytes
-      (some #(instance? SQLException %) (u/full-exception-chain e))))
+      (instance? InvalidClassException e)))
 
 (defn- read-trigger-job-data
   "Read the job data bytes `bs` the way Quartz reads a trigger's: through the BLOB allow-list, into a map.
   Returns `{:verdict :readable}`, or `{:verdict v, :error e}` where `v` is `:maybe-readable` when the failure depends on
-  this node's classpath or connection, and `:unreadable` when every node running this version fails the same way."
+  this node's classpath, and `:unreadable` when every node running this version fails the same way."
   [^bytes bs]
   (try
     (let [data (deserialization-allowlist/read-object-bytes bs secure-delegate/blob-allowed-prefixes)]
@@ -153,8 +150,7 @@
       (qs/delete-job scheduler job-key)
       (catch Exception e
         (leave! e))
-      ;; Quartz lets an Error from reading a trigger through, such as exhausted stack or a class that cannot link;
-      ;; those are the trigger's data, which the startup pass handles, so they do not stop startup either.
+      ;; Quartz lets an Error from reading a trigger through, such as exhausted stack or a class that cannot link.
       (catch StackOverflowError e
         (leave! e))
       (catch LinkageError e
@@ -162,8 +158,8 @@
 
 (defn- delete-unreadable-jobs!
   "Delete any jobs in the default group that this node cannot load: its class, or a class its job data names, is
-  missing, its job data holds a class the allow-list refuses, or reading it exhausts the stack.
-  Log and leave a job whose job data names a class this node finds but cannot link.
+  missing, the allow-list reader refuses its job data, or reading it exhausts the stack.
+  Log and leave a job whose job data fails to read in any other way, such as naming a class this node cannot link.
   [[init-tasks!]] schedules a deleted Metabase task again, with new job data."
   []
   (when-let [scheduler (scheduler)]
@@ -180,8 +176,12 @@
 
             (refused-job-data? e)
             (do
-              (log/errorf e "Deleting Quartz job %s: its job data holds a class the allow-list refuses" job-key)
-              (delete-job-at-startup! scheduler job-key))))
+              (log/errorf e "Deleting Quartz job %s: the allow-list reader refuses its job data" job-key)
+              (delete-job-at-startup! scheduler job-key))
+
+            ;; corrupt job data, or a class version that another node may still read
+            :else
+            (log/warnf e "Could not load Quartz job %s at startup; leaving it" job-key)))
         ;; nesting that deep fails on every node, like a refused class
         (catch StackOverflowError e
           (log/errorf e "Deleting Quartz job %s: reading its job data exhausts the stack" job-key)
@@ -244,16 +244,13 @@
   Reset an `ERROR` trigger to `WAITING`, unless its job data still cannot be read.
   Log any other failure to read a trigger, and leave that trigger as it is."
   [^Scheduler scheduler]
-  ;; Quartz reads a due trigger's job data while it acquires triggers, and a read that fails there fails the whole
-  ;; acquisition, so one such trigger would stop every trigger on this node from firing. Past the misfire threshold a
-  ;; trigger heads Quartz's misfire scan instead, which then fails on every pass, unless it ignores misfires, as queue
-  ;; triggers do: then it stays in acquisition.
+  ;; A trigger whose job data cannot be read fails Quartz's trigger acquisition, or its misfire scan, on every pass,
+  ;; which stops every trigger on this node from firing.
   ;;
   ;; Quartz also sets a trigger to ERROR when a node cannot build its job, say an older node in a rolling update that
   ;; lacks a new job class. Nothing else resets such a trigger, so this does, unless its job data is the reason.
   ;;
-  ;; The rows are read in one streaming query, and the few that need action are acted on after it, outside its
-  ;; transaction.
+  ;; The few rows that need action are acted on after the streaming query, outside its transaction.
   (let [to-check (into []
                        (keep (fn [{trigger-name  :trigger_name
                                    trigger-group :trigger_group

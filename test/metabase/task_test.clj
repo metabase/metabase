@@ -28,8 +28,8 @@
    (java.time Duration Instant)
    (java.util Date)
    (java.util.concurrent LinkedBlockingQueue TimeUnit)
-   (org.quartz CronTrigger InterruptableJob Job JobDetail JobExecutionContext JobKey Scheduler
-               SchedulerException Trigger TriggerKey)))
+   (org.quartz CronTrigger InterruptableJob Job JobDetail JobExecutionContext JobKey
+               JobPersistenceException Scheduler SchedulerException Trigger TriggerKey)))
 
 (set! *warn-on-reflection* true)
 
@@ -820,7 +820,7 @@
           (mt/with-log-messages-for-level [messages [metabase.task.impl :error]]
             (#'task.impl/delete-unreadable-jobs!)
             (is (=? {:kept?  false
-                     :logged [#"Deleting Quartz job .*metabase\.task-test\.job: its job data holds a class .*"]}
+                     :logged [#"Deleting Quartz job .*task-test\.job: the allow-list reader refuses its job data"]}
                     {:kept?  (t2/exists? (capitalize-if-mysql :qrtz_job_details)
                                          (capitalize-if-mysql :job_name) "metabase.task-test.job")
                      :logged (mapv :message (messages))})))
@@ -876,6 +876,25 @@
                         (#'task.impl/delete-unreadable-jobs!)
                         (is (= expected @deleted) (str (class error))))))))))
 
+(deftest delete-unreadable-jobs-logs-a-job-it-keeps-test
+  (testing "a job whose job data fails to read in another way, such as corrupt bytes, is logged and left"
+    (let [deleted (atom [])]
+      (mc/binding (task.impl/scheduler-handle) (reify Scheduler
+                                                 (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
+                  (fn []
+                    (mt/with-dynamic-fn-redefs [qs/get-job    (fn [_scheduler _job-key]
+                                                                (throw (JobPersistenceException.
+                                                                        "Couldn't retrieve job"
+                                                                        (java.io.StreamCorruptedException.))))
+                                                qs/delete-job (fn [_scheduler job-key]
+                                                                (swap! deleted conj job-key))]
+                      (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
+                        (#'task.impl/delete-unreadable-jobs!)
+                        (is (=? {:deleted []
+                                 :logged  [#"Could not load Quartz job .*task-test\.job at startup; leaving it"]}
+                                {:deleted @deleted
+                                 :logged  (mapv :message (messages))})))))))))
+
 (deftest init-scheduler-deletes-unreadable-jobs-before-checking-triggers-test
   (testing "init deletes unreadable jobs, and so their triggers, before it checks the remaining triggers"
     (let [quartz (reify Scheduler
@@ -929,19 +948,17 @@
                                          bs))})))))
 
 (deftest read-trigger-job-data-errors-test
-  (testing "classpath and connection failures may read elsewhere; any other failure is unreadable everywhere"
+  (testing "classpath failures may read elsewhere; any other failure is unreadable everywhere"
     (let [read-throwing (fn [t]
                           (mt/with-dynamic-fn-redefs [dal/read-object-bytes (fn [_bs _prefixes] (throw t))]
                             (:verdict (#'task.impl/read-trigger-job-data (byte-array [1])))))]
       (is (= {:stack-overflow :unreadable
               :cannot-link    :maybe-readable
-              :dropped-conn   :maybe-readable
               :class-version  :maybe-readable
               :invalid-object :unreadable
               :runtime        :unreadable}
              {:stack-overflow (read-throwing (StackOverflowError.))
               :cannot-link    (read-throwing (NoClassDefFoundError. "x/MissingSuperclass"))
-              :dropped-conn   (read-throwing (doto (java.io.EOFException.) (.initCause (java.sql.SQLException.))))
               :class-version  (read-throwing (java.io.InvalidClassException. "x.Y" "local class incompatible"))
               :invalid-object (read-throwing (java.io.InvalidObjectException. "failed validation"))
               :runtime        (read-throwing (IllegalStateException. "from a readObject"))})))))

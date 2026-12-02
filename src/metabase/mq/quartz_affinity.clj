@@ -141,8 +141,8 @@
 (defn install-delegate!
   "Ensure the affinity `DriverDelegate` for `db-type` is loadable and set it as Quartz's `driverDelegateClass`.
   Must run before the scheduler initializes.
-  If the affinity delegate can't be loaded or compiled, leaves the delegate already set, Metabase's secure per-DB
-  delegate, in place (node affinity disabled), so the scheduler still starts.
+  If the affinity delegate can't be loaded or compiled, leaves the delegate already set (at startup, Metabase's secure
+  per-DB delegate) in place, with node affinity disabled, so the scheduler still starts.
   Returns the class name it leaves set, which a later check in [[metabase.app-db.quartz]] may still replace."
   [db-type]
   (try

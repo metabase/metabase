@@ -808,9 +808,8 @@
   [sched-name    :- :string
    trigger-name  :- :string
    trigger-group :- :string]
-  ;; Writes the state column directly: Quartz has no public way to set a trigger to `ERROR`. Acquisition only takes
-  ;; `WAITING` triggers, and Quartz moves a `BLOCKED` one back to `WAITING` when its job's running execution finishes,
-  ;; so those two can stall it. Moving a paused one to `ERROR` would let the next startup's reset resume it.
+  ;; Quartz has no public way to set a trigger to `ERROR`. Moving a paused one there would let the next startup's
+  ;; reset resume it.
   (t2/update! (quartz-table :QRTZ_TRIGGERS)
               :sched_name    sched-name
               :trigger_name  trigger-name
