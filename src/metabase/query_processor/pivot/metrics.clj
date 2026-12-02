@@ -32,10 +32,6 @@
   [_]
   (cross (engine-labels)))
 
-(defmethod analytics.core/known-labels :metabase-query-processor-pivot/query-duration-ms
-  [_]
-  (cross (engine-labels)))
-
 (defmethod analytics.core/known-labels :metabase-query-processor-pivot/setting-enabled
   [_]
   [nil])
