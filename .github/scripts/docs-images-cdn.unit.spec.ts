@@ -68,7 +68,7 @@ describe("rewriteMarkdown", () => {
       [
         "![A](https://cdn.metabase.com/docs/h1/a.png#section)",
         "![A](https://cdn.metabase.com/docs/h1/a.png?raw=true)",
-        "![A](https://cdn.metabase.com/docs/h1/a.png?raw=true#gh-dark-mode-only)",
+        "[![A](https://cdn.metabase.com/docs/h1/a.png?raw=true)](https://cdn.metabase.com/docs/h1/a.png?raw=true#gh-dark-mode-only)",
         "[A](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
       ].join("\n"),
     );
@@ -92,6 +92,67 @@ describe("rewriteMarkdown", () => {
         '[![T](https://cdn.metabase.com/docs/h1/a.png "Title")](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)',
       ].join("\n"),
     );
+  });
+
+  it("wraps theme-only images whose alt text has brackets", () => {
+    const { text } = rewriteMarkdown(
+      "![Click [Save]](./images/a.png#gh-dark-mode-only)",
+      "docs/questions/page.md",
+      urls,
+    );
+    expect(text).toBe(
+      "[![Click [Save]](https://cdn.metabase.com/docs/h1/a.png)](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
+    );
+  });
+
+  it("rewrites reference definitions and HTML images", () => {
+    const { text, used, missed } = rewriteMarkdown(
+      [
+        "![A][a]",
+        "[a]: ./images/a.png",
+        '   [b]: ../dashboards/images/b.gif#x "Title"',
+        '<img src="./images/a.png" width="300">',
+        "<img alt='B' src='../dashboards/images/b.gif'>",
+      ].join("\n"),
+      "docs/questions/page.md",
+      urls,
+    );
+    expect(text).toBe(
+      [
+        "![A][a]",
+        "[a]: https://cdn.metabase.com/docs/h1/a.png",
+        '   [b]: https://cdn.metabase.com/docs/h2/b.gif#x "Title"',
+        '<img src="https://cdn.metabase.com/docs/h1/a.png" width="300">',
+        "<img alt='B' src='https://cdn.metabase.com/docs/h2/b.gif'>",
+      ].join("\n"),
+    );
+    expect(used.size).toBe(2);
+    expect(missed.size).toBe(0);
+  });
+
+  it("leaves links in code alone", () => {
+    const text = [
+      "Link it like `![A](./images/a.png)` or ``![A](./images/a.png)``.",
+      "```md",
+      "![A](./images/a.png)",
+      "```",
+      "  ~~~",
+      "[a]: ./images/a.png",
+      "  ~~~",
+    ].join("\n");
+    const result = rewriteMarkdown(text, "docs/questions/page.md", urls);
+    expect(result.text).toBe(text);
+    expect(result.used.size).toBe(0);
+    expect(result.missed.size).toBe(0);
+  });
+
+  it("reports references it can't rewrite", () => {
+    const { missed } = rewriteMarkdown(
+      "![A](<./images/a.png>)\n<img src=./images/a.png>",
+      "docs/questions/page.md",
+      urls,
+    );
+    expect([...missed]).toEqual(["docs/questions/images/a.png"]);
   });
 
   it("doesn't wrap an image that's already linked", () => {
@@ -121,7 +182,7 @@ describe("rewriteMarkdown", () => {
 describe("cdnKey", () => {
   it("is the sha256 directory plus a URL-safe basename", () => {
     expect(cdnKey(Buffer.from("hello"), "docs/x/y z.png")).toBe(
-      "docs/2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824/y-z.png",
+      "metabase-docs/2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824/y-z.png",
     );
   });
 });
