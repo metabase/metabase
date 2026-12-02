@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 
-import { getContentUrl } from "metabase/embedding/permission-preview/item";
+import { getPreviewContentUrl } from "metabase/embedding/permission-preview/item";
 import {
   createTokenMessage,
   isLocationMessage,
@@ -26,7 +26,7 @@ export function PreviewFrame({
 }: PreviewFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const contentObserverRef = useRef<MutationObserver | null>(null);
-  const [source] = useState(() => getContentUrl(initialItem));
+  const [source] = useState(() => getPreviewContentUrl(initialItem));
 
   useEffect(() => {
     function handleMessage(event: MessageEvent) {

@@ -1,6 +1,6 @@
 import { getMetabaseRootPath } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
 
-const CONTENT_PATH = "/embed/permission-preview-content/";
+const PREVIEW_CONTENT_PATH = "/embed/permission-preview-content/";
 const ITEM_SLUG_PATTERN = /^(\d+)(?:-.*)?$/;
 
 /** What the frame shows for an item that names nothing it can open. */
@@ -15,16 +15,16 @@ type PreviewItem =
   | { type: "question"; id: number };
 
 /** The path of the frame's page for an item (`question/12`), under the instance's subpath. */
-export function getContentUrl(item: string) {
-  return `${getMetabaseRootPath()}${CONTENT_PATH}${item}`;
+export function getPreviewContentUrl(item: string) {
+  return `${getMetabaseRootPath()}${PREVIEW_CONTENT_PATH}${item}`;
 }
 
-export function isContentPath(pathname: string) {
-  return pathname.startsWith(getContentUrl(""));
+export function isPreviewContentPath(pathname: string) {
+  return pathname.startsWith(getPreviewContentUrl(""));
 }
 
-export function getItemFromContentPath(pathname: string) {
-  return pathname.slice(getContentUrl("").length);
+export function getItemFromPreviewContentPath(pathname: string) {
+  return pathname.slice(getPreviewContentUrl("").length);
 }
 
 /**
