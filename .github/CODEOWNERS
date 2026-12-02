@@ -12,25 +12,25 @@
 
 # @metabase/embedding
 
-frontend/src/metabase/embedding @metabase/embedding
-frontend/src/metabase/embedding-sdk @metabase/embedding
-frontend/src/embedding-sdk-bundle @metabase/embedding
-frontend/src/embedding-sdk-shared @metabase/embedding
-frontend/src/metabase/public/containers/PublicOrEmbeddedQuestion @metabase/embedding
-frontend/src/metabase/public/containers/PublicOrEmbeddedDashboard @metabase/embedding
+# frontend/src/metabase/embedding @metabase/embedding
+# frontend/src/metabase/embedding-sdk @metabase/embedding
+# frontend/src/embedding-sdk-bundle @metabase/embedding
+# frontend/src/embedding-sdk-shared @metabase/embedding
+# frontend/src/metabase/public/containers/PublicOrEmbeddedQuestion @metabase/embedding
+# frontend/src/metabase/public/containers/PublicOrEmbeddedDashboard @metabase/embedding
 
-enterprise/frontend/src/embedding @metabase/embedding
-enterprise/frontend/src/embedding-sdk-ee @metabase/embedding
-enterprise/frontend/src/embedding-sdk-package @metabase/embedding
+# enterprise/frontend/src/embedding @metabase/embedding
+# enterprise/frontend/src/embedding-sdk-ee @metabase/embedding
+# enterprise/frontend/src/embedding-sdk-package @metabase/embedding
 
-enterprise/frontend/src/metabase-enterprise/embedding @metabase/embedding
-enterprise/frontend/src/metabase-enterprise/embedding_iframe_sdk @metabase/embedding
-enterprise/frontend/src/metabase-enterprise/embedding_iframe_sdk_setup @metabase/embedding
-enterprise/frontend/src/metabase-enterprise/embedding-sdk @metabase/embedding
+# enterprise/frontend/src/metabase-enterprise/embedding @metabase/embedding
+# enterprise/frontend/src/metabase-enterprise/embedding_iframe_sdk @metabase/embedding
+# enterprise/frontend/src/metabase-enterprise/embedding_iframe_sdk_setup @metabase/embedding
+# enterprise/frontend/src/metabase-enterprise/embedding-sdk @metabase/embedding
 
-e2e/test-component @metabase/embedding
-e2e/test/scenarios/embedding @metabase/embedding
-e2e/embedding-sdk-host-apps @metabase/embedding
+# e2e/test-component @metabase/embedding
+# e2e/test/scenarios/embedding @metabase/embedding
+# e2e/embedding-sdk-host-apps @metabase/embedding
 
 # @metabase/tech-writers
 docs @metabase/tech-writers
@@ -141,10 +141,10 @@ enterprise/backend/test/metabase_enterprise/dependencies @metabase/data-apps
 enterprise/backend/test/metabase_enterprise/dependencies_test.* @metabase/data-apps
 
 # enterprise/embedding (Embedding)
-enterprise/backend/src/metabase_enterprise/embedding_hub @metabase/embedding
-enterprise/backend/src/metabase_enterprise/embedding_hub.* @metabase/embedding
-enterprise/backend/test/metabase_enterprise/embedding_hub @metabase/embedding
-enterprise/backend/test/metabase_enterprise/embedding_hub_test.* @metabase/embedding
+# enterprise/backend/src/metabase_enterprise/embedding_hub @metabase/embedding
+# enterprise/backend/src/metabase_enterprise/embedding_hub.* @metabase/embedding
+# enterprise/backend/test/metabase_enterprise/embedding_hub @metabase/embedding
+# enterprise/backend/test/metabase_enterprise/embedding_hub_test.* @metabase/embedding
 
 # enterprise/lint (Verification)
 enterprise/backend/src/metabase_enterprise/lint @metabase/verification
@@ -177,10 +177,10 @@ enterprise/backend/test/metabase_enterprise/serialization @metabase/data-apps
 enterprise/backend/test/metabase_enterprise/serialization_test.* @metabase/data-apps
 
 # enterprise/tenants (Embedding)
-enterprise/backend/src/metabase_enterprise/tenants @metabase/embedding
-enterprise/backend/src/metabase_enterprise/tenants.* @metabase/embedding
-enterprise/backend/test/metabase_enterprise/tenants @metabase/embedding
-enterprise/backend/test/metabase_enterprise/tenants_test.* @metabase/embedding
+# enterprise/backend/src/metabase_enterprise/tenants @metabase/embedding
+# enterprise/backend/src/metabase_enterprise/tenants.* @metabase/embedding
+# enterprise/backend/test/metabase_enterprise/tenants @metabase/embedding
+# enterprise/backend/test/metabase_enterprise/tenants_test.* @metabase/embedding
 
 # data-apps (Data Apps)
 src/metabase/data_apps @metabase/data-apps
@@ -207,22 +207,22 @@ test/metabase/eid_translation @metabase/data-apps
 test/metabase/eid_translation_test.* @metabase/data-apps
 
 # embedding (Embedding)
-src/metabase/embedding @metabase/embedding
-src/metabase/embedding.* @metabase/embedding
-test/metabase/embedding @metabase/embedding
-test/metabase/embedding_test.* @metabase/embedding
+# src/metabase/embedding @metabase/embedding
+# src/metabase/embedding.* @metabase/embedding
+# test/metabase/embedding @metabase/embedding
+# test/metabase/embedding_test.* @metabase/embedding
 
 # embedding-hub (Embedding)
-src/metabase/embedding_hub @metabase/embedding
-src/metabase/embedding_hub.* @metabase/embedding
-test/metabase/embedding_hub @metabase/embedding
-test/metabase/embedding_hub_test.* @metabase/embedding
+# src/metabase/embedding_hub @metabase/embedding
+# src/metabase/embedding_hub.* @metabase/embedding
+# test/metabase/embedding_hub @metabase/embedding
+# test/metabase/embedding_hub_test.* @metabase/embedding
 
 # embedding.rest (Embedding)
-src/metabase/embedding_rest @metabase/embedding
-src/metabase/embedding_rest.* @metabase/embedding
-test/metabase/embedding_rest @metabase/embedding
-test/metabase/embedding_rest_test.* @metabase/embedding
+# src/metabase/embedding_rest @metabase/embedding
+# src/metabase/embedding_rest.* @metabase/embedding
+# test/metabase/embedding_rest @metabase/embedding
+# test/metabase/embedding_rest_test.* @metabase/embedding
 
 # util.graph (Data Apps)
 src/metabase/graph @metabase/data-apps
@@ -231,16 +231,16 @@ test/metabase/graph @metabase/data-apps
 test/metabase/graph_test.* @metabase/data-apps
 
 # public-sharing (Embedding)
-src/metabase/public_sharing @metabase/embedding
-src/metabase/public_sharing.* @metabase/embedding
-test/metabase/public_sharing @metabase/embedding
-test/metabase/public_sharing_test.* @metabase/embedding
+# src/metabase/public_sharing @metabase/embedding
+# src/metabase/public_sharing.* @metabase/embedding
+# test/metabase/public_sharing @metabase/embedding
+# test/metabase/public_sharing_test.* @metabase/embedding
 
 # public-sharing.rest (Embedding)
-src/metabase/public_sharing_rest @metabase/embedding
-src/metabase/public_sharing_rest.* @metabase/embedding
-test/metabase/public_sharing_rest @metabase/embedding
-test/metabase/public_sharing_rest_test.* @metabase/embedding
+# src/metabase/public_sharing_rest @metabase/embedding
+# src/metabase/public_sharing_rest.* @metabase/embedding
+# test/metabase/public_sharing_rest @metabase/embedding
+# test/metabase/public_sharing_rest_test.* @metabase/embedding
 
 # remote-sync (Data Apps)
 src/metabase/remote_sync @metabase/data-apps
@@ -273,9 +273,9 @@ test/metabase/source_swap @metabase/data-apps
 test/metabase/source_swap_test.* @metabase/data-apps
 
 # users.tenants (Embedding)
-src/metabase/tenants @metabase/embedding
-src/metabase/tenants.* @metabase/embedding
-test/metabase/tenants @metabase/embedding
-test/metabase/tenants_test.* @metabase/embedding
+# src/metabase/tenants @metabase/embedding
+# src/metabase/tenants.* @metabase/embedding
+# test/metabase/tenants @metabase/embedding
+# test/metabase/tenants_test.* @metabase/embedding
 
 # ===== END generated module ownership =====
