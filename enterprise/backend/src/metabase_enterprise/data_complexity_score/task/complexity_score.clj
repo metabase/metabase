@@ -86,8 +86,6 @@
 ;; scores immediately.
 (def ^:private cron-cooldown-hours 12)
 
-(defn- now-ms [] (u/now-epoch-ms))
-
 (defn- parse-scoring-claim
   "Parse the persisted claim string into `{:fingerprint <str> :claimed-at <long> :owner <str>}` or
   nil when the setting is empty/garbled."
@@ -108,7 +106,7 @@
         (= current-fp (:fingerprint claim))
         (when-let [ts (:claimed-at claim)]
           (and (int? ts)
-               (< (- (now-ms) (long ts)) scoring-claim-ttl-ms))))))
+               (< (- (u/now-epoch-ms) (long ts)) scoring-claim-ttl-ms))))))
 
 (defn- claim-scoring-run!
   "Cluster-safe claim on one Data Complexity Score run — shared by the cron job and the boot-time
@@ -163,7 +161,7 @@
                          current)))
           (let [claim {:fingerprint current
                        :mode        mode
-                       :claimed-at  (now-ms)
+                       :claimed-at  (u/now-epoch-ms)
                        :owner       (str (random-uuid))}]
             (settings/data-complexity-scoring-claim! (pr-str claim))
             claim))))))

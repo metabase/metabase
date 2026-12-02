@@ -1400,7 +1400,7 @@
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               ;; Serialize a sibling/cron claim for the same fingerprint, timestamped just now so
               ;; it's well inside the TTL.
-              active-claim (pr-str {:fingerprint current-fp :claimed-at (#'task.complexity-score/now-ms)})
+              active-claim (pr-str {:fingerprint current-fp :claimed-at (u/now-epoch-ms)})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1418,7 +1418,7 @@
         (let [current-fp    (#'task.complexity-score/current-fingerprint)
               ;; 1 hour ago — older than the 30-minute TTL, so this claim is treated as orphaned.
               expired-claim (pr-str {:fingerprint current-fp
-                                     :claimed-at (- (#'task.complexity-score/now-ms)
+                                     :claimed-at (- (u/now-epoch-ms)
                                                     (* 60 60 1000))})
               scoring-ran?  (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
@@ -1523,7 +1523,7 @@
       (testing "skips when a boot-time run already holds an active claim for the current fingerprint"
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               boot-claim   (pr-str {:fingerprint current-fp
-                                    :claimed-at  (#'task.complexity-score/now-ms)
+                                    :claimed-at  (u/now-epoch-ms)
                                     :owner       "boot-path-owner-token"})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
