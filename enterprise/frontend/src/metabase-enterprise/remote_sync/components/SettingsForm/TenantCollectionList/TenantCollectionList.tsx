@@ -1,10 +1,11 @@
 import { t } from "ttag";
 
-import type { SyncableCollection } from "../../../types";
+import type { CollectionItem } from "metabase-types/api";
+
 import { CollectionList } from "../CollectionList";
 
 type TenantCollectionListProps = {
-  collections: SyncableCollection[];
+  collections: CollectionItem[];
 };
 
 export function TenantCollectionList({

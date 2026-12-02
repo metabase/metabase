@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
+import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import { useToast } from "metabase/common/hooks";
 import {
   Form,
@@ -11,7 +12,12 @@ import {
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
-import { useGetAdminSettingsDetailsQuery, useSetting } from "metabase/settings";
+import { useSelector } from "metabase/redux";
+import {
+  getSettings,
+  useGetAdminSettingsDetailsQuery,
+  useSetting,
+} from "metabase/settings";
 import {
   CollapsibleSettingsSection,
   SETTINGS_CARD_STACK_PROPS,
@@ -21,16 +27,22 @@ import {
 import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
+  useGetLibraryCollectionQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
-import type { RemoteSyncTaskId } from "metabase-types/api";
+import type {
+  CollectionItem,
+  GetLibraryCollectionResponse,
+  ListCollectionItemsRequest,
+  RemoteSyncTaskId,
+} from "metabase-types/api";
 import { isRemoteSyncUnsyncedDependenciesError } from "metabase-types/guards";
 
 import {
   trackBranchSwitched,
   trackRemoteSyncSettingsChanged,
 } from "../../analytics";
-import type { SettingsFormValues, SyncableCollection } from "../../types";
+import type { SettingsFormValues } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
@@ -45,11 +57,22 @@ import { TurnOffButton } from "./TurnOffButton";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
 import {
-  type SyncableCollections,
-  useSettingsFormValues,
-  useSyncableCollections,
-} from "./hooks";
-import { getSettingsRequest } from "./utils";
+  getInitialValues,
+  getSettingsRequest,
+  isLibraryCreated,
+  isSyncableRootCollection,
+} from "./utils";
+
+const ROOT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
+  id: "root",
+  models: ["collection"],
+};
+
+const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
+  id: "root",
+  namespace: "shared-tenant-collection",
+  models: ["collection"],
+};
 
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
@@ -58,36 +81,66 @@ type SettingsFormProps = {
 };
 
 export function SettingsForm(props: SettingsFormProps) {
+  const isTenantsEnabled = useSetting("use-tenants");
   const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
-  const syncableCollections = useSyncableCollections();
+  const { data: library, isLoading: isLoadingLibrary } =
+    useGetLibraryCollectionQuery();
+  const { data: rootItems, isLoading: isLoadingRootItems } =
+    useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
+  const { data: tenantItems, isLoading: isLoadingTenantItems } =
+    useListCollectionItemsQuery(
+      isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
+    );
 
-  if (isLoadingSettings || syncableCollections.isLoading) {
+  if (
+    isLoadingSettings ||
+    isLoadingLibrary ||
+    isLoadingRootItems ||
+    isLoadingTenantItems
+  ) {
     return <Loader />;
   }
 
   return (
-    <LoadedSettingsForm {...props} syncableCollections={syncableCollections} />
+    <LoadedSettingsForm
+      {...props}
+      library={library}
+      rootCollections={rootItems?.data ?? []}
+      tenantCollections={tenantItems?.data ?? []}
+    />
   );
 }
 
 type LoadedSettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
-  syncableCollections: SyncableCollections;
+  library: GetLibraryCollectionResponse | undefined;
+  rootCollections: CollectionItem[];
+  tenantCollections: CollectionItem[];
   onSaved?: () => void;
   onCancel?: () => void;
 };
 
 function LoadedSettingsForm({
   triggeredFrom,
-  syncableCollections: { library, regularCollections, tenantCollections },
+  library,
+  rootCollections,
+  tenantCollections,
   onSaved,
   onCancel,
 }: LoadedSettingsFormProps) {
+  const settings = useSelector(getSettings);
+  const regularCollections = useMemo(
+    () => rootCollections.filter(isSyncableRootCollection),
+    [rootCollections],
+  );
   const collections = useMemo(
     () => [...regularCollections, ...tenantCollections],
     [regularCollections, tenantCollections],
   );
-  const initialValues = useSettingsFormValues(collections);
+  const initialValues = useMemo(
+    () => getInitialValues(settings, collections),
+    [settings, collections],
+  );
   const [updateSettings, { error: updateError, reset: resetUpdate }] =
     useUpdateRemoteSyncSettingsMutation();
   const [createLibrary] = useCreateLibraryMutation();
@@ -101,7 +154,7 @@ function LoadedSettingsForm({
   const [sendToast] = useToast();
 
   const getLibrary = async (values: SettingsFormValues) => {
-    if (library != null || values.type === "read-only") {
+    if (isLibraryCreated(library) || values.type === "read-only") {
       return library;
     }
     return createLibrary().unwrap();
@@ -174,8 +227,8 @@ function LoadedSettingsForm({
 }
 
 type PageFormBodyProps = {
-  regularCollections: SyncableCollection[];
-  tenantCollections: SyncableCollection[];
+  regularCollections: CollectionItem[];
+  tenantCollections: CollectionItem[];
 };
 
 function PageFormBody({
@@ -218,8 +271,8 @@ function PageFormBody({
 }
 
 type ModalFormBodyProps = {
-  regularCollections: SyncableCollection[];
-  tenantCollections: SyncableCollection[];
+  regularCollections: CollectionItem[];
+  tenantCollections: CollectionItem[];
   onCancel?: () => void;
 };
 
@@ -254,8 +307,8 @@ function ConnectionSection() {
 }
 
 type SyncSectionProps = {
-  regularCollections: SyncableCollection[];
-  tenantCollections: SyncableCollection[];
+  regularCollections: CollectionItem[];
+  tenantCollections: CollectionItem[];
 };
 
 function SyncSection({
@@ -281,8 +334,8 @@ function SyncSection({
 }
 
 type CollectionsSectionProps = {
-  regularCollections: SyncableCollection[];
-  tenantCollections: SyncableCollection[];
+  regularCollections: CollectionItem[];
+  tenantCollections: CollectionItem[];
 };
 
 function CollectionsSection({

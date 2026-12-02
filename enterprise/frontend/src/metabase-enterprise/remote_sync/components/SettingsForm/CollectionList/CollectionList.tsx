@@ -1,15 +1,13 @@
 import { useField } from "formik";
 
 import { Input, Stack, Switch, Text } from "metabase/ui";
-import type { RegularCollectionId } from "metabase-types/api";
-
-import type { SyncableCollection } from "../../../types";
+import type { CollectionItem, RegularCollectionId } from "metabase-types/api";
 
 type CollectionListProps = {
   title: string;
   description?: string;
   emptyMessage: string;
-  collections: SyncableCollection[];
+  collections: CollectionItem[];
 };
 
 export function CollectionList({

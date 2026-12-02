@@ -1,33 +1,28 @@
 import type {
   Collection,
-  CollectionId,
   CollectionItem,
   EnterpriseSettings,
+  GetLibraryCollectionResponse,
+  LibraryCollection,
   RegularCollectionId,
   UpdateRemoteSyncSettingsRequest,
 } from "metabase-types/api";
 
-import type { SettingsFormValues, SyncableCollection } from "../../types";
+import type { SettingsFormValues } from "../../types";
 
-type CollectionLike = {
-  id: CollectionId;
-  name: string;
-  is_remote_synced?: boolean;
-};
+export function isLibraryCreated(
+  library: GetLibraryCollectionResponse | undefined,
+): library is LibraryCollection {
+  return library != null && "id" in library;
+}
 
-export function toSyncableCollections(
-  collections: CollectionLike[],
-): SyncableCollection[] {
-  return collections.flatMap(({ id, name, is_remote_synced }) =>
-    typeof id === "number"
-      ? [{ id, name, isRemoteSynced: Boolean(is_remote_synced) }]
-      : [],
-  );
+export function isSyncableRootCollection(collection: CollectionItem): boolean {
+  return collection.personal_owner_id == null;
 }
 
 export function getInitialValues(
   settings: EnterpriseSettings,
-  collections: SyncableCollection[],
+  collections: CollectionItem[],
 ): SettingsFormValues {
   return {
     url: settings["remote-sync-url"] ?? "",
@@ -38,7 +33,7 @@ export function getInitialValues(
     collections: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
-        collection.isRemoteSynced,
+        Boolean(collection.is_remote_synced),
       ]),
     ),
   };
@@ -46,8 +41,8 @@ export function getInitialValues(
 
 export function getSettingsRequest(
   values: SettingsFormValues,
-  collections: SyncableCollection[],
-  library: Collection | CollectionItem | null,
+  collections: CollectionItem[],
+  library: GetLibraryCollectionResponse | Collection | undefined,
 ): UpdateRemoteSyncSettingsRequest {
   return {
     "remote-sync-url": values.url,
@@ -64,14 +59,14 @@ export function getSettingsRequest(
 
 function getCollectionChanges(
   values: SettingsFormValues,
-  collections: SyncableCollection[],
-  library: Collection | CollectionItem | null,
+  collections: CollectionItem[],
+  library: GetLibraryCollectionResponse | Collection | undefined,
 ): Record<RegularCollectionId, boolean> {
   const changes = collections
     .filter(
       (collection) =>
         (values.collections[collection.id] ?? false) !==
-        collection.isRemoteSynced,
+        Boolean(collection.is_remote_synced),
     )
     .map((collection) => [
       collection.id,
@@ -82,10 +77,11 @@ function getCollectionChanges(
 }
 
 function getLibraryChanges(
-  library: Collection | CollectionItem | null,
+  library: GetLibraryCollectionResponse | Collection | undefined,
 ): [RegularCollectionId, boolean][] {
   const isUnsyncedLibrary =
     library != null &&
+    "id" in library &&
     typeof library.id === "number" &&
     !library.is_remote_synced;
 
