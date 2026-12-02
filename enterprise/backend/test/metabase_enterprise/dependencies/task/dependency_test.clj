@@ -237,11 +237,11 @@
 
 (defn- wait-for-condition
   [predicate timeout-ms]
-  (let [timer (u/start-timer)]
+  (let [limit (u/deadline-in timeout-ms)]
     (loop []
       (Thread/sleep 100)
       (or (predicate)
-          (when (< (u/since-ms timer) timeout-ms)
+          (when-not (u/deadline-passed? limit)
             (recur))))))
 
 (deftest ^:synchronized backfill-scheduling-test

@@ -39,8 +39,8 @@
 (defn- wait-until
   "Wait until `(done?)` is true, for at most ten seconds."
   [done?]
-  (let [timer (u/start-timer)]
-    (while (and (not (done?)) (< (u/since-ms timer) 10000))
+  (let [deadline (u/deadline-in 10000)]
+    (while (and (not (done?)) (not (u/deadline-passed? deadline)))
       (Thread/sleep 10))))
 
 (defn- wait-for-comparisons

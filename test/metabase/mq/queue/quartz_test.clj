@@ -54,10 +54,10 @@
   "Polls `pred` until it returns truthy or `timeout-ms` elapses; returns the final value."
   ([pred] (wait-for! pred 5000))
   ([pred timeout-ms]
-   (let [timer (u/start-timer)]
+   (let [deadline (u/deadline-in timeout-ms)]
      (loop []
        (or (pred)
-           (when (< (u/since-ms timer) timeout-ms)
+           (when-not (u/deadline-passed? deadline)
              (Thread/sleep 10)
              (recur)))))))
 

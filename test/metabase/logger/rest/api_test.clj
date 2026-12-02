@@ -80,7 +80,7 @@
         (is (nil? (logger/exact-ns-logger fatal-ns)))
         (is (= :trace (logger/ns-log-level other-ns))))
       (testing "the override is automatically undone when the timeout is reached"
-        (let [timer (u/start-timer)]
+        (let [limit (u/deadline-in (+ timeout-ms 5000))]
           (loop []
             (cond
               (nil? (logger/exact-ns-logger other-ns))
@@ -88,7 +88,7 @@
                 (is (= :info (logger/ns-log-level trace-ns)))
                 (is (nil? (logger/exact-ns-logger fatal-ns))))
 
-              (< (u/since-ms timer) (+ timeout-ms 5000))
+              (not (u/deadline-passed? limit))
               (recur)
 
               :else

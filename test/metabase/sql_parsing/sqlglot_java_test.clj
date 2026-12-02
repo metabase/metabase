@@ -250,9 +250,9 @@
             (is (= :allowed (:verdict (sql-tools/validate-executable-stmt :postgres "SELECT 1" "read-only")))))))
       (let [matches  #(mt/metric-value system :metabase-sql-parsing/shadow-comparisons
                                        {:method % :dialect "postgres" :outcome "match"})
-            timer    (u/start-timer)]
+            deadline (u/deadline-in 30000)]
         (while (and (not= [2.0 2.0] [(matches "referenced-tables") (matches "single-stmt-of-type")])
-                    (< (u/since-ms timer) 30000))
+                    (not (u/deadline-passed? deadline)))
           (Thread/sleep 50))
         (is (= 2.0 (matches "referenced-tables")))
         (is (= 2.0 (matches "single-stmt-of-type")))))))

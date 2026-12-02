@@ -24,11 +24,11 @@
    Returns the final run state."
   [run-id & {:keys [timeout-ms interval-ms]
              :or   {timeout-ms 10000 interval-ms 100}}]
-  (let [timer (u/start-timer)]
+  (let [deadline (u/deadline-in timeout-ms)]
     (loop []
       (let [run (mt/user-http-request :crowberto :get 200 (str "ee/replacement/runs/" run-id))]
         (if (or (not (:is_active run))
-                (> (u/since-ms timer) timeout-ms))
+                (u/deadline-passed? deadline))
           run
           (do (Thread/sleep (long interval-ms))
               (recur)))))))

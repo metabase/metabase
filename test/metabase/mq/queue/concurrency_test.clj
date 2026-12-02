@@ -23,10 +23,10 @@
                                            cap (assoc :max-concurrent-batches cap))))
 
 (defn- wait-for! [pred]
-  (let [timer (u/start-timer)]
+  (let [deadline (u/deadline-in 5000)]
     (loop []
       (or (pred)
-          (when (< (u/since-ms timer) 5000)
+          (when-not (u/deadline-passed? deadline)
             (Thread/sleep 5)
             (recur))))))
 

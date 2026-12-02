@@ -191,8 +191,8 @@
     (try
       (publish-at-rate! n msgs-sec (fn [_] (put {:pub-ns (System/nanoTime)})))
       (publish-buffer/flush-publish-buffer!)
-      (let [timer (u/start-timer)]
-        (while (and (< @received n) (< (u/since-ms timer) 30000))
+      (let [deadline (u/deadline-in 30000)]
+        (while (and (< @received n) (not (u/deadline-passed? deadline)))
           (Thread/sleep 50)))
       (merge {:bench :e2e-latency :mode mode :published n :received @received :target-msgs-sec msgs-sec}
              (update-vals (select-keys (stats @latencies) [:p50 :p95 :p99 :min :max :avg]) fmt))
@@ -221,8 +221,8 @@
                  (publish-at-rate! n target-msgs-sec (fn [i] (put {:i i})))
                  (publish-buffer/flush-publish-buffer!)
                  (let [pub-secs (/ (- (System/nanoTime) start) 1e9)
-                       timer    (u/start-timer)]
-                   (while (and (< @received n) (< (u/since-ms timer) 60000))
+                       deadline (u/deadline-in 60000)]
+                   (while (and (< @received n) (not (u/deadline-passed? deadline)))
                      (Thread/sleep 100))
                    {:pub-secs pub-secs :total-secs (/ (- (System/nanoTime) start) 1e9)}))))]
         {:bench :sustained :mode mode :target-msgs-sec target-msgs-sec :duration-sec duration-sec :max-batch max-batch

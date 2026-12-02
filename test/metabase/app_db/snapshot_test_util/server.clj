@@ -79,12 +79,12 @@
   "Block until the `ready` command succeeds inside `c`, or throw after [[ready-timeout-ms]]."
   [^GenericContainer c ready]
   ;; a listening port is not enough: both images accept connections while they are still initializing
-  (let [timer (u/start-timer)]
+  (let [deadline (u/deadline-in ready-timeout-ms)]
     (loop []
       (let [r (exec c ready)]
         (cond
           (zero? (.getExitCode r))                   :ready
-          (< ready-timeout-ms (u/since-ms timer))    (throw (ex-info "Database container never became ready"
+          (u/deadline-passed? deadline)              (throw (ex-info "Database container never became ready"
                                                                      {:command ready, :err (.getStderr r)}))
           :else                                      (do (Thread/sleep 500) (recur)))))))
 

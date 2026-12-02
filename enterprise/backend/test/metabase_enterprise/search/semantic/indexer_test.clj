@@ -222,11 +222,11 @@
         call-counter   (atom {:idle 0 :step 0})
         wait-for-calls (fn []
                          (let [ocalls   @call-counter
-                               timer    (u/start-timer)]
+                               max-wait (u/deadline-in 100)]
                            (loop []
                              (cond
                                (not= ocalls @call-counter) true
-                               (< 100 (u/since-ms timer)) false
+                               (u/deadline-passed? max-wait) false
                                :else (recur)))))
         step-called    (promise)
         idle-called    (promise)]
