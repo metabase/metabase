@@ -219,4 +219,13 @@
               (:structure result))))
     (testing "the families of the structure are the entries of the text"
       (is (= (:entries result)
-             (count (mapcat :families (:schema_groups (:structure result)))))))))
+             (count (mapcat :families (:schema_groups (:structure result)))))))
+    (testing "tables with different columns are never one family, also when their names differ in one word"
+      (let [tables [(table "marts" "dim_campaigns" [{:name "campaign_id", :base_type :type/Integer}])
+                    (table "marts" "dim_customers" [{:name "customer_id", :base_type :type/Integer}])
+                    (table "marts" "dim_employees" [{:name "employee_id", :base_type :type/Integer}])]
+            result (inventory/inventory "db" tables :structure? true)]
+        (is (= ["dim_campaigns" "dim_customers" "dim_employees"]
+               (map :template (:families (first (:schema_groups (:structure result)))))))
+        (is (= (:entries result)
+               (count (mapcat :families (:schema_groups (:structure result))))))))))

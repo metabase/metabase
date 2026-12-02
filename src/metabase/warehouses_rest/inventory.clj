@@ -609,8 +609,9 @@
 
   A family has the `:template` text, the number of `:tables` it stands for in one schema, up to three `:members` (the
   first, middle and last table by name; the first is the representative), the `:columns` of the representative, and
-  the representative's table in up to two other schemas of the group (`:copies`)."
-  [tables distinct-schemas signature-of]
+  the representative's table in up to two other schemas of the group (`:copies`). `table-signature` gives the column
+  signature of a table: only tables with the same signature can be one family, as in the text."
+  [tables distinct-schemas table-signature]
   (let [table-of (let [index (into {} (map (juxt (juxt #(or (:schema %) "") :name) identity)) tables)]
                    (fn [schema table-name] (index [schema table-name])))
         tables-of (group-by #(or (:schema %) "") tables)]
@@ -620,7 +621,7 @@
                       samples      (first-middle-last schemas)]]
             {:schemas  schemas
              :families (vec (sort-by :template
-                                     (for [[_ same-columns] (group-by (comp signature-of :fields) (tables-of first-schema))
+                                     (for [[_ same-columns] (group-by table-signature (tables-of first-schema))
                                            template         (templates-with-names (map :name same-columns) max-listed-runs)]
                                        (structure-family template first-schema samples table-of))))}))}))
 
