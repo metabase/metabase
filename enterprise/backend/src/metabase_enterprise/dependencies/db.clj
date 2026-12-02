@@ -1075,7 +1075,7 @@
                  :blob_id           (column :blob_id)
                  :version           current-version
                  :stale             0
-                 :fail_count 0})))
+                 :fail_count        0})))
 
 (mu/defn serialized-rows :- [:map-of ms/PositiveInt :map]
   "The rows of `model` with the primary keys `ids`, with the columns its export takes, by primary key."
