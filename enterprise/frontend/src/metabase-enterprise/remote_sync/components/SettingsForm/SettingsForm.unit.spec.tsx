@@ -101,6 +101,7 @@ type SetupOpts = {
   library?: CollectionItem;
   collections?: CollectionItem[];
   dirty?: RemoteSyncDirtyItem[];
+  isDirtyError?: boolean;
   autoImportRate?: number;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
@@ -122,6 +123,7 @@ function setup({
   library = LIBRARY,
   collections = [MARKETING],
   dirty = [],
+  isDirtyError = false,
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
@@ -164,6 +166,9 @@ function setup({
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
   setupRemoteSyncEndpoints({ dirty, worktrees });
+  if (isDirtyError) {
+    fetchMock.modifyRoute("remote-sync-is-dirty", { response: 500 });
+  }
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
   } else {
@@ -362,6 +367,18 @@ describe("SettingsForm", () => {
       await screen.findByRole("radio", { name: /Publish from Git/ }),
     ).toBeDisabled();
     expect(screen.getByText(/Push your changes first/)).toBeInTheDocument();
+  });
+
+  it("blocks publishing from git while unpushed changes can't be checked", async () => {
+    setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      isDirtyError: true,
+    });
+
+    expect(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    ).toBeDisabled();
   });
 
   it("keeps automatic pulls off for existing setups that turned them off", async () => {

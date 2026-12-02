@@ -42,6 +42,7 @@ export function setupRemoteSyncDirtyEndpoint(
   fetchMock.get(
     "path:/api/ee/remote-sync/is-dirty",
     createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
+    { name: "remote-sync-is-dirty" },
   );
 }
 

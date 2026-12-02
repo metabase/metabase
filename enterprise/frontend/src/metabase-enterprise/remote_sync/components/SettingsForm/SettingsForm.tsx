@@ -115,7 +115,7 @@ export function SettingsForm(props: SettingsFormProps) {
     <LoadedSettingsForm
       {...props}
       library={library}
-      hasUnpushedChanges={dirtyState?.is_dirty === true}
+      hasUnpushedChanges={dirtyState?.is_dirty !== false}
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
       hasNonDefaultWorktrees={worktrees.length > 0}
