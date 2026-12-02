@@ -1,6 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import {
+  clickChartElement,
+  getChartRoot,
+} from "__support__/echarts-interaction";
 import { setupNativeQuerySnippetEndpoints } from "__support__/server-mocks";
 import {
   act,
@@ -24,11 +28,6 @@ import {
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
-import {
-  clickChartElement,
-  getChartElements,
-  getElementLabel,
-} from "./echarts.setup.spec";
 import { setup, waitForQueryToStart } from "./test-utils";
 
 // The global mock of NativeQueryEditor has no run button. This file runs a
@@ -149,18 +148,6 @@ async function switchToTreemap() {
   await userEvent.click(within(sidebar).getByTestId("Treemap-button"));
 }
 
-/** The tile whose label starts with the name, such as a group header */
-function getTile(chart: HTMLElement, name: string) {
-  const tiles = getChartElements(
-    chart,
-    (element) =>
-      element.type === "rect" &&
-      getElementLabel(element)?.startsWith(`{name|${name}}`) === true,
-  );
-  expect(tiles).toHaveLength(1);
-  return tiles[0];
-}
-
 describe("QueryBuilder > treemap", () => {
   beforeEach(() => {
     mockGetBoundingClientRect({ width: 1000, height: 800 });
@@ -221,8 +208,9 @@ describe("QueryBuilder > treemap", () => {
     ).not.toBeInTheDocument();
 
     // At the overview a click on a tile opens its group. Not the first group,
-    // so a drill that always opens it cannot pass.
-    clickChartElement(chart, getTile(chart, "Brown Rice"));
+    // so a drill that always opens it cannot pass. Brown Rice is the only tile
+    // with this color.
+    clickChartElement(getChartRoot(chart), { type: "rect", color: "#2385DC" });
     expect(
       await within(getBreadcrumb()).findByRole("button", { name: "Grains" }),
     ).toBeInTheDocument();

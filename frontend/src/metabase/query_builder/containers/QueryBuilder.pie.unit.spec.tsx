@@ -1,6 +1,12 @@
 import userEvent from "@testing-library/user-event";
+import { type EChartsType, getInstanceByDom } from "echarts/core";
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import {
+  expectTooltip,
+  getChartRoot,
+  hoverChartElement,
+} from "__support__/echarts-interaction";
 import { setupNativeQuerySnippetEndpoints } from "__support__/server-mocks";
 import {
   act,
@@ -53,14 +59,6 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  assertTooltipRow,
-  findEChartsTooltip,
-  getChartElements,
-  getElementFill,
-  getElementLabel,
-  hoverChartElement,
-} from "./echarts.setup.spec";
 import { setup, waitForQueryToStart } from "./test-utils";
 
 // The global mock of NativeQueryEditor has no run button. This file runs a
@@ -222,17 +220,37 @@ const getVisualizationRoot = () =>
   screen.getByTestId("query-visualization-root");
 const getSettingsSidebar = () => screen.getByTestId("chartsettings-sidebar");
 
-function getSectors(chart: HTMLElement) {
-  return getChartElements(chart, (element) => element.type === "sector");
+/** An element that ECharts painted, such as a pie sector */
+type ChartElement = ReturnType<
+  ReturnType<EChartsType["getZr"]>["storage"]["getDisplayList"]
+>[number];
+
+function getSectors(chart: HTMLElement): ChartElement[] {
+  return checkNotNull(getInstanceByDom(chart))
+    .getZr()
+    .storage.getDisplayList()
+    .filter((element) => element.type === "sector");
+}
+
+/** The text of the label that ECharts attached to a sector */
+function getSectorLabel(sector: ChartElement): string | undefined {
+  return sector.getTextContent()?.style?.text;
+}
+
+function getSectorFill(sector: ChartElement): unknown {
+  const style: unknown = Reflect.get(sector, "style");
+  return style != null && typeof style === "object" && "fill" in style
+    ? style.fill
+    : undefined;
 }
 
 function getSectorLabels(chart: HTMLElement) {
-  return getSectors(chart).map(getElementLabel);
+  return getSectors(chart).map(getSectorLabel);
 }
 
 function getSectorWithFill(chart: HTMLElement, fill: string) {
   const sectors = getSectors(chart).filter(
-    (sector) => getElementFill(sector) === fill,
+    (sector) => getSectorFill(sector) === fill,
   );
   expect(sectors).toHaveLength(1);
   return sectors[0];
@@ -573,47 +591,6 @@ function getTwoRingDataset(body: unknown) {
     : null;
 }
 
-/**
- * The sector of a slice of the outer ring. echarts paints the sector of an
- * inner slice before the sectors of its slices in the outer ring.
- */
-function getOuterSector(
-  chart: HTMLElement,
-  innerNames: string[],
-  innerName: string,
-  outerName: string,
-) {
-  let currentInnerName: string | undefined;
-  const sectors = getSectors(chart).filter((sector) => {
-    const label = getElementLabel(sector);
-    if (label != null && innerNames.includes(label)) {
-      currentInnerName = label;
-      return false;
-    }
-    return currentInnerName === innerName && label === outerName;
-  });
-  expect(sectors).toHaveLength(1);
-  return sectors[0];
-}
-
-function getSectorWithLabel(chart: HTMLElement, label: string) {
-  const sectors = getSectors(chart).filter(
-    (sector) => getElementLabel(sector) === label,
-  );
-  expect(sectors).toHaveLength(1);
-  return sectors[0];
-}
-
-async function expectTooltipHeader(header: string) {
-  await waitFor(() =>
-    expect(
-      within(screen.getByTestId("echarts-tooltip")).getByTestId(
-        "echarts-tooltip-header",
-      ),
-    ).toHaveTextContent(new RegExp(`^${header}$`)),
-  );
-}
-
 const MONTHLY_STAGE: TestStageWithSourceSpec = {
   source: { type: "table", id: ORDERS_ID },
   aggregations: [{ type: "operator", operator: "count", args: [] }],
@@ -937,38 +914,43 @@ describe("QueryBuilder > pie chart", () => {
           isDevelopmentMode ? 1 : 0,
         );
 
-        // the last day, so a tooltip of the first slice cannot pass
-        hoverChartElement(chart, getSectorWithLabel(chart, "Saturday"));
-        await expectTooltipHeader("Created At: Day of week");
-        let tooltip = await findEChartsTooltip();
-        const dayRows = [
-          ["#51528D", "Saturday", "2,661", "14.18 %"],
-          ["#ED8535", "Thursday", "2,646", "14.10 %"],
-          ["#E75454", "Tuesday", "2,590", "13.81 %"],
-          ["#689636", "Sunday", "2,678", "14.28 %"],
-          ["#8A5EB0", "Monday", "2,719", "14.49 %"],
-          ["#69C8C8", "Friday", "2,690", "14.34 %"],
-          ["#F7C41F", "Wednesday", "2,776", "14.80 %"],
-        ];
-        for (const [color, name, value, secondaryValue] of dayRows) {
-          assertTooltipRow(tooltip, { color, name, value, secondaryValue });
-        }
+        // the Saturday slice: the last day, so a tooltip of the first slice
+        // cannot pass
+        await hoverChartElement(getChartRoot(chart), {
+          type: "sector",
+          color: "#51528D",
+        });
+        await expectTooltip({
+          header: "Created At: Day of week",
+          rows: [
+            "#F7C41F | Wednesday | 2,776 | 14.80 %",
+            "#8A5EB0 | Monday | 2,719 | 14.49 %",
+            "#69C8C8 | Friday | 2,690 | 14.34 %",
+            "#689636 | Sunday | 2,678 | 14.28 %",
+            "#51528D | Saturday | 2,661 | 14.18 %",
+            "#ED8535 | Thursday | 2,646 | 14.10 %",
+            "#E75454 | Tuesday | 2,590 | 13.81 %",
+          ],
+          footer: "Total | 18,760 | 100 %",
+        });
 
-        hoverChartElement(
-          chart,
-          getOuterSector(chart, DAYS, "Wednesday", "Doohickey"),
-        );
-        await expectTooltipHeader("Wednesday");
-        tooltip = await findEChartsTooltip();
-        const categoryRows = [
-          ["Doohickey", "603", "21.72 %"],
-          ["Gadget", "745", "26.84 %"],
-          ["Gizmo", "666", "23.99 %"],
-          ["Widget", "762", "27.45 %"],
-        ];
-        for (const [name, value, secondaryValue] of categoryRows) {
-          assertTooltipRow(tooltip, { name, value, secondaryValue });
-        }
+        // the Doohickey slice of Wednesday: the outer slices of Wednesday share
+        // its lighter color, and Doohickey is the leftmost of them
+        await hoverChartElement(getChartRoot(chart), {
+          type: "sector",
+          color: "#F9D45C",
+          index: 0,
+        });
+        await expectTooltip({
+          header: "Wednesday",
+          rows: [
+            "Doohickey | 603 | 21.72 %",
+            "Gadget | 745 | 26.84 %",
+            "Gizmo | 666 | 23.99 %",
+            "Widget | 762 | 27.45 %",
+          ],
+          footer: "Total | 2,776 | 100 %",
+        });
       });
     },
   );
@@ -986,20 +968,23 @@ describe("QueryBuilder > pie chart", () => {
     const chart = await getChart();
     await waitFor(() => expect(getSectorLabels(chart)).toContain("79%"));
 
-    // the Other slice of 2027
-    hoverChartElement(chart, getSectorWithLabel(chart, "79%"));
-    await expectTooltipHeader("2027");
-    const tooltip = await findEChartsTooltip();
-    const rows = [
-      ["Affiliate", "1,046", "22.68 %"],
-      ["Google", "1,195", "25.92 %"],
-      ["Organic", "1,180", "25.59 %"],
-      ["Twitter", "1,190", "25.81 %"],
-      ["Total", "4,611", "100 %"],
-    ];
-    for (const [name, value, secondaryValue] of rows) {
-      assertTooltipRow(tooltip, { name, value, secondaryValue });
-    }
+    // the Other slice of 2027, labeled 79%: the Other slices share one color,
+    // and this one is the leftmost of them
+    await hoverChartElement(getChartRoot(chart), {
+      type: "sector",
+      color: "hsla(204, 66%, 8%, 0.44)",
+      index: 0,
+    });
+    await expectTooltip({
+      header: "2027",
+      rows: [
+        "Affiliate | 1,046 | 22.68 %",
+        "Google | 1,195 | 25.92 %",
+        "Organic | 1,180 | 25.59 %",
+        "Twitter | 1,190 | 25.81 %",
+      ],
+      footer: "Total | 4,611 | 100 %",
+    });
   });
 
   it("should handle datasets with all negative values correctly (metabase#50692)", async () => {
@@ -1029,22 +1014,20 @@ describe("QueryBuilder > pie chart", () => {
     // the total is negative
     expect(within(chart).getByText("-600")).toBeInTheDocument();
 
-    hoverChartElement(chart, getSectorWithLabel(chart, "qux"));
-    await expectTooltipHeader("X");
-    const tooltip = await findEChartsTooltip();
-    const rows = [
-      ["foo", "-100", "16.67 %"],
-      ["bar", "-100", "16.67 %"],
-      ["baz", "-200", "33.33 %"],
-      ["qux", "-200", "33.33 %"],
-    ];
-    for (const [name, value, secondaryValue] of rows) {
-      assertTooltipRow(tooltip, { name, value, secondaryValue });
-    }
-    assertTooltipRow(within(tooltip).getByTestId("echarts-tooltip-footer"), {
-      name: "Total",
-      value: "-600",
-      secondaryValue: "100 %",
+    // the qux slice
+    await hoverChartElement(getChartRoot(chart), {
+      type: "sector",
+      color: "#F9D45C",
+    });
+    await expectTooltip({
+      header: "X",
+      rows: [
+        "#98D9D9 | foo | -100 | 16.67 %",
+        "#EF8C8C | bar | -100 | 16.67 %",
+        "#F2A86F | baz | -200 | 33.33 %",
+        "#F9D45C | qux | -200 | 33.33 %",
+      ],
+      footer: "Total | -600 | 100 %",
     });
   });
 
