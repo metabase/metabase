@@ -9,6 +9,7 @@
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util :refer [run-card-test!]]
    [metabase.driver :as driver]
+   [metabase.driver.mysql :as mysql]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -758,12 +759,14 @@
         (is (= {"only the input's row" :passed}
                (run ids "SELECT -1 AS id" only-input)))
         (is (some #{"SELECT -1 AS id"} @sent)))
-      (testing "control: an input whose SQL is a VALUES list runs"
-        (let [[values column] (case driver/*driver*
-                                :postgres ["VALUES (-1)" "column1"]
-                                :mysql    ["VALUES ROW(-1)" "column_0"])]
-          (is (= {"only the input's row" :passed}
-                 (run (str "SELECT * FROM " venues) values (str "SELECT * FROM {{output}} WHERE " column " <> -1"))))))
+      ;; Not on MariaDB: it has no `VALUES ROW`, and the parser does not read its `VALUES (-1)` as MySQL.
+      (when-not (and (= :mysql driver/*driver*) (mysql/mariadb? (mt/db)))
+        (testing "control: an input whose SQL is a VALUES list runs"
+          (let [[values column] (case driver/*driver*
+                                  :postgres ["VALUES (-1)" "column1"]
+                                  :mysql    ["VALUES ROW(-1)" "column_0"])]
+            (is (= {"only the input's row" :passed}
+                   (run (str "SELECT * FROM " venues) values (str "SELECT * FROM {{output}} WHERE " column " <> -1")))))))
       (testing "an input whose SQL is two SELECT statements is not refused by the test: the database refuses it"
         (is (=? {:error-type ::data-testing.errors/setup-failed}
                 (run ids "SELECT -1 AS id; SELECT -2 AS id" only-input))))
