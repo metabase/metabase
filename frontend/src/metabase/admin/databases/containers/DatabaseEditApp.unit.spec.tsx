@@ -38,6 +38,7 @@ interface SetupOpts {
   hasNullDetails?: boolean;
   hasEnterprisePlugins?: boolean;
   tokenFeatures?: Partial<TokenFeatures>;
+  isAdmin?: boolean;
 }
 
 const setup = ({
@@ -45,6 +46,7 @@ const setup = ({
   hasNullDetails = false,
   hasEnterprisePlugins = false,
   tokenFeatures = {},
+  isAdmin = true,
 }: SetupOpts) => {
   if (hasNullDetails) {
     // Registered before `setupDatabaseEndpoints` so that this route matches
@@ -85,7 +87,7 @@ const setup = ({
     setupEnterpriseOnlyPlugin("workspaces");
   }
 
-  renderDatabaseEditApp(database.id, settings);
+  renderDatabaseEditApp(database.id, settings, isAdmin);
 };
 
 const setupNonExistingDatabase = () => {
@@ -102,6 +104,7 @@ const setupNonExistingDatabase = () => {
 const renderDatabaseEditApp = (
   databaseId: DatabaseId,
   settings = mockSettings({}),
+  isAdmin = true,
 ) => {
   renderWithProviders(
     <Route path="/admin/databases/:databaseId" element={<DatabaseEditApp />} />,
@@ -109,7 +112,7 @@ const renderDatabaseEditApp = (
       withRouter: true,
       initialRoute: `/admin/databases/${databaseId}`,
       storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: true }),
+        currentUser: createMockUser({ is_superuser: isAdmin }),
         settings,
       }),
     },
@@ -247,6 +250,42 @@ describe("DatabaseEditApp", () => {
       screen.getByRole("button", { name: "Remove this database" }),
     ).toBeEnabled();
   });
+
+  it.each([
+    { role: "a database manager", isAdmin: false },
+    { role: "an admin", isAdmin: true },
+  ])(
+    "shows the sync actions to $role and the removal only to an admin (metabase#22293)",
+    async ({ isAdmin }) => {
+      setup({ database: SAMPLE_DATABASE, isAdmin });
+
+      const connectionSection = await screen.findByTestId(
+        "database-connection-info-section",
+      );
+      expect(
+        within(connectionSection).getByRole("button", {
+          name: "Sync database schema",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(connectionSection).getByRole("button", {
+          name: "Re-scan field values",
+        }),
+      ).toBeInTheDocument();
+
+      const dangerZone = screen.getByTestId("database-danger-zone-section");
+      expect(
+        within(dangerZone).getByRole("button", {
+          name: "Discard saved field values",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(dangerZone).queryAllByRole("button", {
+          name: "Remove this database",
+        }),
+      ).toHaveLength(isAdmin ? 1 : 0);
+    },
+  );
 
   it("shows a cloud-attached database without editing, removing or data actions", async () => {
     setup({
