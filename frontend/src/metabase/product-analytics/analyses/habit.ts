@@ -38,11 +38,11 @@ const HABIT_OPTIONS: CommonSettingsOptions = {
   granularities: ["day", "week"],
 };
 
-const getDrillPeriods = ({ dimensions }: Lib.AnalysisDrill) =>
-  dimensions.find(
-    ({ column_ref }) =>
-      Array.isArray(column_ref) && column_ref[1] === PERIODS_COLUMN,
-  )?.value;
+/** A Habit chart's only dimension is the number of periods. */
+const getDrillPeriods = ({
+  dimensions: [periods, ...otherDimensions],
+}: Lib.AnalysisDrill) =>
+  otherDimensions.length === 0 ? periods?.value : undefined;
 
 const isHabitDrillValid = (drill: Lib.AnalysisDrill) =>
   typeof getDrillPeriods(drill) === "number";

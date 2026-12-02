@@ -1,22 +1,19 @@
 import * as ML from "cljs/metabase.lib.js";
 import type {
   DateTimeAbsoluteUnit,
-  DimensionReference,
   ProductAnalyticsKind,
   RowValue,
 } from "metabase-types/api";
 
-import type { FilterClause, Query } from "./query/types";
+import type { ColumnUniqueKey, FilterClause, Query } from "./query/types";
 
 /** What the product analytics planner builds an analysis's query from. */
 export type AnalysisState = {
   kind: ProductAnalyticsKind;
   /** A query on the event table, with the analysis's filters. */
   base_query: Query;
-  /** The `columnUniqueKey` of the query's column that identifies a person. */
-  "columns.person": string;
-  /** The `columnUniqueKey` of the query's column with each event's time. */
-  "columns.timestamp": string;
+  "columns.person": ColumnUniqueKey;
+  "columns.timestamp": ColumnUniqueKey;
   granularity: DateTimeAbsoluteUnit;
   drill: AnalysisDrill | null;
   "habit.active": AnalysisEvent | null;
@@ -29,10 +26,7 @@ export type AnalysisDrill = {
 };
 
 export type AnalysisDrillDimension = {
-  /**
-   * The clicked column's `field_ref` from the result dataset.
-   */
-  column_ref: DimensionReference;
+  column: ColumnUniqueKey;
   value: RowValue;
 };
 

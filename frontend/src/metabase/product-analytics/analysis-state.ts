@@ -8,6 +8,7 @@ import type {
 } from "metabase-types/api";
 
 import type { AnalysisSettingsByKind } from "./analyses/types";
+import { findReturnedColumn } from "./columns";
 import { parseDateRange } from "./date-range";
 import { readEventDefinition } from "./event-definition";
 
@@ -26,9 +27,8 @@ function getRoleColumn(
   role: EventTableColumnRole,
 ): Lib.ColumnMetadata {
   const columnName = getColumnRoleValue(table, role);
-  const column = Lib.returnedColumns(query, STAGE_INDEX).find(
-    (column) => Lib.displayInfo(query, STAGE_INDEX, column).name === columnName,
-  );
+  const column =
+    columnName !== null ? findReturnedColumn(query, columnName) : undefined;
   if (column === undefined) {
     throw new Error(`No ${role} column in table ${table.id}`);
   }

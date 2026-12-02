@@ -43,6 +43,12 @@ import type { ColumnExtractionTag } from "./extractions";
 declare const QuerySymbol: unique symbol;
 export type Query = unknown & { _opaque: typeof QuerySymbol };
 
+declare const ColumnUniqueKeySymbol: unique symbol;
+/** A string, so it can be stored, but only Lib makes one or reads it. */
+export type ColumnUniqueKey = string & {
+  _opaque: typeof ColumnUniqueKeySymbol;
+};
+
 declare const MetadataProviderSymbol: unique symbol;
 export type MetadataProvider = unknown & {
   _opaque: typeof MetadataProviderSymbol;

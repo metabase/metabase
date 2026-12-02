@@ -41,6 +41,7 @@ import {
   toJsEventDefinition,
 } from "../event-definition";
 import { getRoutes } from "../routes";
+import { getHabitDrill, getHabitQuery } from "../test-utils";
 import { decodeSettings, encodeSettings } from "../url-state";
 
 registerVisualizations();
@@ -142,16 +143,17 @@ const USER_ID_FIELD_ID = checkNotNull(
   SET_UP_TABLE.fields?.find((field) => field.name === "user_id"),
 ).id;
 
-const getUserQuery = (filterValues: string[]) => {
-  const metadataProvider = createMetadataProvider({
-    databaseId: SET_UP_TABLE.db_id,
-    metadata: createMockMetadata({
-      databases: [
-        createMockDatabase({ id: SET_UP_TABLE.db_id, tables: [SET_UP_TABLE] }),
-      ],
-    }),
-  });
-  return Lib.createTestQuery(metadataProvider, {
+const METADATA_PROVIDER = createMetadataProvider({
+  databaseId: SET_UP_TABLE.db_id,
+  metadata: createMockMetadata({
+    databases: [
+      createMockDatabase({ id: SET_UP_TABLE.db_id, tables: [SET_UP_TABLE] }),
+    ],
+  }),
+});
+
+const getUserQuery = (filterValues: string[]) =>
+  Lib.createTestQuery(METADATA_PROVIDER, {
     stages: [
       {
         source: { type: "table", id: SET_UP_TABLE.id },
@@ -166,7 +168,6 @@ const getUserQuery = (filterValues: string[]) => {
       },
     ],
   });
-};
 
 const getBaseQuery = (filterValues: string[]) =>
   Lib.toJsQuery(getUserQuery(filterValues));
@@ -620,15 +621,10 @@ describe("NewAnalysisPage", () => {
   });
 
   describe("drill", () => {
-    const DRILL: Lib.AnalysisDrill = {
-      type: "actors",
-      dimensions: [
-        {
-          column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-          value: 6,
-        },
-      ],
-    };
+    const DRILL = getHabitDrill(
+      getHabitQuery(SET_UP_TABLE, METADATA_PROVIDER),
+      6,
+    );
     const DRILL_LABEL = "People active on 6 days";
     const DRILLED_ROUTE = `${SET_UP_TABLE_ROUTE}#${encodeSettings({ drill: DRILL })}`;
 

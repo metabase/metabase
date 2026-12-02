@@ -13,6 +13,7 @@ import {
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "./event-definition";
+import { getHabitDrill } from "./test-utils";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
@@ -192,15 +193,8 @@ describe("getAnalysisState", () => {
   });
 
   it("builds a query that depends on the drill", () => {
-    const getDrill = (periods: number): Lib.AnalysisDrill => ({
-      type: "actors",
-      dimensions: [
-        {
-          column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-          value: periods,
-        },
-      ],
-    });
+    const habitQuery = Lib.buildProductAnalyticsQuery(setup());
+    const getDrill = (periods: number) => getHabitDrill(habitQuery, periods);
     const buildQuery = (drill: Lib.AnalysisDrill | null) =>
       Lib.toJsQuery(
         Lib.buildProductAnalyticsQuery(
@@ -209,19 +203,13 @@ describe("getAnalysisState", () => {
       );
 
     expect(
-      Lib.areLegacyQueriesEqual(
-        buildQuery(getDrill(6)),
-        buildQuery(getDrill(6)),
-      ),
+      Lib.areQueriesEqual(buildQuery(getDrill(6)), buildQuery(getDrill(6))),
     ).toBe(true);
+    expect(Lib.areQueriesEqual(buildQuery(getDrill(6)), buildQuery(null))).toBe(
+      false,
+    );
     expect(
-      Lib.areLegacyQueriesEqual(buildQuery(getDrill(6)), buildQuery(null)),
-    ).toBe(false);
-    expect(
-      Lib.areLegacyQueriesEqual(
-        buildQuery(getDrill(6)),
-        buildQuery(getDrill(7)),
-      ),
+      Lib.areQueriesEqual(buildQuery(getDrill(6)), buildQuery(getDrill(7))),
     ).toBe(false);
   });
 
