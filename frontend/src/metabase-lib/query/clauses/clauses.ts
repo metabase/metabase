@@ -397,6 +397,7 @@ const STRING = defineClauses(
     substring: {
       displayName: "substring",
       type: "string",
+      hasOptions: true,
       validator(_arg: Lib.ExpressionParts, start: number, _length: number) {
         if (start <= 0) {
           return t`Expected positive integer but found ${start}`;

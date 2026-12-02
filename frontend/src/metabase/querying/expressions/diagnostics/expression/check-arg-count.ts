@@ -41,10 +41,9 @@ export function checkArgCount({
       }
     } else {
       const expectedArgsLength = args.length;
-      const maxArgCount = Math.max(
-        clause.args.length,
-        hasOptions ? expectedArgsLength + 1 : expectedArgsLength,
-      );
+      const maxArgCount = hasOptions
+        ? expectedArgsLength + 1
+        : expectedArgsLength;
       if (
         operands.length < expectedArgsLength ||
         operands.length > maxArgCount
