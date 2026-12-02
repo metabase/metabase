@@ -52,14 +52,16 @@
 (task/defjob SearchIndexReindex
   "Populate a new Search Index"
   {:saved-class "metabase.search.task.search_index.SearchIndexReindex"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (do-with-index-lock #(search/reindex! {:async? false})))
 
 (task/defjob SearchIndexInit
   "Ensure indexes exist for the active engines"
   {:saved-class "metabase.search.task.search_index.SearchIndexInit"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (init!))
 

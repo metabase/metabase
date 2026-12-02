@@ -11,6 +11,7 @@
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
+   [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -264,6 +265,11 @@
     (catch Exception e
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
 
+(defn- pull-source
+  "The repository URL, branch and type of the remote sync settings, which decide what a read-only instance pulls."
+  []
+  (mapv setting/get [:remote-sync-url :remote-sync-branch :remote-sync-type]))
+
 (api.macros/defendpoint :put "/settings" :- ::remote-sync.schema/settings-update-response
   "Update the remote sync settings, and which collections are synced."
   [_route-params
@@ -278,29 +284,30 @@
        [:collections {:optional true} [:maybe [:map-of pos-int? :boolean]]]]]
   (api/check-superuser)
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
-  (try
-    (remote-sync.settings/save! (dissoc settings :collections))
-    (remote-sync.settings/set-synced-collections! collections)
-    (catch clojure.lang.ExceptionInfo e
-      (throw (ex-info (ex-message e)
-                      (if-let [dependencies (:unsynced-dependencies (ex-data e))]
-                        {:status-code           400
-                         :error-code            "unsynced-dependencies"
-                         :unsynced_dependencies (unsynced-dependencies dependencies)
-                         :response/keys         #{:unsynced_dependencies}}
-                        (merge {:status-code 400} (ex-data e)))
-                      e))))
-  (events/publish-event! :event/remote-sync-settings-update
-                         {:details {:remote-sync-type (:remote-sync-type settings)}
-                          :user-id api/*current-user-id*})
-  (if (remote-sync/read-only?)
-    (let [branch (setting/get :remote-sync-branch)
-          task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
-                               (fn [report]
-                                 (sync/pull! (remote-sync.settings/repository) branch (tasks/base-version)
-                                             {:force? true :report report})))]
-      (cond-> {:success true} task (assoc :task_id (:id task))))
-    {:success true}))
+  (let [source (pull-source)]
+    (try
+      (remote-sync.settings/save! (dissoc settings :collections))
+      (remote-sync.settings/set-synced-collections! collections)
+      (catch clojure.lang.ExceptionInfo e
+        (throw (ex-info (ex-message e)
+                        (if-let [dependencies (:unsynced-dependencies (ex-data e))]
+                          {:status-code           400
+                           :error-code            "unsynced-dependencies"
+                           :unsynced_dependencies (unsynced-dependencies dependencies)
+                           :response/keys         #{:unsynced_dependencies}}
+                          (merge {:status-code 400} (ex-data e)))
+                        e))))
+    (events/publish-event! :event/remote-sync-settings-update
+                           {:details {:remote-sync-type (:remote-sync-type settings)}
+                            :user-id api/*current-user-id*})
+    (if (and (remote-sync/read-only?) (or (nil? (tasks/base-version)) (not= source (pull-source))))
+      (let [branch (setting/get :remote-sync-branch)
+            task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
+                                 (fn [report]
+                                   (sync/pull! (remote-sync.settings/repository) branch (tasks/base-version)
+                                               {:force? true :report report})))]
+        (cond-> {:success true} task (assoc :task_id (:id task))))
+      {:success true})))
 
 (api.macros/defendpoint :get "/branches" :- ::remote-sync.schema/branches-response
   "The branches of the repository."
@@ -369,12 +376,18 @@
     (let [repo (remote-sync.settings/repository)]
       (protocol/fetch! repo)
       (api/check-400 (protocol/version repo branch) (tru "The branch {0} doesn''t exist in the repository." branch))
-      (present-worktree (t2/hydrate (remote-sync-worktree/create-remote-sync-worktree! worktree) :creator :users)))))
+      (let [created (remote-sync-worktree/create-remote-sync-worktree! worktree)]
+        (analytics/track-event! :snowplow/simple_event
+                                {:event        "remote_sync_worktree_created"
+                                 :target_id    (:id created)
+                                 :event_detail (name (remote-sync.settings/remote-sync-type))})
+        (present-worktree (t2/hydrate created :creator :users))))))
 
 (api.macros/defendpoint :delete "/worktree/:id" :- ::api/generic-204-no-content
   "Delete the worktree with `id` and its content, moving the users working in it to the main app."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (remote-sync-worktree/delete-remote-sync-worktree! (:id (api/write-check (remote-sync.db/worktree-by-id id))))
+  (analytics/track-event! :snowplow/simple_event {:event "remote_sync_worktree_deleted" :target_id id})
   api/generic-204-no-content)
 
 (api.macros/defendpoint :put "/checkout" :- ::api/generic-204-no-content
@@ -389,6 +402,9 @@
     (api/check-400 (not= mdb/default-worktree-id worktree_id)
                    (tru "The main app is not a worktree to check out.")))
   (remote-sync-worktree/check-out-worktree! api/*current-user-id* worktree_id)
+  (analytics/track-event! :snowplow/simple_event (if worktree_id
+                                                   {:event "remote_sync_worktree_checked_out" :target_id worktree_id}
+                                                   {:event "remote_sync_worktree_checked_out" :event_detail "main"}))
   api/generic-204-no-content)
 
 (api.macros/defendpoint :post "/create-branch" :- [:map {:closed true}
