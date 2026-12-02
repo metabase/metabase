@@ -1,4 +1,4 @@
-(ns metabase-enterprise.security-center.notification-channels
+(ns metabase-enterprise.security-center.health-check.notification-channels
   "The work of the `notification-channels` health check: [[refresh]] probes each Security Center notification channel
   without sending anything, and [[items]] turns the stored result into the items of the check."
   (:require
@@ -7,12 +7,12 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.security-center.db :as security-center.db]
+   [metabase-enterprise.security-center.health-check.util :as health-check.util]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.channel.email :as email]
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
-   [metabase.security-center.schema :as security-center.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru trun]]
    [metabase.util.log :as log]
@@ -155,17 +155,18 @@
   (let [{:keys [result] :as channel-result} (m/find-first #(same-channel? channel %) (:channels stored))]
     (cond
       (nil? stored)
-      {:status :unknown, :message (tru "Not checked yet")}
+      (health-check.util/item :unknown (tru "Not checked yet"))
 
       (nil? channel-result)
-      {:status :unknown, :message (tru "Not checked since the notification settings changed")}
+      (health-check.util/item :unknown (tru "Not checked since the notification settings changed"))
 
       (and checked-at (t/before? checked-at (t/minus (t/offset-date-time) max-result-age)))
-      {:status  :unknown
-       :message (tru "Not checked in the last 12 hours: the checks since didn''t finish. Check the server logs.")}
+      (health-check.util/item
+       :unknown
+       (tru "Not checked in the last 12 hours: the checks since didn''t finish. Check the server logs."))
 
       :else
-      {:status (result->status result), :message (str (message channel-result))})))
+      (health-check.util/item (result->status result) (message channel-result)))))
 
 (defn- undelivered-counts
   "Per channel name, how many open advisories' last notification through it failed."
@@ -178,16 +179,17 @@
 (defn- delivery-item
   "A failing item for the `undelivered-count` open advisories that couldn't be delivered through `channel`."
   [{:keys [channel]} undelivered-count]
-  {:status  :fail
-   :message (case channel
-              "email" (trun "{0} open advisory couldn''t be delivered by email."
-                            "{0} open advisories couldn''t be delivered by email."
-                            undelivered-count)
-              "slack" (trun "{0} open advisory couldn''t be delivered by Slack."
-                            "{0} open advisories couldn''t be delivered by Slack."
-                            undelivered-count))})
+  (health-check.util/item
+   :fail
+   (case channel
+     "email" (trun "{0} open advisory couldn''t be delivered by email."
+                   "{0} open advisories couldn''t be delivered by email."
+                   undelivered-count)
+     "slack" (trun "{0} open advisory couldn''t be delivered by Slack."
+                   "{0} open advisories couldn''t be delivered by Slack."
+                   undelivered-count))))
 
-(mu/defn items :- [:sequential {:min 1} ::security-center.schema/health-check-item]
+(mu/defn items :- ::health-check.util/items
   "Per configured channel, the item of `stored`, the last [[refresh]] result (nil before the first one) taken at
   `checked-at`, and a failing item when open advisories couldn't be delivered through it."
   [stored     :- [:maybe ::stored]
@@ -199,4 +201,4 @@
                                           (some->> (get undelivered channel) (delivery-item c))]
                  :when item]
              item)))
-    [{:status :fail, :message (tru "No notification channel is set up for Security Center")}]))
+    [(health-check.util/item :fail (tru "No notification channel is set up for Security Center"))]))
