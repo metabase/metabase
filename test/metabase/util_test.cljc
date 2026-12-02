@@ -806,3 +806,13 @@
        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not NaN" (u/deadline-in ##NaN))))
      (testing "a nil span is rejected"
        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not nil" (u/deadline-in nil))))))
+
+#?(:clj
+   (deftest wall-clock-helpers-can-be-redefined-test
+     (testing "a test can pin the wall clock, and the helpers built on now-epoch-ms see it"
+       (mt/with-dynamic-fn-redefs [u/now-epoch-ms (constantly 1000000)]
+         (is (= {:ms 1000000, :seconds 1000, :in 1005000, :since 1000}
+                {:ms      (u/now-epoch-ms)
+                 :seconds (u/now-epoch-seconds)
+                 :in      (u/wallclock-ms-in 5000)
+                 :since   (u/since-ms-wall-clock 999000)}))))))

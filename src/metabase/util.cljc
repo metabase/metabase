@@ -1254,6 +1254,8 @@
      (or (nil? d)
          (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
 
+;; The wall-clock helpers below have no `^long` return hint: a primitive fn's compiled callers throw when a test
+;; redefines it.
 #?(:clj
    (defn now-epoch-ms
      "Return the current wall-clock time in epoch milliseconds.
@@ -1261,7 +1263,7 @@
      process, such as a stored expiry; [[now-epoch-seconds]] gives whole seconds, as JWT claims use.
      For an in-process duration or timeout use [[start-timer]] or [[deadline-in]]: the wall clock can jump.
      For a duration since a wall-clock time from outside the process use [[since-ms-wall-clock]]."
-     ^long []
+     []
      ;; the one sanctioned read of the wall clock in epoch millis; only mage, which runs on babashka without
      ;; `metabase.util`, reads it directly
      #_{:clj-kondo/ignore [:discouraged-java-method]}
@@ -1271,7 +1273,7 @@
    (defn now-epoch-seconds
      "Return the current wall-clock time in whole epoch seconds, as JWT claims, TOTP and request signatures use.
      The same rules as [[now-epoch-ms]] apply."
-     ^long []
+     []
      (quot (now-epoch-ms) 1000)))
 
 #?(:clj
@@ -1288,7 +1290,7 @@
      "Return the wall-clock time `ms` milliseconds from now, in epoch milliseconds.
      Use it for a time that leaves the process, such as a token expiry that is stored or sent, or a Quartz fire time.
      For a timeout or cooldown that only this process checks use [[deadline-in]]: the wall clock can jump."
-     ^long [ms]
+     [ms]
      ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
      #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
      (+ (now-epoch-ms) (long ms))))
