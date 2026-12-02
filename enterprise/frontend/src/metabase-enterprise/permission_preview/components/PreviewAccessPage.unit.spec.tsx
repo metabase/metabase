@@ -95,6 +95,38 @@ function sendMessage(
   });
 }
 
+function mockScreen({ isSmall = false }: { isSmall?: boolean } = {}) {
+  let isSmallNow = isSmall;
+  const listeners = new Set<() => void>();
+  const query: MediaQueryList = {
+    media: "",
+    get matches() {
+      return isSmallNow;
+    },
+    onchange: null,
+    dispatchEvent: () => true,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: (
+      _type: string,
+      listener: EventListenerOrEventListenerObject,
+    ) => {
+      if (typeof listener === "function") {
+        listeners.add(() => listener(new Event("change")));
+      }
+    },
+    removeEventListener: () => {},
+  };
+  window.matchMedia = () => query;
+
+  function setSmallScreen(isSmall: boolean) {
+    isSmallNow = isSmall;
+    act(() => listeners.forEach((listener) => listener()));
+  }
+
+  return { setSmallScreen };
+}
+
 function startedBodies() {
   return fetchMock.callHistory
     .calls(SESSION_URL, { method: "POST" })
@@ -296,6 +328,67 @@ describe("PreviewAccessPage", () => {
       "src",
       "/embed/permission-preview-content/question/7",
     );
+  });
+
+  describe("on a small screen", () => {
+    const bigScreenMatchMedia = window.matchMedia;
+
+    afterEach(() => {
+      window.matchMedia = bigScreenMatchMedia;
+    });
+
+    it("shows only the message, with the eye icon, between the Permissions tabs, where the list and the preview would be", async () => {
+      mockScreen({ isSmall: true });
+      setup();
+
+      expect(
+        await screen.findByText("Use a bigger screen to preview access"),
+      ).toBeVisible();
+      expect(screen.getByLabelText("eye icon")).toBeVisible();
+      expect(screen.getByText("Data")).toBeVisible();
+      expect(screen.getByText("Collections")).toBeVisible();
+      expect(screen.queryByText("Sandy Sales")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Select a user or group to see what they can open"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
+      expect(startedBodies()).toEqual([]);
+    });
+
+    it("guard: shows the list and the preview, and no bigger-screen message, on a large screen", async () => {
+      mockScreen();
+      setup();
+
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+
+      expect(await getFrame("Sandy Sales")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Use a bigger screen to preview access"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("ends a running preview the way leaving the page does, and shows the message instead of the frame", async () => {
+      const { setSmallScreen } = mockScreen();
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      await getFrame("Sandy Sales");
+      expect(endedPreviews()).toEqual([]);
+
+      setSmallScreen(true);
+
+      expect(
+        await screen.findByText("Use a bigger screen to preview access"),
+      ).toBeVisible();
+      expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
+      await waitFor(() =>
+        expect(endedPreviews()).toEqual([
+          "/api/ee/permission_debug/preview/session/1",
+        ]),
+      );
+
+      fireEvent(window, new Event("pagehide"));
+      expect(endedPreviews()).toHaveLength(1);
+    });
   });
 
   describe("leaving, reloading and closing the tab", () => {

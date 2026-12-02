@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { PermissionsEditorEmptyState } from "metabase/admin/permissions/components/PermissionsEditor";
 import { PermissionsPageLayout } from "metabase/admin/permissions/components/PermissionsPageLayout";
 import { getErrorMessage } from "metabase/api/utils";
+import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
 import {
   ALL_COLLECTIONS_ITEM,
   NOT_FOUND_ITEM,
@@ -25,20 +26,30 @@ import { PreviewToolbar } from "./PreviewToolbar";
 
 export function PreviewAccessPage() {
   const [user, setUser] = useState<User | null>(null);
+  const isSmallScreen = useIsSmallScreen();
 
   return (
     <PermissionsPageLayout tab="preview-access">
-      <PreviewTargetSidebar selectedUserId={user?.id} onSelect={setUser} />
-      <Flex flex={1} miw={0} mih={0} h="100%">
-        {user ? (
-          <Preview user={user} />
-        ) : (
-          <PermissionsEditorEmptyState
-            icon="eye"
-            message={t`Select a user or group to see what they can open`}
-          />
-        )}
-      </Flex>
+      {isSmallScreen ? (
+        <PermissionsEditorEmptyState
+          icon="eye"
+          message={t`Use a bigger screen to preview access`}
+        />
+      ) : (
+        <>
+          <PreviewTargetSidebar selectedUserId={user?.id} onSelect={setUser} />
+          <Flex flex={1} miw={0} mih={0} h="100%">
+            {user ? (
+              <Preview user={user} />
+            ) : (
+              <PermissionsEditorEmptyState
+                icon="eye"
+                message={t`Select a user or group to see what they can open`}
+              />
+            )}
+          </Flex>
+        </>
+      )}
     </PermissionsPageLayout>
   );
 }
