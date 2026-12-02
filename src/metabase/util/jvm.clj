@@ -364,6 +364,7 @@
   unless `:daemon?` is false."
   ^java.util.concurrent.ThreadFactory [^String name-format & {:keys [daemon?] :or {daemon? true}}]
   (let [counter (AtomicLong.)]
+    #_{:clj-kondo/ignore [:metabase/discourage-thread-factory]} ; the helper the linter points to
     (reify ThreadFactory
       (newThread [_ r]
         (doto (Thread. ^Runnable r (format name-format (.incrementAndGet counter)))

@@ -28,6 +28,7 @@
                                 :metabase/change-log-raw-write                             8
                                 :metabase/discourage-dynamic-vars                          280
                                 :metabase/discourage-millis-duration                       1
+                                :metabase/discourage-thread-factory                        2
                                 :metabase/modules                                          15
                                 :metabase/namespace-name                                   3
                                 :metabase/validate-defendpoint-has-response-schema         327
