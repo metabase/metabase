@@ -1,7 +1,11 @@
 import _ from "underscore";
 
 import { checkNotNull } from "metabase/utils/types";
-import type { SeriesSettings, VisualizationDisplay } from "metabase-types/api";
+import type {
+  SeriesSettings,
+  VisualizationDisplay,
+  VisualizationSettings,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
@@ -13,9 +17,11 @@ import {
 
 import type { LegacySeriesSettingsObjectKey } from "../../echarts/cartesian/model/types";
 import type { ComputedVisualizationSettings } from "../../types";
+import { getComputedSettings } from "../settings";
 
 import {
   GRAPH_AXIS_SETTINGS,
+  GRAPH_DATA_SETTINGS,
   GRAPH_DISPLAY_VALUES_SETTINGS,
   GRAPH_TREND_SETTINGS,
   STACKABLE_SETTINGS,
@@ -123,6 +129,101 @@ describe("STACKABLE_SETTINGS", () => {
         expect(result).toBe(false);
       });
     });
+  });
+});
+
+describe("GRAPH_DATA_SETTINGS", () => {
+  const getComputedGraphSettings = (
+    storedSettings: VisualizationSettings,
+    breakoutNames: string[],
+  ) =>
+    getComputedSettings(
+      GRAPH_DATA_SETTINGS,
+      [
+        createMockSingleSeries(
+          createMockCard({
+            display: "bar",
+            visualization_settings: storedSettings,
+          }),
+          createMockDataset({
+            data: createMockDatasetData({
+              cols: [
+                ...breakoutNames.map((name) =>
+                  createMockColumn({
+                    name,
+                    source: "breakout",
+                    base_type: "type/Text",
+                    effective_type: "type/Text",
+                  }),
+                ),
+                ...["count", "sum"].map((name) =>
+                  createMockColumn({
+                    name,
+                    source: "aggregation",
+                    base_type: "type/Integer",
+                    effective_type: "type/Integer",
+                  }),
+                ),
+              ],
+            }),
+          }),
+        ),
+      ],
+      storedSettings,
+    );
+
+  it("should keep selected metrics when stored dimension is removed (metabase#42540)", () => {
+    const settings = getComputedGraphSettings(
+      { "graph.dimensions": ["CATEGORY"], "graph.metrics": ["count"] },
+      ["VENDOR"],
+    );
+    expect(settings["graph.dimensions"]).toEqual(["VENDOR"]);
+    expect(settings["graph.metrics"]).toEqual(["count"]);
+  });
+
+  it("should keep remaining dimension order when stored series dimension is removed", () => {
+    const settings = getComputedGraphSettings(
+      {
+        "graph.dimensions": ["VENDOR", "CATEGORY"],
+        "graph.metrics": ["count"],
+      },
+      ["TITLE", "VENDOR"],
+    );
+    expect(settings["graph.dimensions"]).toEqual(["VENDOR", "TITLE"]);
+    expect(settings["graph.metrics"]).toEqual(["count"]);
+  });
+
+  it("should reset scatter metric that becomes dimension when stored dimension is removed", () => {
+    const storedSettings: VisualizationSettings = {
+      "graph.dimensions": ["X"],
+      "graph.metrics": ["P"],
+    };
+    const settings = getComputedSettings(
+      GRAPH_DATA_SETTINGS,
+      [
+        createMockSingleSeries(
+          createMockCard({
+            display: "scatter",
+            visualization_settings: storedSettings,
+          }),
+          createMockDataset({
+            data: createMockDatasetData({
+              cols: ["P", "Q"].map((name) =>
+                createMockColumn({
+                  name,
+                  base_type: "type/Float",
+                  effective_type: "type/Float",
+                }),
+              ),
+              rows: [[1, 2]],
+            }),
+          }),
+        ),
+      ],
+      storedSettings,
+    );
+    expect(settings["graph.dimensions"]).toContain("P");
+    expect(settings["graph.metrics"]).toEqual(["Q"]);
   });
 });
 
