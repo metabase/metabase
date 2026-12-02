@@ -3463,8 +3463,8 @@
   `relative-datetime` and `datetime-diff` are not listed because they carry no literal whose period
   start the engine compares against. `temporal-extract` is not listed because
   Pass 1.867 has already rewritten every one to a `get-*` clause by the time this runs. `time` is
-  excluded on purpose: it 400s in dev, but `->mbql5` salvages the raw clause in prod (unit correctly
-  keywordized, filter intact), so flagging it would reject a query that works for customers.
+  excluded on purpose: `->mbql5` carries the clause intact with its unit, so flagging it would reject
+  a query that works.
 
   Throws `:agent-error?` ex-info on the first offender."
   [form]
