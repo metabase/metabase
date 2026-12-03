@@ -111,6 +111,22 @@
             (is (= {:executor_id (mt/user->id :crowberto), :tenant_id nil}
                    (select-keys (last-query-execution) [:executor_id :tenant_id])))))))))
 
+(defn- native-venues-query []
+  (lib/native-query (mt/metadata-provider) "SELECT 1"))
+
+(deftest a-preview-runs-saved-sql-but-no-typed-sql-test
+  (mt/with-temp [:model/Card {card-id :id} {:dataset_query (native-venues-query)}]
+    (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})
+          typed           (dissoc (native-venues-query) :lib/metadata)
+          over-the-card   {:database (mt/id), :type :query, :query {:source-table (str "card__" card-id)}}]
+      (testing "guard: signed in, the person may run the typed SQL"
+        (mt/user-http-request :rasta :post 202 "dataset" typed))
+      (testing "typed SQL is refused in a preview"
+        (session.tu/as-preview token :post 403 "dataset" typed))
+      (testing "guard: the saved SQL question runs, as does a query built on it"
+        (session.tu/as-preview token :post 202 (str "card/" card-id "/query"))
+        (session.tu/as-preview token :post 202 "dataset" over-the-card)))))
+
 (deftest a-sandboxed-preview-keeps-how-its-query-ran-test
   (met/with-gtaps! {:gtaps      {:venues {:remappings {:category [:dimension
                                                                   [:field (mt/id :venues :category_id) nil]]}}}
