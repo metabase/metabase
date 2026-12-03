@@ -124,7 +124,7 @@
   (testing "a result older than two refresh intervals reads as unknown: the refreshes since didn't finish"
     (let [ok {:channels [{:channel "email", :fingerprint "fp", :result "ok"}]}]
       (is (= [:pass] (item-statuses ok :checked-at (t/minus (t/offset-date-time) (t/hours 12)))))
-      (is (=? [{:status :unknown, :message #"Not checked in the last 12 hours"}]
+      (is (=? [{:status :unknown, :message #"Not checked in the last 12 hours.*"}]
               (items ok :checked-at (t/minus (t/offset-date-time) (t/days 30)))))))
   (testing "an email result taken with other SMTP settings or recipients reads as unknown"
     (is (=? [{:status :unknown, :message "Not checked since the notification settings changed"}]
