@@ -316,6 +316,14 @@
 (def ^:private read-only-refusal
   {:status-code 403, :error-code "preview-read-only"})
 
+(deftest ^:parallel every-refused-route-is-refused-test
+  (testing "no route on the refused list slips through a wildcard of the reading list"
+    (doseq [route refused-post-routes
+            :let  [uri (str/replace route "{}" "1")]]
+      (testing uri
+        (is (= read-only-refusal
+               (handle (preview-request :post uri))))))))
+
 (deftest ^:parallel request-without-a-preview-passes-test
   (testing "guard: a write that isn't a preview's passes untouched"
     (is (= :passed (handle {:request-method :post, :uri "/api/card"})))))
