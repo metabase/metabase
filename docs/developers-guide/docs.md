@@ -83,7 +83,7 @@ For an image with light and dark versions, add the dark one with `#gh-dark-mode-
 
 To replace an image that's already on the CDN, add the new file and change the link back to its local path.
 
-The bot can't upload images from a fork. If your PR comes from a fork, ask a maintainer to push your branch to metabase/metabase.
+The bot can't upload images from a fork. Ask a maintainer to push your branch to metabase/metabase and open a new PR from it.
 
 ## Style guide
 
