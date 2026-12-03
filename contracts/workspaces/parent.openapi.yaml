@@ -647,8 +647,10 @@ paths:
         A remove guarantees that no permission granted to the workspace user itself reads the schema: the parent
         reads the warehouse's grant catalog after the revoke, and answers 412 when one is left. It does not take away
         what the workspace user reads through PUBLIC, through a role it is a member of, through a server-level
-        permission of its login (SQL Server), or through a view or routine in a schema it keeps; grant does not
-        police those either. Catalog metadata stays readable, such as a table's size and live row count on Postgres.
+        permission of its login (SQL Server), through an object it owns, or through a view or routine in a schema it
+        keeps; grant does not police those either. Nor does it take away a permission that lets the user give itself
+        access, such as ALTER on a role or on the database on SQL Server. Catalog metadata stays readable, such as a
+        table's size and live row count on Postgres.
 
         MySQL and MariaDB workspaces have no input schemas (the workspace reads the bound database), so every `add`
         and `remove` there is a 400.
@@ -712,7 +714,7 @@ paths:
         "409":
           description: |
             A JSON body with `message` and `error-code`; nothing was revoked or granted, and `input_schemas` is
-            unchanged, except where `workspace_schema_in_use` says otherwise:
+            unchanged, except where `workspace_schema_in_use` says otherwise. The plain-text 409 for a lock is below:
             - `workspace_busy`: a create or delete is running on the workspace, by the rule `DELETE /{id}` uses (a
               database of the workspace is `provisioning` or `deprovisioning`, and a database of the workspace was
               updated within the last 15 minutes; a schema change does not count as an update), or another schema
@@ -733,10 +735,12 @@ paths:
               user as its definer, is not checked.
 
             Or a plain-text body: on Postgres or SQL Server, another session held a lock that the revoke or the grant
-            needs for more than 30 s. Read the workspace, then retry once that session ends. A Postgres revoke that
-            times out is rolled back; on SQL Server the REVOKEs before the timeout stay. A grant that times out comes
-            after a revoke that stays, and `input_schemas` then drops the removed schemas, unless that would leave
-            none.
+            needs for more than 30 s, per statement. Read the workspace, then retry once that session ends. A Postgres
+            revoke or grant that times out is rolled back. On SQL Server only the statement that timed out failed: the
+            other REVOKEs or GRANTs of the request ran and stay, so after a grant's timeout the workspace user may
+            read added schemas that `input_schemas` does not list until a repeat succeeds. A grant that times out
+            comes after a revoke that stays, and `input_schemas` then drops the removed schemas, unless that would
+            leave none.
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
@@ -765,7 +769,7 @@ paths:
               login could not revoke, such as one another role or user granted. On Postgres and SQL Server the message
               names each grantor and the statement it must run; on Redshift it lists the statements, and on
               ClickHouse the grants. On SQL Server it also reports, and does not revoke, CONTROL on the whole
-              database and CONTROL or IMPERSONATE on a database user. On Postgres the whole revoke is rolled back; on
+              database and CONTROL or IMPERSONATE on a database user or role. On Postgres the whole revoke is rolled back; on
               Redshift, ClickHouse and SQL Server the grants the admin login could revoke stay revoked, and
               `input_schemas` still names the schema. Revoke what the message names and retry, or send the schema in
               `add` to keep it.
@@ -779,8 +783,10 @@ paths:
             Any other warehouse error, such as a lost connection or a privilege the admin login lacks. `input_schemas`
             is unchanged, except that a failed grant after a completed revoke leaves the removed schemas out of it,
             unless that would leave none.
-            On engines without transactional DDL some grants or revokes may have run. Repeat the
-            request once the cause is fixed: it repairs them.
+            On Postgres the failed revoke or grant is rolled back. On Redshift, ClickHouse and SQL Server some of its
+            REVOKEs or GRANTs may have run and stay. Read the workspace, then repeat the request once the cause is
+            fixed; leave out the removes that `input_schemas` no longer names, unless their schemas still have synced
+            tables.
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:

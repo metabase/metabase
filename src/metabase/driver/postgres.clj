@@ -1888,7 +1888,8 @@
   (let [t (driver.u/scrub-exceptions (driver.u/batch-exception t) secrets)]
     (if (= "55P03" (sql-state t))
       (ex-info (str "Another session holds a lock this workspace operation needs, such as a session of a workspace "
-                    "user on one of its tables. Retry once that session ends.")
+                    "user on one of its tables. The operation runs in one transaction, so nothing it ran stays. Retry "
+                    "once that session ends.")
                {:status-code 409} t)
       t)))
 

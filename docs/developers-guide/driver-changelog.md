@@ -11,17 +11,19 @@ summary: Changes to the Metabase driver interface, listed by release.
   inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that
   supports `:workspace` and whose workspaces have input schemas must implement it; Postgres, Redshift, ClickHouse and
   SQL Server do. The `:default` method throws a 400. An implementation must:
-  - revoke every permission granted to the workspace user that reads a schema of `schemas` (a sequence of
-    schema-name strings, database names on ClickHouse), matching each name as the warehouse resolves it;
+  - revoke, or report in the 412 below, every permission granted to the workspace user that reads a schema of
+    `schemas` (a sequence of schema-name strings, database names on ClickHouse), matching each name as the warehouse
+    resolves it. SQL Server reports CONTROL on the whole database rather than revoke it;
   - skip, without error, a schema the user holds nothing on or that no longer exists;
   - leave the workspace's output schema alone;
   - read the grant catalog afterwards, and throw an `ex-info` with `:status-code 412` that names each permission
-    that survived, such as one another role granted;
+    that survived, such as one another role granted, or that it reports;
   - say in the message of any refusal whether the revokes that ran before it stay;
   - run under `metabase.driver.connection/with-admin-connection`, which the caller binds.
 
   Out of scope, as for `grant-workspace-read-access!`: what the user reads through a role it is a member of, through
-  PUBLIC, or through a server-level permission of its login.
+  PUBLIC, through a server-level permission of its login, through an object it owns, or through a view or routine in a
+  schema it keeps, and a permission that lets the user give itself access, such as ALTER on a role.
 
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their

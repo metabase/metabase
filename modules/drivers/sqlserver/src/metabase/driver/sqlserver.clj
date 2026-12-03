@@ -1558,7 +1558,7 @@
 
 (defn- execute-workspace-batch!
   "Runs `sqls` on `stmt` as one batch. A failure throws the error of the statement that failed, and a lock timeout a 409
-  with `lock-message`."
+  with `lock-message`. A lock timeout ends its own statement only: SQL Server runs the statements after it."
   [^Statement stmt sqls lock-message]
   (doseq [^String sql sqls]
     (.addBatch stmt sql))
@@ -1676,7 +1676,7 @@
            (for [schema schemas]
              (format "GRANT SELECT ON SCHEMA::%s TO %s" (bracket schema) (bracket username)))
            (str "Another session holds a lock that the grant needs, such as a session that changes permissions on a "
-                "schema to add. Retry once that session ends."))))))
+                "schema to add. The grants of the other schemas ran and stay. Retry once that session ends."))))))
     nil))
 
 (def ^:private workspace-read-permissions-sql
@@ -1685,8 +1685,9 @@
   (str "SELECT p.class, p.permission_name, p.state, "
        "       COALESCE(s.name, os.name) AS schema_name, o.name AS object_name, "
        "       USER_NAME(p.grantor_principal_id) AS grantor, "
-       "       CASE WHEN p.class = 4 THEN USER_NAME(p.major_id) END AS principal_name "
+       "       pr.name AS principal_name, pr.type AS principal_type "
        "FROM sys.database_permissions p "
+       "LEFT JOIN sys.database_principals pr ON p.class = 4 AND pr.principal_id = p.major_id "
        "LEFT JOIN sys.schemas s ON p.class = 3 AND s.schema_id = p.major_id "
        "LEFT JOIN sys.objects o ON p.class = 1 AND o.object_id = p.major_id "
        "LEFT JOIN sys.schemas os ON os.schema_id = o.schema_id "
@@ -1704,8 +1705,8 @@
   - every permission on the schema, or on an object or a column in it; a REVOKE on an object also takes the same
     grantor's column permissions on it;
   - when one of `schemas` exists, the ones that read every schema: SELECT or EXECUTE on the whole database, and, not
-    revoked, CONTROL on the whole database, and IMPERSONATE or CONTROL on a database user, through which the user reads
-    what that user reads.
+    revoked, CONTROL on the whole database, and IMPERSONATE or CONTROL on a database user or role, through which the
+    user reads what that user or role reads.
 
   `schemas` match the catalog's names as SQL Server resolves names, under the database's collation, so a name in
   another letter case finds its schema. A schema that no longer exists, or one the user holds nothing on, gets none. A
@@ -1719,14 +1720,15 @@
           rows     (when (seq existing)
                      (jdbc/query conn [workspace-read-permissions-sql username]))]
       (distinct
-       (for [{:keys [class permission_name state schema_name object_name grantor principal_name]} rows
+       (for [{:keys [class permission_name state schema_name object_name grantor principal_name principal_type]} rows
              ;; a database-wide permission reads every schema, so it counts once a removed schema exists
              :when (or (contains? #{0 4} class) (contains? existing schema_name))]
          {:sql     (format "REVOKE %s%s FROM %s%s"
                            permission_name
                            (cond
                              (= 0 class)   ""
-                             (= 4 class)   (str " ON USER::" (bracket principal_name))
+                             (= 4 class)   (str (case principal_type "R" " ON ROLE::" "A" " ON APPLICATION ROLE::" " ON USER::")
+                                                (bracket principal_name))
                              object_name   (str " ON OBJECT::" (bracket schema_name) "." (bracket object_name))
                              :else         (str " ON SCHEMA::" (bracket schema_name)))
                            (bracket username)
@@ -1751,8 +1753,9 @@
                 (conj (format "Other users granted these, and this login cannot revoke them: %s."
                               (statements survived)))
                 (seq kept)
-                (conj (format (str "These let the workspace user control the whole database, or act as another "
-                                   "database user, who may read the schema; a remove does not take them away: %s.")
+                (conj (format (str "These let the workspace user control the whole database, act as another database "
+                                   "user, or control a role, which may read the schema; a remove does not take them "
+                                   "away: %s.")
                               (statements kept)))
                 :always
                 (conj (str "To finish the remove, have each grantor run its statement, then retry. To keep the schema, "
@@ -1773,7 +1776,7 @@
              stmt
              (keep #(when (:revoke? %) (:sql %)) (workspace-read-permissions spec username schemas))
              (str "Another session holds a lock that the revoke needs, such as a session on a table in a schema to "
-                  "remove. Retry once that session ends."))))
+                  "remove. The other revokes ran and stay. Retry once that session ends."))))
          ;; a permission that survived its REVOKE, such as one another grantor made, throws rather than report a schema
          ;; removed that the user can still read
          (when-let [left (seq (workspace-read-permissions spec username schemas))]

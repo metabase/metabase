@@ -97,16 +97,22 @@
   "Run `thunk` while holding the per-row lock for `workspace-database-id`, as [[do-with-workspace-database-lock]] does,
   but throw `busy`, without running `thunk`, when another holder keeps the lock for
   [[schema-change-lock-timeout-seconds]]. There is no retry. On an H2 application database the lock is in-process and
-  the call waits, holding no connection."
+  the call waits, holding no connection. An error of `thunk` reaches the caller as `thunk` threw it."
   [workspace-database-id busy thunk]
-  (try
-    (cluster-lock/with-cluster-lock {:lock            (wsd-lock-key workspace-database-id)
-                                     :timeout-seconds schema-change-lock-timeout-seconds
-                                     :retry-config    {:max-retries 0}}
-      (thunk))
-    (catch clojure.lang.ExceptionInfo e
-      ;; only a failure to take the lock carries `:lock-names`
-      (throw (if (:lock-names (ex-data e)) busy e)))))
+  (let [started? (volatile! false)]
+    (try
+      (cluster-lock/with-cluster-lock {:lock            (wsd-lock-key workspace-database-id)
+                                       :timeout-seconds schema-change-lock-timeout-seconds
+                                       :retry-config    {:max-retries 0}}
+        (vreset! started? true)
+        (thunk))
+      (catch clojure.lang.ExceptionInfo e
+        ;; the lock marks with `:lock-names` what it counts as a failure to take the lock, and that test also matches
+        ;; a cancelled statement of `thunk`, after its warehouse calls may have changed the warehouse
+        (throw (cond
+                 (not (:lock-names (ex-data e))) e
+                 @started?                       (or (ex-cause e) e)
+                 :else                           busy))))))
 
 (defn- wsd-iso-workspace
   "The synthetic workspace map from which all warehouse identifiers for a

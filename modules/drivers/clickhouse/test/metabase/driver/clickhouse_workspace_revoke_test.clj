@@ -518,3 +518,62 @@
              (testing "refuses the remove with 412 naming the grant"
                (is (= 412 (:status-code result)))
                (is (str/includes? (str (:message result)) "SELECT ON *.*"))))))))))
+
+(deftest ^:synchronized revoke-under-wildcard-revoke-returns-test
+  (mt/test-driver :clickhouse
+    (testing "control: with SELECT on every database only, the remove returns and the user cannot read A"
+      (do-with-clickhouse-workspace!
+       [:a]
+       (fn [{:keys [admin user db revoke!]}]
+         (let [a-t (format "SELECT v FROM `%s`.t" (:a db))]
+           (jdbc/execute! admin [(format "REVOKE SELECT ON `%s`.* FROM `%s`" (:a db) (:user user))])
+           (jdbc/execute! admin [(format "GRANT SELECT ON *.* TO `%s`" (:user user))])
+           (is (= :returned (outcome #(revoke! [:a]))))
+           (is (denied? user a-t))))))
+    (testing "with SELECT on every database and a wildcard revoke that covers A, the remove returns"
+      (do-with-clickhouse-workspace!
+       [:a]
+       (fn [{:keys [admin user db revoke!]}]
+         (let [a-t (format "SELECT v FROM `%s`.t" (:a db))]
+           (jdbc/execute! admin [(format "REVOKE SELECT ON `%s`.* FROM `%s`" (:a db) (:user user))])
+           (jdbc/execute! admin [(format "GRANT SELECT ON *.* TO `%s`" (:user user))])
+           (jdbc/execute! admin [(format "REVOKE SELECT ON %s*.* FROM `%s`" (subs (:a db) 0 8) (:user user))])
+           (testing "precondition: the user cannot read A"
+             (is (denied? user a-t)))
+           (is (= :returned (outcome #(revoke! [:a]))))
+           (is (denied? user a-t))))))))
+
+(deftest ^:synchronized revoke-grant-back-keeps-table-grant-under-wildcard-table-revoke-test
+  (mt/test-driver :clickhouse
+    (do-with-clickhouse-workspace!
+     [:a :s]
+     (fn [{:keys [admin user db] :as ctx}]
+       (let [s-t (format "SELECT v FROM `%s`.t" (:s db))
+             s-u (format "SELECT v FROM `%s`.u" (:s db))]
+         ;; SELECT on S, minus the tables whose names start with `u`, plus the table `u` again
+         (jdbc/execute! admin [(format "REVOKE SELECT ON `%s`.u* FROM `%s`" (:s db) (:user user))])
+         (jdbc/execute! admin [(format "GRANT SELECT ON `%s`.u TO `%s`" (:s db) (:user user))])
+         (testing "precondition: the user reads S.t and S.u"
+           (is (not (denied? user s-t)))
+           (is (not (denied? user s-u))))
+         (race-409! ctx [:a :s])
+         (is (not (denied? user s-t)) "S.t is readable again")
+         (is (not (denied? user s-u)) "S.u is readable again"))))))
+
+(deftest ^:synchronized revoke-grant-back-keeps-database-grant-under-wildcard-revoke-test
+  (mt/test-driver :clickhouse
+    (do-with-clickhouse-workspace!
+     [:a]
+     (fn [{:keys [admin user db] :as ctx}]
+       (let [a-t (format "`%s`.t" (:a db))]
+         ;; SELECT on every database, minus the databases whose names start with A's first 8 characters, plus A again
+         (jdbc/execute! admin [(format "REVOKE SELECT ON `%s`.* FROM `%s`" (:a db) (:user user))])
+         (jdbc/execute! admin [(format "GRANT SELECT ON *.* TO `%s`" (:user user))])
+         (jdbc/execute! admin [(format "REVOKE SELECT ON %s*.* FROM `%s`" (subs (:a db) 0 8) (:user user))])
+         (jdbc/execute! admin [(format "GRANT SELECT ON `%s`.* TO `%s`" (:a db) (:user user))])
+         (testing "precondition: the user reads A, and an INSERT into A succeeds"
+           (is (not (denied? user (str "SELECT v FROM " a-t))))
+           (is (nil? (insert-error admin (str "INSERT INTO " a-t " VALUES (2, 'a2')")))))
+         (race-409! ctx [:a])
+         (is (nil? (insert-error admin (str "INSERT INTO " a-t " VALUES (3, 'a3')")))
+             "an INSERT into A, the definer view's source table, succeeds"))))))

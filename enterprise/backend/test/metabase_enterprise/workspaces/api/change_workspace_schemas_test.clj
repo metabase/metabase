@@ -769,6 +769,20 @@
                               1 (ex-info "busy" {:status-code 409 :error-code "workspace_busy"}) #(reset! ran true)))))]
       (is (=? {:status-code 409 :error-code "workspace_busy"} (ex-data e)))
       (is (false? @ran))))
+  (testing "an error of the locked work that the lock marks as a failure to take it reaches the caller as thrown"
+    (let [cancelled (ex-info "cancelled" {:status-code 500})
+          e         (is (thrown? clojure.lang.ExceptionInfo
+                                 (mt/with-dynamic-fn-redefs [cluster-lock/do-with-cluster-lock
+                                                             (fn [_opts thunk]
+                                                               (try (thunk)
+                                                                    (catch Throwable t
+                                                                      (throw (ex-info "Failed to obtain cluster lock: x"
+                                                                                      {:lock-names ["x"] :retries 0}
+                                                                                      t)))))]
+                                   (provisioning/do-with-workspace-database-lock-or-busy
+                                    1 (ex-info "busy" {:status-code 409 :error-code "workspace_busy"})
+                                    #(throw cancelled)))))]
+      (is (identical? cancelled e))))
   (testing "an error of the locked work itself passes through"
     (let [e (is (thrown? clojure.lang.ExceptionInfo
                          (provisioning/do-with-workspace-database-lock-or-busy
@@ -791,3 +805,64 @@
                                           {:name ws-name :database_ids [db-id] :input_schemas {(str db-id) ["public"]}})))
              (is (= [] @calls))
              (is (not (t2/exists? :model/Workspace :name ws-name))))))))))
+
+(deftest output-schema-with-an-ignorable-character-is-not-added-test
+  (testing "SQL Server's default collation ignores some format characters, so it resolves
+            `mb__iso<U+200D>lation_x` (zero-width joiner), `mb__iso<U+2060>lation_x` (word joiner) and
+            `<U+FEFF>mb__isolation_x` (byte-order mark) to the output schema `mb__isolation_x`. An add of each
+            is refused, also when a Table row exists under that spelling. The refusal is in core, so a Postgres
+            database checks it."
+    (mt/with-premium-features #{:workspaces}
+      (let [spellings [(str "mb__iso" (char 0x200D) "lation_other_1")
+                       (str "mb__iso" (char 0x2060) "lation_other_1")
+                       (str (char 0xFEFF) "mb__isolation_other_1")]]
+        (do-with-provisioned-row
+         :postgres (into ["public"] spellings) ["public"]
+         (fn [{:keys [db-id wsd-id url]}]
+           (let [calls (atom [])]
+             (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
+               (testing "control: the upper-case spelling is refused"
+                 (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
+                                                                           {:database_id db-id :add ["MB__ISOLATION_OTHER_1"]}))))
+               (doseq [s spellings]
+                 (testing (str "claim: " (pr-str s) " is refused, and nothing is granted")
+                   (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
+                                                                             {:database_id db-id :add [s]})))))
+               (is (= [] @calls))
+               (is (= ["public"] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id)))))))))))
+
+(deftest cancelled-grant-after-a-revoke-is-not-workspace-busy-test
+  (testing "a grant that the warehouse cancels (SQLSTATE 57014, such as a Postgres
+            statement_timeout) after the revoke committed does not answer 409 workspace_busy \"Nothing was changed\":
+            the revoke stands and input_schemas has dropped the removed schema. On an H2 application database the
+            lock does not wrap errors, so the claim is checked only on other application databases."
+    (mt/with-premium-features #{:workspaces}
+      (do-with-provisioned-row
+       :postgres ["a" "b" "c"] ["a" "b"]
+       (fn [{:keys [db-id wsd-id url]}]
+         (let [calls  (atom [])
+               cancel (fn [sql-state]
+                        (reify provisioning/Provisioner
+                          (details [_ _ _ _] {:schema "mb_iso_stub" :database_details {:user "u" :password "p"}})
+                          (init! [_ _ _ _] nil)
+                          (grant! [_ _ _ _ s]
+                            (swap! calls conj [:grant (vec s)])
+                            (throw (ex-info "grant failed" {}
+                                            (java.sql.SQLException. "ERROR: canceling statement" sql-state))))
+                          (revoke! [_ _ _ _ s] (swap! calls conj [:revoke (vec s)]) nil)
+                          (destroy! [_ _ _ _] nil)))]
+           (testing "control: another SQLSTATE reaches the client as the grant's error"
+             (with-redefs [provisioning/dispatching-provisioner (cancel "42501")]
+               (is (=? {:status 500} (mt/user-http-request-full-response :crowberto :post url
+                                                                         {:database_id db-id :add ["c"] :remove ["b"]})))))
+           (t2/update! :model/WorkspaceDatabase {:id wsd-id} {:input_schemas ["a" "b"]})
+           (reset! calls [])
+           (with-redefs [provisioning/dispatching-provisioner (cancel "57014")]
+             (let [resp (mt/user-http-request-full-response :crowberto :post url
+                                                            {:database_id db-id :add ["c"] :remove ["b"]})]
+               (testing "premise: the revoke ran, then the grant, and the row dropped the removed schema"
+                 (is (= [[:revoke ["b"]] [:grant ["c"]]] @calls))
+                 (is (= ["a"] (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :id wsd-id))))
+               (when-not (= :h2 (mdb/db-type))
+                 (testing "claim: the client is not told that nothing was changed"
+                   (is (not= "workspace_busy" (get-in resp [:body :error-code])))))))))))))

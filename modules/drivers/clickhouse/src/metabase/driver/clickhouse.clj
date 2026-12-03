@@ -1016,8 +1016,10 @@
 (defn- grant-back-sqls
   "The statements that give `quoted-user` back what `REVOKE SELECT, dictGet ON db.*` for each database in `schemas`
   takes, given `rows`, the user's [[read-grant-rows]] before it: each grant and partial revoke that it reaches (see
-  [[revoked-part]]), with its grant option. Database statements run first, then table and column ones, and at each
-  level grants before revokes, so that each narrower grant or revoke lands on the wider one it refined."
+  [[revoked-part]]), with its grant option. Database statements run first, then table and column ones. At each level a
+  row on every database runs first, then one on a wildcard of names, then an exact one, and at each of those grants
+  before revokes, so that each narrower grant or revoke lands on the wider one it refined. A statement repeats when a
+  revoke came between."
   [rows schemas quoted-user]
   (->> (for [db                     schemas
              row                    rows
@@ -1026,21 +1028,22 @@
              :let [target  (grant-target row object)
                    option? (= 1 (:grant_option row))
                    revoke? (partial-revoke? row)]]
-         [[level revoke? target]
+         [[level (cond (nil? (:database row)) 0 (wildcard? row) 1 :else 2) revoke? target]
           (if revoke?
             (format "REVOKE %s%s FROM %s" (if option? "GRANT OPTION FOR " "") target quoted-user)
             (format "GRANT %s TO %s%s" target quoted-user (if option? " WITH GRANT OPTION" "")))])
        (sort-by first)
        (map second)
-       distinct))
+       dedupe))
 
 (defn- grants-left
   "The grants among `rows`, the user's [[read-grant-rows]], that read a database in `schemas`, as grant targets: one
   on such a database, or on a table or column in one, and one on every database or on a wildcard of database names
-  unless a revoke on the database carves it out."
+  unless a revoke on the database, or on a wildcard of database names that it starts with, carves it out."
   [rows schemas]
   (let [carved? (fn [db access-type]
-                  (perf/some #(and (partial-revoke? %) (not (wildcard? %)) (= db (:database %)) (nil? (:table %))
+                  (perf/some #(and (partial-revoke? %) (nil? (:table %)) (some? (:database %))
+                                   (if (wildcard? %) (str/starts-with? db (:database %)) (= db (:database %)))
                                    (= access-type (:access_type %)) (not= 1 (:grant_option %)))
                              rows))]
     (distinct

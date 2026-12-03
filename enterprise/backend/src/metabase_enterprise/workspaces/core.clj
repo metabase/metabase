@@ -820,9 +820,10 @@
   Refuses with:
   - 404 when the workspace does not exist or does not have the database, also when a delete removed it during the
     change;
-  - 400 for a router or destination database, for an add when the database is no longer eligible for workspaces, for
-    a request [[plan-schema-change]] refuses, or for a change that leaves no schema on a driver with schemas
-    ([[assert-input-schemas]]);
+  - 400 for a router or destination database; for an add when the database is no longer eligible for workspaces; for
+    a schema in both lists; for an add that a warehouse may resolve to a workspace output schema, or that has no
+    synced tables; for a remove that the list does not name and that has no synced tables, or that a warehouse may
+    resolve to the workspace's output schema; and for a change that leaves no schema on a driver with schemas;
   - 409 `workspace_busy` while a create or delete is running on the workspace, or another change of this database
     holds its lock; 409 `workspace_database_not_provisioned` when the database is in any other status but
     `:provisioned`.

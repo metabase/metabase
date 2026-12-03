@@ -214,12 +214,16 @@
     could not restore. A materialized view outside the output database, made by an administrator with the workspace
     user as definer, is not checked.
   - 409 with a plain-text body when a statement waits 30 s for a lock that another session holds: on Postgres and SQL
-    Server, from the revoke or the grant. When it comes from a grant, the revoke before it stays.
+    Server, from the revoke or the grant. When it comes from a grant, the revoke before it stays. On Postgres the
+    timed-out revoke or grant is rolled back. On SQL Server only the statement that timed out failed: the other
+    revokes or grants ran and stay, so after a grant's timeout the workspace user may read added schemas that
+    `input_schemas` does not list until a repeat succeeds.
   - 412 when the workspace user can still read a removed schema after the revoke. On Postgres and SQL Server the
     message names each grantor and the statement it must run; on Redshift it lists the statements, and on ClickHouse
     the grants. On SQL Server it also reports, and does not revoke, CONTROL on the whole database and CONTROL or
-    IMPERSONATE on a database user. The schema's own grants are then already revoked, and `input_schemas` still names
-    the schema: revoke what the message names and repeat the request, or send the schema in `add` to keep it.
+    IMPERSONATE on a database user or role. On Postgres the whole revoke is rolled back; on the other engines the
+    schema's own grants are already revoked. Either way `input_schemas` still names the schema: revoke what the message
+    names and repeat the request, or send the schema in `add` to keep it.
 
   A request that fails leaves `input_schemas` unchanged, except that when the revoke succeeds and a grant then fails,
   `input_schemas` drops the removed schemas, unless that would leave none. The warehouse may already have revoked or
@@ -231,8 +235,10 @@
 
   A remove guarantees that no permission granted to the workspace user itself reads the schema. It does not take away
   what the user reads through PUBLIC, through a role it is a member of, through a server-level permission of its login
-  (SQL Server), or through a view or routine in a schema it keeps; grant does not police those either. Catalog
-  metadata stays readable, such as a table's size and live row count on Postgres."
+  (SQL Server), through an object it owns, or through a view or routine in a schema it keeps; grant does not police
+  those either. Nor does it take away a permission that lets the user give itself access, such as ALTER on a role or
+  on the database on SQL Server. Catalog metadata stays readable, such as a table's size and live row count on
+  Postgres."
   {:scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params

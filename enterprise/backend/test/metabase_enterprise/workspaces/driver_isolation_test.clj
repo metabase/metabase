@@ -987,6 +987,71 @@
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
             (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
 
+(defn- do-with-role-reading-b!
+  "Calls `(f env)` on SQL Server with a provisioned workspace granted schema B, which holds a table
+  `t` of one row, and a database role that may SELECT on B and of which the workspace user is not a member. `env` holds
+  `:driver :database :workspace :admin-spec :user-spec :user :role :schema-b :t-b`. Tears everything down afterwards."
+  [f]
+  (let [driver     driver/*driver*
+        database   (mt/db)
+        details    (:details database)
+        admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+        run-id     (random-suffix)
+        schema-b   (str "mb_iso_in_b_g2r_" run-id)
+        role       (str "mb_iso_role_g2r_" run-id)
+        t-b        (qualify driver schema-b "t")
+        workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                            :name (str "wsd-revoke-role-" run-id)})
+        user       (-> workspace :database_details :user)]
+    (try
+      (maybe-create-input-namespace! admin-spec driver database schema-b)
+      (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+      (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+      (jdbc/execute! admin-spec [(format "CREATE ROLE [%s]" role)])
+      (jdbc/execute! admin-spec [(format "GRANT SELECT ON SCHEMA::[%s] TO [%s]" schema-b role)])
+      (init! driver database workspace)
+      (driver/grant-workspace-read-access! driver database workspace [schema-b])
+      (f {:driver     driver
+          :database   database
+          :workspace  workspace
+          :admin-spec admin-spec
+          :user-spec  (workspace-user-spec driver details workspace)
+          :user       user
+          :role       role
+          :schema-b   schema-b
+          :t-b        t-b})
+      (finally
+        (doseq [sql [(format "IF IS_ROLEMEMBER('%s', '%s') = 1 ALTER ROLE [%s] DROP MEMBER [%s]" role user role user)
+                     (format "DROP ROLE IF EXISTS [%s]" role)]]
+          (try (jdbc/execute! admin-spec [sql]) (catch Throwable _ nil)))
+        (try (driver/destroy-workspace-isolation! driver database workspace)
+             (catch Throwable t
+               (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+        (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))
+
+(deftest ^:synchronized revoke-refusal-names-a-runnable-statement-for-control-on-a-role-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "the 412 for CONTROL on a role names a statement that, run as the message says, takes the permission away"
+      (do-with-role-reading-b!
+       (fn [{:keys [driver database workspace admin-spec user role schema-b]}]
+         (jdbc/execute! admin-spec [(format "GRANT CONTROL ON ROLE::[%s] TO [%s]" role user)])
+         (let [e        (try
+                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                          nil
+                          (catch clojure.lang.ExceptionInfo e e))
+               ;; "... as [dbo]: <statement>. To finish the remove, ..."
+               statement (some->> (ex-message e) (re-find #"as \[dbo\]: (REVOKE [^.]*?)\. To finish") second)]
+           (testing "premise: CONTROL on the role is reported with 412"
+             (is (= 412 (:status-code (ex-data e))))
+             (is (some? statement) (ex-message e)))
+           (when statement
+             (testing "the named statement runs"
+               (is (nil? (try (jdbc/execute! admin-spec [statement]) nil
+                              (catch java.sql.SQLException sqle (ex-message sqle))))
+                   statement))
+             (testing "and once it has run, the revoke returns"
+               (is (nil? (driver/revoke-workspace-read-access! driver database workspace [schema-b])))))))))))
+
 ;; --- cross-database isolation -----------------------------------------------
 ;; Workspace tests above all live within a single `(mt/db)` database. SQL Server
 ;; and BigQuery host *many* databases/projects on one account/server, and a

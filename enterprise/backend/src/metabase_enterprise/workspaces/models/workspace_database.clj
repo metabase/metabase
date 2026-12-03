@@ -88,10 +88,11 @@
 
 (defn schema-name-collation-key
   "`schema-name` as a case- and accent-insensitive collation, such as SQL Server's default, may compare it: compatibility
-   decomposition without combining marks, then upper and lower case. Two names with the same key may be one schema."
+   decomposition without combining marks or format characters (a zero-width joiner, a byte-order mark), then upper
+   and lower case. Two names with the same key may be one schema."
   [schema-name]
   (-> (Normalizer/normalize ^String schema-name Normalizer$Form/NFKD)
-      (str/replace #"\p{M}" "")
+      (str/replace #"[\p{M}\p{Cf}]" "")
       u/upper-case-en
       u/lower-case-en))
 
