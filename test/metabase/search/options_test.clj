@@ -179,3 +179,20 @@
          (doseq [[filter-key {:keys [value options expected]}] (concat cases boundary-cases)]
            (testing (str engine " " filter-key)
              (is (= expected (run-search (or options {:filters {filter-key value}})))))))))))
+
+(deftest database-filter-scopes-tables-test
+  (search.tu/with-appdb-search-if-available-otherwise-legacy
+    (let [search-term (mt/random-name)]
+      (mt/with-temp [:model/Database {first-db :id} {}
+                     :model/Database {second-db :id} {}
+                     :model/Table {first-table :id} {:db_id first-db, :name search-term}
+                     :model/Table _ {:db_id second-db, :name search-term}]
+        (search/reindex! {:async? false, :in-place? true})
+        (mt/with-test-user :crowberto
+          (doseq [engine (filter search.engine/supported-engine? [:search.engine/appdb :search.engine/in-place])]
+            (testing (str engine)
+              (let [ctx (search.impl/search-context
+                         (assoc params :current-user-id (mt/user->id :crowberto)
+                                :search-string search-term :search-engine engine
+                                :models #{"table"} :filters {:database-id first-db}))]
+                (is (= #{first-table} (into #{} (map :id) (:data (search/search ctx)))))))))))))

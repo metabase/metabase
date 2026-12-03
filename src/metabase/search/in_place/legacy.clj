@@ -629,9 +629,9 @@
                              [:= :table_settings.table_id :segment.table_id])))
 
 (defmethod search-query-for-model "table"
-  [model {:keys [table-db-id], :as search-ctx}]
+  [model search-ctx]
   (-> (base-query-for-model model search-ctx)
-      (add-table-db-id-clause table-db-id)
+      (add-table-db-id-clause (get-in search-ctx [:filters :database-id]))
       (add-table-where-clauses model search-ctx)
       (sql.helpers/left-join [(t2/table-name :model/TableUserSettings) :table_settings]
                              [:= :table_settings.table_id :table.id])
