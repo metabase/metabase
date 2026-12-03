@@ -50,25 +50,52 @@
   "What a tool's `:default-access` may be: whether a group without an entry for the tool may use it."
   #{:allowed :denied})
 
+(defn- json-object-schema?
+  "Whether a schema accepts opaque objects, alone or alongside other JSON types."
+  [schema]
+  (and (some #{"object"} (u/one-or-many (:type schema)))
+       (empty? (:properties schema))
+       (not (false? (:additionalProperties schema)))))
+
 (defn- json-object-keys
   [input-schema]
   (into #{}
         (keep (fn [[k schema]]
-                (when (and (= "object" (:type schema))
-                           (empty? (:properties schema))
-                           (not (false? (:additionalProperties schema))))
-                  k)))
+                (let [branches (tree-seq :anyOf :anyOf schema)]
+                  ;; An existing string alternative must keep its literal meaning, even when it contains JSON.
+                  (when (and (some json-object-schema? branches)
+                             (not-any? #(some #{"string"} (u/one-or-many (:type %))) branches))
+                    k))))
         (:properties input-schema)))
+
+(defn- json-string-object-property
+  "Replace opaque object alternatives with strings, preserving other union alternatives."
+  [schema]
+  (cond
+    (json-object-schema? schema)
+    (-> schema
+        (update :type (fn [type-names]
+                        (if (string? type-names)
+                          "string"
+                          (mapv #(if (= "object" %) "string" %) type-names))))
+        (dissoc :properties :additionalProperties :required :minProperties :maxProperties))
+
+    (:anyOf schema)
+    (update schema :anyOf #(mapv json-string-object-property %))
+
+    :else schema))
 
 (defn- json-string-object-schema
   [input-schema object-keys]
   ;; Classic Copilot Studio cannot serialize nested arrays inside object arguments (MBQL clauses).
   ;; JSON text preserves these values through its Power Fx binding; typed records keep their existing schemas.
   (reduce (fn [schema k]
-            (assoc-in schema [:properties k]
-                      {:type        "string"
-                       :description (str (get-in schema [:properties k :description])
-                                         " Encode this entire object as a JSON string, preserving nested arrays and objects.")}))
+            (update-in schema [:properties k]
+                       (fn [property]
+                         (assoc (json-string-object-property property)
+                                :description (str (:description property)
+                                                  " Encode object values as JSON strings."
+                                                  " Preserve nested arrays and objects.")))))
           input-schema
           object-keys))
 
