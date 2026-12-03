@@ -17,7 +17,11 @@ import {
 } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent } from "@testing-library/react";
+import userEvent, {
+  PointerEventsCheckLevel,
+} from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import _ from "underscore";
 
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
@@ -40,8 +44,30 @@ const COMPLETION_INTERACTION_DELAY_MS = 75;
 // Long enough for CodeMirror to query and render completions after a change.
 const COMPLETION_SETTLE_MS = 150;
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export let user = userEvent.setup({
+  advanceTimers: jest.advanceTimersByTime,
+  pointerEventsCheck: PointerEventsCheckLevel.Never,
+});
+
+let debounceSpy: jest.SpyInstance | undefined;
+let usingFakeTimers = false;
+
+afterEach(() => {
+  if (usingFakeTimers) {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    usingFakeTimers = false;
+  }
+  debounceSpy?.mockRestore();
+  debounceSpy = undefined;
+});
+
+async function sleep(ms: number) {
+  if (usingFakeTimers) {
+    await jest.advanceTimersByTimeAsync(ms);
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
 }
 
 /**
@@ -90,6 +116,40 @@ export async function setup({
   withName = true,
   database = createSampleDatabase(),
 }: SetupOpts = {}) {
+  jest.useFakeTimers({
+    doNotFake: ["queueMicrotask", "nextTick", "setImmediate"],
+  });
+  usingFakeTimers = true;
+  // underscore's debounce captures native Date.now at module load, so it ignores
+  // Jest fake timers unless replaced with a timer-only debounce while faked.
+  debounceSpy = jest.spyOn(_, "debounce").mockImplementation(((
+    func: (...args: unknown[]) => unknown,
+    wait = 0,
+  ) => {
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const debounced = (...args: unknown[]) => {
+      if (timeout !== null) {
+        clearTimeout(timeout);
+      }
+      timeout = setTimeout(() => {
+        timeout = null;
+        func(...args);
+      }, wait);
+    };
+    debounced.cancel = () => {
+      if (timeout !== null) {
+        clearTimeout(timeout);
+        timeout = null;
+      }
+    };
+    return debounced;
+    // Mock matches underscore's debounce runtime contract for fake-timer tests
+  }) as typeof _.debounce);
+  user = userEvent.setup({
+    advanceTimers: jest.advanceTimersByTime,
+    pointerEventsCheck: PointerEventsCheckLevel.Never,
+  });
+
   const availableColumns =
     expressionMode === "aggregation"
       ? Lib.aggregableColumns(query, stageIndex, expressionIndex)
@@ -287,6 +347,7 @@ export function getSelectedCompletionLabel(): string | undefined {
 
 /** Waits for the help text example, which is highlighted asynchronously. */
 export async function waitForHelpTextExample() {
+  await act(() => sleep(0));
   await waitFor(() =>
     expect(screen.getByTestId("helptext-example")).not.toBeEmptyDOMElement(),
   );

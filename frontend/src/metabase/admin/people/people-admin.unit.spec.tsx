@@ -1,4 +1,6 @@
-import userEvent from "@testing-library/user-event";
+import userEvent, {
+  PointerEventsCheckLevel,
+} from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
@@ -11,7 +13,7 @@ import {
   createMockAdminAppState,
   createMockAdminState,
 } from "__support__/state";
-import { renderRoutes, screen, waitFor, within } from "__support__/ui";
+import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { getRoutes } from "metabase/admin/routes";
 import { reinitialize } from "metabase/plugins";
 import { Outlet, toRouteObjects } from "metabase/router";
@@ -592,44 +594,59 @@ describe("admin > people", () => {
 
   describe("people list", () => {
     it("searches people by name or email (metabase#12693)", async () => {
-      setup();
+      jest.useFakeTimers({
+        doNotFake: ["queueMicrotask", "nextTick", "setImmediate"],
+      });
+      try {
+        const fakeUser = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+          pointerEventsCheck: PointerEventsCheckLevel.Never,
+        });
+        setup();
 
-      expect(await screen.findByText("7 people found")).toBeInTheDocument();
-      expect(getBodyRows(getPeopleTable())).toHaveLength(7);
+        expect(await screen.findByText("7 people found")).toBeInTheDocument();
+        expect(getBodyRows(getPeopleTable())).toHaveLength(7);
 
-      const search = screen.getByPlaceholderText("Find someone");
-      await userEvent.type(search, "no");
+        const search = screen.getByPlaceholderText("Find someone");
+        await fakeUser.type(search, "no");
+        await act(() => jest.advanceTimersByTimeAsync(1000));
 
-      await waitFor(() =>
-        expect(getFooter()).toHaveTextContent("5 people found"),
-      );
-      expectRows(getPeopleTable(), [
-        NORMAL_NAME,
-        "No Data Tableton",
-        "No SQL Tableton",
-        NO_COLLECTION_NAME,
-        "None Tableton",
-      ]);
-      expect(
-        getRequestUrl("path:/api/user", "GET")?.searchParams.get("query"),
-      ).toBe("no");
+        await waitFor(() =>
+          expect(getFooter()).toHaveTextContent("5 people found"),
+        );
+        expectRows(getPeopleTable(), [
+          NORMAL_NAME,
+          "No Data Tableton",
+          "No SQL Tableton",
+          NO_COLLECTION_NAME,
+          "None Tableton",
+        ]);
+        expect(
+          getRequestUrl("path:/api/user", "GET")?.searchParams.get("query"),
+        ).toBe("no");
 
-      await userEvent.type(search, "ne");
+        await fakeUser.type(search, "ne");
+        await act(() => jest.advanceTimersByTimeAsync(1000));
 
-      await waitFor(() =>
-        expect(getFooter()).toHaveTextContent("1 person found"),
-      );
-      expectRows(getPeopleTable(), ["None Tableton"]);
-      expect(
-        getRequestUrl("path:/api/user", "GET")?.searchParams.get("query"),
-      ).toBe("none");
+        await waitFor(() =>
+          expect(getFooter()).toHaveTextContent("1 person found"),
+        );
+        expectRows(getPeopleTable(), ["None Tableton"]);
+        expect(
+          getRequestUrl("path:/api/user", "GET")?.searchParams.get("query"),
+        ).toBe("none");
 
-      await userEvent.clear(search);
+        await fakeUser.clear(search);
+        await act(() => jest.advanceTimersByTimeAsync(1000));
 
-      await waitFor(() =>
-        expect(getFooter()).toHaveTextContent("7 people found"),
-      );
-      expect(getBodyRows(getPeopleTable())).toHaveLength(7);
+        await waitFor(() =>
+          expect(getFooter()).toHaveTextContent("7 people found"),
+        );
+        expect(getBodyRows(getPeopleTable())).toHaveLength(7);
+      } finally {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      }
     });
 
     it("switches between the People and Groups tabs", async () => {
@@ -1190,26 +1207,35 @@ describe("admin > people", () => {
       const modal = await screen.findByRole("dialog", { name: "Edit user" });
       const firstName = await within(modal).findByLabelText("First name");
 
-      await userEvent.clear(firstName);
-      await userEvent.type(firstName, " ");
-      await userEvent.click(
-        await within(modal).findByRole("button", { name: "Update" }),
-      );
+      jest.useFakeTimers({
+        doNotFake: ["queueMicrotask", "nextTick", "setImmediate"],
+      });
+      try {
+        const fakeUser = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+          pointerEventsCheck: PointerEventsCheckLevel.Never,
+        });
+        await fakeUser.clear(firstName);
+        await fakeUser.type(firstName, " ");
+        await fakeUser.click(
+          await within(modal).findByRole("button", { name: "Update" }),
+        );
 
-      expect(
-        await within(modal).findByText(/non-blank string./),
-      ).toBeInTheDocument();
+        expect(
+          await within(modal).findByText(/non-blank string./),
+        ).toBeInTheDocument();
 
-      await userEvent.clear(firstName);
-      await userEvent.type(firstName, "John");
-      // The submit button reads "Failed" for a few seconds after the error.
-      await userEvent.click(
-        await within(modal).findByRole(
-          "button",
-          { name: "Update" },
-          { timeout: 5000 },
-        ),
-      );
+        await fakeUser.clear(firstName);
+        await fakeUser.type(firstName, "John");
+        // The submit button reads "Failed" for a few seconds after the error.
+        await act(() => jest.advanceTimersByTimeAsync(5000));
+        await fakeUser.click(
+          within(modal).getByRole("button", { name: "Update" }),
+        );
+      } finally {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      }
 
       expect(await findPeopleRow("John Tableton")).toBeInTheDocument();
       expect(screen.queryByText(NORMAL_NAME)).not.toBeInTheDocument();
