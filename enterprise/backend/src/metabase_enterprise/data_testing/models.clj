@@ -188,7 +188,7 @@
     (assoc-subject-answers transform-tests k
                            {:subject-key   :transform_id
                             :subjects      (data-testing.db/transforms
-                                      (into [] (comp (keep :transform_id) (distinct)) transform-tests))
+                                            (into [] (comp (keep :transform_id) (distinct)) transform-tests))
                             :subject-k     :can_write
                             :subject-check #(and (not read-only?) (mi/can-write? %))})))
 

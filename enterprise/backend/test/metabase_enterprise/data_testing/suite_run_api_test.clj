@@ -194,11 +194,11 @@
             query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
                       (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
                                         (lib.metadata/field mp (mt/id :people :name))]))]
-        (mt/with-temp [:model/Collection {coll-id :id}             {}
-                       :model/Card       {card-id :id}             {:collection_id coll-id :dataset_query query}
+        (mt/with-temp [:model/Collection {coll-id :id}                {}
+                       :model/Card       {card-id :id}                {:collection_id coll-id :dataset_query query}
                        :model/CardTest   {test-id :id eid :entity_id} {:card_id card-id :name "MBQL" :inputs inputs
-                                                                    :expectations passing}
-                       :model/TestSuite  {suite-id :id}            {}]
+                                                                       :expectations passing}
+                       :model/TestSuite  {suite-id :id}               {}]
           (data-testing.test-util/add-members! suite-id [[:card eid]])
           (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
           (mt/with-data-analyst-role! (mt/user->id :lucky)
