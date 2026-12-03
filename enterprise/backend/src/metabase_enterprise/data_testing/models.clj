@@ -106,10 +106,11 @@
   [:inputs :expectations])
 
 (defn- run-check
-  "A predicate on any of `subjects`, hydrated with `:can_query`: whether the current user may run a test of it. They
-  must be able to run the subject and to run native SQL against its Database, whose id `subject->db-id` gives. No one
-  may, admins included, when that id is nil or is the audit Database's. `permitted-db-ids` gives those of the
-  Databases with given ids that they may run native SQL against, [[query-perms/native-query-database-ids]] by default."
+  "A predicate on one of `subjects`, which the caller has hydrated with `:can_query`: whether the current user may run
+  a test of it. They must be able to run the subject and to run native SQL against its Database, whose id
+  `subject->db-id` gives. No one may run a test of it, admins included, when that id is nil or is the audit Database's.
+  `permitted-db-ids` gives those of the Databases with given ids that they may run native SQL against,
+  [[query-perms/native-query-database-ids]] by default."
   ([subjects subject->db-id]
    (run-check subjects subject->db-id query-perms/native-query-database-ids))
   ([subjects subject->db-id permitted-db-ids]
@@ -125,8 +126,9 @@
                (some-> subject (t2/hydrate :can_write) mi/can-write?))))
 
 (defn can-create-test?
-  "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
-  with `subject->db-id` giving its Database, and may edit it on a read-only instance."
+  "Whether the current user may create a test of `subject`, false when it is nil: they may run the subject, as its
+  `:can_query` says, and run native SQL against its Database, whose id `subject->db-id` gives (no one may when that id
+  is nil or is the audit Database's); and they may edit it on a read-only instance."
   [subject subject->db-id]
   (boolean (and subject
                 ((run-check [subject] subject->db-id) (t2/hydrate subject :can_query))
@@ -134,8 +136,8 @@
 
 (defn can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
-  `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
-  Database, which `subject->db-id` gives, of the subject it has after the change, and a change of subject needs
+  `load-subject` loads by id: `writable?` holds; a change to its inputs or expectations needs native SQL on the
+  Database, which `subject->db-id` gives, of the subject it has after the change; and a change of subject needs
   [[can-create-test?]] of the new one."
   [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
   (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
