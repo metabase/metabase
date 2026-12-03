@@ -32,6 +32,13 @@
     "Map(String, Array(Int32))"                     nil
     "Map(String, Map(String, Int32))"               nil
     "Map(String, Tuple(a Int32))"                   nil
+    ;; the geo types are tuples and arrays
+    "Map(String, Point)"                            nil
+    "Map(String, Ring)"                             nil
+    "Map(String, LineString)"                       nil
+    "Map(String, MultiLineString)"                  nil
+    "Map(String, Polygon)"                          nil
+    "Map(String, MultiPolygon)"                     nil
     ;; not a map
     "String"                                        nil
     nil                                             nil))

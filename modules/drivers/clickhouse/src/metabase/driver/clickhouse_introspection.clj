@@ -282,7 +282,8 @@
                           (unwrap "LowCardinality")
                           (unwrap "Nullable"))]
       (when (and (#{"String" "LowCardinality(String)"} key-type)
-                 (not (re-find #"^(?:Array|Map|Tuple|Nested|JSON|Variant|Dynamic|Object|LowCardinality|Nullable|\w*AggregateFunction)\b"
+                 ;; the geo types are tuples and arrays, which ClickHouse 23.3 cannot make `Nullable`
+                 (not (re-find #"^(?:Array|Map|Tuple|Nested|JSON|Variant|Dynamic|Object|LowCardinality|Nullable|\w*AggregateFunction|Point|Ring|LineString|MultiLineString|Polygon|MultiPolygon)\b"
                                value-type)))
         value-type))))
 
