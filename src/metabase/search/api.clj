@@ -320,7 +320,7 @@
   {:scope api-scope/data-app}
   [_route-params
    query-params :- search-request-schema
-   _body-params
+   _body-params :- nil
    raw-request]
   (check-removed-parameters! (:query-params raw-request))
   (api/check-valid-page-params (request/limit) (request/offset))
@@ -355,7 +355,7 @@
     expected-result-id   :expected_result_id
     for-user-id          :for_user_id
     :as                  query-params} :- search-debug-request-schema
-   _body-params
+   _body-params :- nil
    raw-request]
   (api/check-superuser)
   (check-removed-parameters! (:query-params raw-request))

@@ -73555,17 +73555,6 @@
             } ]
           }
         } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "additionalProperties" : false,
-                "properties" : { },
-                "type" : "object"
-              }
-            }
-          }
-        },
         "responses" : {
           "2XX" : {
             "description" : "Successful response"
@@ -73827,17 +73816,6 @@
             } ]
           }
         } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "additionalProperties" : false,
-                "properties" : { },
-                "type" : "object"
-              }
-            }
-          }
-        },
         "responses" : {
           "2XX" : {
             "description" : "Successful response"

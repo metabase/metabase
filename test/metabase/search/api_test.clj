@@ -2935,3 +2935,12 @@
       (testing (str endpoint " " param " " value)
         (is (= (str "The search parameter " (name param) " is no longer supported. Remove it from your request.")
                (apply mt/user-http-request :crowberto :get 400 endpoint (concat params [param value]))))))))
+
+(deftest search-openapi-parameters-test
+  (let [paths (:paths (open-api/open-api-spec search.api/routes "/api/search"))]
+    (doseq [path ["/api/search" "/api/search/debug"]
+            :let [operation (get-in paths [path :get])]]
+      (testing path
+        (is (some? operation))
+        (is (not (contains? operation :requestBody)))
+        (is (not-any? #{"ids" "display_type" "model_ancestors"} (map :name (:parameters operation))))))))
