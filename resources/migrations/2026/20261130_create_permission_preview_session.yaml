@@ -20,6 +20,7 @@ databaseChangeLog:
                   autoIncrement: true
                   constraints:
                     primaryKey: true
+                    primaryKeyName: pk_permission_preview_session
                     nullable: false
               - column:
                   name: user_id
@@ -34,6 +35,7 @@ databaseChangeLog:
                   constraints:
                     nullable: false
                     unique: true
+                    uniqueConstraintName: unique_permission_preview_session_token_hash
               - column:
                   name: admin_user_id
                   type: int
