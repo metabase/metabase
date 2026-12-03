@@ -47,44 +47,42 @@ const getCaretOffset = (nodes: readonly PmNode[], caretIndex: number) => {
 };
 
 const layoutDraft = (parts: DraftParts, step: DraftStep): DraftLayout => {
-  const { values, column, operator } = parts;
   const valuesPart = parts.valuesPart ?? buildValuesPart(parts);
-  const texts = values.map(String);
+  const texts = parts.values.map(String);
 
-  const colContent = column ? [columnContent(column)] : [];
-  const opContent = operator ? [operatorContent(operator)] : [];
-  const valContent = valuesPart ? [valueContent(valuesPart)] : [];
-  const colOpContent = [...colContent, ...opContent];
+  const column = parts.column ? [columnContent(parts.column)] : [];
+  const operator = parts.operator ? [operatorContent(parts.operator)] : [];
+  const listContent = valuesPart ? [valueContent(valuesPart)] : [];
+  const fixed = [...column, ...operator];
   return match(step)
     .with("column", () => ({
-      content: [inputContent(column), ...opContent, ...valContent],
+      content: [inputContent(parts.column), ...operator, ...listContent],
       caretIndex: 0,
     }))
     .with("operator", () => ({
-      content: [...colContent, inputContent(operator), ...valContent],
-      caretIndex: colContent.length,
+      content: [...column, inputContent(parts.operator), ...listContent],
+      caretIndex: column.length,
     }))
     .with("value", () =>
-      match(operator?.operator.valueKind)
+      match(parts.operator?.operator.valueKind)
         .with("single", () => ({
-          content: [...colOpContent, inputContent(null, texts.at(-1) ?? "")],
-          caretIndex: colOpContent.length,
+          content: [...fixed, inputContent(null, texts.at(-1) ?? "")],
+          caretIndex: fixed.length,
         }))
         .with("range", () => {
           const [from = "", to = ""] = texts;
           return {
             content: [
-              ...colOpContent,
+              ...fixed,
               inputContent(null, from),
               rangeAndContent(),
               inputContent(null, to),
             ],
-            caretIndex:
-              from === "" ? colOpContent.length : colOpContent.length + 2,
+            caretIndex: from === "" ? fixed.length : fixed.length + 2,
           };
         })
         .otherwise(() => {
-          const content = [...colOpContent, ...valContent, inputContent()];
+          const content = [...fixed, ...listContent, inputContent()];
           return { content, caretIndex: content.length - 1 };
         }),
     )
