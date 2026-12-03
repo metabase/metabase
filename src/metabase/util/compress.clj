@@ -176,7 +176,9 @@
      archive opts
      (fn [files ^TarArchiveEntry entry copy!]
        (if (regular-file? entry)
-         (let [path (str/join "/" (remove #{"."} (str/split (.getName entry) #"/" -1)))
+         (let [path (->> (str/split (.getName entry) #"/" -1)
+                         (remove #{"."})
+                         (str/join "/"))
                out  (ByteArrayOutputStream.)]
            (check-entry-name! path)
            (copy! out)
