@@ -42,11 +42,6 @@ export const addListValues = (values: readonly unknown[], text: string) => {
 
 // FIXME: unwrap. IIFE is just to avoid git diffs confusion, to be fixed in a separate PR
 const draftActions = (() => {
-  const getColumnPart = (draft: Draft | null) =>
-    draft ? readDraft(draft).column : null;
-
-  const getOperatorPart = (draft: Draft) => readDraft(draft).operator;
-
   const commitFilter = <F>(
     { getAdapter }: ExtensionContext<F>,
     editor: Editor,
@@ -63,9 +58,12 @@ const draftActions = (() => {
   };
 
   const getValueStep = (draft: Draft) => {
-    const columnPart = getColumnPart(draft);
-    const operatorPart = getOperatorPart(draft);
-    const { step, text } = readDraft(draft);
+    const {
+      column: columnPart,
+      operator: operatorPart,
+      step,
+      text,
+    } = readDraft(draft);
     if (!columnPart || !operatorPart || step !== "value") {
       return null;
     }
@@ -97,12 +95,13 @@ const draftActions = (() => {
         () => values.length === 2 && values.every((value) => value !== ""),
       )
       .otherwise(() => values.length > 0);
-    const filter = hasValues
-      ? context
-          .getAdapter()
-          .stage(targetStage)
-          .toFilter({ column, operator, values })
-      : null;
+    if (!hasValues) {
+      return true;
+    }
+    const filter = context
+      .getAdapter()
+      .stage(targetStage)
+      .toFilter({ column, operator, values });
     if (filter === null) {
       return true;
     }
@@ -176,7 +175,7 @@ const draftActions = (() => {
       insertDraft(editor, range, columnDraftContent(columnPart), targetStage);
       return;
     }
-    const previous = getOperatorPart(draft)?.operator;
+    const previous = parts.operator?.operator;
     const keepsOperator = operators
       .flat()
       .some(({ operator }) => operator === previous?.operator);
@@ -198,8 +197,8 @@ const draftActions = (() => {
     draft: Draft,
     operator: FilterOperator,
   ) => {
-    const { column } = readDraft(draft);
-    const previous = getOperatorPart(draft)?.operator;
+    const { column, operator: operatorPart } = readDraft(draft);
+    const previous = operatorPart?.operator;
     const keepsValues = previous?.valueKind === operator.valueKind;
     const values = keepsValues ? readValues(draft) : [];
     placeDraftInput(
