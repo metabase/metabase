@@ -32,10 +32,10 @@ jobs:
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -60,10 +60,10 @@ jobs:
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -84,7 +84,7 @@ jobs:
   fe-tests-unit:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -96,7 +96,7 @@ jobs:
       JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
       UNIT_TEST_RESULTS_FILE: unit-test-results.json
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -156,7 +156,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'push'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -168,7 +168,7 @@ jobs:
       JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
       UNIT_TEST_RESULTS_FILE: unit-test-results.json
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
@@ -200,10 +200,10 @@ jobs:
   fe-tests-timezones:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Run frontend timezones tests
@@ -213,10 +213,10 @@ jobs:
   fe-tests-ci-scripts:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Run CI script tests
@@ -229,13 +229,13 @@ jobs:
   fe-custom-viz:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'custom_viz_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     defaults:
       run:
         working-directory: enterprise/frontend/src/custom-viz
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare Node + Bun environment
         uses: ./.github/actions/prepare-node-bun
       - name: Install dependencies

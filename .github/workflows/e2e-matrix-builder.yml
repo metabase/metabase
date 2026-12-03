@@ -33,7 +33,7 @@ jobs:
       hasTests: ${{ steps.matrix.outputs.hasTests }}
       test-plan-artifact-id: ${{ steps.selection.outputs.paths-file && inputs.test-plan-artifact-id || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
         with:
           sparse-checkout: |
             .github
@@ -55,7 +55,7 @@ jobs:
         id: matrix
         env:
           JAVA_VERSION: 25
-          DEFAULT_RUNNER: ${{ vars.DEFAULT_RUNNER_KEY }}
+          DEFAULT_RUNNER: blacksmith-2vcpu-ubuntu-2604
           E2E_MAX_JOBS: ${{ inputs.chunks }}
           E2E_SPEC_PATHS_FILE: ${{ steps.selection.outputs.paths-file }}
           E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 8 }}

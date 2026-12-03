@@ -28,12 +28,12 @@ jobs:
     if: >-
       ${{ needs.gate.outputs.verdict == 'defer'
       && !contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     outputs:
       static_viz: ${{ steps.static_viz.outputs.static_viz }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       # Needed here for the list of sources
       - name: Download static-viz bundle
         uses: ./.github/actions/download-static-viz
@@ -55,10 +55,10 @@ jobs:
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_migration_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       # Bootstrap the shared Mage runtime before concurrent commands try to install it themselves.
@@ -83,10 +83,10 @@ jobs:
     name: Mage
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'mage_tests') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Check mage runs
@@ -99,10 +99,10 @@ jobs:
     name: 'Project tests: CODEOWNERS'
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_codeowners_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Check the generated CODEOWNERS block
         run: ./bin/mage update-codeowners --check
 
@@ -175,11 +175,11 @@ jobs:
       && needs.static-viz-files-changed.result != 'failure'
       && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
       || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     name: Clj-Kondo
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Run clj-kondo
@@ -188,7 +188,7 @@ jobs:
   be-tests:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -234,7 +234,7 @@ jobs:
       # GDGT-3126: re-enable and properly fix old migrations tests
       __ADDITIONAL_EXCLUDED_TAG__: ':mb/old-migrations-test'
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
@@ -395,14 +395,14 @@ jobs:
   be-check:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     strategy:
       matrix:
         java-version: [25]
     name: "Check Java ${{ matrix.java-version }}"
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare backend
         uses: ./.github/actions/prepare-backend
       # TODO -- we should probably also check WITHOUT ee -- do a check with only OSS namespaces on the classpath
@@ -417,11 +417,11 @@ jobs:
       && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
       || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     name: Cljfmt
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
         with:
           fetch-depth: ${{ needs.gate.outputs.diff-base != '' && '0' || '2' }}
       - name: Prepare back-end environment
