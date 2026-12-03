@@ -40,6 +40,10 @@ export function PreviewAccessPage() {
   }
 
   function handleApplyAttribute(name: string, value: string) {
+    // New attributes restart the preview, so an unchanged value must not make them.
+    if (value === (attributes[name] ?? "")) {
+      return;
+    }
     const { [name]: _replaced, ...others } = attributes;
     setAttributes(value ? { ...others, [name]: value } : others);
   }
