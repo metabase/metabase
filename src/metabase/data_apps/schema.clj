@@ -1,12 +1,14 @@
 (ns metabase.data-apps.schema
   "Malli schemas for the data-apps module."
   (:require
+   [clojure.string :as str]
    [malli.util :as mut]
    [metabase.actions.schema :as actions.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.test-spec :as lib.schema.test-spec]
    [metabase.models.schema :as models.schema]
    [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -18,6 +20,21 @@
   "Slugs that collide with literal `/api/ee/apps/*` sub-routes, so an app with one would be unreachable."
   #{"repo-status" "generate"})
 
+(defn- trim [x]
+  (cond-> x (string? x) str/trim))
+
+(defn- one-line [x]
+  (cond-> x (string? x) (-> (str/replace #"\s+" " ") str/trim not-empty)))
+
+(defn- relative-path [x]
+  (cond-> x (string? x) (-> str/trim (str/replace #"^\./" ""))))
+
+(defn- origin [x]
+  (cond-> x (string? x) (-> str/trim u/lower-case-en (str/replace #"/+$" ""))))
+
+(defn- distinct-vec [x]
+  (cond-> x (nil? x) vec, (sequential? x) (-> distinct vec)))
+
 (mr/def ::slug
   "A data app's slug: lowercase letters and numbers separated by single dashes, at most 100 characters."
   [:and
@@ -28,11 +45,11 @@
 
 (mr/def ::name
   "A data app's name, which people see."
-  ms/NonBlankString)
+  [:and {:decode/normalize trim} ms/NonBlankString])
 
 (mr/def ::description
-  "A data app's optional summary."
-  [:maybe [:string {:max 255}]])
+  "A data app's optional one-line summary, nil when blank."
+  [:maybe {:decode/normalize one-line} [:string {:max 255}]])
 
 (mr/def ::version
   "The data app contract version an app was built for."
@@ -41,6 +58,7 @@
 (mr/def ::bundle-path
   "The path of a data app's bundle, relative to the app's directory and inside it."
   [:and
+   {:decode/normalize relative-path}
    ms/NonBlankString
    [:fn {:error/message "must be relative to the app's directory and stay inside it"}
     serialization/resource-path?]
@@ -51,12 +69,13 @@
   "An origin a data app's sandboxed bundle may fetch: scheme, host with an optional `*.` subdomain wildcard, and an
    optional port."
   [:re
-   {:error/message "must be an origin like https://api.example.com or https://*.example.com"}
+   {:error/message    "must be an origin like https://api.example.com or https://*.example.com"
+    :decode/normalize origin}
    #"^https?://(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:\d+)?(?![\s\S])"])
 
 (mr/def ::allowed-hosts
-  "The origins a data app's sandboxed bundle may fetch."
-  [:sequential ::allowed-host])
+  "The origins a data app's sandboxed bundle may fetch, `[]` when nil."
+  [:sequential {:decode/normalize {:leave distinct-vec}} ::allowed-host])
 
 (mr/def ::bundle
   "A data app's bundle bytes."
