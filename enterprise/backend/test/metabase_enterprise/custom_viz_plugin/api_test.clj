@@ -588,7 +588,7 @@
                                       (str "ee/custom-viz-plugin/" id "/bundle") zip
                                       :method :put)]
           (is (= "My/Heatmap" (:identifier resp)))
-          (is (= (cvp.tu/bundle-hash zip) (:bundle_hash resp))))))))
+          (is (= (:hash (cache/validate-bundle! zip)) (:bundle_hash resp))))))))
 
 (deftest replace-bundle-legacy-colon-identifier-test
   (mt/with-premium-features #{:custom-viz}

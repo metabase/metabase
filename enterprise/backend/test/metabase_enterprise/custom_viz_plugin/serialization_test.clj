@@ -190,6 +190,18 @@
             (is (= ((juxt :id :bundle_hash) imported)
                    ((juxt :id :bundle_hash) (t2/select-one :model/CustomVizPlugin :identifier "Calendar Heatmap"))))))))))
 
+(deftest import-over-the-uploaded-plugin-it-came-from-test
+  (testing "an export imported back over the uploaded plugin it came from keeps the plugin's bundle"
+    (mt/with-model-cleanup [:model/CustomVizPlugin]
+      (ts/with-random-dump-dir [dump-dir "custom-viz-reimport-"]
+        (let [upload                   (cv.tu/make-tgz-bytes (assoc (plugin-files "thumbs")
+                                                                    "dist/index.js.map" (.getBytes "{}" "UTF-8")
+                                                                    ".DS_Store"         (.getBytes "x" "UTF-8")))
+              {:keys [id bundle_hash]} (insert-plugin! "thumbs" (:bytes (cache/validate-bundle! upload)))]
+          (export! dump-dir)
+          (import! dump-dir)
+          (is (= bundle_hash (t2/select-one-fn :bundle_hash :model/CustomVizPlugin :id id))))))))
+
 (deftest import-over-a-plugin-registered-separately-test
   (testing "two instances that each registered the same plugin hold the same plugin"
     (mt/with-model-cleanup [:model/CustomVizPlugin]

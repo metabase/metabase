@@ -1,8 +1,9 @@
 (ns metabase-enterprise.custom-viz-plugin.cache
   "Storage layer for custom visualization plugin bundles.
 
-   Plugins are uploaded as tar+gzip archives. The raw archive bytes (and their
-   SHA-256 hash) are stored in `custom_viz_plugin.bundle` / `bundle_hash`. On the
+   Plugins are uploaded as tar+gzip archives. The archive of their served files,
+   repacked so the same files always make the same bytes, and its SHA-256 hash are
+   stored in `custom_viz_plugin.bundle` / `bundle_hash`. On the
    first read of a bundle file or static asset, the archive is lazily extracted to
    a per-instance scratch directory under the OS temp dir and files are then
    served straight from the local filesystem. When a plugin's bundle is replaced
@@ -101,8 +102,9 @@
 
 (defn validate-bundle!
   "Read an uploaded tar+gzip `bundle-bytes` and validate its contents against the
-   expected layout. Returns
-   `{:bytes bundle-bytes :hash sha :manifest m :version-str v}` on success.
+   expected layout. Returns `{:bytes b :hash sha :manifest m :version-str v}` on
+   success, `b` the manifest, JS bundle and icon repacked as [[files->bundle]] packs
+   them, so the same files make the same `b` however they were archived.
    Throws ex-info with `:status-code 400` for any user-facing failure. Version
    mismatches don't fail validation; they surface as soft warnings at read time
    (see `manifest/warnings`)."
@@ -138,20 +140,24 @@
     (when-let [error (manifest/identifier-error (:name parsed))]
       (throw (ex-info (str (manifest/manifest-path) " is invalid: " error)
                       {:status-code 400})))
-    (doseq [asset (manifest/asset-paths parsed)
-            :let  [path (manifest/normalize-path (dist-path (asset-rel-path asset)))]]
-      (when-not (contains? files path)
-        (throw (ex-info (str path " not found in bundle")
-                        {:status-code 400}))))
-    {:bytes       bundle-bytes
-     :hash        (bytes-hash bundle-bytes)
-     :manifest    parsed
-     :version-str version-str}))
+    (let [asset-paths (mapv #(manifest/normalize-path (dist-path (asset-rel-path %)))
+                            (manifest/asset-paths parsed))]
+      (doseq [path asset-paths]
+        (when-not (contains? files path)
+          (throw (ex-info (str path " not found in bundle")
+                          {:status-code 400}))))
+      ;; only the served files are kept, so an import, which repacks the files an export wrote, stores the same bytes
+      (let [served (u.compress/tgz-bytes (select-keys files (into [(manifest/manifest-path) (dist-path bundle-rel-path)]
+                                                                  asset-paths)))]
+        {:bytes       served
+         :hash        (bytes-hash served)
+         :manifest    parsed
+         :version-str version-str}))))
 
 ;;; ------------------------------------------------ Files ------------------------------------------------
 
 (defn bundle->files
-  "The files in `bundle-bytes`, a tar+gzip archive as uploaded, as a map of archive path to bytes."
+  "The files in `bundle-bytes`, a tar+gzip archive, as a map of archive path to bytes."
   [^bytes bundle-bytes]
   (u.compress/untgz-files bundle-bytes untgz-opts))
 

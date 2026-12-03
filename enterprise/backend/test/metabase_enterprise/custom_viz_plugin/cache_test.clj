@@ -33,6 +33,13 @@
       (testing "hash is deterministic"
         (is (= (:hash res) (:hash (cache/validate-bundle! bytes))))))))
 
+(deftest validate-bundle-keeps-only-served-files-test
+  (testing "the validated bundle holds only the served files, packed the same however they were archived"
+    (let [files (cache/bundle->files (cvp.tu/valid-bundle-bytes "my-viz" {:icon "icon.svg"}))
+          res   (cache/validate-bundle! (cvp.tu/make-tgz-bytes (assoc files "dist/index.js.map" (.getBytes "{}" "UTF-8"))))]
+      (is (= (set (keys files)) (set (keys (cache/bundle->files (:bytes res))))))
+      (is (= (:hash res) (:hash (cache/validate-bundle! (cvp.tu/make-tgz-bytes (reverse files)))))))))
+
 (deftest validate-bundle-captures-version-test
   (testing "metabase.version from the manifest is echoed as :version-str"
     (with-redefs [config/mb-version-info {:tag "v1.60.0"}
