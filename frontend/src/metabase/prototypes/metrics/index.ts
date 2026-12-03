@@ -17,7 +17,6 @@ import {
 import { ExtendedMappingPrototype } from "./extended_mapping/MetricCreationPrototype";
 import { InvestigationModePrototype } from "./investigation/InvestigationModePrototype";
 import { InvestigationModePrototype as InvestigationModePrototypeV2 } from "./investigation_v2/InvestigationModePrototype";
-import { MetricCreationPrototype } from "./metric_creation_v3/MetricCreationPrototype";
 import {
   DimensionsVariantPrototype,
   FiltersInPillPrototype,
@@ -170,22 +169,6 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
     Component: MetricEditorPrototypeV2,
   },
   {
-    id: "metric-creation-v3",
-    name: "Metric creation v3",
-    description:
-      "The definition editor after the 27 Nov review. A term's filters live inside its pill, as segments or as an ad hoc filter saved as a segment on the spot, and every term is a named measure or metric. Dimensions belong to the terms: when they all have the same ones the metric gets them, and when they differ, matching them is a job next to the chart. Try the last two examples.",
-    group: "Iteration 3",
-    Component: MetricCreationPrototype,
-  },
-  {
-    id: "extended-mapping",
-    name: "Metric creation v3 (extended mapping)",
-    description:
-      "The expression bar drives a full dimension mapping canvas, with one column per component and a compact chart preview on the right. Connect dimensions by dragging or clicking.",
-    group: "Iteration 3",
-    Component: ExtendedMappingPrototype,
-  },
-  {
     id: "filters-in-pill",
     name: "V3",
     description:
@@ -201,5 +184,13 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
       "V3's Dimensions tab with no list of dimensions outside the metric: + Add under its dimensions opens a panel to name one and pick its dimension from each measure.",
     group: "Iteration 3",
     Component: DimensionsVariantPrototype,
+  },
+  {
+    id: "extended-mapping",
+    name: "V3 extended mapping",
+    description:
+      "The expression bar drives a full dimension mapping canvas, with one column per component and a compact chart preview on the right. Connect dimensions by dragging or clicking.",
+    group: "Iteration 3",
+    Component: ExtendedMappingPrototype,
   },
 ];
