@@ -594,7 +594,7 @@
 
 (def ^:private goal-values
   {"card" {"42" {:status "completed"
-                 :data   {:cols [{:name "target" :display_name "Target" :base_type :type/Integer}]
+                 :data   {:cols [{:name "target"}]
                           :rows [[80]]}}}})
 
 (deftest ^:parallel render-resolves-dynamic-goal-line-test
@@ -863,6 +863,49 @@
         (is (= [(str "Dynamic goal graph.goal_value can't be resolved (query-failed): card 42, column target. "
                      "Chart card 1, display bar")]
                warnings))))))
+
+(deftest render-dashcard-overriding-card-goal-test
+  (testing "a dashcard that overrides the card's goal draws the dashcard's, with only the dashcard's source run"
+    (let [card-goal {:id 43 :type "card" :column "target"}]
+      (testing "on a gauge, which reads only the card's settings"
+        (let [captured (atom nil)
+              card     {:id                     1
+                        :display                :gauge
+                        :visualization_settings {:gauge.segments [{:min 0 :max card-goal :color "#84BB4C"}]}}
+              dashcard {:id                     7
+                        :card_id                1
+                        :series-results         []
+                        :visualization_settings {:gauge.segments [{:min 0 :max goal-ref :color "#84BB4C"}]}}
+              data     {:cols [{:name "count" :display_name "Count" :base_type :type/Integer}]
+                        :rows [[42]]}]
+          (mt/with-log-messages-for-level [messages [metabase.channel.render :warn]]
+            (mt/with-dynamic-fn-redefs [js.svg/gauge (fn [card _data]
+                                                       (reset! captured (:visualization_settings card))
+                                                       (byte-array 0))]
+              (channel.render/render-pulse-card :inline nil card dashcard {:data data}
+                                                {:channel.render/goal-values goal-values}))
+            (is (= [{:min 0 :max 80 :color "#84BB4C"}] (:gauge.segments @captured)))
+            (is (empty? (messages))))))
+      (testing "on a line chart"
+        (let [captured (atom nil)
+              card     {:id                     1
+                        :display                :line
+                        :visualization_settings {:graph.show_goal true :graph.goal_value card-goal}}
+              dashcard {:id                     7
+                        :card_id                1
+                        :series-results         []
+                        :visualization_settings {:graph.goal_value goal-ref}}
+              data     {:cols [{:name "x" :display_name "X" :base_type :type/Text}
+                               {:name "y" :display_name "Y" :base_type :type/Integer :source :aggregation}]
+                        :rows [["a" 1] ["b" 2]]}]
+          (mt/with-log-messages-for-level [messages [metabase.channel.render :warn]]
+            (binding [js.svg/*javascript-visualization* (fn [_cards-with-data viz-settings]
+                                                          (reset! captured viz-settings)
+                                                          {:type :svg :content stub-svg})]
+              (channel.render/render-pulse-card :inline nil card dashcard {:data data}
+                                                {:channel.render/goal-values goal-values}))
+            (is (= 80 (:graph.goal_value @captured)))
+            (is (empty? (messages)))))))))
 
 (deftest ^:parallel render-hidden-failed-dynamic-goal-test
   (testing "a goal line the card doesn't show is left as-is: nothing renders that value"

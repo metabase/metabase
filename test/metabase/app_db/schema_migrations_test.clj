@@ -5786,3 +5786,54 @@
       (testing "worktree view shows data_layer of table"
         (is (= "final"
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest retire-authoritative-data-authority-test
+  (impl/test-migrations ["dsgsuy" "m6suhc"] [migrate!]
+    (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Data Authority DB"
+                                                                 :engine     "h2"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
+                                                                 :details    "{}"})
+          table!    (fn [values]
+                      (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                       :db_id      db-id
+                                                                       :name       (mt/random-name)
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
+                                                                      values)))
+          settings! (fn [table-id values]
+                      (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       values)))
+          upload    (table! {:is_upload true :data_authority "authoritative"})
+          admin-set (table! {:data_authority "authoritative"})
+          computed  (table! {:data_authority "computed"})
+          ingested  (table! {:data_authority "ingested"})
+          plain     (table! {:data_authority "unconfigured"})
+          ids       [upload admin-set computed ingested plain]]
+      (settings! upload {:data_authority "authoritative"})
+      (settings! admin-set {:data_authority "authoritative"})
+      (settings! computed {:data_authority "computed"})
+      (migrate!)
+      (testing "authoritative uploads become ingested, other authoritative tables unconfigured, the rest keep theirs"
+        (is (= {upload    "ingested"
+                admin-set "unconfigured"
+                computed  "computed"
+                ingested  "ingested"
+                plain     "unconfigured"}
+               (t2/select-pk->fn :data_authority :metabase_table :id [:in ids]))))
+      (testing "the retired value in settings is cleared, as not set by a user, and other values are kept"
+        (is (= {upload nil, admin-set nil, computed "computed"}
+               (t2/select-fn->fn :table_id :data_authority :metabase_table_user_settings :table_id [:in ids])))))))
+
+(deftest default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
+  (impl/test-migrations ["l9dowg" "qk7d1w"] [migrate!]
+    (t2/query [(if (= (mdb/db-type) :mysql)
+                 "ALTER TABLE remote_sync_worktree AUTO_INCREMENT = 5"
+                 "ALTER TABLE remote_sync_worktree ALTER COLUMN id RESTART WITH 5")])
+    (migrate!)
+    (testing "default worktree has id every worktree_id column defaults to"
+      (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
+    (testing "next worktree gets new id"
+      (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))

@@ -235,7 +235,7 @@
                      (compojure.response/render
                       (streaming-response/streaming-response {:content-type "application/gzip"} [os _canceled-chan]
                         (doto (GzipCompressorOutputStream. os)
-                          (.write (.getBytes payload "UTF-8"))
+                          (.write (.getBytes ^String payload "UTF-8"))
                           .finish))
                       req)))
           gunzip  (fn [ba]

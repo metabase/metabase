@@ -86,6 +86,11 @@
    (boolean (and (llm.provider/managed-model-ref? model-ref)
                  (some-> (premium-features/token-status) managed-meter-locked?)))))
 
+(defn managed-free-limit-message
+  "The message for a used-up free-tier allowance on the managed Metabase provider."
+  []
+  (tru "You''ve used all of your included AI service tokens. To keep using AI features, end your trial early and start your subscription, or add your own AI provider API key."))
+
 (defn check-metabase-managed-free-limit!
   "Throw a 402 with the free-trial lock message when `model-ref` is on the locked managed Metabase provider.
 
@@ -93,5 +98,5 @@
   ([] (check-metabase-managed-free-limit! (metabot.settings/llm-metabot-provider)))
   ([model-ref]
    (api/check (not (managed-free-limit-reached? model-ref))
-              [402 {:message    (tru "You''ve used all of your included AI service tokens. To keep using AI features, end your trial early and start your subscription, or add your own AI provider API key.")
+              [402 {:message    (managed-free-limit-message)
                     :error-code "metabase_ai_managed_locked"}])))

@@ -91,6 +91,8 @@ In **Admin > AI**, on the **Internal** tab, turn on **Only use verified or curat
 - In an [official collection](../exploration-and-organization/collections.md#official-collections).
 - Published to the [Library](../data-modeling/semantic-layer/library.md). Published tables only count if their visibility layer is **Final**.
 
+Metabot can also use a metric that isn't curated itself, if the metric was built in the query builder and only uses curated content. These metrics show up when Metabot looks up the items in a collection, a dashboard, or your recently viewed items. They don't show up in Metabot's search results, or in the recently viewed items that Metabot gets automatically with each message.
+
 Turn this on only once you've curated enough content. If nothing qualifies, Metabot's searches come back empty. See [Verified or curated content](./settings.md#verified-or-curated-content).
 
 ## Publish tables and metrics to the Library

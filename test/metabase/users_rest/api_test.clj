@@ -2181,10 +2181,16 @@
                   :user_id (mt/user->id :crowberto)
                   :model "User"
                   :model_id id
-                  :details {:new {:first_name "Johnny"
-                                  :last_name "Appleseed"}
-                            :previous {:first_name "John"
-                                       :last_name "Cena"}}}
+                  :details {:first_name             "Johnny"
+                            :last_name              "Appleseed"
+                            :email                  (t2/select-one-fn :email :model/User :id id)
+                            :sso_source             nil
+                            :tenant_id              nil
+                            :user_group_memberships []
+                            :new                    {:first_name "Johnny"
+                                                     :last_name "Appleseed"}
+                            :previous               {:first_name "John"
+                                                     :last_name "Cena"}}}
                  (mt/latest-audit-log-entry :user-update id))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
