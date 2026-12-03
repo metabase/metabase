@@ -367,7 +367,7 @@
   "Restrict in-place models to those supporting the requested registry filters."
   [search-context]
   (let [supported (supported-filter-models)
-        values    (dissoc (search.filter/filter-values search-context) :archived :id :database-id)
+        values    (dissoc (search.filter/filter-values search-context) :archived :database-id)
         models    (into #{} (filter #(search.filter/visible-to? search-context (search.spec/search-model-spec %)))
                         (:models search-context))
         models    (if (and (:is-superuser? search-context) (seq (:enabled-transform-source-types search-context)))

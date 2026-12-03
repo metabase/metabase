@@ -203,3 +203,16 @@
                                 :search-string search-term :search-engine engine
                                 :models #{"table"} :filters {:database-id first-db}))]
                 (is (= #{first-table} (into #{} (map :id) (:data (search/search ctx)))))))))))))
+
+(deftest id-filter-supports-available-models-test
+  (do-with-filter-fixture!
+   (fn [{:keys [cases base]}]
+     (let [id-case (:id cases)]
+       (doseq [engine (filter search.engine/supported-engine? [:search.engine/appdb :search.engine/in-place])]
+         (testing (str engine)
+           (let [ctx (search.impl/search-context
+                      (merge base (filter-options :id id-case)
+                             {:search-engine engine, :calculate-available-models? true}))
+                 response (search/search ctx)]
+             (is (= (:expected id-case) (into #{} (map :id) (:data response))))
+             (is (= #{"card"} (:available_models response))))))))))
