@@ -176,9 +176,9 @@ export const dashboardLayoutFetched = createAction<
 >("metabase/dashboard/DASHBOARD_LAYOUT_FETCHED");
 
 /**
- * Hands a dashboard that was just loaded to the dashboard page that opens next, so the page does not request it again.
- * Null takes it back.
+ * Hands a dashboard that was just loaded to the dashboard page that the next navigation opens, so the page does not request it again.
+ * It is dropped when a dashboard load ends, or at the navigation after that one.
  */
-export const setPrefetchedDashboard = createAction<Dashboard | null>(
+export const setPrefetchedDashboard = createAction<Dashboard>(
   "metabase/dashboard/SET_PREFETCHED_DASHBOARD",
 );

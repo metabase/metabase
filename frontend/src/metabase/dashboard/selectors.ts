@@ -460,7 +460,7 @@ export const getIsNavigatingBackToDashboard = (state: State) =>
   state.dashboard.isNavigatingBackToDashboard;
 
 export const getPrefetchedDashboard = (state: State) =>
-  state.dashboard.prefetchedDashboard;
+  state.dashboard.prefetchedDashboard?.dashboard;
 
 export const getIsDirty = createSelector(
   [getDashboard, getDashcards],

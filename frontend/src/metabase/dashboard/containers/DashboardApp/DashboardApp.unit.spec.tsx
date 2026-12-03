@@ -201,7 +201,10 @@ function renderDashboardApp({
       storeInitialState: {
         currentUser,
         dashboard: createMockDashboardState({
-          prefetchedDashboard: isPrefetched ? mockDashboard : null,
+          // The page opens with the first location the router reports.
+          prefetchedDashboard: isPrefetched
+            ? { dashboard: mockDashboard, isNavigationPending: true }
+            : null,
         }),
         entities: createMockEntitiesState({
           databases: [TEST_DATABASE_WITH_ACTIONS],

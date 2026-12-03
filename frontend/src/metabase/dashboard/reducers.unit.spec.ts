@@ -1,5 +1,6 @@
 import { createMockStoreDashboard } from "__support__/state";
 import { INITIALIZE, initialize, reset } from "metabase/redux/dashboard";
+import { LOCATION_CHANGE } from "metabase/router";
 import type { DashCardVisualizationSettings } from "metabase-types/api";
 import {
   createMockCard,
@@ -575,9 +576,14 @@ describe("dashboard reducers", () => {
     });
     const handedOverState = () =>
       reducer(undefined, setPrefetchedDashboard(dashboard));
+    const locationChange = (pathname: string) => ({
+      type: LOCATION_CHANGE,
+      payload: { pathname, search: "", hash: "", state: undefined, key: "t" },
+    });
 
     it("holds the dashboard that was handed over", () => {
-      expect(handedOverState().prefetchedDashboard).toEqual(dashboard);
+      const state = handedOverState();
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
     });
 
     it.each([
@@ -585,11 +591,23 @@ describe("dashboard reducers", () => {
       { name: "initializes", action: initialize() },
     ])("keeps it when the dashboard page $name", ({ action }) => {
       const state = reducer(handedOverState(), action);
-      expect(state.prefetchedDashboard).toEqual(dashboard);
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
     });
 
-    it("forgets it when it is taken back", () => {
-      const state = reducer(handedOverState(), setPrefetchedDashboard(null));
+    it("keeps it through the navigation that opens the dashboard page, whatever address the router reports", () => {
+      const state = reducer(
+        handedOverState(),
+        locationChange("/metabase/dashboard/5"),
+      );
+      expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+    });
+
+    it("forgets it at the navigation after the one that opens the page", () => {
+      const openedState = reducer(
+        handedOverState(),
+        locationChange("/dashboard/5/no-such-page"),
+      );
+      const state = reducer(openedState, locationChange("/dashboard/5"));
       expect(state.prefetchedDashboard).toBeNull();
     });
 
@@ -597,7 +615,9 @@ describe("dashboard reducers", () => {
       { name: "succeeds", type: fetchDashboard.fulfilled.type },
       { name: "fails", type: fetchDashboard.rejected.type },
     ])("forgets it when a dashboard load $name", ({ type }) => {
-      const state = prefetchedDashboard(dashboard, { type });
+      const state = prefetchedDashboard(handedOverState().prefetchedDashboard, {
+        type,
+      });
       expect(state).toBeNull();
     });
   });

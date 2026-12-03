@@ -26,8 +26,10 @@ import {
 } from "metabase/redux/query-builder";
 import type {
   DashboardLinkTargets,
+  DashboardState,
   StoreDashboard,
 } from "metabase/redux/store/dashboard";
+import { LOCATION_CHANGE } from "metabase/router";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   Card,
@@ -136,16 +138,24 @@ export const isNavigatingBackToDashboard = handleActions(
   INITIAL_DASHBOARD_STATE.isNavigatingBackToDashboard,
 );
 
-export const prefetchedDashboard = createReducer<Dashboard | null>(
-  INITIAL_DASHBOARD_STATE.prefetchedDashboard,
-  (builder) => {
-    builder
-      .addCase(setPrefetchedDashboard, (_state, { payload }) => payload)
-      // It is for one load only, so a later visit requests the dashboard again.
-      .addCase(fetchDashboard.fulfilled, () => null)
-      .addCase(fetchDashboard.rejected, () => null);
-  },
-);
+export const prefetchedDashboard = createReducer<
+  DashboardState["prefetchedDashboard"]
+>(INITIAL_DASHBOARD_STATE.prefetchedDashboard, (builder) => {
+  builder
+    .addCase(setPrefetchedDashboard, (_state, { payload }) => ({
+      dashboard: payload,
+      isNavigationPending: true,
+    }))
+    // It is for one load only, so a later visit requests the dashboard again.
+    .addCase(fetchDashboard.fulfilled, () => null)
+    .addCase(fetchDashboard.rejected, () => null)
+    // It lasts through the navigation that opens the page, and the next one ends it if no load took it.
+    .addCase(LOCATION_CHANGE, (state) =>
+      state?.isNavigationPending
+        ? { ...state, isNavigationPending: false }
+        : null,
+    );
+});
 
 export const isAddParameterPopoverOpen = handleActions(
   {

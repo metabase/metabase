@@ -209,7 +209,7 @@ export const DashboardApp = () => {
     <ErrorBoundary message={error}>
       <DashboardContextProvider
         dashboardId={dashboardId}
-        prefetchedDashboard={prefetchedDashboard ?? undefined}
+        prefetchedDashboard={prefetchedDashboard}
         parameterQueryParams={parameterQueryParams}
         autoScrollToDashcardId={autoScrollToDashcardId}
         reportAutoScrolledToDashcard={reportAutoScrolledToDashcard}
