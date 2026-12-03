@@ -2949,16 +2949,3 @@
               :filters (is (contains? search.config/filters nested))
               :vector-search (is (contains? vector-keys nested))
               (is (= 1 (count path))))))))))
-
-(deftest deprecated-parameter-usage-test
-  (let [calls (atom [])]
-    (mt/with-dynamic-fn-redefs [analytics/inc! (fn [& args] (swap! calls conj args))
-                                search/search (constantly {:data [], :total 0, :engine "test"})]
-      (mt/user-http-request :crowberto :get 200 "search" :q "bird" :models "card"
-                            :ids 1 :display_type "table")
-      (is (= #{[:metabase-search/deprecated-parameter {:param "ids"}]
-               [:metabase-search/deprecated-parameter {:param "display_type"}]}
-             (into #{} (comp (filter #(= :metabase-search/deprecated-parameter (first %))) (map vec)) @calls)))
-      (reset! calls [])
-      (mt/user-http-request :crowberto :get 200 "search" :q "bird")
-      (is (not-any? #(= :metabase-search/deprecated-parameter (first %)) @calls)))))

@@ -226,8 +226,7 @@
    [:vector_search_explain               {:optional true, :openapi/hidden true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
    [:verified                            {:optional true} [:maybe true?]]
-   [:ids {:optional true}
-    [:maybe {:json-schema/deprecated true} (ms/QueryVectorOf ms/PositiveInt)]]
+   [:ids                                 {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
    [:include_metadata                    {:default false} [:maybe :boolean]]])
@@ -277,9 +276,6 @@
 (defn- params->search-context
   "Build a search context from decoded search or debug query parameters."
   [params]
-  (doseq [param [:ids :display_type]
-          :when (contains? params param)]
-    (analytics/inc! :metabase-search/deprecated-parameter {:param (name param)}))
   (search/search-context
    (reduce-kv (fn [options param value]
                 (if (http-only-params param)

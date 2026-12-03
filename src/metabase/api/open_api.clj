@@ -131,7 +131,6 @@
    [:name        string?]
    [:in          ::parameter.in]
    [:description {:optional true} :string]
-   [:deprecated  {:optional true} :boolean]
    [:required    :boolean]
    [:schema      ::parameter.schema]])
 

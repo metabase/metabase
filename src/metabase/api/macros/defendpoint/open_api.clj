@@ -174,12 +174,11 @@
                             ;; optional if flagged so, or if it carries a `:default` (a defaulted param is
                             ;; safe to omit, so it shouldn't be advertised as required)
                             optional? (or (:optional schema) (contains? schema :default))]]
-      (cond-> {:in       (in-fn k)
-               :name     (u/qualified-name k)
-               :required (and (contains? required k) (not optional?))
-               :schema   (dissoc schema :optional :description :deprecated)}
-        (:description schema) (assoc :description (str (:description schema)))
-        (contains? schema :deprecated) (assoc :deprecated (:deprecated schema))))))
+      (cond-> {:in          (in-fn k)
+               :name        (u/qualified-name k)
+               :required    (and (contains? required k) (not optional?))
+               :schema      (dissoc schema :optional :description)}
+        (:description schema) (assoc :description (str (:description schema)))))))
 
 (def ^:private default-response-schema
   "Default response schema for OpenAPI endpoints. This is used when the endpoint does not specify a response schema."
