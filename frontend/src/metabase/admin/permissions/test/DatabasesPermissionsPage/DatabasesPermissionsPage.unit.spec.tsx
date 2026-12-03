@@ -20,7 +20,10 @@ import { delay } from "__support__/utils";
 import { DataPermissionsPage } from "metabase/admin/permissions/pages/DataPermissionsPage/DataPermissionsPage";
 import { DatabasesPermissionsPage } from "metabase/admin/permissions/pages/DatabasePermissionsPage/DatabasesPermissionsPage";
 import { getBeforeUnloadUnsavedMessage } from "metabase/common/hooks/use-before-unload";
-import { PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES } from "metabase/plugins";
+import {
+  PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES,
+  reinitialize,
+} from "metabase/plugins";
 import { Route } from "metabase/router";
 import { setLocalization } from "metabase/utils/i18n";
 import { defer } from "metabase/utils/promise";
@@ -28,6 +31,7 @@ import {
   DataPermission,
   DataPermissionValue,
   type Database,
+  type EnterpriseSettings,
   type Group,
   type PermissionsGraph,
 } from "metabase-types/api";
@@ -63,6 +67,8 @@ interface SetupOpts {
   databases?: Database[];
   initialRoute?: string;
   groups?: Omit<Group, "members">[];
+  permissionsByGroupId?: Parameters<typeof setupPermissionsGraphEndpoints>[2];
+  settings?: Partial<EnterpriseSettings>;
 }
 
 const setup = async ({
@@ -72,9 +78,11 @@ const setup = async ({
   databases = [TEST_DATABASE],
   initialRoute = `/admin/permissions/data/database/${databases[0].id}`,
   groups = TEST_GROUPS,
+  permissionsByGroupId,
+  settings,
 }: SetupOpts = {}) => {
   setupDatabasesEndpoints(databases);
-  setupPermissionsGraphEndpoints(groups, databases);
+  setupPermissionsGraphEndpoints(groups, databases, permissionsByGroupId);
   setupGroupsEndpoint(groups);
 
   const databaseMetadata = defer<Database>();
@@ -115,6 +123,7 @@ const setup = async ({
       storeInitialState: {
         settings: mockSettings({
           "show-updated-permission-modal": showUpdatedPermissionModal,
+          ...settings,
         }),
       },
     },
@@ -295,6 +304,187 @@ describe("DatabasesPermissionsPage", () => {
       const mockEvent = callMockEvent(mockEventListener, "beforeunload");
       expect(mockEvent.preventDefault).not.toHaveBeenCalled();
       expect(mockEvent.returnValue).toBe(undefined);
+    });
+  });
+
+  describe("transforms permission", () => {
+    const ALL_USERS_GROUP = createMockGroup({
+      id: 1,
+      name: "All Users",
+      magic_group_type: "all-internal-users",
+    });
+    const MARKETING_GROUP = createMockGroup({ id: 3, name: "Marketing" });
+    const GROUPS = [
+      ALL_USERS_GROUP,
+      createMockGroup({
+        id: 2,
+        name: "Administrators",
+        magic_group_type: "admin",
+      }),
+      MARKETING_GROUP,
+    ];
+    const TOKEN_FEATURES = createMockTokenFeatures({
+      advanced_permissions: true,
+      "transforms-basic": true,
+    });
+
+    beforeEach(() => {
+      mockSettings({ "token-features": TOKEN_FEATURES });
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+    });
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    const setupTransforms = (initialRoute: string) =>
+      setup({
+        initialRoute,
+        groups: GROUPS,
+        settings: {
+          "transforms-enabled": true,
+          "token-features": TOKEN_FEATURES,
+        },
+        permissionsByGroupId: {
+          // All Users can't write queries yet, so transforms are out of reach
+          [ALL_USERS_GROUP.id]: {
+            [DataPermission.CREATE_QUERIES]: DataPermissionValue.NO,
+            [DataPermission.TRANSFORMS]: DataPermissionValue.NO,
+          },
+          [MARKETING_GROUP.id]: {
+            [DataPermission.TRANSFORMS]: DataPermissionValue.NO,
+          },
+        },
+      });
+
+    function getPermissionSelect(groupName: string, columnName: string) {
+      const table = screen.getByTestId("permission-table");
+      const columnIndex = within(table)
+        .getAllByRole("columnheader")
+        .findIndex((header) => header.textContent?.startsWith(columnName));
+      const row = within(table).getByRole("row", {
+        name: new RegExp(groupName),
+      });
+      const cell = within(row).getAllByRole("cell")[columnIndex];
+      return within(cell).getByTestId("permissions-select");
+    }
+
+    async function changePermission(
+      groupName: string,
+      columnName: string,
+      value: string,
+    ) {
+      await userEvent.click(getPermissionSelect(groupName, columnName));
+      await userEvent.click(
+        await within(await screen.findByRole("dialog")).findByText(value),
+      );
+    }
+
+    it("shows the Transforms column at the database level only", async () => {
+      await setupTransforms(
+        `/admin/permissions/data/database/${TEST_DATABASE.id}/schema/PUBLIC`,
+      );
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Create queries/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("columnheader", { name: /Transforms/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("enables the transforms permission once the group can write native queries, and saves it", async () => {
+      fetchMock.put("path:/api/permissions/graph", (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          typeof body !== "object" ||
+          body === null ||
+          !("revision" in body) ||
+          typeof body.revision !== "number"
+        ) {
+          throw new Error("The saved permissions graph has no revision");
+        }
+        return { ...body, revision: body.revision + 1 };
+      });
+      await setupTransforms(
+        `/admin/permissions/data/database/${TEST_DATABASE.id}`,
+      );
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Create queries/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("columnheader", { name: /Transforms/ }),
+      ).toBeInTheDocument();
+
+      const allUsersTransforms = getPermissionSelect("All Users", "Transforms");
+      expect(allUsersTransforms).toHaveTextContent("No");
+      expect(allUsersTransforms).toHaveAttribute("aria-disabled", "true");
+      expect(getPermissionSelect("Marketing", "Transforms")).toHaveAttribute(
+        "aria-disabled",
+        "false",
+      );
+
+      await changePermission(
+        "All Users",
+        "Create queries",
+        "Query builder and native",
+      );
+      expect(getPermissionSelect("All Users", "Transforms")).toHaveAttribute(
+        "aria-disabled",
+        "false",
+      );
+
+      await changePermission("All Users", "Transforms", "Yes");
+      expect(getPermissionSelect("All Users", "Transforms")).toHaveTextContent(
+        "Yes",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save changes" }),
+      );
+      await userEvent.click(
+        await within(await screen.findByRole("dialog")).findByRole("button", {
+          name: "Yes",
+        }),
+      );
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.called("path:/api/permissions/graph", {
+            method: "PUT",
+          }),
+        ).toBe(true),
+      );
+      const [saveCall] = fetchMock.callHistory.calls(
+        "path:/api/permissions/graph",
+        { method: "PUT" },
+      );
+      const savedGraph: unknown = JSON.parse(String(saveCall.options.body));
+      expect(savedGraph).toEqual(
+        expect.objectContaining({
+          groups: {
+            [ALL_USERS_GROUP.id]: expect.objectContaining({
+              [TEST_DATABASE.id]: expect.objectContaining({
+                [DataPermission.CREATE_QUERIES]:
+                  DataPermissionValue.QUERY_BUILDER_AND_NATIVE,
+                [DataPermission.TRANSFORMS]: DataPermissionValue.YES,
+              }),
+            }),
+          },
+        }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Save changes" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(getPermissionSelect("All Users", "Transforms")).toHaveTextContent(
+        "Yes",
+      );
+      expect(getPermissionSelect("Marketing", "Transforms")).toHaveTextContent(
+        "No",
+      );
     });
   });
 

@@ -1418,6 +1418,28 @@
               (is (= expected-keys
                      (set (keys db)))))))))))
 
+(deftest databases-list-transforms-permissions-test
+  (testing "GET /api/database gives each Database the transforms permission that the current user has on it"
+    (mt/with-temp [:model/Database         {granted-id :id} {}
+                   :model/Database         {denied-id :id}  {}
+                   :model/PermissionsGroup {group-id :id}   {}
+                   :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-data-analyst-role! (mt/user->id :rasta)
+          (doseq [db-id [granted-id denied-id]]
+            (data-perms/set-database-permission! group-id db-id :perms/view-data :unrestricted)
+            (data-perms/set-database-permission! group-id db-id :perms/create-queries :query-builder-and-native))
+          (data-perms/set-database-permission! group-id granted-id :perms/transforms :yes)
+          (data-perms/set-database-permission! group-id denied-id :perms/transforms :no)
+          (let [dbs (->> (mt/user-http-request :rasta :get 200 "database")
+                         :data
+                         (filter (comp #{granted-id denied-id} :id))
+                         (map (juxt :id :transforms_permissions))
+                         (into {}))]
+            (is (= {granted-id "write"
+                    denied-id  "none"}
+                   dbs))))))))
+
 (defn- database-list-call-count
   "The number of app-db queries a `GET /api/database` by Rasta makes once its caches are warm."
   []
