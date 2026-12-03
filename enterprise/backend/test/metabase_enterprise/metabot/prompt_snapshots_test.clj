@@ -5,6 +5,10 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   ;; Loaded here so that the EE implementation is registered before [[do-with-oss-prompt-snapshots!]] copies the
+   ;; registry. Without it, a turn inside that helper loads the namespace, and the helper then restores a registry
+   ;; that has no EE implementation.
+   [metabase-enterprise.metabot.prompt-snapshots]
    [metabase.app-db.encryption :as mdb.encryption]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
