@@ -1,5 +1,5 @@
 import { b64url_to_utf8, utf8_to_b64url } from "metabase/utils/encoding";
-import { isObject } from "metabase-types/guards";
+import { isRecord } from "metabase-types/guards";
 
 /* Stored settings live in the URL hash as base64url JSON. */
 
@@ -17,7 +17,7 @@ export const decodeSettings = (hash: string): Record<string, unknown> => {
   }
   try {
     const decoded: unknown = JSON.parse(b64url_to_utf8(hash));
-    return isObject(decoded) && !Array.isArray(decoded) ? decoded : {};
+    return isRecord(decoded) ? decoded : {};
   } catch {
     return {};
   }

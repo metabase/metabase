@@ -3,6 +3,7 @@ import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery, readBaseQuery } from "../base-query";
 import { parseDateRange } from "../date-range";
+import { isDisplayColors, isDisplaySettings } from "../display-settings";
 import { isAnalysisDrill } from "../drills/drill";
 
 import type {
@@ -39,6 +40,16 @@ export const getCommonSettings = (
   granularity: {
     getDefault: () => granularity[0],
     isValid: (_context, settings) => isOneOf(granularity, settings.granularity),
+  },
+  "display.settings": {
+    getDefault: () => ({}),
+    isValid: (_context, settings) =>
+      isDisplaySettings(settings["display.settings"]),
+  },
+  "display.colors": {
+    getDefault: () => ({}),
+    isValid: (_context, settings) =>
+      isDisplayColors(settings["display.colors"]),
   },
   drill: {
     getDefault: () => null,

@@ -14,6 +14,7 @@ import { getCommonSettings } from "./common-settings";
 import {
   getAxisTitleSettings,
   getPercentColumnSettings,
+  getSeriesColorSlot,
   getSeriesSettings,
 } from "./series-settings";
 import type { AnalysisConfig, CommonSettingsOptions } from "./types";
@@ -79,7 +80,11 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
     return {
       "graph.dimensions": [PERIODS_COLUMN],
       "graph.metrics": [PEOPLE_COLUMN],
-      ...getSeriesSettings(PEOPLE_COLUMN, t`People`),
+      ...getSeriesSettings(
+        PEOPLE_COLUMN,
+        t`People`,
+        settings["display.colors"],
+      ),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
       ...getAxisTitleSettings({
         x: settings.granularity === "week" ? t`Weeks active` : t`Days active`,
@@ -87,6 +92,7 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       }),
     };
   },
+  getColorSlots: (settings) => [getSeriesColorSlot(settings["display.colors"])],
   isDrillValid: isHabitDrillValid,
   describeDrill: ({ granularity }, drill) => {
     const periods = getDrillPeriods(drill);

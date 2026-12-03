@@ -3,13 +3,16 @@ import _ from "underscore";
 
 import { useLocation, useNavigate } from "metabase/router";
 
-import { UNSAVED_SETTING_KEYS } from "./constants";
+import { DISPLAY_SETTING_KEYS, UNSAVED_SETTING_KEYS } from "./constants";
 import { decodeSettings, encodeSettings } from "./url-state";
 
 const NO_SETTINGS: Record<string, unknown> = {};
 
 const omitUnsaved = (settings: Record<string, unknown>) =>
   _.omit(settings, ...UNSAVED_SETTING_KEYS);
+
+const omitDisplay = (settings: Record<string, unknown>) =>
+  _.omit(settings, ...DISPLAY_SETTING_KEYS);
 
 type UseStoredSettingsResult<TSettings> = {
   /**
@@ -19,6 +22,11 @@ type UseStoredSettingsResult<TSettings> = {
   storedSettings: Record<string, unknown>;
   /** Whether the stored settings differ from the saved ones. */
   hasUnsavedChanges: boolean;
+  /**
+   * Whether an unsaved change is to more than the chart's display, so the
+   * analysis no longer runs what was saved.
+   */
+  hasUnsavedQueryChanges: boolean;
   onChangeSettings: (changes: Partial<TSettings>) => void;
 };
 
@@ -49,6 +57,10 @@ export const useStoredSettings = <TSettings>(
   const hasUnsavedChanges = !_.isEqual(
     omitUnsaved(storedSettings),
     omitUnsaved(savedSettings),
+  );
+  const hasUnsavedQueryChanges = !_.isEqual(
+    omitDisplay(omitUnsaved(storedSettings)),
+    omitDisplay(omitUnsaved(savedSettings)),
   );
   // Whether `settings` are the saved ones, with no unsaved setting set, so the
   // hash can be empty.
@@ -89,6 +101,7 @@ export const useStoredSettings = <TSettings>(
   return {
     storedSettings,
     hasUnsavedChanges,
+    hasUnsavedQueryChanges,
     onChangeSettings: handleChangeSettings,
   };
 };

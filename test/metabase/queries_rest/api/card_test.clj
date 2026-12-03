@@ -6662,6 +6662,22 @@
           (refuse! 1)
           (is (= (refuse! 2) (refuse! 6))))))))
 
+(defn- orders-habit-analysis
+  "A Habit analysis of the orders table, as a request sends it."
+  []
+  (let [mp         (mt/metadata-provider)
+        base-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        column-key (fn [column-name]
+                     (lib.metadata.column/column-unique-key
+                      (m/find-first (comp #{column-name} :name) (lib/returned-columns base-query))))]
+    {:kind              "habit"
+     :base_query        base-query
+     :date_range        "past100years"
+     :columns.person    (column-key "USER_ID")
+     :columns.timestamp (column-key "CREATED_AT")
+     :habit.values      "count"
+     :granularity       "day"}))
+
 (deftest product-analysis-test
   (mt/with-full-data-perms-for-all-users!
     (mt/with-model-cleanup [:model/Card]
@@ -6743,3 +6759,45 @@
                      :status "completed"}
                     (mt/user-http-request :crowberto :post 202
                                           (format "card/%d/query" id))))))))))
+
+(deftest product-analysis-display-settings-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [;; A column setting's key is JSON, which may hold a `/`.
+            column-setting (keyword "[\"ref\",[\"field\",1,{\"base-type\":\"type/Integer\"}]]")
+            display        {:display.settings {:graph.show_values true
+                                               :graph.goal_value  5
+                                               :column_settings   {column-setting {:number_style "percent"}}}
+                            :display.colors   {:series "#EF8C8C"
+                                               :step.0 "#509EE3"}}
+            analysis       (merge (orders-habit-analysis) display)
+            display-of     (fn [card]
+                             (select-keys (:product_analysis card) (keys display)))
+            created        (mt/user-http-request :crowberto :post 200 "card"
+                                                 (-> (card-with-name-and-query (mt/random-name) {})
+                                                     (dissoc :dataset_query)
+                                                     (assoc :type "product-analysis"
+                                                            :product_analysis analysis)))
+            card-url       (str "card/" (:id created))
+            fetch-display  #(display-of (mt/user-http-request :crowberto :get 200 card-url))]
+        (testing "a new card keeps the display settings, with the keys inside them as they were sent"
+          (is (= display (display-of created)))
+          (is (= display (fetch-display))))
+        (testing "an update replaces them"
+          (let [new-display {:display.settings {:graph.show_values false}
+                             :display.colors   {}}]
+            (is (= new-display
+                   (display-of (mt/user-http-request :crowberto :put 200 card-url
+                                                     {:product_analysis (merge analysis new-display)}))))
+            (is (= new-display (fetch-display)))))
+        (testing "they aren't required"
+          (mt/user-http-request :crowberto :put 200 card-url
+                                {:product_analysis (apply dissoc analysis (keys display))})
+          (is (= {} (fetch-display))))
+        (testing "a color that isn't a string is dropped"
+          (mt/user-http-request :crowberto :put 200 card-url
+                                {:product_analysis (assoc analysis :display.colors {:series 1, :step.0 "#509EE3"})})
+          (is (= {:step.0 "#509EE3"} (:display.colors (fetch-display)))))
+        (testing "they don't change the card's query"
+          (is (=? {:status "completed"}
+                  (mt/user-http-request :crowberto :post 202 (str card-url "/query")))))))))

@@ -7,11 +7,17 @@ import type { ColumnUniqueKey, FilterClause, Query } from "./query/types";
  * What the product analytics planner builds an analysis's query from: a saved
  * analysis, with its base query and event as `Lib` values, and an optional
  * drill, which isn't saved. The date range is a filter in the base query.
- * Habit only counts people, so the planner doesn't read `counting` yet.
+ * Habit only counts people, so the planner doesn't read `counting` yet. The
+ * display settings change the chart, not the query.
  */
 export type AnalysisState = Omit<
   ProductAnalysis,
-  "base_query" | "date_range" | "counting" | "habit.active"
+  | "base_query"
+  | "date_range"
+  | "counting"
+  | "display.settings"
+  | "display.colors"
+  | "habit.active"
 > & {
   /** A query on the event table, with the analysis's filters and date range. */
   base_query: Query;

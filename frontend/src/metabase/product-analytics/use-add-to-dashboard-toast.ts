@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { useToast } from "metabase/common/hooks";
 import { useLocation, useNavigate } from "metabase/router";
+import { isRecord } from "metabase-types/guards";
 
 const JUST_CREATED_KEY = "productAnalysisJustCreated";
 
@@ -15,6 +16,20 @@ export const JUST_CREATED_STATE = { [JUST_CREATED_KEY]: true };
 
 export const isJustCreated = (state: unknown): boolean =>
   typeof state === "object" && state !== null && JUST_CREATED_KEY in state;
+
+const DISPLAY_OPEN_KEY = "productAnalysisDisplayOpen";
+
+/**
+ * `JUST_CREATED_STATE` for an analysis saved with its display panel open, so
+ * the saved page opens it too.
+ */
+export const JUST_CREATED_WITH_DISPLAY_STATE = {
+  ...JUST_CREATED_STATE,
+  [DISPLAY_OPEN_KEY]: true,
+};
+
+export const isJustCreatedWithDisplay = (state: unknown): boolean =>
+  isJustCreated(state) && isRecord(state) && DISPLAY_OPEN_KEY in state;
 
 /**
  * Right after a new analysis is saved, shows the query builder's "Saved" toast

@@ -1,3 +1,4 @@
+import type { VisualizationSettings } from "./card";
 import type { ColumnUniqueKey, DatasetQuery, JsFilterClause } from "./query";
 
 export const PRODUCT_ANALYTICS_KINDS = ["habit"] as const;
@@ -34,6 +35,13 @@ type CommonProductAnalysis = {
   granularity: ProductAnalysisGranularity;
   "columns.person": ColumnUniqueKey;
   "columns.timestamp": ColumnUniqueKey;
+  /**
+   * The chart settings the user changed. The ones the analysis derives from
+   * its other settings aren't among them.
+   */
+  "display.settings": VisualizationSettings;
+  /** The colors the user picked, by the key of the analysis's color slot. */
+  "display.colors": Record<string, string>;
 };
 
 export type HabitAnalysis = CommonProductAnalysis & {

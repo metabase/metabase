@@ -3,8 +3,10 @@ import { useRef } from "react";
 import S from "./ResizeHandle.module.css";
 
 type ResizeHandleProps = {
-  /** Positions the strip on the panel's right edge. */
+  /** Positions the strip on the panel's edge. */
   className: string;
+  /** The edge of the panel the strip is on. */
+  edge: "left" | "right";
   /** The width when a drag starts. */
   getWidth: () => number;
   minWidth: number;
@@ -12,9 +14,10 @@ type ResizeHandleProps = {
   onResize: (width: number) => void;
 };
 
-/** A strip on a panel's right edge. Dragging it sets the panel's width. */
+/** A strip on a panel's edge. Dragging it sets the panel's width. */
 export const ResizeHandle = ({
   className,
+  edge,
   getWidth,
   minWidth,
   maxWidth,
@@ -37,7 +40,9 @@ export const ResizeHandle = ({
       onPointerMove={(event) => {
         const dragStart = dragStartRef.current;
         if (dragStart !== null) {
-          const width = dragStart.width + event.clientX - dragStart.x;
+          const dragged = event.clientX - dragStart.x;
+          const width =
+            dragStart.width + (edge === "right" ? dragged : -dragged);
           onResize(Math.max(minWidth, Math.min(maxWidth, width)));
         }
       }}
