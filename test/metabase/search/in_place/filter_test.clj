@@ -182,9 +182,8 @@
                     base-search-query "card"
                     (merge default-search-ctx {:search-string "a string"})))))))
 
-;; both created at and last-edited-at use [[metabase.search.filter/date-range-filter-clause]]
-;; to generate the filter clause so for the full test cases, check [[metabase.search.filter-test/date-range-filter-clause-test]]
-;; these 2 tests are for checking the shape of the query
+;; These tests check the query shape. Full date boundary cases are in
+;; [[metabase.search.filter-test/date-range-filter-clause-test]].
 (deftest ^:parallel created-at-filter-test
   (testing "created-at filter"
     (is (= {:select [:*]

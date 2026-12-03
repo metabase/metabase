@@ -6,7 +6,7 @@
   - naive :hnsw -- too risky around under-fetching.
     An anti-correlated :verified filter empties its pool outright (final recall 0.0 where :brute-force
     scores 1.0), and even a half-selective filter halves it before the permission drop halves it again
-    ({:raw-count 10 :returned 6} against 20/16 for every other variant).
+    ({:raw-count 10, :returned 6} against 20/16 for every other variant).
   - :brute-force -- reliable, but poor asymptotic performance.
     Exact in every cell of the matrix, at the cost of computing distances over the whole filtered table.
     And because that cost tracks the filtered pool size, latency varies query-to-query with the filters --
@@ -477,11 +477,12 @@
          (testing "a half-selective filter compounds with permissions for the post-filtering strategy only"
            (let [created-by [(mt/user->id :crowberto)]]
              (testing "naive :hnsw under-fetches at the SQL stage, then again at the permission stage"
-               (is (= {:raw-count 10 :returned 6} (run! :hnsw :rasta :created-by created-by))))
+               (is (= {:raw-count 10, :returned 6} (run! :hnsw :rasta :filters {:creator-id created-by}))))
              (testing "filter-first and iterative variants under-fetch only at the permission stage"
                (doseq [variant [:brute-force :hnsw-iterative-relaxed :hnsw-iterative-strict]]
                  (testing variant
-                   (is (= {:raw-count 20 :returned 16} (run! variant :rasta :created-by created-by)))))))))))))
+                   (is (= {:raw-count 20, :returned 16}
+                          (run! variant :rasta :filters {:creator-id created-by})))))))))))))
 
 ;;;; graph approximation: a 32-d densely packed dataset where HNSW genuinely misses
 
