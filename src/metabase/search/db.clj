@@ -19,7 +19,6 @@
    [metabase.search.spec :as search.spec]
    [metabase.util :as u]
    [metabase.util.connection :as u.conn]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2])
@@ -174,9 +173,11 @@
 
 (mu/defn drop-search-index-table-if-exists!
   "Drop the search index table named `table-name` on `conn`, if it exists."
-  [conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-   table-name :- [:or :keyword :string]]
-  (t2/query conn (sql.helpers/drop-table :if-exists table-name)))
+  ([table-name :- [:or :keyword :string]]
+   (drop-search-index-table-if-exists! nil table-name))
+  ([conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table-name :- [:or :keyword :string]]
+   (t2/query conn (sql.helpers/drop-table :if-exists table-name))))
 
 (mu/defn drop-search-index-table!
   "Drop the search index table named `table-name` on `conn`, throwing if it is already gone."
@@ -242,14 +243,18 @@
 
 (mu/defn mysql-batch-upsert!
   "Upsert search index entries by `(model, model_id)`, replacing every other supplied column."
-  [table   :- [:or :keyword :string]
-   entries :- [:sequential SearchIndexRow]]
-  (when (seq entries)
-    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
-      (t2/query {:insert-into             table
-                 :values                  entries
-                 :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
-                                                     {:allow-subquery true})}))))
+  ([table   :- [:or :keyword :string]
+    entries :- [:sequential SearchIndexRow]]
+   (mysql-batch-upsert! nil table entries))
+  ([conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table   :- [:or :keyword :string]
+    entries :- [:sequential SearchIndexRow]]
+   (when (seq entries)
+     (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
+       (t2/query conn {:insert-into             table
+                       :values                  entries
+                       :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
+                                                           {:allow-subquery true})})))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."

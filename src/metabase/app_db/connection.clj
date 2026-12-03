@@ -700,12 +700,7 @@
   App-db transaction nesting is thread-local; without this isolation, Toucan treats the new connection as a
   nested savepoint and does not commit it independently."
   [^java.sql.Connection connection f]
-  (binding [t2.conn/*current-connectable* nil
-            *transaction-depth*           0
-            *before-commit-callbacks*      nil
-            *after-commit-callbacks*       nil
-            *transaction-state*            nil]
-    (t2.conn/do-with-transaction connection {} f)))
+  (call-outside-transaction #(t2.conn/do-with-transaction connection {} f)))
 
 ;;;; Unshared connections
 ;;;;

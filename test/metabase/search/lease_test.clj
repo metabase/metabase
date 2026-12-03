@@ -319,7 +319,7 @@
                                        :index_name index-name})))))))
         (is (true? (deref fence-held 5000 false)))
         ;; Let the database lease expire while the fenced transaction still owns the row lock.
-        (let [db-now      #(:now (t2/query-one ["SELECT CURRENT_TIMESTAMP AS now"]))
+        (let [db-now      #(:now (t2/query-one {:select [[[:current-timestamp] :now]]}))
               fence-taken (db-now)]
           (tu/poll-until 5000 (t/after? (db-now) (t/plus fence-taken lease-duration))))
         ;; Only the original owner needs to expire quickly. The contender must survive its lock wait.

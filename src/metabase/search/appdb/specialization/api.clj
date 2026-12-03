@@ -51,7 +51,7 @@
 
 (defmulti batch-upsert!
   "Insert or update multiple entries in the index table, on `conn`."
-  {:arglists '([conn table-name entries])}
+  {:arglists '([table-name entries] [conn table-name entries])}
   db-type)
 
 (defmulti extra-entry-fields

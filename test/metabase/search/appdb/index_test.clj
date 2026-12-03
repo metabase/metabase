@@ -21,7 +21,6 @@
    [metabase.search.lease :as search.lease]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
    [metabase.search.spec :as search.spec]
-   [metabase.search.task.search-index :as search.task]
    [metabase.search.test-util :as search.tu]
    [metabase.search.util :as u.search]
    [metabase.test :as mt]
@@ -58,7 +57,7 @@
            (search.index/rebuild-context :rebuild-destination)))))
 
 (deftest strict-document-construction-test
-  (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [_] (throw (ex-info "bad document" {})))]
+  (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [_ _] (throw (ex-info "bad document" {})))]
     (binding [search.ingestion/*fail-on-error* true]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bad document"
                             (into [] (#'search.ingestion/query->documents [{:id 1, :model "card"}])))))))
@@ -903,13 +902,13 @@
                          :display_data {} :legacy_input {} :archived false}]
         (try
           (search.index/create-table! pending-tbl)
-          (swap! @#'search.index/*indexes* assoc :pending pending-tbl)
+          (mc/swap! (search.index/indexes-handle) assoc :pending pending-tbl)
           (with-redefs [specialization/batch-upsert!
                         (fn [conn table entries]
                           (if (= table pending-tbl)
                             ;; Cause a real PostgreSQL statement error, which leaves the transaction aborted unless
                             ;; safe-batch-upsert! rolls this attempt back to a savepoint.
-                            (t2/query conn ["SELECT * FROM search_index_intentionally_missing"])
+                            (t2/query conn {:select [:*], :from [:search_index_intentionally_missing]})
                             (real-upsert conn table entries)))]
             (let [result (search.lease/do-with-lease
                           (search.lease/coordinates :search.engine/appdb)
@@ -919,7 +918,7 @@
           (is (= 1 (t2/count active-tbl :model "card" :model_id "savepoint-regression"))
               "the successful active write commits despite the skipped pending write")
           (finally
-            (swap! @#'search.index/*indexes* dissoc :pending)
+            (mc/swap! (search.index/indexes-handle) dissoc :pending)
             (#'search.index/drop-table! pending-tbl)))))))
 
 (deftest when-index-created

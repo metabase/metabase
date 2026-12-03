@@ -304,8 +304,9 @@
   ;; must never run on a caller's ambient transaction (it would implicitly commit it on H2 and MySQL).
   (search.lease/do-with-ddl-connection
    (fn [conn]
-     (specialization/with-table-creation-settings
-       #(search.db/create-search-index-table! conn table-name)))))
+     (t2/with-connection [_ conn]
+       (specialization/with-table-creation-settings
+         #(search.db/create-search-index-table! conn table-name))))))
 
 (defn- create-fresh-leased-pending!
   []

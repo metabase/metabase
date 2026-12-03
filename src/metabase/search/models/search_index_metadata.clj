@@ -86,9 +86,14 @@
 (mu/defn delete-non-active-index! :- :int
   "Delete the metadata rows for `index-name` unless it is the active index.
   Returns the number of rows deleted, using `conn` when provided."
-  ([engine version index-name]
+  ([engine     :- :keyword
+    version    :- :string
+    index-name :- [:or :string :keyword]]
    (delete-non-active-index! nil engine version index-name))
-  ([conn engine version index-name]
+  ([conn       :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    engine     :- :keyword
+    version    :- :string
+    index-name :- [:or :string :keyword]]
    (search.db/delete-non-active-index-metadata! conn engine version (i18n/site-locale-string) (name index-name))))
 
 (defn replace-pending!
