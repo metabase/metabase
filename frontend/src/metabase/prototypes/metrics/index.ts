@@ -176,7 +176,6 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
     group: "Iteration 3",
     Component: FiltersInPillPrototype,
   },
-  // Last, so /prototypes opens it.
   {
     id: "dimensions-variant",
     name: "Dimensions variant",
@@ -185,6 +184,7 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
     group: "Iteration 3",
     Component: DimensionsVariantPrototype,
   },
+  // Last, so /prototypes opens it.
   {
     id: "extended-mapping",
     name: "V3 extended mapping",
