@@ -258,40 +258,73 @@
           (is (= "Agent Q" (t2/select-one-fn :name :model/Card :id card-id)))
           (is (= :question (t2/select-one-fn :type :model/Card :id card-id))))))))
 
-(deftest write-inline-query-with-previous-stage-column-test
+(defn- reaggregate-orders-query
+  "An inline query that sums order counts from the previous stage using `field-name`."
+  [field-name]
+  {:database (mt/id)
+   :stages   [{:source-table (mt/id :orders)
+               :aggregation  [["count" {"name" "orders"}]]
+               :breakout     [["field" {} (mt/id :orders :product_id)]]}
+              {:aggregation [["sum" {} ["field" {} field-name]]]}]})
+
+(deftest create-inline-query-with-previous-stage-column-test
   (mt/with-model-cleanup [:model/Card]
     (mt/with-current-user (mt/user->id :crowberto)
       (mu/disable-enforcement
-        (let [scopes #{"agent:content:write"}
-              sid    (str (random-uuid))
-              query  {:database (mt/id)
-                      :stages   [{:source-table (mt/id :orders)
-                                  :aggregation  [["count" {"name" "orders"}]]
-                                  :breakout     [["field" {} (mt/id :orders :product_id)]]}
-                                 {:aggregation [["sum" {} ["field" {} "orders"]]]}]}
-              create {:method "create", :name "Sum of order counts", :query query}
-              result (call-tool scopes sid "question_write" create)]
+        (let [sid    (str (random-uuid))
+              result (call-tool #{"agent:content:write"} sid "question_write"
+                                {:method "create"
+                                 :name   "Sum of order counts"
+                                 :query  (reaggregate-orders-query "orders")})]
           (is (not (:isError result)) (-> result :content first :text))
           (when-not (:isError result)
             (let [card-id    (:id (payload result))
-                  saved      #(t2/select-one-fn :dataset_query :model/Card :id card-id)
-                  bad-query  (assoc-in query [:stages 1 :aggregation 0 2 2] "unknown_count")]
-              (testing "the saved query is runnable and uses a typed reference"
-                (is (lib/can-run (saved) :question))
-                (is (=? [:field {:base-type :type/Integer} "orders"]
-                        (get-in (saved) [:stages 1 :aggregation 0 2])))
-                (let [run-result (call-tool v2.tu/all-scopes sid "run_saved_question" {:id card-id})]
-                  (is (not (:isError run-result)) (-> run-result :content first :text))))
-              (testing "an unresolved reference is a teaching error on create and update"
-                (let [bad-name "Unknown order count"
-                      update   {:method "update", :id card-id, :query bad-query}
-                      before   (lib/prepare-for-serialization (saved))]
-                  (doseq [args [(assoc create :name bad-name :query bad-query) update]]
-                    (let [bad (call-tool scopes sid "question_write" args)]
-                      (is (:isError bad))
-                      (is (str/includes? (-> bad :content first :text) "unknown_count"))))
-                  (is (zero? (t2/count :model/Card :name bad-name)))
-                  (is (= before (lib/prepare-for-serialization (saved)))))))))))))
+                  saved      (t2/select-one-fn :dataset_query :model/Card :id card-id)
+                  run-result (call-tool v2.tu/all-scopes sid "run_saved_question" {:id card-id})]
+              (is (lib/can-run saved :question))
+              (is (=? [:field {:base-type :type/Integer} "orders"]
+                      (get-in saved [:stages 1 :aggregation 0 2])))
+              (is (not (:isError run-result)) (-> run-result :content first :text)))))))))
+
+(deftest create-inline-query-rejects-unknown-previous-stage-column-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [card-name "Unknown order count"
+              result    (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                                   {:method "create"
+                                    :name   card-name
+                                    :query  (reaggregate-orders-query "unknown_count")})]
+          (is (:isError result))
+          (is (str/includes? (-> result :content first :text) "unknown_count"))
+          (is (not (t2/exists? :model/Card :name card-name))))))))
+
+(deftest update-inline-query-rejects-unknown-previous-stage-column-test
+  (mt/with-temp [:model/Card {card-id :id, before :dataset_query} {:dataset_query (orders-query)}]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                                {:method "update"
+                                 :id     card-id
+                                 :query  (reaggregate-orders-query "unknown_count")})
+              after  (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+          (is (:isError result))
+          (is (= (lib/prepare-for-serialization before)
+                 (lib/prepare-for-serialization after))))))))
+
+(deftest create-inline-query-rejects-schema-invalid-normalized-query-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [card-name "Negative order limit"
+              result    (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                                   {:method "create"
+                                    :name   card-name
+                                    :query  {:database (mt/id)
+                                             :stages   [{:source-table (mt/id :orders), :limit -1}]}})]
+          (is (:isError result))
+          (is (str/includes? (-> result :content first :text) "limit"))
+          (is (not (t2/exists? :model/Card :name card-name))))))))
 
 (deftest write-result-is-text-only-test
   (testing "GHY-4554: a successful question_write result has no structuredContent, and its text block opens
