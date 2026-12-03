@@ -2509,6 +2509,7 @@
    :api  #{metabase.query-permissions.core metabase.query-permissions.schema}
    :uses #{api
            app-db
+           audit-app
            lib
            lib.be
            lib.metadata
