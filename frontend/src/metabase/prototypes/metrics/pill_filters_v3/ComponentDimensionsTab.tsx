@@ -767,6 +767,9 @@ function NewDimensionPanel({
   const [picks, setPicks] = useState<Record<string, string>>({});
   const isComplete =
     name.trim() !== "" && pills.every((pill) => picks[pill.id]);
+  const kind = pills
+    .map((pill) => kindOf(pill, picks[pill.id]))
+    .find((k) => k != null);
 
   return (
     <Stack gap="lg" h="100%">
@@ -790,8 +793,17 @@ function NewDimensionPanel({
               flex={1}
               placeholder="Pick its dimension"
               searchable
-              data={[...new Set(pill.dimensions.map((d) => d.label))]}
+              data={dimensionOptions(pill.dimensions, kind)}
               value={picks[pill.id] || null}
+              leftSection={
+                <Icon
+                  name={
+                    KIND_ICONS[kindOf(pill, picks[pill.id]) ?? kind ?? "string"]
+                  }
+                  size={14}
+                  c="text-secondary"
+                />
+              }
               onChange={(picked) => {
                 if (picked) {
                   setPicks((prev) => alignPicks(pills, prev, pill.id, picked));
@@ -826,7 +838,7 @@ const KIND_LABELS: Record<Kind, string> = {
 };
 
 /** A measure's dimensions of this type first, then the others, each with its type's icon. */
-function dimensionOptions(options: Dimension[], kind: Kind) {
+function dimensionOptions(options: Dimension[], kind: Kind | undefined) {
   const toItem = (candidate: Dimension) => ({
     value: candidate.label,
     label: candidate.label,
@@ -836,6 +848,9 @@ function dimensionOptions(options: Dimension[], kind: Kind) {
     (candidate, index) =>
       options.findIndex((other) => other.label === candidate.label) === index,
   );
+  if (kind == null) {
+    return unique.map(toItem);
+  }
   return [
     {
       group: `${KIND_LABELS[kind]} dimensions`,
