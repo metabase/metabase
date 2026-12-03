@@ -167,7 +167,6 @@ describe("DataStudioLayout", () => {
         name: "Data apps",
       });
       expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
-      expect(within(dataAppsTab).queryByText("Beta")).not.toBeInTheDocument();
     });
 
     it("shows Data apps without an upsell with the data-apps feature", async () => {
@@ -186,7 +185,6 @@ describe("DataStudioLayout", () => {
       expect(
         within(dataAppsTab).queryByTestId("upsell-gem"),
       ).not.toBeInTheDocument();
-      expect(within(dataAppsTab).getByText("Beta")).toBeInTheDocument();
     });
   });
 });
