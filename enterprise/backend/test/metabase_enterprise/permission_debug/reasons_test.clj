@@ -5,6 +5,7 @@
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
    [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
+   [metabase.collections.models.collection.root :as collection.root]
    [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
    [metabase.test :as mt]
@@ -538,3 +539,24 @@
         (is (= ["allow" "curate"] (answer (:id (collection/user->personal-collection user-id))))))
       (testing "someone else's personal collection"
         (is (= ["denied" "none"] (answer (:id (collection/user->personal-collection (mt/user->id :lucky))))))))))
+
+(deftest root-collection-access-verdict-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Sales"}
+                   :model/User {user-id :id} {}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}]
+      (let [answer (fn []
+                     (let [{:keys [decision reasons]} (debug :collection/read user-id "root")]
+                       [decision (-> reasons :collection :value) (group-values (:collection reasons))]))]
+        (testing "no access, as the person's own read of it says"
+          (is (= ["denied" "none" {"All Users" "none" "Sales" "none"}] (answer)))
+          (mt/user-http-request user-id :get 403 "collection/root"))
+        (testing "view"
+          (perms/grant-collection-read-permissions! group collection.root/root-collection)
+          (is (= ["allow" "view" {"All Users" "none" "Sales" "view"}] (answer)))
+          (is (false? (:can_write (mt/user-http-request user-id :get 200 "collection/root")))))
+        (testing "curate"
+          (perms/grant-collection-readwrite-permissions! group collection.root/root-collection)
+          (is (= ["allow" "curate" {"All Users" "none" "Sales" "curate"}] (answer)))
+          (is (true? (:can_write (mt/user-http-request user-id :get 200 "collection/root")))))))))

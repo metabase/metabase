@@ -51,6 +51,25 @@
                     (is (seq (:message response))))
                   (perms/grant-collection-readwrite-permissions! (perms/all-users-group) private-collection))))))))))
 
+(deftest permission-debug-root-collection-test
+  (testing "GET /api/ee/permission_debug with model_id=root"
+    (testing "explains the root collection for collection/read"
+      (is (=? {:model-type "collection"
+               :model-id   "root"
+               :reasons    {:collection {:collection-id nil}}}
+              (mt/user-http-request :crowberto :get 200 "ee/permission_debug"
+                                    :user_id (str (mt/user->id :rasta))
+                                    :model_id "root"
+                                    :action_type "collection/read"))))
+    (testing "is refused for every other action"
+      (doseq [action ["card/read" "card/query" "card/download-data" "dashboard/read" "dashboard/query"]]
+        (testing action
+          (is (= "Invalid Request."
+                 (mt/user-http-request :crowberto :get 400 "ee/permission_debug"
+                                       :user_id (str (mt/user->id :rasta))
+                                       :model_id "root"
+                                       :action_type action))))))))
+
 (deftest permission-debug-card-query-scenarios-test
   (testing "GET /api/ee/permission_debug for card/query scenarios"
     (mt/with-model-cleanup [:model/Collection]
