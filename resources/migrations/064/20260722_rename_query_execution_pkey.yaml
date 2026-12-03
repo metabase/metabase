@@ -9,7 +9,7 @@ databaseChangeLog:
       comment: Ensure query execution primary key has a consistent name
       dbms: postgresql
       preConditions:
-        # skip unless this schema's key is misnamed, since the lookup below reads every schema (GDGT-3496)
+        # the lookup below reads every schema, so it fails when several installs share the database (GDGT-3496)
         - onFail: MARK_RAN
         - sqlCheck:
             expectedResult: 1
@@ -17,9 +17,7 @@ databaseChangeLog:
               SELECT count(*)
                 FROM pg_catalog.pg_constraint con
                INNER JOIN pg_catalog.pg_class rel ON rel.oid = con.conrelid
-               INNER JOIN pg_catalog.pg_namespace nsp ON nsp.oid = rel.relnamespace
-               WHERE nsp.nspname = current_schema() AND rel.relname = 'query_execution'
-                 AND con.contype = 'p' AND con.conname <> 'query_execution_pkey'
+               WHERE rel.relname = 'query_execution' AND con.contype = 'p'
       changes:
         - sql:
             splitStatements: false
