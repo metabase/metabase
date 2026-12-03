@@ -7,13 +7,13 @@
    [metabase.api.common :as mb.api]
    [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.llm.settings :as llm.settings]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.ai :as metabot.ai]
    [metabase.metabot.api :as api]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.context :as metabot.context]
@@ -421,12 +421,12 @@
 
 (deftest conversation-title-generation-persists-title-test
   (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
-    (let [generate-title! #(#'conversation-title/generate! conversation-id "default" "Show orders by month")
+    (let [generate-title! #(#'conversation-title/generate! conversation-id {:audience :internal} "Show orders by month")
           stored-title    #(t2/select-one-fn :title :model/MetabotConversation :id conversation-id)]
-      (mt/with-dynamic-fn-redefs [metabot.self/call-llm-structured (constantly {:title "\"Orders by Month!\""})]
+      (mt/with-dynamic-fn-redefs [metabot.ai/call-llm! (constantly {:title "\"Orders by Month!\""})]
         (is (= "Orders by Month" (generate-title!)))
         (is (= "Orders by Month" (stored-title))))
-      (mt/with-dynamic-fn-redefs [metabot.self/call-llm-structured (constantly {:title "Different title"})]
+      (mt/with-dynamic-fn-redefs [metabot.ai/call-llm! (constantly {:title "Different title"})]
         (is (nil? (generate-title!)))
         (is (= "Orders by Month" (stored-title)))))))
 
@@ -434,10 +434,10 @@
   (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)
                                                                    :title   "Existing Title"}]
     (mt/with-dynamic-fn-redefs
-      [metabot.self/call-llm-structured (fn [& _]
-                                          (throw (ex-info "should not generate" {})))]
+      [metabot.ai/call-llm! (fn [& _]
+                              (throw (ex-info "should not generate" {})))]
       (is (= {:status :ready :title "Existing Title"}
-             (conversation-title/ensure-title! conversation-id "default" "Show orders by month")))
+             (conversation-title/ensure-title! conversation-id {:audience :internal} "Show orders by month")))
       (is (= {:status "ready" :title "Existing Title"}
              (conversation-title/title-status conversation-id))))))
 
@@ -446,12 +446,12 @@
     (let [gate       (promise)
           call-count (atom 0)]
       (mt/with-dynamic-fn-redefs
-        [metabot.self/call-llm-structured (fn [& _]
-                                            (swap! call-count inc)
-                                            @gate
-                                            {:title "Recovered Title"})]
-        (let [future-1 (conversation-title/submit! conversation-id "default" "Show orders by month")
-              future-2 (conversation-title/submit! conversation-id "default" "Use a different prompt")]
+        [metabot.ai/call-llm! (fn [& _]
+                                (swap! call-count inc)
+                                @gate
+                                {:title "Recovered Title"})]
+        (let [future-1 (conversation-title/submit! conversation-id {:audience :internal} "Show orders by month")
+              future-2 (conversation-title/submit! conversation-id {:audience :internal} "Use a different prompt")]
           (is (some? future-1))
           (is (identical? future-1 future-2))
           (is (= {:status "pending" :title nil}
@@ -1122,6 +1122,48 @@
             (is (= (streamed-message-id third-response)
                    (metabot.persistence/leaf-external-id conversation-id)))))))))
 
+(deftest agent-streaming-replaces-trailing-aborted-turn-test
+  (testing "resubmit whose parent points before an aborted turn replaces the aborted pair"
+    (with-mock-streaming-provider!
+      (fn []
+        (let [conversation-id (str (random-uuid))
+              first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                    (agent-request conversation-id "first"))
+              parent-1        (streamed-message-id first-response)]
+          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                (agent-request conversation-id "second (aborted)"
+                                               :parent_message_id parent-1))
+          (t2/update! :model/MetabotMessage
+                      :id (:id (last (filter #(= :assistant (:role %)) (conversation-rows conversation-id))))
+                      {:finished false})
+          (let [third-response (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                     (agent-request conversation-id "third"
+                                                                    :parent_message_id parent-1))
+                rows           (conversation-rows conversation-id)]
+            (is (= [:user :assistant] (map :role (filter :deleted_at rows))))
+            (is (= [:user :assistant :user :assistant] (map :role (remove :deleted_at rows))))
+            (is (= (streamed-message-id third-response)
+                   (metabot.persistence/leaf-external-id conversation-id)))))))))
+
+(deftest agent-streaming-keeps-in-flight-turn-test
+  (testing "resubmit whose parent points before still-streaming turn is rejected"
+    (with-mock-streaming-provider!
+      (fn []
+        (let [conversation-id (str (random-uuid))
+              first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                    (agent-request conversation-id "first"))
+              parent-1        (streamed-message-id first-response)]
+          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                (agent-request conversation-id "second (in flight)"
+                                               :parent_message_id parent-1))
+          (is (= 1 (t2/update! :model/MetabotMessage
+                               :id (:id (last (filter #(= :assistant (:role %)) (conversation-rows conversation-id))))
+                               {:finished nil})))
+          (mt/user-http-request :rasta :post 409 "metabot/agent-streaming"
+                                (agent-request conversation-id "third"
+                                               :parent_message_id parent-1))
+          (is (empty? (filter :deleted_at (conversation-rows conversation-id)))))))))
+
 (deftest agent-streaming-retry-test
   (testing "retry_message_id regenerates the response without inserting a new user row"
     (with-mock-streaming-provider!
@@ -1259,7 +1301,7 @@
                                                    :parent_message_id parent-id))
               (is (= [[conversation-id "first prompt"]
                       [conversation-id "first prompt"]]
-                     (mapv (fn [[conversation-id _profile-id message]]
+                     (mapv (fn [[conversation-id _audience message]]
                              [conversation-id message])
                            @title-requests))))))))))
 
@@ -1597,8 +1639,8 @@
   (testing "Native queries are properly adjusted"
     (let [mp (mt/metadata-provider)
           native (lib/native-query mp "select * from orders")
-          ;; existing usage -- do not use going forward
-          legacy #_{:clj-kondo/ignore [:deprecated-var]} (lib.convert/->legacy-MBQL native)
+          ;; legacy MBQL, written by hand: this test is about upgrading it
+          legacy {:database (mt/id), :type :native, :native {:query "select * from orders"}}
           items  [{:type "adhoc" :query legacy}
                   {:type "dashboard"}
                   {:type "model" :query legacy :chart_configs [{:query legacy}]}]

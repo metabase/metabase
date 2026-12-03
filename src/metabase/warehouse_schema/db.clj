@@ -115,7 +115,7 @@
 
 (def field-order-rule
   "How should we order fields."
-  [[:position :asc] [:%lower.name :asc]])
+  [[:position :asc] [[:lower :name] :asc]])
 
 (defn copy-fields-select
   "The HoneySQL fragment by which copying the application database reads all fields in id order."
@@ -193,9 +193,9 @@
                      (app-db/isa :semantic_type :type/Temporal) 2
                      :else                                     3]
                     :asc]
-                   [:%lower.name :asc]]
+                   [[:lower :name] :asc]]
     :database     [[:database_position :asc]]
-    :alphabetical [[:%lower.name :asc]]))
+    :alphabetical [[[:lower :name] :asc]]))
 
 (mu/defn field-ids-for-tables-ordered
   "The id and Table id of the Fields of the Tables with `table-ids`, by Table and then per `field-order` (`:custom`,
@@ -486,10 +486,10 @@
 
 (def ^:private table-user-settings-update-keys
   "The columns an insert or update of a TableUserSettings accepts."
-  [:table_id :created_at :updated_at :display_name :description :entity_type :visibility_type :caveats
+  [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
    :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
    :data_authority :is_published :collection_id :description_set
-   :visibility_type_set :data_layer_set :data_source_set])
+   :data_layer_set :data_source_set])
 
 (mu/defn table-user-settings
   "The TableUserSettings of the ::warehouse-schema.schema/table with `table-id`, or nil (also for a nil `table-id`,
@@ -696,7 +696,7 @@
 (mu/defn touch-field-values!
   "Stamp `last_used_at` on the FieldValues with `field-values-id`, returning the number updated."
   [field-values-id :- ms/PositiveInt]
-  (t2/update! :model/FieldValues :id field-values-id {:last_used_at :%now}))
+  (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:now]}))
 
 (defn- field-values-of-fields-kvs
   "The conditions on FieldValues of the Fields with `field-ids`."
@@ -759,7 +759,7 @@
                           :type [:in types]
                           {:where [:and
                                    [:< (u/qualified-key (t2/table-name :model/FieldValues) :created_at)
-                                    [:date-add :%now (- max-age-days) :day]]
+                                    [:date-add [:now] (- max-age-days) :day]]
                                    [:exists ^:allow-subquery
                                     {:select [[[:inline 1] :one]]
                                      :from   [[(t2/table-name :model/Field) :f]]
@@ -770,7 +770,7 @@
                                               [:= :f.visibility_type "normal"]
                                               [:= :t.db_id database-id]
                                               [:= :t.active true]
-                                              [:= :t.visibility_type nil]]}]]})))
+                                              [:not= :t.data_layer "hidden"]]}]]})))
 
 ;;; ------------------------------------------------- ::warehouse-schema.schema/table -------------------------------------------------
 
@@ -841,14 +841,13 @@
   (t2/select :model/Table :db_id database-id :active true))
 
 (defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. When
-  `include-hidden?` is false, restricted to Tables with no `visibility_type` (a non-nil value means the Table is
-  hidden -- see `metabase.warehouse-schema.models.table/visibility-types`)."
+  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
+  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
   [database-id include-hidden?]
   (let [clauses (cond-> []
-                  (not include-hidden?) (conj [:= :visibility_type nil]))]
+                  (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
     (t2/select-fn-set :schema :model/Table :db_id database-id :active true
-                      (merge {:order-by [[:%lower.schema :asc]]}
+                      (merge {:order-by [[[:lower :schema] :asc]]}
                              (when clauses
                                {:where (into [:and] clauses)})))))
 
@@ -868,7 +867,7 @@
              :db_id database-id
              :schema schema
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:order-by [[:display_name :asc]]}))
 
 (mu/defn unarchived-segments-for-tables
@@ -1019,7 +1018,7 @@
               [:= :s.collection_id (:id collection)]
               (if archived?
                 [:!= :t.archived_at nil]
-                [:= :t.archived_at nil])]}))
+                [:and [:= :t.active true] [:= :t.archived_at nil]])]}))
 
 (mu/defn recent-view-tables
   "The non-hidden Tables with `table-ids` with their Database name and sync status."
@@ -1028,15 +1027,13 @@
    (app-db/select-batched
     #(t2/select :model/Table
                 {:select [:t.id :t.name :t.description
-                          :t.display_name :t.active :t.visibility_type :t.schema
+                          :t.display_name :t.active :t.data_layer :t.schema
                           [:db.name :database-name]
                           [:db.id :db_id]
                           [:db.initial_sync_status :initial-sync-status]]
                  :from [[(t2/table-name :model/Table) :t]]
                  :where [:and
-                         [:or
-                          [:= :visibility_type nil]
-                          [:!= :visibility_type "hidden"]]
+                         [:not= :t.data_layer "hidden"]
                          [:in :t.id %]]
                  :left-join [[(t2/table-name :model/Database) :db]
                              [:= :db.id :t.db_id]]})

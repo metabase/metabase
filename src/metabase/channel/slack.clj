@@ -182,14 +182,10 @@
   "Calls Slack API `users.list` endpoint and returns the list of available users with their @ prefix. Note the call
   to [[paged-list-request]] will only fetch the first [[max-list-results]] items."
   [& {:as query-parameters}]
-  (->> (paged-list-request "users.list"
-                           ;; response -> user names
-                           #(->> % :members (map user-transform))
-                           query-parameters)
-       ;; remove deleted users and bots. At the time of this writing there's no way to do this in the Slack API
-       ;; itself so we need to do it after the fact.
+  (->> (paged-list-request "users.list" :members query-parameters)
        (remove :deleted)
-       (remove :is_bot)))
+       (remove :is_bot)
+       (map user-transform)))
 
 (defonce ^:private refresh-lock (Object.))
 
@@ -210,9 +206,12 @@
   []
   (when (channel.settings/slack-configured?)
     (log/info "Refreshing slack channels and usernames.")
-    (let [users (future (vec (users-list)))
-          private-channels? #(contains? (oauth-scopes) "groups:read")
-          conversations (future (vec (conversations-list :private-channels (private-channels?))))]
+    (let [scopes        (oauth-scopes)
+          users         (future (if (contains? scopes "users:read")
+                                  (vec (users-list))
+                                  (do (log/info "Skipping Slack users: the token lacks the users:read scope.")
+                                      [])))
+          conversations (future (vec (conversations-list :private-channels (contains? scopes "groups:read"))))]
       (channel.settings/slack-cached-channels-and-usernames! {:channels (concat @conversations @users)})
       (channel.settings/slack-channels-and-usernames-last-updated! (t/zoned-date-time)))))
 

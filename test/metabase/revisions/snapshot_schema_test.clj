@@ -63,6 +63,16 @@
         (is (= 400 (refused-status! :model/Card card-id revision-id)))
         (is (= "Current" (t2/select-one-fn :name :model/Card :id card-id)))))))
 
+(deftest undecodable-card-snapshot-is-not-revertible-test
+  (mt/with-model-cleanup [:model/Revision]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Current"}]
+      (insert-revision! "Card" card-id {:name {:not "a name"}})
+      (insert-revision! "Card" card-id {:name "Older"})
+      (testing "the history marks the revision whose snapshot cannot be decoded as not revertible"
+        (is (= [true false]
+               (mt/with-current-user (mt/user->id :crowberto)
+                 (map :is_revertible (revision/revisions+details :model/Card card-id)))))))))
+
 (deftest revert-dashboard-to-older-snapshot-test
   (mt/with-model-cleanup [:model/Revision]
     (mt/with-temp [:model/Dashboard     {dashboard-id :id} {:name "Current"}
@@ -89,6 +99,27 @@
       (let [revision-id (insert-revision! "Dashboard" dashboard-id {:name "Older" :cards "not a list of cards"})]
         (is (= 400 (refused-status! :model/Dashboard dashboard-id revision-id)))
         (is (= "Current" (t2/select-one-fn :name :model/Dashboard :id dashboard-id)))))))
+
+(deftest undecodable-dashboard-snapshot-is-not-revertible-test
+  (mt/with-model-cleanup [:model/Revision]
+    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Current"}]
+      (let [revision-id (insert-revision! "Dashboard" dashboard-id
+                                          {:name  "Older"
+                                           :cards [{:id                     1
+                                                    :card_id                nil
+                                                    :row                    0
+                                                    :col                    0
+                                                    :size_x                 1
+                                                    :size_y                 1
+                                                    :visualization_settings {:column_settings {"not json" {:column_title "X"}}}}]})]
+        (insert-revision! "Dashboard" dashboard-id {:name "Newer"})
+        (testing "the history marks the revision whose column settings cannot be decoded as not revertible"
+          (is (= [true false]
+                 (mt/with-current-user (mt/user->id :crowberto)
+                   (map :is_revertible (revision/revisions+details :model/Dashboard dashboard-id))))))
+        (testing "its revert is refused with a 400"
+          (is (= 400 (refused-status! :model/Dashboard dashboard-id revision-id)))
+          (is (= "Current" (t2/select-one-fn :name :model/Dashboard :id dashboard-id))))))))
 
 (deftest revert-document-to-older-snapshot-test
   (mt/with-model-cleanup [:model/Revision]
@@ -193,3 +224,31 @@
           (let [revision-id (insert-revision! "Transform" transform-id {:name 42})]
             (is (= 400 (refused-status! :model/Transform transform-id revision-id)))
             (is (= "Current" (t2/select-one-fn :name :model/Transform :id transform-id)))))))))
+
+(deftest read-card-snapshot-with-id-test
+  (testing "A Card snapshot of an older format that still holds the `:id` of the Card is read as a snapshot, not as a Card"
+    (mt/with-model-cleanup [:model/Revision]
+      (mt/with-temp [:model/Card {card-id :id} {:name "Current" :type :question}]
+        (let [legacy-query {:database (mt/id)
+                            :type     "query"
+                            :query    {:source-table (mt/id :venues)}}
+              revision-id  (insert-revision! "Card" card-id {:id            card-id
+                                                             :name          "Older"
+                                                             :dataset_query legacy-query})]
+          (testing "the Revision reads"
+            (is (=? {:object {:name          "Older"
+                              :dataset_query {:lib/type :mbql/query
+                                              :stages   [{:source-table (mt/id :venues)}]}}}
+                    (t2/select-one :model/Revision :id revision-id))))
+          (testing "the history of the Card loads"
+            (is (=? [{:id revision-id}]
+                    (mt/user-http-request :crowberto :get 200 "revision" :entity "card" :id card-id))))
+          (testing "an update of the Card records a Revision"
+            (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:name "Newer"})
+            (is (=? {:object {:name "Newer"}}
+                    (t2/select-one :model/Revision :model "Card" :model_id card-id
+                                   {:order-by [[:id :desc]]}))))
+          (testing "the Card reverts to the snapshot"
+            (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                  {:entity "card" :id card-id :revision_id revision-id})
+            (is (= "Older" (t2/select-one-fn :name :model/Card :id card-id)))))))))

@@ -369,6 +369,38 @@
   [rows :- [:sequential ::metabot.schema/metabot-used-table.create]]
   (t2/insert! :model/MetabotUsedTable rows))
 
+;;; ------------------------------------------- LLM calls and tool calls -------------------------------------------
+
+(mu/defn abort-open-llm-calls! :- :int
+  "Set the MetabotLlmCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
+  `finished-at`, one statement per partition of ids. Returns the number of rows updated."
+  [message-ids :- [:sequential ms/PositiveInt]
+   finished-at :- ms/TemporalInstant]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/MetabotLlmCall :message_id [:in %] :finished_at nil
+                                {:status "aborted" :finished_at finished-at})
+                   message-ids))
+
+(mu/defn abort-open-tool-calls! :- :int
+  "Set the MetabotToolCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
+  `finished-at`, one statement per partition of ids. Returns the number of rows updated."
+  [message-ids :- [:sequential ms/PositiveInt]
+   finished-at :- ms/TemporalInstant]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/MetabotToolCall :message_id [:in %] :finished_at nil
+                                {:status "aborted" :finished_at finished-at})
+                   message-ids))
+
+(mu/defn llm-call-ids-started-before :- [:sequential ms/PositiveInt]
+  "The ids of the MetabotLlmCalls started before `cutoff`."
+  [cutoff :- ms/TemporalInstant]
+  (vec (t2/select-pks-vec :model/MetabotLlmCall {:where [:< :started_at cutoff]})))
+
+(mu/defn tool-call-ids-created-before :- [:sequential ms/PositiveInt]
+  "The ids of the MetabotToolCalls submitted before `cutoff`."
+  [cutoff :- ms/TemporalInstant]
+  (vec (t2/select-pks-vec :model/MetabotToolCall {:where [:< :created_at cutoff]})))
+
 ;;; -------------------------------------------------- AI usage --------------------------------------------------
 
 (mu/defn usage-log-ids-created-before :- [:sequential ms/PositiveInt]
@@ -456,7 +488,7 @@
              :is_audit false
              :is_stub false
              :router_database_id nil
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 ;;; ------------------------------------------------- Tables -------------------------------------------------
 
@@ -474,7 +506,7 @@
                                   :db_id database-id
                                   :name [:in %]
                                   :active true
-                                  :visibility_type nil)
+                                  :data_layer [:not= :hidden])
                       table-names))
 
 (mu/defn active-table-with-columns
@@ -520,11 +552,11 @@
   (mdb/select-batched #(t2/select [:model/Table :id :name :schema :db_id] :id [:in %]) table-ids))
 
 (mu/defn table-curation-rows
-  "The ID, Database ID, active flag, visibility type, data layer, data authority, and published flag (nil when not set)
-  of the Tables with `table-ids`."
+  "The ID, Database ID, active flag, data layer, and published flag (nil when not set) of the Tables with
+  `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (mdb/select-batched
-   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.visibility_type :t.data_layer :t.data_authority :s.is_published]
+   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.data_layer :s.is_published]
                {:from      [[(t2/table-name :model/Table) :t]]
                 :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
                 :where     [:in :t.id %]})
@@ -539,7 +571,7 @@
                                   :db_id database-id
                                   :id [:in %]
                                   :active true
-                                  :visibility_type nil)
+                                  :data_layer [:not= :hidden])
                       table-ids))
 
 (defn- current-user-visible-table-clause
@@ -561,7 +593,7 @@
                                     :db_id database-id
                                     :id [:in %]
                                     :active true
-                                    :visibility_type nil
+                                    :data_layer [:not= :hidden]
                                     visible-clause)
                         table-ids)))
 
@@ -578,7 +610,7 @@
                         (t2/reducible-select [:model/Table :id :name :schema :description]
                                              :db_id database-id
                                              :active true
-                                             :visibility_type nil
+                                             :data_layer [:not= :hidden]
                                              clause))
         clause        (current-user-visible-table-clause)]
     (if (> (count excluded-table-ids) mdb/select-partition-size)
@@ -601,7 +633,7 @@
   (t2/select [:model/Table :id :db_id :name :schema :description]
              :db_id database-id
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              (assoc (current-user-visible-table-clause)
                     :order-by [[:view_count :desc]]
                     :limit    limit)))
@@ -613,7 +645,7 @@
   (t2/select [:model/Table :id :name :schema]
              :db_id database-id
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:limit limit}))
 
 (mu/defn active-tables-for-database
@@ -622,7 +654,7 @@
   (t2/select [:model/Table :id :name :display_name :schema :db_id :description]
              :db_id database-id
              :active true
-             {:order-by [[:%lower.schema :asc] [:%lower.name :asc]]}))
+             {:order-by [[[:lower :schema] :asc] [[:lower :name] :asc]]}))
 
 (mu/defn active-tables-in-schema
   "The presentable columns of the active Tables in `schema` of the Database with `database-id`, ordered by name."
@@ -632,7 +664,7 @@
              :db_id database-id
              :schema schema
              :active true
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn active-schemas-for-database
   "The distinct `:schema` rows of the active Tables in the Database with `database-id`, ordered by schema."
@@ -902,7 +934,7 @@
   [collection-id :- [:maybe ::lib.schema.id/collection]]
   (t2/select [:model/Card :id :name :type :description :collection_id :database_id :table_id]
              {:where    [:and [:= :collection_id collection-id] [:= :archived false]]
-              :order-by [[:%lower.name :asc]]}))
+              :order-by [[[:lower :name] :asc]]}))
 
 (mu/defn cards-for-table
   "The presentable columns of the unarchived Cards on the Table with `table-id`, ordered by name."
@@ -910,7 +942,7 @@
   (t2/select [:model/Card :id :name :type :description :collection_id :database_id :table_id]
              :table_id table-id
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn models-for-database
   "The presentable columns of the unarchived model Cards on the Database with `database-id`, ordered by name."
@@ -919,7 +951,7 @@
              :type :model
              :database_id database-id
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn saved-cards-for-conversation
   "The ID and chart ID of the unarchived Cards saved from the MetabotConversation with `conversation-id`, in ID order."
@@ -991,7 +1023,7 @@
                                  [:= :namespace nil]
                                  [:or [:= :type nil] [:!= :type "trash"]]]
                           (not include-nested?) (conj [:= :location "/"]))
-              :order-by [[:location :asc] [:%lower.name :asc]]}))
+              :order-by [[:location :asc] [[:lower :name] :asc]]}))
 
 (mu/defn unarchived-collections-at-location
   "The presentable columns of the unarchived Collections directly at `location`, ordered by name."
@@ -1000,7 +1032,7 @@
               :is_remote_synced]
              :location location
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn root-collections-of-types
   "The top-level Collections whose type is one of `types`."
@@ -1035,12 +1067,23 @@
   (t2/select [:model/Dashboard :id :name :description :collection_id]
              :collection_id collection-id
              :archived false
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn dashboard-tabs
   "The ID and name of the DashboardTabs of the Dashboard with `dashboard-id`, in position order."
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select [:model/DashboardTab :id :name] :dashboard_id dashboard-id {:order-by [[:position :asc] [:id :asc]]}))
+
+(mu/defn dashcard
+  "The DashboardCard with `dashcard-id` on the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-id  :- ::lib.schema.id/dashcard]
+  (t2/select-one :model/DashboardCard :id dashcard-id :dashboard_id dashboard-id))
+
+(mu/defn dashcard-has-series?
+  "Whether the DashboardCard with `dashcard-id` shows other Cards as series beside its own."
+  [dashcard-id :- ::lib.schema.id/dashcard]
+  (t2/exists? :model/DashboardCardSeries :dashboardcard_id dashcard-id))
 
 (mu/defn dashcards
   "The ID, Card, action, tab, position, size, filter mappings, and settings of the DashboardCards of the Dashboard
@@ -1060,7 +1103,7 @@
              :collection_id collection-id
              :archived false
              :exploration_id nil
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn documents-in-archived-state
   "The Documents with `document-ids` whose archived flag matches `archived?`. The flag is the
@@ -1082,7 +1125,7 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select [:model/Transform :id :name :description :source_database_id :source]
              :source_database_id database-id
-             {:order-by [[:%lower.name :asc]]}))
+             {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn verified-item-ids
   "The subset of `item-ids` of `item-type` whose most recent moderation review is verified."

@@ -15,6 +15,7 @@
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.llm.provider :as llm.provider]
+   [metabase.metabot.call-records :as call-records]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.core :as core]
    [metabase.metabot.self.registry :as registry]
@@ -25,7 +26,9 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.o11y :refer [with-span]]))
+   [metabase.util.o11y :refer [with-span]])
+  (:import
+   (java.time OffsetDateTime)))
 
 (set! *warn-on-reflection* true)
 
@@ -196,6 +199,10 @@
   [{:keys [provider ai-proxy?]}]
   (if ai-proxy? "metabase" provider))
 
+(def ^:private streamed-error-class
+  "The `error-type` label and the recorded error class of a failure that the provider streamed instead of throwing."
+  "llm-sse-error")
+
 (defn- report-aisdk-errors-xf
   "Transducer that logs and increments the llm-errors counter for :error parts in the aisdk stream."
   [tracking-opts]
@@ -213,13 +220,14 @@
                            {:model      (:model tracking-opts "unknown")
                             :source     (:tag tracking-opts "none")
                             :provider   (provider-label tracking-opts)
-                            :error-type "llm-sse-error"}))
+                            :error-type streamed-error-class}))
          part)))
 
 (defn- report-token-usage-xf
   "Transducer that reports token_usage metrics for :usage parts in the aisdk stream.
 
-  Every field goes to [[metabase.metabot.usage/log-ai-usage!]], where `:tag` stands in for a missing `:source`.
+  Every field goes to [[metabase.metabot.usage/log-ai-usage!]], where `:tag` stands in for a missing `:source`. The id
+  of the AiUsageLog it records goes into `observed`, the volatile of the LLM call attempt, as `:usage-log-id`.
 
   Prometheus + Snowplow:
     - `:model`      - the model reference (e.g. `openrouter/anthropic/claude-haiku-4.5`)
@@ -234,7 +242,8 @@
     - `:session-id` - conversation UUID string
     - `:source`     - the source of the request (e.g., 'metabot_agent', 'document_generate_content').
                       Indicates which API endpoint or workflow initiated the LLM call."
-  [{:keys [model model-name provider profile-id request-id session-id source tag ai-proxy?] :as tracking-opts}]
+  [{:keys [model model-name provider profile-id request-id session-id source tag ai-proxy?] :as tracking-opts}
+   observed]
   (let [start-ms      (u/start-timer)]
     (map (fn [part]
            (when (= (:type part) :usage)
@@ -264,21 +273,24 @@
                  :session-id            session-id
                  :source                source
                  :tag                   tag})
-               (usage/log-ai-usage!
-                {:source                (or source tag "unknown")
-                 :model                 model
-                 :provider              provider
-                 :model-name            model-name
-                 :prompt-tokens         prompt
-                 :completion-tokens     completion
-                 :cache-creation-tokens cache-creation
-                 :cache-read-tokens     cache-read
-                 :conversation-id       session-id
-                 ;; ai_usage_log names only the profiles its analytics views label, so a profile outside that
-                 ;; list is logged without one rather than failing the turn.
-                 :profile-id            (usage/valid-usage-profile-id profile-id)
-                 :request-id            request-id
-                 :ai-proxied            (boolean ai-proxy?)})))
+               (let [usage-log-id (usage/log-ai-usage!
+                                   {:source                (or source tag "unknown")
+                                    :model                 model
+                                    :provider              provider
+                                    :model-name            model-name
+                                    :prompt-tokens         prompt
+                                    :completion-tokens     completion
+                                    :cache-creation-tokens cache-creation
+                                    :cache-read-tokens     cache-read
+                                    :conversation-id       session-id
+                                    ;; ai_usage_log names only the profiles its analytics views label, so a profile
+                                    ;; outside that list is logged without one rather than failing the turn.
+                                    :profile-id            (usage/valid-usage-profile-id profile-id)
+                                    :request-id            request-id
+                                    :ai-proxied            (boolean ai-proxy?)})]
+                 ;; The record of the attempt names the row that holds its tokens.
+                 (when (pos-int? usage-log-id)
+                   (vswap! observed assoc :usage-log-id usage-log-id)))))
            part))))
 
 (defn track-ai-service-event!
@@ -341,40 +353,120 @@
                                                                                  "error_code"  (u/qualified-name code)))})))
          part)))
 
+(declare streamed-status)
+
+(defn- observe-llm-call-xf
+  "Transducer that keeps, in the volatile `observed` of one LLM call attempt, what the attempt's parts say about its
+  end: the provider's finish reason of its `:usage` part, and the `:error` of an `:error` part.
+  [[llm-call-outcome]] reads it. Goes before [[streamed-error-xf]], which reduces the error to what Metabot shows.
+  [[report-token-usage-xf]] adds the `:usage-log-id` of the tokens it logs."
+  [observed]
+  (map (fn [{:keys [raw-finish-reason finish-reason error] :as part}]
+         (case (:type part)
+           :usage (when-let [reason (or raw-finish-reason finish-reason)]
+                    (vswap! observed assoc :finish-reason reason))
+           :error (vswap! observed assoc :error error)
+           nil)
+         part)))
+
+(defn- observe-provider-end-xf
+  "Transducer that keeps, in the volatile `observed` of one LLM call attempt, when the provider's stream ended, as
+  `:finished-at`. Goes first, so its completion runs before [[core/tool-executor-xf]] waits for the tools of the
+  step: the end of the attempt's record then holds no tool time."
+  [observed]
+  (fn [rf]
+    (fn
+      ([] (rf))
+      ([acc] (vswap! observed assoc :finished-at (OffsetDateTime/now)) (rf acc))
+      ([acc x] (rf acc x)))))
+
+(defn- llm-call-outcome
+  "What [[call-records/record-llm-call-end!]] takes for an LLM call attempt that returned, from what it `observed`.
+
+  An attempt whose stream held an error ended with `error`, and one whose consumer stopped reading it with `aborted`."
+  [{:keys [usage-log-id finish-reason finished-at error consumer-stopped?]}]
+  (cond-> {:status        (cond
+                            error             "error"
+                            consumer-stopped? "aborted"
+                            :else             "ok")
+           :usage-log-id  usage-log-id
+           :finish-reason finish-reason
+           :finished-at   finished-at}
+    error (assoc :error-class  streamed-error-class
+                 :error-status (streamed-status error))))
+
+(defn- thrown-llm-call-outcome
+  "What [[call-records/record-llm-call-end!]] takes for an LLM call attempt that threw `e`, after which Metabot
+  waits `delay` ms for the next attempt, or makes none when `delay` is nil."
+  [^Exception e {:keys [error] :as observed} delay]
+  (let [status (:status (ex-data e))]
+    ;; An attempt can fail after its usage part, so a failed attempt keeps the row of its tokens.
+    (assoc (select-keys observed [:usage-log-id :finish-reason :finished-at])
+           :status         "error"
+           ;; The structured path throws for an error that the provider streamed; the record names that error.
+           :error-class    (if error streamed-error-class (.getSimpleName (class e)))
+           :error-status   (cond
+                             (int? status) status
+                             error         (streamed-status error))
+           :retry-delay-ms delay)))
+
 (defn- with-retries
-  "Execute `(thunk)` with retry logic for transient LLM errors.
+  "Execute `(thunk call)` with retry logic for transient LLM errors.
   Retries up to `max-llm-retries` attempts with exponential backoff.
   Records prometheus metrics with `:model` and `:tag` from `tracking-opts`, and its [[provider-label]], as labels.
 
+  Each attempt is recorded as one MetabotLlmCall (see [[call-records]]): its start before the thunk runs, and its end
+  when the thunk returns or throws. `call` is that attempt: `:id`, the id of its record or nil, and `:observed`, a
+  volatile that the thunk fills through [[observe-llm-call-xf]] and [[observe-provider-end-xf]] with what the end of
+  the record needs.
+
   `retry?` is an optional predicate on the caught exception, ANDed with
   [[retryable-error?]]; returning false surfaces the error without retrying. The
-  streaming path passes one to avoid replaying a partially-consumed response."
+  streaming path passes one to avoid replaying a partially-consumed response.
+
+  `:max-attempts` in `tracking-opts` replaces `max-llm-retries` as the attempt count.
+
+  With `:deadline-nanos` in `tracking-opts`, a retry whose wait (backoff or Retry-After) would end at or past the
+  deadline fails at once with the error that caused it."
   ([tracking-opts thunk]
    (with-retries tracking-opts thunk (constantly true)))
   ([tracking-opts thunk retry?]
-   (let [labels {:model    (:model tracking-opts)
-                 :source   (:tag tracking-opts)
-                 :provider (provider-label tracking-opts)}]
+   (let [labels       {:model    (:model tracking-opts)
+                       :source   (:tag tracking-opts)
+                       :provider (provider-label tracking-opts)}
+         max-attempts (long (or (:max-attempts tracking-opts) max-llm-retries))]
      (loop [attempt 1]
        (analytics/inc! :metabase-metabot/llm-requests labels)
        (let [timer  (u/start-timer)
+             call   {:id       (call-records/record-llm-call-start! tracking-opts attempt)
+                     :observed (volatile! nil)}
              result (try
-                      {:ok (thunk)}
+                      (let [value (thunk call)]
+                        (call-records/record-llm-call-end! (:id call) (llm-call-outcome @(:observed call)))
+                        {:ok value})
                       (catch Exception e
-                        (if (and (< attempt max-llm-retries)
-                                 (retry? e)
-                                 (retryable-error? e))
-                          (let [delay (retry-delay-ms attempt e)]
+                        (if-let [delay (when (and (< attempt max-attempts)
+                                                  (retry? e)
+                                                  (retryable-error? e))
+                                         (let [delay (retry-delay-ms attempt e)
+                                               left  (core/deadline-remaining-ms (:deadline-nanos tracking-opts))]
+                                           (when (or (nil? left) (< delay (long left)))
+                                             delay)))]
+                          (do
                             (log/warn "LLM call failed with retryable error, retrying"
                                       {:attempt attempt
-                                       :max     max-llm-retries
+                                       :max     max-attempts
                                        :delay   delay
                                        :status  (:status (ex-data e))
                                        :error   (ex-message e)})
                             (analytics/inc! :metabase-metabot/llm-retries labels)
+                            (call-records/record-llm-call-end!
+                             (:id call) (thrown-llm-call-outcome e @(:observed call) delay))
                             {:retry delay})
                           (do (analytics/inc! :metabase-metabot/llm-errors
                                               (assoc labels :error-type (.getSimpleName (class e))))
+                              (call-records/record-llm-call-end!
+                               (:id call) (thrown-llm-call-outcome e @(:observed call) nil))
                               (throw e))))
                       (finally
                         (analytics/observe! :metabase-metabot/llm-duration-ms labels (u/since-ms timer))))]
@@ -650,7 +742,7 @@
            (classified-error-part provider part)
            part))))
 
-(defn- missing-required-permission
+(defn missing-required-permission
   "Returns the metabot permission keyword that the current user is missing
   (the base `:permission/metabot` or `required-perm`), or nil when granted.
   The base `:permission/metabot` is always checked even when `required-perm`
@@ -779,13 +871,17 @@
                                 (and (seq tools)
                                      tool-choice)           (assoc :tool_choice tool-choice)
                                 (:session-id tracking-opts) (assoc :prompt-cache-key (:session-id tracking-opts)))
-               make-source    (fn []
-                                (eduction (comp (core/tool-executor-xf (if (= "none" tool-choice) {} tools))
+               make-source    (fn [call]
+                                (eduction (comp (observe-provider-end-xf (:observed call))
+                                                (core/tool-executor-xf (if (= "none" tool-choice) {} tools)
+                                                                       {:llm-call-id (:id call)
+                                                                        :message-id  (:message-id tracking-opts)})
                                                 (core/lite-aisdk-xf)
                                                 (core/stamp-tool-titles-xf tools)
                                                 (report-aisdk-errors-xf tracking-opts)
+                                                (observe-llm-call-xf (:observed call))
                                                 (streamed-error-xf provider)
-                                                (report-token-usage-xf tracking-opts)
+                                                (report-token-usage-xf tracking-opts (:observed call))
                                                 (report-tool-usage-xf tracking-opts tools))
                                           (stream-fn streaming-opts)))]
            (reify clojure.lang.IReduceInit
@@ -800,12 +896,21 @@
                  ;; has seen output, replaying would duplicate it and re-execute tools. Gate retries
                  ;; on "nothing emitted yet" so a mid-stream failure surfaces instead of replaying.
                  (let [emitted? (volatile! false)
+                       stopped? (volatile! false)
                        rf*      (fn
                                   ([acc]   (rf acc))
-                                  ([acc x] (vreset! emitted? true) (rf acc x)))]
+                                  ([acc x] (vreset! emitted? true)
+                                           (u/prog1 (rf acc x)
+                                             (when (reduced? <>)
+                                               (vreset! stopped? true)))))]
                    (with-retries
                      tracking-opts
-                     #(reduce rf* init (make-source))
+                     (fn [call]
+                       (u/prog1 (reduce rf* init (make-source call))
+                         ;; A consumer that stops reading, as the web chat does when its client goes away, ends
+                         ;; the call before the provider did.
+                         (when @stopped?
+                           (vswap! (:observed call) assoc :consumer-stopped? true))))
                      (fn [_e] (not @emitted?))))))))))))
 
 (defn- json-schema->malli
@@ -830,14 +935,19 @@
 (defn- structured-output-in-text
   "JSON matching `json-schema` in the text reply of a model that didn't call the structured-output tool.
   Tries the whole reply, then each fenced code block in it from the last one back. Nil when none of them matches.
-  Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]])."
-  [parts json-schema]
+  Keys below the top level are strings, as in a tool call's arguments ([[core/stringify-nested-keys]]).
+
+  [[json-schema->malli]] reads only part of JSON Schema, so a caller that knows the full rule passes it as `valid?`,
+  a predicate of the value in that form, which then replaces it."
+  [parts json-schema valid?]
   (let [text   (str/join (keep #(when (= :text (:type %)) (:text %)) parts))
         schema (json-schema->malli json-schema)]
     (some (fn [candidate]
             (let [value (try (json/decode-document+kw candidate) (catch Exception _ nil))]
-              (when (mr/validate schema value)
-                (core/stringify-nested-keys value))))
+              (when (map? value)
+                (let [stringified (core/stringify-nested-keys value)]
+                  (when (if valid? (valid? stringified) (mr/validate schema value))
+                    stringified)))))
           (cons text (reverse (map second (re-seq #"(?is)```(?:json)?\s*(.*?)```" text)))))))
 
 (defn- incomplete-structured-output-error
@@ -866,33 +976,15 @@
     (incomplete-structured-output-error parts incomplete-reason)
     (ex-info "LLM returned no tool call in structured response" {:parts parts})))
 
-(defn call-llm-structured-with-trace
-  "Like [[call-llm-structured]], but returns `{:result <map> :parts [<part>...]}`
-  so callers can inspect everything the model emitted — any non-tool text, the
-  structured tool call itself, and usage. Useful for debugging *why* the model
-  produced what it did.
+(defn call-llm-structured-unchecked
+  "[[call-llm-structured-with-trace]] without its usage-limit and permission checks, for a caller that has run its own
+  checks first, such as [[metabase.metabot.ai/call-llm!]].
 
-  Unlike [[call-llm]], the usage-limit and permission gates THROW here rather than
-  yielding an `:error` part — `ex-info` with `:type :metabot/usage-limit-reached`
-  or `:metabot/permission-denied`. Callers wanting to fall back silently must
-  catch them.
-
-  `opts` extends `tracking-opts` and may include:
-    :required-permission  - A `:permission/metabot-*` keyword that the current
-                            user must hold (as `:yes`) in addition to the base
-                            `:permission/metabot`, which is always checked.
-
-  A leading {:role \"system\" ...} message in `messages` is forwarded as the
-  provider system prompt, keeping untrusted content in the user channel."
+  `opts` also takes `:max-attempts`, the attempt count for transient failures, `:fast?`, which asks for the
+  provider's fast mode, `:deadline-nanos`, the `System/nanoTime` by which the call must finish: each request's
+  timeouts are no longer than the time left, and no retry waits past it, and `:answer-valid?`, a predicate that JSON
+  found in a text reply must pass in place of the JSON Schema check (see [[structured-output-in-text]])."
   [provider-and-model messages json-schema temperature max-tokens opts]
-  (warn-when-missing-required-permission "call-llm-structured-with-trace" opts)
-  (warn-when-missing-request-id "call-llm-structured-with-trace" opts)
-  (when-let [limit-msg (usage/check-usage-limits! (:request-id opts))]
-    (throw (ex-info limit-msg
-                    {:type       :metabot/usage-limit-reached
-                     :error-code "ai_usage_limit_reached"
-                     :message    limit-msg})))
-  (check-permission! (:required-permission opts))
   (let [{:keys [provider stream-fn model credentials ai-proxy?]} (parse-provider-model provider-and-model)
         [system-msg input] (if (= "system" (some-> messages first :role name))
                              [(:content (first messages)) (vec (rest messages))]
@@ -902,7 +994,7 @@
                                                            :msg-count (count input)
                                                            :ai-proxy? ai-proxy?})
         tracking-opts  (-> opts
-                           (dissoc :required-permission)
+                           (dissoc :required-permission :fast? :answer-valid?)
                            (assoc :model provider-and-model :provider provider :model-name model
                                   :ai-proxy? ai-proxy?))
         streaming-opts (cond-> {:model       model
@@ -913,19 +1005,22 @@
                                 :credentials credentials
                                 :ai-proxy?   ai-proxy?}
                          system-msg                  (assoc :system system-msg)
+                         (:fast? opts)               (assoc :fast? true)
                          (contains? opts :cache?)    (assoc :cache? (:cache? opts))
-                         (:session-id tracking-opts) (assoc :prompt-cache-key (:session-id tracking-opts)))]
+                         (:session-id tracking-opts) (assoc :prompt-cache-key (:session-id tracking-opts))
+                         (:deadline-nanos opts)      (assoc :deadline-nanos (:deadline-nanos opts)))]
     (with-span :info {:name      :metabot.agent/call-llm-structured
                       :model     model
                       :msg-count (count input)}
       (with-retries
         tracking-opts
-        (fn []
+        (fn [call]
           (let [parts    (into []
                                (comp (core/aisdk-xf)
                                      (report-aisdk-errors-xf tracking-opts)
+                                     (observe-llm-call-xf (:observed call))
                                      (streamed-error-xf provider)
-                                     (report-token-usage-xf tracking-opts))
+                                     (report-token-usage-xf tracking-opts (:observed call)))
                                (stream-fn streaming-opts))
                 result   (some (fn [{:keys [type arguments]}]
                                  (when (= type :tool-input)
@@ -972,7 +1067,7 @@
               ;; stopped early: JSON that the model completed before the stop, in the whole reply or in
               ;; a fenced block, is usable.
               :else
-              (if-let [output (structured-output-in-text parts json-schema)]
+              (if-let [output (structured-output-in-text parts json-schema (:answer-valid? opts))]
                 (do (log/info "LLM answered in text instead of calling the structured-output tool"
                               {:provider          provider
                                :model             model
@@ -981,6 +1076,35 @@
                                :raw-finish-reason (core/parts->raw-finish-reason parts)})
                     {:result output :parts parts})
                 (throw (no-structured-output-error parts incomplete-reason))))))))))
+
+(defn call-llm-structured-with-trace
+  "Like [[call-llm-structured]], but returns `{:result <map> :parts [<part>...]}`
+  so callers can inspect everything the model emitted — any non-tool text, the
+  structured tool call itself, and usage. Useful for debugging *why* the model
+  produced what it did.
+
+  Unlike [[call-llm]], the usage-limit and permission gates THROW here rather than
+  yielding an `:error` part — `ex-info` with `:type :metabot/usage-limit-reached`
+  or `:metabot/permission-denied`. Callers wanting to fall back silently must
+  catch them.
+
+  `opts` extends `tracking-opts` and may include:
+    :required-permission  - A `:permission/metabot-*` keyword that the current
+                            user must hold (as `:yes`) in addition to the base
+                            `:permission/metabot`, which is always checked.
+
+  A leading {:role \"system\" ...} message in `messages` is forwarded as the
+  provider system prompt, keeping untrusted content in the user channel."
+  [provider-and-model messages json-schema temperature max-tokens opts]
+  (warn-when-missing-required-permission "call-llm-structured-with-trace" opts)
+  (warn-when-missing-request-id "call-llm-structured-with-trace" opts)
+  (when-let [limit-msg (usage/check-usage-limits! (:request-id opts))]
+    (throw (ex-info limit-msg
+                    {:type       :metabot/usage-limit-reached
+                     :error-code "ai_usage_limit_reached"
+                     :message    limit-msg})))
+  (check-permission! (:required-permission opts))
+  (call-llm-structured-unchecked provider-and-model messages json-schema temperature max-tokens opts))
 
 (defn call-llm-structured
   "Make an LLM call that returns structured JSON output.

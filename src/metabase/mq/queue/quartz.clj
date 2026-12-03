@@ -131,7 +131,8 @@
 
 (task/defjob QueueSlotNudgeJob
   "Never fires. Exists only to give [[wake-scheduler!]] a durable job key to call `resumeJob` on."
-  {:saved-class "metabase.mq.queue.quartz.QueueSlotNudgeJob"}
+  {:saved-class "metabase.mq.queue.quartz.QueueSlotNudgeJob"
+   :worktree-scope :main}
   [_ctx])
 
 (def ^:private nudge-job-key (jobs/key "queue-slot-nudge" job-group))
@@ -230,14 +231,16 @@
 
 (task/defjob QueueMessageJob
   "Delivers a queue batch (non-exclusive queues; runs concurrently)."
-  {:saved-class "metabase.mq.queue.quartz.QueueMessageJob"}
+  {:saved-class "metabase.mq.queue.quartz.QueueMessageJob"
+   :worktree-scope :main}
   [ctx]
   (deliver-batch! ctx))
 
 (task/defjob ExclusiveQueueMessageJob
   "Delivers a batch for an :exclusive queue — at most one execution per queue cluster-wide."
   {:saved-class "metabase.mq.queue.quartz.ExclusiveQueueMessageJob"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [ctx]
   (deliver-batch! ctx))
 

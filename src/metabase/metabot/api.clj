@@ -107,7 +107,7 @@
                          messages)
             assistants (filter #(= :assistant (:role %)) tail)]
         (cond
-          (and (seq assistants) (every? #(some? (:error %)) assistants))
+          (and (seq assistants) (every? metabot.persistence/failed-assistant-row? assistants))
           {:action :replace-failed-turn :message-ids (mapv :id tail)}
 
           (nil? parent-message-id) (out-of-sync! :parent-message-missing)
@@ -124,7 +124,7 @@
 
   A retry must target the last live user message. A plain request must either point
   `parent-message-id` at the leaf, or at the assistant message right before trailing
-  turns that all failed (assistant rows with a recorded error) — the failed rows are
+  turns that all failed (assistant rows with a recorded error or an abort) — the failed rows are
   then handed back for replacement."
   [messages parent-message-id retry-message-id out-of-sync!]
   (let [leaf-id (:external_id (u/seek #(= :assistant (:role %)) (rseq messages)))]
@@ -253,7 +253,8 @@
                                :preloaded-skill-ids    (set preloaded-skill-ids)
                                :eval-session-id        eval-session-id
                                :memory-atom            memory-atom
-                               :tracking-opts          {:session-id conversation-id}
+                               :tracking-opts          {:session-id conversation-id
+                                                        :message-id assistant-msg-id}
                                ;; A query a tool is running stops when the client goes away.
                                :request-canceled-chan  canceled-chan}
                         debug? (assoc :debug? true))))
@@ -370,7 +371,8 @@
                         (:content message))
           title-job (conversation-title/ensure-title!
                      conversation_id
-                     (metabot.usage/valid-usage-profile-id profile-id)
+                     {:audience   (metabot.config/metabot-audience metabot)
+                      :profile-id (some-> (metabot.usage/valid-usage-profile-id profile-id) keyword)}
                      first-msg)]
       (log/info "Using native Clojure agent" {:profile-id profile-id :debug? debug?})
       (native-agent-streaming-request

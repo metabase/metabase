@@ -16,6 +16,10 @@ import type {
 import { PERMISSION_ERROR } from "./constants";
 import { setupTableEndpoints } from "./table";
 
+export function setupGetDatabaseEndpoint(db: Database) {
+  fetchMock.get(`path:/api/database/${db.id}`, db);
+}
+
 export function setupDatabaseEndpoints(db: Database) {
   fetchMock.get(`path:/api/database/${db.id}`, db);
   fetchMock.post(
@@ -76,6 +80,24 @@ export function setupUpdateDatabaseEndpoint(db: Database) {
 
 export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
   fetchMock.put(`path:/api/database/${databaseId}`, { status: 500 });
+}
+
+export function setupDeleteDatabaseEndpointError({
+  databaseId,
+  status,
+  body,
+  delay = 0,
+}: {
+  databaseId: DatabaseId;
+  status: number;
+  body: Record<string, unknown>;
+  delay?: number;
+}) {
+  fetchMock.delete(
+    `path:/api/database/${databaseId}`,
+    { status, body },
+    { delay },
+  );
 }
 
 export function setupDatabaseNotFoundEndpoint(databaseId: DatabaseId) {
@@ -188,8 +210,17 @@ export const setupSchemaEndpoints = (db: Database) => {
 export const setupListDatabaseSchemasEndpoint = (
   databaseId: DatabaseId,
   schemaNames: SchemaName[],
+  {
+    responseGate,
+  }: {
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
 ) => {
-  fetchMock.get(`path:/api/database/${databaseId}/schemas`, schemaNames);
+  fetchMock.get(`path:/api/database/${databaseId}/schemas`, async () => {
+    await responseGate;
+    return schemaNames;
+  });
 };
 
 export function setupDatabaseIdFieldsEndpoints({
@@ -239,4 +270,14 @@ export function setupDatabaseDismissSpinnerEndpoint(db: Database) {
   fetchMock.post(`path:/api/database/${db.id}/dismiss_spinner`, {
     status: 204,
   });
+}
+
+export function setupListSyncableDatabaseSchemasEndpoint(
+  databaseId: DatabaseId,
+  schemaNames: SchemaName[],
+) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/syncable_schemas`,
+    schemaNames,
+  );
 }
