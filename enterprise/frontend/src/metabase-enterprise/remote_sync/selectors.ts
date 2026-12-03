@@ -26,7 +26,8 @@ export function getIsRemoteSyncReadOnly(state: State): boolean {
 export function getIsSyncedContentReadOnly(state: State): boolean {
   return (
     getIsRemoteSyncReadOnly(state) ||
-    (Boolean(getSetting(state, "remote-sync-protect-main-branch")) &&
+    (Boolean(getSetting(state, "remote-sync-enabled")) &&
+      Boolean(getSetting(state, "remote-sync-protect-main-branch")) &&
       getCurrentWorktree(state) == null)
   );
 }

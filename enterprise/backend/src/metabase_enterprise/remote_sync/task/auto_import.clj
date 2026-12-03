@@ -18,7 +18,9 @@
   protects it, with auto-import on."
   []
   (let [branch (remote-sync.settings/remote-sync-branch)]
-    (when (and (or (remote-sync.settings/read-only?) (remote-sync.settings/remote-sync-protect-main-branch))
+    (when (and (or (remote-sync.settings/read-only?)
+                   (and (remote-sync.settings/remote-sync-enabled)
+                        (remote-sync.settings/remote-sync-protect-main-branch)))
                (remote-sync.settings/remote-sync-auto-import))
       (if (= (with-open [repo (remote-sync.settings/repository)]
                (protocol/fetch! repo)

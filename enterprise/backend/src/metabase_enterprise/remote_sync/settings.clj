@@ -94,11 +94,7 @@
   :visibility :authenticated
   :export? false
   :encryption :no
-  :default false
-  :getter (fn []
-            (boolean (and (remote-sync-enabled)
-                          (= :read-write (remote-sync-type))
-                          (setting/get-value-of-type :boolean :remote-sync-protect-main-branch)))))
+  :default false)
 
 (defsetting remote-sync-auto-import-rate
   (deferred-tru "How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.")
@@ -139,7 +135,7 @@
   :feature :remote-sync
   []
   (or (read-only?)
-      (and (remote-sync-protect-main-branch) (not (mdb/non-default-worktree?)))))
+      (and (remote-sync-enabled) (remote-sync-protect-main-branch) (not (mdb/non-default-worktree?)))))
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
