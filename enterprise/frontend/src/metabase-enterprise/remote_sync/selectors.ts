@@ -1,26 +1,21 @@
 import { getUser, getUserIsAdmin } from "metabase/current-user";
 import type { State } from "metabase/redux/store";
 import { getSetting } from "metabase/settings";
-import type {
-  RemoteSyncWorktree,
-  RemoteSyncWorktreeId,
-} from "metabase-types/api";
+import type { RemoteSyncWorktree } from "metabase-types/api";
 
 export function getCurrentWorktree(state: State): RemoteSyncWorktree | null {
   return getUser(state)?.worktree ?? null;
 }
 
-export function getCurrentWorktreeId(
-  state: State,
-): RemoteSyncWorktreeId | null {
-  return getCurrentWorktree(state)?.id ?? null;
-}
-
-export function getIsRemoteSyncReadOnly(state: State): boolean {
-  return (
-    Boolean(getSetting(state, "remote-sync-enabled")) &&
-    getSetting(state, "remote-sync-type") !== "read-write"
+export function getIsCurrentWorktreeReadOnly(state: State): boolean {
+  const isEnabled = Boolean(getSetting(state, "remote-sync-enabled"));
+  const isReadOnly = getSetting(state, "remote-sync-type") !== "read-write";
+  const isBranchReadOnly = Boolean(
+    getSetting(state, "remote-sync-branch-read-only"),
   );
+  const isDefaultWorktree = getCurrentWorktree(state)?.is_default ?? true;
+
+  return isEnabled && (isReadOnly || (isBranchReadOnly && isDefaultWorktree));
 }
 
 function getIsRemoteSyncConfigured(state: State): boolean {
@@ -31,19 +26,9 @@ function getIsRemoteSyncConfigured(state: State): boolean {
   );
 }
 
-export function getIsSyncUiVisible(state: State): boolean {
-  return getIsRemoteSyncConfigured(state) && !getIsRemoteSyncReadOnly(state);
-}
-
-export function getIsSyncedContentReadOnly(state: State): boolean {
-  const isEnabled = Boolean(getSetting(state, "remote-sync-enabled"));
-  const isMainBranchProtected = Boolean(
-    getSetting(state, "remote-sync-protect-main-branch"),
-  );
-  const currentWorktree = getCurrentWorktree(state);
-
+export function getIsRemoteSyncVisible(state: State): boolean {
   return (
-    getIsRemoteSyncReadOnly(state) ||
-    (isEnabled && isMainBranchProtected && currentWorktree == null)
+    getIsRemoteSyncConfigured(state) &&
+    getSetting(state, "remote-sync-type") === "read-write"
   );
 }

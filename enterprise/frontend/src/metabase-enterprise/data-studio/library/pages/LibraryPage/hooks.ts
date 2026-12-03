@@ -8,7 +8,7 @@ import type {
 import { createEmptyStateItem } from "metabase/data-studio/common/utils";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useSelector } from "metabase/redux";
-import { getIsSyncedContentReadOnly } from "metabase-enterprise/remote_sync/selectors";
+import { getIsCurrentWorktreeReadOnly } from "metabase-enterprise/remote_sync/selectors";
 import type {
   Collection,
   CollectionId,
@@ -39,7 +39,7 @@ export function useLibraryCollectionTree(
   metricCollectionId?: CollectionId,
 ) {
   const getIcon = useGetIcon();
-  const isRemoteSyncReadOnly = useSelector(getIsSyncedContentReadOnly);
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
   const { items, isLoading, error, watchRows, isChildrenLoading } =
     useCollectionItemsTree(collection, SECTION_ITEM_MODELS[sectionType]);
 

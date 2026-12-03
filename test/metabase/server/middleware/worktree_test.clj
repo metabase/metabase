@@ -44,8 +44,9 @@
                    (run-middleware admin-id true (str worktree-id))))
             (is (= {:type :worktree :worktree-id other-worktree-id}
                    (run-middleware admin-id true (str other-worktree-id)))))
-          (testing "header 0 names default worktree"
-            (is (= mdb/default-worktree-scope (run-middleware admin-id true "0"))))
+          (testing "header 0 or default worktree id names default worktree"
+            (is (= mdb/default-worktree-scope (run-middleware admin-id true "0")))
+            (is (= mdb/default-worktree-scope (run-middleware admin-id true (str mdb/default-worktree-id)))))
           (testing "header sent without user is unauthenticated"
             (is (= 401 (run-middleware nil false (str worktree-id))))
             (is (= 401 (run-middleware nil false "0"))))
@@ -53,8 +54,7 @@
             (is (= 403 (run-middleware user-id false (str worktree-id))))
             (is (= 403 (run-middleware user-id false "0"))))
           (testing "header naming unknown worktree is refused"
-            (is (= 400 (run-middleware admin-id true (str (+ other-worktree-id 1000)))))
-            (is (= 400 (run-middleware admin-id true (str mdb/default-worktree-id)))))
+            (is (= 400 (run-middleware admin-id true (str (+ other-worktree-id 1000))))))
           (testing "admin without checkout and without header works in default worktree"
             (is (= mdb/default-worktree-scope (run-middleware admin-id true nil))))
           (mt/with-temp [:model/RemoteSyncWorktreeUser _ {:user_id admin-id :worktree_id worktree-id}

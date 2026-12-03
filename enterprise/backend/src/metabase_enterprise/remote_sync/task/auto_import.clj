@@ -14,14 +14,10 @@
 (set! *warn-on-reflection* true)
 
 (defn- auto-import!
-  "Pulls the synced branch, when it moved on since the last sync, into a read-only instance or the main app of one that
-  protects it, with auto-import on."
+  "Pulls the synced branch into a read-only instance with auto-import on, when it moved on since the last sync."
   []
   (let [branch (remote-sync.settings/remote-sync-branch)]
-    (when (and (or (remote-sync.settings/read-only?)
-                   (and (remote-sync.settings/remote-sync-enabled)
-                        (remote-sync.settings/remote-sync-protect-main-branch)))
-               (remote-sync.settings/remote-sync-auto-import))
+    (when (and (remote-sync.settings/current-worktree-read-only?) (remote-sync.settings/remote-sync-auto-import))
       (if (= (with-open [repo (remote-sync.settings/repository)]
                (protocol/fetch! repo)
                (protocol/version repo branch))

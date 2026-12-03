@@ -5,13 +5,13 @@ import type { RemoteSyncWorktreesNavItemProps } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import * as Urls from "metabase/urls";
 
-import { getIsSyncUiVisible } from "../../selectors";
+import { getIsRemoteSyncVisible } from "../../selectors";
 
 export function WorktreesNavItem({
   isNavbarOpened,
   isSelected,
 }: RemoteSyncWorktreesNavItemProps) {
-  const isVisible = useSelector(getIsSyncUiVisible);
+  const isVisible = useSelector(getIsRemoteSyncVisible);
 
   if (!isVisible) {
     return null;

@@ -78,7 +78,7 @@ export function LibraryTreePage({
   getTrashMessage,
 }: LibraryTreePageProps) {
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
   const { treeTableInstance, allRows, emptyMessage } =
     useLibraryTreeTableInstance({

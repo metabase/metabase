@@ -14,7 +14,7 @@ import {
   useGetPythonLibraryQuery,
   useUpdatePythonLibraryMutation,
 } from "metabase-enterprise/api/python-transform-library";
-import { getIsSyncedContentReadOnly } from "metabase-enterprise/remote_sync/selectors";
+import { getIsCurrentWorktreeReadOnly } from "metabase-enterprise/remote_sync/selectors";
 
 import { PythonEditor } from "../../components/PythonEditor";
 
@@ -39,7 +39,7 @@ type PythonLibraryEditorProps = {
 
 function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
   const [source, setSource] = useState(EMPTY_LIBRARY_SOURCE);
-  const isRemoteSyncReadOnly = useSelector(getIsSyncedContentReadOnly);
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const {
     data: library,

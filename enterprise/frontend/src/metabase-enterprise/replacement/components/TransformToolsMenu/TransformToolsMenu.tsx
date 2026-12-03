@@ -10,7 +10,7 @@ import * as Urls from "metabase/urls";
 export function TransformToolsMenu() {
   const isAdmin = useSelector(getUserIsAdmin);
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
 
   if (!isAdmin) {

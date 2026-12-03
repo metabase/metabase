@@ -12,7 +12,7 @@ import { Button, Icon, Stack, TreeTableSkeleton } from "metabase/ui";
 import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
 
-import { getIsSyncUiVisible } from "../../selectors";
+import { getIsRemoteSyncVisible } from "../../selectors";
 
 import { CreateWorktreeModal } from "./CreateWorktreeModal";
 import { DeleteWorktreeModal } from "./DeleteWorktreeModal";
@@ -22,7 +22,7 @@ import { WorktreeTable } from "./WorktreeTable";
 import { useWorktreeCheckout } from "./hooks";
 
 export function WorktreeListPage() {
-  const isVisible = useSelector(getIsSyncUiVisible);
+  const isVisible = useSelector(getIsRemoteSyncVisible);
 
   if (!isVisible) {
     return <NotFound />;
@@ -36,7 +36,10 @@ function WorktreeList() {
   const [worktreeToDelete, setWorktreeToDelete] =
     useState<RemoteSyncWorktree | null>(null);
   const { data: worktrees = [], isLoading, error } = useListWorktreesQuery();
-  const { currentWorktreeId, checkout, leave, checkoutModal } =
+  const nonDefaultWorktrees = worktrees.filter(
+    (worktree) => !worktree.is_default,
+  );
+  const { currentWorktree, checkout, leave, checkoutModal } =
     useWorktreeCheckout();
 
   const handleCreate = async (worktree: RemoteSyncWorktree) => {
@@ -51,7 +54,7 @@ function WorktreeList() {
     return <LoadingAndErrorWrapper loading={false} error={error} />;
   }
 
-  const isEmpty = !isLoading && worktrees.length === 0;
+  const isEmpty = !isLoading && nonDefaultWorktrees.length === 0;
 
   return (
     <PageContainer data-testid="worktree-list" gap={0}>
@@ -65,7 +68,7 @@ function WorktreeList() {
       ) : (
         <Stack gap="xl">
           <MainBranchSection
-            isCheckedOut={currentWorktreeId == null}
+            isCheckedOut={currentWorktree?.is_default ?? true}
             onCheckout={leave}
           />
           <TitleSection
@@ -83,8 +86,8 @@ function WorktreeList() {
               <TreeTableSkeleton columnWidths={[0.3, 0.2, 0.2, 0.25, 0.05]} />
             ) : (
               <WorktreeTable
-                worktrees={worktrees}
-                currentWorktreeId={currentWorktreeId}
+                worktrees={nonDefaultWorktrees}
+                currentWorktreeId={currentWorktree?.id ?? null}
                 onCheckout={handleCheckout}
                 onDelete={setWorktreeToDelete}
               />

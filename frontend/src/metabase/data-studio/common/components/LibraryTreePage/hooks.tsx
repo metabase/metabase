@@ -57,7 +57,7 @@ export function useLibraryTreeTableInstance({
 }: Params) {
   const [searchParams] = useSearchParams();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
 
   const columns = useMemo<TreeTableColumnDef<TreeItem>[]>(

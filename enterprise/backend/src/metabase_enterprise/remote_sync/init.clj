@@ -27,7 +27,7 @@
       (log/info "Remote sync is off: no collection but the Library is synced any more")
       (collections/clear-remote-synced-collection!))
 
-    (remote-sync.settings/read-only?)
+    (remote-sync.settings/current-worktree-read-only?)
     (let [branch (remote-sync.settings/remote-sync-branch)]
       (tasks/start! {:type "import" :branch branch :event :event/remote-sync-import}
                     (fn [report]

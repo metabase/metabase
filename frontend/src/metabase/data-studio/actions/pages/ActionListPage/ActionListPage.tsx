@@ -38,7 +38,7 @@ export function ActionListPage() {
   const [collectionModal, setCollectionModal] =
     useState<CollectionRowModalState>();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
   const {
     databases,

@@ -31,7 +31,7 @@ export const useTransformPermissions = ({
   }, [databases]);
 
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
 
   const permissionsReadOnly = useMemo(() => {

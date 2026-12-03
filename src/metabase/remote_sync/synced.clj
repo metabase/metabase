@@ -25,8 +25,9 @@
   [model entity]
   ((:name (remote-sync.spec/spec model) :name) entity))
 
-(defenterprise synced-content-read-only?
-  "Whether the current request can't edit synced content, which it always can without remote sync."
+(defenterprise current-worktree-read-only?
+  "Whether remote sync keeps the rows it syncs read-only in the worktree the current request works in, which it never
+  does without remote sync."
   metabase-enterprise.remote-sync.settings
   []
   false)

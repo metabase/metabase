@@ -108,6 +108,7 @@ type SetupOpts = {
   settingsTaskId?: RemoteSyncTaskId;
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
   worktrees?: RemoteSyncWorktree[];
+  branchReadOnly?: boolean;
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -129,6 +130,7 @@ function setup({
   settingsTaskId,
   settingsError,
   worktrees = [],
+  branchReadOnly = false,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
@@ -137,6 +139,7 @@ function setup({
     "remote-sync-type": syncType,
     "remote-sync-branch": isEnabled ? "main" : null,
     "remote-sync-auto-import-rate": autoImportRate,
+    "remote-sync-branch-read-only": branchReadOnly,
   });
   const onSaved = jest.fn<void, []>();
   let serverSettings = settings;
@@ -150,7 +153,7 @@ function setup({
         "remote-sync-type",
         "remote-sync-branch",
         "remote-sync-auto-import",
-        "remote-sync-protect-main-branch",
+        "remote-sync-branch-read-only",
       ] as const
     ).map((key) => createMockSettingDefinition({ key, value: settings[key] })),
   );
@@ -222,6 +225,9 @@ describe("SettingsForm", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    );
+    await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
     );
     await userEvent.click(
@@ -240,9 +246,85 @@ describe("SettingsForm", () => {
       "remote-sync-type": "read-write",
       "remote-sync-branch": null,
       "remote-sync-auto-import": true,
-      "remote-sync-protect-main-branch": false,
+      "remote-sync-branch-read-only": false,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
+  });
+
+  it("protects main branch of new setups, which then pull it automatically", async () => {
+    const { onSaved } = setup();
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      REPOSITORY_URL,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    expect(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: /Pull changes automatically/ }),
+    ).toBeChecked();
+    expect(
+      screen.queryByRole("switch", { name: "Marketing" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up git integration" }),
+    );
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toEqual({
+      "remote-sync-url": REPOSITORY_URL,
+      "remote-sync-type": "read-write",
+      "remote-sync-branch": null,
+      "remote-sync-auto-import": true,
+      "remote-sync-branch-read-only": true,
+      collections: null,
+    });
+  });
+
+  it("keeps main branch of existing read-write setups unprotected", async () => {
+    setup({ isEnabled: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("switch", { name: "Marketing" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps main branch of existing setups protected", async () => {
+    setup({ isEnabled: true, branchReadOnly: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    expect(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    ).toBeChecked();
+  });
+
+  it("blocks protecting main branch while changes aren't pushed", async () => {
+    setup({
+      isEnabled: true,
+      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+
+    expect(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(/protecting the main branch discards changes/),
+    ).toBeInTheDocument();
   });
 
   it("sets up read-write sync after switching back from read-only", async () => {
@@ -263,6 +345,7 @@ describe("SettingsForm", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
       "remote-sync-type": "read-write",
+      "remote-sync-branch-read-only": true,
     });
   });
 
@@ -343,38 +426,6 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("protects main branch of read-write instances, which then pull it automatically", async () => {
-    setup({ isEnabled: true });
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Advanced" }),
-    );
-    expect(
-      await screen.findByText(
-        "Changes are made on separate branches in their own worktrees, and only reach the main branch through a reviewed pull request.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("switch", { name: /Pull changes automatically/ }),
-    ).not.toBeInTheDocument();
-
-    await userEvent.click(
-      await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    );
-    await userEvent.click(
-      screen.getByRole("switch", { name: /Pull changes automatically/ }),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
-
-    await waitFor(async () =>
-      expect(await getSettingsRequestBody()).toMatchObject({
-        "remote-sync-type": "read-write",
-        "remote-sync-auto-import": true,
-        "remote-sync-protect-main-branch": true,
-      }),
-    );
-  });
-
   it("allows publishing from git while git integration is off, whatever worktrees exist", async () => {
     setup({ worktrees: [createMockRemoteSyncWorktree()] });
 
@@ -406,7 +457,9 @@ describe("SettingsForm", () => {
     expect(
       await screen.findByRole("radio", { name: /Publish from Git/ }),
     ).toBeDisabled();
-    expect(screen.getByText(/Push your changes first/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/publishing from git discards changes/),
+    ).toBeInTheDocument();
   });
 
   it("checks unpushed changes only on read-write instances", async () => {
