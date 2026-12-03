@@ -1018,7 +1018,7 @@
               [:= :s.collection_id (:id collection)]
               (if archived?
                 [:!= :t.archived_at nil]
-                [:= :t.archived_at nil])]}))
+                [:and [:= :t.active true] [:= :t.archived_at nil]])]}))
 
 (mu/defn recent-view-tables
   "The non-hidden Tables with `table-ids` with their Database name and sync status."

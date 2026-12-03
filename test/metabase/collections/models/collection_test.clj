@@ -885,6 +885,22 @@
                (with-current-user-perms-for-collections! [b d e f g]
                  (effective-children collection/root-collection))))))))
 
+(deftest effective-children-skip-descendants-of-visible-collection-below-hidden-one-test
+  (testing "Collection below hidden one is effective child only of its nearest visible ancestor (#50598)"
+    (with-collection-hierarchy! [{:keys [a b c d e f g]}]
+      (let [effective-children (fn [collection]
+                                 (->> (collection/effective-children collection)
+                                      (filter #(contains? (set (map :id [a b c d e f g])) (:id %)))
+                                      (map :name)
+                                      set))]
+        (with-current-user-perms-for-collections! [a c g]
+          (is (= #{"C"}
+                 (effective-children a)))
+          (is (= #{"G"}
+                 (effective-children c)))
+          (is (= #{"A"}
+                 (effective-children collection/root-collection))))))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                Nested Collections: Perms for Moving & Archiving                                |
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -1974,7 +1990,7 @@
                                                         :is_remote_synced true}]
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
-             #"A Collection placed in a remote-synced Collection must also be remote-synced"
+             #"A collection placed in a synced collection must also be synced"
              (collection/create-collections! [{:name "Remote Synced Collection"
                                                :is_remote_synced false
                                                :location (format "/%d/" parent-id)}])))
@@ -2006,7 +2022,7 @@
         (mt/with-temp [:model/Collection parent-collection {}]
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
-               #"A remote-synced Collection can only be placed in another remote-synced Collection or the root Collection"
+               #"A synced collection can only be placed in another synced collection or the root collection"
                (collection/create-collections! [{:name "Child Remote Synced Collection"
                                                  :is_remote_synced true
                                                  :location (format "/%d/" (:id parent-collection))}]))))))))

@@ -49,7 +49,7 @@ export const CreateTransformMenu = () => {
   if (remoteSyncReadOnly) {
     return (
       <Tooltip
-        label={t`Transforms can't be created when Remote Sync is in read-only mode`}
+        label={t`Transforms can't be created while this instance publishes from Git`}
       >
         <Button
           aria-label={t`Create a transform`}
