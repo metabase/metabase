@@ -7,12 +7,6 @@ export function selectSidebarItem(item) {
   cy.findAllByRole("menuitem").contains(item).click();
 }
 
-export function assertSidebarItems(items) {
-  cy.findAllByRole("menuitem").each(($menuItem, index) =>
-    cy.wrap($menuItem).should("have.text", items[index]),
-  );
-}
-
 export function modifyPermission(
   item,
   permissionIndex,
@@ -64,16 +58,6 @@ export function assertPermissionTable(rows) {
     getPermissionRowPermissions(item).each(($permissionEl, index) => {
       cy.wrap($permissionEl).should("have.text", permissions[index]);
     });
-  });
-}
-
-export function assertPermissionOptions(options) {
-  popover().within(() => {
-    cy.findAllByRole("option")
-      .should("have.length", options.length)
-      .each(($accessEl, index) => {
-        cy.wrap($accessEl).findByText(options[index]);
-      });
   });
 }
 

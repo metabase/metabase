@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { screen, waitFor } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import type { SSEEvent } from "metabase/api/ai-streaming/sse-types";
 import { checkNotNull } from "metabase/utils/types";
 
@@ -24,8 +25,10 @@ import {
 const LONG_REASONING_WORD_COUNT = 1500;
 // Keep it at most a third of the replay time above, and below the 30 s jest timeout.
 const ANSWER_ARRIVAL_TIMEOUT_MS = 5000;
-// At 10 ms per paced word, this reasoning takes about 2 s to replay.
-const OPEN_REASONING_WORD_COUNT = 200;
+// Each paced word waits 10 ms, and also for the page to render it, which takes
+// longer as the text grows. So this reasoning replays in about 1 s here, and
+// in a few seconds on a slow CI machine.
+const OPEN_REASONING_WORD_COUNT = 50;
 // Well above the replay time above, so the paced stream ends inside the test.
 const OPEN_ANSWER_ARRIVAL_TIMEOUT_MS = 8000;
 
@@ -103,6 +106,29 @@ describe("metabot > message", () => {
     ).toBeInTheDocument();
     expect(await input()).toHaveTextContent("");
     expect(await input()).toHaveFocus();
+  });
+
+  it("should track each sent chat message", async () => {
+    const trackEvent = jest.mocked(Analytics.trackSimpleEvent);
+    trackEvent.mockClear();
+    setup();
+    mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
+
+    await enterChatMessage("Who is your favorite?");
+    expect(
+      await screen.findByText("You, but don't tell anyone."),
+    ).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(trackEvent).toHaveBeenCalledWith({
+        event: "metabot_request_sent",
+      });
+    });
+    expect(
+      trackEvent.mock.calls.filter(
+        ([event]) => event.event === "metabot_request_sent",
+      ),
+    ).toHaveLength(1);
   });
 
   it("should be able to send a message via send button", async () => {
@@ -371,5 +397,94 @@ describe("metabot > finish reason", () => {
       ]);
       expect(queryTurnAlert()).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("metabot > text blocks", () => {
+  // the live answer must show each text block apart, as a reload of the stored turn does
+  it("should show each text block of a response as its own part", async () => {
+    setup();
+    mockAgentEndpoint({
+      events: [
+        { type: "start", messageId: "msg_two_blocks" },
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: "First " },
+        { type: "text-delta", id: "t1", delta: "point." },
+        { type: "text-end", id: "t1" },
+        { type: "text-start", id: "t2" },
+        { type: "text-delta", id: "t2", delta: "Second point." },
+        { type: "text-end", id: "t2" },
+        { type: "finish", finishReason: "stop" },
+      ],
+    });
+
+    await enterChatMessage("Tell me two things");
+
+    await assertConversation([
+      ["user", "Tell me two things"],
+      ["agent", "First point."],
+      ["agent", "Second point."],
+    ]);
+  });
+});
+
+describe("metabot > reply duration", () => {
+  it("shows the time the server reports on the finish event", async () => {
+    setup();
+    mockAgentEndpoint({
+      events: [
+        ...whoIsYourFavoriteResponse,
+        {
+          type: "finish",
+          finishReason: "stop",
+          messageMetadata: { elapsedMs: 21000 },
+        },
+      ],
+    });
+
+    await enterChatMessage("Who is your favorite?");
+
+    expect(
+      await screen.findByTestId("metabot-reply-duration"),
+    ).toHaveTextContent("Worked for 21 seconds");
+  });
+
+  it("shows the time the server reports for a reply that errored", async () => {
+    setup();
+    mockAgentEndpoint({
+      events: [
+        { type: "start", messageId: "msg_errored" },
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: "Let me look." },
+        { type: "text-end", id: "t1" },
+        { type: "error", errorText: "Something broke" },
+        {
+          type: "finish",
+          finishReason: "error",
+          messageMetadata: { elapsedMs: 9000 },
+        },
+      ],
+    });
+
+    await enterChatMessage("Who is your favorite?");
+
+    expect(
+      await screen.findByTestId("metabot-reply-duration"),
+    ).toHaveTextContent("Worked for 9 seconds");
+  });
+
+  it("shows no duration when the finish event carries none", async () => {
+    setup();
+    mockAgentEndpoint({ events: whoIsYourFavoriteResponse });
+
+    await enterChatMessage("Who is your favorite?");
+    await assertConversation([
+      ["user", "Who is your favorite?"],
+      ["agent", "You, but don't tell anyone."],
+    ]);
+
+    expect(
+      screen.queryByTestId("metabot-reply-duration"),
+    ).not.toBeInTheDocument();
   });
 });

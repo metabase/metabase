@@ -118,20 +118,6 @@
 ;;; |                                              Connection Impersonation                                          |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defmulti set-role-statement
-  "SQL for setting the active role for a connection, such as USE ROLE or equivalent, for the given driver.
-
-  DEPRECATED: prefer [[metabase.driver.sql-jdbc/set-role-statement]] going forward."
-  {:added "0.47.0", :deprecated "0.61.0", :arglists '([driver role])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-;; default impl of the deprecated multimethod itself, kept until the method is removed
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod set-role-statement :default
-  [_driver _role]
-  nil)
-
 (defmulti default-database-role
   "The name of the default role for a given database, used for queries that do not have custom user
   impersonation rules configured for them. This must be implemented for each driver that supports user impersonation."

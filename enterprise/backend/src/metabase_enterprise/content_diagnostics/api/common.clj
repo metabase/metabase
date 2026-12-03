@@ -15,10 +15,10 @@
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -87,16 +87,18 @@
            (not (and (api/entitled-data-analyst?) (premium-features/any-transforms-enabled?)))
            (remove #{:transform}))
          (fn [etype coll-col]
-           (cond-> (collection/visible-collection-filter-clause
-                    coll-col
-                    (if (= etype :transform) archived-inclusive-visibility {}))
+           (cond-> (perms/visible-collections-filter-clause coll-col
+                                                            (api/current-user-info)
+                                                            (assoc (if (= etype :transform) archived-inclusive-visibility {})
+                                                                   :root-namespace nil))
              (isa? common/hierarchy etype ::common/collection-item)
              (and-not-archived-clause))))))
 
-(def ^:private personal-root-prefixes
+(defn- personal-root-prefixes
   "Subquery: the `location` prefix each personal-collection root imposes on its descendants - `/<id>/`.
   Personal collections only ever live at the root, so a collection is nested under one exactly when the
   first segment of its `location` names a personal root."
+  []
   ^:allow-subquery {:select [[[:concat "/" :id "/"] :prefix]]
                     :from   [(t2/table-name :model/Collection)]
                     :where  [:not= :personal_owner_id nil]})
@@ -110,7 +112,7 @@
   `POSITION(… IN …)` form; the `/` is spliced as a literal rather than bound. Comparing strings rather than ints
   avoids a dialect-specific cast."
   [:substring :location [:inline 1]
-   [:+ [:position (h2x/literal "/") [:substring :location [:inline 2]]]
+   [:+ [:position [:literal "/"] [:substring :location [:inline 2]]]
     [:inline 1]]])
 
 (defn- personal-collection-clause
@@ -127,7 +129,7 @@
     :from   [(t2/table-name :model/Collection)]
     :where  [:or
              [:not= :personal_owner_id nil]
-             [:in first-location-segment personal-root-prefixes]]}])
+             [:in first-location-segment (personal-root-prefixes)]]}])
 
 (defn name-search-clause
   "Case-insensitive substring match on the denormalized `entity_name`. Nil for a blank/absent query.
@@ -257,8 +259,9 @@
   (when (seq coll-ids)
     (let [colls (t2/hydrate (cd.db/collections [:and
                                                 [:in :id (set coll-ids)]
-                                                (collection/visible-collection-filter-clause
-                                                 :id archived-inclusive-visibility)])
+                                                (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id)
+                                                                                         (api/current-user-info)
+                                                                                         (assoc archived-inclusive-visibility :root-namespace nil))])
                             :effective_ancestors)]
       (into {}
             (map (fn [c]
@@ -303,14 +306,17 @@
   `opts` carries the two type-dependent parts: `:visibility-config` for the collection clause and
   `:exclude-archived?` for the archived filter. Only the transform hydrator turns them off - a transform
   outlives its folder's archiving and has no `archived` column - so for everything else a trashed peer or
-  culprit drops out of `duplicate_entities`/`slow_entities` at once instead of waiting for the next scan."
-  ([ids exclude-personal?]
-   (readable-entities-where ids exclude-personal? nil))
-  ([ids exclude-personal? {:keys [visibility-config exclude-archived?]
-                           :or   {visibility-config {} exclude-archived? true}}]
+  culprit drops out of `duplicate_entities`/`slow_entities` at once instead of waiting for the next scan. A nil
+  `collection_id` stands for the root Collection of `model`'s namespace."
+  ([model ids exclude-personal?]
+   (readable-entities-where model ids exclude-personal? nil))
+  ([model ids exclude-personal? {:keys [visibility-config exclude-archived?]
+                                 :or   {visibility-config {} exclude-archived? true}}]
    [:and
     [:in :id ids]
-    (collection/visible-collection-filter-clause :collection_id visibility-config)
+    (perms/visible-collections-filter-clause (keyword (str (name (t2/table-name model)) ".collection_id"))
+                                             (api/current-user-info)
+                                             (assoc visibility-config :root-namespace nil))
     (when exclude-archived? [:= :archived false])
     ;; root-collection entities (nil collection_id) must survive the personal-collection exclusion.
     (when exclude-personal?
@@ -330,12 +336,12 @@
   exactly like a deleted one."
   [card-ids exclude-personal?]
   (when (seq card-ids)
-    (cd.db/card-summaries-by-id (readable-entities-where (set card-ids) exclude-personal?))))
+    (cd.db/card-summaries-by-id (readable-entities-where :model/Card (set card-ids) exclude-personal?))))
 
 (defmulti ^:private read-entity-rows
   "Permission-filtered rows for hydrating a type's duplicate ids, read-gated by [[readable-entities-where]].
-  For card/dashboard/document (`::collection-item`) that collection clause IS the read permission (they derive
-  `:perms/use-parent-collection-perms`), with projection cols from `common/peer-select-cols`; transform
+  For card/dashboard/document (`::collection-item`) that collection clause IS the read permission (their reads
+  follow their Collection), with projection cols from `common/peer-select-cols`; transform
   readability isn't collection-based, so it selects full rows and additionally filters by `mi/can-read?`."
   {:arglists '([entity-type ids exclude-personal?])}
   (fn [entity-type _ids _excluded] entity-type)
@@ -343,9 +349,10 @@
 
 (defmethod read-entity-rows ::common/collection-item
   [entity-type ids exclude-personal?]
-  (cd.db/name-rows (common/entity-type->model entity-type)
-                   (common/peer-select-cols entity-type)
-                   (readable-entities-where ids exclude-personal?)))
+  (let [model (common/entity-type->model entity-type)]
+    (cd.db/name-rows model
+                     (common/peer-select-cols entity-type)
+                     (readable-entities-where model ids exclude-personal?))))
 
 (defmethod read-entity-rows :collection
   [_ ids exclude-personal?]
@@ -355,7 +362,7 @@
   (cd.db/name-rows :model/Collection [:namespace]
                    [:and
                     [:in :id ids]
-                    (collection/visible-collection-filter-clause :id)
+                    (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:root-namespace nil})
                     (when exclude-personal? [:not (personal-collection-clause :id)])]))
 
 (defmethod read-entity-rows :transform
@@ -364,10 +371,10 @@
   ;; source tables) - the collection clause alone would leak transform names to collection-granted
   ;; non-analysts. It reads :source, so select full rows; peer sets are page-bounded, so the per-row check
   ;; is cheap.
-  (filter mi/can-read? (cd.db/transforms
-                        (readable-entities-where ids exclude-personal?
-                                                 {:visibility-config archived-inclusive-visibility
-                                                  :exclude-archived? false}))))
+  (mi/readable (cd.db/transforms
+                (readable-entities-where :model/Transform ids exclude-personal?
+                                         {:visibility-config archived-inclusive-visibility
+                                          :exclude-archived? false}))))
 
 (defn- hydrate-duplicate-entities
   "The findings' stored `duplicate_entity_ids` → `{[entity-type id] → {:id :name :entity_type <etype>
@@ -530,7 +537,7 @@
                                       :entity_display_name entity_name
                                       :created_at          entity_created_at
                                       :details             details*
-                                      :can_write           (get can-write [entity_type entity_id] false)
+                                      :can_write_entity    (get can-write [entity_type entity_id] false)
                                       ;; additive flat kind; coalesce pre-migration rows
                                       :entity_kind         (or entity_kind card_type entity_type)
                                       ;; scan-time display name for the collection sort column (root rows

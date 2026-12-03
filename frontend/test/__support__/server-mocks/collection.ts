@@ -1,23 +1,18 @@
 import fetchMock from "fetch-mock";
-import _ from "underscore";
 
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import {
-  SAVED_QUESTIONS_VIRTUAL_DB_ID,
-  convertSavedQuestionToVirtualTable,
-  getCollectionVirtualSchemaName,
-} from "metabase-lib/v1/metadata/utils/saved-questions";
 import type {
-  Card,
   Collection,
   CollectionId,
   CollectionItem,
+  CollectionNamespace,
   Dashboard,
   DashboardQuestionCandidate,
 } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
+import type { MockResponse } from "./types";
 
 const mockTrashCollection = createMockCollection({
   id: 20000000,
@@ -29,6 +24,8 @@ export interface CollectionEndpoints {
   rootCollection?: Collection;
   trashCollection?: Collection;
   currentUserId?: number;
+  /** Collections only returned by `GET /api/collection/tree`, such as tenant namespaces. */
+  treeOnlyCollections?: Collection[];
 }
 
 export function setupCollectionsEndpoints({
@@ -36,6 +33,7 @@ export function setupCollectionsEndpoints({
   rootCollection = createMockCollection(ROOT_COLLECTION),
   trashCollection = mockTrashCollection,
   currentUserId,
+  treeOnlyCollections = [],
 }: CollectionEndpoints) {
   fetchMock.get("path:/api/collection/root", rootCollection, {
     name: "collection-root",
@@ -73,87 +71,61 @@ export function setupCollectionsEndpoints({
     },
   );
 
-  fetchMock.get("path:/api/collection/tree", (call) => {
-    const url = new URL(call.url);
-    const excludeArchived = url.searchParams.get("exclude-archived") === "true";
+  fetchMock.get(
+    "path:/api/collection/tree",
+    (call) => {
+      const url = new URL(call.url);
+      const excludeArchived =
+        url.searchParams.get("exclude-archived") === "true";
 
-    const excludeOtherUserCollections =
-      url.searchParams.get("exclude-other-user-collections") === "true";
+      const excludeOtherUserCollections =
+        url.searchParams.get("exclude-other-user-collections") === "true";
 
-    // Support both singular "namespace" and plural "namespaces" params
-    const namespace = url.searchParams.get("namespace");
-    const namespaces = url.searchParams.getAll("namespaces");
-    const requestedNamespaces =
-      namespaces.length > 0 ? namespaces : namespace ? [namespace] : null;
+      // Support both singular "namespace" and plural "namespaces" params
+      const namespace = url.searchParams.get("namespace");
+      const namespaces = url.searchParams.getAll("namespaces");
+      const requestedNamespaces =
+        namespaces.length > 0 ? namespaces : namespace ? [namespace] : null;
 
-    return collections.filter((collection) => {
-      // Filter out other users' personal collections if requested
-      // But keep the current user's personal collection
-      if (
-        excludeOtherUserCollections &&
-        typeof collection.personal_owner_id === "number" &&
-        collection.personal_owner_id !== currentUserId
-      ) {
-        return false;
-      }
-
-      // Filter out archived collections if requested
-      if (excludeArchived && collection.archived) {
-        return false;
-      }
-
-      // Filter by namespace(s) if specified
-      if (requestedNamespaces) {
-        const collectionNamespace = collection.namespace ?? "";
-        if (!requestedNamespaces.includes(collectionNamespace)) {
+      return [...collections, ...treeOnlyCollections].filter((collection) => {
+        // Filter out other users' personal collections if requested
+        // But keep the current user's personal collection
+        if (
+          excludeOtherUserCollections &&
+          typeof collection.personal_owner_id === "number" &&
+          collection.personal_owner_id !== currentUserId
+        ) {
           return false;
         }
-      } else {
-        // By default, exclude tenant collections unless explicitly requested via namespace
-        const isTenantCollection =
-          collection.namespace === "shared-tenant-collection";
-        if (isTenantCollection) {
+
+        // Filter out archived collections, and the trash, if requested
+        if (
+          excludeArchived &&
+          (collection.archived || collection.type === "trash")
+        ) {
           return false;
         }
-      }
 
-      return true;
-    });
-  });
-}
+        // Filter by namespace(s) if specified
+        if (requestedNamespaces) {
+          const collectionNamespace = collection.namespace ?? "";
+          if (!requestedNamespaces.includes(collectionNamespace)) {
+            return false;
+          }
+        } else {
+          // By default, exclude tenant collections unless explicitly requested via namespace
+          const isTenantCollection =
+            collection.namespace === "shared-tenant-collection";
+          if (isTenantCollection) {
+            return false;
+          }
+        }
 
-function getCollectionVirtualSchemaURLs(collection: Collection) {
-  const db = SAVED_QUESTIONS_VIRTUAL_DB_ID;
-  const schemaName = getCollectionVirtualSchemaName(collection);
-  const schema = encodeURIComponent(schemaName);
-
-  const questions = ["path:/api/database/", db, "/schema/", schema].join("");
-  const models = ["path:/api/database/", db, "/datasets/", schema].join("");
-
-  return { questions, models };
-}
-
-export function setupCollectionVirtualSchemaEndpoints(
-  collection: Collection,
-  cards: Card[],
-) {
-  const urls = getCollectionVirtualSchemaURLs(collection);
-
-  const [models, questions] = _.partition(
-    cards,
-    (card) => card.type === "model",
+        return true;
+      });
+    },
+    { name: "collection-tree" },
   );
-  const modelVirtualTables = models.map(convertSavedQuestionToVirtualTable);
-  const questionVirtualTables = questions.map(
-    convertSavedQuestionToVirtualTable,
-  );
-
-  fetchMock.get(urls.questions, questionVirtualTables, {
-    name: "collection-questions-virtual-tables",
-  });
-  fetchMock.get(urls.models, modelVirtualTables, {
-    name: "collection-models-virtual-tables",
-  });
 }
 
 function matchesPinnedState(item: CollectionItem, pinnedState: string | null) {
@@ -168,14 +140,21 @@ function matchesPinnedState(item: CollectionItem, pinnedState: string | null) {
 
 function handleCollectionItemsResponse({
   call,
-  collectionItems,
+  collectionItems: unarchivedItems,
+  archivedItems = [],
   modelsParam,
 }: {
   call: { url: string };
   collectionItems: CollectionItem[];
+  archivedItems?: CollectionItem[];
   modelsParam?: string[];
 }) {
   const url = new URL(call.url);
+  // As in the API, archived items are only listed when they are requested.
+  const collectionItems =
+    url.searchParams.get("archived") === "true"
+      ? [...unarchivedItems, ...archivedItems]
+      : unarchivedItems;
   const models = modelsParam ?? url.searchParams.getAll("models");
   const pinnedState = url.searchParams.get("pinned-state");
 
@@ -191,7 +170,9 @@ function handleCollectionItemsResponse({
     ? matchedItems.filter(({ name }) => name.toLowerCase().includes(q))
     : matchedItems;
 
-  const limit = Number(url.searchParams.get("limit")) || searchedItems.length;
+  // As in the API, `limit=0` is a count-only request: no rows, just `total`.
+  const limitParam = url.searchParams.get("limit");
+  const limit = limitParam === null ? searchedItems.length : Number(limitParam);
   const offset = Number(url.searchParams.get("offset")) || 0;
 
   return {
@@ -226,10 +207,13 @@ function collectionItemsMetadata(
 export function setupCollectionItemsEndpoint({
   collection,
   collectionItems = [],
+  archivedItems,
   models: modelsParam,
 }: {
   collection: Pick<Collection, "id">;
   collectionItems: CollectionItem[];
+  /** Items that are only listed when the request asks for `archived=true`. */
+  archivedItems?: CollectionItem[];
   models?: string[];
 }) {
   const itemsName = `collection-${collection.id}-items`;
@@ -244,6 +228,7 @@ export function setupCollectionItemsEndpoint({
       return handleCollectionItemsResponse({
         call,
         collectionItems,
+        archivedItems,
         modelsParam,
       });
     },
@@ -287,9 +272,12 @@ export function setupTenantCollectionItemsEndpoint({
 
 export function setupRootCollectionItemsEndpoint({
   rootCollectionItems,
+  archivedRootItems = [],
   tenantRootItems = [],
 }: {
   rootCollectionItems: CollectionItem[];
+  /** Items, like the trash, that are only listed with `archived=true`. */
+  archivedRootItems?: CollectionItem[];
   tenantRootItems?: CollectionItem[];
 }) {
   fetchMock.get(
@@ -309,9 +297,14 @@ export function setupRootCollectionItemsEndpoint({
         };
       }
 
+      const items =
+        url.searchParams.get("archived") === "true"
+          ? [...rootCollectionItems, ...archivedRootItems]
+          : rootCollectionItems;
+
       return {
-        data: rootCollectionItems,
-        total: rootCollectionItems.length,
+        data: items,
+        total: items.length,
         models,
         limit: null,
         offset: null,
@@ -446,14 +439,36 @@ export function setupDashboardQuestionCandidatesEndpoint(
   });
 }
 
-export function setupStaleItemsEndpoint(total: number) {
-  fetchMock.get("express:/api/ee/stale/:id", {
-    total,
-  });
+/**
+ * Mocks the stale item count request (`GET /api/ee/stale/:id?limit=0`). When
+ * `collectionId` or `beforeDate` is given, a request for another collection or
+ * cutoff date gets a total of 0.
+ */
+export function setupStaleItemsEndpoint(
+  total: number,
+  {
+    collectionId,
+    beforeDate,
+  }: { collectionId?: CollectionId; beforeDate?: string } = {},
+) {
+  fetchMock.get(
+    "express:/api/ee/stale/:id",
+    ({ url, expressParams }) => {
+      const params = new URL(url).searchParams;
+      const isMatch =
+        (collectionId === undefined ||
+          expressParams?.id === String(collectionId)) &&
+        (beforeDate === undefined ||
+          params.get("before_date") === beforeDate) &&
+        params.get("limit") === "0";
+      return { data: [], total: isMatch ? total : 0, limit: 0, offset: 0 };
+    },
+    { name: "stale-items" },
+  );
 }
 
 export function setupCreateCollectionEndpoint(
-  collection: Collection = createMockCollection(),
+  collection: MockResponse<Collection> = createMockCollection(),
 ) {
   fetchMock.post("path:/api/collection", collection, {
     name: "create-collection",
@@ -498,9 +513,28 @@ export function setupGetCollectionEndpoint(collection: Collection) {
  * Use this when you need to test components that use useListCollectionsTreeQuery
  * without the complexity of namespace filtering.
  */
-export function setupCollectionTreeEndpoint(collections: Collection[]) {
+export function setupCollectionTreeEndpoint(
+  collections: Collection[],
+  {
+    namespace,
+    delay,
+  }: {
+    /** When set, other namespaces get an empty tree. */
+    namespace?: NonNullable<CollectionNamespace>;
+    delay?: number;
+  } = {},
+) {
   fetchMock.removeRoute("collection-tree-simple");
-  fetchMock.get("path:/api/collection/tree", collections, {
-    name: "collection-tree-simple",
-  });
+  fetchMock.get(
+    "path:/api/collection/tree",
+    (call) => {
+      const requestedNamespace = new URL(call.url).searchParams.get(
+        "namespace",
+      );
+      return namespace == null || requestedNamespace === namespace
+        ? collections
+        : [];
+    },
+    { name: "collection-tree-simple", delay },
+  );
 }

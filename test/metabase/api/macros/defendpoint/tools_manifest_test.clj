@@ -3,6 +3,8 @@
    [clojure.test :refer :all]
    [metabase.api.macros :as api.macros]
    [metabase.api.macros.defendpoint.tools-manifest :as tools-manifest]
+   [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr])
   (:import (clojure.lang ExceptionInfo)))
 
@@ -91,6 +93,107 @@
                [:map [:id [:int {:description "Internal ID"}]]])]
       (is (= "Internal ID"
              (get-in jss [:properties :id :description]))))))
+
+(deftest ^:parallel maybe-publishes-nullable-type-test
+  (testing "[:maybe X] publishes without `oneOf`, which a type-coercing client fails for a falsy value valid for X"
+    (is (= {:type                 "object"
+            :properties           {:flag   {:type ["boolean" "null"], :description "A flag."}
+                                   :limit  {:type ["integer" "null"], :minimum 1}
+                                   :sample {:type ["integer" "null"], :example 5}
+                                   :mode   {:type ["string" "null"], :enum ["a" "b" nil]}
+                                   :pick   {:anyOf [{:type "string", :const "x"} {:type "null"}], :description "Pick."}
+                                   :filter {:type                 ["object" "null"]
+                                            :properties           {:x {:type "string"}}
+                                            :required             [:x]
+                                            :additionalProperties false}
+                                   :either {:type ["string" "integer" "null"], :description "A string or an id."}
+                                   :value  {:anyOf [{} {:type "null"}]}}
+            :required             [:flag :limit :sample :mode :pick :filter :either :value]
+            :additionalProperties false}
+           (tools-manifest/strict-tool-input-schema
+            (tools-manifest/malli->json-schema
+             [:map
+              [:flag   {:optional true} [:maybe [:boolean {:description "A flag."}]]]
+              [:limit  {:optional true} [:maybe [:int {:min 1}]]]
+              ;; Malli emits the OpenAPI `:example`, an annotation like `:description`
+              [:sample {:optional true} [:maybe {:json-schema/example 5} :int]]
+              [:mode   {:optional true} [:maybe [:enum "a" "b"]]]
+              [:pick   {:optional true} [:maybe {:description "Pick."} [:= {:json-schema/type "string"} "x"]]]
+              [:filter {:optional true} [:maybe [:map [:x :string]]]]
+              [:either {:optional true} [:maybe [:or {:description "A string or an id."} :string :int]]]
+              [:value  {:optional true} [:maybe :any]]]))))))
+
+(deftest ^:parallel standard-tool-input-schema-test
+  (testing "only required arguments are `required`, and an optional one is typed without the `null` of its [:maybe]"
+    ;; Copilot Studio asks the user for every required argument it can't fill, and truncates a schema at a type array
+    (is (= {:type       "object"
+            :properties {:flag   {:type "boolean", :description "A flag."}
+                         :limit  {:type "integer", :minimum 1}
+                         :mode   {:type "string", :enum ["a" "b"]}
+                         :pick   {:type "string", :const "x", :description "Pick."}
+                         ;; a nested field keeps its `null`, which can clear a value
+                         :filter {:type       "object"
+                                  :properties {:x {:type "string"}
+                                               :y {:type ["integer" "null"]}}
+                                  :required   [:x]}
+                         :either {:type ["string" "integer"], :description "A string or an id."}
+                         :id     {:type ["integer" "null"]}}
+            :required   [:id]}
+           (tools-manifest/standard-tool-input-schema
+            (tools-manifest/malli->json-schema
+             [:map
+              [:flag   {:optional true} [:maybe [:boolean {:description "A flag."}]]]
+              [:limit  {:optional true} [:maybe [:int {:min 1}]]]
+              [:mode   {:optional true} [:maybe [:enum "a" "b"]]]
+              [:pick   {:optional true} [:maybe {:description "Pick."} [:= {:json-schema/type "string"} "x"]]]
+              [:filter {:optional true} [:maybe [:map [:x :string] [:y {:optional true} [:maybe :int]]]]]
+              [:either {:optional true} [:maybe [:or {:description "A string or an id."} :string :int]]]
+              ;; a required argument is left as it is
+              [:id                      [:maybe :int]]])))))
+  (testing "a required argument named by a string keeps its `null`"
+    (is (= {"id" {:type ["integer" "null"]}}
+           (:properties (tools-manifest/standard-tool-input-schema
+                         {:type "object", :properties {"id" {:type ["integer" "null"]}}, :required ["id"]})))))
+  (testing "arguments keep their declared order past eight, as in the strict schema"
+    (let [schema (tools-manifest/malli->json-schema
+                  (into [:map [:id :int]]
+                        (for [i (range 10)]
+                          [(keyword (str "arg" i)) {:optional true} [:maybe :int]])))]
+      (is (= (keys (:properties (tools-manifest/strict-tool-input-schema schema)))
+             (keys (:properties (tools-manifest/standard-tool-input-schema schema)))))))
+  (testing "qualified arguments that share a name are told apart"
+    (is (= {:source/id {:type ["integer" "null"]}
+            :target/id {:type "integer"}}
+           (:properties (tools-manifest/standard-tool-input-schema
+                         (tools-manifest/malli->json-schema
+                          [:map
+                           [:source/id                 [:maybe :int]]
+                           [:target/id {:optional true} [:maybe :int]]])))))))
+
+(deftest ^:parallel localized-description-test
+  (testing "a localized description stays a localized string, which is translated for each caller when serialized"
+    (let [pick (deferred-tru "Pick one.")]
+      (is (= {:anyOf [{:anyOf [{:type "integer"} {:type "boolean"}]} {:type "null"}], :description pick}
+             (get-in (tools-manifest/malli->json-schema
+                      [:map [:k [:maybe (mu/with-api-error-message [:or :int :boolean] pick)]]])
+                     [:properties :k])))
+      (is (= {:anyOf [{:anyOf [{:type "integer", :description pick} {:type "boolean"}]} {:type "null"}]}
+             (get-in (tools-manifest/malli->json-schema [:map [:k [:maybe [:or [:int {:description pick}] :boolean]]]])
+                     [:properties :k]))))))
+
+(deftest ^:parallel maybe-description-test
+  (testing "a [:maybe] and its schema both describe the property, so both descriptions are published, outer first"
+    (is (= {:type ["integer" "null"], :description "Outer. An id."}
+           (get-in (tools-manifest/malli->json-schema
+                    [:map [:k [:maybe {:description "Outer."} [:int {:description "An id."}]]]])
+                   [:properties :k])))))
+
+(deftest ^:parallel multi-publishes-any-of-test
+  (testing "a :multi publishes its branches as `anyOf`, since OpenAI's strict tool mode rejects `oneOf`"
+    (is (= {:anyOf [{:type "string"} {:type "integer"}]}
+           (get-in (tools-manifest/malli->json-schema
+                    [:map [:op [:multi {:dispatch string?} [true :string] [false :int]]]])
+                   [:properties :op])))))
 
 (mr/def ::ref-target-a [:enum "x" "y"])
 (mr/def ::ref-target-b [:map [:nested ::ref-target-a]])
@@ -495,9 +598,8 @@
           :endpoint       {:method "GET" :path "/api/test/v1/test-search"}
           :inputSchema    {:type       "object"
                            :properties {:q     {:type "string"}
-                                        :limit {:oneOf [{:type        "integer"
-                                                         :description "Maximum number of results to return"}
-                                                        {:type "null"}]}}
+                                        :limit {:type        ["integer" "null"]
+                                                :description "Maximum number of results to return"}}
                            :required   [:q :limit]
                            :additionalProperties false}
           :outputSchema {:type       "object"
@@ -532,7 +634,7 @@
           :endpoint       {:method "PUT" :path "/api/test/v1/test-resource/{id}"}
           :inputSchema    {:type       "object"
                            :properties {:id      {:type "integer"}
-                                        :dry-run {:oneOf [{:type "boolean"} {:type "null"}]}
+                                        :dry-run {:type ["boolean" "null"]}
                                         :name    {:type "string"}}
                            :required   [:id :dry-run :name]
                            :additionalProperties false}}

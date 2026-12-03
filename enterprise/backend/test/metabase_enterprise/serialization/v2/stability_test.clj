@@ -9,9 +9,8 @@
    [metabase-enterprise.serialization.v2.round-trip-test :as round-trip-test]
    [metabase-enterprise.serialization.v2.storage :as storage]
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
-   [metabase-enterprise.serialization.v2.storage.util :as storage.util]
-   [metabase.models.serialization :as serdes]
    [metabase.search.test-util :as search.tu]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2])
   (:import
@@ -28,28 +27,26 @@
   (.toFile (Files/createTempDirectory "serdes_stability" (make-array FileAttribute 0))))
 
 (defn- load-dir! [^File dir]
-  (serdes/with-cache
-    (load/load-metabase! (ingest/ingest-yaml dir) :reindex? false)))
+  (load/load-metabase! (ingest/ingest-yaml dir) :reindex? false))
 
 (defn- exported-yaml!
-  "The YAML of every exported entity, by its `:serdes/meta`; the export is also stored into `dir` when given."
+  "The YAML of every exported entity, by its key; the export is also stored into `dir` when given."
   ([] (exported-yaml! nil))
   ([dir]
-   (serdes/with-cache
-     (let [entities (into [] (extract/extract extract-opts))]
-       (some->> dir storage.files/file-writer (storage/store! entities))
-       (into {} (map (juxt :serdes/meta storage.util/entity-yaml)) entities)))))
+   (let [entities (into [] (extract/extract extract-opts))]
+     (some->> dir storage.files/file-writer (storage/store! entities))
+     (into {} (map (juxt serialization/key-of serialization/entity-yaml)) entities))))
 
 (defn- shift-local-ids!
   "Make every identity column of the H2 app DB start at a different number past its seeded rows and `start`, so loaded
   entities get other local ids."
   [start]
   (doseq [[i {table :table_name column :column_name}]
-          (map-indexed vector (t2/query ["SELECT table_name, column_name FROM information_schema.columns
-                                          WHERE is_identity = 'YES' AND table_schema = 'PUBLIC'
-                                          ORDER BY table_name, column_name"]))
-          :let [max-query  (format "SELECT MAX(\"%s\") AS \"max\" FROM \"%s\"" column table)
-                seeded-max (:max (first (t2/query [max-query])))]]
+          (map-indexed vector (t2/query {:select   [:table_name :column_name]
+                                         :from     [:information_schema.columns]
+                                         :where    [:and [:= :is_identity "YES"] [:= :table_schema "PUBLIC"]]
+                                         :order-by [:table_name :column_name]}))
+          :let [seeded-max (:max (t2/query-one {:select [[[:max (keyword column)] :max]] :from [(keyword table)]}))]]
     (t2/query [(format "ALTER TABLE \"%s\" ALTER COLUMN \"%s\" RESTART WITH %d"
                        table column (+ (or seeded-max 0) start (* 37 i)))])))
 

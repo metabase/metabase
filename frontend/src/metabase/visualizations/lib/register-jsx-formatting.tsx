@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import Mustache from "mustache";
 import type { ReactElement, ReactNode } from "react";
@@ -22,7 +23,7 @@ function renderJsxLink(url: string, text: ReactNode): ReactElement {
   // on the react sdk we treat all user provided urls as external links
   if (isSameOrSiteUrlOrigin(url) && !isEmbeddingSdk()) {
     return (
-      <Link className={className} to={url}>
+      <Link className={className} to={url} onClick={(e) => e.stopPropagation()}>
         {text}
       </Link>
     );

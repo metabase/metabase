@@ -4,9 +4,9 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
-   [clojure.walk :as walk]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -18,7 +18,7 @@
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
    [metabase.lib.util :as lib.util]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor :as qp.core]
    [metabase.query-processor.middleware.add-remaps :as qp.add-remaps]
@@ -37,7 +37,8 @@
    [metabase.test.data :as data]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr])
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.match :as match])
   (:import
    (clojure.lang ExceptionInfo)))
 
@@ -320,12 +321,8 @@
                              (assoc-in [:query :aggregation] [[:count] [:sum (mt/$ids $orders.quantity)]])
                              (assoc-in [:query :source-table] (mt/$ids $$orders))))
               expected (for [query expected]
-                         (lib/query metadata-provider query))
-              expected (walk/postwalk
-                        (fn [x]
-                          (cond-> x
-                            (and (map? x) (:lib/uuid x)) (assoc :lib/uuid string?)))
-                        expected)
+                         (match/replace-all (lib/query metadata-provider query)
+                           {:lib/uuid _} (assoc &match :lib/uuid string?)))
               actual   (#'qp.pivot/generate-queries query {:pivot-rows [1 0] :pivot-cols [2]})]
           (is (= 6 (count actual)))
           (doseq [i (range 6)]
@@ -1212,47 +1209,48 @@
               ;; Collection inherits Root Collection perms when created
               ;;
               ;; allowing `with-temp` here since we need it to make a Collection
-              #_{:clj-kondo/ignore [:discouraged-var]}
-              (mt/with-temp [:model/Collection collection {}
-                             :model/Card       card {:collection_id (u/the-id collection), :dataset_query query}]
-                (is (=? {:status "completed"}
-                        (mt/user-http-request :rasta :post 202 (format "card/%d/query" (u/the-id card)))))
-                (testing "... with the pivot-table endpoints"
-                  (let [result (mt/user-http-request :rasta :post 202 (format "card/pivot/%d/query" (u/the-id card)))]
+              (mt/with-model-cleanup [:model/Collection]
+                (let [[collection] (collection/create-collections! [{:name "Test Collection"}])]
+                  #_{:clj-kondo/ignore [:discouraged-var]}
+                  (mt/with-temp [:model/Card       card {:collection_id (u/the-id collection), :dataset_query query}]
                     (is (=? {:status "completed"}
-                            result))
-                    (is (= [["Doohickey" "Affiliate" 0 783]
-                            ["Doohickey" "Facebook" 0 816]
-                            ["Doohickey" "Google" 0 844]
-                            ["Doohickey" "Organic" 0 738]
-                            ["Doohickey" "Twitter" 0 795]
-                            ["Gadget" "Affiliate" 0 899]
-                            ["Gadget" "Facebook" 0 1041]
-                            ["Gadget" "Google" 0 971]
-                            ["Gadget" "Organic" 0 1038]
-                            ["Gadget" "Twitter" 0 990]
-                            ["Gizmo" "Affiliate" 0 876]
-                            ["Gizmo" "Facebook" 0 994]
-                            ["Gizmo" "Google" 0 956]
-                            ["Gizmo" "Organic" 0 972]
-                            ["Gizmo" "Twitter" 0 986]
-                            ["Widget" "Affiliate" 0 962]
-                            ["Widget" "Facebook" 0 1055]
-                            ["Widget" "Google" 0 1027]
-                            ["Widget" "Organic" 0 1016]
-                            ["Widget" "Twitter" 0 1001]
-                            [nil "Affiliate" 1 3520]
-                            [nil "Facebook" 1 3906]
-                            [nil "Google" 1 3798]
-                            [nil "Organic" 1 3764]
-                            [nil "Twitter" 1 3772]
-                            ["Doohickey" nil 2 3976]
-                            ["Gadget" nil 2 4939]
-                            ["Gizmo" nil 2 4784]
-                            ["Widget" nil 2 5061]
-                            [nil nil 3 18760]]
-                           (mt/rows (qp.pivot/run-pivot-query query))
-                           (mt/rows result)))))))))))))
+                            (mt/user-http-request :rasta :post 202 (format "card/%d/query" (u/the-id card)))))
+                    (testing "... with the pivot-table endpoints"
+                      (let [result (mt/user-http-request :rasta :post 202 (format "card/pivot/%d/query" (u/the-id card)))]
+                        (is (=? {:status "completed"}
+                                result))
+                        (is (= [["Doohickey" "Affiliate" 0 783]
+                                ["Doohickey" "Facebook" 0 816]
+                                ["Doohickey" "Google" 0 844]
+                                ["Doohickey" "Organic" 0 738]
+                                ["Doohickey" "Twitter" 0 795]
+                                ["Gadget" "Affiliate" 0 899]
+                                ["Gadget" "Facebook" 0 1041]
+                                ["Gadget" "Google" 0 971]
+                                ["Gadget" "Organic" 0 1038]
+                                ["Gadget" "Twitter" 0 990]
+                                ["Gizmo" "Affiliate" 0 876]
+                                ["Gizmo" "Facebook" 0 994]
+                                ["Gizmo" "Google" 0 956]
+                                ["Gizmo" "Organic" 0 972]
+                                ["Gizmo" "Twitter" 0 986]
+                                ["Widget" "Affiliate" 0 962]
+                                ["Widget" "Facebook" 0 1055]
+                                ["Widget" "Google" 0 1027]
+                                ["Widget" "Organic" 0 1016]
+                                ["Widget" "Twitter" 0 1001]
+                                [nil "Affiliate" 1 3520]
+                                [nil "Facebook" 1 3906]
+                                [nil "Google" 1 3798]
+                                [nil "Organic" 1 3764]
+                                [nil "Twitter" 1 3772]
+                                ["Doohickey" nil 2 3976]
+                                ["Gadget" nil 2 4939]
+                                ["Gizmo" nil 2 4784]
+                                ["Widget" nil 2 5061]
+                                [nil nil 3 18760]]
+                               (mt/rows (qp.pivot/run-pivot-query query))
+                               (mt/rows result)))))))))))))))
 
 (deftest ^:parallel pivot-with-order-by-test
   (testing "Pivot queries should work if there is an `:order-by` clause (#17198)"
@@ -1353,7 +1351,7 @@
   (testing "field_refs in the result metadata should match the 'traditional' legacy shape the FE expects, or it will break"
     ;; (This is calculated by [[metabase.lib.metadata.result-metadata/super-broken-legacy-field-ref]])
     ;;
-    ;; `e2e/test/scenarios/visualizations-tabular/pivot_tables.cy.spec.js` will break if the `field_ref`s don't come
+    ;; `e2e/test/scenarios/visualizations/tabular/pivot_tables.cy.spec.ts` will break if the `field_ref`s don't come
     ;; back in this EXACT shape =(, see [[metabase.query-processor.middleware.annotate/fe-friendly-legacy-ref]]
     ;;
     ;; `:limit 1` applies per subquery under multi-query but only once under the single-query paths, so row
@@ -1379,7 +1377,7 @@
 
 (deftest ^:parallel fe-friendly-legacy-field-refs-test-2
   (testing "field_refs in the result metadata should preserve :base-type if it was specified for some reason, otherwise FE will break"
-    ;; `e2e/test/scenarios/visualizations-tabular/pivot_tables.cy.spec.js` will break if the `field_ref`s don't come
+    ;; `e2e/test/scenarios/visualizations/tabular/pivot_tables.cy.spec.ts` will break if the `field_ref`s don't come
     ;; back in this EXACT shape =(, see [[metabase.query-processor.middleware.annotate/fe-friendly-legacy-ref]]
     (let [query (merge (mt/mbql-query orders
                          {:aggregation  [[:count]]
@@ -1460,6 +1458,22 @@
                 [nil 1 3]]
                (mt/rows
                 (qp.pivot/run-pivot-query query))))))))
+
+(deftest ^:parallel cumulative-sum-pivot-test
+  (testing "Cumulative sum over non-temporal breakouts gives the same values in the pivot QP as in a plain query (#52483)"
+    (mt/test-drivers (mt/normal-drivers-with-feature :window-functions/cumulative)
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                      (lib/aggregate (lib/cum-sum (lib.metadata/field mp (mt/id :products :price))))
+                      (lib/breakout (lib.metadata/field mp (mt/id :products :category)))
+                      (lib/breakout (lib.metadata/field mp (mt/id :products :vendor))))
+            plain (->> (qp/process-query query)
+                       (mt/formatted-rows [str str 2.0]))
+            pivot (->> (qp.pivot/run-pivot-query query)
+                       (mt/formatted-rows [str str int 2.0])
+                       (filter (comp zero? #(nth % 2)))
+                       (map (juxt first second last)))]
+        (is (= plain pivot))))))
 
 (deftest ^:parallel offset-pivot-test
   (testing "Window functions like OFFSET (... OVER ...) should work correctly with the pivot QP (#70088)"
@@ -1805,3 +1819,34 @@
           (let [first-detail (first (filter #(zero? (nth % 2)) rows))]
             (is (string? (first first-detail))
                 (str "first detail row: " (pr-str first-detail)))))))))
+
+(deftest pivot-query-without-last-stage-breakouts-has-no-pivot-grouping-column-test
+  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
+    (testing "pivot query whose last stage only filters aggregated previous stage does not return pivot-grouping (#79651)"
+      (let [mp        (mt/metadata-provider)
+            query     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                          (lib/aggregate (lib/count))
+                          (lib/breakout (lib.metadata/field mp (mt/id :orders :user_id)))
+                          (lib/breakout (lib.metadata/field mp (mt/id :orders :product_id)))
+                          lib/append-stage)
+            count-col (m/find-first #(= (:name %) "count") (lib/filterable-columns query))
+            query     (lib/filter query (lib/> count-col 0))]
+        (doseq [native? [false true]]
+          (testing (str "use-native-pivot-tables = " native?)
+            (mt/with-temporary-setting-values [use-native-pivot-tables native?]
+              (let [result (qp.pivot/run-pivot-query (qp.core/userland-query (assoc query :pivot-rows [] :pivot-cols [])))]
+                (is (= :completed (:status result)))
+                (is (not (some #{"pivot-grouping"} (map :name (mt/cols result)))))))))))))
+
+(deftest pivot-query-with-only-aggregations-keeps-pivot-grouping-column-test
+  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
+    (testing "multi-query pivot of aggregation-only query keeps pivot-grouping as its first column"
+      (qp.pivot.test-util/with-multi-query-pivot!
+        (let [mp     (mt/metadata-provider)
+              query  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/aggregate (lib/count))
+                         (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :orders :total)))))
+              result (qp.pivot/run-pivot-query (qp.core/userland-query (assoc query :pivot-rows [] :pivot-cols [])))]
+          (is (= :completed (:status result)))
+          (is (= ["pivot-grouping" "count" "sum"] (map :name (mt/cols result))))
+          (is (= [0] (map first (mt/rows result)))))))))

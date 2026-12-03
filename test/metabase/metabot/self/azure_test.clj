@@ -56,7 +56,7 @@
                                    :model       "openai/gpt-4.1-mini"})))
         (is (=? {:method  :get
                  :url     (str test-base-url "/v1/models")
-                 :headers {"Authorization" "Bearer override-key"}}
+                 :headers {"api-key" "override-key"}}
                 @captured))))))
 
 (deftest list-models-anthropic-family-accepts-the-model-free-400-test
@@ -74,9 +74,10 @@
         (is (=? {:method  :post
                  :url     "https://my-resource.services.ai.azure.com/anthropic/v1/messages"
                  :body    "{}"
-                 :headers {"Authorization"     "Bearer override-key"
+                 :headers {"x-api-key"         "override-key"
                            "anthropic-version" "2023-06-01"}}
-                @captured))))))
+                @captured))
+        (is (not-any? #(contains? (:headers @captured) %) ["api-key" "Authorization"]))))))
 
 (deftest list-models-anthropic-family-still-rejects-bad-keys-test
   (testing "auth is checked before routing on the anthropic surface, so a bad key 401s and is translated"
@@ -125,10 +126,12 @@
                                      :input  [{:role :user :content "hi"}]})
         body (json/decode+kw (:body req))]
     (is (= "https://my-resource.services.ai.azure.com/anthropic/v1/messages" (:url req)))
-    (is (=? {"Authorization"     "Bearer azure-key"
+    (is (=? {"x-api-key"         "azure-key"
              "anthropic-version" "2023-06-01"
              "Content-Type"      "application/json"}
             (:headers req)))
+    (testing "the key goes out in no other header"
+      (is (not-any? #(contains? (:headers req) %) ["api-key" "Authorization"])))
     (testing "the body is the shared Anthropic Messages request with the deployment name as the model"
       (is (=? {:model    "my-claude-deployment"
                :stream   true
@@ -146,9 +149,11 @@
                                      :max-tokens  128})
         body (json/decode+kw (:body req))]
     (is (= (str test-base-url "/v1/responses") (:url req)))
-    (is (=? {"Authorization" "Bearer azure-key"
+    (is (=? {"api-key"       "azure-key"
              "Content-Type"  "application/json"}
             (:headers req)))
+    (testing "the key is not also sent as a bearer token"
+      (is (not (contains? (:headers req) "Authorization"))))
     (is (=? {:model             "gpt-5-deployment"
              :stream            true
              :instructions      "be brief"
@@ -285,7 +290,11 @@
       "openai/gpt-5.6-terra"          922000
       "openai/gpt-5.6-luna"           922000
       "openai/gpt-5.6-sol-2026-07-09" 922000
-      "openai/gpt-5.5"                922000))
+      "openai/gpt-5.5"                922000
+      "openai/gpt-6-astra"            922000
+      "openai/gpt-6.2-astra"          922000
+      "openai/gpt-6.2-sol"            922000
+      "openai/gpt-6.2-sol-2026-11-17" 922000))
   (testing "a gpt-5.5-pro deployment gets the window of the gpt-5.5 prefix"
     (is (= 922000 (azure/context-window-tokens "openai/gpt-5.5-pro")))))
 
@@ -311,7 +320,7 @@
   (testing "credentials passed to azure-raw reach the request, without requiring saved settings"
     (with-redefs [http/request (fn [req]
                                  (is (=? {:url     (str test-base-url "/v1/responses")
-                                          :headers {"Authorization" "Bearer override-key"}}
+                                          :headers {"api-key" "override-key"}}
                                          req))
                                  (throw (ex-info "stop" {::stop true})))]
       (is (thrown-with-msg?
