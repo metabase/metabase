@@ -139,27 +139,22 @@
     :log-fn         #(log/debug %)
     :include-stats? true}])
 
-(defn- route-label
-  "A bounded label for the route of `request`: the method and the route template routing matched, such as
-  `GET /api/card/:id`. A request that no `defendpoint` handled has no template, and gets its first four path segments
-  with IDs, UUIDs and tokens replaced by `:id` instead, such as `GET /api/embed/dashboard/:id`."
-  [{:keys [request-method ^String uri], :as request}]
-  (str (u/upper-case-en (name (or request-method :unknown)))
-       " "
-       (or (some-> (get request api.macros/route-template-carrier-key) deref)
-           (let [segments (->> (str/split (or uri "") #"/")
-                               (remove str/blank?)
-                               (take 4)
-                               (map #(if (re-matches #"\d+|[0-9a-fA-F-]{32,36}|[^.]+\.[^.]+\.[^.]+" %) ":id" %)))]
-             (str "/" (str/join "/" segments))))))
+(defn- route-family
+  "The metrics label for the route of `request`: the API namespace of the route template routing matched, such as
+  `dashboard` for `/api/dashboard/:id`, or `ee/<namespace>` under `/api/ee`. A request that no `defendpoint` handled
+  is `other`, so that the label's values are the API's namespaces and never anything taken from a path."
+  [request]
+  (or (when-let [template (some-> (get request api.macros/route-template-carrier-key) deref)]
+        (let [[a b] (->> (str/split template #"/") (remove str/blank?) (drop-while #{"api"}))]
+          (if (= a "ee") (str "ee/" b) a)))
+      "other"))
 
 (defn- record-app-db-statements!
-  "Record how many app DB statements the request made, by route. 404s are skipped so that requests to made-up paths
-  can't add label values."
-  [{:keys [request response call-count-fn]}]
-  (when (and call-count-fn (not= 404 (:status response)))
+  "Add the app DB statements the request made to the total for its route family."
+  [{:keys [request call-count-fn]}]
+  (when call-count-fn
     (try
-      (analytics/observe! :metabase-api/app-db-statements {:route (route-label request)} (call-count-fn))
+      (analytics/inc! :metabase-api/app-db-statements {:route-family (route-family request)} (call-count-fn))
       (catch Throwable e
         (log/debugf "Error recording app DB statements for API request: %s" (ex-message e))))))
 
