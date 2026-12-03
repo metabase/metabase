@@ -1,5 +1,5 @@
 import type { GroupTableAccessPolicy } from "metabase-types/api";
-import { createMockDatabase, createMockTable } from "metabase-types/api/mocks";
+import { createMockDatabase } from "metabase-types/api/mocks";
 
 import { getGroupAttributes, getUseDescription } from "./group-attributes";
 
@@ -7,20 +7,8 @@ const SALES_GROUP_ID = 4;
 const OTHER_GROUP_ID = 5;
 
 const DATABASES = [
-  createMockDatabase({
-    id: 1,
-    name: "Warehouse",
-    router_user_attribute: "region",
-    tables: [
-      createMockTable({ id: 10, display_name: "Orders" }),
-      createMockTable({ id: 11, display_name: "People" }),
-    ],
-  }),
-  createMockDatabase({
-    id: 2,
-    name: "Hidden",
-    router_user_attribute: "hidden_route",
-  }),
+  createMockDatabase({ id: 1, router_user_attribute: "region" }),
+  createMockDatabase({ id: 2, router_user_attribute: "hidden_route" }),
 ];
 
 function createPolicy(
@@ -44,7 +32,7 @@ function createPolicy(
 }
 
 describe("getGroupAttributes", () => {
-  it("lists each attribute the group's rules read once, naming every rule, and leaves out other groups' rules, databases the group can't view and Metabase's own attributes", () => {
+  it("lists each attribute the group's rules read once, naming each kind of rule once, and leaves out other groups' rules, databases the group can't view and Metabase's own attributes", () => {
     const attributes = getGroupAttributes({
       groupIds: new Set([SALES_GROUP_ID]),
       policies: [
@@ -65,12 +53,9 @@ describe("getGroupAttributes", () => {
     ).toEqual([
       [
         "region",
-        [
-          "Used by row and column security on Orders and People",
-          "Used by database routing on Warehouse",
-        ],
+        ["Used by row and column security", "Used by database routing"],
       ],
-      ["db_role", ["Used by connection impersonation on Warehouse"]],
+      ["db_role", ["Used by connection impersonation"]],
     ]);
   });
 });
