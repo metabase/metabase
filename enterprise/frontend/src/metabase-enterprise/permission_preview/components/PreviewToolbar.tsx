@@ -52,7 +52,7 @@ export function PreviewToolbar({
         >
           <Badge variant="outline" color="neutral">{t`Read-only`}</Badge>
         </Tooltip>
-        {target.kind === "group" && <GroupPreviewInfo group={target.group} />}
+        {target.kind === "group" && <GroupPreviewInfo />}
       </Flex>
       {/* Take the room that is left, and drop to a row of their own when narrower than 26rem. */}
       <Flex align="flex-start" flex="1000 1 26rem" gap="md" miw={0}>

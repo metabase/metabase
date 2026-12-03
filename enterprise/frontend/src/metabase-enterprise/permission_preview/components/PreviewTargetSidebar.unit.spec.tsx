@@ -176,21 +176,16 @@ describe("PreviewTargetSidebar", () => {
     expect(scrollIntoView.mock.contexts.at(-1)).toBe(selected);
   });
 
-  it("lists the groups that can be previewed under their headings, built-in ones first, with member counts, and searches them by name", async () => {
+  it("lists the internal groups that can be previewed, built-in ones first, with member counts, never tenant groups, and searches them by name", async () => {
     setup();
 
     await userEvent.click(screen.getByRole("radio", { name: "Group" }));
 
-    expect(await screen.findByText("Internal groups")).toBeInTheDocument();
-    expect(screen.getByText("Tenant groups")).toBeInTheDocument();
+    expect(await screen.findByText("All Users")).toBeInTheDocument();
     expect(
       screen.getByText("Previews a stand-in member, not a real user."),
     ).toBeInTheDocument();
-    expect(getRowTexts()).toEqual([
-      "All Users5 members",
-      "Accounting1 member",
-      "Acme staff0 members",
-    ]);
+    expect(getRowTexts()).toEqual(["All Users5 members", "Accounting1 member"]);
 
     await userEvent.type(
       screen.getByLabelText("Search for a group"),
@@ -198,6 +193,5 @@ describe("PreviewTargetSidebar", () => {
     );
 
     expect(getRowTexts()).toEqual(["Accounting1 member"]);
-    expect(screen.queryByText("Tenant groups")).not.toBeInTheDocument();
   });
 });

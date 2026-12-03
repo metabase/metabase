@@ -215,7 +215,6 @@ function getUserRows(
 
 function GroupList({ search, target, onSelect }: ListProps) {
   const { data: groups, isLoading, error } = useListPermissionsGroupsQuery({});
-  const hasTenants = useSetting("use-tenants");
 
   if (error) {
     return <Message>{t`Couldn't load who can be previewed`}</Message>;
@@ -229,7 +228,7 @@ function GroupList({ search, target, onSelect }: ListProps) {
     .filter(
       (group) =>
         group.magic_group_type !== "admin" &&
-        group.magic_group_type !== "all-external-users" &&
+        !group.is_tenant_group &&
         group.name.toLowerCase().includes(search.toLowerCase()),
     )
     .sort(
@@ -245,24 +244,12 @@ function GroupList({ search, target, onSelect }: ListProps) {
   const selectedId = target?.kind === "group" ? target.group.id : undefined;
 
   return (
-    <>
-      <Section
-        title={hasTenants ? t`Internal groups` : null}
-        rows={getGroupRows(
-          previewableGroups.filter((group) => !group.is_tenant_group),
-        )}
-        selectedId={selectedId}
-        onSelect={onSelect}
-      />
-      <Section
-        title={hasTenants ? t`Tenant groups` : null}
-        rows={getGroupRows(
-          previewableGroups.filter((group) => group.is_tenant_group),
-        )}
-        selectedId={selectedId}
-        onSelect={onSelect}
-      />
-    </>
+    <Section
+      title={null}
+      rows={getGroupRows(previewableGroups)}
+      selectedId={selectedId}
+      onSelect={onSelect}
+    />
   );
 }
 
@@ -285,9 +272,6 @@ function getGroupRows(groups: GroupInfo[]): RowData[] {
 }
 
 function getGroupIcon(group: GroupInfo): IconName {
-  if (group.is_tenant_group) {
-    return "globe";
-  }
   return group.magic_group_type ? "bolt" : "group";
 }
 

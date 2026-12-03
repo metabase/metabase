@@ -25,7 +25,7 @@ import {
   getGroupAttributes,
   getUseDescription,
 } from "../utils/group-attributes";
-import { useMagicGroup } from "../utils/use-magic-group";
+import { useAllUsersGroup } from "../utils/use-all-users-group";
 
 import S from "./AttributeBar.module.css";
 
@@ -41,7 +41,7 @@ interface AttributeBarProps {
  * each with the value the preview uses.
  */
 export function AttributeBar({ group, values, onApply }: AttributeBarProps) {
-  const magicGroup = useMagicGroup(group);
+  const magicGroup = useAllUsersGroup();
   // the endpoint lists every group's policies even when asked for one group
   const { data: policies = [] } = useListGroupTableAccessPoliciesQuery({
     group_id: group.id,
