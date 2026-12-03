@@ -69,6 +69,19 @@
   is not Google."
   [{:type "empty" :name "only people from Google" :sql "SELECT * FROM {{output}} WHERE SOURCE <> 'Google'"}])
 
+(defn google-segment-inputs-of-driver
+  "[[google-segment-inputs]] under the current driver's names for the people table and its columns."
+  []
+  (let [mp                    (mt/metadata-provider)
+        {:keys [schema name]} (lib.metadata/table mp (mt/id :people))
+        field-name            #(:name (lib.metadata/field mp (mt/id :people %)))
+        [int-type text-type]  (cast-types)
+        [id source]           (map field-name [:id :source])]
+    [{:table   {:schema schema :name name}
+      :format  :rows
+      :columns [{:name id :cast_type int-type} {:name source :cast_type text-type}]
+      :rows    [{id 1 source "Google"} {id 2 source "Twitter"}]}]))
+
 (defn segment-on
   "Segment attributes for a segment named `segment-name` on the table `table-id`, selecting every row."
   [table-id segment-name]
