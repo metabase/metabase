@@ -1573,7 +1573,7 @@
                         ;; the sandbox query; any other error would be a different breakage
                         (is (if (map? rows)
                               (or (= :missing-required-permissions (::error-type rows))
-                                  (boolean (re-find #"\"__mb_source\"?\.\"?(PRICE|LATITUDE)" (::message rows))))
+                                  (boolean (re-find #"Column \"__mb_source\.(PRICE|LATITUDE)\" not found" (::message rows))))
                               (every? nil? (mapcat hidden-vals rows)))
                             (pr-str rows))))))))))))))
 
