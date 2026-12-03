@@ -318,7 +318,7 @@
   {:key                              (-> (.getKey job-detail) .getName)
    :class                            (-> (.getJobClass job-detail) .getCanonicalName)
    :description                      (.getDescription job-detail)
-   :concurrent-execution-disallowed? (.isConcurrentExectionDisallowed job-detail)
+   :concurrent-execution-disallowed? (.isConcurrentExecutionDisallowed job-detail)
    :durable?                         (.isDurable job-detail)
    :requests-recovery?               (.requestsRecovery job-detail)})
 

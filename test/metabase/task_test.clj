@@ -386,7 +386,7 @@
                         (let [^JobDetail detail (jobs/build (jobs/of-type c))]
                           {:class-name                       (.getName c)
                            :annotations                      (annotation-names c)
-                           :concurrent-execution-disallowed? (.isConcurrentExectionDisallowed detail)
+                           :concurrent-execution-disallowed? (.isConcurrentExecutionDisallowed detail)
                            :persist-job-data?                (.isPersistJobDataAfterExecution detail)}))))))
 
 (deftest defjob-defines-a-factory-test
