@@ -6,7 +6,8 @@
   `:config-in-ns` of `.clj-kondo/config.edn`, for code whose public functions must all state their contract."
   (:require
    [clj-kondo.hooks-api :as hooks]
-   [hooks.clojure.core.def :as def]))
+   [hooks.clojure.core.def :as def]
+   [hooks.common :as common]))
 
 (defn- schema-marker? [node]
   (and (hooks/keyword-node? node)
@@ -43,16 +44,16 @@
   [node]
   (let [[_head name-node & more] (:children node)]
     (when-not (def/var-flag? node name-node :private)
-      (if (schema-marker? (first more))
-        (run! check-arg-schemas! (arg-vectors (drop 2 more)))
-        (do (finding! name-node "Give this public function a result schema: `(mu/defn f :- schema ...)`.")
-            (run! check-arg-schemas! (arg-vectors more)))))))
+      (let [result-schema? (schema-marker? (first more))]
+        (when-not result-schema?
+          (finding! name-node "Give this public function a result schema: `(mu/defn f :- schema ...)`."))
+        (run! check-arg-schemas! (arg-vectors (cond->> more result-schema? (drop 2))))))))
 
 (defn lint-defn
   "Hook for `mu/defn`: the dynamic-var check and, where it is on, `:metabase/mu-defn-schemas`. Leaves the node
   unchanged."
   [{:keys [node config] :as x}]
   (def/lint-dynamic x)
-  (when (not= :off (get-in config [:linters :metabase/mu-defn-schemas :level] :off))
+  (when (common/linter-on? config :metabase/mu-defn-schemas)
     (check-schemas! node))
   nil)
