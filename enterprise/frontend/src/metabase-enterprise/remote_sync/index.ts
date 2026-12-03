@@ -2,7 +2,6 @@ import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { AppBarControls } from "./components/AppBarControls";
-import { ChangesBadge } from "./components/ChangesBadge";
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsNavItem } from "./components/SettingsNavItem";
 import { SettingsPage } from "./components/SettingsPage";
@@ -25,7 +24,6 @@ export function initializePlugin() {
     PLUGIN_REMOTE_SYNC.WorktreesNavItem = WorktreesNavItem;
     PLUGIN_REMOTE_SYNC.getDataStudioRoutes = getDataStudioRoutes;
     PLUGIN_REMOTE_SYNC.AppBarControls = AppBarControls;
-    PLUGIN_REMOTE_SYNC.ChangesBadge = ChangesBadge;
     PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly = getIsRemoteSyncReadOnly;
     PLUGIN_REMOTE_SYNC.getIsRemoteSyncVisible = getIsRemoteSyncVisible;
     PLUGIN_REMOTE_SYNC.getCurrentWorktree = getCurrentWorktree;

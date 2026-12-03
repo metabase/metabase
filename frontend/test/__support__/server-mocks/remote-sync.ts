@@ -8,6 +8,7 @@ import type {
   RemoteSyncTask,
   RemoteSyncTaskId,
   RemoteSyncUnsyncedDependenciesErrorData,
+  RemoteSyncWorktree,
   UpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api";
 import {
@@ -41,6 +42,7 @@ export function setupRemoteSyncDirtyEndpoint(
   fetchMock.get(
     "path:/api/ee/remote-sync/is-dirty",
     createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
+    { name: "remote-sync-is-dirty" },
   );
 }
 
@@ -117,11 +119,18 @@ export function setupRemoteSyncTestConnectionEndpoint() {
   );
 }
 
+export function setupRemoteSyncWorktreesEndpoint(
+  worktrees: RemoteSyncWorktree[] = [],
+) {
+  fetchMock.get("path:/api/ee/remote-sync/worktree", worktrees);
+}
+
 type SetupRemoteSyncEndpointsOpts = {
   dirty?: RemoteSyncDirtyItem[];
   hasRemoteChanges?: boolean;
   currentTask?: RemoteSyncTask | null;
   settingsTaskId?: RemoteSyncTaskId;
+  worktrees?: RemoteSyncWorktree[];
 };
 
 export function setupRemoteSyncEndpoints({
@@ -129,6 +138,7 @@ export function setupRemoteSyncEndpoints({
   hasRemoteChanges = false,
   currentTask = null,
   settingsTaskId,
+  worktrees = [],
 }: SetupRemoteSyncEndpointsOpts = {}) {
   setupRemoteSyncBranchesEndpoint(
     createMockGetBranchesResponse({ items: ["main", "develop"] }),
@@ -152,4 +162,5 @@ export function setupRemoteSyncEndpoints({
     ),
   );
   setupRemoteSyncTestConnectionEndpoint();
+  setupRemoteSyncWorktreesEndpoint(worktrees);
 }

@@ -63,22 +63,30 @@
        (png/render-html-to-png width options)
        bytes->image)))
 
+(defn- bundled-lato-faces
+  "The Lato faces Metabase bundles, which a system Lato of the same names would shadow."
+  []
+  (mapv #(with-open [is (io/input-stream (io/resource (format "fonts/pdf/Lato-%s.ttf" %)))]
+           (Font/createFont Font/TRUETYPE_FONT is))
+        ["Regular" "Bold" "Black"]))
+
 (deftest wrap-non-lato-characters-test
-  (testing "HTML Content inside tables with characters not supported by the Lato font are wrapped in a span."
-    (is (= [:td {:not-wrapped-in-here "안녕"}
-            [:span {:style "font-family: sans-serif;"} "안녕"]]
-           (#'png/wrap-non-lato-chars [:td {:not-wrapped-in-here "안녕"} "안녕"])))
-    (is (= [:table
-            [:tr
-             [:td "this is all Lato-compatible, baby!"]
-             [:td "What do you think about різні шрифти в одному документі?"]
-             [:td [:span {:style "font-family: sans-serif;"} "This part's English. This part is 英語ではありません"]]]]
-           (#'png/wrap-non-lato-chars
-            [:table
-             [:tr
-              [:td "this is all Lato-compatible, baby!"]
-              [:td "What do you think about різні шрифти в одному документі?"]
-              [:td "This part's English. This part is 英語ではありません"]]])))))
+  (testing "HTML Content inside tables with characters not supported by every Lato face are wrapped in a span (#78350)."
+    (mt/with-dynamic-fn-redefs [png/get-lato-faces (constantly (bundled-lato-faces))]
+      (is (= [:td {:not-wrapped-in-here "안녕"}
+              [:span {:style "font-family: sans-serif;"} "안녕"]]
+             (#'png/wrap-non-lato-chars [:td {:not-wrapped-in-here "안녕"} "안녕"])))
+      (is (= [:table
+              [:tr
+               [:td "this is all Lato-compatible, baby!"]
+               [:td [:span {:style "font-family: sans-serif;"} "What do you think about різні шрифти в одному документі?"]]
+               [:td [:span {:style "font-family: sans-serif;"} "This part's English. This part is 英語ではありません"]]]]
+             (#'png/wrap-non-lato-chars
+              [:table
+               [:tr
+                [:td "this is all Lato-compatible, baby!"]
+                [:td "What do you think about різні шрифти в одному документі?"]
+                [:td "This part's English. This part is 英語ではありません"]]]))))))
 
 (deftest non-lato-characters-can-render-test
   (testing "Strings containing characters that are not included in the Lato font can still be rendered."

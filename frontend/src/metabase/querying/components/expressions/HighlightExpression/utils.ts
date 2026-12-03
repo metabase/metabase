@@ -1,4 +1,5 @@
 import { type Highlighter, type Tag, highlightCode } from "@lezer/highlight";
+import _ from "underscore";
 
 import { parser } from "metabase/querying/expressions/tokenizer/parser";
 import { classNameForTag } from "metabase/ui/syntax";
@@ -15,10 +16,11 @@ export function highlight(code: string): HTML {
   let res = "";
 
   function emit(text: string, className: string) {
+    const html = _.escape(text);
     if (className) {
-      res += `<span class="${className}">${text}</span>`;
+      res += `<span class="${className}">${html}</span>`;
     } else {
-      res += text;
+      res += html;
     }
   }
 

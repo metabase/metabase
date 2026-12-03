@@ -2,13 +2,21 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.remote-sync.content :as content]
+   [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.queries.models.card :as card]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
 
 (deftest push-test
   (remote-sync.tu/with-repository [url]
@@ -37,7 +45,7 @@
               path          (remote-sync.tu/entity-path! url "main" card)]
           (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                                 "name: Synced card" "name: Renamed remotely")})
-          (t2/update! :model/Card :id (:id other) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id other) :name "Renamed locally"}])
           (testing "a push stops when the remote changed since the last sync"
             (is (=? {:status :conflict :outcome {:kind "remote-changed"}} (remote-sync.tu/push! url v1))))
           (testing "a merging push takes both changes, in git and in the app DB"
@@ -127,12 +135,129 @@
                      :model/Card       model     {:name "Pinned model" :type :model :collection_id (:id synced) :collection_position 2}
                      :model/Dashboard  dashboard {:name "Pinned dashboard" :collection_id (:id synced) :collection_position 3}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)]
-          (t2/update! :model/Card :id [:in [(:id card) (:id model)]] {:collection_position nil})
-          (t2/update! :model/Dashboard :id (:id dashboard) {:collection_position nil})
+          (card/update-cards! [{:id (:id card) :collection_position nil} {:id (:id model) :collection_position nil}])
+          (dashboard/update-dashboards! [{:id (:id dashboard) :collection_position nil}])
           (testing "a forced pull pins again what a push had pinned"
             (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
             (is (= [1 2] (mapv #(t2/select-one-fn :collection_position :model/Card :id (:id %)) [card model])))
             (is (= 3 (t2/select-one-fn :collection_position :model/Dashboard :id (:id dashboard))))))))))
+
+(defn- bundle-text
+  "The text of the bundle of the DataApp `app`."
+  [app]
+  (String. ^bytes (t2/select-one-fn :bundle [:model/DataApp :bundle] :id (:id app)) "UTF-8"))
+
+(deftest pull-reads-changed-data-app-bundle-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-additional-premium-features #{:data-apps}
+        (mt/with-temp [:model/DataApp app {:slug        "bundled-app"
+                                           :bundle_path "./dist/index.js"
+                                           :bundle      (.getBytes "console.log(1);" "UTF-8")}]
+          (let [{v1 :version} (remote-sync.tu/push! url nil)]
+            (testing "a push writes the bundle of a bundle path starting with ./ inside the app's directory"
+              (is (= "console.log(1);"
+                     (remote-sync.tu/read-file! url "main" "data_apps/bundled-app/dist/index.js"))))
+            (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" "console.log(2);"})
+            (testing "a pull loads the bundle the remote changed while leaving the app's data_app.yaml unchanged"
+              (is (=? {:status :success :outcome {:kind "pulled" :count 1}}
+                      (remote-sync.tu/pull! url v1)))
+              (is (= "console.log(2);" (bundle-text app))))
+            (let [without (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" nil})
+                  _       (remote-sync.tu/commit! url "main" {"data_apps/bundled-app/dist/index.js" "console.log(3);"})
+                  theirs  (:theirs (remote-sync.tu/state! url without))]
+              (testing "a tip that adds the bundle the base tree lacks gives the app that bundle"
+                (is (= {"./dist/index.js" "console.log(3);"}
+                       (some (fn [[k doc]] (when (= :model/DataApp (first k)) (:resources doc))) theirs)))))))))))
+
+(deftest pull-reads-bundle-remote-adds-to-app-without-one-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-additional-premium-features #{:data-apps}
+        (mt/with-temp [:model/DataApp app {:slug "unbundled-app" :bundle_path "./dist/index.js"}]
+          (let [{v1 :version} (remote-sync.tu/push! url nil)]
+            (remote-sync.tu/commit! url "main" {"data_apps/unbundled-app/dist/index.js" "console.log(1);"})
+            (testing "pull loads bundle that remote adds to app that has none"
+              (is (=? {:status :success :outcome {:kind "pulled" :count 1}} (remote-sync.tu/pull! url v1)))
+              (is (= "console.log(1);" (bundle-text app))))))))))
+
+(deftest state-reads-last-file-of-duplicate-key-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+        (remote-sync.tu/push! url nil)
+        (let [path   (remote-sync.tu/entity-path! url "main" card)
+              yaml   (remote-sync.tu/read-file! url "main" path)
+              copies (into {} (for [i (range 12)]
+                                [(str/replace path #"[^/]+$" (format "copy_%02d.yaml" i))
+                                 (str/replace yaml "name: Synced card" (str "name: Copy " i))]))
+              base   (remote-sync.tu/commit! url "main" copies)
+              _      (remote-sync.tu/commit! url "main" {"NOTES.md" "Changed elsewhere\n"})
+              state  (remote-sync.tu/state! url base)
+              k      (some #(when (= :model/Card (first %)) %) (keys (:base state)))]
+          (testing "files with one entity's key give the document of the last of them in both trees"
+            (is (= [path path] [(get-in state [:base k :path]) (get-in state [:theirs k :path])]))
+            (is (false? (:remote-changed? state)))))))))
+
+(defn- instrumented-repository!
+  "`repo`, adding the ids of the files it reads to the atom `read` when given, and calling `before-file-ids` before it
+  lists the files of a version the first time, when given."
+  [repo {:keys [read before-file-ids]}]
+  (let [listed? (atom false)]
+    (reify protocol/Repository
+      (has-version? [_ version] (protocol/has-version? repo version))
+      (file-ids [_ version]
+        (when (and before-file-ids (compare-and-set! listed? false true))
+          (before-file-ids))
+        (protocol/file-ids repo version))
+      (read-blobs [_ ids] (some-> read (swap! into ids)) (protocol/read-blobs repo ids))
+      (fetch! [_] (protocol/fetch! repo))
+      (branches [_] (protocol/branches repo))
+      (default-branch [_] (protocol/default-branch repo))
+      (version [_ branch] (protocol/version repo branch))
+      (commit! [_ branch parent changes message] (protocol/commit! repo branch parent changes message))
+      (create-branch! [_ branch version] (protocol/create-branch! repo branch version)))))
+
+(deftest state-reads-only-files-app-db-lacks-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card   {:name "Synced card" :collection_id (:id synced)}
+                     :model/Card       other  {:name "Other card" :collection_id (:id synced)}
+                     :model/Card       _      {:name "Unchanged card" :collection_id (:id synced)}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)
+              card-yaml     (remote-sync.tu/read-file! url "main" (remote-sync.tu/entity-path! url "main" card))
+              other-path    (remote-sync.tu/entity-path! url "main" other)
+              _             (remote-sync.tu/commit! url "main" {other-path (str/replace (remote-sync.tu/read-file! url "main" other-path)
+                                                                                        "name: Other card" "name: Renamed remotely")})
+              other-yaml    (remote-sync.tu/read-file! url "main" other-path)
+              _             (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
+              read          (atom [])
+              state         (with-open [repo (remote-sync.tu/repository! url)]
+                              (sync/state (instrumented-repository! repo {:read read}) "main" v1))]
+          (testing "only files app DB lacks are read: base file of locally changed card and remotely changed file"
+            (is (= #{(serialization/blob-id card-yaml) (serialization/blob-id other-yaml)} (set @read))))
+          (testing "no YAML of app DB is read"
+            (is (not-any? #(some % [:yaml :resources :entity]) (vals (:ours state))))))))))
+
+(deftest push-retries-when-synced-row-changes-during-push-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       renamed {:name "Renamed card" :collection_id (:id synced)}
+                     :model/Card       deleted {:name "Deleted card" :collection_id (:id synced)}
+                     :model/Card       changed {:name "Changed card" :collection_id (:id synced)}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)
+              push!         (fn [write!]
+                              (with-open [repo (remote-sync.tu/repository! url)]
+                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
+                                            "main" v1 {:message "Push" :force? true})))]
+          (card/update-cards! [{:id (:id changed) :name "Changed locally"}])
+          (testing "row exported again between reading blob ids and content"
+            (is (=? {:status :success} (push! #(card/update-cards! [{:id (:id renamed) :name "Renamed meanwhile"}])))))
+          (testing "row deleted between reading blob ids and content"
+            (is (=? {:status :success} (push! #(card/delete-cards! [(:id deleted)]))))))))))
 
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]
@@ -144,7 +269,7 @@
               path          (remote-sync.tu/entity-path! url "main" other)]
           (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                                 "name: Other card" "name: Renamed remotely")})
-          (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
           (testing "a pull keeps the local changes to other entities"
             (is (=? {:status :success} (remote-sync.tu/pull! url v1)))
             (is (= "Renamed locally" (t2/select-one-fn :name :model/Card :id (:id card))))
@@ -159,7 +284,7 @@
       (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)]
-          (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
           (testing "pull of unmoved tip reads no local documents and keeps local changes"
             (mt/with-dynamic-fn-redefs [content/local-documents (fn [] (throw (ex-info "read local documents" {})))]
               (is (=? {:status :success :version v1 :outcome {:kind "pull-skipped"}}
@@ -198,7 +323,7 @@
               path          (remote-sync.tu/entity-path! url "main" card)]
           (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
                                                                 "name: Synced card" "name: Renamed remotely")})
-          (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+          (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
           (testing "a pull stops when both sides changed the same entity"
             (is (=? {:status :conflict :conflicts ["Renamed locally"]} (remote-sync.tu/pull! url v1)))
             (is (= "Renamed locally" (t2/select-one-fn :name :model/Card :id (:id card))))))))))
@@ -209,12 +334,12 @@
       (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
         (let [{v1 :version} (remote-sync.tu/push! url nil)
-              changes       #(set (map (juxt :status (comp :name :entity :doc))
+              changes       #(set (map (juxt :status (comp :name content/entity :doc))
                                        (remote-sync.tu/local-changes! url v1)))]
           (testing "nothing changed since the last sync"
             (is (= #{} (changes))))
           (mt/with-temp [:model/Card _ {:name "New card" :collection_id (:id synced)}]
-            (t2/update! :model/Card :id (:id card) {:name "Renamed card"})
+            (card/update-cards! [{:id (:id card) :name "Renamed card"}])
             (testing "a new entity is created and a changed one updated"
               (is (= #{["create" "New card"] ["update" "Renamed card"]} (changes))))))))))
 

@@ -32,8 +32,9 @@
     (let [branch (setting/get :remote-sync-branch)]
       (tasks/start! {:type "import" :branch branch :event :event/remote-sync-import}
                     (fn [report]
-                      (sync/pull! (remote-sync.settings/repository) branch (tasks/base-version)
-                                  {:force? true :report report}))))))
+                      (with-open [repo (remote-sync.settings/repository)]
+                        (sync/pull! repo branch (tasks/base-version)
+                                    {:force? true :report report})))))))
 
 (defmethod startup/def-startup-logic! ::remote-sync-setup
   [_]
