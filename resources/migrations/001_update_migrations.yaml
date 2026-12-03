@@ -2,9 +2,9 @@ databaseChangeLog:
   - objectQuotingStrategy: QUOTE_ALL_OBJECTS
 
   # Ahead of v00.00-000, whose init SQL names `public`: once this creates core_user, v00.00-000 is marked ran.
-  # The id sorts after "v56", so filename consolidation (app-db.db/consolidate-changelog-filenames!) leaves its row here.
+  # app-db.db/consolidate-changelog-filenames! keeps its row in this file, as it does v00.00-000's.
   - changeSet:
-      id: zj7jka
+      id: ul4pl3
       author: bronsa
       comment: Initialize a fresh Postgres app DB in a schema other than public (GDGT-3496)
       dbms: postgresql
