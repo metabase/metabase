@@ -48,6 +48,7 @@
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.spec :as search.spec]
    [metabase.util :as u]
    [metabase.util.random :as u.random]
@@ -995,7 +996,7 @@
    (println (format "  Model: %s" model))
    (println (format "  Query fn: %s" (if compare-streaming? "streaming vs non-streaming" query-fn)))
    (println "============================================================")
-   (let [query     (#'search.ingestion/spec-index-query model)
+   (let [query     (search.ingestion.query/spec-index-query model)
          streaming mdb/streaming-reducible-query
          non-streaming t2/reducible-query
 
