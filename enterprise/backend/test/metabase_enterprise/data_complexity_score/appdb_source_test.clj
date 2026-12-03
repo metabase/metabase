@@ -91,14 +91,18 @@
                                                         :collection_id (:id metrics)}
                      :model/Card     _                 {:database_id db-id, :type :model, :name "plain_model"}
                      :model/Table    {published :id}   {:db_id db-id, :active true, :name "published"
-                                                        :collection_id (:id metrics), :is_published true
                                                         :data_layer :final}
-                     :model/Table    {unpublished :id} {:db_id db-id, :active true, :name "unpublished"
-                                                        :collection_id (:id metrics), :is_published false}
-                     :model/Table    _                 {:db_id db-id, :active true, :name "authoritative"
-                                                        :data_authority :authoritative}
+                     :model/TableUserSettings _ {:table_id published, :collection_id (:id metrics), :is_published true}
+                     :model/Table    {unpublished :id} {:db_id db-id, :active true, :name "unpublished"}
+                     :model/TableUserSettings _ {:table_id unpublished, :is_published false}
+                     :model/Table    _                 {:db_id db-id, :active true, :name "ingested"
+                                                        :data_authority :ingested}
                      :model/Table    _                 {:db_id db-id, :active true, :name "hidden"
-                                                        :visibility_type :hidden}]
+                                                        :data_layer :hidden}]
+        ;; An older settings row can retain its collection after unpublishing; the model now rejects that state.
+        (t2/query {:update :metabase_table_user_settings
+                   :set    {:collection_id (:id metrics)}
+                   :where  [:= :table_id unpublished]})
         (doseq [scope [nil {:curated-only? true, :collection-id nil}]]
           (testing (pr-str scope)
             (let [model-catalogs (catalog-ids (#'complexity/enumerate-catalogs scope nil))]
@@ -108,3 +112,39 @@
                      {:published   (contains? (:library model-catalogs) [:table published])
                       :unpublished (contains? (:library model-catalogs) [:table unpublished])})
                   "the fixture exercises the Library's published check"))))))))
+
+(deftest ^:parallel reads-selects-table-query-by-schema-test
+  (doseq [{:keys [changesets expected]}
+          [{:changesets #{"e7g5ua" "v64.2026-09-11T00:00:06" "ceygl0"}, :expected :publication-settings}
+           {:changesets #{"v64.2026-09-11T00:00:06"}, :expected :legacy-settings}
+           {:changesets #{"v64.2026-09-11T00:00:06" "ceygl0"}, :expected :table}
+           {:changesets #{}, :expected :table}]]
+    (testing (pr-str changesets)
+      (mt/with-dynamic-fn-redefs [mdb/changelog-by-id
+                                  (fn [_app-db changeset-id] (when (changesets changeset-id) {:id changeset-id}))
+                                  data-complexity-score.db/raw-universe-tables-with-publication-settings
+                                  (fn [_] [{:reader :publication-settings, :is_published 0}])
+                                  data-complexity-score.db/raw-universe-tables-with-user-settings
+                                  (fn [_] [{:reader :legacy-settings, :is_published 0}])
+                                  data-complexity-score.db/raw-universe-tables
+                                  (fn [_] [{:reader :table, :is_published 0}])]
+        (is (= [{:reader expected, :is_published false}]
+               ((:universe-tables-fn (appdb-source/reads)) 1)))))))
+
+(deftest ^:synchronized raw-reads-work-with-pre-worktree-tables-test
+  (mt/with-temp-empty-app-db [conn :h2]
+    (with-open [statement (.createStatement ^java.sql.Connection conn)]
+      (.execute statement (str "CREATE TABLE report_card (id INTEGER, name VARCHAR, type VARCHAR, "
+                               "collection_id INTEGER, archived BOOLEAN, database_id INTEGER)"))
+      (.execute statement "INSERT INTO report_card VALUES (1, 'Legacy metric', 'metric', NULL, FALSE, 1)")
+      (.execute statement "INSERT INTO report_card VALUES (2, 'Archived', 'metric', NULL, TRUE, 1)")
+      (.execute statement "INSERT INTO report_card VALUES (3, 'Audit', 'metric', NULL, FALSE, 13)")
+      (.execute statement (str "CREATE TABLE metabase_table (id INTEGER, name VARCHAR, collection_id INTEGER, "
+                               "is_published BOOLEAN, visibility_type VARCHAR, db_id INTEGER, data_layer VARCHAR, "
+                               "data_authority VARCHAR, active BOOLEAN)"))
+      (.execute statement (str "INSERT INTO metabase_table VALUES "
+                               "(4, 'Legacy table', NULL, FALSE, NULL, 1, 'final', 'unconfigured', TRUE)")))
+    (testing "raw Card and Table reads need no columns from the current jar's worktree schema"
+      (is (= [{:id 1, :name "Legacy metric", :type "metric", :collection_id nil}]
+             (data-complexity-score.db/raw-universe-cards 13)))
+      (is (= [4] (mapv :id (data-complexity-score.db/raw-universe-tables 13)))))))

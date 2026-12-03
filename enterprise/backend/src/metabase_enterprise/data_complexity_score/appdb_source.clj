@@ -36,6 +36,10 @@
   "The changeset that copies user-set Table values back into `metabase_table`: in 64.5.2, 65.3.2 and later."
   "ceygl0")
 
+(def ^:private table-visibility-drop-changeset-id
+  "The changeset that finishes Table visibility conversion, after publication moved into user settings."
+  "e7g5ua")
+
 (defn- changeset-ran?
   "Whether the appdb's `databasechangelog` records `changeset-id`."
   [changeset-id]
@@ -73,8 +77,14 @@
   [[metabase-enterprise.data-complexity-score.complexity/complexity-scores]].
   Reads `databasechangelog` when called, to pick the Table read for this appdb's version."
   []
-  (let [read-tables (if (user-values-only-in-settings-table?)
+  (let [read-tables (cond
+                      (changeset-ran? table-visibility-drop-changeset-id)
+                      data-complexity-score.db/raw-universe-tables-with-publication-settings
+
+                      (user-values-only-in-settings-table?)
                       data-complexity-score.db/raw-universe-tables-with-user-settings
+
+                      :else
                       data-complexity-score.db/raw-universe-tables)]
     {:universe-cards-fn  data-complexity-score.db/raw-universe-cards
      :universe-tables-fn #(mapv normalize-table-row (read-tables %))}))

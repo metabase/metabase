@@ -70,7 +70,6 @@
                           [:= :t.active true]
                           [:not= :t.db_id audit-database-id]]}))
 
-
 (mu/defn metabot-by-entity-id
   "The Metabot with `entity-id`, or nil."
   [entity-id :- :string]
@@ -121,7 +120,7 @@
              :where  [:and
                       [:in :type ["metric" "model"]]
                       [:= :archived false]
-                      [:not= :database_id [:auto/param audit-database-id]]]}))
+                      [:not= :database_id [:lift audit-database-id]]]}))
 
 (defn- raw-universe-tables-query
   "A query selecting `select` from the active Tables outside the Database with `audit-database-id`.
@@ -131,7 +130,7 @@
    :from   [[:metabase_table :t]]
    :where  [:and
             [:= :t.active true]
-            [:not= :t.db_id [:auto/param audit-database-id]]]})
+            [:not= :t.db_id [:lift audit-database-id]]]})
 
 (mu/defn raw-universe-tables
   "The rows of [[universe-tables]], read with a raw query.
@@ -154,6 +153,17 @@
             [[:case [:= :s.visibility_type_set true] :s.visibility_type :else :t.visibility_type] :visibility_type]
             [[:case [:= :s.data_layer_set true] :s.data_layer :else :t.data_layer] :data_layer]
             [[:case [:is-not :s.data_authority nil] :s.data_authority :else :t.data_authority] :data_authority]]
+           audit-database-id)
+          :left-join [[:metabase_table_user_settings :s] [:= :s.table_id :t.id]])))
+
+(mu/defn raw-universe-tables-with-publication-settings
+  "The rows of [[universe-tables]] after Table publication moved into user settings and visibility became `data_layer`."
+  [audit-database-id :- ::lib.schema.id/database]
+  (t2/query
+   (assoc (raw-universe-tables-query
+           [:t.id :t.name :t.db_id :t.data_layer
+            [:s.collection_id :collection_id]
+            [:s.is_published :is_published]]
            audit-database-id)
           :left-join [[:metabase_table_user_settings :s] [:= :s.table_id :t.id]])))
 
