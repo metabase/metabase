@@ -772,6 +772,38 @@ describe("SaveQuestionModal", () => {
       ]);
     });
 
+    it("should let an analysis be saved into a dashboard", async () => {
+      mockGetBoundingClientRect();
+      await setup(getQuestion().setType("product-analysis"), null, {
+        personalCollectionItems: [
+          createMockCollectionItem({
+            id: FOO_DASH_ID,
+            model: "dashboard",
+            name: FOO_DASH.name,
+            collection_id: BOBBY_TEST_COLLECTION.id,
+            can_write: true,
+          }),
+        ],
+      });
+
+      await userEvent.click(saveLocDropdown());
+      await userEvent.click(
+        await screen.findByRole("link", {
+          name: new RegExp(BOBBY_TEST_COLLECTION.name),
+        }),
+      );
+      await userEvent.click(await screen.findByText(FOO_DASH.name));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Select this dashboard" }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId("dashboard-and-collection-picker-button"),
+        ).toHaveTextContent(FOO_DASH.name),
+      );
+    });
+
     it("should show a dashboard in a personal collection without sub-collections, next to the suggested dashboard", async () => {
       mockGetBoundingClientRect();
       const ROOT_DASH_ID = 3;

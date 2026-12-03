@@ -11,7 +11,8 @@ export function HeaderCollectionBreadcrumb({
   question: Question;
 }) {
   const { collection } = question.card();
-  const icon = question.type();
+  const type = question.type();
+  const icon = type === "product-analysis" ? "funnel" : type;
   return (
     <HeadBreadcrumbs.Breadcrumb to={Urls.collection(collection)} icon={icon}>
       {collection?.name || t`Our analytics`}

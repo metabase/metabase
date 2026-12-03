@@ -305,6 +305,39 @@ describe("MoveCardModal", () => {
     });
   });
 
+  describe("moving an analysis to another dashboard", () => {
+    it("moves it on confirm and names it an analysis", async () => {
+      setup({
+        card: {
+          ...createDashboardQuestion(BLUE_DASHBOARD),
+          name: "Blue Analysis",
+          type: "product-analysis",
+        },
+      });
+
+      await chooseDestination(PURPLE_DASHBOARD.name);
+      const confirmModal = await screen.findByTestId(
+        "dashboard-to-dashboard-move-confirmation",
+      );
+      await userEvent.click(
+        within(confirmModal).getByRole("button", { name: "Okay" }),
+      );
+
+      await waitFor(() => expect(getCardPutCalls()).toHaveLength(1));
+      expect(getCardPutRequests()).toEqual([
+        {
+          body: expect.objectContaining({ dashboard_id: PURPLE_DASHBOARD.id }),
+          deleteOldDashcards: "true",
+        },
+      ]);
+      await waitFor(() =>
+        expect(screen.getByTestId("move-card-toast")).toHaveTextContent(
+          "Analysis moved to Purple Dashboard",
+        ),
+      );
+    });
+  });
+
   describe("moving a collection question that appears in dashboards into a dashboard", () => {
     it("blocks moving a question from one inaccessible dashboard", async () => {
       const { onClose } = setup({

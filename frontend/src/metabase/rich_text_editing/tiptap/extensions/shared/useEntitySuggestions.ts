@@ -292,7 +292,8 @@ export function useEntitySuggestions({
       if (
         item.model === "snippet" ||
         item.model === "schema" ||
-        item.model === "exploration"
+        item.model === "exploration" ||
+        item.model === "product-analysis"
       ) {
         console.error(`Cannot select ${item.model}`);
         return;

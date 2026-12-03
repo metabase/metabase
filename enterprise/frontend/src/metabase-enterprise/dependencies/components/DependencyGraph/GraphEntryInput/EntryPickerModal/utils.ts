@@ -9,7 +9,6 @@ import type {
 } from "metabase/common/components/Pickers";
 import type { TransformPickerItem } from "metabase/plugins/oss/transforms";
 import type {
-  CardType,
   DependencyEntry,
   DependencyNode,
   SearchModel,
@@ -48,7 +47,11 @@ export function getTransformPickerItem(
   };
 }
 
-function getCardPickerModel(type: CardType): OmniPickerQuestionItem["model"] {
+type PickerCardType = "question" | "model" | "metric";
+
+function getCardPickerModel(
+  type: PickerCardType,
+): OmniPickerQuestionItem["model"] {
   switch (type) {
     case "question":
       return "card";
@@ -61,7 +64,7 @@ function getCardPickerModel(type: CardType): OmniPickerQuestionItem["model"] {
 
 function getCardPickerItem(
   node: DependencyNode,
-  cardType: CardType,
+  cardType: PickerCardType,
 ): OmniPickerQuestionItem | undefined {
   if (node.type !== "card" || node.data.type !== cardType) {
     return;
@@ -70,7 +73,7 @@ function getCardPickerItem(
   return {
     id: node.id,
     name: node.data.name,
-    model: getCardPickerModel(node.data.type),
+    model: getCardPickerModel(cardType),
   };
 }
 

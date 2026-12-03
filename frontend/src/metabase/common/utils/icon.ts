@@ -55,6 +55,7 @@ export const modelIconMap: Record<IconModel, IconName> = {
   segment: "segment",
   measure: "ruler",
   metric: "metric",
+  "product-analysis": "funnel",
   snippet: "snippet",
   nativequerysnippet: "snippet",
   document: "document",

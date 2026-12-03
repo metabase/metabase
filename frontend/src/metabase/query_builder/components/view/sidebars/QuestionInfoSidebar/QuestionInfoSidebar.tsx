@@ -132,4 +132,5 @@ const getEntityIdLabel = (question: Question) =>
     .with("model", () => t`This model`)
     .with("metric", () => t`This metric`)
     .with("question", () => t`This question`)
+    .with("product-analysis", () => t`This analysis`)
     .exhaustive();
