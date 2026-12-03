@@ -72,6 +72,39 @@ type Row = {
   sources: Record<string, string | undefined>;
 };
 
+const kindOf = (pill: Pill, label: string | undefined) =>
+  pill.dimensions.find((d) => d.label === label)?.kind;
+
+/**
+ * Picking a dimension of another type switches the whole dimension to that
+ * type: other measures' picks that no longer match are swapped for their
+ * dimension of the same name and new type, or cleared ("").
+ */
+function alignPicks(
+  pills: Pill[],
+  current: Record<string, string | undefined>,
+  pillId: string,
+  label: string,
+) {
+  const pill = pills.find((p) => p.id === pillId);
+  const kind = pill && kindOf(pill, label);
+  return Object.fromEntries(
+    pills.map((other) => {
+      if (other.id === pillId) {
+        return [other.id, label];
+      }
+      const pick = current[other.id];
+      if (!pick || kindOf(other, pick) === kind) {
+        return [other.id, pick ?? ""];
+      }
+      const swap = other.dimensions.find(
+        (d) => d.kind === kind && d.label === label,
+      );
+      return [other.id, swap?.label ?? ""];
+    }),
+  );
+}
+
 /** Moves `ids` as one block, keeping their order, before `beforeId` or to the end. */
 function moveBlock(order: string[], ids: string[], beforeId?: string) {
   const rest = order.filter((id) => !ids.includes(id));
@@ -133,11 +166,15 @@ export function ComponentDimensionsTab({
       kind: state.kinds[dimension.id] ?? dimension.kind,
     },
     sources: Object.fromEntries(
-      pills.map((pill) => [
-        pill.id,
-        state.picks[dimension.id]?.[pill.id] ??
-          pillDimensionFor(pill, dimension)?.label,
-      ]),
+      pills.map((pill) => {
+        const pick = state.picks[dimension.id]?.[pill.id];
+        return [
+          pill.id,
+          pick === ""
+            ? undefined
+            : (pick ?? pillDimensionFor(pill, dimension)?.label),
+        ];
+      }),
     ),
   }));
   const rowById = new Map(rows.map((row) => [row.dimension.id, row]));
@@ -320,6 +357,7 @@ export function ComponentDimensionsTab({
                       onToggle={() => toggle(row.dimension.id)}
                       onClick={() => setSelectedId(row.dimension.id)}
                       onMove={() => handleRemove([row.dimension.id])}
+                      moveIcon={withAddButton ? "trash" : undefined}
                       onDragStart={() => startDrag(row.dimension.id, "added")}
                       onDragEnd={endDrag}
                       onDropBefore={() => dropOnAdded(row.dimension.id)}
@@ -414,10 +452,12 @@ export function ComponentDimensionsTab({
                   kinds: { ...state.kinds, [selected.dimension.id]: kind },
                   picks: {
                     ...state.picks,
-                    [selected.dimension.id]: {
-                      ...state.picks[selected.dimension.id],
-                      [pillId]: label,
-                    },
+                    [selected.dimension.id]: alignPicks(
+                      pills,
+                      selected.sources,
+                      pillId,
+                      label,
+                    ),
                   },
                 })
               }
@@ -494,6 +534,7 @@ function DimensionRow({
   onToggle,
   onClick,
   onMove,
+  moveIcon = "sort_arrows",
   onDragStart,
   onDragEnd,
   onDropBefore,
@@ -510,6 +551,7 @@ function DimensionRow({
   onToggle: () => void;
   onClick: () => void;
   onMove?: () => void;
+  moveIcon?: IconName;
   onDragStart: () => void;
   onDragEnd: () => void;
   onDropBefore?: () => void;
@@ -547,7 +589,9 @@ function DimensionRow({
         [S.dropBefore]: isOver,
       })}
     >
-      <Checkbox aria-label={label} checked={checked} onChange={onToggle} />
+      {!isAvailable && (
+        <Checkbox aria-label={label} checked={checked} onChange={onToggle} />
+      )}
       <UnstyledButton className={RealS.rowButton} onClick={onClick}>
         <Group gap="sm" wrap="nowrap">
           <Icon name={KIND_ICONS[row.dimension.kind]} c="text-secondary" />
@@ -596,15 +640,17 @@ function DimensionRow({
                 size="sm"
                 onClick={onMove}
               >
-                <Icon name="sort_arrows" size={14} />
+                <Icon name={moveIcon} size={14} />
               </ActionIcon>
             </Tooltip>
           )}
-          <Icon
-            name="grabber"
-            c="text-secondary"
-            className={cx(S.hoverAction, S.grab)}
-          />
+          {!isAvailable && (
+            <Icon
+              name="grabber"
+              c="text-secondary"
+              className={cx(S.hoverAction, S.grab)}
+            />
+          )}
         </Group>
       </Box>
     </Group>
@@ -720,7 +766,7 @@ function NewDimensionPanel({
   const [name, setName] = useState("");
   const [picks, setPicks] = useState<Record<string, string>>({});
   const isComplete =
-    name.trim() !== "" && pills.every((pill) => picks[pill.id] != null);
+    name.trim() !== "" && pills.every((pill) => picks[pill.id]);
 
   return (
     <Stack gap="lg" h="100%">
@@ -745,10 +791,10 @@ function NewDimensionPanel({
               placeholder="Pick its dimension"
               searchable
               data={[...new Set(pill.dimensions.map((d) => d.label))]}
-              value={picks[pill.id] ?? null}
+              value={picks[pill.id] || null}
               onChange={(picked) => {
                 if (picked) {
-                  setPicks((prev) => ({ ...prev, [pill.id]: picked }));
+                  setPicks((prev) => alignPicks(pills, prev, pill.id, picked));
                   if (name === "") {
                     setName(picked);
                   }
@@ -759,6 +805,7 @@ function NewDimensionPanel({
         ))}
       </Stack>
       <Group gap="sm" mt="auto">
+        <Button onClick={onCancel}>Cancel</Button>
         <Button
           variant="filled"
           disabled={!isComplete}
@@ -766,7 +813,6 @@ function NewDimensionPanel({
         >
           Add to metric
         </Button>
-        <Button onClick={onCancel}>Cancel</Button>
       </Group>
     </Stack>
   );
