@@ -63,9 +63,9 @@ describe("PreviewedUserName", () => {
     expect(await screen.findByText("sandy@example.com")).toBeVisible();
     expect(await screen.findByText("All Users, Sales")).toBeVisible();
     expect(screen.getByText("User attributes")).toBeVisible();
-    expect(screen.getByText("state")).toBeVisible();
+    expect(screen.getByText("state:")).toBeVisible();
     expect(screen.getByText("TX")).toBeVisible();
-    expect(screen.getByText("team")).toBeVisible();
+    expect(screen.getByText("team:")).toBeVisible();
     expect(screen.getByText("Sales", { selector: "span" })).toBeVisible();
     expect(screen.queryByText("@tenant.slug")).not.toBeInTheDocument();
     expect(screen.queryByText("acme")).not.toBeInTheDocument();
