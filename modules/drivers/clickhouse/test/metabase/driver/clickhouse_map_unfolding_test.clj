@@ -160,6 +160,25 @@
                                            :parameters [{:type   :category
                                                          :target [:dimension [:template-tag "f"]]
                                                          :value  [value]}]})))))))
+         (testing "a field filter with an alias in a native query: the alias replaces the SQL of the key and its args"
+           (is (= [[2]]
+                  (mt/formatted-rows [int]
+                                     (qp/process-query
+                                      {:database   (mt/id)
+                                       :type       :native
+                                       :native     {:query         (str "SELECT count(*) FROM (SELECT attrs['plan'] AS plan"
+                                                                        " FROM map_unfolding_test." (:name table)
+                                                                        ") AS sub WHERE {{f}}")
+                                                    :template-tags {"f" {:name         "f"
+                                                                         :display-name "f"
+                                                                         :id           "f"
+                                                                         :type         :dimension
+                                                                         :widget-type  :category
+                                                                         :alias        "sub.plan"
+                                                                         :dimension    [:field (:id (field "attrs → plan")) nil]}}}
+                                       :parameters [{:type   :category
+                                                     :target [:dimension [:template-tag "f"]]
+                                                     :value  ["pro"]}]})))))
          (testing "in a nested query"
            (is (= [["pro" 2]]
                   (rows (-> query

@@ -25,7 +25,10 @@
   (:import
    (clojure.lang IPersistentVector Keyword)
    (java.time.temporal Temporal)
-   (java.util UUID)))
+   (java.util UUID)
+   (java.util.regex Pattern)))
+
+(set! *warn-on-reflection* true)
 
 ;;; ------------------------------------ ->prepared-substitution & default impls -------------------------------------
 
@@ -373,18 +376,35 @@
       :else                                           (prepend-field
                                                        (field-filter->equals-clause-sql driver value)))))
 
+(defn- replace-field-sql
+  "Replace each `old-name`, the SQL of a Field, in `replacement-snippet` with `alias`, and remove the `old-args` of each
+  one from `prepared-statement-args`. The alias has no parameters, so the args of the Field's SQL must go too."
+  [{:keys [replacement-snippet prepared-statement-args], :as replacement-snippet-info} old-name old-args alias]
+  (let [placeholders #(count (re-seq #"\?" %))
+        ;; the SQL before, between and after each `old-name`
+        parts        (str/split replacement-snippet (re-pattern (Pattern/quote old-name)) -1)]
+    (assoc replacement-snippet-info
+           :replacement-snippet     (str/join alias parts)
+           :prepared-statement-args (loop [[part & more] parts, args prepared-statement-args, kept []]
+                                      (let [n    (placeholders part)
+                                            kept (into kept (take n) args)
+                                            args (drop n args)]
+                                        (if (seq more)
+                                          (recur more (drop (count old-args) args) kept)
+                                          (into kept args)))))))
+
 (defn- replace-alias
   [driver col alias replacement-snippet-info]
   (if (str/blank? alias)
     replacement-snippet-info
-    (let [field-ref  (-> (lib/ref col)
-                         (lib/update-options assoc
-                                             driver-api/qp.add.source-table (:table-id col)
-                                             ::compiling-field-filter?      true))
-          [old-name] (->> field-ref
-                          (->honeysql driver)
-                          (sql.qp/format-honeysql driver))]
-      (update replacement-snippet-info :replacement-snippet str/replace old-name alias))))
+    (let [field-ref             (-> (lib/ref col)
+                                    (lib/update-options assoc
+                                                        driver-api/qp.add.source-table (:table-id col)
+                                                        ::compiling-field-filter?      true))
+          [old-name & old-args] (->> field-ref
+                                     (->honeysql driver)
+                                     (sql.qp/format-honeysql driver))]
+      (replace-field-sql replacement-snippet-info old-name old-args alias))))
 
 (mu/defmethod ->replacement-snippet-info [:sql :metabase.lib.parameters.parse.types/field-filter]
   [driver                                        :- :keyword
