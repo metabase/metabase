@@ -186,14 +186,14 @@
 
 (mr/def ::session-payload
   "The unsigned client-capability hint carried in the second segment of an `Mcp-Session-Id`: the
-   payload version, whether the client can render MCP Apps UI, and whether it reads standard tool input schemas.
-   Server-minted and only echoed back by clients; validated before we read its `:ui` and `:standard` flags, the only
-   things relayed onward."
+   payload version and the client capabilities that select its UI tools and argument schemas.
+   Server-minted and only echoed back by clients; validated before its flags are read."
   [:map
-   [:v        :int]
-   [:ui       :boolean]
+   [:v  :int]
+   [:ui :boolean]
    ;; optional, so this node accepts a payload that an older node minted without the flag
-   [:standard {:optional true} :boolean]])
+   [:standard {:optional true} :boolean]
+   [:classic-copilot {:optional true} :boolean]])
 
 (def ^:private max-session-id-length
   "Maximum persisted length for `mcp_query_handle.mcp_session_id`."
@@ -259,7 +259,7 @@
            ;; any well-formed one works for its presenter — but claims nothing, so the gate it feeds fails
            ;; closed rather than trusting a self-assertion.
            :payload  (if signed?
-                       (select-keys decoded-payload [:ui :standard])
+                       (select-keys decoded-payload [:ui :standard :classic-copilot])
                        {:ui false})}
 
           ;; During rolling deploys, a newer node may mint a capability payload version this node does not understand.
@@ -302,11 +302,12 @@
   client makes about itself, and any caller could mint one asserting MCP Apps support it never advertised.
   The id itself remains an opaque stateless correlator — see [[session-parts]] for why an unproven claim
   downgrades the capability rather than rejecting the session."
-  [{:keys [supports-mcp-ui? standard-input-schemas?]}]
+  [{:keys [supports-mcp-ui? standard-input-schemas? classic-copilot-studio?]}]
   (let [uuid       (str (UUID/randomUUID))
-        payload    (encode-session-payload {:v        session-payload-version
-                                            :ui       (true? supports-mcp-ui?)
-                                            :standard (true? standard-input-schemas?)})
+        payload    (encode-session-payload {:v               session-payload-version
+                                            :ui              (true? supports-mcp-ui?)
+                                            :standard        (true? standard-input-schemas?)
+                                            :classic-copilot (true? classic-copilot-studio?)})
         session-id (str uuid "." payload "." (session-payload-signature uuid payload))]
     ;; Enforce the `mcp_query_handle.mcp_session_id` column width (254) at the mint site, not only on the read path
     ;; ([[session-parts]]). A future payload field that pushed an id past the cap would otherwise mint fine and
@@ -368,6 +369,11 @@
   "Return true if the client that initialized `session-id` reads standard tool input schemas."
   [session-id]
   (signed-payload-flag? session-id :standard))
+
+(defn classic-copilot-studio?
+  "Return true if the client that initialized `session-id` uses the classic Copilot Studio compatibility profile."
+  [session-id]
+  (signed-payload-flag? session-id :classic-copilot))
 
 (defn get-or-create-embedding-session!
   "Materialize and return the `core_session` row backing this MCP session.
