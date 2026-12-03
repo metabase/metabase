@@ -1,10 +1,4 @@
-import {
-  type Editor,
-  Extension,
-  InputRule,
-  type Range,
-  findChildren,
-} from "@tiptap/core";
+import { type Editor, Extension, InputRule, findChildren } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 
@@ -17,19 +11,18 @@ import { draftContent, insertDraft } from "../layout";
 import { findDraftAt, getDraftRange, hasParts } from "../read";
 import type { DraftPos } from "../types";
 
-export const removeDraft = (
-  transaction: Transaction,
-  draft: PmNode,
-  range: Range,
-) => {
-  const pill = getEditedPill(draft);
-  return pill
-    ? transaction.replaceWith(
-        range.from,
-        range.to,
-        transaction.doc.type.schema.nodeFromJSON(pillContent(pill)),
-      )
-    : transaction.delete(range.from, range.to);
+/** Restores the previous pill for draft, or if empty, removes draft node altogether */
+export const abandonDraft = (transaction: Transaction, draft: DraftPos) => {
+  const range = getDraftRange(draft);
+  const pill = getEditedPill(draft.node);
+  if (!pill || isEmptyDraft(draft.node)) {
+    return transaction.delete(range.from, range.to);
+  }
+  return transaction.replaceWith(
+    range.from,
+    range.to,
+    transaction.doc.type.schema.nodeFromJSON(pillContent(pill)),
+  );
 };
 
 const createBoolOpRule = () =>
@@ -80,17 +73,12 @@ const getAllDrafts = (doc: PmNode): DraftPos[] =>
 const removeLeftoverDrafts = (transaction: Transaction) => {
   const caretDraft = findDraftAt(transaction.selection.$from);
   const drafts = getAllDrafts(transaction.doc).filter(
-    ({ node, pos }) => pos !== caretDraft?.pos || isEmptyDraft(node),
+    ({ node }) => node !== caretDraft?.node || isEmptyDraft(node),
   );
   drafts.reverse().forEach((draft) => {
-    const range = getDraftRange(draft);
-    if (isEmptyDraft(draft.node)) {
-      transaction.delete(range.from, range.to);
-    } else {
-      removeDraft(transaction, draft.node, range);
-    }
+    abandonDraft(transaction, draft);
   });
-  return drafts.length > 0 ? transaction : null;
+  return transaction;
 };
 
 /**

@@ -14,7 +14,7 @@ import {
 } from "../read";
 import type { DraftPos, DraftState, DraftStep } from "../types";
 
-import { removeDraft } from "./lifecycle";
+import { abandonDraft } from "./lifecycle";
 
 const finishPartEdit = (editor: Editor, draft: DraftPos) =>
   readDraft(draft).edited !== null &&
@@ -120,9 +120,8 @@ const removeDraftAtCaret = (editor: Editor) => {
   if (finishPartEdit(editor, draft)) {
     return true;
   }
-  const range = getDraftRange(draft);
-  const transaction = removeDraft(editor.state.tr, draft.node, range);
-  const caret = transaction.mapping.map(range.to);
+  const transaction = abandonDraft(editor.state.tr, draft);
+  const caret = transaction.mapping.map(getDraftRange(draft).to);
   editor.view.dispatch(
     transaction.setSelection(TextSelection.create(transaction.doc, caret)),
   );
