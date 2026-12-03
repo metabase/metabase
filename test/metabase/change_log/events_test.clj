@@ -447,7 +447,6 @@
     :model/QueryField
     :model/QueryTable
     :model/RecentViews
-    :model/RemoteSyncObject
     :model/RemoteSyncTask
     :model/RemoteSyncWorktree
     :model/RemoteSyncWorktreeUser

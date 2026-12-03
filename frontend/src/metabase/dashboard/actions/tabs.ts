@@ -314,10 +314,7 @@ export const tabsReducer = createReducer<DashboardState>(
         // 2. Duplicate dashcards
         const sourceTabDashCards = prevDash.dashcards
           .map((id) => state.dashcards[id])
-          .filter(
-            (dashCard) =>
-              dashCard.dashboard_tab_id === sourceTabId && !dashCard.isRemoved,
-          );
+          .filter((dashCard) => dashCard.dashboard_tab_id === sourceTabId);
 
         sourceTabDashCards.forEach((sourceDashCard) => {
           const newDashCardId = generateTemporaryDashcardId();

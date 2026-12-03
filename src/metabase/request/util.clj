@@ -143,11 +143,13 @@
   "Information about the device that made this request, as recorded by the `LoginHistory` table."
   [{{:strs [user-agent]} :headers, :keys [browser-id token-exchange?], :as request} :- ::request.schema/request]
   (let [id          (or browser-id
-                        (log/debug "Login request is missing device ID information"))
+                        (log/warn "Login request is missing device ID information"))
         description (or user-agent
-                        (log/debug "Login request is missing user-agent information"))
+                        (log/warn "Login request is missing user-agent information"))
         ip-address  (or (request.current/ip-address request)
-                        (log/debug "Unable to determine login request IP address"))]
+                        (log/warn "Unable to determine login request IP address"))]
+    (when-not (and id description ip-address)
+      (log/warn "Error determining login history for request"))
     {:device_id          (or id (trs "unknown"))
      :device_description (or description (trs "unknown")),
      :embedded           (embed.util/is-modular-embedding-request? request)

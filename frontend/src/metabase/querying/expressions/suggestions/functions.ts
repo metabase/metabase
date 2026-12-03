@@ -5,13 +5,19 @@ import type { Database } from "metabase-types/api";
 
 import { getSupportedClauses } from "../clause";
 import { tokenAtPos } from "../position";
-import { GROUP } from "../pratt";
+import {
+  GROUP,
+  LOGICAL_AND,
+  LOGICAL_NOT,
+  LOGICAL_OR,
+  type Token,
+} from "../pratt";
 
 import {
   expressionClauseCompletion,
   fuzzyMatcher,
   isFieldReference,
-  isPotentialFunctionPrefix,
+  isIdentifier,
 } from "./util";
 
 export type Options = {
@@ -55,4 +61,10 @@ export function suggestFunctions({ expressionMode, database }: Options) {
       options,
     };
   };
+}
+
+const PREFIX_OPERATORS = new Set([LOGICAL_OR, LOGICAL_AND, LOGICAL_NOT]);
+
+function isPotentialFunctionPrefix(token: Token) {
+  return isIdentifier(token) || PREFIX_OPERATORS.has(token.type);
 }

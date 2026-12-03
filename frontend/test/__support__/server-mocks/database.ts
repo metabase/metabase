@@ -82,24 +82,6 @@ export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
   fetchMock.put(`path:/api/database/${databaseId}`, { status: 500 });
 }
 
-export function setupDeleteDatabaseEndpointError({
-  databaseId,
-  status,
-  body,
-  delay = 0,
-}: {
-  databaseId: DatabaseId;
-  status: number;
-  body: Record<string, unknown>;
-  delay?: number;
-}) {
-  fetchMock.delete(
-    `path:/api/database/${databaseId}`,
-    { status, body },
-    { delay },
-  );
-}
-
 export function setupDatabaseNotFoundEndpoint(databaseId: DatabaseId) {
   fetchMock.get(`path:/api/database/${databaseId}`, {
     status: 404,

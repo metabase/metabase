@@ -28,7 +28,7 @@ export function RemoteSyncUpsellPage() {
     <DottedBackground px="3.5rem" pb="2rem">
       <PaneHeader
         breadcrumbs={
-          <DataStudioBreadcrumbs>{t`Git integration`}</DataStudioBreadcrumbs>
+          <DataStudioBreadcrumbs>{t`Remote sync`}</DataStudioBreadcrumbs>
         }
       />
       <Stack align="center" p={40}>

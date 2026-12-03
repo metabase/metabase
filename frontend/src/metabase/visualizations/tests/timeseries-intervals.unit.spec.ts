@@ -21,7 +21,6 @@ import {
 } from "metabase-types/api";
 import {
   createMockColumn,
-  createMockDatetimeColumn,
   createMockSingleSeries,
 } from "metabase-types/api/mocks";
 
@@ -636,18 +635,6 @@ describe("timeseries intervals", () => {
         ...createTimezoneSeries({ resultsTimezone: "Europe/London" }),
       ];
       getTimezoneOrOffset(series, showWarningMock);
-      expect(showWarningMock).toHaveBeenCalledTimes(1);
-    });
-
-    it("should show warning when series dimensions are in different timezones", () => {
-      const series: RawSeries = [
-        ...createTimezoneSeries({ resultsTimezone: "UTC" }),
-        ...createTimezoneSeries({ resultsTimezone: "UTC" }),
-      ];
-      getTimezoneOrOffset(series, showWarningMock, [
-        createMockDatetimeColumn({ converted_timezone: "Asia/Tokyo" }),
-        createMockDatetimeColumn(),
-      ]);
       expect(showWarningMock).toHaveBeenCalledTimes(1);
     });
 

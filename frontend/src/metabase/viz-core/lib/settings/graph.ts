@@ -18,8 +18,7 @@ import { getYAxisLabel } from "../../echarts/cartesian/model/axis";
 import type { YAxisSeriesNames } from "../../echarts/cartesian/model/types";
 import {
   STACKABLE_SERIES_DISPLAY_TYPES,
-  getAreDimensionsValid,
-  getAreMetricsValid,
+  getAreDimensionsAndMetricsValid,
   getAvailableAdditionalColumns,
   getAvailableXAxisScales,
   getComputedAdditionalColumnsValue,
@@ -130,7 +129,7 @@ const graphDataSettings: VisualizationSettingsDefinitions = {
         const defaultDimensions = getDefaultDimensions(series, vizSettings);
         return defaultDimensions.length === 0;
       }
-      return getAreDimensionsValid(series) && getAreMetricsValid(series);
+      return getAreDimensionsAndMetricsValid(series);
     },
     getDefault: (series, vizSettings) =>
       getDefaultDimensions(series, vizSettings),
@@ -230,12 +229,7 @@ const graphDataSettings: VisualizationSettingsDefinitions = {
         const defaultMetrics = getDefaultMetrics(series, vizSettings);
         return defaultMetrics.length === 0;
       }
-      const dimensions = vizSettings["graph.dimensions"] ?? [];
-      return (
-        getAreMetricsValid(series) &&
-        (getAreDimensionsValid(series) ||
-          _.intersection(metrics, dimensions).length === 0)
-      );
+      return getAreDimensionsAndMetricsValid(series);
     },
     getDefault: (series, vizSettings) => getDefaultMetrics(series, vizSettings),
     persistDefault: true,
@@ -267,7 +261,7 @@ const graphDataSettings: VisualizationSettingsDefinitions = {
         series: extra?.transformedSeries,
       };
     },
-    readDependencies: ["series_settings.colors", "graph.dimensions"],
+    readDependencies: ["series_settings.colors"],
     writeDependencies: ["graph.dimensions"],
     dashboard: false,
     useRawSeries: true,

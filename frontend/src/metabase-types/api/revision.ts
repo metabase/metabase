@@ -37,7 +37,6 @@ export interface Revision {
   is_creation: boolean;
   is_reversion: boolean;
   has_multiple_changes: boolean;
-  is_revertible: boolean;
   diff: RevisionDiff | null;
   user: {
     id: number;

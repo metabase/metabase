@@ -41,7 +41,9 @@ type SyncMenuItemProps = {
 };
 
 function PushMenuItem({ onClick }: SyncMenuItemProps) {
-  const { data, isFetching } = useGetRemoteSyncIsDirtyQuery();
+  const { data, isFetching } = useGetRemoteSyncIsDirtyQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+  });
 
   return (
     <Menu.Item
@@ -56,7 +58,9 @@ function PushMenuItem({ onClick }: SyncMenuItemProps) {
 }
 
 function PullMenuItem({ onClick }: SyncMenuItemProps) {
-  const { data, isFetching } = useGetHasRemoteChangesQuery();
+  const { data, isFetching } = useGetHasRemoteChangesQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+  });
 
   return (
     <Menu.Item

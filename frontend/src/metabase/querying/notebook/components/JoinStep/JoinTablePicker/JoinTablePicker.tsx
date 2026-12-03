@@ -35,7 +35,7 @@ export function JoinTablePicker({
   columnPicker,
   onChange,
 }: JoinTablePickerProps) {
-  const [isOpened, setIsOpened] = useState(!table && !isReadOnly);
+  const [isOpened, setIsOpened] = useState(!table);
   const isEmbed = isEmbedding();
 
   return (

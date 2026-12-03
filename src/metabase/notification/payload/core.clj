@@ -114,8 +114,7 @@
                  [:dashboard                   :map]
                  [:dashboard_subscription      :map]
                  [:style                       :map]
-                 [:parameters {:optional true} [:maybe [:sequential :map]]]
-                 [:top_level_parameters {:optional true} [:maybe [:sequential :map]]]]]]]
+                 [:parameters {:optional true} [:maybe [:sequential :map]]]]]]]
     [:notification/card
      [:map
       [:payload [:map

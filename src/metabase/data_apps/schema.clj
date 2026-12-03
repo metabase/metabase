@@ -1,12 +1,12 @@
 (ns metabase.data-apps.schema
   "Malli schemas for the data-apps module."
   (:require
+   [clojure.string :as str]
    [malli.util :as mut]
    [metabase.actions.schema :as actions.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.test-spec :as lib.schema.test-spec]
    [metabase.models.schema :as models.schema]
-   [metabase.serialization.core :as serialization]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -43,9 +43,10 @@
   [:and
    ms/NonBlankString
    [:fn {:error/message "must be relative to the app's directory and stay inside it"}
-    serialization/resource-path?]
-   [:fn {:error/message "must not be the app's data_app.yaml"}
-    #(not= ["data_app.yaml"] (serialization/resource-path-segments %))]])
+    #(and (not (str/starts-with? % "/"))
+          (not (str/includes? % "\\"))
+          (not-any? #{"" "." ".."} (str/split % #"/" -1)))]
+   [:fn {:error/message "must not be the app's data_app.yaml"} #(not= "data_app.yaml" %)]])
 
 (mr/def ::allowed-host
   "An origin a data app's sandboxed bundle may fetch: scheme, host with an optional `*.` subdomain wildcard, and an

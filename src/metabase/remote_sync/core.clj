@@ -16,7 +16,6 @@
  [remote-sync.spec
   spec]
  [remote-sync.synced
-  exported-models
   read-only?
   synced-changes?
   synced-models

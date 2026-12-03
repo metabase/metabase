@@ -26,7 +26,6 @@
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.export :as serialization.export]
-   [metabase.serialization.files :as serialization.files]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
    [metabase.serialization.parameters :as serialization.parameters]
@@ -63,7 +62,6 @@
  [serialization.export
   export
   export-batch
-  row-keys
   with-export-transaction]
  [serialization.load
   after-load
@@ -82,27 +80,9 @@
   insert!
   insert-stub-users!
   update!]
- [serialization.files
-  blob-id
-  entity-file-path?
-  entity-file-paths
-  entity-yaml
-  file-namer
-  legal-top-level-paths
-  parse-entity-yaml
-  read-resources
-  resolve-storage-paths
-  resource-files
-  serialization-sorted-map
-  slugify-name
-  without-resources
-  yaml-content
-  yaml-file-path]
  [serialization.storage
   batch-storage-paths
   collection-namespace-folder
-  resource-path-segments
-  resource-path?
   resource-paths
   storable
   storage-default-collection-path
@@ -157,10 +137,7 @@
   link-card-model->toucan-model
   visualization-settings-transform]
  [serialization.spec
-  children
   columns
-  identity-columns
-  parent
   spec
   spec-of]
  [serialization.transform

@@ -67,9 +67,7 @@ function createNativeColumn(
 
 const ID = createNativeColumn("ID", "type/BigInteger");
 const CREATED_AT = createNativeColumn("CREATED_AT", "type/DateTime");
-const QUANTITY = createNativeColumn("QUANTITY", "type/Integer", {
-  fingerprint: { type: { "type/Number": { min: 0, max: 100 } } },
-});
+const QUANTITY = createNativeColumn("QUANTITY", "type/Integer");
 const EMAIL = createNativeColumn("EMAIL", "type/Text");
 const PRICE = createNativeColumn("PRICE", "type/Float");
 const CATEGORY = createNativeColumn("CATEGORY", "type/Text");

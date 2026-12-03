@@ -1,6 +1,9 @@
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import type { ENTERPRISE_PLUGIN_NAME } from "__support__/enterprise-typed";
 import {
   setupCollectionsEndpoints,
+  setupPropertiesEndpoints,
+  setupRemoteSyncEndpoints,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -8,9 +11,10 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
 import type { State } from "metabase/redux/store";
 import { Route } from "metabase/router";
-import type { Collection } from "metabase-types/api";
+import type { Collection, RemoteSyncDirtyItem } from "metabase-types/api";
 import {
   createMockCollection,
+  createMockSettings,
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -44,20 +48,48 @@ export const createLibraryCollection = (
   });
 export const setup = ({
   collections = [createLibraryCollection()],
+  isEnterprise = false,
+  dirty = [],
 }: {
   collections?: Collection[];
+  isEnterprise?: boolean;
+  dirty?: RemoteSyncDirtyItem[];
 } = {}) => {
-  const settings = {
-    "expand-library-in-nav": true,
-    "token-features": createMockTokenFeatures({ library: true }),
-  };
-  const state: State = createMockState({
-    settings: mockSettings(settings),
-    currentUser: createMockUser({ is_superuser: true }),
-  });
-  setupEnterpriseOnlyPlugin("library");
+  let state: State;
+  if (isEnterprise) {
+    const settings = createMockSettings({
+      "expand-library-in-nav": true,
+      "remote-sync-enabled": true,
+      "remote-sync-branch": "main",
+      "remote-sync-type": "read-write",
+      "token-features": createMockTokenFeatures({
+        library: true,
+        remote_sync: true,
+      }),
+    });
+    setupPropertiesEndpoints(settings);
+    state = createMockState({
+      settings: mockSettings(settings),
+      currentUser: createMockUser({ is_superuser: true }),
+    });
+    setupEnterpriseOnlyPlugin("library");
+    const pluginNames: ENTERPRISE_PLUGIN_NAME[] = ["remote_sync"];
+    pluginNames.forEach(setupEnterpriseOnlyPlugin);
+  } else {
+    const settings = {
+      "expand-library-in-nav": true,
+      "token-features": createMockTokenFeatures({ library: true }),
+    };
+
+    state = createMockState({
+      settings: mockSettings(settings),
+      currentUser: createMockUser({ is_superuser: true }),
+    });
+    setupEnterpriseOnlyPlugin("library");
+  }
 
   setupSettingsEndpoints([]);
+  setupRemoteSyncEndpoints({ dirty });
   setupCollectionsEndpoints({ collections });
 
   return renderWithProviders(

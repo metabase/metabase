@@ -107,7 +107,6 @@ const BookmarkItem = ({
       display: bookmark.display,
       authority_level: bookmark.authority_level,
       is_remote_synced: bookmark.is_remote_synced,
-      collection_type: bookmark.collection_type,
     },
     { isTenantUser },
   );

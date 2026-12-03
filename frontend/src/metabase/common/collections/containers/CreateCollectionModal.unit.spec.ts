@@ -6,38 +6,38 @@ import {
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
-import { getCollectionLocationUrl } from "./urls";
+import { getCreatedCollectionUrl } from "./CreateCollectionModal";
 
-describe("getCollectionLocationUrl", () => {
+describe("getCreatedCollectionUrl", () => {
   beforeEach(() => {
     reinitialize();
   });
 
-  it("opens data actions folder on Data actions tab with its path expanded", () => {
+  it("opens a new data actions folder on the Data actions tab with its path expanded", () => {
     const collection = createMockCollection({
       id: 12,
       namespace: "data-actions",
       location: "/10/",
     });
 
-    expect(getCollectionLocationUrl(collection)).toBe(
+    expect(getCreatedCollectionUrl(collection)).toBe(
       "/data-studio/actions?expandedId=10&expandedId=12",
     );
   });
 
-  it("opens snippet folder on SQL snippets tab with its path expanded", () => {
+  it("opens a new snippet folder on the SQL snippets tab with its path expanded", () => {
     const collection = createMockCollection({
       id: 12,
       namespace: "snippets",
       location: "/10/",
     });
 
-    expect(getCollectionLocationUrl(collection)).toBe(
+    expect(getCreatedCollectionUrl(collection)).toBe(
       "/data-studio/snippets?expandedId=10&expandedId=12",
     );
   });
 
-  it("opens Semantic layer folder with its whole path expanded", () => {
+  it("opens a new Semantic layer folder with its whole path expanded", () => {
     mockSettings({
       "token-features": createMockTokenFeatures({ library: true }),
     });
@@ -48,12 +48,12 @@ describe("getCollectionLocationUrl", () => {
       location: "/7/9/",
     });
 
-    expect(getCollectionLocationUrl(collection)).toBe(
+    expect(getCreatedCollectionUrl(collection)).toBe(
       "/data-studio/library?expandedId=7&expandedId=9&expandedId=12",
     );
   });
 
-  it("opens Library Dashboards folder in main app", () => {
+  it("opens a new Library Dashboards folder in the main app", () => {
     mockSettings({
       "token-features": createMockTokenFeatures({ library: true }),
     });
@@ -65,12 +65,12 @@ describe("getCollectionLocationUrl", () => {
       location: "/7/10/",
     });
 
-    expect(getCollectionLocationUrl(collection)).toBe("/collection/12-sales");
+    expect(getCreatedCollectionUrl(collection)).toBe("/collection/12-sales");
   });
 
-  it("opens regular collection in main app", () => {
+  it("opens a new regular collection in the main app", () => {
     const collection = createMockCollection({ id: 12, name: "Sales" });
 
-    expect(getCollectionLocationUrl(collection)).toBe("/collection/12-sales");
+    expect(getCreatedCollectionUrl(collection)).toBe("/collection/12-sales");
   });
 });

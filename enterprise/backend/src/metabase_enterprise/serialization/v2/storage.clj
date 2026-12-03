@@ -1,6 +1,7 @@
 (ns metabase-enterprise.serialization.v2.storage
   (:require
    [metabase-enterprise.serialization.v2.protocols :as protocols]
+   [metabase-enterprise.serialization.v2.storage.util :as storage.util]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]))
 
@@ -16,14 +17,14 @@
   [stream writer]
   (let [settings (atom [])
         report   (atom {:entity-counts {} :errors []})
-        namer    (serialization/file-namer)]
+        namer    (storage.util/file-namer)]
     (run! (fn [batch]
             (let [{errors true entities false} (group-by #(instance? Exception %) batch)
                   {setting-entities true entities false}
                   (group-by #(= "Setting" (-> % :serdes/meta last :model)) entities)]
               (swap! report update :errors into errors)
               (swap! settings into setting-entities)
-              (protocols/store-entities! writer (map vector (serialization/resolve-storage-paths namer entities) entities))
+              (protocols/store-entities! writer (map vector (storage.util/resolve-storage-paths namer entities) entities))
               (doseq [entity entities]
                 (swap! report update-in [:entity-counts (-> entity :serdes/meta last :model)] u/safe-inc))))
           (eduction (partition-all serialization/batch-size) stream))

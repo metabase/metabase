@@ -20,15 +20,16 @@
        (filter (complement string?))))
 
 (defn- value-source->card-id
-  "Extracts the card id out of a visualizer value source map, e.g. {:sourceId 'card:191', ...} -> 191."
+  "Extracts the card entity_id out of a visualizer value source map
+   e.g. {:sourceId 'card:UfzksyybSdOZv1wM7jYnn', ...} -> 'UfzksyybSdOZv1wM7jYnn'"
   [{:keys [sourceId]}]
-  (parse-long (second (str/split sourceId #":"))))
+  (second (str/split sourceId #":")))
 
 (defn- name-source->card-id
-  "Extracts the card id from a name source string, e.g. '$_card:191_name' -> 191."
+  "Extracts card entity_id from a name source string e.g. '$_card:UfzksyybSdOZv1wM7jYnn_name'"
   [value]
   (try
-    (some-> (re-find #":([^_]+)_" value) second parse-long)
+    (second (re-find #":([^_]+)_" value))
     (catch Exception _
       nil)))
 
@@ -94,8 +95,8 @@
    Returns nil for string mappings (name references) or when required data is missing."
   [mapping series-data]
   (when-not (string? mapping) ;; Skip string values which are name references
-    (let [card-id        (value-source->card-id mapping)
-          card-with-data (u/find-first-map series-data [:card :id] card-id)
+    (let [card-entity-id (value-source->card-id mapping)
+          card-with-data (u/find-first-map series-data [:card :entity_id] card-entity-id)
           original-column (u/find-first-map
                            (get-in card-with-data [:data :cols])
                            [:name]
@@ -193,8 +194,8 @@
         ;; Create map from virtual column name e.g. 'COLUMN_1' to a vector of values only for value sources
         remapped-col-name->vals     (reduce
                                      (fn [acc {:keys [name originalName] :as source-mapping}]
-                                       (let [ref-card-id      (value-source->card-id source-mapping)
-                                             card-with-data   (u/find-first-map series-data [:card :id] ref-card-id)
+                                       (let [ref-card-entity-id (value-source->card-id source-mapping)
+                                             card-with-data   (u/find-first-map series-data [:card :entity_id] ref-card-entity-id)
                                              card-cols        (get-in card-with-data [:data :cols])
                                              card-rows        (get-in card-with-data [:data :rows])
                                              col-idx-in-card  (first (u/find-first-map-indexed card-cols [:name] originalName))]
@@ -211,9 +212,9 @@
                                          (->> source-mappings
                                               (mapcat
                                                (fn [source-mapping]
-                                                 ;; Source is a name reference string, lookup card by id to get its name
-                                                 (if-let [card-id (name-source->card-id source-mapping)]
-                                                   (let [card (:card (u/find-first-map series-data [:card :id] card-id))]
+                                                 ;; Source is a name reference string, lookup card by entity_id to get its name
+                                                 (if-let [card-entity-id (name-source->card-id source-mapping)]
+                                                   (let [card (:card (u/find-first-map series-data [:card :entity_id] card-entity-id))]
                                                      (some-> (:name card) vector))
                                                    ;; Source is actual column data
                                                    (get remapped-col-name->vals (:name source-mapping)))))

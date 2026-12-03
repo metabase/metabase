@@ -14,6 +14,7 @@ export interface TreeProps<TData = unknown> extends Omit<BoxProps, "children"> {
   initialExpandedIds?: ITreeNodeItem<TData>["id"][];
   role?: string;
   onSelect?: (item: ITreeNodeItem<TData>) => void;
+  rightSection?: (item: ITreeNodeItem<TData>) => React.ReactNode;
   TreeNode?: any;
   tree?: TreeController<TData>;
   wrapNodesInListItem?: boolean;
@@ -27,6 +28,7 @@ function BaseTree<TData = unknown>({
   initialExpandedIds,
   onSelect,
   TreeNode = DefaultTreeNode,
+  rightSection,
   tree,
   wrapNodesInListItem,
   ...boxProps
@@ -55,6 +57,7 @@ function BaseTree<TData = unknown>({
       depth={0}
       onSelect={onSelect}
       onToggleExpand={handleToggleExpand}
+      rightSection={rightSection}
       wrapNodes={wrapNodesInListItem}
       {...boxProps}
     />

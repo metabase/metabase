@@ -138,7 +138,6 @@ export const SortableList = <T,>({
       onDragEnd={handleDragEnd}
       sensors={sensors}
       modifiers={modifiers}
-      accessibility={{ container: getPortalRootElement() }}
     >
       <SortableContext items={itemIds}>{sortableElements}</SortableContext>
       {useDragOverlay &&

@@ -8,7 +8,6 @@ import { isNotNull } from "metabase/utils/types";
 import type { ClickObject } from "metabase-lib";
 
 import TooltipStyles from "../../components/ChartTooltip/EChartsTooltip/EChartsTooltip.module.css";
-import { tryParseColor } from "../../lib/color";
 import type { ComputedVisualizationSettings } from "../../types";
 import type { BaseCartesianChartModel } from "../cartesian/model/types";
 import type { SankeyChartModel } from "../graph/sankey/model/types";
@@ -106,9 +105,8 @@ export const getTooltipBaseOption = (
   };
 };
 
-export const getMarkerColorClass = (color: string): string | undefined => {
-  const parsedColor = tryParseColor(color);
-  return parsedColor ? `marker-${parsedColor.hex().slice(1)}` : undefined;
+export const getMarkerColorClass = (hexColor: string) => {
+  return `marker-${hexColor.slice(1, 7)}`;
 };
 
 export const useInjectSeriesColorsClasses = (hexColors: string[]) => {
@@ -118,14 +116,13 @@ export const useInjectSeriesColorsClasses = (hexColors: string[]) => {
     }
 
     return hexColors
-      .map((color) => ({ color, className: getMarkerColorClass(color) }))
-      .filter(({ className }) => className != null)
-      .map(
-        ({ color, className }) => `
-    .${className} {
+      .map((color) => {
+        const cssClassName = getMarkerColorClass(color);
+        return `
+    .${cssClassName} {
       background-color: ${color};
-    }`,
-      )
+    }`;
+      })
       .join("\n");
   }, [hexColors]);
 

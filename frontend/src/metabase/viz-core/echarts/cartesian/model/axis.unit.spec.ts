@@ -121,10 +121,7 @@ describe("getXAxisModel", () => {
       "graph.x_axis.scale": "timeseries",
     });
 
-    const getTimeSeriesModel = (
-      resultsTimezone: string,
-      column: DatasetColumn = dateColumn,
-    ) => {
+    const getTimeSeriesModel = (resultsTimezone: string) => {
       const dataset = [
         { [X_AXIS_DATA_KEY]: "2025-03-30 00:00:00", "0": 10 },
         { [X_AXIS_DATA_KEY]: "2025-03-30 01:00:00", "0": 11 },
@@ -137,12 +134,7 @@ describe("getXAxisModel", () => {
       ];
       // graph.x_axis.scale is timeseries, so the model should be a TimeSeriesXAxisModel
       const model = getXAxisModel(
-        {
-          ...dimensionModel,
-          column,
-          columnByCardId: { 1: column },
-          columns: [column],
-        },
+        dimensionModel,
         rawSeries,
         dataset,
         settings,
@@ -183,18 +175,6 @@ describe("getXAxisModel", () => {
       const model = getTimeSeriesModel("+08:00");
       expect(model.toEChartsAxisValue("2025-03-30T00:00:00+08:00")).toBe(
         "2025-03-30T08:00:00+08:00",
-      );
-    });
-
-    it("should place convertTimezone values at their converted wall clock (#86946)", () => {
-      const convertedColumn = createMockDatetimeColumn({
-        unit: "hour",
-        converted_timezone: "Asia/Tokyo",
-      });
-      const model = getTimeSeriesModel("UTC", convertedColumn);
-
-      expect(model.toEChartsAxisValue("2026-09-09T09:00:00+09:00")).toBe(
-        "2026-09-09T09:00:00Z",
       );
     });
   });

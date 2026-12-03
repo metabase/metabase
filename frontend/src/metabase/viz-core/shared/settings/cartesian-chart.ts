@@ -55,21 +55,17 @@ export function getDefaultMetricFilter(display: string) {
   return display === "scatter" ? isNumeric : isMetric;
 }
 
-export function getAreDimensionsValid(rawSeries: RawSeries) {
-  return rawSeries.some(({ card, data }) =>
-    columnsAreValid(
-      card.visualization_settings["graph.dimensions"],
-      data,
-      getDefaultDimensionFilter(card.display),
-    ),
-  );
-}
-
-export function getAreMetricsValid(rawSeries: RawSeries) {
+export function getAreDimensionsAndMetricsValid(rawSeries: RawSeries) {
   return rawSeries.some(({ card, data }) => {
+    const dimensions = card.visualization_settings["graph.dimensions"];
     const metrics = card.visualization_settings["graph.metrics"];
+
+    const dimensionsFilter = getDefaultDimensionFilter(card.display);
+    const metricsFilter = getDefaultMetricFilter(card.display);
+
     return (
-      columnsAreValid(metrics, data, getDefaultMetricFilter(card.display)) &&
+      columnsAreValid(dimensions, data, dimensionsFilter) &&
+      columnsAreValid(metrics, data, metricsFilter) &&
       (metrics ?? []).length <= getMaxMetricsSupported(card.display)
     );
   });
@@ -108,12 +104,7 @@ export function getDefaultDimensions(
     return prevDimensions;
   }
 
-  return preserveExistingColumnsOrder(
-    hasData && defaultDimensions[0] != null
-      ? prevDimensionsRaw
-      : prevDimensions,
-    defaultDimensions,
-  );
+  return preserveExistingColumnsOrder(prevDimensions, defaultDimensions);
 }
 
 export function getDefaultMetrics(

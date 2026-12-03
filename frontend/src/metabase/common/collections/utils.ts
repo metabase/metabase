@@ -205,16 +205,6 @@ export function isRootCollection(
   return canonicalCollectionId(collection?.id) === null;
 }
 
-export function canMoveCollection(collection: Collection): boolean {
-  return (
-    !isRootCollection(collection) &&
-    !isRootPersonalCollection(collection) &&
-    !isDedicatedTenantCollectionRoot(collection) &&
-    collection.can_write &&
-    !isInstanceAnalyticsCustomCollection(collection)
-  );
-}
-
 export function normalizedCollection<
   CollectionType extends Pick<Collection, "id"> = Collection,
 >(collection: CollectionType | null | undefined) {

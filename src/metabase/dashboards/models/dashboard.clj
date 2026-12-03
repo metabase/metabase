@@ -784,6 +784,10 @@
    time :- ms/TemporalInstant]
   (dashboards.db/set-dashboard-last-viewed-at! id time))
 
+(defmethod collection/shift-positions-in-collection! :model/Dashboard
+  [_model collection-id positions direction]
+  (dashboards.db/shift-dashboard-positions! collection-id positions direction))
+
 (defmethod collection/positioned-rows-in-collections :model/Dashboard
   [_model collection-ids]
   (dashboards.db/positioned-dashboards-in-collections (vec collection-ids)))

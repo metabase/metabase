@@ -53,7 +53,6 @@
     :model/AnalysisFindingStatus
     :model/Dependency
     :model/DependencyStatus
-    :model/RemoteSyncObject
     :model/ResultMetadataStatus
     ;; They are usage metadata and source replacement records keyed by entity ids.
     :model/ReplacementRun

@@ -5,7 +5,6 @@
    [buddy.core.hash :as buddy-hash]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [flatland.ordered.map :as ordered-map]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
@@ -147,32 +146,27 @@
                       {:statuses refused})))))
 
 (defrecord GitRepository [^Git git url token]
-  java.io.Closeable
-  (close [_]
-    (.close git))
-
-  protocol/Repository
+  protocol/Source
   (has-version? [_ version]
     (some? (object-id (.getRepository git) version)))
 
-  (file-ids [_ version]
+  (list-files [_ version]
     (let [repo (.getRepository git)]
       (with-open [walk      (RevWalk. repo)
                   tree-walk (TreeWalk. repo)]
         (.addTree tree-walk (.getTree (.parseCommit walk (object-id repo version))))
         (.setRecursive tree-walk true)
-        (loop [ids (ordered-map/ordered-map)]
+        (loop [paths []]
           (if (.next tree-walk)
-            (recur (assoc ids (.getPathString tree-walk) (.name (.getObjectId tree-walk 0))))
-            ids)))))
+            (recur (conj paths (.getPathString tree-walk)))
+            paths)))))
 
-  (read-blobs [_ ids]
-    (with-open [reader (.newObjectReader (.getRepository git))]
-      (into {}
-            (map (fn [^String id]
-                   [id (String. (.getBytes (.open reader (ObjectId/fromString id))) "UTF-8")]))
-            (distinct ids))))
+  (read-file [_ version path]
+    (let [repo (.getRepository git)]
+      (when-let [id (.resolve repo (str version ":" path))]
+        (String. (.getBytes (.open repo id)) "UTF-8"))))
 
+  protocol/Repository
   (fetch! [_]
     (call-remote (-> (.fetch git) (.setRemoveDeletedRefs true) (.setRefSpecs ^"[Lorg.eclipse.jgit.transport.RefSpec;" (into-array RefSpec [(RefSpec. "+refs/heads/*:refs/heads/*")])))
                  url token)
@@ -235,6 +229,6 @@
     nil))
 
 (defn repository
-  "The repository of the remote at `url`, authenticated with `token`, which the caller must close."
-  ^java.io.Closeable [url token]
+  "The repository of the remote at `url`, authenticated with `token`."
+  [url token]
   (->GitRepository (open url token) url token))

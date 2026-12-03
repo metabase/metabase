@@ -354,26 +354,24 @@
   "Render the assembled 2D pivot `rows` (header row first, then data rows) as an HTML table. Cells are
   `white-space: nowrap` so the table takes whatever width it needs (the surrounding pulse body provides
   horizontal scrolling). `opts` may include `:color-data`/`:color-settings` (the query results and viz-settings the
-  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:header-row-count`
-  (number of leading column-header rows), `:left-width` (number of leading row-label columns), and `:measure-names`
-  (ordered measure column names) to apply the card's conditional formatting to the measure value cells."
-  [rows {:keys [color-data color-settings header-row-count left-width measure-names]}]
+  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:left-width` (number of
+  leading row-label columns), and `:measure-names` (ordered measure column names) to apply the card's conditional
+  formatting to the measure value cells."
+  [rows {:keys [color-data color-settings left-width measure-names]}]
   (let [measure-count (max 1 (count measure-names))
-        colorable-cell (fn [cell ^long r ^long c]
-                         ;; value cells are NumericWrapper, or nil when empty or null, below the header rows; map each
-                         ;; value column back to its measure column so the matching conditional-formatting rule
-                         ;; applies. Row highlighting is disabled for pivots (:table.pivot in pivot-table-content and
-                         ;; simple-pivot-content), so the color JS gets row index 0.
-                         (when (and color-data
-                                    (>= r (long header-row-count))
-                                    (or (formatter/NumericWrapper? cell) (nil? cell)))
+        colorable-cell (fn [cell ^long c]
+                         ;; value cells are NumericWrapper; map each value column back to its measure column
+                         ;; so the matching conditional-formatting rule applies. Row highlighting is disabled
+                         ;; for pivots (:table.pivot in pivot-table-content and simple-pivot-content), so the
+                         ;; row index is unused.
+                         (when (and color-data (formatter/NumericWrapper? cell))
                            (let [vpos (- c (long left-width))]
                              (when (nat-int? vpos)
                                [cell 0 (nth measure-names (mod vpos measure-count))]))))
         ;; all value-cell colors are fetched in one batched JS call up front, keyed by [row col] position
         keyed-cells (for [[r row]  (map-indexed vector rows)
                           [c cell] (map-indexed vector row)
-                          :let     [colorable (colorable-cell cell r c)]
+                          :let     [colorable (colorable-cell cell c)]
                           :when    colorable]
                       [[r c] colorable])
         cell-colors (zipmap (map first keyed-cells)
@@ -494,7 +492,6 @@
                                    :rows (:rows data)}
                   ;; viz-settings carries :table.pivot, which tells the shared color JS to skip row-highlight rules
                   :color-settings viz-settings
-                  :header-row-count 1
                   :left-width     1
                   :measure-names  [(:name (nth cols cell))]}))
 
@@ -1011,7 +1008,6 @@
                                    ;; :table.pivot tells the shared color JS to skip row-highlight rules (which
                                    ;; don't map onto an assembled pivot); only value/range cell rules run.
                                    :color-settings (assoc settings :table.pivot true)
-                                   :header-row-count (:header-row-count (meta output))
                                    :left-width     (count row-idxs)
                                    :measure-names  (mapv #(:name (nth columns %)) val-idxs)})))))))
 

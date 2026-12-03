@@ -50,7 +50,7 @@
    [:archived           {:optional true} [:maybe :boolean]]
    [:definition         {:optional true} [:maybe ::measure.definition]]
    [:created_at         {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at         {:optional true} [:maybe [:or ms/TemporalInstant [:= :updated_at]]]]
+   [:updated_at         {:optional true} [:maybe ms/TemporalInstant]]
    [:entity_id          {:optional true} [:maybe :string]]
    [:dimensions         {:optional true} [:maybe [:sequential ::measure.dimension]]]
    [:dimension_mappings {:optional true} [:maybe [:sequential ::measure.dimension-mapping]]]])

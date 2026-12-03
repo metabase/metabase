@@ -40,11 +40,9 @@
   nil)
 
 (methodical/defmethod t2/simple-hydrate [:model/User :worktree]
-  "The worktree other than the default one the user checked out, or nil when they work in the default worktree, as
-  everyone does while worktrees are not enabled."
+  "The worktree other than the default one the user checked out, or nil when they work in the default worktree."
   [_model k user]
-  (assoc user k (when (worktrees-enabled?)
-                  (some-> (user-non-default-worktree-id (:id user)) non-default-worktree))))
+  (assoc user k (some-> (user-non-default-worktree-id (:id user)) non-default-worktree)))
 
 (defn ensure-built-ins!
   "Creates the built-in rows the remote sync worktree this thread works in lacks, of every model whose spec has

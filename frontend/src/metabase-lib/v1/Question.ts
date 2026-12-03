@@ -356,12 +356,7 @@ class Question {
     return this.setQuery(query);
   }
 
-  composeQuestionAdhoc(
-    options: {
-      display?: CardDisplayType;
-      visualization_settings?: VisualizationSettings;
-    } = {},
-  ): Question {
+  composeQuestionAdhoc(options: { display?: CardDisplayType } = {}): Question {
     if (!this.isSaved()) {
       return this;
     }

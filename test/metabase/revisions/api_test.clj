@@ -81,7 +81,7 @@
 (deftest ^:parallel no-revisions-test
   (testing "Loading revisions, where there are no revisions, should work"
     (mt/with-temp [:model/Card {:keys [id]}]
-      (is (= []
+      (is (= [{:user {}, :diff nil, :description "modified this.", :has_multiple_changes false}]
              (get-revisions :card id))))))
 
 ;; case with single creation revision

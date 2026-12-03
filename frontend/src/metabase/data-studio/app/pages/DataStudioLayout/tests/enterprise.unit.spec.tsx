@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
+import { createMockRemoteSyncDirtyItem } from "metabase-types/api/mocks";
 
 import { DEFAULT_EE_SETTINGS, setup } from "./setup";
 
@@ -26,11 +27,11 @@ describe("DataStudioLayout", () => {
       setup(DEFAULT_EE_SETTINGS);
 
       await userEvent.click(
-        await screen.findByRole("button", { name: "Set up git integration" }),
+        await screen.findByRole("button", { name: "Set up remote sync" }),
       );
 
       expect(
-        await screen.findByText("Set up git integration for your Library"),
+        await screen.findByText("Set up remote sync for your Library"),
       ).toBeInTheDocument();
     });
 
@@ -41,8 +42,37 @@ describe("DataStudioLayout", () => {
         await screen.findByTestId("git-sync-controls"),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Set up git integration" }),
+        screen.queryByRole("button", { name: "Set up remote sync" }),
       ).not.toBeInTheDocument();
+    });
+
+    it.each([
+      {
+        entity: createMockRemoteSyncDirtyItem({ model: "nativequerysnippet" }),
+        tab: "SQL snippets",
+      },
+      {
+        entity: createMockRemoteSyncDirtyItem({ model: "action" }),
+        tab: "Data actions",
+      },
+      {
+        entity: createMockRemoteSyncDirtyItem({ model: "glossary" }),
+        tab: "Glossary",
+      },
+    ])("marks only $tab tab for its changes", async ({ entity, tab }) => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        remoteSyncBranch: "main",
+        dirty: [entity],
+      });
+
+      const tabElement = await screen.findByRole("link", { name: tab });
+      await waitFor(() =>
+        expect(
+          within(tabElement).getByTestId("remote-sync-status"),
+        ).toBeInTheDocument(),
+      );
+      expect(screen.getAllByTestId("remote-sync-status")).toHaveLength(1);
     });
   });
 

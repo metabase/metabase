@@ -33,10 +33,6 @@ export function ValuesSourceSettings({
   const disableEdit = hasLinkedFilters(parameter);
   const openModal = () => setIsModalOpened(true);
   const closeModal = () => setIsModalOpened(false);
-  const storeQueryType =
-    parameter.values_query_type == null
-      ? () => onChangeQueryType(queryType)
-      : undefined;
 
   return (
     <>
@@ -52,7 +48,6 @@ export function ValuesSourceSettings({
             ownValue="list"
             selectedValue={queryType}
             label={t`Dropdown list`}
-            onCheckedClick={storeQueryType}
             disableEdit={disableEdit}
             onEditClick={openModal}
           />
@@ -60,7 +55,6 @@ export function ValuesSourceSettings({
             ownValue="search"
             selectedValue={queryType}
             label={t`Search box`}
-            onCheckedClick={storeQueryType}
             disableEdit={disableEdit}
             onEditClick={openModal}
           />
@@ -68,7 +62,6 @@ export function ValuesSourceSettings({
             ownValue="none"
             selectedValue={queryType}
             label={t`Input box`}
-            onCheckedClick={storeQueryType}
             hideEdit
           />
         </Stack>
@@ -95,7 +88,6 @@ function RadioContainer({
   disableEdit = false,
   hideEdit = false,
   onEditClick,
-  onCheckedClick,
 }: {
   selectedValue: ValuesQueryType;
   ownValue: ValuesQueryType;
@@ -103,22 +95,11 @@ function RadioContainer({
   disableEdit?: boolean;
   hideEdit?: boolean;
   onEditClick?: () => void;
-  onCheckedClick?: () => void;
 }) {
   const isChecked = selectedValue === ownValue;
   return (
     <Flex justify="space-between">
-      <Radio
-        checked={isChecked}
-        label={label}
-        value={ownValue}
-        onClick={isChecked ? onCheckedClick : undefined}
-        onKeyUp={(event) => {
-          if (isChecked && event.key === " ") {
-            onCheckedClick?.();
-          }
-        }}
-      />
+      <Radio checked={isChecked} label={label} value={ownValue} />
       {isChecked && !hideEdit && (
         <Tooltip
           label={t`You can’t customize selectable values for this filter because it is linked to another one.`}

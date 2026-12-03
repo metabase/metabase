@@ -135,7 +135,7 @@
   ^File [^File parent]
   (let [check-dir (fn [^File f]
                     (and (.isDirectory f)
-                         (some serialization/legal-top-level-paths (.list f))))]
+                         (some v2.ingest/legal-top-level-paths (.list f))))]
     (if (check-dir parent)
       parent
       (->> (.listFiles parent)

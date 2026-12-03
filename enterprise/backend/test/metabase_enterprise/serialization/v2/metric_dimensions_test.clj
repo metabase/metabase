@@ -2,8 +2,10 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase-enterprise.serialization.dump :as dump]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.extract :as serdes.extract]
+   [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
    [metabase-enterprise.serialization.v2.load :as serdes.load]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -11,6 +13,7 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util.yaml :as yaml]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
 
@@ -30,7 +33,9 @@
 (defn- through-yaml
   "What a file-based import reads back: YAML carries no keywords, so keyword values come back as strings."
   [entity]
-  (serialization/parse-entity-yaml (serialization/yaml-content entity)))
+  (-> (dump/yaml-content entity)
+      (yaml/parse-string {:key-fn serdes.ingest/parse-key})
+      serdes.ingest/read-timestamps))
 
 (defn- by-model [entities model-name]
   (filter #(-> % :serdes/meta last :model (= model-name)) entities))

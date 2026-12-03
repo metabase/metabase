@@ -57,11 +57,11 @@ export function SettingsNav() {
           path="remote-sync"
           label={
             <Flex gap="sm" align="center">
-              <span>{t`Git integration`}</span>
+              <span>{t`Remote sync`}</span>
               <UpsellGem />
             </Flex>
           }
-          icon="git_branch"
+          icon="sync"
         />
       ) : null}
       <NavDivider />

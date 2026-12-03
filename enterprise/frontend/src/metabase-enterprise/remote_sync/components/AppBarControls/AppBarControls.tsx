@@ -111,13 +111,11 @@ function Controls({ branch }: ControlsProps) {
         onPull={pull}
         onClose={handleClose}
       />
-      {modal?.type === "task" && (
-        <SyncTaskModal
-          title={modal.task.title}
-          taskId={modal.task.id}
-          onClose={handleClose}
-        />
-      )}
+      <SyncTaskModal
+        title={modal?.type === "task" ? modal.task.title : ""}
+        taskId={modal?.type === "task" ? modal.task.id : null}
+        onClose={handleClose}
+      />
     </>
   );
 }

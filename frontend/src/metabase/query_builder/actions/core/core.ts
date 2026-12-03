@@ -317,12 +317,13 @@ export const apiCreateQuestion = (
     const isModel = question.type() === "model";
     const isMetric = question.type() === "metric";
     if (isModel || isMetric) {
-      const composedQuestion = createdQuestionWithMetadata.composeQuestionAdhoc(
-        {
-          display: createdQuestionWithMetadata.display(),
-          visualization_settings: createdQuestionWithMetadata.settings(),
-        },
-      );
+      // composeQuestionAdhoc() returns a question with a 'table' display by default
+      const composedQuestion =
+        isModel && question.display() === "list"
+          ? createdQuestionWithMetadata.composeQuestionAdhoc({
+              display: "list",
+            })
+          : createdQuestionWithMetadata.composeQuestionAdhoc();
       // Run the composed adhoc query for results only. Its URL is the adhoc
       // /question/query, but the canonical URL is the saved model's /model/:id,
       // written by the updateUrl the create flow schedules. Letting the adhoc run

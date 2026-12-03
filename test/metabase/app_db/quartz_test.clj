@@ -178,8 +178,6 @@
     "metabase_enterprise.data_complexity_score.task.complexity_score_trimmer.DataComplexityScoreTrimmer"
     "metabase_enterprise.dependencies.task.backfill.BackfillDependencies"
     "metabase_enterprise.dependencies.task.entity_check.DependencyEntityCheck"
-    "metabase_enterprise.dependencies.task.remote_sync_object.RefreshRemoteSyncObjects"
-    "metabase_enterprise.dependencies.task.remote_sync_object.UpdateRemoteSyncObjects"
     "metabase_enterprise.dependencies.task.result_metadata.UpdateResultMetadata"
     "metabase_enterprise.entity_retrieval.task.sync.OsiAiContextSync"
     "metabase_enterprise.impersonation.task.query_cache_cleanup.ImpersonationQueryCacheCleanup"

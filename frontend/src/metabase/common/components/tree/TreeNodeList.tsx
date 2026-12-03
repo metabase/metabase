@@ -18,6 +18,7 @@ interface TreeNodeListProps<TData = unknown> extends Omit<
   onToggleExpand: (id: ITreeNodeItem<TData>["id"]) => void;
   onSelect?: (item: ITreeNodeItem<TData>) => void;
   TreeNode: TreeNodeComponent<TData>;
+  rightSection?: (item: ITreeNodeItem<TData>) => React.ReactNode;
   wrapNodes?: boolean;
 }
 
@@ -29,6 +30,7 @@ function BaseTreeNodeList<TData = unknown>({
   onSelect,
   onToggleExpand,
   TreeNode,
+  rightSection,
   role,
   wrapNodes,
   ...boxProps
@@ -57,6 +59,7 @@ function BaseTreeNodeList<TData = unknown>({
               isExpanded={isExpanded}
               hasChildren={hasChildren}
               depth={depth}
+              rightSection={rightSection}
             />
             {isExpanded && (
               <BaseTreeNodeList
@@ -67,6 +70,7 @@ function BaseTreeNodeList<TData = unknown>({
                 onSelect={onSelect}
                 onToggleExpand={onToggleExpand}
                 TreeNode={TreeNode}
+                rightSection={rightSection}
                 wrapNodes={wrapNodes}
               />
             )}

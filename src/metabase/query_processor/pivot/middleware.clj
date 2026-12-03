@@ -4,7 +4,6 @@
   (:refer-clojure :exclude [empty? mapv])
   (:require
    [medley.core :as m]
-   [metabase.lib.core :as lib]
    [metabase.lib.pivot :as lib.pivot]
    [metabase.lib.schema :as lib.schema]
    [metabase.query-processor.pivot.common :as pivot.common]
@@ -37,18 +36,13 @@
   discarded.
 
   * Splice the [[metabase.query-processor.pivot.common/group-bitmask]] into each row in the same position as the pivot
-    column grouping metadata.
-
-  Queries whose last stage has neither breakouts nor aggregations, such as a filter over an aggregated stage, are left
-  alone."
+    column grouping metadata."
   [{unremapped-breakout-combination :qp.pivot/unremapped-breakout-combination
     num-remapped-breakouts          :qp.pivot/num-remapped-breakouts
     num-unremapped-breakouts        :qp.pivot/num-unremapped-breakouts
-    :as                             subquery}
+    :as                             _subquery}
    rff]
-  (if-not (and unremapped-breakout-combination
-               (or (pos? num-unremapped-breakouts)
-                   (seq (lib/aggregations subquery))))
+  (if-not unremapped-breakout-combination
     rff
     (fn rff' [metadata]
       (let [metadata'     (m/update-existing metadata :cols add-column-grouping-metadata num-remapped-breakouts)

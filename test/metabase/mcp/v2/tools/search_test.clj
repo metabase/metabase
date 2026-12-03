@@ -192,10 +192,10 @@
             natural unscoped call (e.g. created_by: \"me\" with no type) still returns results."
     (testing "created_by with no type: narrows to creator-indexing types and discloses it, does not throw"
       (let [{:keys [types disclosures]} (validate-filters! {:created_by "me"})]
-        (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question" "segment"] types))
+        (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question"] types))
         (is (= 1 (count disclosures)))
         (is (re-find #"\"created_by\" narrowed the search to" (first disclosures)))
-        (is (re-find #"\"collection\", \"database\", \"table\" don't index a creator"
+        (is (re-find #"\"collection\", \"database\", \"segment\", \"table\" don't index a creator"
                      (first disclosures)))))
     (testing "collection_id with no type: narrows to collection-dwelling types and discloses it, does not throw"
       ;; Features pinned: without :library the table exclusion is disclosed too, so the count
@@ -216,9 +216,7 @@
         (is (re-find #"\"archived: true\" narrowed the search to" (first disclosures)))))
     (testing "created_by with a type set that is entirely creator-supporting is unaffected — no narrowing"
       (is (= {:types nil :disclosures []}
-             (validate-filters! {:created_by "me" :type ["question" "dashboard"]})))
-      (is (= {:types nil :disclosures []}
-             (validate-filters! {:created_by "me" :type ["segment"]}))))
+             (validate-filters! {:created_by "me" :type ["question" "dashboard"]}))))
     (testing "naming an incompatible type explicitly is still a teaching error, not a silent narrow"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"created_by only applies to types that index a creator"
                             (validate-filters! {:created_by "me" :type ["database"]})))
@@ -264,15 +262,16 @@
             minus only its own exclusions, so a later disclosure advertised types an earlier filter
             had already removed — telling the model the search covered ground it did not."
     (let [{:keys [types disclosures]} (validate-filters! {:created_by "me" :archived true})
-          final-types "\"action\", \"dashboard\", \"document\", \"measure\", \"metric\", \"model\", \"question\", \"segment\""]
-      (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question" "segment"] types)
+          final-types "\"action\", \"dashboard\", \"document\", \"measure\", \"metric\", \"model\", \"question\""]
+      (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question"] types)
           "sanity: both filters narrow, so this exercises the multi-narrowing path")
       (is (= 2 (count disclosures)))
       (testing "every disclosure names exactly the final set, not its own private subtraction"
         (doseq [d disclosures]
           (is (= final-types (second (re-find #"narrowed the search to (.+?) —" d))) d)))
       (testing "each disclosure still explains why its own filter excluded what it did"
-        (is (some #(re-find (re-pattern "\"collection\", \"database\", \"table\" don't index a creator")
+        (is (some #(re-find (re-pattern (str "\"collection\", \"database\", \"segment\", \"table\" "
+                                             "don't index a creator"))
                             %)
                   disclosures))
         (is (some #(re-find #"\"database\", \"table\" have no archived state" %)
@@ -289,7 +288,7 @@
                 "are paged separately. List them in their own call, and search \"question\" in another.")
            (thrown-message #(validate-filters! {:type ["question" "snippet"]}))))
     (is (= (str "created_by only applies to types that index a creator: \"action\", \"dashboard\", \"document\", "
-                "\"measure\", \"metric\", \"model\", \"question\", \"segment\". Remove \"database\" from type or drop created_by.")
+                "\"measure\", \"metric\", \"model\", \"question\". Remove \"database\" from type or drop created_by.")
            (thrown-message #(validate-filters! {:created_by "me" :type ["database"]}))))
     (is (= (str "collection_id cannot filter \"database\", \"segment\" — these types don't live in collections. "
                 "Remove them from type or drop collection_id.")
@@ -303,7 +302,7 @@
            (thrown-message #(validate-filters! {:recent true :type ["measure"]})))))
   (testing "GHY-4544: a disclosure quotes its filter label and type lists, and states its reason as prose"
     (is (= [(str "\"created_by\" narrowed the search to \"action\", \"dashboard\", \"document\", \"measure\", "
-                 "\"metric\", \"model\", \"question\", \"segment\" — \"collection\", \"database\", \"table\" "
+                 "\"metric\", \"model\", \"question\" — \"collection\", \"database\", \"segment\", \"table\" "
                  "don't index a creator.")]
            (:disclosures (validate-filters! {:created_by "me"}))))))
 
@@ -698,7 +697,7 @@
                                                     {:token-scopes #{"agent:content:read"}})
                   text    (-> content :content first :text v2.tu/strip-data-boundary)]
               (is (not (:isError content)) "the call must not 400")
-              (is (= #{"action" "dashboard" "document" "measure" "metric" "model" "question" "segment"}
+              (is (= #{"action" "dashboard" "document" "measure" "metric" "model" "question"}
                      (set @captured-entity-types))
                   "the engine only received the creator-indexing types")
               (is (re-find #"\"name\":\"My I5 Card\"" text))

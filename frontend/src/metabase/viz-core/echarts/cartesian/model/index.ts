@@ -9,10 +9,7 @@ import {
 } from "../../../lib/graph/columns";
 import { isRowChartSeries } from "../../../lib/series";
 import { getSingleSeriesDimensionsAndMetrics } from "../../../lib/utils";
-import {
-  getAreDimensionsValid,
-  getAreMetricsValid,
-} from "../../../shared/settings/cartesian-chart";
+import { getAreDimensionsAndMetricsValid } from "../../../shared/settings/cartesian-chart";
 import type {
   ComputedVisualizationSettings,
   RenderingContext,
@@ -53,7 +50,7 @@ const getSettingsWithDefaultMetricsAndDimensions = (series: SingleSeries) => {
   const {
     card: { visualization_settings: settings },
   } = series;
-  if (getAreDimensionsValid([series]) && getAreMetricsValid([series])) {
+  if (getAreDimensionsAndMetricsValid([series])) {
     return settings;
   }
 

@@ -1,7 +1,6 @@
 (ns metabase.lib.temporal-bucket-test
   (:require
-   #?@(:clj  ([metabase.test.util.i18n :as i18n.tu])
-       :cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
+   #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [are deftest is testing]]
    [medley.core :as m]
    [metabase.lib.core :as lib]
@@ -54,25 +53,6 @@
     (are [n] (= "Unknown unit"
                 (lib.temporal-bucket/describe-temporal-interval n :century))
       -2 -1 0 1 2)))
-
-#?(:clj
-   (deftest ^:synchronized describe-temporal-interval-plural-forms-test
-     (i18n.tu/with-mock-i18n-bundles! {"cs" {:headers  {"Plural-Forms" "nplurals=3; plural=(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2;"}
-                                             :messages {"Previous {0} month or this month"
-                                                        ["Předchozí {0} měsíc nebo tento měsíc"
-                                                         "Předchozí {0} měsíce nebo tento měsíc"
-                                                         "Předchozích {0} měsíců nebo tento měsíc"]
-                                                        "Next {0} day"
-                                                        ["Následující {0} den"
-                                                         "Následující {0} dny"
-                                                         "Následujících {0} dní"]}}}
-       (i18n.tu/with-user-locale "cs"
-         (are [n unit opts expected] (= expected
-                                        (lib.temporal-bucket/describe-temporal-interval n unit opts))
-           -3  :month {:include-current true} "Předchozí 3 měsíce nebo tento měsíc"
-           -12 :month {:include-current true} "Předchozích 12 měsíců nebo tento měsíc"
-           2   :day   nil                     "Následující 2 dny"
-           5   :day   nil                     "Následujících 5 dní")))))
 
 (deftest ^:parallel describe-relative-datetime-test
   (doseq [unit [:day nil]]

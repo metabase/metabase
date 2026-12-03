@@ -39,7 +39,7 @@
   audit-ee/default-db-name)
 
 (def ^:private canonical-db-filename
-  (serialization/slugify-name canonical-db-name))
+  (ee.serialization/slugify-name canonical-db-name))
 
 (def ^:private legacy-canonical-db-filename
   canonical-db-name)

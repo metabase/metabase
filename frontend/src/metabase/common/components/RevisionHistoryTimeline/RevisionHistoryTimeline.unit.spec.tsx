@@ -21,25 +21,15 @@ const events: RevisionOrModerationEvent[] = [
   },
 ];
 
-const eventsWithOldRevision: RevisionOrModerationEvent[] = [
-  events[0],
-  {
-    ...events[1],
-    revision: createMockRevision({ id: 1, is_revertible: false }),
-  },
-];
-
 function setup({
   revert,
-  timelineEvents = events,
 }: {
   revert: (revision: unknown) => Promise<unknown>;
-  timelineEvents?: RevisionOrModerationEvent[];
 }) {
   return renderWithProviders(
     <RevisionHistoryTimeline
       entity="card"
-      events={timelineEvents}
+      events={events}
       revert={revert}
       canWrite
       data-testid="history-list"
@@ -84,23 +74,6 @@ describe("RevisionHistoryTimeline", () => {
       variant: "negative",
       message: "Failed to revert to previous version.",
     });
-  });
-
-  it("does not offer revert to revision incompatible with current version", async () => {
-    const revert = jest.fn().mockResolvedValue(undefined);
-
-    setup({ revert, timelineEvents: eventsWithOldRevision });
-
-    const button = (await screen.findAllByTestId("question-revert-button"))[0];
-    await userEvent.hover(button);
-
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Can’t revert: this old revision isn’t compatible with your version of Metabase.",
-    );
-
-    await userEvent.click(button);
-
-    expect(revert).not.toHaveBeenCalled();
   });
 
   it("does not show a toast when revert succeeds", async () => {

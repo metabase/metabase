@@ -1,7 +1,6 @@
 (ns metabase-enterprise.data-testing.test-util
   "Helpers shared by the data-testing tests."
   (:require
-   [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -103,10 +102,11 @@
               :database (mt/id)}}))
 
 (defn add-members!
-  "Make `refs`, `[test-type entity-id]` pairs, the members of the suite `suite-id`, in order."
+  "Insert `refs`, `[test-type entity-id]` pairs, as members of the suite `suite-id` at positions 0, 1, ..."
   [suite-id refs]
-  (test-suite/update-test-suite! suite-id {:members (mapv (fn [[test-type eid]] {:test_type test-type :test_entity_id eid})
-                                                          refs)}))
+  (t2/insert! :model/TestSuiteMember (map-indexed (fn [i [test-type eid]]
+                                                    {:suite_id suite-id :test_type test-type :test_entity_id eid :position i})
+                                                  refs)))
 
 (defn member-refs
   "The members of the suite `suite-id`, in order, as `[test-type test-entity-id]`."

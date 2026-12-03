@@ -64,7 +64,7 @@ export function useWorktreeCheckout(): WorktreeCheckout {
     currentWorktreeId,
     checkout,
     leave,
-    checkoutModal: taskId != null && (
+    checkoutModal: (
       <SyncTaskModal
         title={t`Pulling changes`}
         taskId={taskId}

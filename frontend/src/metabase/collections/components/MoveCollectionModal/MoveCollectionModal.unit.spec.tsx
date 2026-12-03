@@ -14,10 +14,9 @@ import {
   renderWithProviders,
   screen,
   waitFor,
-  waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
-import type { CollectionId, SearchResult } from "metabase-types/api";
+import type { SearchResult } from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItem,
@@ -86,16 +85,7 @@ const SEARCH_TEXT = "coll";
 // Tells search results apart from the recents they replace
 const SEARCH_RESULT_LOCATION = "Search result location";
 
-const readOnlyCollection = createMockCollection({
-  id: 14,
-  name: "Read-only collection",
-  location: "/",
-  can_write: false,
-});
-
-function setup({
-  collectionId = thirdCollection.id,
-}: { collectionId?: CollectionId } = {}) {
+function setup() {
   mockGetBoundingClientRect();
   setupDatabasesEndpoints([]);
   setupCollectionsEndpoints({
@@ -112,7 +102,6 @@ function setup({
       secondCollection,
       thirdCollection,
       personalCollection,
-      readOnlyCollection,
     ],
   });
   setupRootCollectionItemsEndpoint({
@@ -169,7 +158,7 @@ function setup({
 
   const onClose = jest.fn();
   renderWithProviders(
-    <MoveCollectionModal collectionId={collectionId} onClose={onClose} />,
+    <MoveCollectionModal collectionId={thirdCollection.id} onClose={onClose} />,
     {
       storeInitialState: {
         currentUser: createMockUser({ id: 1, personal_collection_id: 99 }),
@@ -262,13 +251,5 @@ describe("MoveCollectionModal", () => {
       expect(screen.getByTestId("entity-picker-modal")).toBeInTheDocument();
     });
     expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it("renders nothing when user cannot write to collection (#15354)", async () => {
-    setup({ collectionId: readOnlyCollection.id });
-
-    await waitForLoaderToBeRemoved();
-
-    expect(screen.queryByTestId("entity-picker-modal")).not.toBeInTheDocument();
   });
 });

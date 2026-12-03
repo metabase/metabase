@@ -1314,27 +1314,6 @@
                 (:data (mt/user-http-request :crowberto :get 200
                                              (str "collection/" (u/the-id collection) "/items")))))))))
 
-(deftest collection-items-skip-inactive-published-tables-test
-  (testing "GET /api/collection/:id/items leaves out published tables that are no longer active"
-    (mt/with-premium-features #{:library}
-      (mt/with-temp [:model/Collection       {parent-id :id}      {:type "library-data"}
-                     :model/Collection       {child-id :id}       {:type "library-data" :location (format "/%d/" parent-id)}
-                     :model/Table            {active-id :id}      {}
-                     :model/Table            {inactive-id :id}    {:active false}
-                     :model/Table            {child-table-id :id} {:active false}
-                     :model/TableUserSettings _ {:table_id active-id :collection_id parent-id :is_published true}
-                     :model/TableUserSettings _ {:table_id inactive-id :collection_id parent-id :is_published true}
-                     :model/TableUserSettings _ {:table_id child-table-id :collection_id child-id :is_published true}]
-        (let [items (:data (mt/user-http-request :crowberto :get 200 (str "collection/" parent-id "/items")))]
-          (is (= [active-id]
-                 (into [] (comp (filter (comp #{"table"} :model)) (map :id)) items)))
-          (is (= [[child-id nil]]
-                 (into [] (comp (filter (comp #{"collection"} :model)) (map (juxt :id :here))) items))))
-        (testing "GET /api/collection/tree does not count them in :here"
-          (is (= [{:here ["table"] :children [{:children []}]}]
-                 (collection-tree-view [parent-id child-id] [:here]
-                                       (mt/user-http-request :crowberto :get 200 "collection/tree" :include-library true)))))))))
-
 (deftest collection-items-available-models-permissions-test
   (testing "GET /api/collection/:id/items"
     (mt/with-non-admin-groups-no-root-collection-perms

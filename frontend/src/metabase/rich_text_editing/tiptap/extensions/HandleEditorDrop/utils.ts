@@ -177,18 +177,6 @@ export const findNodeParentAndPos = (
   return null;
 };
 
-export const deleteFlexContainer = (
-  tr: Transaction,
-  node: Node,
-  pos: number,
-) => {
-  const $pos = tr.doc.resolve(pos);
-  const isWrapped = $pos.parent.type.name === "resizeNode";
-  const from = isWrapped ? $pos.before() : pos;
-  const to = isWrapped ? $pos.after() : pos + node.nodeSize;
-  return tr.delete(from, to);
-};
-
 export const unwrapSingleChildFlexContainers = (tr: Transaction) => {
   const singleChildContainers: { node: Node; pos: number }[] = [];
   tr.doc.descendants((node, pos) => {
@@ -200,7 +188,7 @@ export const unwrapSingleChildFlexContainers = (tr: Transaction) => {
   singleChildContainers.reverse().forEach(({ node, pos }) => {
     const child = node.firstChild;
     if (child?.type.name === "supportingText") {
-      deleteFlexContainer(tr, node, pos);
+      tr.deleteRange(pos, pos + node.nodeSize);
     } else if (child) {
       tr.replaceWith(pos, pos + node.nodeSize, child);
     }

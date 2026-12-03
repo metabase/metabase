@@ -85,7 +85,7 @@ export const SegmentForm = ({
             color="warning"
             display="inline-flex"
             mb="lg"
-            title={t`This segment can't be edited because its table is published and this instance publishes from Git.`}
+            title={t`This segment can't be edited because this table is published and Remote Sync is in read-only mode.`}
             w="auto"
           />
         )}

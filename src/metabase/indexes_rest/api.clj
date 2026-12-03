@@ -7,7 +7,6 @@
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.indexes-rest.db :as indexes-rest.db]
    [metabase.indexes.models.table-index :as table-index]
@@ -102,10 +101,7 @@
    {:keys [transform_id structured]} :- [:map {:closed true}
                                          [:transform_id ms/PositiveInt]
                                          [:structured ::schema/index-structured]]]
-  (let [transform (api/write-check :model/Transform transform_id)
-        database  (driver.u/lib-database (transforms-base.i/target-db-id transform))]
-    (api/check-400 (contains? (driver/supported-index-methods (:engine database) database) (:kind structured))
-                   (tru "This database can''t create {0} indexes." (name (:kind structured)))))
+  (api/write-check :model/Transform transform_id)
   (let [idx-name  (reconcile/index-name structured)
         duplicate (tru "An index named \"{0}\" already exists for this transform." idx-name)]
     ;; (transform_id, index_name) is unique; reject a duplicate cleanly instead of hitting the constraint.

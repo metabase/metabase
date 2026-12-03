@@ -23,20 +23,20 @@ export function SetupMenuItem({
 
   return (
     <Tooltip
-      label={t`Set up git integration`}
+      label={t`Set up remote sync`}
       position="right"
       openDelay={TOOLTIP_OPEN_DELAY_MS}
       disabled={isNavbarOpened}
     >
       <UnstyledButton
         className={S.tab}
-        aria-label={t`Set up git integration`}
+        aria-label={t`Set up remote sync`}
         bdrs="sm"
         p="sm"
         onClick={onClick}
       >
         <FixedSizeIcon className={S.icon} name="git_branch" />
-        {isNavbarOpened && <Text lh="sm">{t`Set up git integration`}</Text>}
+        {isNavbarOpened && <Text lh="sm">{t`Set up remote sync`}</Text>}
       </UnstyledButton>
     </Tooltip>
   );

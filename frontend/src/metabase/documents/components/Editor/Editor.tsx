@@ -57,6 +57,7 @@ const BUBBLE_MENU_DISALLOWED_NODES: string[] = [
   MetabotNode.name,
   SmartLink.name,
   Image.name,
+  "codeBlock",
 ];
 
 const BUBBLE_MENU_DISALLOWED_FULLY_SELECTED_NODES: string[] = [

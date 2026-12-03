@@ -216,18 +216,6 @@
   (when-let [measure-id (:id measure)]
     (set-measure-dimensions! measure-id dimensions dimension-mappings)))
 
-(defmethod metrics/save-all-dimensions! :metadata/measure
-  [_metadata-type changes]
-  (update-measures! (into []
-                          (keep (fn [[measure dimensions dimension-mappings]]
-                                  (when-let [measure-id (:id measure)]
-                                    {:id                 measure-id
-                                     :dimensions         dimensions
-                                     :dimension_mappings dimension-mappings
-                                     :updated_at         :updated_at})))
-                          changes)
-                    {:writer :sync}))
-
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/Measure [_model]

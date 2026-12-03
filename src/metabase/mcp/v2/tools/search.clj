@@ -34,7 +34,7 @@
 (def ^:private created-by-types
   "Types whose search model indexes a creator (`in_place/filter.clj`'s created-by methods);
    `created_by` with any other type is a teaching error rather than the engine's silent narrowing."
-  #{"question" "model" "metric" "dashboard" "document" "measure" "segment" "action"})
+  #{"question" "model" "metric" "dashboard" "document" "measure" "action"})
 
 (def ^:private collectionless-types
   "Types the collection filter can never serve — they don't live in collections."
@@ -470,7 +470,7 @@
              [:int {:description "Numeric collection id."}]
              [:string {:description "A 21-character entity_id, or \"root\" for no scoping."}]]]]
    [:created_by {:optional true}
-    [:maybe [:enum {:description "\"me\" restricts results to items you created. Only question, model, metric, dashboard, document, measure, segment, and action index a creator."} "me"]]]
+    [:maybe [:enum {:description "\"me\" restricts results to items you created. Only question, model, metric, dashboard, document, measure, and action index a creator."} "me"]]]
    [:archived {:optional true}
     [:maybe [:boolean {:description "true searches the trash instead of active content."}]]]
    [:limit {:optional true}

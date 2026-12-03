@@ -83,11 +83,10 @@
 ;;; ------------------------------------------------------ Reads -------------------------------------------------------
 
 (defenterprise worktrees-enabled?
-  "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
-  unless the instance is read-only."
+  "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature."
   :feature :remote-sync
   []
-  (not (remote-sync/read-only?)))
+  true)
 
 (defenterprise non-default-worktrees
   "Every worktree but the default one."
@@ -124,10 +123,11 @@
       (remote-sync/ensure-built-ins!))
     created))
 
-(mu/defn delete-remote-sync-worktrees! :- :nil
-  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
-  [worktree-ids :- [:sequential ms/PositiveInt]]
-  (remote-sync.db/delete-worktrees! worktree-ids))
+(mu/defn delete-remote-sync-worktree! :- :nil
+  "Deletes the worktree with `worktree-id`, the database deleting its content and the checkouts of it."
+  [worktree-id :- ms/PositiveInt]
+  (remote-sync.db/delete-worktree! worktree-id)
+  nil)
 
 (mu/defn check-out-worktree! :- :nil
   "Makes the user with `user-id` work in the worktree with `worktree-id`, or in the main app when it is nil."

@@ -28,14 +28,14 @@ import { TASK_POLLING_INTERVAL_MS } from "../../constants";
 
 type SyncTaskModalProps = {
   title: string;
-  taskId: RemoteSyncTaskId;
+  taskId: RemoteSyncTaskId | null;
   onClose: () => void;
 };
 
 export function SyncTaskModal({ title, taskId, onClose }: SyncTaskModalProps) {
   return (
     <Modal
-      opened
+      opened={taskId != null}
       title={title}
       closeOnClickOutside={false}
       closeOnEscape={false}
@@ -43,7 +43,9 @@ export function SyncTaskModal({ title, taskId, onClose }: SyncTaskModalProps) {
       onClose={onClose}
     >
       <FocusTrap.InitialFocus />
-      <SyncTaskModalBody taskId={taskId} onClose={onClose} />
+      {taskId != null && (
+        <SyncTaskModalBody taskId={taskId} onClose={onClose} />
+      )}
     </Modal>
   );
 }

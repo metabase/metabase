@@ -17,7 +17,6 @@ import * as questionActions from "metabase/questions/actions";
 import { setErrorPage } from "metabase/redux/app";
 import * as sharedQB from "metabase/redux/query-builder";
 import type { PendingMetabotCard } from "metabase/redux/store";
-import * as tableActions from "metabase/redux/tables";
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
@@ -28,7 +27,6 @@ import Question from "metabase-lib/v1/Question";
 import type {
   Card,
   DatabaseId,
-  Segment,
   TableId,
   TestTemplateTag,
   UnsavedCard,
@@ -62,7 +60,6 @@ type BaseSetupOpts = {
   params: Record<string, unknown>;
   hasDataPermissions?: boolean;
   pendingMetabotCard?: PendingMetabotCard | null;
-  isSegmentLoaded?: boolean;
 };
 
 const SEGMENT = createMockSegment();
@@ -73,46 +70,33 @@ async function baseSetup({
   params,
   hasDataPermissions = true,
   pendingMetabotCard = null,
-  isSegmentLoaded = true,
 }: BaseSetupOpts) {
   jest.useFakeTimers();
-  const createState = (segments: Segment[]) =>
-    createMockState({
-      qb: createMockQueryBuilderState({ pendingMetabotCard }),
-      entities: createMockEntitiesState({
-        databases: hasDataPermissions ? [createSampleDatabase()] : [],
-        segments,
-      }),
-      currentUser:
-        user === undefined
-          ? createMockUser({
-              permissions: createMockUserPermissions({
-                can_create_queries: hasDataPermissions,
-              }),
-            })
-          : user,
-    });
+  const state = createMockState({
+    qb: createMockQueryBuilderState({ pendingMetabotCard }),
+    entities: createMockEntitiesState({
+      databases: hasDataPermissions ? [createSampleDatabase()] : [],
+      segments: [SEGMENT],
+    }),
+    currentUser:
+      user === undefined
+        ? createMockUser({
+            permissions: createMockUserPermissions({
+              can_create_queries: hasDataPermissions,
+            }),
+          })
+        : user,
+  });
 
-  let state = createState(isSegmentLoaded ? [SEGMENT] : []);
+  const metadata = createMockMetadataFromState(state);
   const getState = () => state;
-
-  const fetchTableMetadataThunk = async () => undefined;
-  jest
-    .spyOn(tableActions, "fetchTableMetadata")
-    .mockReturnValue(fetchTableMetadataThunk);
 
   // Pass actions through verbatim so callers that capture the result of
   // `dispatch(thunk)` (e.g. RTK Query's `endpoint.initiate(...)`) can still
   // call methods on it in tests where the snippet endpoint is mocked.
-  const dispatch = jest.fn((action) => {
-    if (action === fetchTableMetadataThunk) {
-      state = createState([SEGMENT]);
-    }
-    return action;
-  });
+  const dispatch = jest.fn((action) => action);
   await initializeQB(location, params)(dispatch, getState);
   jest.runOnlyPendingTimers();
-  const metadata = createMockMetadataFromState(state);
 
   const actions = dispatch.mock.calls.find(
     (call) => call[0]?.type === sharedQB.INITIALIZE_QB,
@@ -1140,18 +1124,6 @@ describe("QB Actions > initializeQB", () => {
 
     it("applies 'segment' param correctly", async () => {
       const { query } = await setupOrdersTable({ segment: SEGMENT.id });
-      const stageIndex = -1;
-      const [filter] = Lib.filters(query, stageIndex);
-      const filterInfo = Lib.displayInfo(query, stageIndex, filter);
-
-      expect(filterInfo.displayName).toEqual(SEGMENT.name);
-    });
-
-    it("applies 'segment' param when segment is not loaded yet", async () => {
-      const { query } = await setupOrdersTable({
-        segment: SEGMENT.id,
-        isSegmentLoaded: false,
-      });
       const stageIndex = -1;
       const [filter] = Lib.filters(query, stageIndex);
       const filterInfo = Lib.displayInfo(query, stageIndex, filter);

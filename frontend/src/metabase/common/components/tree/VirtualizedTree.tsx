@@ -18,6 +18,7 @@ interface VirtualizedTreeProps extends Omit<BoxProps, "data" | "onSelect"> {
   emptyState?: React.ReactNode;
   initiallyExpanded?: boolean;
   onSelect?: (item: ITreeNodeItem) => void;
+  rightSection?: (item: ITreeNodeItem) => React.ReactNode;
   TreeNode?: React.ComponentType<React.PropsWithChildren<TreeNodeProps>>;
   estimateSize?: number | ((item: ITreeNodeItem) => number);
 }
@@ -66,6 +67,7 @@ export function VirtualizedTree({
   onSelect,
   TreeNode = DefaultTreeNode,
   estimateSize = ITEM_HEIGHT,
+  rightSection,
   ...boxProps
 }: VirtualizedTreeProps) {
   const [expandedIds, setExpandedIds] = useState(() => {
@@ -198,6 +200,7 @@ export function VirtualizedTree({
                 isExpanded={isExpanded}
                 hasChildren={hasChildren}
                 depth={depth}
+                rightSection={rightSection}
               />
             </div>
           );

@@ -181,7 +181,7 @@
                                               :series                 series-right
                                               :visualization_settings {}}))))))
     (populate/add-text-card dashboard {:text                   (:text card)
-                                       :width                  populate/grid-width
+                                       :width                  (/ populate/grid-width 2)
                                        :height                 (:height card)
                                        :visualization-settings {:dashcard.background false
                                                                 :text.align_vertical :bottom}}

@@ -73,9 +73,6 @@ export const PublicDocument = () => {
       }),
       Image.configure({
         inline: false,
-        HTMLAttributes: {
-          class: S.img,
-        },
       }),
       SmartLink.configure({
         HTMLAttributes: {

@@ -2,11 +2,12 @@ import { type JSX, type ReactNode, useState } from "react";
 import { t } from "ttag";
 
 import {
-  canMoveCollection,
   isDataAppCollection,
   isDedicatedTenantCollectionRoot,
+  isInstanceAnalyticsCustomCollection,
   isPersonalCollection,
   isRootCollection,
+  isRootPersonalCollection,
 } from "metabase/common/collections/utils";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { useHasDashboardQuestionCandidates } from "metabase/common/components/MoveQuestionsIntoDashboardsModal/hooks";
@@ -43,11 +44,18 @@ export const CollectionMenu = ({
   const url = Urls.collection(collection);
   const isRoot = isRootCollection(collection);
   const isPersonal = isPersonalCollection(collection);
+  const isInstanceAnalyticsCustom =
+    isInstanceAnalyticsCustomCollection(collection);
   const isSharedTenantCollection =
     PLUGIN_TENANTS.isTenantCollection(collection);
 
   const canWrite = collection.can_write;
-  const canMove = canMoveCollection(collection);
+  const canMove =
+    !isRoot &&
+    !isRootPersonalCollection(collection) &&
+    !isDedicatedTenantCollectionRoot(collection) &&
+    canWrite &&
+    !isInstanceAnalyticsCustom;
 
   const moveItems = [];
   const cleanupItems = [];

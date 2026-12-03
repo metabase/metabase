@@ -1,10 +1,10 @@
 (ns metabase-enterprise.remote-sync.stats
   "Counts of remote-synced content for the anonymous stats ping."
   (:require
+   [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
-   [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.remote-sync.core :as remote-sync]))
+   [metabase.premium-features.core :refer [defenterprise]]))
 
 (set! *warn-on-reflection* true)
 
@@ -30,7 +30,7 @@
     (let [counts      (into {}
                             (map (fn [model]
                                    [model (remote-sync.db/synced-count model)]))
-                            (remote-sync/exported-models))
+                            (content/exported-models))
           card-counts (remote-sync.db/synced-card-counts-by-type)]
       (merge (into {} (map (fn [[model k]] [k (get counts model 0)])) model-count-keys)
              {:remote-sync-card-count     (reduce + 0 (vals card-counts))
