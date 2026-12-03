@@ -553,3 +553,29 @@
           "the steering line's count matches the envelope, not the arithmetic min(limit, total-offset) = 10")
       (is (not (re-find #"Returned 10" text))
           "the arithmetic prediction must not appear anywhere in the text"))))
+
+(deftest ^:parallel render-content-preserves-response-channels-test
+  (let [payload {:rows [[18760]]}
+        result  (assoc (common/success-content payload payload) :_meta {:consumer "test"})
+        pretty  (common/render-content result {:pretty-json? true})
+        [boundary _ after] (v2.tu/data-parts (get-in result [:content 0 :text]))
+        [pretty-boundary text pretty-after] (v2.tu/data-parts (get-in pretty [:content 0 :text]))]
+    (is (= (dissoc result :content) (dissoc pretty :content)))
+    (is (= payload (json/decode+kw text)))
+    (is (str/includes? text "[ 18760 ]"))
+    (is (= boundary pretty-boundary))
+    (is (= after pretty-after))))
+
+(deftest ^:parallel render-content-preserves-error-classification-test
+  (let [result (common/error-content (message/msg ["Rejected: %s"] (message/data {:rows [[18760]]}))
+                                     common/error-code-invalid-params)
+        pretty (common/render-content result {:pretty-json? true})]
+    (is (= (dissoc result :content) (dissoc pretty :content)))
+    (is (str/starts-with? (get-in pretty [:content 0 :text]) "Rejected: "))
+    (is (str/includes? (get-in pretty [:content 0 :text]) "[ 18760 ]"))))
+
+(deftest ^:parallel render-content-leaves-custom-results-unchanged-test
+  (let [result {:content [{:type "text", :text "Custom result."}]}]
+    (is (= result (common/render-content result {:pretty-json? true}))))
+  (is (= (common/success-content (message/msg ["Done."]))
+         (common/render-content (common/success-content (message/msg ["Done."])) {:pretty-json? true}))))

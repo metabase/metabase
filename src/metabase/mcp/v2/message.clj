@@ -164,12 +164,14 @@
 (defn- unwrap-arg
   "The value behind message argument `arg`: a raw argument's value, a nested message's rendering, data's boundaried
    text, or any other argument passed through `plain`."
-  [arg plain]
-  (cond
-    (instance? Raw arg)  (:value arg)
-    (message? arg)       (render arg)
-    (instance? Data arg) (data-text arg)
-    :else                (plain arg)))
+  ([arg plain]
+   (unwrap-arg arg plain nil))
+  ([arg plain options]
+   (cond
+     (instance? Raw arg)  (:value arg)
+     (message? arg)       (render arg options)
+     (instance? Data arg) (data-text arg options)
+     :else                (plain arg))))
 
 (defn- cleaned-parts
   "Every line and argument of `message`, in the order its fully cleaned rendering joins them."
@@ -208,17 +210,12 @@
    (render x nil))
   ([x :- ::value options :- [:maybe :map]]
    (try
-     (let [render-arg (fn [arg]
-                        (cond
-                          (message? arg)       (render arg options)
-                          (instance? Data arg) (data-text arg options)
-                          :else                (unwrap-arg arg clean)))]
-       (cond
-         (message? x)       (or (formatted x (map render-arg (:args x)))
-                                (cleaned-rendering x))
-         (instance? Raw x)  (str (clean (:value x)))
-         (instance? Data x) (data-text x options)
-         :else              (str (clean x))))
+     (cond
+       (message? x)       (or (formatted x (map #(unwrap-arg % clean options) (:args x)))
+                              (cleaned-rendering x))
+       (instance? Raw x)  (str (clean (:value x)))
+       (instance? Data x) (data-text x options)
+       :else              (str (clean x)))
      (catch Exception e
        (log/error e "Agent message failed to render")
        render-failure))))
