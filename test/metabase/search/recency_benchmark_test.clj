@@ -1,5 +1,5 @@
 (ns metabase.search.recency-benchmark-test
-  "Paired appdb search benchmarks with the scorer functions from a Git revision."
+  "Paired appdb search benchmarks against a Git revision."
   (:require
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
@@ -12,6 +12,7 @@
    [metabase.search.appdb.query :as query]
    [metabase.search.appdb.scoring :as scoring]
    [metabase.search.config :as config]
+   [metabase.search.db :as db]
    [metabase.search.engine :as engine]
    [metabase.search.impl :as impl]
    [metabase.search.test-util :as search.tu]
@@ -21,25 +22,36 @@
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
-(defn- baseline-functions! [base-ref]
-  (let [{:keys [exit out err]} (shell/sh "git" "show" (str base-ref ":src/metabase/search/appdb/scoring.clj"))]
+(defn- revision-functions! [base-ref ns-sym path fn-names]
+  (let [{:keys [exit out err]} (shell/sh "git" "show" (str base-ref ":" path))]
     (when-not (zero? exit)
-      (throw (ex-info "Cannot read baseline scorer" {:base-ref base-ref, :error err})))
+      (throw (ex-info "Cannot read baseline functions" {:base-ref base-ref, :path path, :error err})))
     (into {}
           (keep (fn [form]
-                  (when (and (seq? form) (= 'defn (first form)) (#{'base-scorers 'with-scores} (second form)))
-                    (binding [*ns* (the-ns 'metabase.search.appdb.scoring)]
+                  (when (and (seq? form) (#{'defn 'defn- 'mu/defn} (first form)) (fn-names (second form)))
+                    (binding [*ns* (the-ns ns-sym)]
                       (let [baseline-name (gensym "benchmark-")
-                            baseline-fn   (deref (eval (with-meta (cons 'defn (cons baseline-name (nnext form)))
+                            baseline-fn   (deref (eval (with-meta (cons (first form) (cons baseline-name (nnext form)))
                                                                   (meta form))))]
                         (ns-unmap *ns* baseline-name)
-                        [(keyword (second form)) baseline-fn])))))
-          (binding [*read-eval* false]
+                        [(keyword (name (second form))) baseline-fn])))))
+          (binding [*ns* (the-ns ns-sym)
+                    *read-eval* false]
             (read-string (str "(" out ")"))))))
 
+(defn- baseline-functions! [base-ref]
+  (merge (revision-functions! base-ref 'metabase.search.appdb.scoring "src/metabase/search/appdb/scoring.clj"
+                              #{'base-scorers 'with-scores})
+         (revision-functions! base-ref 'metabase.search.appdb.core "src/metabase/search/appdb/core.clj"
+                              #{'query-index})
+         (revision-functions! base-ref 'metabase.search.db "src/metabase/search/db.clj"
+                              #{'scored-search-rows})))
+
 (defn- with-variant [functions thunk]
-  (mt/with-dynamic-fn-redefs [scoring/base-scorers (:base-scorers functions)
-                              scoring/with-scores  (:with-scores functions)]
+  (mt/with-dynamic-fn-redefs [scoring/base-scorers  (:base-scorers functions)
+                              scoring/with-scores   (:with-scores functions)
+                              appdb/query-index     (:query-index functions)
+                              db/scored-search-rows (:scored-search-rows functions)]
     (thunk)))
 
 (defn- summary [samples]
@@ -135,9 +147,13 @@
 
 (defn benchmark!
   "Compare appdb searches against `base-ref` on a PostgreSQL test app DB.
-  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results."
-  [{:keys [base-ref cards repeats output-dir]
-    :or   {cards 10000, repeats 7, output-dir "/tmp/search-recency-benchmark"}}]
+  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results.
+  Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false."
+  [{:keys [base-ref cards repeats output-dir analyze?]
+    :or   {cards      10000
+           repeats    7
+           output-dir "/tmp/search-recency-benchmark"
+           analyze?   true}}]
   (assert (and base-ref (<= 20 cards) (pos? repeats)))
   (mt/initialize-if-needed! :db :test-users)
   (assert (= :postgres (mdb/db-type)))
@@ -153,18 +169,23 @@
               card-rows (seed-cards! prototype cards collection-id now)
               all-cards (into [prototype] card-rows)
               functions {:before (baseline-functions! base-ref)
-                         :after  {:base-scorers (mt/original-fn #'scoring/base-scorers)
-                                  :with-scores  (mt/original-fn #'scoring/with-scores)}}
+                         :after  {:base-scorers       (mt/original-fn #'scoring/base-scorers)
+                                  :with-scores        (mt/original-fn #'scoring/with-scores)
+                                  :query-index        (mt/original-fn #'appdb/query-index)
+                                  :scored-search-rows (mt/original-fn #'db/scored-search-rows)}}
               view-ids  (atom [])]
           (try
             (doseq [user [:crowberto :rasta]]
               (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
                                                              (recent-views all-cards (mt/user->id user) now))))
             (engine/reindex! :search.engine/appdb {:in-place? true})
+            (when analyze?
+              (t2/query "ANALYZE"))
             (mt/with-prometheus-system! [_ _system]
               (let [report {:base-ref           base-ref
                             :cards              cards
                             :repeats            repeats
+                            :analyzed?          analyze?
                             :view-rows-per-user 200
                             :results            (run-scenarios! functions collection-id output-dir repeats)}]
                 (spit (io/file output-dir "results.edn") (pr-str report))

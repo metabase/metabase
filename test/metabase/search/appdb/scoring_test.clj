@@ -11,12 +11,15 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
+   [metabase.permissions.core :as perms]
    [metabase.search.appdb.core :as search.appdb.core]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.scoring :as scoring]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.scoring :as search.scoring]
    [metabase.search.spec :as search.spec]
@@ -690,3 +693,78 @@
               (when (= current-user-id user-id)
                 (is (= #{["collection" "101"] ["table" "101"] ["card" "102"]}
                        (into #{} (comp (filter #(zero? (:total_score %))) (map (juxt :model :model_id))) rows)))))))))))
+
+(deftest streamed-candidate-cap-test
+  (with-index-contents
+    (map-indexed (fn [i id]
+                   {:model         "card"
+                    :id            id
+                    :name          "ibis cap"
+                    :collection_id nil
+                    :archived      false
+                    :view_count    (- 40 (* i 10))})
+                 [2 9 10 12])
+    (with-weights {:view-count 1}
+      (binding [search.config/*db-max-results* 3]
+        (let [ctx (search.impl/search-context {:current-user-id       (mt/user->id :crowberto)
+                                               :is-superuser?         true
+                                               :is-impersonated-user? false
+                                               :is-sandboxed-user?    false
+                                               :is-routed-user?       false
+                                               :models               #{"card"}
+                                               :search-engine        "appdb"
+                                               :search-string        "ibis cap"
+                                               :limit                1
+                                               :offset               1})]
+          (testing "The query returns the candidate window, independent of the requested page"
+            (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
+          (testing "The page contains realized values after the query cursor closes"
+            (let [response (search.impl/search ctx)]
+              (is (= 3 (:total response)))
+              (is (= [9] (mapv :id (:data response))))))
+          (testing "A zero-sized page still reports the capped total"
+            (let [response (search.impl/search (assoc ctx :limit-int 0))]
+              (is (= 3 (:total response)))
+              (is (empty? (:data response)))))
+          (testing "The raw candidate cap can be zero"
+            (binding [search.config/*db-max-results* 0]
+              (is (empty? (search.engine/results ctx))))))))))
+
+(deftest streamed-candidate-cap-precedes-post-query-permissions-test
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/Collection {read-id :id} {}
+                   :model/Collection {write-id :id} {}
+                   :model/Card {denied-id :id} {:name          "ibis archived cap"
+                                                :archived      true
+                                                :collection_id read-id
+                                                :view_count    30}
+                   :model/Card {allowed-id :id} {:name          "ibis archived cap"
+                                                 :archived      true
+                                                 :collection_id write-id
+                                                 :view_count    20}
+                   :model/Card _ {:name          "ibis archived cap"
+                                  :archived      true
+                                  :collection_id write-id
+                                  :view_count    10}]
+      (perms/grant-collection-read-permissions! (perms/all-users-group) read-id)
+      (perms/grant-collection-readwrite-permissions! (perms/all-users-group) write-id)
+      (search.engine/reindex! :search.engine/appdb {:in-place? true})
+      (mt/with-current-user (mt/user->id :rasta)
+        (with-weights {:view-count 1}
+          (binding [search.config/*db-max-results* 2]
+            (let [ctx (search.impl/search-context {:current-user-id       (mt/user->id :rasta)
+                                                   :is-superuser?         false
+                                                   :is-impersonated-user? false
+                                                   :is-sandboxed-user?    false
+                                                   :is-routed-user?       false
+                                                   :models               #{"card"}
+                                                   :search-engine        "appdb"
+                                                   :search-string        "ibis archived cap"
+                                                   :archived             true
+                                                   :limit                1})]
+              (testing "The query caps read-permitted candidates before the archived write check"
+                (is (= [denied-id allowed-id] (mapv :id (search.engine/results ctx)))))
+              (testing "A denied candidate is removed without fetching below the raw cap"
+                (let [response (search.impl/search ctx)]
+                  (is (= 1 (:total response)))
+                  (is (= [allowed-id] (mapv :id (:data response)))))))))))))
