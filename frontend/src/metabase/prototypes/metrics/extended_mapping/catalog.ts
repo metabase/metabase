@@ -129,14 +129,47 @@ const INHERITED_COLUMNS = Object.entries(PARENTS).flatMap(
       table,
       via: parent.via,
       label: own.some((other) => other.label === column.label)
-        ? `${parent.via} ${column.label.toLowerCase()}`
+        ? `${parent.via} → ${column.label}`
         : column.label,
     }));
   },
 );
 
+/** Scripted value lists Iteration 2's catalog lacks, to tell when two columns share none. */
+const VALUES: Record<string, string[]> = {
+  "Accounts.Country": ["US", "DE", "BR", "GB", "FR", "IN", "CA", "JP"],
+};
+
+const capitalize = (text: string) =>
+  text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * A table with a column of its own and its parent's of the same name: both
+ * say whose it is, "Invoice → Plan" and "Account → Plan". An author can't
+ * tell which of them is the table's own.
+ */
+const withOwner = (column: ColumnSpec): ColumnSpec => {
+  const grain = GRAINS[column.table];
+  const isShadowed =
+    !column.via &&
+    INHERITED_COLUMNS.some(
+      (other) => other.table === column.table && other.column === column.column,
+    );
+  return isShadowed && grain
+    ? { ...column, label: `${capitalize(grain)} → ${column.label}` }
+    : column;
+};
+
 /** Iteration 2's catalog plus the event log, a source unrelated to payments. */
-export const ALL_COLUMNS: ColumnSpec[] = [...OWN_COLUMNS, ...INHERITED_COLUMNS];
+export const ALL_COLUMNS: ColumnSpec[] = [
+  ...OWN_COLUMNS.map(withOwner),
+  ...INHERITED_COLUMNS,
+].map(
+  (column): ColumnSpec => ({
+    ...column,
+    values: column.values ?? VALUES[column.field],
+  }),
+);
 
 /** Scripted: what a few values of a column look like, by the column itself. */
 const SAMPLES: Record<string, string> = {
@@ -146,7 +179,6 @@ const SAMPLES: Record<string, string> = {
   "Orders.Discount": "$6.42, empty",
   "Orders.Quantity": "2, 5",
   "Reviews.Rating": "4, 5",
-  "Accounts.Country": "US, DE, BR",
   "Accounts.Seats": "5, 12, 40",
   "Invoices.Payment": "$29.00, $290.00",
   [`${EVENTS}.Timestamp`]: "Oct 3, 2024, 2:15 PM",
@@ -158,10 +190,12 @@ const KIND_SAMPLES: Partial<Record<ColumnSpec["kind"], string>> = {
   boolean: "true, false",
 };
 
+const MAX_SAMPLE_VALUES = 3;
+
 /** A few of the dimension's values, to tell what it holds and in what format. */
 export const sampleOf = ({ columns: [column] }: Dimension) =>
   column &&
-  (column.values?.join(", ") ??
+  (column.values?.slice(0, MAX_SAMPLE_VALUES).join(", ") ??
     SAMPLES[column.field] ??
     KIND_SAMPLES[column.kind]);
 
@@ -176,14 +210,37 @@ export const dimensionsOf = (table: string): Dimension[] =>
     columns: [column],
   }));
 
+/**
+ * A saved metric, with the dimensions its author matched across its measures
+ * by hand, under the names they gave them.
+ */
+export type SavedMetric = MetricExample & { named?: Record<string, string> };
+
 /** Saved metrics offered as terms: math over measures, used as one pill. */
-export const SAVED_METRICS: MetricExample[] = [
+export const SAVED_METRICS: SavedMetric[] = [
   {
     id: "average-order-value",
     name: "Average order value",
     hint: "",
     formula: ["Revenue", "÷", "Orders"],
     where: [],
+  },
+  // Over two tables each, so as a term neither has a table of its own.
+  {
+    id: "payments-per-seat",
+    name: "Payments per seat",
+    hint: "",
+    formula: [TOTAL_PAYMENTS, "÷", TOTAL_SEATS],
+    where: [],
+    named: { "Accounts/Created At|Invoices/Date Received": "Date" },
+  },
+  {
+    id: "seat-utilization",
+    name: "Seat utilization",
+    hint: "",
+    formula: [ACTIVE_USERS, "÷", TOTAL_SEATS],
+    where: [],
+    named: { [`Accounts/Created At|${EVENTS}/Timestamp`]: "Date" },
   },
 ];
 
@@ -241,6 +298,39 @@ export const EXAMPLES: MetricExample[] = [
     formula: [TOTAL_PAYMENTS, "÷", ACTIVE_USERS],
     where: [],
   },
+  {
+    id: "seat-utilization",
+    name: "Seat utilization",
+    hint: "Two unrelated sources, an event log and accounts. Saved, it's one of the two terms of the next example.",
+    formula: [ACTIVE_USERS, "÷", TOTAL_SEATS],
+    where: [],
+  },
+  {
+    id: "payments-per-utilized-seat",
+    name: "Payments per utilized seat",
+    hint: "Both terms are saved metrics over two tables each, three tables in all. A term has no table of its own, and each of its dimensions reads one column per table.",
+    formula: [
+      { metric: "payments-per-seat", filters: [] },
+      "÷",
+      { metric: "seat-utilization", filters: [] },
+    ],
+    where: [],
+  },
+];
+
+// A metric built on metrics, after the two it uses.
+const NESTED_EXAMPLE_IDS = [
+  "payments-per-seat",
+  "seat-utilization",
+  "payments-per-utilized-seat",
+];
+
+/** The examples as the lines they're listed on: the nested ones on their own. */
+export const EXAMPLE_ROWS: MetricExample[][] = [
+  EXAMPLES.filter(({ id }) => !NESTED_EXAMPLE_IDS.includes(id)),
+  NESTED_EXAMPLE_IDS.flatMap(
+    (id) => EXAMPLES.find((example) => example.id === id) ?? [],
+  ),
 ];
 
 /** Every measure the example reads, also through the metrics it uses. */

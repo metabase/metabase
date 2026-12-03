@@ -36,7 +36,7 @@
 }
 
 .header {
-  height: 80px;
+  height: 56px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -56,11 +56,17 @@
   color: var(--mb-color-text-primary);
   font: inherit;
   text-align: left;
-  cursor: crosshair;
+  cursor: pointer;
 }
 
 .dimension:last-child {
   border-bottom-width: 1px;
+}
+
+.owner {
+  flex: none;
+  font-size: 12px;
+  color: var(--mb-color-text-secondary);
 }
 
 .name {
@@ -69,12 +75,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.level {
-  flex: none;
-  font-size: 12px;
-  color: var(--mb-color-text-secondary);
 }
 
 .warningLine {
@@ -96,13 +96,24 @@
 }
 
 .port {
-  width: 8px;
-  height: 8px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.port::after {
+  content: "";
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   border: 1px solid var(--mb-color-text-secondary);
 }
 
-.dimension[data-connected="true"] .port {
+.dimension[data-connected="true"] .port::after {
   background: var(--mb-color-core-brand);
   border-color: var(--mb-color-core-brand);
 }
@@ -132,7 +143,7 @@
   background: var(--mb-color-background_surface-brand-subtle-hover);
 }
 
-.dimension[data-drop-target="true"] .port {
+.dimension[data-drop-target="true"] .port::after {
   transform: scale(1.5);
   background: var(--mb-color-core-brand);
   border-color: var(--mb-color-core-brand);
@@ -155,4 +166,8 @@
   .lines path {
     transition: d 200ms ease-out;
   }
+}
+
+.lines .dragLine {
+  transition: none;
 }

@@ -1,6 +1,6 @@
 /* eslint-disable boundaries/element-types -- throwaway prototype: drives the real Metric Explorer's breakout. */
 import cx from "classnames";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useMetricsViewerContext } from "metabase/metrics-viewer/context";
 import type { DimensionBreakoutInfo } from "metabase/metrics-viewer/types/viewer-state";
@@ -19,19 +19,21 @@ import {
   Select,
   Stack,
   Text,
+  TextInput,
   Title,
   Tooltip,
   UnstyledButton,
 } from "metabase/ui";
 import type { MetricDefinition } from "metabase-lib/metric";
-import type { IconName } from "metabase-types/api";
 
 import RowS from "../explorer_v2/DimensionsPanel.module.css";
-import type { ColumnSpec, Kind } from "../explorer_v3/catalog";
+import type { ColumnSpec } from "../explorer_v3/catalog";
 import type { Dimension } from "../explorer_v3/dimensions";
 
 import S from "./DimensionsPanel.module.css";
-import { matchWarning } from "./grain";
+import { KIND_ICONS } from "./KindIcon";
+import { WarningIcon } from "./WarningIcon";
+import { matchWarnings } from "./grain";
 import {
   type Component,
   type Match,
@@ -40,14 +42,11 @@ import {
   matchDimensions,
   matchOf,
   removeMatch,
+  removedMatches,
+  renameMatch,
+  restoreMatch,
 } from "./matching";
-
-const KIND_ICONS: Record<Kind, IconName> = {
-  string: "string",
-  number: "int",
-  boolean: "io",
-  date: "calendar",
-};
+import { ambiguousNamesOf, describeMatch } from "./origin";
 
 const NUMBER = "number";
 const MAX_DEFAULT_ATTEMPTS = 5;
@@ -96,6 +95,7 @@ export function DimensionsPanel({
   previewRequest,
   compact = false,
   startsOverTime = !compact,
+  canRestore = false,
 }: {
   previewRequest?: {
     matching: Matching;
@@ -105,6 +105,8 @@ export function DimensionsPanel({
   compact?: boolean;
   /** The chart opens on the date dimension, not on the number. */
   startsOverTime?: boolean;
+  /** Lists the dimensions the author removed, to add back. */
+  canRestore?: boolean;
   components: Component[];
   matching: Matching;
   onChange: (matching: Matching) => void;
@@ -122,7 +124,29 @@ export function DimensionsPanel({
   } = useMetricsViewerContext();
 
   const { matches, isPassThrough } = matchDimensions(components, matching);
+  const ambiguous = ambiguousNamesOf(components);
+  const removed = canRestore ? removedMatches(components, matching) : [];
   const metricDimensions = matches.filter((match) => match.isComplete);
+
+  // The dimension being renamed, by its key.
+  const [editing, setEditing] = useState<string | null>(null);
+  // A match just made between differently named dimensions asks for a name.
+  const [promptedFor, setPromptedFor] = useState(previewRequest ?? null);
+  if (
+    previewRequest &&
+    previewRequest !== promptedFor &&
+    previewRequest.matching === matching
+  ) {
+    setPromptedFor(previewRequest);
+    const made = matchOf(
+      metricDimensions,
+      previewRequest.componentId,
+      previewRequest.dimensionId,
+    );
+    if (made && describeMatch(made, ambiguous).needsName) {
+      setEditing(made.key);
+    }
+  }
   // With no date matched there is no "over time": the chart is the number.
   const defaultDimension = startsOverTime
     ? metricDimensions.find((match) => match.kind === "date")
@@ -145,7 +169,7 @@ export function DimensionsPanel({
     return first
       ? {
           type: first.own.dimensionType,
-          label: match.name,
+          label: describeMatch(match, ambiguous).name,
           dimensionMapping: Object.fromEntries(
             found.map(({ slotIndex, own }) => [slotIndex, own.id]),
           ),
@@ -263,12 +287,20 @@ export function DimensionsPanel({
           </Text>
         </Group>
         {metricDimensions.map((match) => {
-          const label = [
-            ...new Set(
-              Object.values(match.members).map((member) => member.label),
-            ),
-          ].join(" = ");
+          const {
+            name: label,
+            defaultName,
+            owner,
+          } = describeMatch(match, ambiguous);
           const active = activeDimension?.id === match.id;
+          const isEditing = editing === match.key;
+          const isTaken = (name: string) =>
+            metricDimensions.some(
+              (other) =>
+                other.key !== match.key &&
+                describeMatch(other, ambiguous).name.toLowerCase() ===
+                  name.toLowerCase(),
+            );
           return (
             <Group
               key={match.id}
@@ -277,38 +309,84 @@ export function DimensionsPanel({
               pr="xs"
               className={cx(RowS.row, { [RowS.open]: active })}
             >
-              <UnstyledButton
-                className={RowS.rowButton}
-                pr="xs"
-                aria-pressed={active}
-                disabled={!breakoutInfoFor(match)}
-                onClick={() => toggleBreakout(match)}
-              >
-                <Icon name={KIND_ICONS[match.kind]} className={RowS.rowIcon} />
-                <Text truncate className={RowS.rowName} title={label}>
-                  {label}
-                </Text>
-                {matchWarning(match) && (
-                  <Tooltip label={matchWarning(match)} multiline maw={280}>
-                    <Icon
-                      name="warning"
-                      size={14}
-                      c="feedback-warning"
+              {isEditing ? (
+                <Group
+                  className={RowS.rowButton}
+                  pr="xs"
+                  gap="sm"
+                  wrap="nowrap"
+                >
+                  <Icon
+                    name={KIND_ICONS[match.kind]}
+                    className={RowS.rowIcon}
+                  />
+                  <NameEditor
+                    initial={label}
+                    hint={defaultName}
+                    isTaken={isTaken}
+                    onCancel={() => setEditing(null)}
+                    onCommit={(name) => {
+                      setEditing(null);
+                      // The name it had anyway isn't one the author gave.
+                      onChange(
+                        renameMatch(
+                          matching,
+                          match,
+                          name === defaultName ? "" : name,
+                        ),
+                      );
+                    }}
+                  />
+                </Group>
+              ) : (
+                <UnstyledButton
+                  className={RowS.rowButton}
+                  pr="xs"
+                  aria-pressed={active}
+                  disabled={!breakoutInfoFor(match)}
+                  onClick={() => toggleBreakout(match)}
+                >
+                  <Icon
+                    name={KIND_ICONS[match.kind]}
+                    className={RowS.rowIcon}
+                  />
+                  <Text truncate className={RowS.rowName} title={label}>
+                    {label}
+                  </Text>
+                  {owner && (
+                    <Text size="sm" c="text-secondary" flex="none">
+                      {owner}
+                    </Text>
+                  )}
+                  <WarningIcon
+                    size={14}
+                    warnings={matchWarnings(match, components)}
+                  />
+                  {active && (
+                    <Badge
+                      variant="light"
+                      color="brand"
                       flex="none"
-                    />
-                  </Tooltip>
-                )}
-                {active && (
-                  <Badge
-                    variant="light"
-                    color="brand"
-                    flex="none"
-                    leftSection={<Icon name="arrow_split" size={12} />}
+                      leftSection={<Icon name="arrow_split" size={12} />}
+                    >
+                      Breakout
+                    </Badge>
+                  )}
+                </UnstyledButton>
+              )}
+              {!isEditing && (
+                <Tooltip label="Rename">
+                  <ActionIcon
+                    variant="subtle"
+                    c="text-secondary"
+                    size="sm"
+                    aria-label={`Rename ${label}`}
+                    onClick={() => setEditing(match.key)}
                   >
-                    Breakout
-                  </Badge>
-                )}
-              </UnstyledButton>
+                    <Icon name="pencil" size={14} />
+                  </ActionIcon>
+                </Tooltip>
+              )}
               <ActionIcon
                 variant="subtle"
                 c="text-secondary"
@@ -326,10 +404,53 @@ export function DimensionsPanel({
             </Group>
           );
         })}
-        {metricDimensions.length === 0 && (
+        {metricDimensions.length === 0 && !canRestore && (
           <Text size="sm" c="text-secondary">
             Connect a dimension across all components to preview a breakdown.
           </Text>
+        )}
+        {removed.length > 0 && (
+          <>
+            <Group gap="xs" mt="md" mb="xs">
+              <Title order={5}>Removed</Title>
+              <Text c="text-secondary" size="sm">
+                {removed.length}
+              </Text>
+            </Group>
+            {removed.map((match) => {
+              const { name } = describeMatch(match, ambiguous);
+              return (
+                <Group
+                  key={match.id}
+                  gap="sm"
+                  wrap="nowrap"
+                  px="md"
+                  py="sm"
+                  className={cx(RowS.row, RowS.available)}
+                >
+                  <Icon
+                    name={KIND_ICONS[match.kind]}
+                    c="text-secondary"
+                    flex="none"
+                  />
+                  <Text flex={1} miw={0} truncate c="text-secondary">
+                    {name}
+                  </Text>
+                  <Tooltip label="Add back">
+                    <ActionIcon
+                      variant="subtle"
+                      c="text-secondary"
+                      size="sm"
+                      aria-label={`Add back ${name}`}
+                      onClick={() => onChange(restoreMatch(matching, match))}
+                    >
+                      <Icon name="add" size={14} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+              );
+            })}
+          </>
         )}
       </Stack>
     );
@@ -525,6 +646,49 @@ export function DimensionsPanel({
           ))}
       </Stack>
     </ScrollArea>
+  );
+}
+
+/** The dimension's name as a field: Enter or leaving it keeps the name, Escape drops the change. */
+function NameEditor({
+  initial,
+  hint,
+  isTaken,
+  onCommit,
+  onCancel,
+}: {
+  initial: string;
+  /** The name it gets when the field is left empty. */
+  hint: string;
+  isTaken: (name: string) => boolean;
+  onCommit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const name = value.trim();
+  const error = isTaken(name) ? "Another dimension has this name" : undefined;
+  const commit = () => (error ? onCancel() : onCommit(name));
+  return (
+    <TextInput
+      flex={1}
+      size="sm"
+      aria-label="Dimension name"
+      placeholder={hint}
+      value={value}
+      error={error}
+      autoFocus
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => setValue(event.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !error) {
+          onCommit(name);
+        }
+        if (event.key === "Escape") {
+          onCancel();
+        }
+      }}
+    />
   );
 }
 

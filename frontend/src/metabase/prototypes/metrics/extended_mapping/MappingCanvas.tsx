@@ -1,15 +1,24 @@
 import { useElementSize } from "@mantine/hooks";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { Box, Group, Icon, Stack, Text, Title, Tooltip } from "metabase/ui";
-import type { IconName } from "metabase-types/api";
+import { useLocation } from "metabase/router";
+import {
+  ActionIcon,
+  Box,
+  Group,
+  Icon,
+  Stack,
+  Text,
+  Title,
+  Tooltip,
+} from "metabase/ui";
 
-import type { Kind } from "../explorer_v3/catalog";
 import type { Dimension } from "../explorer_v3/dimensions";
 
+import { KindIcon } from "./KindIcon";
 import S from "./MappingCanvas.module.css";
-import { sampleOf } from "./catalog";
-import { grainOf, grainPairs, levelOf, matchWarning } from "./grain";
+import { WarningIcon } from "./WarningIcon";
+import { matchWarnings } from "./grain";
 import {
   type Component,
   type Matching,
@@ -17,17 +26,13 @@ import {
   matchDimensions,
   matchOf,
 } from "./matching";
+import { ambiguousNamesOf, describeDimension } from "./origin";
+import { definitionHrefOf } from "./saved";
 
 const MIN_COLUMN_WIDTH = 160;
 const MAX_COLUMN_WIDTH = 260;
-const HEADER_HEIGHT = 80;
+const HEADER_HEIGHT = 56;
 const ROW_HEIGHT = 48;
-const KIND_ICONS: Record<Kind, IconName> = {
-  string: "string",
-  number: "int",
-  boolean: "io",
-  date: "calendar",
-};
 type Endpoint = { componentId: string; dimension: Dimension };
 
 export function MappingCanvas({
@@ -39,11 +44,19 @@ export function MappingCanvas({
   matching: Matching;
   onChange: (matching: Matching, endpoint: Endpoint) => void;
 }) {
+  const { pathname } = useLocation();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [dragLine, setDragLine] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
   const [selected, setSelected] = useState<Endpoint | null>(null);
   const [dropTarget, setDropTarget] = useState<Endpoint | null>(null);
   const [hoveredMatch, setHoveredMatch] = useState<string | null>(null);
   const { matches } = matchDimensions(components, matching);
-  const mixedGrains = grainPairs(components);
+  const ambiguous = ambiguousNamesOf(components);
   const { ref: viewportRef, width: viewportWidth } = useElementSize();
   const columnCount = Math.max(1, components.length);
   const gap = Math.min(
@@ -133,13 +146,23 @@ export function MappingCanvas({
   return (
     <Stack px="xl" pb="xl" h="100%">
       <Box ref={viewportRef} className={S.viewport} flex={1}>
-        <div className={S.canvas} style={{ width, gap, minHeight: height }}>
+        <div
+          ref={canvasRef}
+          className={S.canvas}
+          style={{ width, gap, minHeight: height }}
+        >
           <svg
             className={S.lines}
             width={width}
             height={height}
             aria-hidden="true"
           >
+            {dragLine && (
+              <path
+                className={`${S.highlightedLine} ${S.dragLine}`}
+                d={`M ${dragLine.x1} ${dragLine.y1} C ${dragLine.x1 + (dragLine.x2 - dragLine.x1) / 2} ${dragLine.y1}, ${dragLine.x1 + (dragLine.x2 - dragLine.x1) / 2} ${dragLine.y2}, ${dragLine.x2} ${dragLine.y2}`}
+              />
+            )}
             {matches.flatMap((match) => {
               const endpoints = displayedComponents.flatMap(
                 (component, columnIndex) => {
@@ -176,7 +199,9 @@ export function MappingCanvas({
                     key={`${match.id}:${index}`}
                     d={`M ${x1} ${start.y} C ${x1 + gap / 2} ${start.y}, ${x2 - gap / 2} ${end.y}, ${x2} ${end.y}`}
                     className={
-                      matchWarning(match)
+                      matchWarnings(match, components).some(
+                        ({ level }) => level === "warning",
+                      )
                         ? `${lineClass} ${S.warningLine}`
                         : lineClass
                     }
@@ -195,15 +220,22 @@ export function MappingCanvas({
                 <Group gap="sm">
                   <Icon name="metric" c="text-brand" />
                   <Title order={4}>{component.name}</Title>
+                  {definitionHrefOf(pathname, component.id) && (
+                    <Tooltip label="Open its definition">
+                      <ActionIcon
+                        component="a"
+                        href={definitionHrefOf(pathname, component.id)}
+                        target="_blank"
+                        variant="subtle"
+                        c="text-secondary"
+                        size="sm"
+                        aria-label={`Open the definition of ${component.name}`}
+                      >
+                        <Icon name="link" size={14} />
+                      </ActionIcon>
+                    </Tooltip>
+                  )}
                 </Group>
-                <Text size="sm" c="text-secondary">
-                  {[
-                    `${component.dimensions.length} dimensions`,
-                    grainOf(component) && `one row per ${grainOf(component)}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Text>
               </div>
               <div
                 className={S.rows}
@@ -215,17 +247,18 @@ export function MappingCanvas({
                   const isDropTarget = canConnect(endpoint);
                   const reason = unavailableReason(endpoint);
                   const isUnavailable = reason !== undefined;
-                  const warning = match && matchWarning(match);
-                  const level = levelOf(dimension);
-                  const sample = sampleOf(dimension);
+                  const warnings = match
+                    ? matchWarnings(match, components)
+                    : [];
+                  const described = describeDimension(dimension, ambiguous);
                   const isSelected =
                     selected?.componentId === component.id &&
                     selected.dimension.id === dimension.id;
                   return (
                     <Tooltip
                       key={dimension.id}
-                      label={reason ?? warning}
-                      disabled={!isUnavailable && !warning}
+                      label={reason}
+                      disabled={!isUnavailable}
                       multiline
                       maw={280}
                       openDelay={250}
@@ -247,57 +280,8 @@ export function MappingCanvas({
                         data-connected={Boolean(match)}
                         aria-pressed={isSelected}
                         aria-label={`${component.name}: ${dimension.label}${match ? ", connected" : ""}`}
-                        draggable={!isUnavailable}
-                        onDragStart={(event) => {
-                          if (isUnavailable) {
-                            event.preventDefault();
-                            return;
-                          }
-                          setSelected(endpoint);
-                          event.dataTransfer.setData(
-                            "text/plain",
-                            dimension.id,
-                          );
-                          event.dataTransfer.effectAllowed = "link";
-                        }}
-                        onDragOver={(event) => {
-                          if (isDropTarget) {
-                            event.preventDefault();
-                            event.dataTransfer.dropEffect = "link";
-                            if (
-                              dropTarget?.componentId !== component.id ||
-                              dropTarget.dimension.id !== dimension.id
-                            ) {
-                              setDropTarget(endpoint);
-                            }
-                          }
-                        }}
-                        onDragLeave={(event) => {
-                          const row = event.currentTarget;
-                          if (
-                            event.relatedTarget instanceof Node &&
-                            row.contains(event.relatedTarget)
-                          ) {
-                            return;
-                          }
-                          setDropTarget((target) =>
-                            target?.componentId === component.id &&
-                            target.dimension.id === dimension.id
-                              ? null
-                              : target,
-                          );
-                        }}
-                        onDrop={(event) => {
-                          event.preventDefault();
-                          setDropTarget(null);
-                          if (canConnect(endpoint)) {
-                            handleConnect(endpoint);
-                          }
-                        }}
-                        onDragEnd={() => {
-                          setDropTarget(null);
-                          setSelected(null);
-                        }}
+                        data-component-id={component.id}
+                        data-dimension-id={dimension.id}
                         onClick={() =>
                           isSelected
                             ? setSelected(null)
@@ -306,30 +290,145 @@ export function MappingCanvas({
                         onMouseEnter={() => setHoveredMatch(match?.id ?? null)}
                         onMouseLeave={() => setHoveredMatch(null)}
                       >
-                        <Tooltip
-                          label={`e.g. ${sample}`}
-                          disabled={!sample}
-                          position="left"
-                        >
-                          <Icon
-                            name={KIND_ICONS[dimension.kind]}
-                            size={14}
-                            flex="none"
-                          />
-                        </Tooltip>
-                        <span className={S.name}>{dimension.label}</span>
-                        {warning && (
-                          <Icon
-                            name="warning"
-                            size={14}
-                            c="feedback-warning"
-                            flex="none"
-                          />
+                        <KindIcon
+                          size={14}
+                          sides={[
+                            {
+                              termId: component.id,
+                              term: component.name,
+                              dimension,
+                            },
+                          ]}
+                        />
+                        <span className={S.name}>{described.name}</span>
+                        {described.owner && (
+                          <span className={S.owner}>{described.owner}</span>
                         )}
-                        {mixedGrains.length > 0 && level && (
-                          <span className={S.level}>{`per ${level}`}</span>
-                        )}
-                        <span className={S.port} />
+                        <WarningIcon size={14} warnings={warnings} />
+                        <span
+                          className={S.port}
+                          onPointerDown={(event) => {
+                            if (
+                              isUnavailable ||
+                              event.button !== 0 ||
+                              !canvasRef.current
+                            ) {
+                              return;
+                            }
+                            event.stopPropagation();
+                            event.preventDefault();
+                            event.currentTarget.setPointerCapture(
+                              event.pointerId,
+                            );
+                            const bounds =
+                              canvasRef.current.getBoundingClientRect();
+                            const port =
+                              event.currentTarget.getBoundingClientRect();
+                            const x = port.left + port.width / 2 - bounds.left;
+                            const y = port.top + port.height / 2 - bounds.top;
+                            setSelected(endpoint);
+                            setDragLine({ x1: x, y1: y, x2: x, y2: y });
+                          }}
+                          onPointerMove={(event) => {
+                            if (
+                              !event.currentTarget.hasPointerCapture(
+                                event.pointerId,
+                              ) ||
+                              !canvasRef.current
+                            ) {
+                              return;
+                            }
+                            const bounds =
+                              canvasRef.current.getBoundingClientRect();
+                            const rows =
+                              canvasRef.current.querySelectorAll<HTMLElement>(
+                                "[data-component-id][data-dimension-id]",
+                              );
+                            let nearest: {
+                              endpoint: Endpoint;
+                              rect: DOMRect;
+                              distance: number;
+                            } | null = null;
+                            for (const row of rows) {
+                              const targetComponent = components.find(
+                                (item) => item.id === row.dataset.componentId,
+                              );
+                              const targetDimension =
+                                targetComponent?.dimensions.find(
+                                  (item) => item.id === row.dataset.dimensionId,
+                                );
+                              if (!targetComponent || !targetDimension) {
+                                continue;
+                              }
+                              const target = {
+                                componentId: targetComponent.id,
+                                dimension: targetDimension,
+                              };
+                              if (!canConnect(target)) {
+                                continue;
+                              }
+                              const rect = row.getBoundingClientRect();
+                              const dx = Math.max(
+                                rect.left - event.clientX,
+                                0,
+                                event.clientX - rect.right,
+                              );
+                              const dy = Math.max(
+                                rect.top - event.clientY,
+                                0,
+                                event.clientY - rect.bottom,
+                              );
+                              const distance = Math.hypot(dx, dy);
+                              if (
+                                distance <= 20 &&
+                                (!nearest || distance < nearest.distance)
+                              ) {
+                                nearest = { endpoint: target, rect, distance };
+                              }
+                            }
+                            const snap = nearest;
+                            setDropTarget(snap?.endpoint ?? null);
+                            setDragLine(
+                              (line) =>
+                                line && {
+                                  ...line,
+                                  x2: snap
+                                    ? (snap.rect.left + snap.rect.right) / 2 >
+                                      line.x1 + bounds.left
+                                      ? snap.rect.left - bounds.left
+                                      : snap.rect.right - bounds.left
+                                    : event.clientX - bounds.left,
+                                  y2: snap
+                                    ? (snap.rect.top + snap.rect.bottom) / 2 -
+                                      bounds.top
+                                    : event.clientY - bounds.top,
+                                },
+                            );
+                          }}
+                          onPointerUp={(event) => {
+                            if (
+                              !event.currentTarget.hasPointerCapture(
+                                event.pointerId,
+                              )
+                            ) {
+                              return;
+                            }
+                            event.stopPropagation();
+                            if (dropTarget && canConnect(dropTarget)) {
+                              handleConnect(dropTarget);
+                            } else {
+                              setSelected(null);
+                            }
+                            setDropTarget(null);
+                            setDragLine(null);
+                          }}
+                          onPointerCancel={() => {
+                            setSelected(null);
+                            setDropTarget(null);
+                            setDragLine(null);
+                          }}
+                          onClick={(event) => event.stopPropagation()}
+                        />
                       </button>
                     </Tooltip>
                   );

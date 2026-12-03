@@ -98,12 +98,14 @@ import {
 
 import { DefinitionEditor } from "./DefinitionEditor";
 import { DimensionsPanel } from "./DimensionsPanel";
+import { ExampleDiagram } from "./ExampleDiagram";
 import { MappingCanvas } from "./MappingCanvas";
 import { MissingMeasures } from "./MissingMeasures";
 import PreviewS from "./Preview.module.css";
 import {
   DEFAULT_EXAMPLE_ID,
   EXAMPLES,
+  EXAMPLE_ROWS,
   MEASURE_COLUMNS,
   SAVED_METRICS,
   TABLES,
@@ -112,6 +114,7 @@ import {
 } from "./catalog";
 import { applyFilters } from "./filters";
 import { EMPTY_MATCHING, type Matching } from "./matching";
+import { withAuthorNames } from "./saved";
 
 // Copied from explorer_v3/MetricEditorPrototype.tsx and changed for the
 // 2026-11-27 review: Iteration 2 stays as it was reviewed.
@@ -208,7 +211,13 @@ function useSourceItems() {
     const inner = new Map(
       SAVED_METRICS.map((example) => [
         `${COMPOSITE_PREFIX}${example.id}`,
-        exampleDraft(example, idOf),
+        {
+          ...exampleDraft(example, idOf),
+          mapping: {
+            confirmed: Object.keys(example.named ?? {}),
+            removed: [],
+          },
+        },
       ]),
     );
     const tableOfMeasure = (measure?: { name: string }) =>
@@ -331,27 +340,35 @@ export function ExtendedMappingPrototype() {
   return (
     <Stack gap="sm">
       <Group justify="space-between" wrap="nowrap" align="flex-start">
-        <Group gap="sm">
-          <Text fw="bold" c="text-secondary">
+        <Group gap="sm" align="baseline" wrap="nowrap">
+          <Text fw="bold" c="text-secondary" flex="none">
             Examples
           </Text>
-          {EXAMPLES.map((candidate) => (
-            <Tooltip
-              key={candidate.id}
-              label={candidate.hint}
-              maw="24rem"
-              multiline
-              openDelay={300}
-            >
-              <Button
-                size="sm"
-                variant={candidate.id === example?.id ? "filled" : "default"}
-                onClick={() => open(`${EXAMPLE}${candidate.id}`)}
-              >
-                {candidate.name}
-              </Button>
-            </Tooltip>
-          ))}
+          <Stack gap="xs">
+            {EXAMPLE_ROWS.map((row, index) => (
+              <Group key={index} gap="sm">
+                {row.map((candidate) => (
+                  <Tooltip
+                    key={candidate.id}
+                    label={candidate.hint}
+                    maw="24rem"
+                    multiline
+                    openDelay={300}
+                  >
+                    <Button
+                      size="sm"
+                      variant={
+                        candidate.id === example?.id ? "filled" : "default"
+                      }
+                      onClick={() => open(`${EXAMPLE}${candidate.id}`)}
+                    >
+                      {candidate.name}
+                    </Button>
+                  </Tooltip>
+                ))}
+              </Group>
+            ))}
+          </Stack>
         </Group>
         <Group gap="sm" wrap="nowrap">
           <SegmentedControl
@@ -418,6 +435,11 @@ export function ExtendedMappingPrototype() {
           </Text>
         )}
       </Box>
+      {example && view === "metric" && (
+        <Box mt="lg" mb="xl">
+          <ExampleDiagram example={example} />
+        </Box>
+      )}
     </Stack>
   );
 }
@@ -821,9 +843,19 @@ function EmbeddedExplorer({
     previewSeries.length > 0 &&
     previewSeries.every(({ data }) => datasetContainsNoResults(data));
 
-  const components = pillsOf(draft, resolver);
-  // One term has nothing to match: its place goes to the chart.
-  const isSingleTerm = components.length === 1;
+  const components = pillsOf(draft, resolver).map(withAuthorNames);
+  const [firstTerm] = components;
+  // One term, or several with the very same dimensions like three measures of
+  // one table, have nothing to match: the mapping's place goes to the chart.
+  const hasNothingToMatch =
+    firstTerm != null &&
+    components.every(
+      ({ dimensions }) =>
+        dimensions.length === firstTerm.dimensions.length &&
+        dimensions.every(
+          ({ id }, index) => id === firstTerm.dimensions[index]?.id,
+        ),
+    );
   const preview = hasNoResults ? (
     <Stack role="status" ta="center" gap="xs" py="lg">
       <Text fw="bold">No results</Text>
@@ -835,7 +867,7 @@ function EmbeddedExplorer({
     <Stack
       className={PreviewS.frame}
       data-display={viewerState.activeDimensionBreakout?.display}
-      data-size={isSingleTerm ? "large" : undefined}
+      data-size={hasNothingToMatch ? "large" : undefined}
       gap={0}
     >
       <ExplorerBody />
@@ -870,7 +902,7 @@ function EmbeddedExplorer({
         </Box>
         <Flex flex="1 1 auto" mih={0} mx="-xl" mt="md" align="stretch">
           <Box flex="1 1 0" miw={0} h="100%">
-            {isSingleTerm ? (
+            {hasNothingToMatch ? (
               <Box h="100%" px="xl" pb="xl">
                 {preview}
               </Box>
@@ -902,11 +934,12 @@ function EmbeddedExplorer({
             pb="lg"
             style={{ borderLeft: "1px solid var(--mb-color-border-neutral)" }}
           >
-            {!isSingleTerm && preview}
+            {!hasNothingToMatch && preview}
             <DimensionsPanel
               previewRequest={previewRequest}
               compact
-              startsOverTime={isSingleTerm}
+              startsOverTime={hasNothingToMatch}
+              canRestore={hasNothingToMatch}
               components={components}
               matching={matching}
               onChange={onChangeMatching}

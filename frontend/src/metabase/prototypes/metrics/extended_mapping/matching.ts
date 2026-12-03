@@ -16,6 +16,8 @@ export type Matching = {
   links: Record<string, string>[];
   /** Automatic matches the author took apart. */
   undone: string[];
+  /** The names the author gave, by the match's key. */
+  names?: Record<string, string>;
 };
 
 export const EMPTY_MATCHING: Matching = { links: [], undone: [] };
@@ -31,7 +33,19 @@ export type Match = {
   linkIndex?: number;
   /** Every component has a member, so it's a dimension of the metric. */
   isComplete: boolean;
+  /** Its members, as one string: the same for as long as they are. */
+  key: string;
+  /** The name its author gave it. */
+  customName?: string;
 };
+
+type UnnamedMatch = Omit<Match, "key" | "customName">;
+
+const keyOf = ({ members }: UnnamedMatch) =>
+  Object.entries(members)
+    .map(([componentId, member]) => `${componentId}:${member.id}`)
+    .sort()
+    .join("|");
 
 export type MatchResult = {
   matches: Match[];
@@ -47,7 +61,7 @@ export function matchDimensions(
   const automatic = combined.mapped
     .filter((dimension) => !matching.undone.includes(dimension.id))
     .map(
-      (dimension): Match => ({
+      (dimension): UnnamedMatch => ({
         id: dimension.id,
         name: dimension.label,
         kind: dimension.kind,
@@ -66,7 +80,7 @@ export function matchDimensions(
       Object.entries(members).map(([id, own]) => `${id}:${own.id}`),
     ),
   );
-  const manual = matching.links.flatMap((link, linkIndex): Match[] => {
+  const manual = matching.links.flatMap((link, linkIndex): UnnamedMatch[] => {
     // A link outlives the formula: keep what the components still have.
     const members = components.flatMap((component) => {
       const own = component.dimensions.find(
@@ -94,7 +108,11 @@ export function matchDimensions(
   });
 
   return {
-    matches: [...automatic, ...manual],
+    matches: [...automatic, ...manual].map((match) => {
+      const key = keyOf(match);
+      const customName = matching.names?.[key];
+      return { ...match, key, customName, name: customName ?? match.name };
+    }),
     isPassThrough:
       matching.undone.length === 0 &&
       combined.suggested.length === 0 &&
@@ -141,6 +159,40 @@ export const removeMatch = (matching: Matching, match: Match): Matching =>
         links: matching.links.filter((_, index) => index !== match.linkIndex),
       };
 
+/** Automatic matches the author removed, whose dimensions aren't matched elsewhere since. */
+export function removedMatches(
+  components: Component[],
+  matching: Matching,
+): Match[] {
+  const { matches } = matchDimensions(components, matching);
+  return matchDimensions(components, EMPTY_MATCHING).matches.filter(
+    (match) =>
+      matching.undone.includes(match.id) &&
+      Object.entries(match.members).every(
+        ([componentId, member]) => !matchOf(matches, componentId, member.id),
+      ),
+  );
+}
+
+/** Names the dimension; an empty name goes back to the one it had. */
+export function renameMatch(
+  matching: Matching,
+  match: Match,
+  name: string,
+): Matching {
+  const { [match.key]: _, ...others } = matching.names ?? {};
+  const trimmed = name.trim();
+  return {
+    ...matching,
+    names: trimmed ? { ...others, [match.key]: trimmed } : others,
+  };
+}
+
+export const restoreMatch = (matching: Matching, match: Match): Matching => ({
+  ...matching,
+  undone: matching.undone.filter((id) => id !== match.id),
+});
+
 /** Move the dragged dimension into the target's mapping, or extend its own. */
 export function connectDimensions(
   matching: Matching,
@@ -178,6 +230,7 @@ export function connectDimensions(
     [to.componentId]: to.dimensionId,
   });
   return {
+    ...matching,
     links,
     undone: [
       ...matching.undone,
