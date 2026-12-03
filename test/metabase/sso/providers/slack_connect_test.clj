@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.auth-identity.provider :as provider]
+   [metabase.sso.core :as sso]
    [metabase.sso.oidc.discovery :as oidc.discovery]
    [metabase.sso.oidc.state :as oidc.state]
    [metabase.sso.oidc.tokens :as oidc.tokens]
@@ -229,7 +230,7 @@
                 result (auth-identity/login! :provider/slack-connect request)]
             (is (true? (:success? result)) "Login should succeed")
             (is (nil? (:session result)) "Result should not contain a session")
-            (is (nil? (:user result)) "Result should not contain a user (dissoc'd by :after method)")
+            (is (nil? (:user result)) "Result should not contain a user")
             (is (= initial-session-count (t2/count :model/Session :user_id (:id user)))
                 "No new session should be created in the database")))))))
 
@@ -385,6 +386,44 @@
               ;; Verify no new session was created
               (is (= initial-session-count (t2/count :model/Session :user_id (:id user)))
                   "No new session should be created"))))))))
+
+(deftest link-only-mode-stamps-authenticated-user-identity-test
+  (testing "Link-only mode stamps signing secret version on authenticated user's link when Slack email belongs to another user"
+    (mt/with-temporary-setting-values
+      [slack-connect-enabled true
+       slack-connect-client-id "test-client-id"
+       slack-connect-client-secret "test-secret"
+       slack-connect-authentication-mode "link-only"
+       slack-connect-signing-secret-version 1]
+      (mt/with-temp [:model/User user {:email "link-only-current@example.com"}
+                     :model/User _    {:email "link-only-deactivated@example.com" :is_active false}]
+        (mt/with-dynamic-fn-redefs [oidc.discovery/discover-oidc-configuration
+                                    (fn [_issuer] slack-discovery-doc)
+                                    oidc.state/validate-oidc-callback
+                                    (fn [_request _state _provider & _opts]
+                                      {:valid? true
+                                       :nonce "test-nonce"
+                                       :redirect "/"})
+                                    http/post
+                                    (fn [_url _opts]
+                                      {:status 200
+                                       :body {:id_token "valid-token"
+                                              :access_token "access-token-123"}})
+                                    oidc.tokens/validate-id-token
+                                    (fn [_token _config _nonce]
+                                      {:valid? true
+                                       :claims {:sub "U_LINK_DEACTIVATED"
+                                                :iss "https://slack.com"
+                                                :aud "test-client-id"
+                                                :email "link-only-deactivated@example.com"}})]
+          (let [result (auth-identity/login! :provider/slack-connect
+                                             {:code "test-code"
+                                              :state "test-state"
+                                              :redirect-uri "https://metabase.example.com/auth/sso/slack-connect/callback"
+                                              :authenticated-user (delay user)
+                                              :device-info {:device_id "test-device" :device_description "Test Device" :ip_address "127.0.0.1" :embedded false :token_exchange false}})]
+            (is (true? (:success? result)))
+            (is (= "active" (sso/slack-account-status (:id user))))))))))
 
 ;;; -------------------------------------------------- Settings Validation Tests --------------------------------------------------
 

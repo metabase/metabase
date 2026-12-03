@@ -439,6 +439,7 @@ const STRING = defineClauses(
           type: "number",
           description: t`The number of characters to return.`,
           example: 10,
+          optional: true,
         },
       ],
       docsPage: "substring",

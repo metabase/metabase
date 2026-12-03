@@ -21,38 +21,38 @@
   (analytics.core/setup!)
   -)
 
-(defn- finished-count [system path engine outcome]
+(defn- finished-count [system path outcome]
   (mt/metric-value system :metabase-query-processor-pivot/queries-finished
-                   {:path path, :engine engine, :outcome outcome}))
+                   {:path path, :outcome outcome}))
 
-(defn- duration-sum [system path engine outcome]
+(defn- duration-sum [system path outcome]
   (:sum (mt/metric-value system :metabase-query-processor-pivot/query-duration-ms
-                         {:path path, :engine engine, :outcome outcome})))
+                         {:path path, :outcome outcome})))
 
 (deftest with-pivot-timing-success-test
   (testing "success records :outcome \"success\""
     (mt/with-prometheus-system! [_ system]
       (is (= :ok
-             (pivot.metrics/with-pivot-timing ["native-pivot-query" "postgres"]
+             (pivot.metrics/with-pivot-timing ["native-pivot-query"]
                (Thread/sleep 5)
                :ok)))
-      (is (prometheus-test/approx= 1 (finished-count system "native-pivot-query" "postgres" "success")))
-      (is (pos? (duration-sum system "native-pivot-query" "postgres" "success"))))))
+      (is (prometheus-test/approx= 1 (finished-count system "native-pivot-query" "success")))
+      (is (pos? (duration-sum system "native-pivot-query" "success"))))))
 
 (deftest with-pivot-timing-error-test
   (testing "exception rethrown and recorded as :outcome \"error\""
     (mt/with-prometheus-system! [_ system]
       (is (thrown-with-msg? Exception #"boom"
-                            (pivot.metrics/with-pivot-timing ["native-pivot-query" "postgres"]
+                            (pivot.metrics/with-pivot-timing ["native-pivot-query"]
                               (throw (ex-info "boom" {})))))
-      (is (prometheus-test/approx= 1 (finished-count system "native-pivot-query" "postgres" "error")))
-      (is (prometheus-test/approx= 0 (finished-count system "native-pivot-query" "postgres" "success"))))))
+      (is (prometheus-test/approx= 1 (finished-count system "native-pivot-query" "error")))
+      (is (prometheus-test/approx= 0 (finished-count system "native-pivot-query" "success"))))))
 
 (deftest record-pre-dispatch-failure-test
-  (testing "`record-pre-dispatch-failure!` records an error under path = engine = \"unknown\""
+  (testing "`record-pre-dispatch-failure!` records an error under path = \"unknown\""
     (mt/with-prometheus-system! [_ system]
       (pivot.metrics/record-pre-dispatch-failure!)
-      (is (prometheus-test/approx= 1 (finished-count system "unknown" "unknown" "error"))))))
+      (is (prometheus-test/approx= 1 (finished-count system "unknown" "error"))))))
 
 (deftest with-pivot-timing-timeout-test
   (testing "known timeout sentinels on the canceled chan record :outcome \"timeout\""
@@ -60,20 +60,20 @@
                       :metabase.metabot.query-execution/timed-out]]
       (testing (str "sentinel " sentinel)
         (mt/with-prometheus-system! [_ system]
-          (pivot.metrics/with-pivot-timing ["multi-query" "h2"]
+          (pivot.metrics/with-pivot-timing ["multi-query"]
             (a/>!! qp.pipeline/*canceled-chan* sentinel)
             nil)
-          (is (prometheus-test/approx= 1 (finished-count system "multi-query" "h2" "timeout")))
-          (is (prometheus-test/approx= 0 (finished-count system "multi-query" "h2" "success"))))))))
+          (is (prometheus-test/approx= 1 (finished-count system "multi-query" "timeout")))
+          (is (prometheus-test/approx= 0 (finished-count system "multi-query" "success"))))))))
 
 (deftest with-pivot-timing-canceled-test
   (testing "a value on the canceled chan not known to be timeout records :outcome \"canceled\""
     (mt/with-prometheus-system! [_ system]
-      (pivot.metrics/with-pivot-timing ["multi-query" "h2"]
+      (pivot.metrics/with-pivot-timing ["multi-query"]
         (a/>!! qp.pipeline/*canceled-chan* :metabase.query-processor.pipeline/cancel)
         nil)
-      (is (prometheus-test/approx= 1 (finished-count system "multi-query" "h2" "canceled")))
-      (is (prometheus-test/approx= 0 (finished-count system "multi-query" "h2" "success"))))))
+      (is (prometheus-test/approx= 1 (finished-count system "multi-query" "canceled")))
+      (is (prometheus-test/approx= 0 (finished-count system "multi-query" "success"))))))
 
 (deftest setting-enabled-gauge-initial-value-test
   (testing "`initial-value` reads the current setting (seeds the gauge at system startup)"
@@ -101,7 +101,7 @@
                  result (qp.pivot/run-pivot-query query)]
              (is (=? {:status :failed, :error #"simulated driver failure"} result)
                  "catch-exceptions should turn the exception into an error response")
-             (is (prometheus-test/approx= 1 (finished-count system "multi-query" "h2" "error"))
+             (is (prometheus-test/approx= 1 (finished-count system "multi-query" "error"))
                  "timing wrap should record :outcome \"error\" before catch-exceptions swallows the throw")
-             (is (prometheus-test/approx= 0 (finished-count system "multi-query" "h2" "success"))
+             (is (prometheus-test/approx= 0 (finished-count system "multi-query" "success"))
                  "the failure should not be misreported as success"))))))))

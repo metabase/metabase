@@ -126,6 +126,7 @@
     :model/QueryTable
     :model/RecentViews
     :model/ReplacementRun
+    :model/RemoteSyncObject
     :model/RemoteSyncTask
     :model/RemoteSyncWorktree
     :model/RemoteSyncWorktreeUser

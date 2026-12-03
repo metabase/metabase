@@ -1351,7 +1351,7 @@
   (testing "field_refs in the result metadata should match the 'traditional' legacy shape the FE expects, or it will break"
     ;; (This is calculated by [[metabase.lib.metadata.result-metadata/super-broken-legacy-field-ref]])
     ;;
-    ;; `e2e/test/scenarios/visualizations-tabular/pivot_tables.cy.spec.js` will break if the `field_ref`s don't come
+    ;; `e2e/test/scenarios/visualizations/tabular/pivot_tables.cy.spec.ts` will break if the `field_ref`s don't come
     ;; back in this EXACT shape =(, see [[metabase.query-processor.middleware.annotate/fe-friendly-legacy-ref]]
     ;;
     ;; `:limit 1` applies per subquery under multi-query but only once under the single-query paths, so row
@@ -1377,7 +1377,7 @@
 
 (deftest ^:parallel fe-friendly-legacy-field-refs-test-2
   (testing "field_refs in the result metadata should preserve :base-type if it was specified for some reason, otherwise FE will break"
-    ;; `e2e/test/scenarios/visualizations-tabular/pivot_tables.cy.spec.js` will break if the `field_ref`s don't come
+    ;; `e2e/test/scenarios/visualizations/tabular/pivot_tables.cy.spec.ts` will break if the `field_ref`s don't come
     ;; back in this EXACT shape =(, see [[metabase.query-processor.middleware.annotate/fe-friendly-legacy-ref]]
     (let [query (merge (mt/mbql-query orders
                          {:aggregation  [[:count]]
@@ -1819,3 +1819,34 @@
           (let [first-detail (first (filter #(zero? (nth % 2)) rows))]
             (is (string? (first first-detail))
                 (str "first detail row: " (pr-str first-detail)))))))))
+
+(deftest pivot-query-without-last-stage-breakouts-has-no-pivot-grouping-column-test
+  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
+    (testing "pivot query whose last stage only filters aggregated previous stage does not return pivot-grouping (#79651)"
+      (let [mp        (mt/metadata-provider)
+            query     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                          (lib/aggregate (lib/count))
+                          (lib/breakout (lib.metadata/field mp (mt/id :orders :user_id)))
+                          (lib/breakout (lib.metadata/field mp (mt/id :orders :product_id)))
+                          lib/append-stage)
+            count-col (m/find-first #(= (:name %) "count") (lib/filterable-columns query))
+            query     (lib/filter query (lib/> count-col 0))]
+        (doseq [native? [false true]]
+          (testing (str "use-native-pivot-tables = " native?)
+            (mt/with-temporary-setting-values [use-native-pivot-tables native?]
+              (let [result (qp.pivot/run-pivot-query (qp.core/userland-query (assoc query :pivot-rows [] :pivot-cols [])))]
+                (is (= :completed (:status result)))
+                (is (not (some #{"pivot-grouping"} (map :name (mt/cols result)))))))))))))
+
+(deftest pivot-query-with-only-aggregations-keeps-pivot-grouping-column-test
+  (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
+    (testing "multi-query pivot of aggregation-only query keeps pivot-grouping as its first column"
+      (qp.pivot.test-util/with-multi-query-pivot!
+        (let [mp     (mt/metadata-provider)
+              query  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/aggregate (lib/count))
+                         (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :orders :total)))))
+              result (qp.pivot/run-pivot-query (qp.core/userland-query (assoc query :pivot-rows [] :pivot-cols [])))]
+          (is (= :completed (:status result)))
+          (is (= ["pivot-grouping" "count" "sum"] (map :name (mt/cols result))))
+          (is (= [0] (map first (mt/rows result)))))))))

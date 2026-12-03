@@ -61,6 +61,31 @@
           (query-execution/execute-page! (assoc (venues-query 1) :info link) 1 :metabot)))
       (is (= {} (select-keys @info (keys link)))))))
 
+(deftest execute-dashcard-page-info-option-test
+  (testing "a dashboard card's run carries the :info option's link beside the card's own :info"
+    (let [info (atom nil)
+          link {:metabot-conversation-id "0d3a6f0e-5f0b-4a53-8f2e-2f3c9b0f6f11"
+                :metabot-message-id      42
+                :metabot-tool-call-id    "call-7"}
+          mp   (lib-be/application-database-metadata-provider (mt/id))
+          q    (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (mt/with-temp [:model/Card          card      {:dataset_query q}
+                     :model/Dashboard     dashboard {}
+                     :model/DashboardCard dashcard  {:dashboard_id (:id dashboard), :card_id (:id card)}]
+        (mt/with-dynamic-fn-redefs [qp/process-query (fn [query & _]
+                                                       (reset! info (:info query))
+                                                       {:status :completed, :data {:cols [], :rows []}})]
+          (mt/with-current-user (mt/user->id :rasta)
+            (query-execution/execute-dashcard-page! {:dashboard  dashboard
+                                                     :dashcard   dashcard
+                                                     :card       card
+                                                     :parameters []}
+                                                    1 :metabot {:info (assoc link :card-id 1)})))
+        (is (=? (merge link {:card-id      (:id card)
+                             :dashboard-id (:id dashboard)
+                             :context      :metabot})
+                @info))))))
+
 (deftest execute-page-failure-is-an-agent-error-test
   (mt/with-current-user (mt/user->id :rasta)
     (let [captured (atom nil)]
