@@ -157,6 +157,19 @@
       (when saved-test
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
+(defn assoc-can-query
+  "Each of the saved `tests` with under `k` whether the current user may run it: they may run its subject, as the
+  subject's `:can_query` says, and native SQL against the subject's Database, which `subject->database-id` gives and
+  which no one may when it is nil."
+  [tests k {:keys [subject-key subjects subject->database-id]}]
+  (let [native-ids (query-perms/native-query-database-ids (into [] (keep subject->database-id) subjects))]
+    (assoc-subject-answers tests k
+                           {:subject-key   subject-key
+                            :subjects      subjects
+                            :subject-k     :can_query
+                            :subject-check #(and (mi/can-query? %)
+                                                 (contains? native-ids (subject->database-id %)))})))
+
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
   `subjects` of all the tests loaded together, the subject of a test being the one whose id its `subject-key` holds,
@@ -186,18 +199,14 @@
                             :subject-check #(and (not read-only?) (mi/can-write? %))})))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTest :can_query]
-  "Add whether the current user may run each transform test: they may run its transform, as its `:can_query` says, and
-  native SQL against the transform's source Database, which no one may when it has none, loading the transforms at
-  once."
+  "Add whether the current user may run each transform test, as [[assoc-can-query]] answers it for its transform's
+  source Database, loading the transforms at once."
   [_model k transform-tests]
-  (let [transforms (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))
-        native-ids (query-perms/native-query-database-ids (into [] (keep transforms-base.i/source-db-id) transforms))]
-    (assoc-subject-answers transform-tests k
-                           {:subject-key   :transform_id
-                            :subjects      transforms
-                            :subject-k     :can_query
-                            :subject-check #(and (mi/can-query? %)
-                                                 (contains? native-ids (transforms-base.i/source-db-id %)))})))
+  (assoc-can-query transform-tests k
+                   {:subject-key          :transform_id
+                    :subjects             (data-testing.db/transforms
+                                           (into [] (comp (keep :transform_id) (distinct)) transform-tests))
+                    :subject->database-id transforms-base.i/source-db-id}))
 
 (defmethod mi/can-create? :model/TransformTest
   [_model instance]

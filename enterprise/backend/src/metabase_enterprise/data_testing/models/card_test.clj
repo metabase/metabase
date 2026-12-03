@@ -16,7 +16,6 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.query-permissions.core :as query-perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
@@ -73,19 +72,15 @@
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/CardTest :can_query]
-  "Add whether the current user may run each card test: they may run its card, as its `:can_query` says, and native
-  SQL against the Database of the card's query, which no one may when the card has no query, loading the cards at
-  once."
+  "Add whether the current user may run each card test, as [[data-testing.models/assoc-can-query]] answers it for the
+  Database of its card's query, loading the cards at once."
   [_model k card-tests]
-  (let [cards      (data-testing.db/cards-by-ids (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))
-        native-ids (query-perms/native-query-database-ids (into [] (keep card-database-id) cards))]
-    (vec (data-testing.models/assoc-subject-answers
-          card-tests k
-          {:subject-key   :card_id
-           :subjects      cards
-           :subject-k     :can_query
-           :subject-check #(and (mi/can-query? %)
-                                (contains? native-ids (card-database-id %)))}))))
+  (vec (data-testing.models/assoc-can-query
+        card-tests k
+        {:subject-key          :card_id
+         :subjects             (data-testing.db/cards-by-ids
+                                (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))
+         :subject->database-id card-database-id})))
 
 (defmethod mi/can-create? :model/CardTest
   [_model instance]
