@@ -27,7 +27,7 @@ runs:
     # Anything headed for master runs master's own sources, so a PR can test its own changes.
     - name: Fetch ci-conductor sources from master
       if: ${{ github.base_ref != 'master' && github.ref_name != 'master' }}
-      uses: useblacksmith/checkout@v1
+      uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       with:
         repository: metabase/metabase
         ref: master

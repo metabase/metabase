@@ -24,14 +24,14 @@ on:
 
 jobs:
   setup:
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 5
     outputs:
       build_editions: ${{ steps.matrix.outputs.build_editions }}
       java_version: ${{ steps.dependencies.outputs.java_version }}
       node_version: ${{ steps.dependencies.outputs.node_version }}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
 
       - name: Check for existing EE uberjar
         id: check-ee
@@ -90,7 +90,7 @@ jobs:
     needs: [setup]
     if: ${{ needs.setup.outputs.build_editions != '[]' }}
     name: build (${{ matrix.edition }})
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 20
     strategy:
       matrix:
@@ -105,7 +105,7 @@ jobs:
       EMIT_BUNDLE_STATS: ${{ (github.ref_name == 'master' || startsWith(github.ref_name, 'release-') || github.event_name == 'pull_request') && 'true' || 'false' }}
     steps:
       - name: Check out the code
-        uses: useblacksmith/checkout@v1
+        uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
         with:
           ref: ${{ inputs.commit }}
       - name: Prepare front-end environment

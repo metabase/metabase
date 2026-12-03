@@ -1,0 +1,155 @@
+name: 'Dynamic Checkout'
+description: 'Shadows actions/checkout so we can dynamically switch between Github default and Blacksmith checkout depending on runner type.'
+inputs:
+  repository:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: ${{ github.repository }}
+  ref:
+    description: 'Passed to the checkout action.'
+    required: false
+  token:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: ${{ github.token }}
+  ssh-key:
+    description: 'Passed to the checkout action.'
+    required: false
+  ssh-known-hosts:
+    description: 'Passed to the checkout action.'
+    required: false
+  ssh-strict:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'true'
+  ssh-user:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'git'
+  persist-credentials:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'true'
+  path:
+    description: 'Passed to the checkout action.'
+    required: false
+  clean:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'true'
+  filter:
+    description: 'Passed to the checkout action.'
+    required: false
+  sparse-checkout:
+    description: 'Passed to the checkout action.'
+    required: false
+  sparse-checkout-cone-mode:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'true'
+  fetch-depth:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: '1'
+  fetch-tags:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'false'
+  show-progress:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'true'
+  lfs:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'false'
+  submodules:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'false'
+  set-safe-directory:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'true'
+  github-server-url:
+    description: 'Passed to the checkout action.'
+    required: false
+  allow-unsafe-pr-checkout:
+    description: 'Passed to the checkout action.'
+    required: false
+    default: 'false'
+
+outputs:
+  ref:
+    description: 'The branch, tag or SHA that was checked out'
+    value: ${{ steps.github.outputs.ref || steps.blacksmith.outputs.ref }}
+  commit:
+    description: 'The commit SHA that was checked out'
+    value: ${{ steps.github.outputs.commit || steps.blacksmith.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Detect runner type
+      id: runner
+      shell: bash
+      run: |
+        if [ -n "${BLACKSMITH_VM_ID:-}" ]; then
+          echo "type=blacksmith" >> "$GITHUB_OUTPUT"
+        else
+          echo "type=github" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: actions/checkout
+      id: github
+      if: steps.runner.outputs.type == 'github'
+      uses: actions/checkout@v7
+      with:
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        token: ${{ inputs.token }}
+        ssh-key: ${{ inputs.ssh-key }}
+        ssh-known-hosts: ${{ inputs.ssh-known-hosts }}
+        ssh-strict: ${{ inputs.ssh-strict }}
+        ssh-user: ${{ inputs.ssh-user }}
+        persist-credentials: ${{ inputs.persist-credentials }}
+        path: ${{ inputs.path }}
+        clean: ${{ inputs.clean }}
+        filter: ${{ inputs.filter }}
+        sparse-checkout: ${{ inputs.sparse-checkout }}
+        sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
+        fetch-depth: ${{ inputs.fetch-depth }}
+        fetch-tags: ${{ inputs.fetch-tags }}
+        show-progress: ${{ inputs.show-progress }}
+        lfs: ${{ inputs.lfs }}
+        submodules: ${{ inputs.submodules }}
+        set-safe-directory: ${{ inputs.set-safe-directory }}
+        github-server-url: ${{ inputs.github-server-url }}
+        allow-unsafe-pr-checkout: ${{ inputs.allow-unsafe-pr-checkout }}
+
+    - name: useblacksmith/checkout
+      id: blacksmith
+      if: steps.runner.outputs.type == 'blacksmith'
+      uses: useblacksmith/checkout@v1
+      with:
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        token: ${{ inputs.token }}
+        ssh-key: ${{ inputs.ssh-key }}
+        ssh-known-hosts: ${{ inputs.ssh-known-hosts }}
+        ssh-strict: ${{ inputs.ssh-strict }}
+        ssh-user: ${{ inputs.ssh-user }}
+        persist-credentials: ${{ inputs.persist-credentials }}
+        path: ${{ inputs.path }}
+        clean: ${{ inputs.clean }}
+        filter: ${{ inputs.filter }}
+        sparse-checkout: ${{ inputs.sparse-checkout }}
+        sparse-checkout-cone-mode: ${{ inputs.sparse-checkout-cone-mode }}
+        fetch-depth: ${{ inputs.fetch-depth }}
+        fetch-tags: ${{ inputs.fetch-tags }}
+        show-progress: ${{ inputs.show-progress }}
+        lfs: ${{ inputs.lfs }}
+        submodules: ${{ inputs.submodules }}
+        set-safe-directory: ${{ inputs.set-safe-directory }}
+        github-server-url: ${{ inputs.github-server-url }}
+        allow-unsafe-pr-checkout: ${{ inputs.allow-unsafe-pr-checkout }}

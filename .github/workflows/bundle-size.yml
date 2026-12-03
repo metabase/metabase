@@ -26,12 +26,12 @@ jobs:
       ${{ github.event_name == 'pull_request'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
     continue-on-error: true
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 20
     env:
       BUNDLE_SIZE_THRESHOLD_PERCENT: 2
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - uses: ./.github/actions/bundle-size-check
         id: compare
         with:

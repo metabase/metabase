@@ -29,7 +29,7 @@ on:
       runner:
         required: false
         type: string
-        default: blacksmith-2vcpu-ubuntu-2604
+        default: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
       total_chunks: # number of chunks
         required: false
         type: number
@@ -87,7 +87,7 @@ jobs:
       CYPRESS_MB_PRO_CLOUD_TOKEN: ${{ secrets.STAGING_MB_PRO_CLOUD_TOKEN }}
       CYPRESS_MB_PRO_SELF_HOSTED_TOKEN: ${{ secrets.STAGING_MB_PRO_SELF_HOSTED_TOKEN }}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
         with:
           submodules: true
           token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
