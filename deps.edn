@@ -86,6 +86,9 @@
                                              :git/sha "ffc4edc482c057cd9412c62f018a41e9140c618b"
                                              :git/url "https://github.com/eerohele/pp"}
   io.github.metabase/macaw                  {:mvn/version "0.2.36"}             ; Parse native SQL queries
+  ;; Switch back to clojurewerkz/quartzite once it publishes this upgrade.
+  ;; The fork ships the same source its maintainer merged upstream as a collaborator.
+  ;; https://github.com/michaelklishin/quartzite/pull/49
   io.github.vincentjames501/quartzite       {:mvn/version "2.3.0"}              ; scheduling library
   ;; OpenTelemetry: every artifact pinned to ONE version. clj-otel 0.2.10 pulls 1.54.1, while drivers pull
   ;; newer SDKs (Snowflake via google-cloud-storage), and a mixed SDK/exporter set fails with
