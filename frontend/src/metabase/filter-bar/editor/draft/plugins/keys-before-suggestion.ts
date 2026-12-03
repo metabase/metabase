@@ -1,10 +1,12 @@
 import { type Editor, Extension } from "@tiptap/core";
+import { NodeSelection } from "@tiptap/pm/state";
 
 import type { ExtensionContext } from "../../extensions";
+import { isPillNode } from "../../nodes/types";
 import {
   advanceValues,
   commitDraft,
-  editSelectedPill,
+  editPill,
   removeLastValue,
 } from "../actions";
 import { findDraftAt, readDraft } from "../read";
@@ -14,6 +16,15 @@ import { finishPartEdit } from "./keys";
 const finishPartEditAtCaret = (editor: Editor) => {
   const draft = findDraftAt(editor.state.selection.$from);
   return draft ? finishPartEdit(editor, draft) : false;
+};
+
+const editSelectedPill = <F>(context: ExtensionContext<F>, editor: Editor) => {
+  const { selection } = editor.state;
+  return (
+    selection instanceof NodeSelection &&
+    isPillNode(selection.node) &&
+    editPill(context, editor, selection.from)
+  );
 };
 
 // Keyboard shortcuts that apply *before* the suggestions extension

@@ -1,5 +1,4 @@
 import type { Editor, Range } from "@tiptap/core";
-import { NodeSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
@@ -280,14 +279,4 @@ export const editPill = <F>(
     },
     step,
   );
-};
-
-export const editSelectedPill = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-) => {
-  const { selection } = editor.state;
-  const isPillSelected =
-    selection instanceof NodeSelection && isPillNode(selection.node);
-  return isPillSelected && editPill(context, editor, selection.from);
 };
