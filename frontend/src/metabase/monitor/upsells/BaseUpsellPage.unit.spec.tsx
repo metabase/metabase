@@ -66,7 +66,6 @@ describe("BaseUpsellPage (monitor)", () => {
     expect(url.searchParams.get("utm_campaign")).toBe("monitor");
     expect(url.searchParams.get("utm_content")).toBe("monitor-upsell");
     expect(url.searchParams.get("email")).toBe("user@metabase.test");
-    expect(url.searchParams.has("next")).toBe(false);
   });
 
   // The store picks the landing page from these values

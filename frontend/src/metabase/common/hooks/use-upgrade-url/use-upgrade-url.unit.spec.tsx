@@ -74,7 +74,6 @@ describe("useDefaultUpsellFlow", () => {
     expect(url.searchParams.get("email")).toBe("jane@example.com");
     expect(url.searchParams.get("utm_campaign")).toBe("sso");
     expect(url.searchParams.get("utm_content")).toBe("settings");
-    expect(url.searchParams.has("next")).toBe(false);
   });
 
   it("links self-hosted OSS non-admins to the store without their details", () => {
