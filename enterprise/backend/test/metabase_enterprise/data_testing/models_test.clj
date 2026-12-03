@@ -2,7 +2,7 @@
   "Transform testing model behavior: TransformTest column transforms and deletion, plus the
   DataTestRun heartbeat and terminal-state lifecycle."
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.models :as data-testing.models]
@@ -17,12 +17,14 @@
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.query-permissions.core :as query-perms]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms.models.transform :as transform]
    [toucan2.core :as t2])
@@ -30,6 +32,8 @@
    (java.time OffsetDateTime ZoneOffset)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 ;;; ------------------------------------------------ Fixtures ------------------------------------------------
 
@@ -564,6 +568,18 @@
             :name     (str "NATIVE_DB_TARGET_" i)
             :database db-id}})
 
+(defn- mbql-transform
+  "Attributes of a transform whose source is an MBQL query of the Table `table-id` of the Database `db-id`, writing
+  table number `i`."
+  [db-id table-id i]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    {:source {:type  :query
+              :query (lib/query mp (lib.metadata/table mp table-id))}
+     :target {:type     "table"
+              :schema   "PUBLIC"
+              :name     (str "MBQL_DB_TARGET_" i)
+              :database db-id}}))
+
 (defn- native-card
   "Attributes of a card in the collection `collection-id` whose query is native SQL on the Database `db-id`."
   [collection-id db-id]
@@ -584,12 +600,13 @@
             (grant-native! (perms-group/all-users) db-id)
             (perms/set-database-permission! (perms-group/all-users) db-id :perms/transforms :yes))
           (perms/set-database-permission! (perms-group/all-users) d6 :perms/create-queries :query-builder)
-          (mt/with-temp [:model/Transform {tr1 :id} (native-transform d1 1)
-                         :model/Transform {tr2 :id} (native-transform d2 2)
-                         :model/Transform {tr3 :id} (native-transform d3 3)
-                         :model/Transform {tr4 :id} (native-transform d4 4)
-                         :model/Transform {tr5 :id} (native-transform d5 5)
-                         :model/Transform {tr6 :id} (native-transform d6 6)]
+          (mt/with-temp [:model/Table     {table-6 :id} {:db_id d6 :name "OTHER" :schema "PUBLIC" :active true}
+                         :model/Transform {tr1 :id}     (native-transform d1 1)
+                         :model/Transform {tr2 :id}     (native-transform d2 2)
+                         :model/Transform {tr3 :id}     (native-transform d3 3)
+                         :model/Transform {tr4 :id}     (native-transform d4 4)
+                         :model/Transform {tr5 :id}     (native-transform d5 5)
+                         :model/Transform {tr6 :id}     (mbql-transform d6 table-6 6)]
             (mt/with-data-analyst-role! (mt/user->id :lucky)
               (mt/with-current-user (mt/user->id :lucky)
                 (let [tests   (mapv (fn [i transform-id] (t2/instance :model/TransformTest {:id i :transform_id transform-id}))
@@ -609,7 +626,7 @@
                           beyond-own (fn [k subject-ks n]
                                        (own subject-ks n)
                                        (- (:statements (hydrate k n)) (own subject-ks n)))]
-                      (doseq [[k subject-k] [[:can_write [:can_write]] [:can_query [:can_read :can_query]]]]
+                      (doseq [[k subject-k] [[:can_write [:can_write]] [:can_query [:can_query]]]]
                         (beyond-own k subject-k 1)
                         (is (= (beyond-own k subject-k 2) (beyond-own k subject-k 6))))))
                   (testing "each test gets the answer the per-test check gave"
