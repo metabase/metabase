@@ -114,12 +114,28 @@ Only applies to table visualizations. Displays a bar for each value to show how 
 
 ### Format
 
-Lets you choose to display the number as a plain number, a percent, as a currency, or in scientific notation. Each option shows an example of how the same value would look, using the field's separator style and currency symbol:
+Lets you choose to display the number as a plain number, a percent, a currency, scientific notation, or a duration. Each option shows an example of how the same value would look, using the field's separator style and currency symbol:
 
 - `1.23` - Display as a regular number
 - `123%` - Display as a percentage
 - `$1.23` - Display with currency formatting
 - `1.23e+0` - Display in scientific notation
+- `1:02:03` - Display as a duration
+
+### Unit of duration
+
+For fields with **Format** set to duration, choose the unit of the stored numbers, from **Nanoseconds** to **Weeks**. Defaults to **Seconds**. For example, with **Minutes**, Metabase displays `62` as `1:02:00`.
+
+### Duration style
+
+For fields with **Format** set to duration, choose how to display the duration:
+
+- `1:02:03` - Hours, minutes, and seconds, like a clock. Hours keep counting past 24.
+- `1h 2m 3s` - Each unit with its abbreviation. Long durations include days, like `1d 6h 4m 5s`.
+
+### Duration precision
+
+For fields with **Format** set to duration, choose the smallest unit to display: minutes (`1:02` for 1 hour and 2 minutes), seconds (`1:02:03`), or milliseconds (`1:02:03.250`). Metabase rounds each value to this unit. Defaults to seconds.
 
 ### Currency label style
 
@@ -143,7 +159,7 @@ This gives you various options for how commas and periods are used to separate t
 
 ### Number of decimal places
 
-Forces the number to be displayed with exactly this many decimal places (from 0 to 20). Clear the field to go back to the default.
+Forces the number to be displayed with exactly this many decimal places (from 0 to 20). Clear the field to go back to the default. Durations don't have this option. Use [Duration precision](#duration-precision) instead.
 
 ### Multiply by a number
 
