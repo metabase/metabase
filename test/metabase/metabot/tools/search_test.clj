@@ -6,6 +6,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.documents.models.document :as document]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib-be.metadata.jvm :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -24,10 +25,15 @@
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
+   [metabase.test.util :as tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent Semaphore)))
+
+(set! *warn-on-reflection* true)
 
 (defn- invoke-search
   ([tool-list args] (invoke-search tool-list args nil nil))
@@ -372,38 +378,106 @@
       ;; Item 99 appears in all 5 lists at position 2, so should rank very high
       (is (= 99 (:id (first result)))))))
 
+(defn- do-with-search-turns
+  "Call `(thunk permits)` with Metabot's search turns bound to a fresh fair semaphore of `n` permits and `wait-ms`."
+  [n wait-ms thunk]
+  (let [permits (Semaphore. n true)]
+    (mc/binding @#'search/search-turns {:permits permits :wait-ms wait-ms} #(thunk permits))))
+
+(defn- term-search!
+  "Start a keyword search for `queries` on another thread."
+  [queries]
+  (future (search/search {:term-queries queries :entity-types ["question"] :limit 10 :partial-results? true})))
+
 (deftest search-concurrency-test
   (testing "searches run at most five at once across concurrent calls, and every query is still searched"
     (let [running  (atom 0)
           peak     (atom 0)
-          entered  (atom 0)
-          five-in  (promise)
           release  (promise)
           searched (atom #{})
-          queries  (fn [call] (mapv #(str "call " call " term " %) (range 6)))
-          search!  (fn [call]
-                     (future
-                       (search/search {:term-queries (queries call) :entity-types ["question"] :limit 10})))]
+          queries  (fn [call] (mapv #(str "call " call " term " %) (range 6)))]
       (mt/with-test-user :rasta
-        ;; No semantic engine, so each call sends all its queries to appdb.
-        (do-with-search-stub!
-         [:search.engine/appdb]
-         (fn [query]
-           (swap! peak max (swap! running inc))
-           (swap! searched conj query)
-           (when (= 5 (swap! entered inc))
-             (deliver five-in true))
-           ;; Hold every search until five are inside, so the overlap doesn't depend on thread scheduling.
-           (deref release 10000 nil)
-           (swap! running dec)
-           [{:id 1 :model "card" :name query}])
-         (fn []
-           (let [calls [(search! 1) (search! 2)]]
-             (is (true? (deref five-in 10000 false)))
-             (deliver release true)
-             (run! deref calls)))))
+        (do-with-search-turns
+         5 10000
+         (fn [^Semaphore permits]
+           ;; No semantic engine, so each call sends all its queries to appdb.
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (swap! peak max (swap! running inc))
+              (swap! searched conj query)
+              (deref release 10000 nil)
+              (swap! running dec)
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [calls [(term-search! (queries 1)) (term-search! (queries 2))]]
+                ;; Hold the five until a sixth is waiting for a turn, so a missing limit would let it in first.
+                (tu/poll-until 10000 (= 5 @running))
+                (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+                (is (= 5 @running))
+                (deliver release true)
+                (run! deref calls)))))))
       (is (= 5 @peak))
       (is (= (set (concat (queries 1) (queries 2))) @searched)))))
+
+(deftest search-turns-are-not-starved-test
+  (testing "a later call's search takes the next free turn, ahead of an earlier call's backlog"
+    (let [big      (mapv #(str "big " %) (range 10))
+          releases (into {} (map (juxt identity (fn [_] (promise)))) big)
+          entered  (atom [])]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         5 10000
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (swap! entered conj query)
+              (some-> (releases query) (deref 10000 nil))
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [big-call (term-search! big)]
+                (tu/poll-until 10000 (= 5 (count @entered)))
+                (let [small-call (term-search! ["small"])]
+                  (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+                  (deliver (releases (first @entered)) true)
+                  @small-call
+                  (run! #(deliver % true) (vals releases))
+                  @big-call)))))))
+      (is (= "small" (nth @entered 5))))))
+
+(deftest search-turn-timeout-test
+  (testing "a search that gets no turn in time fails as its own query, and the call keeps the other's results"
+    (let [entered (atom nil)]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         1 50
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (reset! entered query)
+              ;; Keep the only turn until the other query has queued for it and given up.
+              (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+              (tu/poll-until 10000 (zero? (.getQueueLength permits)))
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [results @(term-search! ["first" "second"])]
+                (is (= [@entered] (mapv :name results)))
+                (is (= (vec (remove #{@entered} ["first" "second"]))
+                       (:failed-queries (meta results)))))))))))))
+
+(deftest filters-only-search-takes-a-turn-test
+  (testing "a listing with no queries waits for a search turn like any other search"
+    (mt/with-test-user :rasta
+      (do-with-search-turns
+       0 50
+       (fn [_]
+         (do-with-search-stub!
+          [:search.engine/appdb]
+          (constantly [{:id 1 :model "card" :name "listed"}])
+          #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches are running"
+                                 (search/search {:entity-types ["question"] :limit 10 :filters-only? true})))))))))
 
 (deftest multi-query-total-is-deduped-not-summed-test
   (testing "under multi-query fusion, :total is the size of the deduped fused set, not the sum of

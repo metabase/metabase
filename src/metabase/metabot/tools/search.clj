@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.db :as metabot.db]
@@ -318,24 +319,24 @@
   "Most Metabot searches that run at once, across every call."
   5)
 
-(def ^:private search-wait-seconds
-  "How long a search waits for a turn before it fails. It matches the app-DB pool's checkout timeout."
-  30)
+(def ^:private search-turns
+  "Turns for running a search, as `{:permits semaphore, :wait-ms ms}`.
+  Each search holds an app-DB connection, so one limit shared by every call keeps concurrent Metabot searches from
+  taking the whole pool. A search waits at most `:wait-ms` for a turn, the app-DB pool's checkout timeout."
+  (system/mutable-component-handle ::search-turns
+                                   (constantly {:permits (Semaphore. max-concurrent-searches true)
+                                                :wait-ms 30000})))
 
-(def ^:private ^Semaphore search-permits
-  "Turns for running a search. Each search holds an app-DB connection, so one limit shared by every call keeps
-  concurrent Metabot searches from taking the whole pool. Fair, so a call with many queries can't starve the others."
-  (Semaphore. max-concurrent-searches true))
-
-(defn- with-search-permit
-  "Call `thunk` while holding one of [[search-permits]], or throw if none frees up within [[search-wait-seconds]]."
+(defn- with-search-turn
+  "Call `thunk` while holding a turn from [[search-turns]], or throw if none frees up in time."
   [thunk]
-  (if (.tryAcquire search-permits search-wait-seconds TimeUnit/SECONDS)
-    (try
-      (thunk)
-      (finally
-        (.release search-permits)))
-    (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503}))))
+  (let [{:keys [^Semaphore permits wait-ms]} @search-turns]
+    (if (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS)
+      (try
+        (thunk)
+        (finally
+          (.release permits)))
+      (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503})))))
 
 (defn- run-searches
   "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
@@ -344,13 +345,27 @@
   [search-fn search-engine all-queries]
   (let [attempt (fn [query]
                   (try
-                    {:ranked (with-search-permit #(search-fn query search-engine))}
+                    {:ranked (with-search-turn #(search-fn query search-engine))}
                     (catch Exception e
-                      {:error e})))]
+                      {:error e})))
+        queries (vec all-queries)]
     ;; Zero queries case is handled nicely by the >1 branch
-    (if (= 1 (count all-queries))
-      [(attempt (first all-queries))]
-      (mapv deref (mapv #(future (attempt %)) all-queries)))))
+    (if (= 1 (count queries))
+      [(attempt (first queries))]
+      ;; A few workers take the call's queries in turn, so a call with many queries waits for at most that many turns
+      ;; at once. The turns are handed out in order of asking, so a later call's search gets the next free turn
+      ;; instead of waiting for this call's whole backlog.
+      (let [results (object-array (count queries))
+            next-i  (atom -1)
+            work    (fn []
+                      (loop []
+                        (let [i (swap! next-i inc)]
+                          (when (< i (count queries))
+                            (aset results i (attempt (nth queries i)))
+                            (recur)))))]
+        (run! deref (mapv (fn [_] (future (work)))
+                          (range (min max-concurrent-searches (count queries)))))
+        (vec results)))))
 
 (defn- confined-collection-id
   "The collection that a search for `metabot` must stay inside, or nil. A confined metabot (embedded, or
@@ -476,7 +491,7 @@
                           (and filters-only?
                                (empty? terms)
                                (empty? phrases))
-                          [[{:ranked (ranked-fn nil nil)}]]
+                          [[{:ranked (with-search-turn #(ranked-fn nil nil))}]]
 
                           ;; Perform semantic and non-semantic search respectively, then fuse results.
                           semantic-engine
