@@ -3,6 +3,7 @@
   DataTestRun heartbeat and terminal-state lifecycle."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.models :as data-testing.models]
@@ -13,6 +14,7 @@
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
    [metabase-enterprise.sandbox.test-util :as met]
    [metabase.app-db.core :as mdb]
+   [metabase.audit-app.core :as audit]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
@@ -533,6 +535,13 @@
         (met/with-user-attributes! :rasta {"db_name" "native-destination"}
           (check-native-answers :rasta [router destination] #{router})
           (check-native-answers :crowberto [router destination] #{router destination}))))))
+
+(deftest native-query-database-ids-audit-database-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app}
+      (testing "superuser gets every Database but audit one, as query processor runs no native query on it"
+        (mt/with-current-user (mt/user->id :crowberto)
+          (is (= #{(mt/id)} (query-perms/native-query-database-ids [(mt/id) audit/audit-db-id]))))))))
 
 (deftest native-query-database-ids-statements-do-not-grow-with-databases-test
   (met/with-gtaps! {:gtaps {:venues {}}}

@@ -4,9 +4,12 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
+   [metabase.audit-app.core :as audit]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
@@ -151,6 +154,29 @@
                   (mt/user-http-request :crowberto :put 422 path {:name "Renamed"}))))
         (testing "the refused requests created and changed no test"
           (is (= before (tests))))))))
+
+(deftest card-test-of-audit-database-card-is-forbidden-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app :transforms-testing}
+      (let [mp     (lib-be/application-database-metadata-provider audit/audit-db-id)
+            view   (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+            query  (lib/query mp (lib.metadata/table mp (:id view)))
+            inputs [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
+        (mt/with-temp [:model/Card     {card-id :id} {:name "Audit users" :dataset_query query}
+                       :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
+          (let [runs #(t2/count :model/DataTestRun :test_type "card" :test_id test-id)]
+            (try
+              (testing "premise: card's query is on audit database"
+                (is (= audit/audit-db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
+              (testing "admin may not create test of it"
+                (mt/user-http-request :crowberto :post 403 "ee/card-test"
+                                      {:card_id card-id :name "My test" :inputs inputs :expectations expectations}))
+              (testing "admin may not run test of it, and refused run is not recorded"
+                (let [before (runs)]
+                  (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))
+                  (is (= before (runs)))))
+              (finally
+                (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)))))))))
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/with-premium-features #{:transforms-testing}
