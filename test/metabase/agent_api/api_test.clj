@@ -239,6 +239,12 @@
                   (mt/user-http-request :rasta :post 200 "agent/v1/search"
                                         {:term_queries ["AgentSearchTestTable"]}))))))))
 
+(deftest search-query-cap-test
+  (testing "a list of more queries than the cap is refused before any search runs"
+    (is (=? {:errors {:term_queries some?}}
+            (mt/user-http-request :rasta :post 400 "agent/v1/search"
+                                  {:term_queries (mapv #(str "query " %) (range 11))})))))
+
 (deftest search-content-types-test
   (testing "search surfaces saved questions, dashboards, and collections (not just tables/metrics/models)"
     (binding [search.ingestion/*force-sync* true]

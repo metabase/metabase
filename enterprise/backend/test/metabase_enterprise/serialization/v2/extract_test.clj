@@ -503,6 +503,15 @@
         (is (= #{(:entity_id c)}
                (ids-by-model "Collection" ser)))))))
 
+(deftest prefixed-entity-id-in-targets-test
+  (mt/with-temp [:model/Collection c {:name "Top-Level Collection"}]
+    (testing "Extracting by `eid:`-prefixed entity id, as CLI export --collection passes it, works"
+      (let [ser (extract/extract {:targets       (extract/make-targets-of-type :model/Collection
+                                                                               [(str "eid:" (:entity_id c))])
+                                  :no-settings   true
+                                  :no-data-model true})]
+        (is (contains? (ids-by-model "Collection" ser) (:entity_id c)))))))
+
 (deftest extract-single-collection-test
   (mt/with-empty-h2-app-db!
     (ts/with-temp-dpc

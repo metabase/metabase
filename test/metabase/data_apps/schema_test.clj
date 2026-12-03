@@ -72,6 +72,22 @@
                  "..\\..\\escape.js" "data_app.yaml" "./data_app.yaml"]]
       (is (not (valid? ::data-apps.schema/bundle-path bad)) (str "should reject: " (pr-str bad))))))
 
+(deftest normalize-manifest-values-test
+  (testing "names are trimmed and descriptions made one line, nil when blank"
+    (is (= "Sales" (lib/normalize ::data-apps.schema/name "  Sales  ")))
+    (is (= "Pipeline health" (lib/normalize ::data-apps.schema/description "Pipeline\n  health\n")))
+    (is (nil? (lib/normalize ::data-apps.schema/description "   "))))
+  (testing "bundle paths lose their leading `./`"
+    (is (= "dist/index.js" (lib/normalize ::data-apps.schema/bundle-path " ./dist/index.js"))))
+  (testing "hosts are lowercased without trailing slashes or duplicates, and nil is no host"
+    (is (= ["https://api.example.com" "https://*.acme.com"]
+           (lib/normalize ::data-apps.schema/allowed-hosts
+                          ["https://API.example.com/" "https://api.example.com" "https://*.ACME.com"])))
+    (is (= [] (lib/normalize ::data-apps.schema/allowed-hosts nil))))
+  (testing "values that normalize to valid ones are valid"
+    (is (valid-as-decoded? ::data-apps.schema/external-data-app
+                           {:slug "a" :name " A " :path "./i.js" :allowed_hosts ["https://API.example.com/"]}))))
+
 (deftest bundle-test
   (is (valid? ::data-apps.schema/bundle (byte-array 3)))
   (is (not (valid? ::data-apps.schema/bundle (byte-array (inc data-apps.schema/max-bundle-bytes))))))
