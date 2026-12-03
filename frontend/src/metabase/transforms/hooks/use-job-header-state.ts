@@ -18,8 +18,9 @@ export function useJobHeaderState(jobId: TransformJobId | undefined) {
   const [updateJob] = useUpdateTransformJobMutation();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
   const { transformsDatabases } = useTransformPermissions();
-  const { data: transforms, isLoading: isCheckingPermissions } =
-    useListTransformJobTransformsQuery(jobId ?? skipToken);
+  const { data: transforms } = useListTransformJobTransformsQuery(
+    jobId ?? skipToken,
+  );
 
   const readOnly = useMemo(() => {
     if (!transformsDatabases || !transforms) {
@@ -42,5 +43,5 @@ export function useJobHeaderState(jobId: TransformJobId | undefined) {
     }
   };
 
-  return { readOnly, isCheckingPermissions, onNameChange: handleNameChange };
+  return { readOnly, onNameChange: handleNameChange };
 }

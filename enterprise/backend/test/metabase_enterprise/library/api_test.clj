@@ -42,6 +42,10 @@
            (is (= "Library" (:name response)))
            (is (= ["collection"] (:here response)))
            (is (= [] (:below response))))
+         (testing "Inactive published tables do not count as content"
+           (mt/with-temp [:model/Table {table-id :id} {:display_name "Inactive Table in Data" :active false}
+                          :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id data-id}]
+             (is (= [] (:below (mt/user-http-request :crowberto :get 200 "ee/library"))))))
          (testing "With content in the library"
            (mt/with-temp [:model/Table {table-id :id} {:display_name  "Table in Data"}
                           :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id data-id}

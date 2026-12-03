@@ -4,9 +4,13 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.queries.models.card :as card]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -23,13 +27,15 @@
     (remote-sync.tu/wait-for-task! task_id)))
 
 (defn- rename-remotely!
-  "Renames `card` to `new-name` in its YAML file at the tip of `main` of the repository of `url`, as another instance
-  would."
-  [url card new-name]
-  (let [path (remote-sync.tu/entity-path! url "main" card)]
-    (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
-                                                          (str "name: " (:name card))
-                                                          (str "name: " new-name))})))
+  "Renames `card` to `new-name` in its YAML file at the tip of `branch`, `main` by default, of the repository of `url`,
+  as another instance would."
+  ([url card new-name]
+   (rename-remotely! url "main" card new-name))
+  ([url branch card new-name]
+   (let [path (remote-sync.tu/entity-path! url branch card)]
+     (remote-sync.tu/commit! url branch {path (str/replace (remote-sync.tu/read-file! url branch path)
+                                                           (str "name: " (:name card))
+                                                           (str "name: " new-name))}))))
 
 (deftest endpoints-require-superuser-test
   (doseq [path ["ee/remote-sync/is-dirty" "ee/remote-sync/dirty" "ee/remote-sync/current-task"
@@ -77,6 +83,71 @@
                                              {:remote-sync-url url :remote-sync-branch "missing"}))))
         (testing "a blank URL turns remote sync off and stops syncing collections"
           (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:remote-sync-url ""})
+          (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
+          (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection)))))))))
+
+(deftest read-only-settings-save-pull-test
+  (remote-sync.tu/with-repository [url]
+    (mt/with-temporary-setting-values [remote-sync-url         nil
+                                       remote-sync-token       nil
+                                       remote-sync-branch      nil
+                                       remote-sync-type        :read-write
+                                       remote-sync-auto-import false]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (testing "setting up read-only instance pulls its branch"
+          (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                        {:remote-sync-url url :remote-sync-type "read-only"})]
+            (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id)))))
+        (testing "saving setting that keeps repository, branch and type does not pull"
+          (is (= {:success true}
+                 (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                       {:remote-sync-auto-import true}))))))))
+
+(deftest settings-failed-repository-check-leaves-nothing-configured-test
+  (mt/with-temporary-setting-values [remote-sync-url    nil
+                                     remote-sync-token  nil
+                                     remote-sync-branch nil
+                                     remote-sync-type   :read-write]
+    (mt/with-temp [:model/Collection collection {:name "To sync" :location "/"}]
+      (testing "a repository that can't be reached is refused and leaves remote sync not configured"
+        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                              {:remote-sync-url  "file:///does/not/exist"
+                               :remote-sync-type "read-only"
+                               :collections      {(:id collection) true}})
+        (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
+        (is (nil? (mt/user-http-request :crowberto :get 204 "setting/remote-sync-url")))
+        (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection))))))))
+
+(deftest read-only-setup-replaces-library-with-branch-test
+  (testing "read-only setup from branch without Library removes the synced Library and its content"
+    (remote-sync.tu/with-repository [url]
+      (mt/with-model-cleanup [:model/Card :model/Collection :model/RemoteSyncTask]
+        (mt/with-additional-premium-features #{:remote-sync :library}
+          (mt/with-temporary-setting-values [remote-sync-url nil remote-sync-branch nil remote-sync-type nil]
+            (let [library (collection/create-library-collection!)
+                  metrics (t2/select-one :model/Collection :type collection/library-metrics-collection-type)
+                  mp      (mt/metadata-provider)]
+              (mt/with-temp [:model/Card card {:name          "Revenue metric"
+                                               :type          :metric
+                                               :collection_id (:id metrics)
+                                               :dataset_query (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                             (lib/count))}]
+                (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                              {:remote-sync-url    url
+                                                               :remote-sync-branch "main"
+                                                               :remote-sync-type   "read-only"
+                                                               :collections        nil})]
+                  (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+                (is (not (t2/exists? :model/Collection :id (:id library))))
+                (is (not (t2/exists? :model/Card :id (:id card))))))))))))
+
+(deftest settings-null-url-turns-off-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection collection {:name "Synced" :location "/" :is_remote_synced true}]
+        (is (true? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
+        (testing "a null URL, which the Turn off button sends, turns remote sync off and stops syncing collections"
+          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:remote-sync-url nil})
           (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
           (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection)))))))))
 
@@ -143,6 +214,20 @@
                        (filter (comp #{["fieldusersettings" (:id fs)] ["segment" (:id segment)]} (juxt :model :id)))
                        (filter (comp #{"fieldusersettings" "segment"} :model))
                        (sort-by :model)))))))))
+
+(deftest dirty-lists-trashed-sub-collection-by-name-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Collection folder {:name "Deleted folder" :is_remote_synced true :location (str "/" (:id synced) "/")}
+                     :model/Card       _      {:name "Card in folder" :collection_id (:id folder)}]
+        (push!)
+        (mt/user-http-request :crowberto :put 200 (str "collection/" (:id folder)) {:archived true})
+        (let [dirty (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))]
+          (testing "the trashed sub-collection is listed under its own name, not as the root"
+            (is (=? [{:id (:id folder) :model "collection" :name "Deleted folder" :sync_status "removed"
+                      :data {:id (:id folder) :name "Deleted folder"}}]
+                    (filter #(= "collection" (:model %)) dirty)))))))))
 
 (deftest dimension-push-and-pull-test
   (remote-sync.tu/with-repository [url]
@@ -316,7 +401,7 @@
         (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
                        :model/Card       _      {:name "Synced card" :collection_id (:id synced)}
                        :model/RemoteSyncTask _  {:sync_task_type "export" :version "0000000000000000000000000000000000000000"
-                                                 :started_at :%now :ended_at :%now}]
+                                                 :started_at [:now] :ended_at [:now]}]
           (testing "all synced content is dirty when the repository lacks the version of the last sync"
             (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
             (is (=? {:dirty [{:name "Synced card" :sync_status "create"}]}
@@ -378,6 +463,49 @@
                                              {:collections {(:id library) false}})))
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id library)))))))))
 
+(deftest settings-refuse-read-only-while-worktrees-exist-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
+        (testing "read-write instance with worktree stays read-write"
+          (is (re-find #"Delete the worktrees before publishing from Git"
+                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                             {:remote-sync-type :read-only})))
+          (is (= "read-write" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties")))))
+        (testing "null type, which saves as read-only, is refused too"
+          (is (re-find #"Delete the worktrees before publishing from Git"
+                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                             {:remote-sync-type nil}))))
+        (testing "other settings still save"
+          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                {:remote-sync-type :read-write :remote-sync-auto-import true}))))))
+
+(deftest turning-off-deletes-worktrees-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
+        (testing "admin working in worktree can't turn git integration off"
+          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+          (is (= "Git integration can only be turned off in the default worktree."
+                 (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:remote-sync-url nil})))
+          (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))
+        (testing "turning off in main app deletes every worktree but default one"
+          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                {:remote-sync-url nil :remote-sync-type :read-only})
+          (is (not (t2/exists? :model/RemoteSyncWorktree :is_default false)))
+          (is (t2/exists? :model/RemoteSyncWorktree :is_default true)))))))
+
+(deftest settings-allow-read-only-setup-while-off-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temporary-setting-values [remote-sync-url nil]
+          (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                  {:remote-sync-url url :remote-sync-type :read-only})
+            (is (= "read-only" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties"))))))))))
+
 (deftest settings-refuse-unsynced-dependencies-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -437,7 +565,7 @@
                       :force_push_casualties {:deleted [] :overwritten ["Renamed remotely"]}
                       :reason                nil}
                      (preflight))))
-            (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+            (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
             (testing "a local change to the entity the remote changed conflicts"
               (is (=? {:has_changes true :clean false :conflicts ["Renamed locally"]}
                       (preflight))))
@@ -492,9 +620,9 @@
           (testing "created worktree checks out branch"
             (is (=? {:branch "main" :creator {:id (mt/user->id :crowberto)} :users []} worktree)))
           (testing "created worktree has built-in rows"
-            (mdb/with-worktree-scope {:type :worktree :worktree-id (:id worktree)}
+            (mdb/with-worktree-scope (:id worktree)
               (is (t2/exists? :model/Collection :entity_id "trashtrashtrashtrasht"))
-              (is (= (mdb/with-worktree-scope mdb/default-worktree-scope
+              (is (= (mdb/with-default-worktree-scope
                        (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))
                      (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
 
@@ -513,16 +641,39 @@
       (mt/user-http-request :crowberto :put 404 "ee/remote-sync/checkout" {:worktree_id (+ worktree-id 1000)})
       (is (nil? (checked-out-worktree-id :crowberto))))))
 
+(deftest worktree-snowplow-events-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (snowplow-test/with-fake-snowplow-collector
+          (let [tracked     (fn []
+                              (into []
+                                    (comp (map :data) (filter #(str/starts-with? (get % "event") "remote_sync_worktree")))
+                                    (snowplow-test/pop-event-data-and-user-id!)))
+                worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"}))]
+            (testing "creating worktree tracks its id and instance sync type"
+              (is (=? [{"event" "remote_sync_worktree_created" "target_id" worktree-id "event_detail" "read-write"}]
+                      (tracked))))
+            (testing "checking out worktree tracks its id"
+              (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+              (is (=? [{"event" "remote_sync_worktree_checked_out" "target_id" worktree-id}] (tracked))))
+            (testing "checking out main app tracks main"
+              (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil})
+              (is (=? [{"event" "remote_sync_worktree_checked_out" "event_detail" "main"}] (tracked))))
+            (testing "deleting worktree tracks its id"
+              (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
+              (is (=? [{"event" "remote_sync_worktree_deleted" "target_id" worktree-id}] (tracked))))))))))
+
 (deftest delete-worktree-test
   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
                  :model/Collection         {main-collection-id :id} {}
                  :model/Card               {main-card-id :id}       {:collection_id main-collection-id}]
-    (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+    (mdb/with-worktree-scope worktree-id
       (mt/with-temp [:model/Collection {collection-id :id} {}
                      :model/Card       {card-id :id}       {:collection_id collection-id}]
         (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
         (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" worktree-id))
-        (mdb/with-worktree-scope {:type :all}
+        (mdb/with-all-worktrees-scope
           (testing "deleted worktree is gone with its content and checkouts"
             (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
             (is (not (t2/exists? :model/Card :id card-id)))
@@ -531,3 +682,106 @@
           (testing "default worktree content is untouched"
             (is (t2/exists? :model/Card :id main-card-id))
             (is (t2/exists? :model/Collection :id main-collection-id))))))))
+
+(defn- worktree-card
+  "The copy of `card` in the worktree with `worktree-id`."
+  [worktree-id card]
+  (mdb/with-worktree-scope worktree-id
+    (t2/select-one :model/Card :entity_id (:entity_id card))))
+
+(defn- entity-file!
+  "The YAML file of `entity` at the tip of `branch` of the repository of `url`."
+  [url branch entity]
+  (remote-sync.tu/read-file! url branch (remote-sync.tu/entity-path! url branch entity)))
+
+(defn- do-with-pulled-worktree!
+  "Calls `f` with the id of a worktree of the branch `feature`, created at the tip of `main` after a push of `card`, and
+  that worktree's copy of `card` once it pulled `feature`."
+  [card f]
+  (push!)
+  (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+  (let [worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "feature"}))
+        opts        (worktree.tu/worktree-request-options worktree-id)
+        {:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+    (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+            (remote-sync.tu/wait-for-task! task_id opts)))
+    (f worktree-id (worktree-card worktree-id card))))
+
+(deftest worktree-pushes-its-branch-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (let [opts (worktree.tu/worktree-request-options worktree-id)]
+               (testing "worktree edits its own copy of synced content"
+                 (is (=? {:name "Worktree edit"}
+                         (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts
+                                               {:name "Worktree edit"}))))
+               (testing "only worktree is dirty"
+                 (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
+                 (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))
+               (testing "worktree cannot push to main"
+                 (is (=? {:current_branch "feature"}
+                         (mt/user-http-request :crowberto :post 409 "ee/remote-sync/export" opts {:branch "main"}))))
+               (testing "worktree pushes to its branch and leaves main as it was"
+                 (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts
+                                                               {:branch "feature"})]
+                   (is (=? {:status "successful" :outcome {:kind "pushed" :branch "feature"}}
+                           (remote-sync.tu/wait-for-task! task_id opts))))
+                 (is (str/includes? (entity-file! url "feature" card) "name: Worktree edit"))
+                 (is (str/includes? (entity-file! url "main" card) "name: Synced card"))
+                 (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))
+
+(deftest read-only-instance-has-no-worktrees-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection         synced            {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card               card              {:name "Synced card" :collection_id (:id synced)}
+                     :model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (mt/with-temporary-setting-values [remote-sync-type :read-only]
+          (testing "requests naming worktree are refused"
+            (mt/user-http-request :crowberto :get 400 "ee/remote-sync/is-dirty"
+                                  (worktree.tu/worktree-request-options worktree-id)))
+          (testing "admin who checked out worktree works in main app, which keeps synced content read-only"
+            (is (nil? (:worktree (mt/user-http-request :crowberto :get 200 "user/current"))))
+            (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"}))
+          (testing "main app cannot push"
+            (is (= "You can only push when using git-backed version control."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"}))))
+          (testing "worktrees cannot be created or checked out"
+            (is (= "Worktrees are only available with git-backed version control."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
+            (is (= "Worktrees are only available with git-backed version control."
+                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
+                                         {:worktree_id worktree-id})))))))))
+
+(deftest worktree-pulls-its-branch-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (let [opts (worktree.tu/worktree-request-options worktree-id)]
+               (testing "pulled worktree has its own copy of synced content"
+                 (is (not= (:id card) (:id wt-card)))
+                 (is (= "Synced card" (:name wt-card))))
+               (rename-remotely! url "feature" card "Renamed on feature")
+               (testing "only worktree sees changes of its branch"
+                 (is (=? {:has_changes true}
+                         (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-remote-changes" opts)))
+                 (is (=? {:has_changes false}
+                         (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-remote-changes"))))
+               (testing "worktree pull loads its branch and leaves main app as it was"
+                 (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" opts {})]
+                   (is (=? {:status "successful" :outcome {:kind "pulled" :branch "feature"}}
+                           (remote-sync.tu/wait-for-task! task_id opts))))
+                 (is (= "Renamed on feature" (:name (worktree-card worktree-id card))))
+                 (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))

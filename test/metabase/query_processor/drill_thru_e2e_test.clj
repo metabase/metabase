@@ -87,6 +87,35 @@
                   [double long]
                   (qp/process-query query')))))))))
 
+(deftest ^:parallel distribution-drill-on-numeric-column-without-fingerprint-test
+  (mt/dataset test-data
+    (let [metadata-provider (lib.tu/merged-mock-metadata-provider
+                             (mt/metadata-provider)
+                             {:fields [{:id (mt/id :orders :quantity), :fingerprint nil}]})
+          quantity-field    (lib.metadata/field metadata-provider (mt/id :orders :quantity))]
+      (doseq [[message filter-clause row-fn expected-rows]
+              [["distribution drill on numeric column without fingerprint produces runnable query (#74168)"
+                (lib/< quantity-field 3)
+                long
+                [[0 67] [1 3443] [2 4570]]]
+               ["distribution drill bins numeric column without fingerprint when stage filters bound it"
+                (lib/between quantity-field 0 10)
+                double
+                [[0.0 3510] [1.25 4570] [2.5 2738] [3.75 2391] [5.0 3773] [6.25 930] [7.5 449] [8.75 172] [10.0 43]]]]]
+        (testing message
+          (let [query              (-> (lib/query metadata-provider (lib.metadata/table metadata-provider (mt/id :orders)))
+                                       (lib/filter filter-clause))
+                quantity           (m/find-first #(= (:name %) "QUANTITY") (lib/returned-columns query))
+                drill-context      {:column quantity, :column-ref (lib.ref/ref quantity), :value nil}
+                distribution-drill (m/find-first #(= (:type %) :drill-thru/distribution)
+                                                 (lib/available-drill-thrus query drill-context))
+                query'             (lib/drill-thru query -1 nil distribution-drill)]
+            (qp.store/with-metadata-provider metadata-provider
+              (is (= expected-rows
+                     (mt/formatted-rows
+                      [row-fn long]
+                      (qp/process-query query')))))))))))
+
 (deftest ^:parallel pivot-drill-on-implicit-join-with-filter-after-aggregation-test
   (testing "Pivot drill on implicitly joined column with filter-after-aggregation should work (#67228)"
     ;; Reproduces a bug where applying a pivot drill-through on a query with:

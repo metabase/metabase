@@ -8,9 +8,9 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.table-chunks :as table-chunks]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
    [metabase.sync.settings :as sync.settings]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
@@ -19,7 +19,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
-   [metabase.warehouse-schema.models.field-values :as field-values]))
+   [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (defn- result->delta [result]
   (cond
@@ -231,8 +232,8 @@
 (mu/defn- update-field-values-for-tables!
   "Update the FieldValues of the Fields of `tables` that need it, reading their Fields and FieldValues together, with
   one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere."
-  [database :- i/DatabaseInstance
-   tables   :- [:sequential i/TableInstance]]
+  [database :- ::lib.schema.metadata/database
+   tables   :- [:sequential ::warehouse-schema.schema/table]]
   (let [limit             (sync.settings/scan-max-fields-per-table)
         table-id->scanned (fields-to-scan tables (inc limit))
         table-id->fields  (into {}
@@ -255,15 +256,15 @@
   "Update the FieldValues for all Fields (as needed) for `table`.
   SQL drivers use a single UNION ALL query covering every list-eligible field with an active
   FieldValues row. Non-SQL drivers fall back to sequential per-field DISTINCT queries."
-  ([table :- i/TableInstance]
+  ([table :- ::warehouse-schema.schema/table]
    (update-field-values-for-table! (driver.u/lib-database (:db_id table)) table))
 
-  ([database :- i/DatabaseInstance
-    table    :- i/TableInstance]
+  ([database :- ::lib.schema.metadata/database
+    table    :- ::warehouse-schema.schema/table]
    (update-field-values-for-tables! database [table])))
 
 (mu/defn- update-field-values-for-database!
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (tracing/with-span :sync "field-values.update" {:db/id (:id database)}
     (let [groups (table-chunks/groups (sync-util/reducible-sync-tables database)
                                       analyze/normal-field-counts
@@ -315,7 +316,7 @@
         (sync-fields-grouped-by-table! on-demand-fields)))))
 
 (mu/defn- delete-expired-advanced-field-values-for-database!
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (tracing/with-span :sync "field-values.delete-expired-advanced" {:db/id (:id database)}
     (let [ids (field-values/expired-advanced-ids-of-database (u/the-id database))]
       (when (seq ids)

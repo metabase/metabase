@@ -707,7 +707,7 @@
 (deftest transform-test-runs-in-worktree-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
+      (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Transform     transform      (native-transform (mt/id) 1)
                        :model/TransformTest transform-test {:transform_id (:id transform)}]
           (mt/with-current-user (mt/user->id :crowberto)

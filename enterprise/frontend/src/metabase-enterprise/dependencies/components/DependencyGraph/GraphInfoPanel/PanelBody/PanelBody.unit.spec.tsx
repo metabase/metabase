@@ -8,8 +8,11 @@ import {
   createMockActionParameter,
   createMockCardDependencyNode,
   createMockCardDependencyNodeData,
+  createMockDatabase,
   createMockLastEditInfo,
   createMockSandboxDependencyNode,
+  createMockSandboxDependencyNodeData,
+  createMockTable,
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
   createMockTransformDependencyNode,
@@ -127,6 +130,23 @@ describe("PanelBody", () => {
     expect(screen.queryByText("Owner")).not.toBeInTheDocument();
   });
 
+  it("should link only database for restricted table without schema", () => {
+    setup({
+      node: createMockSandboxDependencyNode({
+        data: createMockSandboxDependencyNodeData({
+          table: createMockTable({
+            schema: "",
+            db: createMockDatabase({ name: "Sample Database" }),
+          }),
+        }),
+      }),
+    });
+    expect(
+      screen.getByRole("link", { name: "Sample Database" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("/")).not.toBeInTheDocument();
+  });
+
   it("should display creator info", () => {
     setup({
       node: createMockCardDependencyNode({
@@ -200,5 +220,16 @@ describe("PanelBody", () => {
   it("should not display parameters section for cards", () => {
     setup({ node: createMockCardDependencyNode() });
     expect(screen.queryByText("Parameters")).not.toBeInTheDocument();
+  });
+
+  it("should render description as markdown", () => {
+    setup({
+      node: createMockCardDependencyNode({
+        data: createMockCardDependencyNodeData({
+          description: "Some **bold** words",
+        }),
+      }),
+    });
+    expect(screen.getByText("bold").tagName).toBe("STRONG");
   });
 });

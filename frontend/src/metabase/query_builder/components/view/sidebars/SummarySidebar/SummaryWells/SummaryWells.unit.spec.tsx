@@ -306,6 +306,22 @@ describe("SummaryWells", () => {
       expect(getLastChange().dimensions).toEqual(["Created At"]);
     });
 
+    it("moves the focus to the first unit that More shows", async () => {
+      setup();
+
+      await openBucketMenu("Created At: Month");
+      (await screen.findByRole("menuitem", { name: "More…" })).focus();
+      await userEvent.keyboard("{Enter}");
+
+      expect(
+        screen.getByRole("menuitem", { name: "Minute of hour" }),
+      ).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      expect(
+        screen.getByRole("menuitem", { name: "Hour of day" }),
+      ).toHaveFocus();
+    });
+
     it("opens with every unit when the one in use is a less common one", async () => {
       setup({
         spec: {

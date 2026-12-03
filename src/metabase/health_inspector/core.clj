@@ -137,7 +137,8 @@
 (task/defjob SaveReport
   "Runs every health check and saves the results, when the health inspector is enabled."
   {:saved-class "metabase.health_inspector.core.SaveReport"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_]
   (when (setting/health-inspector-enabled)
     ;; background job should always be the lowest priority

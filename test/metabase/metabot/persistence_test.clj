@@ -2,11 +2,18 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [java-time.api :as t]
+   [malli.core :as mc]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.persistence :as metabot-persistence]
    [metabase.metabot.schema :as metabot.schema]
+   [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.self.core :as self.core]
+   [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools.error :as tools.error]
+   [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.used-tables :as used-tables]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -286,6 +293,21 @@
       (is (= ["u2" "a2"]
              (map :id (metabot-persistence/messages->threaded-client-messages rows)))))))
 
+(deftest ^:parallel messages->threaded-client-messages-keeps-rewound-aborted-turn-test
+  (testing "with :include-rewound-errors? a rewound aborted turn is kept like an errored one"
+    (let [deleted-at (t/offset-date-time)
+          messages   (metabot-persistence/messages->threaded-client-messages
+                      [{:id 1 :role :user :external_id "u1" :deleted_at deleted-at
+                        :data [{:type "text" :text "revenue"}]}
+                       {:id 2 :role :assistant :external_id "a1" :deleted_at deleted-at
+                        :finished false :data [{:type "text" :text "partial"}]}
+                       {:id 3 :role :user :external_id "u2" :data [{:type "text" :text "orders"}]}
+                       {:id 4 :role :assistant :external_id "a2" :finished true
+                        :data [{:type "text" :text "here"}]}]
+                      {:include-rewound-errors? true})]
+      (is (= ["u1" "a1" "u2" "a2"] (map :id messages)))
+      (is (nil? (:parent_message_id (nth messages 2)))))))
+
 (deftest ^:parallel messages->threaded-client-messages-drops-cleanly-superseded-turn-test
   (testing "even with :include-rewound-errors?, a soft-deleted prompt with no error is dropped"
     (let [deleted-at (t/offset-date-time)
@@ -342,6 +364,35 @@
            (metabot-persistence/parts->storable-content
             [{:type :tool-input :id "c1" :function "search" :arguments {}}
              {:type :tool-output :id "c1" :result nil}])))))
+
+(deftest ^:parallel parts->storable-content-stores-the-failure-class-and-code-test
+  (testing "a failed call stores its text, class and code, and not the message for the user"
+    (is (= [{:type       "tool-search"
+             :toolCallId "c1"
+             :state      "output-error"
+             :input      {:q "x"}
+             :errorText  "Table 7 was not found."
+             :errorClass "recoverable"
+             :errorCode  "metabase.metabot.tools.recoverable.common/not-found"}]
+           (metabot-persistence/parts->storable-content
+            [{:type :tool-input :id "c1" :function "search" :arguments {:q "x"}}
+             {:type   :tool-output :id "c1"
+              :result {:output "Table 7 was not found."
+                       :error  {:class        :recoverable
+                                :code         :metabase.metabot.tools.recoverable.common/not-found
+                                :user-message "That table does not exist."}}}]))))
+  (testing "a failure with an unknown class or a code that is not a keyword stores only its text"
+    (doseq [error [{:class :fatal :code :x}
+                   {:class :recoverable :code "x"}]]
+      (testing (pr-str error)
+        (is (= [{:type       "tool-search"
+                 :toolCallId "c1"
+                 :state      "output-error"
+                 :input      {:q "x"}
+                 :errorText  "Table 7 was not found."}]
+               (metabot-persistence/parts->storable-content
+                [{:type :tool-input :id "c1" :function "search" :arguments {:q "x"}}
+                 {:type :tool-output :id "c1" :result {:output "Table 7 was not found." :error error}}])))))))
 
 (deftest ^:parallel parts->storable-content-drops-reasoning-test
   (testing "reasoning parts are dropped and don't warn as unknown"
@@ -1637,7 +1688,8 @@
         (is (= [{:role :assistant :content "on it"}
                 (call "c1") (result "c1")
                 {:role :assistant :tool_calls [{:id "c2" :name "search" :arguments (json/encode {:q "c2"})}]}
-                {:role :tool :tool_call_id "c2" :content "You don't have access to that table." :is_error true}
+                {:role :tool :tool_call_id "c2" :content "You don't have access to that table." :is_error true
+                 :error {:class :unrecoverable :code :permission-denied}}
                 {:role :assistant :content "You don't have permission to see that table."}]
                (replay (concat [{:type :start} {:type :text :text "on it"}]
                                (parts "c1")
@@ -1715,14 +1767,20 @@
                                  :result {:output "Table 7 was not found. Call `search` for a table id."
                                           :error  {:class :recoverable
                                                    :code  :metabase.metabot.tools.recoverable.common/not-found}}}]))))
-        (testing (str "a call that failed with an exception no tool declared replays one neutral sentence, "
-                      "because the live text's instruction not to retry was for the turn that failed")
-          (is (= "This call failed with an unexpected error."
+        (testing (str "a call that failed with an exception no tool declared replays the text the model read, "
+                      "because its instruction not to retry ends at the user's next message")
+          (is (= (:output mut/internal-failure)
                  (tool-content [{:type :tool-input :id "c1" :function "search" :arguments {}}
-                                {:type   :tool-output :id "c1"
-                                 :result {:output (str "This call failed with an unexpected error. Don't retry the "
-                                                       "same call. Try another approach, or tell the user it failed.")
-                                          :error  {:class :unrecoverable :code :internal}}}]))))
+                                {:type :tool-output :id "c1" :result mut/internal-failure}]))))
+        (testing (str "a row stored before the live text was stored holds the short sentence for a failure that no "
+                      "tool declared, and replays exactly that sentence")
+          (is (= "This call failed with an unexpected error."
+                 (:content (last (metabot-persistence/tool-part->llm-messages
+                                  {:type       "tool-search"
+                                   :toolCallId "c1"
+                                   :state      "output-error"
+                                   :input      {}
+                                   :errorText  "This call failed with an unexpected error."}))))))
         (testing (str "a failed call with no output replays the fallback text that the adapters send, "
                       "not an empty string")
           (is (= "Tool execution failed"
@@ -1785,6 +1843,74 @@
       (is (= [call result {:role :assistant :content "\n\n"}]
              (replay {:finish_reason "tool-calls"
                       :data          [{:type "step-start"} part {:type "text" :text "\n\n"}]}))))))
+
+(deftest failed-tool-part-stores-and-replays-qualified-code-test
+  (testing "a failed call stores its class and code in the app DB, and history replays them as keywords"
+    (with-rasta-tx
+      (let [conversation-id (str (random-uuid))
+            failures        {"c1" {:class :recoverable :code :metabase.metabot.tools.recoverable.common/not-found}
+                             "c2" {:class :unrecoverable :code :internal}
+                             "c3" {:class :validation :code :invalid-arguments}}
+            msg-id          (seed-turn! conversation-id "look it up"
+                                        (into []
+                                              (mapcat (fn [[id error]]
+                                                        [{:type :tool-input :id id :function "search" :arguments {}}
+                                                         {:type   :tool-output :id id
+                                                          :result {:output "failed" :error error}}]))
+                                              failures))]
+        (testing "the stored parts hold the class and the code as strings"
+          (is (= [{:toolCallId "c1" :errorClass "recoverable"
+                   :errorCode "metabase.metabot.tools.recoverable.common/not-found"}
+                  {:toolCallId "c2" :errorClass "unrecoverable" :errorCode "internal"}
+                  {:toolCallId "c3" :errorClass "validation" :errorCode "invalid-arguments"}]
+                 (->> (:data (t2/select-one :model/MetabotMessage :id msg-id))
+                      (filter :toolCallId)
+                      (map #(select-keys % [:toolCallId :errorClass :errorCode]))))))
+        (testing "history replays each class and code as the keywords that the turn stored"
+          (is (= failures
+                 (into {}
+                       (comp (filter #(= :tool (:role %)))
+                             (map (juxt :tool_call_id :error)))
+                       (metabot-persistence/history (metabot-persistence/live-messages conversation-id))))))))))
+
+(deftest ^:parallel every-tool-error-class-is-stored-and-replayed-test
+  (testing "each class of a ToolError is stored, replayed, and accepted by every schema on the way"
+    (doseq [class (map first (mc/children (mr/resolve-schema ::tools.error/tool-error)))]
+      (testing class
+        (let [error        {:class class :code :some-code}
+              outcome      {:output "failed" :error error}
+              stored       (#'metabot-persistence/storable-error error)
+              part         (merge {:type "tool-search" :toolCallId "c1" :state "output-error" :input {}
+                                   :errorText "failed"}
+                                  stored)
+              tool-message (second (metabot-persistence/tool-part->llm-messages part))]
+          (is (= {:errorClass (name class) :errorCode "some-code"} stored))
+          (is (nil? (mr/explain ::schema.v2/ui-message-part part)))
+          (is (= error (:error tool-message)))
+          (is (nil? (mr/explain ::agent/tool-message tool-message)))
+          (is (nil? (mr/explain ::tools.runtime/outcome outcome)))
+          (is (nil? (mr/explain @#'self.core/ToolResult outcome))))))))
+
+(deftest ^:parallel history-replays-invalid-stored-failure-as-the-fixed-failure-test
+  (testing "a stored failure without a valid class and code replays no :error, so the agent uses its fixed one"
+    (let [tool-result-schema @#'self.core/ToolResult
+          part               {:type "tool-search" :toolCallId "c1" :state "output-error" :input {}
+                              :errorText "failed"}]
+      (doseq [[label extra] [["an old row with neither key" {}]
+                             ["a class outside the three classes" {:errorClass "fatal" :errorCode "x"}]
+                             ["a number as the code" {:errorClass "recoverable" :errorCode 42}]
+                             ["a JSON object as the code" {:errorClass "recoverable" :errorCode {:a 1}}]
+                             ["an empty code" {:errorClass "recoverable" :errorCode ""}]
+                             ["a class and no code" {:errorClass "recoverable"}]
+                             ["a code and no class" {:errorCode "x"}]]]
+        (testing label
+          (let [tool-message (second (metabot-persistence/tool-part->llm-messages (merge part extra)))
+                [output]     (messages/input-message->parts tool-message)]
+            (is (=? {:is_error true} tool-message))
+            (is (not (contains? tool-message :error)))
+            (is (= {:class :recoverable :code ::messages/replayed-failure}
+                   (get-in output [:result :error])))
+            (is (mr/validate tool-result-schema (:result output)))))))))
 
 (deftest history-hides-query-results-while-query-execution-is-off-test
   (testing "a stored run_query result is replayed only while query execution is on, and nothing stored changes"

@@ -1,56 +1,65 @@
 import userEvent from "@testing-library/user-event";
-import { getInstanceByDom } from "echarts/core";
-import fetchMock, { type CallLog } from "fetch-mock";
-import _ from "underscore";
 
 import {
-  act,
-  fireEvent,
+  expectTooltip,
+  getChartRoot,
+  hoverChartElement,
+} from "__support__/echarts-interaction";
+import {
   mockGetBoundingClientRect,
   screen,
   waitFor,
-  waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
-import { serializeCardForUrl } from "metabase/common/utils/card";
-import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   Card,
-  Dataset,
   DatasetColumn,
-  RowValue,
   TestStageWithSourceSpec,
-  UnsavedCard,
   VisualizationDisplay,
   VisualizationSettings,
 } from "metabase-types/api";
 import {
   createMockCard,
   createMockColumn,
-  createMockDataset,
-  createMockDatasetData,
   createMockUnsavedCard,
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
   PRODUCTS,
-  SAMPLE_DB_ID,
   createOrdersCreatedAtDatasetColumn,
   createProductsCategoryDatasetColumn,
 } from "metabase-types/api/mocks/presets";
 
-import { setup, waitForQueryToStart } from "./test-utils";
+import {
+  createAggregationColumn,
+  createDataset,
+  createStructuredQuery,
+  getChart,
+  getDataLabels,
+  getGoalLineMarkers,
+  getGoalLines,
+  getMatchingElementPoint,
+  getPathsWithFill,
+  getSettingsSidebar,
+  getStage,
+  hoverMatchingElement,
+  isGoalMarkerHitArea,
+  openSettingsTab,
+  pickField,
+  setupAdhocQuestion,
+  withFill,
+} from "./charts.setup.spec";
+import { setup } from "./test-utils";
 
 registerVisualizations();
 
 const INCREASE_COLOR = "#88BF4D";
 const TOTAL_COLOR = "#303D46";
 const CUSTOM_INCREASE_COLOR = "#00FF00";
-const GOAL_LINE_DASH = "2,2";
 
 function createNativeColumn(name: string, baseType: string): DatasetColumn {
   return createMockColumn({
@@ -60,22 +69,6 @@ function createNativeColumn(name: string, baseType: string): DatasetColumn {
     base_type: baseType,
     effective_type: baseType,
     field_ref: ["field", name, { "base-type": baseType }],
-  });
-}
-
-function createAggregationColumn(
-  name: string,
-  displayName: string,
-  index: number,
-  baseType = "type/BigInteger",
-): DatasetColumn {
-  return createMockColumn({
-    name,
-    display_name: displayName,
-    source: "aggregation",
-    base_type: baseType,
-    effective_type: baseType,
-    field_ref: ["aggregation", index],
   });
 }
 
@@ -91,15 +84,6 @@ function createCreatedAtColumn(unit: "month" | "year"): DatasetColumn {
     ],
   });
 }
-
-function createDataset(cols: DatasetColumn[], rows: RowValue[][]): Dataset {
-  return createMockDataset({
-    data: createMockDatasetData({ cols, rows }),
-    row_count: rows.length,
-  });
-}
-
-const EMPTY_DATASET = createDataset([], []);
 
 interface NativeCardOpts {
   id: number;
@@ -124,27 +108,6 @@ function createNativeCard({
       Lib.createTestNativeQuery(SAMPLE_PROVIDER, { query }),
     ),
   });
-}
-
-function createStructuredQuery(stage: TestStageWithSourceSpec) {
-  return Lib.toJsQuery(
-    Lib.createTestQuery(SAMPLE_PROVIDER, { stages: [stage] }),
-  );
-}
-
-function getRequestBody(call: CallLog): unknown {
-  return JSON.parse(String(call.options.body));
-}
-
-/** Reads a nested value of a request body, or undefined when it is missing */
-function getIn(value: unknown, path: (string | number)[]): unknown {
-  return path.reduce<unknown>(
-    (current, key) =>
-      current != null && typeof current === "object" && key in current
-        ? Reflect.get(current, key)
-        : undefined,
-    value,
-  );
 }
 
 const COUNT_COLUMN = createAggregationColumn("count", "Count", 0);
@@ -184,10 +147,6 @@ const COUNT_AND_SUM_BY_YEAR_DATASET = createDataset(
 const UNAGGREGATED_QUERY = `SELECT parsedatetime('2026-01-01', 'yyyy-MM-dd') AS "d", 1 AS "c" UNION ALL
 SELECT parsedatetime('2026-01-01', 'yyyy-MM-dd') AS "d", 2 AS "c" UNION ALL
 SELECT parsedatetime('2026-01-02', 'yyyy-MM-dd') AS "d", 3 AS "c"`;
-
-function getStage(body: unknown, path: (string | number)[]) {
-  return getIn(body, ["stages", 0, ...path]);
-}
 
 function isCountQuery(body: unknown) {
   return (
@@ -236,83 +195,6 @@ function isCountByYearAndCategoryQuery(body: unknown) {
   );
 }
 
-interface AdhocQuestionOpts {
-  card: UnsavedCard;
-  matches: (body: unknown) => boolean;
-  dataset: Dataset;
-}
-
-function removeUuids(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(removeUuids);
-  }
-  if (typeof value === "object" && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([key]) => key !== "lib/uuid")
-        .map(([key, item]) => [key, removeUuids(item)]),
-    );
-  }
-  return value;
-}
-
-/** The request runs the card's query: the same database and stages */
-function isCardQuery(body: unknown, card: UnsavedCard) {
-  return (
-    getIn(body, ["database"]) === SAMPLE_DB_ID &&
-    getIn(card.dataset_query, ["database"]) === SAMPLE_DB_ID &&
-    _.isEqual(
-      removeUuids(getIn(body, ["stages"])),
-      removeUuids(getIn(card.dataset_query, ["stages"])),
-    )
-  );
-}
-
-/**
- * Opens an ad-hoc question. POST /api/dataset returns the rows only for the
- * card's query that also `matches`, and no rows for any other query.
- */
-async function setupAdhocQuestion({
-  card,
-  matches,
-  dataset,
-}: AdhocQuestionOpts) {
-  const result = await setup({
-    card,
-    // keeps the display the card asks for, as a locked display in the URL does
-    initialRoute: `/question#${serializeCardForUrl(card, { includeDisplayIsLocked: true })}`,
-    waitForLoad: false,
-  });
-  // the question runs from a timer after the loader is gone
-  fetchMock.modifyRoute("dataset-post", {
-    response: (call: CallLog) => {
-      const body = getRequestBody(call);
-      return isCardQuery(body, card) && matches(body) ? dataset : EMPTY_DATASET;
-    },
-  });
-  await waitForLoaderToBeRemoved();
-  await waitForQueryToStart();
-  await waitFor(() =>
-    expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(1),
-  );
-  await act(() => fetchMock.callHistory.flush(true));
-  return result;
-}
-
-const getChart = () => screen.findByTestId("chart-container");
-const getSettingsSidebar = () => screen.getByTestId("chartsettings-sidebar");
-
-function getPathsWithFill(chart: HTMLElement, color: string) {
-  return chart.querySelectorAll(`path[fill='${color}']`);
-}
-
-function getDataLabels(chart: HTMLElement) {
-  return Array.from(
-    chart.querySelectorAll("text[paint-order='stroke']"),
-    (text) => text.textContent ?? "",
-  );
-}
-
 async function openVisualizationSidebar() {
   await userEvent.click(
     within(screen.getByTestId("view-footer")).getByRole("button", {
@@ -337,19 +219,6 @@ async function switchToWaterfall() {
   return screen.findByTestId("chartsettings-sidebar");
 }
 
-async function openSettingsTab(name: string) {
-  await userEvent.click(
-    within(getSettingsSidebar()).getByRole("tab", { name }),
-  );
-}
-
-async function pickField(index: number, name: string) {
-  const pickers =
-    within(getSettingsSidebar()).getAllByPlaceholderText("Select a field");
-  await userEvent.click(pickers[index]);
-  await userEvent.click(await screen.findByRole("option", { name }));
-}
-
 async function assertWaterfallRendering(xLabel: string, yLabel: string) {
   const chart = await getChart();
   await waitFor(() =>
@@ -361,96 +230,10 @@ async function assertWaterfallRendering(xLabel: string, yLabel: string) {
   expect(within(chart).getByText(yLabel)).toBeInTheDocument();
 }
 
-type ChartPoint = { x: number; y: number };
-
-function getChartSurface(chart: HTMLElement) {
-  return checkNotNull(chart.querySelector("svg"));
-}
-
-/**
- * The coordinates of a point that hits a chart element. zrender finds the
- * hovered element by geometry rather than by DOM target. Matching elements are
- * ordered from left to right.
- */
-function getChartElementPoint(
-  chart: HTMLElement,
-  isTarget: (style: { fill?: unknown; opacity?: unknown }) => boolean,
-  index = 0,
-): ChartPoint {
-  const zr = checkNotNull(getInstanceByDom(chart)).getZr();
-  const elements = zr.storage
-    .getDisplayList()
-    .filter((element) => isTarget(element.style))
-    .map((element) => {
-      const rect = element.getBoundingRect().clone();
-      rect.applyTransform(element.getComputedTransform());
-      return { element, rect };
-    })
-    // a bar without area paints nothing
-    .filter(({ rect }) => rect.width > 0 && rect.height > 0)
-    .sort((a, b) => a.rect.x - b.rect.x);
-  const { element, rect } = checkNotNull(elements.at(index));
-  const STEPS = 20;
-  for (let i = 1; i < STEPS; i++) {
-    for (let j = 1; j < STEPS; j++) {
-      const x = rect.x + (rect.width * i) / STEPS;
-      const y = rect.y + (rect.height * j) / STEPS;
-      if (zr.handler.findHover(x, y).target === element) {
-        return { x, y };
-      }
-    }
-  }
-  throw new Error(`No point hits the chart element at ${index}`);
-}
-
 /** Fails unless a bar of the color has area and a point of it can be hovered */
 function expectVisibleBar(chart: HTMLElement, fill: string) {
-  expect(() =>
-    getChartElementPoint(chart, (style) => style.fill === fill),
-  ).not.toThrow();
+  expect(() => getMatchingElementPoint(chart, withFill(fill))).not.toThrow();
 }
-
-function hoverChartPoint(chart: HTMLElement, { x, y }: ChartPoint) {
-  fireEvent.mouseMove(getChartSurface(chart), { clientX: x, clientY: y });
-}
-
-function hoverChartElement(
-  chart: HTMLElement,
-  isTarget: (style: { fill?: unknown; opacity?: unknown }) => boolean,
-  index = 0,
-) {
-  hoverChartPoint(chart, getChartElementPoint(chart, isTarget, index));
-}
-
-function assertTooltipRow(
-  tooltip: HTMLElement,
-  { name, value, color }: { name: string; value: string; color?: string },
-) {
-  // eslint-disable-next-line testing-library/no-node-access -- a tooltip row is a table row with no accessible name
-  const row = checkNotNull(within(tooltip).getByText(name).closest("tr"));
-  expect(within(row).getByText(value)).toBeInTheDocument();
-  if (color) {
-    // eslint-disable-next-line testing-library/no-node-access -- the series color is a styled marker with no role or label
-    expect(row.querySelector("td span")).toHaveClass(
-      `marker-${color.replace("#", "")}`,
-    );
-  }
-}
-
-function getGoalLines(chart: HTMLElement) {
-  return chart.querySelectorAll(`path[stroke-dasharray='${GOAL_LINE_DASH}']`);
-}
-
-function getGoalLineMarkers(chart: HTMLElement) {
-  return chart.querySelectorAll("path[fill-opacity='0']");
-}
-
-// the goal marker's hit area is a transparent circle
-const isGoalMarkerHitArea = (style: { opacity?: unknown }) =>
-  style.opacity === 0;
-
-const withFill = (fill: string) => (style: { fill?: unknown }) =>
-  style.fill === fill;
 
 describe("QueryBuilder > waterfall chart", () => {
   beforeEach(() => {
@@ -824,12 +607,15 @@ describe("QueryBuilder > waterfall chart", () => {
     expect(getDataLabels(chart)[1]).toBe("0.1");
 
     // the second increase bar, so a tooltip of the first bar cannot pass
-    hoverChartElement(chart, withFill(INCREASE_COLOR), 1);
-    const tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent("b");
-    assertTooltipRow(tooltip, { name: "C2", value: "0.1" });
+    await hoverChartElement(getChartRoot(chart), {
+      type: "rect",
+      color: INCREASE_COLOR,
+      index: 1,
+    });
+    await expectTooltip({
+      header: "b",
+      rows: [`${INCREASE_COLOR} | C2 | 0.1`],
+    });
   });
 
   it("should show the total bar tooltip, allow adding non-series columns to the tooltip, and display a goal line (metabase#48118)", async () => {
@@ -850,40 +636,25 @@ describe("QueryBuilder > waterfall chart", () => {
       expect(getPathsWithFill(chart, TOTAL_COLOR)).toHaveLength(1),
     );
 
-    // ECharts draws a hovered bar in another color, so this finds the bar
-    // of the second year while no bar is hovered
-    const secondYearPoint = getChartElementPoint(
-      chart,
-      withFill(CUSTOM_INCREASE_COLOR),
-      1,
-    );
-    hoverChartElement(chart, withFill(TOTAL_COLOR));
-    let tooltip = await screen.findByTestId("echarts-tooltip");
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent(/^Total$/);
-    assertTooltipRow(tooltip, {
-      name: "Count",
-      value: "18,760",
-      color: TOTAL_COLOR,
+    const chartRoot = getChartRoot(chart);
+    // the bar of the second year, so a tooltip of the first bar cannot pass
+    const secondYearBar = {
+      type: "rect",
+      color: CUSTOM_INCREASE_COLOR,
+      index: 1,
+    } as const;
+    await hoverChartElement(chartRoot, { type: "rect", color: TOTAL_COLOR });
+    await expectTooltip({
+      header: "Total",
+      rows: [`${TOTAL_COLOR} | Count | 18,760`],
     });
 
-    // the second year, so a tooltip of the first bar cannot pass
-    hoverChartPoint(chart, secondYearPoint);
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId("echarts-tooltip")).getByTestId(
-          "echarts-tooltip-header",
-        ),
-      ).toHaveTextContent(/^2026$/),
-    );
-    tooltip = screen.getByTestId("echarts-tooltip");
-    assertTooltipRow(tooltip, {
-      name: "Count",
-      value: "2,607",
-      color: CUSTOM_INCREASE_COLOR,
+    await hoverChartElement(chartRoot, secondYearBar);
+    // the exact rows also fail on a "Sum of Total" row
+    await expectTooltip({
+      header: "2026",
+      rows: [`${CUSTOM_INCREASE_COLOR} | Count | 2,607`],
     });
-    expect(within(tooltip).queryByText("Sum of Total")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("viz-settings-button"));
     await openSettingsTab("Display");
@@ -894,22 +665,14 @@ describe("QueryBuilder > waterfall chart", () => {
       await screen.findByRole("option", { name: "Sum of Total" }),
     );
 
-    hoverChartPoint(chart, secondYearPoint);
-    await waitFor(() =>
-      expect(
-        within(screen.getByTestId("echarts-tooltip")).getByText("Sum of Total"),
-      ).toBeInTheDocument(),
-    );
-    tooltip = screen.getByTestId("echarts-tooltip");
-    expect(
-      within(tooltip).getByTestId("echarts-tooltip-header"),
-    ).toHaveTextContent(/^2026$/);
-    assertTooltipRow(tooltip, {
-      name: "Count",
-      value: "2,607",
-      color: CUSTOM_INCREASE_COLOR,
+    await hoverChartElement(chartRoot, secondYearBar);
+    await expectTooltip({
+      header: "2026",
+      rows: [
+        `${CUSTOM_INCREASE_COLOR} | Count | 2,607`,
+        "Sum of Total | 205,256.02",
+      ],
     });
-    assertTooltipRow(tooltip, { name: "Sum of Total", value: "205,256.02" });
 
     expect(getGoalLines(chart)).toHaveLength(0);
     await userEvent.click(
@@ -927,7 +690,7 @@ describe("QueryBuilder > waterfall chart", () => {
     await waitFor(() => expect(getGoalLines(chart).length).toBeGreaterThan(0));
     expect(getGoalLineMarkers(chart).length).toBeGreaterThan(0);
     // the marker reveals the typed goal
-    hoverChartElement(chart, isGoalMarkerHitArea);
+    hoverMatchingElement(chart, isGoalMarkerHitArea);
     const goalTooltip = await screen.findByRole("tooltip");
     expect(within(goalTooltip).getByText("Target:")).toBeInTheDocument();
     expect(within(goalTooltip).getByText("11,000")).toBeInTheDocument();
@@ -953,7 +716,7 @@ describe("QueryBuilder > waterfall chart", () => {
       expect(getGoalLineMarkers(chart).length).toBeGreaterThan(0),
     );
 
-    hoverChartElement(chart, isGoalMarkerHitArea);
+    hoverMatchingElement(chart, isGoalMarkerHitArea);
     const tooltip = await screen.findByRole("tooltip");
     expect(within(tooltip).getByText("Target:")).toBeInTheDocument();
     expect(within(tooltip).getByText("11,000")).toBeInTheDocument();

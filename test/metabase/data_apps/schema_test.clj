@@ -64,11 +64,12 @@
       (is (not (valid? ::data-apps.schema/allowed-hosts [bad])) (str "should reject: " bad)))))
 
 (deftest bundle-path-test
-  (testing "a relative path inside the app's directory is accepted"
-    (is (valid? ::data-apps.schema/bundle-path "dist/app.js")))
-  (testing "a missing path, one leaving the app's directory, or one with a `.` segment is rejected"
-    (doseq [bad [nil "" "  " "./dist/app.js" "../other/dist/index.js" "dist/../../escape.js" "/etc/passwd" "dist//index.js"
-                 "..\\..\\escape.js" "data_app.yaml"]]
+  (testing "a relative path inside the app's directory is accepted, with or without `.` segments"
+    (doseq [good ["dist/app.js" "./dist/app.js" "dist/./app.js"]]
+      (is (valid? ::data-apps.schema/bundle-path good) (str "should accept: " (pr-str good)))))
+  (testing "a missing path, one leaving the app's directory, or the app's own file is rejected"
+    (doseq [bad [nil "" "  " "." "./" "../other/dist/index.js" "dist/../../escape.js" "/etc/passwd" "dist//index.js"
+                 "..\\..\\escape.js" "data_app.yaml" "./data_app.yaml"]]
       (is (not (valid? ::data-apps.schema/bundle-path bad)) (str "should reject: " (pr-str bad))))))
 
 (deftest bundle-test

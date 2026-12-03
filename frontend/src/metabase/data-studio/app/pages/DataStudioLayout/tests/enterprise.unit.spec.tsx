@@ -3,7 +3,6 @@ import fetchMock from "fetch-mock";
 
 import { screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
-import { createMockRemoteSyncDirtyItem } from "metabase-types/api/mocks";
 
 import { DEFAULT_EE_SETTINGS, setup } from "./setup";
 
@@ -27,11 +26,11 @@ describe("DataStudioLayout", () => {
       setup(DEFAULT_EE_SETTINGS);
 
       await userEvent.click(
-        await screen.findByRole("button", { name: "Set up remote sync" }),
+        await screen.findByRole("button", { name: "Set up git integration" }),
       );
 
       expect(
-        await screen.findByText("Set up remote sync for your Library"),
+        await screen.findByText("Set up git integration for your Library"),
       ).toBeInTheDocument();
     });
 
@@ -42,37 +41,8 @@ describe("DataStudioLayout", () => {
         await screen.findByTestId("git-sync-controls"),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Set up remote sync" }),
+        screen.queryByRole("button", { name: "Set up git integration" }),
       ).not.toBeInTheDocument();
-    });
-
-    it.each([
-      {
-        entity: createMockRemoteSyncDirtyItem({ model: "nativequerysnippet" }),
-        tab: "SQL snippets",
-      },
-      {
-        entity: createMockRemoteSyncDirtyItem({ model: "action" }),
-        tab: "Data actions",
-      },
-      {
-        entity: createMockRemoteSyncDirtyItem({ model: "glossary" }),
-        tab: "Glossary",
-      },
-    ])("marks only $tab tab for its changes", async ({ entity, tab }) => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        remoteSyncBranch: "main",
-        dirty: [entity],
-      });
-
-      const tabElement = await screen.findByRole("link", { name: tab });
-      await waitFor(() =>
-        expect(
-          within(tabElement).getByTestId("remote-sync-status"),
-        ).toBeInTheDocument(),
-      );
-      expect(screen.getAllByTestId("remote-sync-status")).toHaveLength(1);
     });
   });
 
@@ -146,6 +116,37 @@ describe("DataStudioLayout", () => {
       });
 
       expect(screen.queryByLabelText("Transforms")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("upsell gems", () => {
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("does not mark Data transformation as gated in pro self-hosted", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "transforms",
+        ],
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "transforms-basic": true,
+        },
+      });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      const dataAppsTab = within(nav).getByRole("link", { name: "Data apps" });
+      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+
+      const transformsTab = within(nav).getByRole("link", {
+        name: /Data transformation/,
+      });
+      expect(
+        within(transformsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
     });
   });
 
