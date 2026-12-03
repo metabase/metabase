@@ -2,6 +2,7 @@
   "The work of the `notification-channels` health check: [[refresh]] probes each Security Center notification channel
   without sending anything, and [[items]] turns the stored result into the items of the check."
   (:require
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.notification :as notification]
@@ -129,15 +130,28 @@
     ["slack" "error"]             (tru "Couldn''t check Slack. Check the server logs for the underlying error.")
     (tru "Couldn''t check this channel. Check the server logs for the underlying error.")))
 
+(def ^:private max-result-age
+  ;; two 6-hour job intervals and a margin: a result this old means the refreshes since didn't finish
+  (t/hours 13))
+
 (defn- probe-item
-  "The item for what the last refresh found for `channel`, unknown when it didn't check that channel."
-  [channel stored]
-  (if-let [{:keys [result] :as channel-result} (m/find-first #(same-channel? channel %) (:channels stored))]
-    {:status (result->status result), :message (str (message channel-result))}
-    {:status  :unknown
-     :message (if stored
-                (tru "Not checked since the notification settings changed")
-                (tru "Not checked yet"))}))
+  "The item for what the last refresh, at `checked-at`, found for `channel`: unknown when it didn't check that channel,
+  or ran too long ago."
+  [channel stored checked-at]
+  (let [{:keys [result] :as channel-result} (m/find-first #(same-channel? channel %) (:channels stored))]
+    (cond
+      (nil? stored)
+      {:status :unknown, :message (tru "Not checked yet")}
+
+      (nil? channel-result)
+      {:status :unknown, :message (tru "Not checked since the notification settings changed")}
+
+      (and checked-at (t/before? checked-at (t/minus (t/offset-date-time) max-result-age)))
+      {:status  :unknown
+       :message (tru "Not checked in the last 12 hours: the checks since didn''t finish. Check the server logs.")}
+
+      :else
+      {:status (result->status result), :message (str (message channel-result))})))
 
 (defn- undelivered-counts
   "Per channel name, how many open advisories' last notification through it failed."
@@ -160,13 +174,13 @@
                             undelivered-count))})
 
 (mu/defn items :- [:sequential {:min 1} ::security-center.schema/health-check-item]
-  "Per configured channel, the item of `stored`, the last [[refresh]] result (nil before the first one), and a failing
-  item when open advisories couldn't be delivered through it."
-  [stored :- [:maybe ::stored]]
+  "Per configured channel, the item of `stored`, the last [[refresh]] result (nil before the first one) taken at
+  `checked-at`, and a failing item when open advisories couldn't be delivered through it."
+  [stored :- [:maybe ::stored] checked-at]
   (if-let [channels (seq (configured-channels))]
     (let [undelivered (undelivered-counts)]
       (vec (for [{:keys [channel] :as c} channels
-                 item                    [(probe-item c stored)
+                 item                    [(probe-item c stored checked-at)
                                           (some->> (get undelivered channel) (delivery-item c))]
                  :when item]
              item)))

@@ -95,7 +95,8 @@
   [id :- ::security-center.schema/health-check-id]
   (:result (stored id)))
 
-(defn- stored-checked-at
+(defn stored-checked-at
+  "When the last stored refresh of the background check `id` ran, or nil before the first one."
   [id]
   (some-> (stored id) :checked_at t/offset-date-time))
 
@@ -340,7 +341,8 @@
    :requires-restart? false
    :applicable?       (constantly true)
    :refresh           notification-channels/refresh
-   :run               #(notification-channels/items (stored-result :notification-channels))})
+   :run               #(notification-channels/items (stored-result :notification-channels)
+                                                    (stored-checked-at :notification-channels))})
 
 ;;; The registry
 

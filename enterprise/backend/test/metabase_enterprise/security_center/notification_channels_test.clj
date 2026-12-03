@@ -1,6 +1,7 @@
 (ns metabase-enterprise.security-center.notification-channels-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.notification-channels :as notification-channels]
    [metabase-enterprise.security-center.settings :as settings]
@@ -72,11 +73,11 @@
       (is (= stored (json/decode+kw (json/encode stored)))))))
 
 (defn- items
-  [stored & {:keys [email? slack-channel undelivered] :or {email? true}}]
+  [stored & {:keys [email? slack-channel undelivered checked-at] :or {email? true}}]
   (mt/with-dynamic-fn-redefs [channel.settings/email-configured?            (constantly email?)
                               settings/security-center-slack-channel        (constantly slack-channel)
                               notification-channels/undelivered-counts      (constantly undelivered)]
-    (notification-channels/items stored)))
+    (notification-channels/items stored (or checked-at (t/offset-date-time)))))
 
 (defn- item-statuses
   [stored & {:as opts}]
@@ -101,6 +102,11 @@
   (testing "a check that couldn't run doesn't fail"
     (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#security", :result "error"}]}
                                      :email? false :slack-channel "#security"))))
+  (testing "a result older than two refresh intervals reads as unknown: the refreshes since didn't finish"
+    (let [ok {:channels [{:channel "email", :result "ok"}]}]
+      (is (= [:pass] (item-statuses ok :checked-at (t/minus (t/offset-date-time) (t/hours 12)))))
+      (is (=? [{:status :unknown, :message #"Not checked in the last 12 hours"}]
+              (items ok :checked-at (t/minus (t/offset-date-time) (t/days 30)))))))
   (testing "a channel the last refresh didn't check, because the settings changed since, reads as unknown"
     (is (= [:pass :unknown]
            (item-statuses {:channels [{:channel "email", :result "ok"}
