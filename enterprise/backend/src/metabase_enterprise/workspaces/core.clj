@@ -460,19 +460,32 @@
 
   Two concurrent deletes cannot both mark a row. This one reads the rows before the busy check, and each mark is
   conditional on the status it read. So another delete's mark either shows in the busy check, or makes a mark here
-  update no row. Then this delete sets back the rows it marked and refuses. A workspace whose rows are all older
+  update no row. Then this delete sets back the rows it marked and refuses. An error from setting a row back is
+  attached to the 409 as suppressed, and that row stays `:deprovisioning`. A workspace whose rows are all older
   than [[in-flight-stale-after]] is not covered: two deletes can both take over a stale `:deprovisioning` row."
   [workspace-id]
   (let [wsds (ws.db/workspace-databases workspace-id)
         now  (t/offset-date-time)]
     (assert-workspace-not-busy workspace-id)
-    (reduce (fn [marked wsd]
-              (when-not (pos? (workspace-database/transition-workspace-database-at! (:id wsd) (:status wsd) :deprovisioning now))
-                (run! restore-workspace-database-status! marked)
-                (throw (workspace-busy-exception workspace-id)))
-              (conj marked wsd))
-            []
-            (remove #(= :never_started (:status %)) wsds))
+    (u/reduce! (fn [marked wsd]
+                 (when-not (pos? (workspace-database/transition-workspace-database-at!
+                                  (:id wsd) (:status wsd) :deprovisioning now))
+                   ;; each marked row gets its attempt, and the caller still gets the 409
+                   (let [failures        (into [] (keep #(try
+                                                           (restore-workspace-database-status! %)
+                                                           nil
+                                                           (catch Throwable t t)))
+                                               marked)
+                         ^Throwable busy (if (empty? failures)
+                                           (workspace-busy-exception workspace-id)
+                                           (ex-info (str "Workspace is busy: another request is changing it, and some of its"
+                                                         " databases could not be set back. Retry in 15 minutes.")
+                                                    (ex-data (workspace-busy-exception workspace-id))))]
+                     (run! #(.addSuppressed busy %) failures)
+                     (throw busy)))
+                 (conj marked wsd))
+               []
+               (remove #(= :never_started (:status %)) wsds))
     wsds))
 
 (defn- teardown-workspace-databases!

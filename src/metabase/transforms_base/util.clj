@@ -9,6 +9,7 @@
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
    [metabase.indexes.models.table-index :as table-index]
@@ -738,7 +739,8 @@
       (assoc target :schema (or (:schema copy) (:db copy)) :name (:name copy)))))
 
 (mu/defn delete-target-table! :- :nil
-  "Drop a transform's output table and deactivate its app-db Table row.
+  "Drop a transform's output table on the write connection, which only the default remote sync worktree has, and
+  deactivate its app-db Table row.
 
   [[isolated-drop-target]] resolves the canonical `:target` to the table to drop. A
   `table_remapping` row for the target decides it whenever one exists, in workspace mode or
@@ -761,7 +763,8 @@
                                                  (driver.u/lib-database database-id))]
           (let [target      (update target :type keyword)
                 drop-target (isolated-drop-target database-id target)]
-            (driver/drop-transform-target! driver database drop-target)
+            (driver.conn/with-write-connection
+              (driver/drop-transform-target! driver database drop-target))
             (if (or (= drop-target target)
                     (ws.table-remapping/workspace-remap-schema+name
                      database-id {:db (:db target) :schema (:schema target) :name (:name target)}))

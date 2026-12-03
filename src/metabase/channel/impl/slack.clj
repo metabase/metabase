@@ -3,7 +3,6 @@
    [clojure.string :as str]
    [metabase.appearance.core :as appearance]
    [metabase.channel.core :as channel]
-   [metabase.channel.impl.util :as impl.util]
    [metabase.channel.render.core :as channel.render]
    [metabase.channel.render.markdown :as markdown]
    [metabase.channel.shared :as channel.shared]
@@ -285,7 +284,7 @@
 (mu/defmethod channel/render-notification [:channel/slack :notification/dashboard] :- [:sequential SlackMessage]
   [_channel-type {:keys [payload creator creator_id]} {:keys [recipients include_pdf]}]
   (let [all-params       (:parameters payload)
-        top-level-params (impl.util/remove-inline-parameters all-params (:dashboard_parts payload))
+        top-level-params (:top_level_parameters payload)
         dashboard        (:dashboard payload)
         pdf              (some-> (when include_pdf
                                    (dashboard-pdf dashboard creator_id all-params (:dashboard_parts payload)))
