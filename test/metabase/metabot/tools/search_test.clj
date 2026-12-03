@@ -221,19 +221,19 @@
   (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"
     (mt/with-premium-features #{:semantic-search}
       (mt/with-test-user :rasta
-        (let [card   (fn [id] {:id id :model "card" :name (str "Card " id)})
-              weak   (assoc (card 9) :weak_match true)
-              ids    (fn [lists]
-                       (do-with-search-stub!
-                        [:search.engine/semantic]
-                        lists
-                        #(mapv :id (search/search {:semantic-queries ["first query" "second query"]}))))
+        (let [card       (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak       (assoc (card 9) :weak_match true)
+              ids        (fn [lists]
+                           (do-with-search-stub!
+                            [:search.engine/semantic]
+                            lists
+                            #(mapv :id (search/search {:semantic-queries ["first query" "second query"]}))))
               ;; Folding the weak hit into the first list's ranks would put card 2 ahead of card 3.
-              lists  {"first query"  [(card 1) (card 2) weak (card 3)]
-                      "second query" [(card 3) (card 2)]}]
-          (let [strong-ids (ids (update lists "first query" #(vec (remove :weak_match %))))]
-            (is (= [1 3 2] strong-ids))
-            (is (= (conj strong-ids 9) (ids lists)))))))))
+              lists      {"first query"  [(card 1) (card 2) weak (card 3)]
+                          "second query" [(card 3) (card 2)]}
+              strong-ids (ids (update lists "first query" #(vec (remove :weak_match %))))]
+          (is (= [1 3 2] strong-ids))
+          (is (= (conj strong-ids 9) (ids lists))))))))
 
 (deftest strong-hits-take-no-place-in-the-weak-ranking-test
   (testing "a hit strong for one query and weak for others takes no rank among the weak hits"
