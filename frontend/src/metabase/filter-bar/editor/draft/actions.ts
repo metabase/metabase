@@ -3,7 +3,6 @@ import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
 import type { FilterColumn, FilterOperator } from "../../types";
-import { insertBoolOp } from "../commands";
 import { getStageAt, placePill } from "../document";
 import type { ExtensionContext } from "../extensions";
 import { getPillToken } from "../nodes/nodes";
@@ -20,13 +19,7 @@ import {
   getDraftRange,
   readDraft,
 } from "./read";
-import type {
-  ColumnPart,
-  DraftPick,
-  DraftPos,
-  DraftState,
-  DraftStep,
-} from "./types";
+import type { ColumnPart, DraftPos, DraftState, DraftStep } from "./types";
 
 const splitList = (text: string) =>
   text
@@ -40,7 +33,7 @@ export const addListValues = (values: readonly unknown[], text: string) => {
   return [...values, ...new Set(added)];
 };
 
-const commitFilter = <F>(
+export const commitFilter = <F>(
   { getAdapter }: ExtensionContext<F>,
   editor: Editor,
   range: Range,
@@ -52,7 +45,6 @@ const commitFilter = <F>(
     getAdapter().stage(targetStage).toPill(filter),
   );
   placePill(editor, range, token, targetStage);
-  return true;
 };
 
 export const getValueStep = (draft: DraftState) => {
@@ -91,23 +83,16 @@ export const commitDraft = <F>(
   const filter = hasValues
     ? getAdapter().stage(targetStage).toFilter({ column, operator, values })
     : null;
-  if (filter === null) {
-    return true;
+  if (filter) {
+    commitFilter(context, editor, getDraftRange(draft), filter, targetStage);
   }
-  return commitFilter(
-    context,
-    editor,
-    getDraftRange(draft),
-    filter,
-    targetStage,
-  );
+  return true;
 };
 
-const pickColumn = <F>(
+export const pickColumn = <F>(
   { getAdapter, openExternalEditor }: ExtensionContext<F>,
   editor: Editor,
   range: Range,
-  draft: DraftPos | null,
   column: FilterColumn,
   targetStage: number,
 ) => {
@@ -118,8 +103,9 @@ const pickColumn = <F>(
     return;
   }
   const columnPart: ColumnPart = { type: "column", column, targetStage };
+  const draft = findDraftStartingAt(editor.state.doc, range.from);
   const parts = draft ? readDraft(draft) : null;
-  if (!draft || !parts || !parts.edited) {
+  if (!draft || !parts?.edited) {
     insertDraftWithColumn(editor, range, columnPart);
     return;
   }
@@ -139,12 +125,16 @@ const pickColumn = <F>(
   );
 };
 
-const pickOperator = <F>(
+export const pickOperator = <F>(
   context: ExtensionContext<F>,
   editor: Editor,
-  draft: DraftPos,
+  range: Range,
   operator: FilterOperator,
 ) => {
+  const draft = findDraftStartingAt(editor.state.doc, range.from);
+  if (!draft) {
+    return;
+  }
   const {
     column,
     operator: operatorPart,
@@ -165,35 +155,6 @@ const pickOperator = <F>(
       commitDraft(context, editor, placedDraft);
     }
   }
-};
-
-export const onPickSuggestion = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-  range: Range,
-  item: DraftPick<F>,
-) => {
-  const { doc } = editor.state;
-  const stage = getStageAt(doc, range.from);
-  const draft = findDraftStartingAt(doc, range.from);
-  match(item)
-    .with({ type: "column" }, ({ column, targetStage }) =>
-      pickColumn(context, editor, range, draft, column, targetStage ?? stage),
-    )
-    .with({ type: "filter" }, ({ filter }) =>
-      commitFilter(context, editor, range, filter, stage),
-    )
-    .with(
-      { type: "operator" },
-      ({ operator }) => draft && pickOperator(context, editor, draft, operator),
-    )
-    .with({ type: "boolOp" }, ({ boolOp }) =>
-      insertBoolOp(
-        { chain: () => editor.chain(), state: editor.state, range },
-        boolOp,
-      ),
-    )
-    .exhaustive();
 };
 
 export const editPill = <F>(

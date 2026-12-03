@@ -1,8 +1,11 @@
 import { type Editor, Extension, type Range } from "@tiptap/core";
 import Suggestion, { type SuggestionProps } from "@tiptap/suggestion";
+import { match } from "ts-pattern";
 
+import { insertBoolOp } from "../../commands";
+import { getStageAt } from "../../document";
 import type { ExtensionContext } from "../../extensions";
-import { onPickSuggestion } from "../actions";
+import { commitFilter, pickColumn, pickOperator } from "../actions";
 import { findPartStep } from "../read";
 import type { DraftPick } from "../types";
 
@@ -15,7 +18,27 @@ export type DraftSuggestion<F> = {
 };
 
 export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
-  const { onSuggestionChange, onSuggestionKeyDown } = context;
+  const pick = (editor: Editor, range: Range, item: DraftPick<F>) => {
+    const { doc } = editor.state;
+    const stage = getStageAt(doc, range.from);
+    match(item)
+      .with({ type: "column" }, ({ column, targetStage }) =>
+        pickColumn(context, editor, range, column, targetStage ?? stage),
+      )
+      .with({ type: "filter" }, ({ filter }) =>
+        commitFilter(context, editor, range, filter, stage),
+      )
+      .with({ type: "operator" }, ({ operator }) =>
+        pickOperator(context, editor, range, operator),
+      )
+      .with({ type: "boolOp" }, ({ boolOp }) =>
+        insertBoolOp(
+          { chain: () => editor.chain(), state: editor.state, range },
+          boolOp,
+        ),
+      )
+      .exhaustive();
+  };
 
   const report = ({
     editor,
@@ -24,7 +47,7 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
     clientRect,
     command,
   }: SuggestionProps<DraftPick<F>, DraftPick<F>>) =>
-    onSuggestionChange({
+    context.onSuggestionChange({
       editor,
       range,
       query,
@@ -46,13 +69,12 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
           findSuggestionMatch: ({ $position }) => findPartStep($position),
           shouldShow: ({ editor }) => editor.isFocused,
           shouldResetDismissed: ({ transaction }) => transaction.docChanged,
-          command: ({ editor, range, props }) =>
-            onPickSuggestion(context, editor, range, props),
+          command: ({ editor, range, props }) => pick(editor, range, props),
           render: () => ({
             onStart: report,
             onUpdate: report,
-            onKeyDown: ({ event }) => onSuggestionKeyDown(event),
-            onExit: () => onSuggestionChange(null),
+            onKeyDown: ({ event }) => context.onSuggestionKeyDown(event),
+            onExit: () => context.onSuggestionChange(null),
           }),
         }),
       ];

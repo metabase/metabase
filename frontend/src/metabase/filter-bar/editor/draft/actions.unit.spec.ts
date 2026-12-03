@@ -21,7 +21,7 @@ import type {
 } from "../../types";
 import { tokensToContent } from "../document";
 
-import { addListValues, editPill, onPickSuggestion } from "./actions";
+import { addListValues, editPill, pickColumn, pickOperator } from "./actions";
 import { getDraftRange, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
@@ -115,12 +115,8 @@ const setup = (
 ) => {
   const testEditor = setupEditor({ adapter });
   const { editor, context } = testEditor;
-  onPickSuggestion(context, editor, START, {
-    type: "column",
-    column,
-    targetStage: 0,
-  });
-  onPickSuggestion(context, editor, START, { type: "operator", operator });
+  pickColumn(context, editor, START, column, 0);
+  pickOperator(context, editor, START, operator);
   const read = () => {
     const draft = getCaretDraft(editor);
     return readDraft(draft);
@@ -289,11 +285,13 @@ describe("draft actions", () => {
     it("opens the external editor for a column with no operators", () => {
       const { editor, context, openExternalEditor } = setupEditor();
       type(editor, "cr");
-      onPickSuggestion(context, editor, getDraftRange(getCaretDraft(editor)), {
-        type: "column",
-        column: CREATED_AT,
-        targetStage: 0,
-      });
+      pickColumn(
+        context,
+        editor,
+        getDraftRange(getCaretDraft(editor)),
+        CREATED_AT,
+        0,
+      );
       expect(findDraft(editor)).toBeNull();
       expect(openExternalEditor).toHaveBeenCalledWith({
         type: "new",
@@ -308,11 +306,7 @@ describe("draft actions", () => {
         mockFilter("subtotal", "=", "1", "2"),
       );
       editPill(context, editor, 0, "column");
-      onPickSuggestion(context, editor, START, {
-        type: "column",
-        column: ID,
-        targetStage: 0,
-      });
+      pickColumn(context, editor, START, ID, 0);
       expect(read()).toMatchObject({
         step: "value",
         column: { column: ID },
@@ -326,11 +320,7 @@ describe("draft actions", () => {
         mockFilter("subtotal", "between", "1", "2"),
       );
       editPill(context, editor, 0, "column");
-      onPickSuggestion(context, editor, START, {
-        type: "column",
-        column: STATUS,
-        targetStage: 0,
-      });
+      pickColumn(context, editor, START, STATUS, 0);
       expect(read()).toMatchObject({
         step: "operator",
         column: { column: STATUS },
@@ -349,7 +339,7 @@ describe("draft actions", () => {
         mockFilter("subtotal", "=", "1", "2"),
       );
       editPill(context, editor, 0, "operator");
-      onPickSuggestion(context, editor, START, { type: "operator", operator });
+      pickOperator(context, editor, START, operator);
       expect(read()).toMatchObject({ step: "value", values });
     });
 
