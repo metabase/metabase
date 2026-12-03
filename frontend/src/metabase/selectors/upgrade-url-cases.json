@@ -201,7 +201,7 @@
       },
       "query": "utm_source=product&utm_medium=upsell&utm_campaign=remote-sync&utm_content=settings-git-sync&source_plan=oss&utm_users=7&feature=remote_sync",
       "contact": null,
-      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=remote-sync&utm_content=settings-git-sync&source_plan=oss&utm_users=7"
+      "final": "https://www.metabase.com/upgrade/data-studio?utm_source=product&utm_medium=upsell&utm_campaign=remote-sync&utm_content=settings-git-sync&source_plan=oss&utm_users=7"
     },
     {
       "name": "uploads",
