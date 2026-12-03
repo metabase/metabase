@@ -190,43 +190,45 @@
   [m]
   (perf/update-keys m (fn [k] (some-> k name (str/replace #"_" "-") keyword))))
 
-(def col-type
-  "The dispatch function logic for format format-timestring.
-  Find the highest type of the object."
-  (some-fn :semantic_type :effective_type :base_type))
+(defn data-type
+  "The data type of a column: its effective type, else its base type."
+  [col]
+  ((some-fn :effective_type :base_type) col))
 
-(defmulti global-type-settings
-  "Look up the global viz settings based on the type of the column. A multimethod is used because they match well
-  against type hierarchies."
+(defmulti ^:private data-type-settings
+  "Look up the global viz settings based on the data type of the column."
   {:arglists '([col viz-settings])}
-  (fn [col _viz-settings] (col-type col)))
+  (fn [col _viz-settings] (data-type col)))
 
-(defmethod global-type-settings :type/Temporal [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Temporal [_ {global-column-settings :qp/global-column-settings}]
   (:type/Temporal global-column-settings {}))
 
-(defmethod global-type-settings :type/Date [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Date [_ {global-column-settings :qp/global-column-settings}]
   (merge
    (:type/Temporal global-column-settings {})
    {:time_enabled nil}))
 
-(defmethod global-type-settings :type/Time [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Time [_ {global-column-settings :qp/global-column-settings}]
   (merge
    (:type/Temporal global-column-settings {:time_style "h:mm A"})
    {:date_style ""}))
 
-(defmethod global-type-settings :type/DateTime [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/DateTime [_ {global-column-settings :qp/global-column-settings}]
   (:type/Temporal global-column-settings {}))
 
-(defmethod global-type-settings :type/Number [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Number [_ {global-column-settings :qp/global-column-settings}]
   (:type/Number global-column-settings {}))
 
-(defmethod global-type-settings :type/Currency [_ {global-column-settings :qp/global-column-settings}]
-  (merge
-   {:number_style "currency"}
-   (:type/Currency global-column-settings)))
-
-(defmethod global-type-settings :default [_ _viz-settings]
+(defmethod data-type-settings :default [_ _viz-settings]
   {})
+
+(defn global-type-settings
+  "Look up the global viz settings of a column: the currency ones for a currency column, else those of its data type."
+  [{:keys [semantic_type] :as col} {global-column-settings :qp/global-column-settings :as viz-settings}]
+  (if (isa? semantic_type :type/Currency)
+    (merge {:number_style "currency"}
+           (:type/Currency global-column-settings))
+    (data-type-settings col viz-settings)))
 
 (defn currency-settings?
   "Whether a column's viz `settings` indicate it should be formatted as currency.

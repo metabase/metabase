@@ -594,7 +594,7 @@
 
 (def ^:private goal-values
   {"card" {"42" {:status "completed"
-                 :data   {:cols [{:name "target" :display_name "Target" :base_type :type/Integer}]
+                 :data   {:cols [{:name "target"}]
                           :rows [[80]]}}}})
 
 (deftest ^:parallel render-resolves-dynamic-goal-line-test

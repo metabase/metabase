@@ -63,7 +63,7 @@
                                           "too-many-sources"]]]
    [:data       {:optional true} [:maybe [:map {:closed true}
                                           [:cols {:optional true}
-                                           [:maybe [:sequential :metabase.legacy-mbql.schema/legacy-column-metadata]]]
+                                           [:maybe [:sequential [:map {:closed true} [:name :string]]]]]
                                           [:rows {:optional true}
                                            [:maybe [:sequential [:sequential ms/FieldValue]]]]]]]])
 

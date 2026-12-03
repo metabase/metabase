@@ -130,6 +130,33 @@
       (is (< 2 (count (get-in (source-result (goal-values :crowberto [{:type "card" :id goal-id}]) :card goal-id)
                               [:data :cols])))))))
 
+(deftest source-columns-test
+  (testing "each source column has its name only"
+    (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query venues {:fields   [$name $price]
+                                                                                    :order-by [[:asc $id]]
+                                                                                    :limit    1})}
+                   :model/Card {card-id :id} {:display                :scalar
+                                              :dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                              :visualization_settings
+                                              {:scalar.segments [{:min   {:id goal-id :type "card" :column "PRICE"}
+                                                                  :max   nil
+                                                                  :color "red"}]}}]
+      (doseq [[label result cols] [["requested columns"
+                                    (goal-values :crowberto [{:type "card" :id goal-id :columns ["PRICE"]}])
+                                    ["PRICE"]]
+                                   ["every column"
+                                    (goal-values :crowberto [{:type "card" :id goal-id}])
+                                    ["NAME" "PRICE"]]
+                                   ["a saved chart's goals"
+                                    (chart-goal-values card-id)
+                                    ["PRICE"]]]]
+        (testing label
+          (let [goal (source-result result :card goal-id)]
+            (is (= "completed" (:status goal)))
+            (is (= cols (map :name (get-in goal [:data :cols]))))
+            (is (= (repeat (count cols) #{:name})
+                   (map #(set (keys %)) (get-in goal [:data :cols]))))))))))
+
 (deftest too-many-rows-test
   (testing "a source returning more than one row fails instead of being truncated"
     (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query venues)}]

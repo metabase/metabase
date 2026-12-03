@@ -73,6 +73,9 @@ describe("setParameterType", () => {
               id: "2",
               type: "string/=",
               sectionId: "string",
+              values_query_type: "list",
+              values_source_type: "static-list",
+              values_source_config: { values: ["Widget"] },
             }),
           ],
         }),
@@ -160,6 +163,55 @@ describe("setParameterType", () => {
         },
       },
     });
+  });
+
+  it("should keep values source settings when only operator changes (metabase#84852)", async () => {
+    const store = setup(state);
+    await store.dispatch(setParameterType("2", "string/contains", "string"));
+    expect(
+      getParameters(store.getState()).find(({ id }) => id === "2"),
+    ).toMatchObject({
+      type: "string/contains",
+      values_query_type: "list",
+      values_source_type: "static-list",
+      values_source_config: { values: ["Widget"] },
+    });
+  });
+
+  it("should keep values source settings changed while editing when only operator changes (metabase#84852)", async () => {
+    const store = setup({
+      ...state,
+      dashboard: {
+        ...state.dashboard,
+        editingDashboard: createMockDashboard({
+          id: 1,
+          parameters: [
+            createMockParameter({
+              id: "2",
+              type: "string/=",
+              sectionId: "string",
+              values_query_type: "search",
+            }),
+          ],
+        }),
+      },
+    });
+    await store.dispatch(setParameterType("2", "string/contains", "string"));
+    expect(
+      getParameters(store.getState()).find(({ id }) => id === "2"),
+    ).toMatchObject({ type: "string/contains", values_query_type: "list" });
+  });
+
+  it("should reset values source settings when section changes", async () => {
+    const store = setup(state);
+    await store.dispatch(setParameterType("2", "number/=", "number"));
+    const parameter = getParameters(store.getState()).find(
+      ({ id }) => id === "2",
+    );
+    expect(parameter).toMatchObject({ type: "number/=" });
+    expect(parameter).not.toHaveProperty("values_query_type");
+    expect(parameter).not.toHaveProperty("values_source_type");
+    expect(parameter).not.toHaveProperty("values_source_config");
   });
 });
 
