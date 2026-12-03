@@ -20,17 +20,20 @@
   []
   (let [branch (setting/get :remote-sync-branch)]
     (when (and (remote-sync/read-only?) (setting/get :remote-sync-auto-import))
-      (let [repo (remote-sync.settings/repository)]
-        (protocol/fetch! repo)
-        (if (= (protocol/version repo branch) (tasks/base-version))
-          (log/debug "Skipping auto-import: the branch did not move on since the last sync")
-          (tasks/run-now! {:type "import" :branch branch :event :event/remote-sync-import}
-                          (fn [report]
+      (if (= (with-open [repo (remote-sync.settings/repository)]
+               (protocol/fetch! repo)
+               (protocol/version repo branch))
+             (tasks/base-version))
+        (log/debug "Skipping auto-import: the branch did not move on since the last sync")
+        (tasks/run-now! {:type "import" :branch branch :event :event/remote-sync-import}
+                        (fn [report]
+                          (with-open [repo (remote-sync.settings/repository)]
                             (sync/pull! repo branch (tasks/base-version) {:force? true :report report}))))))))
 
 (task/defjob AutoImport
   "Pulls the remote branch into a read-only instance."
-  {:saved-class "metabase_enterprise.remote_sync.task.import.AutoImport"}
+  {:saved-class "metabase_enterprise.remote_sync.task.import.AutoImport"
+   :worktree-scope :main}
   [_]
   (auto-import!))
 

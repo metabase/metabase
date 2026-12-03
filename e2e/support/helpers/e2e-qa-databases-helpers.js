@@ -241,6 +241,9 @@ export function resetTestTable({ type, table }) {
   cy.task("resetTable", { type, table });
 }
 
+/**
+ * @param {{type: string, isWritable?: boolean}} options
+ */
 export function createTestRoles({ type, isWritable }) {
   cy.task("createTestRoles", { type, isWritable });
 }

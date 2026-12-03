@@ -4,8 +4,9 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { getFormattedTime } from "metabase/common/components/DateTime/DateTime";
 import type { RevisionOrModerationEvent } from "metabase/plugins";
-import { useDispatch } from "metabase/redux";
+import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
+import { getApplicationName } from "metabase/selectors/whitelabel";
 import {
   ActionIcon,
   Box,
@@ -47,6 +48,7 @@ export function RevisionHistoryTimeline({
   entity,
 }: RevisionHistoryTimelineProps) {
   const dispatch = useDispatch();
+  const applicationName = useSelector(getApplicationName);
 
   const handleRevert = async (revision: Revision) => {
     trackVersionRevertClicked(entity);
@@ -103,11 +105,18 @@ export function RevisionHistoryTimeline({
               </Flex>
               <Flex>
                 {revision && canWrite && isNotFirstEvent && (
-                  <Tooltip label={t`Revert to this version`}>
+                  <Tooltip
+                    label={
+                      revision.is_revertible
+                        ? t`Revert to this version`
+                        : t`Can’t revert: this old revision isn’t compatible with your version of ${applicationName}.`
+                    }
+                  >
                     <ActionIcon
                       className={S.revertButton}
                       variant="subtle"
                       size="sm"
+                      disabled={!revision.is_revertible}
                       onClick={() => handleRevert(revision)}
                       data-testid="question-revert-button"
                       aria-label={t`revert to ${title}`}

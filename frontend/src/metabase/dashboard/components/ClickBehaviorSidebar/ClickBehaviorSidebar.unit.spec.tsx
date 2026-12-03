@@ -1,13 +1,46 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupDashboardEndpoints } from "__support__/server-mocks";
-import { createMockDashboardState, createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import {
+  setupCardEndpoints,
+  setupCardQueryMetadataEndpoint,
+  setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+  setupCollectionsEndpoints,
+  setupDashboardEndpoints,
+  setupDatabasesEndpoints,
+  setupRecentViewsAndSelectionsEndpoints,
+  setupSearchEndpoints,
+} from "__support__/server-mocks";
+import {
+  createMockDashboardState,
+  createMockState,
+  createMockStoreDashboard,
+} from "__support__/state";
+import { createMockEntitiesState } from "__support__/store";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
-import type { Dashboard, DashboardTabId } from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type {
+  Card,
+  Dashboard,
+  DashboardTabId,
+  DatasetColumn,
+  Parameter,
+} from "metabase-types/api";
 import {
   createMockCard,
+  createMockCardQueryMetadata,
+  createMockCollection,
+  createMockCollectionItem,
   createMockColumn,
   createMockDashboard,
   createMockDashboardCard,
@@ -16,6 +49,7 @@ import {
   createMockDatasetData,
   createMockParameter,
 } from "metabase-types/api/mocks";
+import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import { ClickBehaviorSidebar } from "./ClickBehaviorSidebar";
 
@@ -249,6 +283,305 @@ describe("ClickBehaviorSidebar", () => {
           tabId: FIRST_TAB.id,
         }),
       );
+    });
+  });
+});
+
+const TEMPORAL_UNIT_PARAMETER = createMockParameter({
+  id: "1",
+  name: "Time grouping",
+  slug: "unit_of_time",
+  type: "temporal-unit",
+  sectionId: "temporal-unit",
+});
+
+const TEXT_PARAMETER = createMockParameter({
+  id: "2",
+  name: "Text",
+  slug: "text",
+  type: "string/=",
+  sectionId: "string",
+});
+
+const CREATED_AT_COLUMN = createMockColumn({
+  name: "CREATED_AT",
+  display_name: "Created At: Month",
+  base_type: "type/DateTime",
+  effective_type: "type/DateTime",
+  unit: "month",
+});
+
+const COUNT_COLUMN = createMockColumn({
+  name: "count",
+  display_name: "Count",
+  base_type: "type/BigInteger",
+  effective_type: "type/BigInteger",
+});
+
+const UNIT_COLUMN = createMockColumn({
+  name: "UNIT",
+  display_name: "UNIT",
+  base_type: "type/Text",
+  effective_type: "type/Text",
+});
+
+const BREAKOUT_COLUMNS = [CREATED_AT_COLUMN, COUNT_COLUMN];
+const WITH_UNIT_COLUMNS = [CREATED_AT_COLUMN, COUNT_COLUMN, UNIT_COLUMN];
+
+const SAMPLE_DATABASE = createSampleDatabase();
+
+const SQL_CARD = createMockCard({
+  id: 10,
+  name: "SQL query with a text parameter",
+  display: "table",
+  dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+    query: "SELECT * FROM PRODUCTS WHERE CATEGORY = {{category}}",
+    templateTags: {
+      category: {
+        type: "text",
+        name: "category",
+        "display-name": "Category",
+      },
+    },
+  }),
+});
+
+// Listed before the SQL question in the picker, so picking the wrong item
+// links to a question without variables
+const OTHER_CARD = createMockCard({
+  id: 11,
+  name: "Orders question",
+  display: "table",
+});
+
+const PICKER_ROOT_COLLECTION = createMockCollection({
+  ...ROOT_COLLECTION,
+  can_write: true,
+});
+
+function setupQuestionPickerEndpoints() {
+  setupCollectionsEndpoints({ collections: [PICKER_ROOT_COLLECTION] });
+  setupCollectionByIdEndpoint({ collections: [PICKER_ROOT_COLLECTION] });
+  setupCollectionItemsEndpoint({
+    collection: PICKER_ROOT_COLLECTION,
+    collectionItems: [OTHER_CARD, SQL_CARD].map((card) =>
+      createMockCollectionItem({
+        id: card.id,
+        name: card.name,
+        model: "card",
+        display: card.display,
+        collection_id: null,
+      }),
+    ),
+  });
+  setupSearchEndpoints([]);
+  setupRecentViewsAndSelectionsEndpoints([]);
+  setupCardEndpoints(OTHER_CARD);
+  setupCardQueryMetadataEndpoint(
+    OTHER_CARD,
+    createMockCardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+  );
+}
+
+interface TemporalUnitSetupOpts {
+  parameters: Parameter[];
+  columns: DatasetColumn[];
+}
+
+function setupTemporalUnitDashboard({
+  parameters,
+  columns,
+}: TemporalUnitSetupOpts) {
+  const card: Card = createMockCard({
+    id: 3,
+    name: "Single breakout",
+    display: "table",
+    result_metadata: columns,
+  });
+  const dashcard = createMockDashboardCard({
+    id: 4,
+    dashboard_id: 1,
+    card_id: card.id,
+    card,
+  });
+  const dashboard = createMockDashboard({
+    id: 1,
+    parameters,
+    dashcards: [dashcard],
+  });
+
+  setupDatabasesEndpoints([SAMPLE_DATABASE]);
+  setupCardEndpoints(SQL_CARD);
+  setupCardQueryMetadataEndpoint(
+    SQL_CARD,
+    createMockCardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+  );
+
+  renderWithProviders(
+    <MockDashboardContext dashboardId={dashboard.id} dashboard={dashboard}>
+      <ClickBehaviorSidebar />
+    </MockDashboardContext>,
+    {
+      storeInitialState: createMockState({
+        entities: createMockEntitiesState({ databases: [SAMPLE_DATABASE] }),
+        dashboard: createMockDashboardState({
+          dashboardId: dashboard.id,
+          dashboards: {
+            [dashboard.id]: createMockStoreDashboard({
+              ...dashboard,
+              dashcards: [dashcard.id],
+            }),
+          },
+          dashcards: { [dashcard.id]: dashcard },
+          dashcardData: {
+            [dashcard.id]: {
+              [card.id]: createMockDataset({
+                data: createMockDatasetData({
+                  cols: columns,
+                  rows: [],
+                }),
+              }),
+            },
+          },
+          sidebar: {
+            name: SIDEBAR_NAME.clickBehavior,
+            props: { dashcardId: dashcard.id },
+          },
+        }),
+      }),
+    },
+  );
+}
+
+async function pickColumnAndBehavior(
+  column: string | RegExp,
+  behavior: string,
+) {
+  await userEvent.click(await screen.findByText(column));
+  await userEvent.click(await screen.findByText(behavior));
+}
+
+describe("ClickBehaviorSidebar > temporal unit parameters", () => {
+  it.each(["Created At: Month", "Count"])(
+    "should not offer a temporal unit filter as a target for the %s column",
+    async (column) => {
+      setupTemporalUnitDashboard({
+        parameters: [TEMPORAL_UNIT_PARAMETER],
+        columns: BREAKOUT_COLUMNS,
+      });
+
+      await pickColumnAndBehavior(column, "Update a dashboard filter");
+
+      expect(
+        await screen.findByText("No available targets"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Time grouping")).not.toBeInTheDocument();
+    },
+  );
+
+  it("should offer a temporal unit filter as a target for a text column, with the column as its source", async () => {
+    setupTemporalUnitDashboard({
+      parameters: [TEMPORAL_UNIT_PARAMETER],
+      columns: WITH_UNIT_COLUMNS,
+    });
+
+    await pickColumnAndBehavior("UNIT", "Update a dashboard filter");
+
+    const targets = await screen.findByTestId("unset-click-mappings");
+    expect(screen.queryByText("No available targets")).not.toBeInTheDocument();
+    await userEvent.click(
+      within(targets).getByRole("button", { name: "Time grouping" }),
+    );
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).getByText("UNIT")).toBeInTheDocument();
+    expect(within(listbox).queryByText("Count")).not.toBeInTheDocument();
+    expect(
+      within(listbox).queryByText("Created At: Month"),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { parameters: [], listed: [], notListed: ["Time grouping", "Text"] },
+    { parameters: [TEXT_PARAMETER], listed: ["Text"], notListed: [] },
+  ])(
+    "should list the columns and the dashboard filters ($listed) in the values to reference in a URL",
+    async ({ parameters, listed, notListed }) => {
+      setupTemporalUnitDashboard({ parameters, columns: [UNIT_COLUMN] });
+
+      await pickColumnAndBehavior("UNIT", "Go to a custom destination");
+      await userEvent.click(await screen.findByText("URL"));
+      const modal = await screen.findByRole("dialog");
+      await userEvent.click(
+        within(modal).getByText("Values you can reference"),
+      );
+
+      const popover = await screen.findByRole("tree");
+      expect(within(popover).getByText("UNIT")).toBeInTheDocument();
+      listed.forEach((name) =>
+        expect(within(popover).getByText(name)).toBeInTheDocument(),
+      );
+      notListed.forEach((name) =>
+        expect(within(popover).queryByText(name)).not.toBeInTheDocument(),
+      );
+    },
+  );
+
+  describe("link to a saved SQL question", () => {
+    beforeEach(() => {
+      // The entity picker only renders the list rows that fit its measured size
+      mockGetBoundingClientRect({ width: 1200, height: 800 });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    async function pickSqlQuestion() {
+      await pickColumnAndBehavior("Count", "Go to a custom destination");
+      await userEvent.click(await screen.findByText("Saved question"));
+      const modal = await screen.findByRole("dialog");
+      await userEvent.click(await within(modal).findByText(SQL_CARD.name));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    }
+
+    it("should not offer a temporal unit filter as a source for a text variable", async () => {
+      setupQuestionPickerEndpoints();
+      setupTemporalUnitDashboard({
+        parameters: [TEMPORAL_UNIT_PARAMETER],
+        columns: BREAKOUT_COLUMNS,
+      });
+
+      await pickSqlQuestion();
+
+      expect(
+        await screen.findByText(new RegExp(SQL_CARD.name)),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText("No available targets"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Category")).not.toBeInTheDocument();
+    });
+
+    it("should offer a text filter, but not a temporal unit filter, as a source for a text variable", async () => {
+      setupQuestionPickerEndpoints();
+      setupTemporalUnitDashboard({
+        parameters: [TEMPORAL_UNIT_PARAMETER, TEXT_PARAMETER],
+        columns: BREAKOUT_COLUMNS,
+      });
+
+      await pickSqlQuestion();
+      const targets = await screen.findByTestId("unset-click-mappings");
+      await userEvent.click(
+        within(targets).getByRole("button", { name: "Category" }),
+      );
+
+      const listbox = await screen.findByRole("listbox");
+      expect(within(listbox).getByText("Text")).toBeInTheDocument();
+      expect(
+        within(listbox).queryByText("Time grouping"),
+      ).not.toBeInTheDocument();
     });
   });
 });

@@ -5655,3 +5655,185 @@
         (is (= {published [true collection-id], unpublished [false nil], plain [false nil]}
                (t2/select-pk->fn (juxt :is_published :collection_id) :metabase_table
                                  :id [:in [published unpublished plain]])))))))
+
+(deftest backfill-table-data-layer-from-visibility-type-test
+  (impl/test-migrations ["i1e0dd" "b9k3yf"] [migrate!]
+    (let [db-id  (t2/insert-returning-pk! :metabase_database {:name       "Data Layer DB"
+                                                              :engine     "h2"
+                                                              :created_at [:now]
+                                                              :updated_at [:now]
+                                                              :details    "{}"})
+          table! (fn [values]
+                   (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                    :db_id      db-id
+                                                                    :name       (mt/random-name)
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]}
+                                                                   values)))
+          rows   {(table! {:visibility_type "cruft" :data_layer "internal"})    "hidden"
+                  (table! {:visibility_type "technical" :data_layer "final"})   "hidden"
+                  (table! {:visibility_type "hidden" :data_layer nil})          "hidden"
+                  (table! {:visibility_type "hidden" :data_layer "hidden"})     "hidden"
+                  (table! {:visibility_type nil :data_layer "hidden"})          "internal"
+                  (table! {:visibility_type nil :data_layer nil})               "internal"
+                  (table! {:visibility_type nil :data_layer "internal"})        "internal"
+                  (table! {:visibility_type nil :data_layer "final"})           "final"}]
+      (migrate!)
+      (is (= rows
+             (t2/select-pk->fn :data_layer :metabase_table :id [:in (keys rows)])))
+      (testing "new row without data_layer gets internal"
+        (is (= "internal"
+               (t2/select-one-fn :data_layer :metabase_table :id (table! {})))))
+      (testing "null data_layer is rejected"
+        (is (thrown? Exception (table! {:data_layer nil})))))))
+
+(deftest drop-table-visibility-type-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                 :engine     "h2"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
+                                                                 :details    "{}"})
+          table!    (fn [values]
+                      (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                       :db_id      db-id
+                                                                       :name       (mt/random-name)
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
+                                                                      values)))
+          settings! (fn [table-id values]
+                      (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       values)))
+          hidden    (table! {:visibility_type "hidden" :data_layer "hidden"})
+          visible   (table! {:data_layer "final"})
+          user-only (table! {:visibility_type "hidden" :data_layer "hidden"})]
+      (settings! hidden {:visibility_type "hidden" :visibility_type_set true :data_layer "hidden" :data_layer_set true})
+      (settings! user-only {:visibility_type "hidden" :visibility_type_set true})
+      (migrate!)
+      (testing "columns are gone"
+        (is (not (contains? (t2/select-one :metabase_table :id hidden) :visibility_type)))
+        (is (not-any? #{:visibility_type :visibility_type_set}
+                      (keys (t2/select-one :metabase_table_user_settings :table_id hidden)))))
+      (testing "setting of visibility_type alone becomes setting of data_layer"
+        (is (= {hidden ["hidden" true], user-only ["hidden" true]}
+               (t2/select-fn->fn :table_id (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id [:in [hidden user-only]]))))
+      (testing "usage analytics view keeps visibility_type"
+        (is (= {hidden "hidden", visible nil}
+               (t2/select-fn->fn :entity_id :visibility_type :v_tables :entity_id [:in [hidden visible]]))))
+      (testing "rollback restores columns from data_layer"
+        (migrate! :down 64)
+        (is (= {hidden "hidden", visible nil, user-only "hidden"}
+               (t2/select-pk->fn :visibility_type :metabase_table :id [:in [hidden visible user-only]])))
+        (is (= {hidden ["hidden" true], user-only ["hidden" true]}
+               (t2/select-fn->fn :table_id (juxt :visibility_type :visibility_type_set) :metabase_table_user_settings
+                                 :table_id [:in [hidden user-only]])))))))
+
+(deftest drop-table-visibility-type-keeps-hidden-table-whose-user-set-both-columns-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                :engine     "h2"
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
+                                                                :details    "{}"})
+          table-id (t2/insert-returning-pk! :metabase_table {:active          true
+                                                             :db_id           db-id
+                                                             :name            (mt/random-name)
+                                                             :visibility_type "hidden"
+                                                             :data_layer      "hidden"
+                                                             :created_at      [:now]
+                                                             :updated_at      [:now]})]
+      (t2/insert! :metabase_table_user_settings {:table_id            table-id
+                                                 :visibility_type     "hidden"
+                                                 :visibility_type_set true
+                                                 :data_layer          "final"
+                                                 :data_layer_set      true
+                                                 :created_at          [:now]
+                                                 :updated_at          [:now]})
+      (migrate!)
+      (testing "user setting of hidden visibility_type wins over user-set data_layer"
+        (is (= ["hidden" true]
+               (t2/select-one-fn (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id table-id))))
+      (testing "worktree view shows table as hidden"
+        (is (= "hidden"
+               (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest drop-table-visibility-type-keeps-table-data-layer-when-user-forced-visible-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                :engine     "h2"
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
+                                                                :details    "{}"})
+          table-id (t2/insert-returning-pk! :metabase_table {:active     true
+                                                             :db_id      db-id
+                                                             :name       (mt/random-name)
+                                                             :data_layer "final"
+                                                             :created_at [:now]
+                                                             :updated_at [:now]})]
+      (t2/insert! :metabase_table_user_settings {:table_id            table-id
+                                                 :visibility_type_set true
+                                                 :created_at          [:now]
+                                                 :updated_at          [:now]})
+      (migrate!)
+      (testing "user setting of visible records data_layer of table"
+        (is (= ["final" true]
+               (t2/select-one-fn (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id table-id))))
+      (testing "worktree view shows data_layer of table"
+        (is (= "final"
+               (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest retire-authoritative-data-authority-test
+  (impl/test-migrations ["dsgsuy" "m6suhc"] [migrate!]
+    (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Data Authority DB"
+                                                                 :engine     "h2"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
+                                                                 :details    "{}"})
+          table!    (fn [values]
+                      (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                       :db_id      db-id
+                                                                       :name       (mt/random-name)
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
+                                                                      values)))
+          settings! (fn [table-id values]
+                      (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       values)))
+          upload    (table! {:is_upload true :data_authority "authoritative"})
+          admin-set (table! {:data_authority "authoritative"})
+          computed  (table! {:data_authority "computed"})
+          ingested  (table! {:data_authority "ingested"})
+          plain     (table! {:data_authority "unconfigured"})
+          ids       [upload admin-set computed ingested plain]]
+      (settings! upload {:data_authority "authoritative"})
+      (settings! admin-set {:data_authority "authoritative"})
+      (settings! computed {:data_authority "computed"})
+      (migrate!)
+      (testing "authoritative uploads become ingested, other authoritative tables unconfigured, the rest keep theirs"
+        (is (= {upload    "ingested"
+                admin-set "unconfigured"
+                computed  "computed"
+                ingested  "ingested"
+                plain     "unconfigured"}
+               (t2/select-pk->fn :data_authority :metabase_table :id [:in ids]))))
+      (testing "the retired value in settings is cleared, as not set by a user, and other values are kept"
+        (is (= {upload nil, admin-set nil, computed "computed"}
+               (t2/select-fn->fn :table_id :data_authority :metabase_table_user_settings :table_id [:in ids])))))))
+
+(deftest default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
+  (impl/test-migrations ["l9dowg" "qk7d1w"] [migrate!]
+    (t2/query [(if (= (mdb/db-type) :mysql)
+                 "ALTER TABLE remote_sync_worktree AUTO_INCREMENT = 5"
+                 "ALTER TABLE remote_sync_worktree ALTER COLUMN id RESTART WITH 5")])
+    (migrate!)
+    (testing "default worktree has id every worktree_id column defaults to"
+      (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
+    (testing "next worktree gets new id"
+      (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
