@@ -1,0 +1,5 @@
+# Shadow a table (proposed)
+// An agent shadows a table on the sidecar, then stops shadowing it. shadowTable and unshadowTable are
+// x-status: proposed, so this flow only passes in a view that includes proposed.
+agent -> sidecar: shadowTable {id, to_schema, to_table_name}
+agent -> sidecar: unshadowTable
