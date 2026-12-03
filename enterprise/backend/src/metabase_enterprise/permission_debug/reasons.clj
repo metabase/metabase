@@ -126,6 +126,34 @@
            permissions
            {:sandboxes (filterv #(= id (:table-id %)) sandboxes)})))
 
+(def ^:private download-ranks
+  "Download results levels, the most permissive lowest."
+  {:one-million-rows 0, :ten-thousand-rows 1, :no 2})
+
+(defn sql-download-groups
+  "What holds each group of the User with `user-id` back when SQL results from the Database with `database-id` are
+  downloaded: `{:group-id :group-name :value :limiting-table}`, the most permissive group first. `:value` is the
+  group's lowest Download results level on any active Table, and `:limiting-table` names the first Table by name that
+  has it, or is nil when every Table has the same level."
+  [user-id database-id]
+  (let [tables    (->> (permission-debug.db/tables-with-database
+                        (set (permission-debug.db/active-table-ids-of-database database-id)))
+                       (sort-by :name))
+        table->db (into {} (map (juxt :id :db_id)) tables)
+        groups    (permission-debug.db/user-groups user-id)
+        names     (group-names groups)]
+    (->> (for [{group-id :id} groups
+               :let  [levels (perms/table-permissions-for-groups #{group-id} :perms/download-results table->db)
+                      lowest (last (sort-by download-ranks (vals levels)))]
+               :when lowest]
+           {:group-id       group-id
+            :group-name     (get names group-id)
+            :value          (name lowest)
+            :limiting-table (when-not (apply = (vals levels))
+                              (some #(when (= lowest (get levels (:id %))) (:name %)) tables))})
+         (sort-by (comp download-ranks keyword :value))
+         vec)))
+
 (defn- impersonation-enforced?
   [database-id]
   (try

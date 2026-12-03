@@ -97,11 +97,6 @@
                :where    [:in :t.id table-ids]
                :order-by [[:t.id :asc]]})))
 
-(mu/defn table-ids-of-database
-  "The ids of the Tables of the Database with `database-id`."
-  [database-id :- ::lib.schema.id/database]
-  (t2/select-pks-set :model/Table :db_id database-id))
-
 (mu/defn active-table-ids-of-database
   "The ids of the active Tables of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]

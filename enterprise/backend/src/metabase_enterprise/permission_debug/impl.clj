@@ -39,7 +39,8 @@
                         [:sql-cards      {:optional true} [:sequential :map]]
                         [:tables         {:optional true} [:sequential :map]]
                         [:impersonations {:optional true} [:sequential :map]]
-                        [:routes         {:optional true} [:sequential :map]]]
+                        [:routes         {:optional true} [:sequential :map]]
+                        [:download       {:optional true} :map]]
              ::perm-debug-info [:map {:closed true}
                                 [:model-type  [:enum "card" "invalid"]]
                                 [:model-id    :string]
@@ -211,26 +212,26 @@
 
 (defn- card-tables
   "The Tables the query of `card` reads for the User with `user-id`:
-  `{:card :query :as-person? :native? :sql? :builder-table-ids :sandboxed? :database-id :table-ids}`. `:native?` is true
-  when the query runs SQL for them, the SQL of their policies included, and `:sql?` only when the card's own query does,
-  in which case `:builder-table-ids` are the Tables it also reads through the query builder, as a join does. For
-  `:as-person?`, see [[expanded-query]]."
+  `{:card :query :as-person? :native? :sql? :sandboxed? :database-id :table-ids}`. `:native?` is true when the query
+  runs SQL for them, the SQL of their policies included, and `:sql?` only when the card's own query does. `:table-ids`
+  are the Tables the query builder reads: when a policy brings in SQL, the card's own and those the person's policies
+  join in. For `:as-person?`, see [[expanded-query]]."
   [user-id card]
   (let [{:keys [query as-person?]} (expanded-query user-id card)
         native?   (native-query? query)
         ;; preprocessed as the admin who asks, so none of the person's policies is part of it
-        own-query (when native? (preprocessed-or-saved-query card))
-        sql?      (and native? (native-query? own-query))]
-    {:card              card
-     :query             query
-     :as-person?        as-person?
-     :native?           native?
+        own-query (when native? (preprocessed-or-saved-query card))]
+    {:card        card
+     :query       query
+     :as-person?  as-person?
+     :native?     native?
      ;; the mark row and column security leaves on what it rewrites, which is also what makes results `is_sandboxed`
-     :sandboxed?        (boolean (match/match-one query {:query-permissions/sandboxed-table &truthy} true))
-     :sql?              sql?
-     :builder-table-ids (if sql? (lib/all-source-table-ids own-query) #{})
-     :database-id       (:database_id card)
-     :table-ids         (lib/all-source-table-ids query)}))
+     :sandboxed?  (boolean (match/match-one query {:query-permissions/sandboxed-table &truthy} true))
+     :sql?        (and native? (native-query? own-query))
+     :database-id (:database_id card)
+     ;; a SQL policy takes the Table it secures out of the person's query, so the card's own query names it
+     :table-ids   (cond-> (set (lib/all-source-table-ids query))
+                    native? (into (lib/all-source-table-ids own-query)))}))
 
 (defn- sql-cards
   "The `{:card-id :name :db-id}` of the cards of `cards-tables`, as [[card-tables]] returns them, that are SQL ones."
@@ -269,21 +270,11 @@
    (reduce #(update %1 (first %2) set/union (set [(second %2)])) {})))
 
 (defn- reason-table-ids
-  "The Tables worth explaining for `card-tables`: the ones its query reads. For a native query, whose Tables are the
-  whole Database's, those a policy or a block keeps the User from using as they are, and for a SQL card every active
-  Table of the Database as well."
-  [user-id {:keys [native? sql? database-id table-ids]}]
-  (if native?
-    (let [group-ids (set (map :id (permission-debug.db/user-groups user-id)))
-          blocked   (permission-debug.db/blocked-tables-in-database user-id database-id
-                                                                    {:perms/view-data :blocked}
-                                                                    {:perms/view-data :legacy-no-self-service})
-          kept-from (into (set (map :table_id blocked))
-                          (map :table_id)
-                          (permission-debug.db/sandboxes
-                           group-ids (permission-debug.db/table-ids-of-database database-id)))]
-      (cond-> kept-from
-        sql? (into (permission-debug.db/active-table-ids-of-database database-id))))
+  "The Tables worth explaining for `card-tables`: every active Table of the Database for a SQL card, whose SQL isn't
+  read to tell which it uses, else the ones the query builder reads."
+  [{:keys [sql? database-id table-ids]}]
+  (if sql?
+    (set (permission-debug.db/active-table-ids-of-database database-id))
     table-ids))
 
 (defn- segments
@@ -295,31 +286,20 @@
     (some :enforced? impersonations)        (conj "impersonated")
     (some #(= "routed" (:status %)) routes) (conj "routed")))
 
-(defn- mark-sql-only
-  "Mark each of the `table-entries` with whether only the SQL of `card-tables` could read it, which row and column
-  security therefore never filters."
-  [table-entries {:keys [sql? builder-table-ids]}]
-  (mapv (fn [{:keys [table-id] :as entry}]
-          (assoc entry :sql-only? (and sql? (not (contains? builder-table-ids table-id)))))
-        table-entries))
-
 (defn- decidable?
   "Whether what's set can say if the query of `card-tables` runs. Only a question outside the audit database that could
-  be prepared as the person, uses no other saved question, model or metric anywhere, is written in SQL or runs none, not
-  even from a security rule, and can read no inactive Table gets a yes or no. SQL can read any Table of its Database."
+  be prepared as the person, uses no other saved question, model or metric anywhere, runs no SQL, not even from a
+  security rule, and reads no inactive Table gets a yes or no."
   [{{query :dataset_query} :card, :keys [as-person? native? database-id table-ids]}]
-  (let [written-in-sql? (lib/native-only-query? query)]
-    (boolean
-     (and as-person?
-          ;; running one also takes access to the analytics Collection, which the Table permissions don't show
-          (not= database-id audit/audit-db-id)
-          (or written-in-sql? (not native?))
-          (let [{:keys [card metric]} (lib/all-referenced-entity-ids-recursive query)]
-            (and (empty? card) (empty? metric)))
-          (every? (set (permission-debug.db/active-table-ids-of-database database-id))
-                  (if written-in-sql?
-                    (permission-debug.db/table-ids-of-database database-id)
-                    table-ids))))))
+  (boolean
+   (and as-person?
+        ;; running one also takes access to the analytics Collection, which the Table permissions don't show
+        (not= database-id audit/audit-db-id)
+        (not native?)
+        (let [{:keys [card metric]} (lib/all-referenced-entity-ids-recursive query)]
+          (and (empty? card) (empty? metric)))
+        (every? (set (permission-debug.db/active-table-ids-of-database database-id))
+                table-ids))))
 
 (mu/defmethod debug-permissions :card/query :- DebuggerSchema
   [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
@@ -330,9 +310,8 @@
          blocked-by-group (check-table-permissions user-id tables
                                                    {:perms/view-data :blocked}
                                                    {:perms/view-data :legacy-no-self-service})
-         reasons          (-> (permission-debug.reasons/table-reasons user-id (reason-table-ids user-id tables))
-                              (update :tables mark-sql-only tables)
-                              (assoc :sql-cards (sql-cards [tables])))
+         reasons          (assoc (permission-debug.reasons/table-reasons user-id (reason-table-ids tables))
+                                 :sql-cards (sql-cards [tables]))
          decision         (cond
                             (not (decidable? tables)) "undecided"
                             (seq blocked-by-group)    "denied"
@@ -350,6 +329,17 @@
                      (not-empty blocked-by-group) (assoc :blocked-tables (format-blocked blocked-by-group)))
       :suggestions {}})))
 
+(defn- download-reason
+  "What an export of the query of `card-tables` gets for the User with `user-id`, `level` being what
+  [[perms/download-perms-level]] says: `{:kind :value}`, with `:kind` the SQL rule for a SQL card and the query
+  builder's for any other. The SQL rule adds `:groups`, as [[permission-debug.reasons/sql-download-groups]] lists
+  them."
+  [user-id {:keys [sql? database-id]} level]
+  (cond-> {:kind  (if sql? "sql" "query-builder")
+           ;; `:full` is the answer without the feature that limits downloads
+           :value (name (if (= :full level) :one-million-rows level))}
+    sql? (assoc :groups (permission-debug.reasons/sql-download-groups user-id database-id))))
+
 (mu/defmethod debug-permissions :card/download-data :- DebuggerSchema
   [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
   (merge-permission-check
@@ -362,9 +352,10 @@
          blocked-by-group (check-table-permissions user-id tables
                                                    {:perms/download-results :no}
                                                    {:perms/download-results :ten-thousand-rows})
+         level            (perms/download-perms-level (:query tables) user-id)
          ;; an export also refuses a Table with no download permission row, which the checks above can't see. When the
          ;; query is undecided only the export's own level may refuse, since the checks above can count Tables it doesn't
-         refused?         (or (= :no (perms/download-perms-level (:query tables) user-id))
+         refused?         (or (= :no level)
                               (and (decidable? tables)
                                    (boolean (seq blocked-by-group))))]
      {:decision    (cond
@@ -373,7 +364,7 @@
                      :else "allow")
       :model-type  "card"
       :model-id    (str model-id)
-      :reasons     {}
+      :reasons     {:download (download-reason user-id tables level)}
       :segment     #{}
       :message     [(cond
                       refused?               (tru "User does not have permission to download data from this card")
