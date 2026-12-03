@@ -1226,7 +1226,7 @@
 
 (deftest native-query-database-ids-audit-database-test
   (mt/with-test-user :crowberto
-    (testing "superuser gets every Database asked about"
+    (testing "a superuser gets each Database asked about, even one that does not exist"
       (is (= #{(mt/id) Integer/MAX_VALUE} (query-perms/native-query-database-ids [(mt/id) Integer/MAX_VALUE]))))
-    (testing "but audit one, as query processor runs no native query on it"
+    (testing "a superuser does not get the audit Database"
       (is (= #{(mt/id)} (query-perms/native-query-database-ids [(mt/id) audit/audit-db-id]))))))

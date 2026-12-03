@@ -3,9 +3,12 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.audit-app.core :as audit]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -416,3 +419,33 @@
               (is (= "No data-testing.test-util/google-segment-inputs" (t2/select-one-fn :name :model/SegmentTest :id test-id)))))
           (finally
             (t2/delete! :model/SegmentTest :id test-id)))))))
+
+(deftest segment-test-on-audit-database-table-is-forbidden-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app :transforms-testing}
+      (let [mp           (lib-be/application-database-metadata-provider audit/audit-db-id)
+            view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+            inputs       [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]
+            expectations [{:type "empty" :name "no other rows" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]]
+        (mt/with-temp [:model/Segment     {segment-id :id}   (data-testing.test-util/from-google-segment)
+                       :model/Segment     {audit-segment :id} {:name       "All audit users"
+                                                               :table_id   (:id view)
+                                                               :definition (lib/filter (lib/query mp (lib.metadata/table mp (:id view)))
+                                                                                       (lib/= 1 1))}
+                       :model/SegmentTest {audit-test-id :id} {:segment_id audit-segment :inputs inputs :expectations expectations}]
+          (let [test-ids #(t2/select-pks-set :model/SegmentTest)
+                before   (test-ids)]
+            (testing "control: an admin may create and run a test of a segment on the test data Database"
+              (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test" (body segment-id))]
+                (try
+                  (mt/user-http-request :crowberto :post 200 (str "ee/segment-test/" (:id created) "/run"))
+                  (finally
+                    (t2/delete! :model/DataTestRun :test_type "segment" :test_id (:id created))
+                    (t2/delete! :model/SegmentTest :id (:id created))))))
+            (testing "an admin may not create a test of a segment on an audit Database table"
+              (mt/user-http-request :crowberto :post 403 "ee/segment-test"
+                                    {:segment_id audit-segment :name "Audit" :inputs inputs :expectations expectations})
+              (is (= before (test-ids))))
+            (testing "an admin may not run one, and the refused run is not recorded"
+              (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" audit-test-id "/run"))
+              (is (not (t2/exists? :model/DataTestRun :test_type "segment" :test_id audit-test-id))))))))))

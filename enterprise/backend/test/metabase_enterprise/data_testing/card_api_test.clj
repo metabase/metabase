@@ -164,17 +164,47 @@
       (let [mp     (lib-be/application-database-metadata-provider audit/audit-db-id)
             view   (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
             query  (lib/query mp (lib.metadata/table mp (:id view)))
-            inputs [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
+            audit-inputs [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
         (mt/with-temp [:model/Card     {card-id :id} {:name "Audit users" :dataset_query query}
-                       :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
-          (testing "premise: card's query is on audit database"
+                       :model/CardTest {test-id :id} {:card_id card-id :inputs audit-inputs :expectations expectations}]
+          (testing "premise: the card's query is on the audit database"
             (is (= audit/audit-db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
-          (testing "admin may not create test of it"
-            (mt/user-http-request :crowberto :post 403 "ee/card-test"
-                                  {:card_id card-id :name "My test" :inputs inputs :expectations expectations}))
-          (testing "admin may not run test of it, and refused run is not recorded"
+          (testing "an admin may not create a test of it, and the refused create writes no test"
+            (let [tests  #(t2/select-pks-set :model/CardTest :card_id card-id)
+                  before (tests)]
+              (mt/user-http-request :crowberto :post 403 "ee/card-test"
+                                    {:card_id card-id :name "My test" :inputs audit-inputs :expectations expectations})
+              (is (= before (tests)))))
+          (testing "an admin may not run a test of it, and the refused run is not recorded"
             (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))
             (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id)))))))))
+
+(deftest card-test-update-on-or-onto-audit-database-card-is-forbidden-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app :transforms-testing}
+      (let [mp           (lib-be/application-database-metadata-provider audit/audit-db-id)
+            view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+            audit-query  (lib/query mp (lib.metadata/table mp (:id view)))
+            audit-inputs [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
+        (mt/with-temp [:model/Card     {card-id :id}       (card)
+                       :model/Card     {audit-card-id :id} {:name "Audit users" :dataset_query audit-query}
+                       :model/CardTest {test-id :id}       {:card_id card-id :inputs inputs :expectations expectations}
+                       :model/CardTest {audit-test-id :id} {:card_id audit-card-id :inputs audit-inputs :expectations expectations}]
+          (let [state  #(t2/select-fn-set (juxt :id :card_id :inputs) :model/CardTest :id [:in [test-id audit-test-id]])
+                before (state)]
+            (testing "control: the same admin may change a test of an ordinary card"
+              (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" test-id) {:name "Renamed"})
+              (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" test-id)
+                                    {:inputs [(assoc (first inputs) :rows [{"ID" 2 "NAME" "def"}])]}))
+            (t2/update! :model/CardTest :id test-id {:inputs inputs})
+            (testing "an admin may not move a test onto an audit-database card"
+              (mt/user-http-request :crowberto :put 403 (str "ee/card-test/" test-id)
+                                    {:card_id audit-card-id :inputs audit-inputs}))
+            (testing "an admin may not change the inputs of a test of an audit-database card"
+              (mt/user-http-request :crowberto :put 403 (str "ee/card-test/" audit-test-id)
+                                    {:inputs [(assoc (first audit-inputs) :sql "SELECT 2")]}))
+            (testing "the refused requests changed no test's card or inputs"
+              (is (= before (state))))))))))
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/with-premium-features #{:transforms-testing}

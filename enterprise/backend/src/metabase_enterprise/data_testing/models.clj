@@ -108,7 +108,7 @@
 (defn- run-check
   "A predicate on any of `subjects`, hydrated with `:can_query`: whether the current user may run a test of it. They
   must be able to run the subject and to run native SQL against its Database, whose id `subject->db-id` gives. No one
-  may, admins included, when that id is nil."
+  may, admins included, when that id is nil or is the audit Database's."
   [subjects subject->db-id]
   (let [native-ids (query-perms/native-query-database-ids (into [] (keep subject->db-id) subjects))]
     #(and (mi/can-query? %)
@@ -156,7 +156,7 @@
 (defn assoc-can-query
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it. They must be able
   to run its subject, as the subject's `:can_query` says, and to run native SQL against the subject's Database, whose
-  id `subject->db-id` gives. No one may, admins included, when that id is nil."
+  id `subject->db-id` gives. No one may, admins included, when that id is nil or is the audit Database's."
   [tests k {:keys [subject-key subjects subject->db-id]}]
   (assoc-subject-answers tests k
                          {:subject-key   subject-key

@@ -892,9 +892,9 @@
               queries)))))
 
 (mu/defn native-query-database-ids :- [:set ::lib.schema.id/database]
-  "The set of those of `db-ids` against which the current user may run a native query of no Cards, as
-  [[check-data-perms-with]] answers it, read with one statement per permission type and none per Database. It never
-  holds the audit Database, on which the query processor runs no native query."
+  "The set of those of `db-ids`, the audit Database left out, against which the current user may run a native query
+  that references no Card, as [[check-data-perms-with]] answers it. Read with one statement per permission type and
+  none per Database."
   [db-ids :- [:sequential ::lib.schema.id/database]]
   (let [db-ids         (vec (distinct db-ids))
         user-info      (perms/user-info api/*current-user-id*)
