@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.tools.instance :as doctor.instance]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools.core]))
 
@@ -12,4 +13,6 @@
       (is (str/includes? out (str "Metabase version: " config/mb-version-string)))
       (is (re-find #"(?m)^Hosting: (Metabase Cloud|self-hosted)$" out))
       (is (re-find #"(?m)^Plan: " out))
-      (is (re-find #"(?m)^Token features on: " out)))))
+      (is (re-find #"(?m)^Token features on: " out)))
+    (testing "the type of the application database"
+      (is (str/includes? out (str "Application database: " (name (mdb/db-type))))))))

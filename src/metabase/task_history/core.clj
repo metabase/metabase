@@ -10,6 +10,7 @@
 (p/import-vars
  [metabase.task-history.models.task-history
   for-database
+  sync-summaries-for-databases
   with-task-history]
  [metabase.task-history.models.task-run
   current-run-id

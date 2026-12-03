@@ -8,7 +8,7 @@ priority: 50
 Ask one question at a time, and skip any the admin has already answered.
 
 Check first:
-- If you do not know which database it is, read `metabase://databases` with read_resource. If there is more than one candidate, ask which one they mean.
+- If you do not know which database it is, call `database_overview`. If more than one database has failed tasks, list them with what you found and ask which one they mean. Do not guess. If more than one database could be the one they mean, ask which one.
 - Call `database_status` for that database. It gives the engine and the connection details that are not secret, such as host, port, database name, user, SSL and SSH tunnel settings, so do not ask the admin for the details it shows. It does not show every detail of every engine. When a detail that can cause the error is not in its output, ask the admin for it. Look at its failed tasks for a connection error.
 - Call `check_database_connection` for that database. It tests the stored details now, as a sync does, and gives the error if the test fails.
 - When they are adding a new database with SSL off, Metabase may try with SSL first, so one Save can log two failures. The last one is the real error.

@@ -10,7 +10,7 @@ If the problem is filter dropdown values that are missing or out of date, say th
 Ask one question at a time, and skip any the admin has already answered.
 
 Check first:
-- If you do not know which database it is, read `metabase://databases` with read_resource.
+- If you do not know which database it is, call `database_overview`. If more than one database could be the one they mean, ask which one.
 - Call `database_status` for that database. It gives the initial sync status, the schema filter, and the newest sync and scan tasks with the error of each failed step.
 - A `sync` row can say success while one of its steps failed: look at the failed tasks too.
 - No failed tasks does not show that sync works. A scheduled sync that cannot connect writes no task at all, so call `check_database_connection` as well.
@@ -28,6 +28,7 @@ Causes to check, most common first:
 - The schema is left out by the schema filter of the database (the `*-filters-*` details in `database_status`).
 - The table was renamed or dropped in the database, and a question still uses the old name. After a sync, the question has to be fixed to use the new table.
 - The database user Metabase connects with (the `user` in `database_status`) can't see the schema, table or view. Check it by querying the table from the SQL editor.
+- A job outside Metabase, such as a dbt or other ETL run, drops and recreates the table or view, and the grants of the database user Metabase connects with go with it. A failed sync step then says something like `permission denied for materialized view ...`, or the table goes inactive in Metabase. Ask whether a job rebuilds that object. The fix is on the database side: a default privilege for that user, or a grant in the job that recreates the object.
 - The table is hidden in the table metadata.
 - The sync is failing. `database_status` lists the failed sync steps with their errors.
 - Self-hosted with a community database driver: the driver may be out of date.

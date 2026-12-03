@@ -10,16 +10,19 @@
 ;; Superusers only, in a private conversation: the doctor reads instance-wide state that only admins see, and the
 ;; owner of a conversation reads each tool output saved in it.
 ;; It needs its own token feature, `:metabot-doctor`, so that it can roll out apart from the other Metabot tools.
-;; `read_resource` reads the databases and the definition of a question. The troubleshooting skills associate with
-;; `database_status`, so the doctor loads them with `load_skill`.
+;; `read_resource` reads the definition of a question.
+;; The prompt and the troubleshooting skills are files in this namespace's directory, so the whole doctor domain stays
+;; together. Only the doctor gets the skills in `skills/`, and it loads them with `load_skill`.
 (profiles/register-profile!
  {:name                  :doctor
-  :prompt-template       "doctor.selmer"
+  :prompt-resource       "metabase_enterprise/metabot/doctor/prompt.selmer"
+  :skill-dir             "metabase_enterprise/metabot/doctor/skills"
   :max-iterations        20
   :superusers-only?      true
   :private-conversation? true
   :required-feature      :metabot-doctor
   :tools                 [#'doctor.instance/instance-status-tool
+                          #'doctor.warehouse/database-overview-tool
                           #'doctor.warehouse/database-status-tool
                           #'doctor.warehouse/check-database-connection-tool
                           #'metabot.tools/read-resource-tool]})

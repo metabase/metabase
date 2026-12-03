@@ -147,6 +147,38 @@
               (tools.error/classify
                (is (thrown? clojure.lang.ExceptionInfo (run-tool tool Integer/MAX_VALUE)))))))))
 
+(deftest database-overview-test
+  (let [now (t/offset-date-time)]
+    (mt/with-temp [:model/Database    {ok-id :id}     {:name "Doctor A healthy" :engine :h2 :details {:db "mem:a"}
+                                                       :initial_sync_status "complete"}
+                   :model/Database    {broken-id :id} {:name "Doctor Z broken" :engine :h2 :details {:db "mem:z"}}
+                   :model/Database    {dest-id :id}   {:name "Doctor routed" :router_database_id (mt/id)}
+                   :model/TaskHistory _               {:db_id ok-id :task "sync" :status :success
+                                                       :started_at (t/minus now (t/minutes 5)) :ended_at now}
+                   :model/TaskHistory _               {:db_id broken-id :task "sync-fields" :status :failed
+                                                       :started_at (t/minus now (t/hours 1)) :ended_at now}
+                   :model/TaskHistory _               {:db_id broken-id :task "sync-tables" :status :failed
+                                                       :started_at (t/minus now (t/days 1)) :ended_at now}
+                   :model/TaskHistory _               {:db_id broken-id :task "sync-tables" :status :failed
+                                                       :started_at (t/minus now (t/days 30)) :ended_at now}]
+      (let [out       (mt/with-current-user (mt/user->id :crowberto)
+                        (:output (tools.core/handle doctor.warehouse/database-overview-tool {} nil)))
+            line      (fn [id] (some #(when (str/includes? % (str "(id " id ")")) %) (str/split-lines out)))
+            position  (fn [id] (str/index-of out (str "(id " id ")")))]
+        (testing "a database with failed tasks in the last 7 days, and how many"
+          (is (re-find #"2 failed tasks in the last 7 days, newest started " (line broken-id)))
+          (is (str/includes? (line broken-id) "newest successful sync ended not yet")))
+        (testing "a healthy database with its sync schedule and its newest successful sync"
+          (is (str/includes? (line ok-id) "initial sync complete"))
+          ;; The Database model picks a random minute for the schedule, so only its shape is checked.
+          (is (re-find #"sync schedule `[0-9]+ [0-9]+ \* \* \* \? \*`" (line ok-id)))
+          (is (str/includes? (line ok-id) "no failed tasks in the last 7 days"))
+          (is (not (str/includes? (line ok-id) "newest successful sync ended not yet"))))
+        (testing "databases with failed tasks come first"
+          (is (< (position broken-id) (position ok-id))))
+        (testing "destination databases of database routing are not listed"
+          (is (nil? (position dest-id))))))))
+
 (deftest check-database-connection-test
   (testing "the test database connects"
     (is (= (str "Metabase connects to " (:name (mt/db)) " (id " (mt/id) ").")

@@ -9,9 +9,11 @@
   Skills are decoupled from tools: a skill may associate with zero, one, or many tools; a tool may have
   many skills; and cross-cutting skills associate with no tool at all.
   Association is expressed on the skill (`:tools`, `:profiles`), so tools and profiles don't need to know
-  about skills.
+  about skills. `:profiles` restricts a skill to the profiles it names, also a skill that associates with a tool.
 
   Most skills are authored as markdown files with YAML frontmatter under `resources/metabot/skills/`.
+  A profile can also keep its own skills with its own code, in a resource directory that
+  [[register-profile-skills!]] registers. Only that profile gets those skills.
   SQL dialect skills are registered programmatically from the `resources/metabot/prompts/dialects/` files
   and surfaced only by `dialect-preload-parts`.
   `skills-for-profile` removes them from the manifest, so the catalog omits them and an explicit
@@ -48,12 +50,14 @@
    [:dialect {:optional true} :string]])
 
 (def ^:private *skills
-  "Registry of skills, indexed two ways:
+  "Registry of skills:
+   `:sources`   source -> skills — `::shared` for the shared directories, or the name of a profile for the
+                                    skills that [[register-profile-skills!]] registers.
    `:by-id`     skill-id (keyword) -> skill — for internal callers.
    `:by-id-str` skill-id (string)  -> skill — lets `load_skill` resolve caller-supplied ids
                                               without keywordizing them first.
-  Both indexes are swapped together in one `reset!` so readers always see them in sync."
-  (atom {:by-id {} :by-id-str {}}))
+  The indexes are built from all sources and swapped together in one `swap!` so readers always see them in sync."
+  (atom {:sources {} :by-id {} :by-id-str {}}))
 
 ;;; Registration
 
@@ -94,13 +98,13 @@
          (str/triml (subs after-open (+ close-idx (count "\n---"))))]))))
 
 (defn- resolve-skill
-  "Resolve `skill-or-path` — a markdown resource path (relative to `metabot/skills/`) or a
+  "Resolve `skill-or-path` — the resource path of a markdown file or a
   fully-specified skill map — into a validated skill map.
   The markdown form parses YAML frontmatter for metadata and uses the remaining text as `:body`."
   [skill-or-path]
   (-> (if (map? skill-or-path)
         skill-or-path
-        (let [resource (io/resource (str skills-dir "/" skill-or-path))]
+        (let [resource (io/resource skill-or-path)]
           (when-not resource
             (throw (ex-info "Skill resource not found" {:path skill-or-path})))
           (let [[fm body] (or (split-frontmatter (slurp resource))
@@ -125,8 +129,10 @@
          sort
          vec)))
 
-(defn- markdown-skills []
-  (map resolve-skill (markdown-resource-names skills-dir)))
+(defn- markdown-skills
+  "The skills of the markdown files directly under the resource directory `dir`."
+  [dir]
+  (map #(resolve-skill (str dir "/" %)) (markdown-resource-names dir)))
 
 ;;; Registry — dialect skills (programmatic, hidden from catalog)
 
@@ -149,19 +155,51 @@
                     :dialect     engine
                     :body        (str/trim (slurp (io/resource (str dialects-dir "/" filename))))})))
 
+(defn- index-skills
+  "The registry for `sources`, a map of source -> skills. A skill id must be unique across all sources, so a profile's
+  own skill cannot replace a shared skill."
+  [sources]
+  (let [skills (mapcat val sources)]
+    (when-let [duplicates (seq (for [[id n] (frequencies (map :id skills)) :when (< 1 n)] id))]
+      (throw (ex-info "Duplicate skill ids" {:skill-ids duplicates})))
+    {:sources   sources
+     :by-id     (u/index-by :id skills)
+     :by-id-str (u/index-by (comp name :id) skills)}))
+
+(defn- set-source-skills!
+  "Replace the skills of `source` in the registry with `skills`."
+  [source skills]
+  ;; The new registry is built inside `swap!`: a failed build (e.g. a duplicate id) throws without changing
+  ;; the registry, and readers never observe a partial one.
+  (swap! *skills #(index-skills (assoc (:sources %) source (vec skills))))
+  nil)
+
 (defn load-skills!
-  "Scan the skill resource directories and (re)populate the registry.
+  "Scan the shared skill resource directories and (re)populate their part of the registry. The skills that
+  [[register-profile-skills!]] registers stay.
   Runs at namespace load; public so a REPL can refresh the registry after editing skill files."
   []
-  ;; Build the full registry before touching the atom: a failed refresh (e.g. a malformed skill file)
-  ;; throws without clobbering the existing registry, and readers never observe a partial one.
-  ;; The reset! also means re-initializing drops removed or renamed skills.
-  ;; `vec` realizes the (lazy) skill seq once so resources aren't slurped+parsed once per index.
-  (let [skills (vec (concat (markdown-skills) (dialect-skills)))]
-    (reset! *skills {:by-id     (u/index-by :id skills)
-                     :by-id-str (u/index-by (comp name :id) skills)})))
+  ;; Replacing the whole `::shared` source means re-initializing drops removed or renamed skills.
+  (set-source-skills! ::shared (concat (markdown-skills skills-dir) (dialect-skills))))
 
 (load-skills!)
+
+(mu/defn register-profile-skills! :- :nil
+  "Register the markdown skills directly under the resource directory `dir` as skills of the profile `profile-name`
+  only. A profile that keeps its skills with its own code, for example an Enterprise profile, names `dir` as its
+  `:skill-dir`, and [[metabase.metabot.agent.profiles/register-profile!]] calls this. Registering the same profile
+  again replaces its skills. A skill file must not name other profiles in its `profiles` frontmatter."
+  [profile-name :- :keyword
+   dir          :- :string]
+  (when-not (io/resource dir)
+    (throw (ex-info "Skill directory not found" {:profile profile-name :dir dir})))
+  (set-source-skills!
+   profile-name
+   (for [skill (markdown-skills dir)]
+     (if (contains? #{nil [profile-name]} (:profiles skill))
+       (assoc skill :profiles [profile-name])
+       (throw (ex-info "A profile's own skill names other profiles"
+                       {:profile profile-name :skill (:id skill) :profiles (:profiles skill)}))))))
 
 ;;; Lookup / resolution
 
@@ -223,18 +261,18 @@
 
 (defn skills-for-profile
   "Return the distinct, non-dialect skills relevant to `profile` given its `active-tool-names` (strings).
-  A skill is relevant when it is listed on the profile's `:skills`, associates with an active tool, or is
-  cross-cutting (no `:tools`) and matches the profile (`:profiles` nil or contains the name)."
+  A skill is relevant when it matches the profile (`:profiles` nil or contains the name), and it is listed on the
+  profile's `:skills`, associates with an active tool, or is cross-cutting (no `:tools`)."
   [profile active-tool-names]
   (let [active        (set active-tool-names)
         explicit      (set (:skills profile))
         profile-name  (:name profile)
         relevant? (fn [s]
-                    (or (contains? explicit (:id s))
-                        (some active (:tools s))
-                        (and (empty? (:tools s))
-                             (let [ps (:profiles s)]
-                               (or (nil? ps) (contains? (set ps) profile-name))))))]
+                    (and (let [ps (:profiles s)]
+                           (or (nil? ps) (contains? (set ps) profile-name)))
+                         (or (contains? explicit (:id s))
+                             (some active (:tools s))
+                             (empty? (:tools s)))))]
     (->> (all-skills)
          (remove :dialect)
          (filter relevant?)
