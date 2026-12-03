@@ -113,9 +113,8 @@
       (testing "POST refuses a test of a card with no query, as one whose query cannot be compiled"
         (is (=? {:error-code "card-test.uncompilable-subject"}
                 (mt/user-http-request :crowberto :post 422 "ee/card-test" (body card-id)))))
-      (testing "a run of a saved test of it is refused the same way"
-        (is (=? {:error-code "card-test.uncompilable-subject"}
-                (mt/user-http-request :crowberto :post 422 (str "ee/card-test/" test-id "/run")))))
+      (testing "a run of a saved test of it is forbidden, since there is no database to run native SQL on"
+        (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run")))
       (testing "an edit of the inputs of a saved test of it is refused the same way, and changes nothing"
         (let [before (t2/select-one :model/CardTest :id test-id)]
           (is (=? {:error-code "card-test.uncompilable-subject"}
@@ -124,7 +123,7 @@
           (is (= before (t2/select-one :model/CardTest :id test-id))))))))
 
 (deftest an-archived-card-with-no-query-gets-one-refusal-test
-  (testing "a card that is archived and has no query is refused for having no query, on every write and on a run"
+  (testing "an archived card with no query is refused for having no query on every write, and its run is forbidden"
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id} (assoc (card) :dataset_query {} :archived true)
                      :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
@@ -133,7 +132,7 @@
           (testing "premise: the card is archived and has no query"
             (is (=? {:archived true :dataset_query {}} (t2/select-one :model/Card :id card-id))))
           (is (=? refused (mt/user-http-request :crowberto :post 422 "ee/card-test" (body card-id))))
-          (is (=? refused (mt/user-http-request :crowberto :post 422 (str path "/run"))))
+          (mt/user-http-request :crowberto :post 403 (str path "/run"))
           (testing "an edit of the name"
             (is (=? refused (mt/user-http-request :crowberto :put 422 path {:name "Renamed"}))))
           (testing "an edit of the inputs"

@@ -158,18 +158,6 @@
       (when saved-test
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
-(defn native-check
-  "A check of each of `subjects`: whether the current user, unless a superuser, may run native SQL against the Database
-  that `db-id` gives for it, which a subject with none needs not, answered for all `subjects` at once."
-  [subjects db-id]
-  (if (mi/superuser?)
-    (constantly true)
-    (let [native-ids (query-perms/native-query-database-ids (into [] (comp (keep db-id) (distinct)) subjects))]
-      (fn [subject]
-        (if-let [subject-db-id (db-id subject)]
-          (contains? native-ids subject-db-id)
-          true)))))
-
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
   `subjects` of all the tests loaded together, the subject of a test being the one whose id its `subject-key` holds,
@@ -202,13 +190,14 @@
   "Add whether the current user may run each transform test: they may run its transform, as its `:can_query` says, and
   native SQL against its source Database, loading the transforms at once."
   [_model k transform-tests]
-  (let [transforms (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))]
+  (let [transforms (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))
+        native-ids (query-perms/native-query-database-ids (into [] (keep transforms-base.i/source-db-id) transforms))]
     (assoc-subject-answers transform-tests k
                            {:subject-key   :transform_id
                             :subjects      transforms
                             :subject-k     :can_query
-                            :subject-check (every-pred mi/can-query?
-                                                       (native-check transforms transforms-base.i/source-db-id))})))
+                            :subject-check #(and (mi/can-query? %)
+                                                 (contains? native-ids (transforms-base.i/source-db-id %)))})))
 
 (defmethod mi/can-create? :model/TransformTest
   [_model instance]

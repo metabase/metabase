@@ -16,6 +16,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
@@ -76,15 +77,16 @@
   "Add whether the current user may run each segment test: they may run its segment, as its `:can_query` says, and
   native SQL against the Database of its query, loading the segments at once."
   [_model k segment-tests]
-  (let [segments (data-testing.db/segments-by-ids
-                  (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))]
+  (let [segments   (data-testing.db/segments-by-ids
+                    (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))
+        native-ids (query-perms/native-query-database-ids (into [] (keep segment-database-id) segments))]
     (vec (data-testing.models/assoc-subject-answers
           segment-tests k
           {:subject-key   :segment_id
            :subjects      segments
            :subject-k     :can_query
-           :subject-check (every-pred mi/can-query?
-                                      (data-testing.models/native-check segments segment-database-id))}))))
+           :subject-check #(and (mi/can-query? %)
+                                (contains? native-ids (segment-database-id %)))}))))
 
 (defmethod mi/can-create? :model/SegmentTest
   [_model instance]
