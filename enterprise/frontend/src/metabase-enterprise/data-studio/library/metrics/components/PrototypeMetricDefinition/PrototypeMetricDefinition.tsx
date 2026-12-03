@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
 
-import {
-  type DefinitionVariant,
-  useDefinitionResetCount,
-} from "metabase/common/metrics/definition-prototype";
+import type { DefinitionVariant } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
 import { MetricPageShell } from "metabase/metrics/components/MetricPageShell";
@@ -29,13 +26,12 @@ export function PrototypeMetricDefinition({
   tab: "Definition" | "Dimensions";
 }) {
   const { cardId } = useParams<MetricPageParams>();
-  const resetCount = useDefinitionResetCount();
   const [exampleId] = useChosenExample(variant, cardId ?? "");
 
   return (
     <MetricPageCard cardId={cardId}>
       {(card) => {
-        const sessionKey = `${variant}:${card.id}:${exampleId ?? ""}:${resetCount}`;
+        const sessionKey = `${variant}:${card.id}:${exampleId ?? ""}`;
         const renderHeader = (actions: ReactNode) => (
           <MetricPageShell
             card={card}

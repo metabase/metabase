@@ -17,8 +17,6 @@ const STORAGE_KEY = "metabase.prototypes.metric-definition-variant";
 const DEFAULT_VARIANT: DefinitionVariant = "extended-mapping";
 
 const listeners = new Set<() => void>();
-/** Bumped by Reset, so prototype drafts start over under fresh keys. */
-let resetCount = 0;
 
 function readVariant(): DefinitionVariant {
   const stored = window.localStorage.getItem(STORAGE_KEY);
@@ -42,16 +40,6 @@ export function setDefinitionVariant(variant: DefinitionVariant) {
   notify();
 }
 
-export function resetDefinitionPrototypes() {
-  resetCount += 1;
-  notify();
-}
-
 export function useDefinitionVariant(): DefinitionVariant {
   return useSyncExternalStore(subscribe, readVariant);
-}
-
-/** Changes on every Reset; part of each prototype draft's key. */
-export function useDefinitionResetCount(): number {
-  return useSyncExternalStore(subscribe, () => resetCount);
 }

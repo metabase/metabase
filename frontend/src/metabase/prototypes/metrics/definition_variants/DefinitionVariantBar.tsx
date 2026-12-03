@@ -3,7 +3,6 @@ import cx from "classnames";
 import {
   DEFINITION_VARIANTS,
   type DefinitionVariant,
-  resetDefinitionPrototypes,
   setDefinitionVariant,
   useDefinitionVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -49,18 +48,6 @@ export function DefinitionVariantBar() {
             </Text>
           </UnstyledButton>
         ))}
-        <div className={S.divider} />
-        <Tooltip label="Start the prototype drafts over">
-          <UnstyledButton
-            className={S.option}
-            px="sm"
-            py={6}
-            aria-label="Reset prototypes"
-            onClick={resetDefinitionPrototypes}
-          >
-            <FixedSizeIcon name="refresh" />
-          </UnstyledButton>
-        </Tooltip>
       </Group>
     </Group>
   );
