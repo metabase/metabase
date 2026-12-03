@@ -173,6 +173,7 @@ describe("ExplainAccess", () => {
     expect(
       await screen.findByText("Sandy Sales can't open this question."),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText("No access")).toBeInTheDocument();
     expect(screen.getByText("Data in this question")).toBeInTheDocument();
   });
@@ -482,7 +483,9 @@ describe("ExplainAccess", () => {
       await screen.findByText("Row and column security"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Can't tell if Sandy Sales can see this question."),
+      screen.getByText(
+        chipText("Can't tell if Sandy Sales can see this question."),
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Check the preview to see what they get."),

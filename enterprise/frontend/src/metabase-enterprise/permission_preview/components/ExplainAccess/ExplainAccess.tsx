@@ -71,7 +71,12 @@ export function ExplainAccess({
     >
       <Flex px="xl" pt="xl" pb="lg" align="center" justify="space-between">
         <Title order={4} lh="1.25rem">{t`Explain access`}</Title>
-        <ActionIcon aria-label={t`Close`} size="lg" onClick={onClose}>
+        <ActionIcon
+          aria-label={t`Close`}
+          variant="subtle"
+          size="md"
+          onClick={onClose}
+        >
           <Icon name="close" />
         </ActionIcon>
       </Flex>
