@@ -10,10 +10,10 @@ concurrency:
 
 jobs:
   build-sdk-package:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 25
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
+      - uses: metabase/metabase/.github/actions/checkout@master
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment
