@@ -13,7 +13,7 @@ import {
   createMockUser,
 } from "metabase-types/api/mocks";
 
-import { useUpsellFlow } from "./use-upsell-flow";
+import { stopListeningToStore, useUpsellFlow } from "./use-upsell-flow";
 
 const STORE_ORIGIN = "https://test-store.metabase.com";
 const ORIGINAL_WINDOW_OPEN = window.open;
@@ -55,12 +55,16 @@ const setup = ({
   hasPaidPlan = false,
   isAdmin = true,
 }: SetupOpts = {}) => {
-  const mockPostMessage = jest.fn(
-    (_message: unknown, _targetOrigin: string) => undefined,
-  );
-  const mockWindowOpen = jest.fn((_url: string, _target: string) =>
-    storeWindowOpens ? { postMessage: mockPostMessage } : null,
-  );
+  const storeWindows: { postMessage: jest.Mock<void, [unknown, string]> }[] =
+    [];
+  const mockWindowOpen = jest.fn((_url: string, _target: string) => {
+    if (!storeWindowOpens) {
+      return null;
+    }
+    const storeWindow = { postMessage: jest.fn<void, [unknown, string]>() };
+    storeWindows.push(storeWindow);
+    return storeWindow;
+  });
   Object.defineProperty(window, "open", {
     value: mockWindowOpen,
     writable: true,
@@ -89,16 +93,20 @@ const setup = ({
     status: tokenActivationStatus,
   });
 
-  const { unmount, store } = renderWithProviders(
+  const renderCtas = (ctaLabels: string[]) => (
     <div>
-      {labels.map((label) => (
+      {ctaLabels.map((label) => (
         <TestCta key={label} label={label} />
       ))}
-    </div>,
-    { storeInitialState: state, withUndos: true },
+    </div>
   );
+  const { unmount, rerender, store } = renderWithProviders(renderCtas(labels), {
+    storeInitialState: state,
+    withUndos: true,
+  });
+  const showOnly = (ctaLabels: string[]) => rerender(renderCtas(ctaLabels));
 
-  return { mockWindowOpen, mockPostMessage, store, unmount };
+  return { mockWindowOpen, storeWindows, store, unmount, showOnly };
 };
 
 const sendMessage = ({
@@ -128,6 +136,7 @@ describe("useUpsellFlow (enterprise)", () => {
   afterEach(() => {
     window.open = ORIGINAL_WINDOW_OPEN;
     window.history.replaceState(null, "", "/");
+    stopListeningToStore();
     jest.restoreAllMocks();
   });
 
@@ -202,7 +211,7 @@ describe("useUpsellFlow (enterprise)", () => {
     });
   });
 
-  it("names the window only after a click and restores it on unmount", async () => {
+  it("names the window only after a click and restores it once the token is activated", async () => {
     const { unmount } = setup();
 
     expect(window.name).toBe("");
@@ -210,6 +219,12 @@ describe("useUpsellFlow (enterprise)", () => {
     expect(window.name).toBe("metabase-instance");
 
     unmount();
+    expect(window.name).toBe("metabase-instance");
+
+    sendTokenFromStore();
+    await waitFor(() => {
+      expect(domUtils.reload).toHaveBeenCalledTimes(1);
+    });
     expect(window.name).toBe("");
   });
 
@@ -248,35 +263,58 @@ describe("useUpsellFlow (enterprise)", () => {
     expect(domUtils.reload).not.toHaveBeenCalled();
   });
 
-  it("ignores store messages after unmount", async () => {
-    const { unmount } = setup();
+  it.each([
+    { name: "no other CTA is mounted", remainingLabels: [] },
+    { name: "another CTA is still mounted", remainingLabels: ["Second"] },
+  ])(
+    "activates the token after the clicked CTA unmounts when $name",
+    async ({ remainingLabels }) => {
+      const { showOnly, storeWindows } = setup({
+        labels: ["First", "Second"],
+      });
 
-    await userEvent.click(screen.getByRole("button", { name: "Upgrade" }));
-    unmount();
-    sendTokenFromStore();
-    await flushRequests();
+      await userEvent.click(screen.getByRole("button", { name: "First" }));
+      showOnly(remainingLabels);
+      sendTokenFromStore();
 
-    expect(countRequests("PUT")).toBe(0);
-  });
+      await waitFor(() => {
+        expect(domUtils.reload).toHaveBeenCalledTimes(1);
+      });
+      expect(countRequests("PUT", "premium-embedding-token")).toBe(1);
+      expect(storeWindows[0].postMessage).toHaveBeenCalledTimes(1);
+      expect(storeWindows[0].postMessage).toHaveBeenCalledWith(
+        {
+          type: "license-token-activated",
+          payload: { success: true },
+          source: "metabase-instance",
+        },
+        STORE_ORIGIN,
+      );
+      expect(window.name).toBe("");
+    },
+  );
 
-  it("activates the token once when several CTAs were clicked", async () => {
-    const { unmount } = setup({ labels: ["First", "Second"] });
+  it("activates the token once and replies to the latest store tab when several CTAs were clicked", async () => {
+    const { showOnly, storeWindows } = setup({ labels: ["First", "Second"] });
 
     await userEvent.click(screen.getByRole("button", { name: "First" }));
     await userEvent.click(screen.getByRole("button", { name: "Second" }));
+    showOnly(["First"]);
+    sendTokenFromStore();
     sendTokenFromStore();
 
     await waitFor(() => {
       expect(domUtils.reload).toHaveBeenCalledTimes(1);
     });
     expect(countRequests("PUT", "premium-embedding-token")).toBe(1);
-
-    unmount();
+    expect(storeWindows).toHaveLength(2);
+    expect(storeWindows[0].postMessage).not.toHaveBeenCalled();
+    expect(storeWindows[1].postMessage).toHaveBeenCalledTimes(1);
     expect(window.name).toBe("");
   });
 
   it("activates the token from the store, reports success back and reloads", async () => {
-    const { mockPostMessage } = setup();
+    const { storeWindows } = setup();
 
     await userEvent.click(screen.getByRole("button", { name: "Upgrade" }));
     sendTokenFromStore();
@@ -285,7 +323,7 @@ describe("useUpsellFlow (enterprise)", () => {
       expect(domUtils.reload).toHaveBeenCalledTimes(1);
     });
     expect(countRequests("PUT", "premium-embedding-token")).toBe(1);
-    expect(mockPostMessage).toHaveBeenCalledWith(
+    expect(storeWindows[0].postMessage).toHaveBeenCalledWith(
       {
         type: "license-token-activated",
         payload: { success: true },
@@ -327,13 +365,13 @@ describe("useUpsellFlow (enterprise)", () => {
   });
 
   it("shows an error and reports failure back when the token is invalid", async () => {
-    const { mockPostMessage } = setup({ tokenActivation: false });
+    const { storeWindows } = setup({ tokenActivation: false });
 
     await userEvent.click(screen.getByRole("button", { name: "Upgrade" }));
     sendTokenFromStore();
 
     await waitFor(() => {
-      expect(mockPostMessage).toHaveBeenCalledWith(
+      expect(storeWindows[0].postMessage).toHaveBeenCalledWith(
         {
           type: "license-token-activated",
           payload: { success: false },
@@ -352,7 +390,7 @@ describe("useUpsellFlow (enterprise)", () => {
   });
 
   it("shows a connectivity error and reports failure back when the token can't be validated", async () => {
-    const { mockPostMessage } = setup({
+    const { storeWindows } = setup({
       tokenActivation: false,
       tokenActivationStatus: 503,
     });
@@ -365,7 +403,7 @@ describe("useUpsellFlow (enterprise)", () => {
         "We're having trouble validating your token. Please double-check that your instance can connect to Metabase's servers.",
       ),
     ).toBeInTheDocument();
-    expect(mockPostMessage).toHaveBeenCalledWith(
+    expect(storeWindows[0].postMessage).toHaveBeenCalledWith(
       {
         type: "license-token-activated",
         payload: { success: false },
