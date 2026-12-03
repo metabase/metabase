@@ -1,5 +1,5 @@
 import cx from "classnames";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 
 import { EditableText } from "metabase/common/components/EditableText";
 import CS from "metabase/css/core/index.css";
@@ -15,6 +15,10 @@ import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthC
 import { Box, Flex, Skeleton, Text, UnstyledButton } from "metabase/ui";
 import type { DashboardId } from "metabase-types/api";
 
+import {
+  readCachedSkeletonLayout,
+  writeCachedSkeletonLayout,
+} from "../../skeleton-cache";
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
 
 import S from "./DashboardHeaderView.module.css";
@@ -66,10 +70,32 @@ export const DashboardHeaderSkeleton = ({
   const lastSeenDashboard = useSelector((state) =>
     getLastSeenDashboard(state, dashboardId),
   );
-  const isFixedWidth = useSelector((state) =>
+  const reduxIsFixedWidth = useSelector((state) =>
     getIsLastSeenDashboardFixedWidth(state, dashboardId),
   );
-  const tabs = lastSeenDashboard?.tabs?.filter((tab) => !tab.isRemoved) ?? [];
+  const reduxTabCount =
+    lastSeenDashboard?.tabs?.filter((tab) => !tab.isRemoved).length ?? 0;
+  const cachedLayout = useMemo(
+    () =>
+      lastSeenDashboard == null ? readCachedSkeletonLayout(dashboardId) : null,
+    [dashboardId, lastSeenDashboard],
+  );
+
+  useEffect(() => {
+    if (lastSeenDashboard != null) {
+      writeCachedSkeletonLayout(dashboardId, {
+        isFixedWidth: reduxIsFixedWidth,
+        tabCount: reduxTabCount,
+      });
+    }
+  }, [dashboardId, lastSeenDashboard, reduxIsFixedWidth, reduxTabCount]);
+
+  const isFixedWidth =
+    lastSeenDashboard != null
+      ? reduxIsFixedWidth
+      : (cachedLayout?.isFixedWidth ?? true);
+  const tabCount =
+    lastSeenDashboard != null ? reduxTabCount : (cachedLayout?.tabCount ?? 0);
   // Without the dashboard in the cache, assume it has an edit history, as
   // nearly every dashboard does.
   const hasLastEditInfo =
@@ -134,7 +160,7 @@ export const DashboardHeaderSkeleton = ({
             </FixedWidthContainer>
           </FullWidthContainer>
         )}
-        {tabs.length > 1 && (
+        {tabCount > 1 && (
           <FullWidthContainer className={S.HeaderRow}>
             <FixedWidthContainer
               className={S.HeaderFixedWidthContainer}
@@ -146,9 +172,9 @@ export const DashboardHeaderSkeleton = ({
                 h="2.5rem"
                 data-testid="dashboard-header-skeleton-tabs"
               >
-                {tabs.map((tab) => (
+                {Array.from({ length: tabCount }, (_, index) => (
                   <Skeleton
-                    key={tab.id}
+                    key={index}
                     height="1rem"
                     width="4rem"
                     radius="sm"

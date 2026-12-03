@@ -51,6 +51,10 @@ const getPlaceholders = () =>
   screen.getByTestId("dashboard-parameters-skeleton-filters").children;
 
 describe("DashboardParameterPanelSkeleton", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
   it("draws one placeholder per header filter, leaving out inline ones", () => {
     setup();
 

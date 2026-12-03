@@ -1,4 +1,5 @@
 import cx from "classnames";
+import { useEffect, useMemo } from "react";
 import { t } from "ttag";
 
 import visuallyHidden from "metabase/css/core/visually-hidden.module.css";
@@ -17,25 +18,20 @@ import {
   MIN_ROW_HEIGHT,
 } from "metabase/utils/dashboard_grid";
 import ChartSkeleton from "metabase/visualizations/components/skeletons/ChartSkeleton";
-import type { CardDisplayType, DashboardId } from "metabase-types/api";
+import type { DashboardId } from "metabase-types/api";
 import { isCardDisplayType } from "metabase-types/api";
 
+import {
+  type SkeletonCardContent,
+  type SkeletonCardPlacement,
+  readCachedSkeletonLayout,
+  writeCachedSkeletonLayout,
+} from "../../skeleton-cache";
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
 
 import S from "./DashboardGridSkeleton.module.css";
 
-type SkeletonCardContent =
-  | { kind: "chart"; display: CardDisplayType | undefined }
-  | { kind: "text"; lines: string[]; isHeading: boolean };
-
-export type SkeletonCardPlacement = {
-  key: string;
-  content: SkeletonCardContent;
-  col: number;
-  row: number;
-  size_x: number;
-  size_y: number;
-};
+export type { SkeletonCardPlacement };
 
 const MAX_TEXT_SKELETON_LINES = 12;
 const MIN_TEXT_LINE_CHARS = 3;
@@ -165,11 +161,9 @@ export const CardLayoutSkeleton = ({
 
 /**
  * The dashboard's card grid as a skeleton, shown while the dashboard loads so
- * that no spinner is needed. Cards are only drawn once the dashboard's real
- * layout is known, from the in-memory Redux cache: the cards of the tab the
- * user is landing on, at the dashboard's own width. Until then the grid stays
- * empty rather than showing cards the dashboard may not have. Once the real
- * grid mounts, its cards keep their own per-card content skeletons.
+ * that no spinner is needed. Cards are drawn from the in-memory Redux cache
+ * when available, falling back to sessionStorage on cold reloads so the
+ * skeleton matches the real layout on frame 1 without layout shift.
  */
 export const DashboardGridSkeleton = ({
   dashboardId,
@@ -179,10 +173,38 @@ export const DashboardGridSkeleton = ({
   const lastSeenTabDashcards = useSelector((state) =>
     getLastSeenTabDashcards(state, dashboardId),
   );
-  const isFixedWidth = useSelector((state) =>
+  const reduxIsFixedWidth = useSelector((state) =>
     getIsLastSeenDashboardFixedWidth(state, dashboardId),
   );
-  const placements = getPlacements(lastSeenTabDashcards);
+  const reduxPlacements = useMemo(
+    () => getPlacements(lastSeenTabDashcards),
+    [lastSeenTabDashcards],
+  );
+  const cachedLayout = useMemo(
+    () =>
+      reduxPlacements.length === 0
+        ? readCachedSkeletonLayout(dashboardId)
+        : null,
+    [dashboardId, reduxPlacements.length],
+  );
+
+  useEffect(() => {
+    if (reduxPlacements.length > 0) {
+      writeCachedSkeletonLayout(dashboardId, {
+        isFixedWidth: reduxIsFixedWidth,
+        placements: reduxPlacements,
+      });
+    }
+  }, [dashboardId, reduxIsFixedWidth, reduxPlacements]);
+
+  const placements =
+    reduxPlacements.length > 0
+      ? reduxPlacements
+      : (cachedLayout?.placements ?? []);
+  const isFixedWidth =
+    reduxPlacements.length > 0
+      ? reduxIsFixedWidth
+      : (cachedLayout?.isFixedWidth ?? true);
 
   return (
     <FixedWidthContainer

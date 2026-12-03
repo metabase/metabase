@@ -80,6 +80,7 @@ import { DashCard } from "./DashCard/DashCard";
 import DashCardS from "./DashCard/DashCard.module.css";
 import { FIXED_WIDTH } from "./Dashboard/DashboardComponents";
 import S from "./DashboardGrid.module.css";
+import { DashboardGridSkeleton } from "./DashboardGridSkeleton";
 import { GridLayout } from "./grid/GridLayout";
 
 const EMPTY_DASHCARD_IDS: DashCardId[] = [];
@@ -742,7 +743,11 @@ class DashboardGridInner extends Component<
         }}
         p={p}
       >
-        {width > 0 ? this.renderGrid() : <div />}
+        {width > 0 ? (
+          this.renderGrid()
+        ) : (
+          <DashboardGridSkeleton dashboardId={dashboard.id} />
+        )}
         {this.renderReplaceCardModal()}
         {this.renderVisualizerModal()}
       </Flex>

@@ -30,6 +30,10 @@ function setup({ tabs = [], titled = true, isCached = true }: SetupOpts = {}) {
 }
 
 describe("DashboardHeaderSkeleton", () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
   it("draws the title and action buttons as a busy region", () => {
     setup();
 
