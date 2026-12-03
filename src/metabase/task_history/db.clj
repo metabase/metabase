@@ -203,6 +203,25 @@
               :order-by [[:started_at :desc] [:id :desc]]
               :limit    limit}))
 
+(mu/defn database-sync-summaries
+  "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its
+  successful rows named `sync-task`, and the count and the newest `started_at` of its failed rows that started at
+  `failed-since` or later."
+  [db-ids       :- [:sequential ms/PositiveInt]
+   sync-task    :- ms/NonBlankString
+   failed-since :- ms/TemporalInstant]
+  (let [recent-failure? [:and [:= :status [:literal "failed"]] [:>= :started_at failed-since]]]
+    (mdb/select-batched #(t2/query {:select   [:db_id
+                                               [[:max [:case [:and [:= :task sync-task] [:= :status [:literal "success"]]]
+                                                       :ended_at]]
+                                                :last_sync_ended_at]
+                                               [[:sum [:case recent-failure? [:inline 1] :else [:inline 0]]] :failed_count]
+                                               [[:max [:case recent-failure? :started_at]] :newest_failed_at]]
+                                    :from     (t2/table-name :model/TaskHistory)
+                                    :where    [:in :db_id %]
+                                    :group-by [:db_id]})
+                        db-ids)))
+
 (mu/defn distinct-task-names
   "The distinct task names of the TaskHistory rows, in alphabetical order."
   []

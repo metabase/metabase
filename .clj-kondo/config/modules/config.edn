@@ -4641,6 +4641,7 @@
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
    :uses #{api-scope
+           app-db
            driver
            metabot
            premium-features

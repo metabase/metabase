@@ -135,6 +135,10 @@ export const TOOL_MESSAGES = {
     active: () => t`Creating a query`,
     done: () => t`Created a query`,
   },
+  database_overview: {
+    active: () => t`Reading the databases`,
+    done: () => t`Read the databases`,
+  },
   database_status: {
     active: () => t`Reading the database status`,
     done: () => t`Read the database status`,

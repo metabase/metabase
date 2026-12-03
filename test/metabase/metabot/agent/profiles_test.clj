@@ -269,7 +269,17 @@
     (testing "rejects :skills? false combined with :always-on-skills"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"disables skills but lists"
                             (#'profiles/register-profile!
-                             (assoc base :skills? false :always-on-skills [:read-resource])))))))
+                             (assoc base :skills? false :always-on-skills [:read-resource])))))
+    (testing "rejects :skills? false combined with a :skill-dir"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"disables skills but has a :skill-dir"
+                            (#'profiles/register-profile!
+                             (assoc base :skills? false :skill-dir "metabot/profile_skills/own")))))
+    (testing "needs exactly one of :prompt-template and :prompt-resource"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one of :prompt-template and :prompt-resource"
+                            (#'profiles/register-profile!
+                             (assoc base :prompt-resource "metabot/prompts/system/internal.selmer"))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one of :prompt-template and :prompt-resource"
+                            (#'profiles/register-profile! (dissoc base :prompt-template)))))))
 
 (deftest explorations-profile-disables-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]

@@ -1,6 +1,7 @@
 (ns metabase.task-history.db-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.task-history.db :as task-history.db]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -24,6 +25,35 @@
       (is (= 3 (mt/with-partition-size 2 (task-history.db/mark-started-tasks-unknown! (set run-ids)))))
       (is (= [3] (mt/with-partition-size 2 (task-history.db/set-started-task-runs-terminal! run-ids {:status "abandoned"}))))
       (is (= #{:abandoned} (t2/select-fn-set :status :model/TaskRun :id [:in run-ids]))))))
+
+(deftest database-sync-summaries-test
+  (let [since #t "2026-12-01T00:00Z"]
+    (mt/with-temp [:model/Database    {a :id} {}
+                   :model/Database    {b :id} {}
+                   :model/Database    {c :id} {}
+                   :model/TaskHistory _ {:db_id a :task "sync" :status :success
+                                         :started_at #t "2026-12-02T10:00Z" :ended_at #t "2026-12-02T10:05Z"}
+                   :model/TaskHistory _ {:db_id a :task "sync" :status :success
+                                         :started_at #t "2026-12-01T10:00Z" :ended_at #t "2026-12-01T10:05Z"}
+                   :model/TaskHistory _ {:db_id a :task "sync" :status :failed
+                                         :started_at #t "2026-12-03T10:00Z" :ended_at #t "2026-12-03T10:05Z"}
+                   :model/TaskHistory _ {:db_id b :task "sync-fields" :status :failed
+                                         :started_at #t "2026-12-02T08:00Z" :ended_at #t "2026-12-02T08:01Z"}
+                   :model/TaskHistory _ {:db_id b :task "sync-fields" :status :failed
+                                         :started_at #t "2026-11-01T08:00Z" :ended_at #t "2026-11-01T08:01Z"}]
+      (let [summaries #(into {}
+                             (map (juxt :db_id identity))
+                             (task-history.db/database-sync-summaries [a b c] "sync" since))]
+        (testing "the newest successful sync, and the failed rows since the time, also over partitions"
+          (doseq [result [(summaries) (mt/with-partition-size 1 (summaries))]]
+            (is (= 1 (long (get-in result [a :failed_count]))))
+            (is (some? (get-in result [a :last_sync_ended_at])))
+            (is (= 1 (long (get-in result [b :failed_count]))))
+            (is (nil? (get-in result [b :last_sync_ended_at])))
+            (is (not (contains? result c)))))
+        (testing "the newest successful sync is the newest end, not a failed row"
+          (is (= (t/instant #t "2026-12-02T10:05Z")
+                 (t/instant (get-in (summaries) [a :last_sync_ended_at])))))))))
 
 (deftest database-task-histories-test
   (let [t0 #t "2026-12-01T10:00:00Z"]

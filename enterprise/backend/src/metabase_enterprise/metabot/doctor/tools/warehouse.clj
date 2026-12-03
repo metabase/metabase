@@ -1,6 +1,6 @@
 (ns metabase-enterprise.metabot.doctor.tools.warehouse
-  "The doctor tools that read one database of this instance, a warehouse: `database_status` and
-  `check_database_connection`.
+  "The doctor tools that read the databases of this instance, the warehouses: `database_overview` for all of them, and
+  `database_status` and `check_database_connection` for one.
 
   Of the connection details, an output holds only those that [[connection-detail-keys]] names, which are not secret.
   It also holds the error text of failed tasks and connection tests as the driver writes it, which [[error-text]]
@@ -63,8 +63,7 @@
 (def ^:private database-id-arg
   [:map {:closed true}
    [:database_id [:int {:min         1
-                        :description (str "The id of the database. Read `metabase://databases` with read_resource "
-                                          "to find it.")}]]])
+                        :description "The id of the database. Call database_overview to find it."}]]])
 
 (defn- database
   "The database with `id`, also a destination database of database routing. A missing database is the declared
@@ -186,3 +185,71 @@
 (def check-database-connection-tool
   "The `check_database_connection` tool."
   (->CheckDatabaseConnectionTool))
+
+;;; ------------------------------------------------ database_overview ------------------------------------------------
+
+(def ^:private overview-failure-days
+  "How many days back `database_overview` counts the failed tasks of each database."
+  7)
+
+(def ^:private max-overview-databases
+  "The most databases that `database_overview` lists. It lists the databases with failed tasks first."
+  50)
+
+(defn- overview-line
+  "One database of `database_overview` as text: its engine, initial sync, sync schedule, newest successful sync and
+  recent failed tasks."
+  [{:keys [engine initial_sync_status metadata_sync_schedule is_sample is_stub] :as db}
+   {:keys [last_sync_ended_at failed_count newest_failed_at]}]
+  (str "- " (database-label db) ", " (name engine)
+       (when is_sample ", the Sample Database")
+       (when is_stub ", placeholder connection details")
+       ": initial sync " (or initial_sync_status "unknown")
+       ", sync schedule `" (or metadata_sync_schedule "unknown") "`"
+       ", newest successful sync ended " (format-time last_sync_ended_at)
+       (if (pos? (or failed_count 0))
+         (str ", " failed_count " failed tasks in the last " overview-failure-days " days, newest started "
+              (format-time newest_failed_at))
+         (str ", no failed tasks in the last " overview-failure-days " days"))))
+
+(defn- database-overview
+  "Every database of this instance with its sync state and its failed tasks of the last [[overview-failure-days]] days,
+  the databases with failed tasks first, as text for the model."
+  []
+  (let [dbs       (warehouses/non-audit-databases)
+        summaries (when (seq dbs)
+                    (task-history/sync-summaries-for-databases
+                     (map :id dbs) "sync" (t/minus (t/offset-date-time) (t/days overview-failure-days))))
+        failing?  #(pos? (get-in summaries [(:id %) :failed_count] 0))
+        ;; `sort-by` is stable, so each group keeps the order by name.
+        listed    (take max-overview-databases (sort-by (complement failing?) dbs))]
+    (str/join
+     "\n"
+     (concat
+      [(str "Databases of this instance (" (count dbs) "; destination databases of database routing are not listed),"
+            " the databases with failed tasks first:")]
+      (or (seq (for [db listed] (overview-line db (get summaries (:id db)))))
+          ["- none"])
+      (when (> (count dbs) max-overview-databases)
+        [(str "(" (- (count dbs) max-overview-databases) " more databases are not listed.)")])
+      ["The sync schedule is a Quartz cron expression in the time zone of the Metabase server."
+       (str "A scheduled sync that cannot connect writes no task. So a newest successful sync that is much older than "
+            "the sync schedule can show a failure that has no failed task.")
+       "Call database_status for the connection details and the errors of one database."]))))
+
+(defrecord DatabaseOverviewTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "database_overview"
+     :description (str "List every database of this instance with its engine, initial sync status, sync schedule, "
+                       "when its newest successful sync ended and how many of its tasks failed in the last "
+                       overview-failure-days " days. Call this when you do not know which database the admin "
+                       "means, or to find which databases have problems.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}]})
+  (handle [_ _args _ctx]
+    (doctor.common/tool-output (database-overview))))
+
+(def database-overview-tool
+  "The `database_overview` tool."
+  (->DatabaseOverviewTool))
