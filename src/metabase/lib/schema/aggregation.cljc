@@ -64,6 +64,7 @@
   "Options specific to `:percentile` and `:median`: `:percentile-type` (see [[::common/percentile-type]]). Absent means
   `:continuous`."
   [:map
+   ;; added in 0.67.0
    [:percentile-type {:optional true} ::percentile-options.percentile-type]])
 
 ;;; apparently median and percentile only work for numeric args in Postgres, as opposed to anything orderable. Not

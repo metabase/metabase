@@ -5,7 +5,7 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 # Driver Interface Changelog
 
-## Metabase 0.66.0
+## Metabase 0.67.0
 
 - New driver feature `:percentile-aggregations/discrete`: the driver can compute discrete percentiles, i.e.
   `:percentile` and `:median` clauses whose options carry `:percentile-type :discrete`, which return an actual value
@@ -15,6 +15,8 @@ summary: Changes to the Metabase driver interface, listed by release.
   `:sql` default emits `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY x)` for a discrete `:percentile`, and compiles a
   discrete `:median` as a discrete `:percentile` of 0.5, so a driver whose database has standard `PERCENTILE_DISC`
   only needs to declare the feature. `metabase.util.honey-sql-2/percentile-disc` is the HoneySQL function for it.
+
+## Metabase 0.66.0
 
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
