@@ -12,6 +12,8 @@
 # Keys are content-derived (see .github/scripts/cache-keys.sh), so a push whose dependencies already have
 # an entry does nothing but four lookups. There is no cron: nothing here is keyed by date.
 #
+# NOTE: For caching to work on Blacksmith runners, we must generate the cache using a Blacksmith runner.
+#
 #
 # PRINCIPLES:
 #   - The cache is never wrong!
@@ -45,9 +47,9 @@ jobs:
       matrix:
         include:
           - name: github
-            runner: ${{ vars.DEFAULT_RUNNER_KEY }}
+            runner: ubuntu-latest
           - name: blacksmith
-            runner: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+            runner: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -73,9 +75,9 @@ jobs:
       matrix:
         include:
           - name: github
-            runner: ${{ vars.DEFAULT_RUNNER_KEY }}
+            runner: ubuntu-latest
           - name: blacksmith
-            runner: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+            runner: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     permissions:
       contents: read
