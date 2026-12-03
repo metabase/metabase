@@ -46,7 +46,7 @@
   (or (permission-debug.db/stand-in (stand-in-email group-id))
       (try
         (create-stand-in! group-id)
-        ;; two first previews of one group at once: the email is unique, so the one that lost finds the winner's
+        ;; Another request may have created it since we looked. The email is unique, so ours failed: use theirs.
         (catch Throwable e
           (or (permission-debug.db/stand-in (stand-in-email group-id))
               (throw e))))))
