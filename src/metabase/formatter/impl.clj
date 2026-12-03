@@ -305,6 +305,12 @@
   (cond-> value
     (not (string? value)) json/encode))
 
+(defn- clickhouse-variant-or-dynamic?
+  "Whether `col` is a ClickHouse `Variant` or `Dynamic` column. The match is case-sensitive, so the `VARIANT` columns of
+  other databases, e.g. Snowflake, do not match."
+  [col]
+  (boolean (some->> (:database_type col) (re-find #"^(?:Variant\(|Dynamic\b)"))))
+
 (mu/defn create-formatter
   "Create a formatter for a column based on its timezone, column metadata, and visualization-settings"
   ([timezone-id            :- [:maybe :string]
@@ -316,6 +322,16 @@
     visualization-settings :- [:maybe ::lib.schema.visualization/visualization-settings]
     apply-formatting?      :- :boolean]
    (cond
+     ;; a ClickHouse `Variant` or `Dynamic` value can be an array or a map, which is JSON in the app. `str` of it is not
+     ;; JSON, and the driver gave such a value as JSON text before it converted it.
+     (and apply-formatting? (clickhouse-variant-or-dynamic? col))
+     (let [formatter (create-formatter timezone-id (dissoc col :database_type) visualization-settings apply-formatting?)]
+       (fn [value]
+         (if (or (instance? java.util.Map value)
+                 (instance? java.util.List value))
+           (json/encode value)
+           (formatter value))))
+
      ;; for numbers, return a format function that has already computed the differences.
      ;; todo: do the same for temporal strings
      (and apply-formatting?
