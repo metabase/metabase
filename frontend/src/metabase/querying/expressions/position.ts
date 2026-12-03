@@ -1,8 +1,13 @@
 import { getMBQLName } from "./clause";
 import {
+  BOOLEAN,
   END_OF_INPUT,
   FIELD,
   IDENTIFIER,
+  LOGICAL_AND,
+  LOGICAL_NOT,
+  LOGICAL_OR,
+  NUMBER,
   STRING,
   Token,
   lexify,
@@ -63,36 +68,25 @@ export function enclosingFunction(doc: string, pos: number) {
   return res;
 }
 
-/** Adjacent words form one search term until the user accepts a completion. */
-function completionTokens(source: string) {
-  const tokens: Token[] = [];
-  for (const token of lexify(source)) {
-    const previous = tokens.at(-1);
-    if (
-      previous &&
-      (previous.type === IDENTIFIER ||
-        (previous.type === FIELD && !previous.text.endsWith("]"))) &&
-      token.type === IDENTIFIER &&
-      /^[ \t]+$/.test(source.slice(previous.end, token.start))
-    ) {
-      const text = source.slice(previous.start, token.end);
-      tokens[tokens.length - 1] = new Token({
-        type: previous.type,
-        start: previous.start,
-        end: token.end,
-        text,
-        value: previous.type === FIELD ? unquoteString(text, "[") : text,
-      });
-    } else {
-      tokens.push(token);
-    }
-  }
-  return tokens;
+const NAME_WORDS = new Set([
+  IDENTIFIER,
+  NUMBER,
+  BOOLEAN,
+  LOGICAL_AND,
+  LOGICAL_OR,
+  LOGICAL_NOT,
+]);
+
+function isOpenField(token: Token) {
+  return token.type === FIELD && !token.text.endsWith("]");
 }
 
-export function tokenAtPos(source: string, pos: number): Token | null {
-  const tokens = completionTokens(source);
-
+export function tokenAtPos(
+  source: string,
+  pos: number,
+  matchesName?: (text: string) => boolean,
+): Token | null {
+  const tokens = lexify(source);
   const idx = tokens.findIndex(
     (token) => token.start <= pos && token.end >= pos,
   );
@@ -112,5 +106,45 @@ export function tokenAtPos(source: string, pos: number): Token | null {
     return null;
   }
 
-  return token;
+  if (!NAME_WORDS.has(token.type)) {
+    return token;
+  }
+
+  // Extend left from the cursor word. Across a keyword or number, require
+  // an open bracket or a matching name so a formula operator stays in place.
+  let first = token;
+  let identifiersOnly = token.type === IDENTIFIER;
+  for (let i = idx - 1; i >= 0; i--) {
+    const previous = tokens[i];
+    const openField = isOpenField(previous);
+    if (
+      (!openField && !NAME_WORDS.has(previous.type) && previous.text !== "→") ||
+      !/^[ \t]*$/.test(source.slice(previous.end, tokens[i + 1].start))
+    ) {
+      break;
+    }
+    identifiersOnly &&= previous.type === IDENTIFIER;
+    if (
+      openField ||
+      identifiersOnly ||
+      matchesName?.(source.slice(previous.start, token.end))
+    ) {
+      first = previous;
+    }
+    if (openField) {
+      break;
+    }
+  }
+
+  if (first === token) {
+    return token;
+  }
+  const text = source.slice(first.start, token.end);
+  return new Token({
+    type: first.type === FIELD ? FIELD : IDENTIFIER,
+    start: first.start,
+    end: token.end,
+    text,
+    value: first.type === FIELD ? unquoteString(text, "[") : text,
+  });
 }

@@ -60,6 +60,39 @@ describe("ExpressionWidget > completion", () => {
     expect(getEditorValue()).toBe("[Product → Vendor]");
   });
 
+  it("should leave later words in place when completing inside a formula", async () => {
+    await setup();
+
+    await pasteText("con Total");
+    await setCursorPosition(3);
+    await typeText("c");
+    expect(await waitForCompletions()).toContain("concat");
+    await clickCompletion("concat");
+    expect(getEditorValue()).toMatch(/^concat\(.*\) Total$/);
+  });
+
+  it.each([
+    ["Number of Orders", "Number of or"],
+    ["Profit and Loss", "Profit and lo"],
+    ["Address Line 2", "Address Line 2"],
+  ])("should insert %s using the whole search phrase", async (name, prefix) => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [{ name, value: { type: "column", name: "TOTAL" } }],
+        },
+      ],
+    });
+    await setup({ query, expressionMode: "aggregation" });
+
+    await typeText(`sum(${prefix}`);
+    expect(await waitForCompletions()).toEqual([name]);
+    await pressKey("Enter");
+    expect(getEditorValue()).toBe(`sum([${name}])`);
+    await waitForHelpTextExample();
+  });
+
   it("should distinguish fields with the same name in a multiword search", async () => {
     await setup({ query: createOrdersQuery() });
 
