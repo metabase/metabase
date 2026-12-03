@@ -52,6 +52,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses-rest.api :as api.database]
+   [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.util :as warehouses.util]
@@ -3530,6 +3531,22 @@
           (is (= ["A" "C"] per-row))
           (is (= per-row listed))
           (is (= per-row included)))))))
+
+(deftest schemas-read-once-per-schema-test
+  (testing "GET /api/database?include=schemas reads one row per schema of each Database, not one per Table"
+    (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                   :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+      (mt/with-model-cleanup [:model/Database]
+        (let [[db-id] (insert-restricted-databases! 1 group-id ["A" "A" "A" "B" nil nil] #{"A" "B"})]
+          (is (= [[db-id nil] [db-id "A"] [db-id "B"]]
+                 (sort-by second
+                          (map (juxt :db_id :schema)
+                               (warehouses-rest.db/active-visible-schemas-for-databases [db-id])))))
+          (is (= ["A" "B"]
+                 (->> (mt/user-http-request :rasta :get 200 "database?include=schemas")
+                      :data
+                      (some #(when (= db-id (:id %)) %))
+                      :schemas))))))))
 
 (deftest schemas-statement-count-test
   (testing "GET /api/database/:id/schemas costs as many statements for 8 schemas as for 2"
