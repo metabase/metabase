@@ -12,7 +12,7 @@ jobs:
   test-embedder-plugin:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedder_plugin') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -26,7 +26,7 @@ jobs:
         ports:
           - 5432:5432
     steps:
-    - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
+    - uses: metabase/metabase/.github/actions/checkout@master
     - name: Prepare back-end environment
       uses: ./.github/actions/prepare-backend
     - name: Build embedder plugin
@@ -63,10 +63,10 @@ jobs:
   test-build-scripts:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_scripts') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     steps:
-    - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
+    - uses: metabase/metabase/.github/actions/checkout@master
     - name: Prepare back-end environment
       timeout-minutes: 5
       uses: ./.github/actions/prepare-backend

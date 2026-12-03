@@ -32,14 +32,14 @@ jobs:
     needs: e2e-matrix-builder
     if: ${{ needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     env:
       MB_EDITION: ee
       CYPRESS_VIDEO: "false"
       CYPRESS_MB_ALL_FEATURES_TOKEN: ${{ secrets.STAGING_MB_ALL_FEATURES_TOKEN }}
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
+      - uses: metabase/metabase/.github/actions/checkout@master
         with:
           submodules: true
           token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
@@ -138,12 +138,12 @@ jobs:
 
   collect-timings:
     name: Collect E2E Timings
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     needs: e2e-tests
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
+      - uses: metabase/metabase/.github/actions/checkout@master
         with:
           sparse-checkout: |
             .github
