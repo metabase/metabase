@@ -9,6 +9,7 @@
   (:require
    [malli.error :as me]
    [metabase.api-scope.core :as api-scope]
+   [metabase.api.common :as api]
    [metabase.metabot.capabilities :as capabilities]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
@@ -19,6 +20,7 @@
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
@@ -55,8 +57,9 @@
                        :scope    required-scope}))))
   true)
 
-(mu/defn ^:private register-profile!
-  "Register new profile configuration.
+(mu/defn register-profile! :- :nil
+  "Register new profile configuration. Enterprise modules call this from their `init` namespace to add a profile
+  that only an EE build has.
 
   Each profile includes:
   - :name - Keyword identifier for the profile (e.g. :internal)
@@ -78,6 +81,8 @@
     feature-specific system-prompt template vars (e.g. the explorations profile's formatted draft
     Research plan). Keeps feature context out of the generic agent — only the profiles that need it
     opt in.
+  - :superusers-only? - Optional boolean (default false). When true, only a superuser can use the profile, whatever
+    Metabot permissions the user has (see [[check-superuser-profile!]]).
 
   Tool vars are validated at registration time to ensure they have required metadata; any
   `:always-on-skills` are validated to refer to registered skills, and any `:terminal-tools` to
@@ -92,7 +97,8 @@
                [:skills? {:optional true} :boolean]
                [:required-tool-call? {:optional true} :boolean]
                [:terminal-tools {:optional true} [:set :string]]
-               [:system-prompt-context {:optional true} [:fn ifn?]]]]
+               [:system-prompt-context {:optional true} [:fn ifn?]]
+               [:superusers-only? {:optional true} :boolean]]]
   (let [tool-vars     (:tools profile)
         ;; The declaration, not the var's metadata: a converted tool is a record held by a var and
         ;; carries no `:tool-name` meta, so reading meta made every converted tool in a profile
@@ -114,7 +120,8 @@
     (when-let [unknown (seq (remove tool-names (:terminal-tools profile)))]
       (throw (ex-info "Profile lists terminal tools it does not expose"
                       {:profile (:name profile) :unknown-terminal-tools unknown}))))
-  (swap! *profiles assoc (:name profile) profile))
+  (swap! *profiles assoc (:name profile) profile)
+  nil)
 
 (defn- embedding-system-prompt-context
   "Template vars for `embedding-next.selmer`. `in_host_app` is set by the API from the request's client
@@ -351,6 +358,16 @@
   (and (profile-registered? profile-id)
        (or (not (contains? eval-profile-ids profile-id))
            (metabot.settings/metabot-eval-profiles-enabled?))))
+
+(mu/defn check-superuser-profile! :- :nil
+  "Throw a 403 when only a superuser can use the profile `profile-id` and the current user is not one.
+  A user can name any profile in a request, so this check is the gate, not the UI."
+  [profile-id :- :keyword]
+  (when (and (:superusers-only? (get @*profiles profile-id))
+             (not api/*is-superuser?*))
+    (throw (ex-info (tru "Only admins can use this assistant.")
+                    {:status-code 403
+                     :type        :metabot/permission-denied}))))
 
 (defn get-profile
   "Get profile configuration by profile-id keyword.
