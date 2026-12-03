@@ -8,12 +8,8 @@ import type {
   Impersonation,
 } from "metabase-types/api";
 
-import { formatList } from "./format-list";
-
-interface AttributeUse {
-  kind: "sandbox" | "impersonation" | "routing";
-  names: string[];
-}
+/** A kind of rule that reads an attribute */
+type AttributeUse = "sandbox" | "impersonation" | "routing";
 
 export interface GroupAttribute {
   name: string;
@@ -41,53 +37,28 @@ export function getGroupAttributes({
   databases,
   viewableDatabaseIds,
 }: GroupAttributeSources): GroupAttribute[] {
-  const attributes = new Map<string, AttributeUse[]>();
+  const attributes = new Map<string, Set<AttributeUse>>();
 
-  function addUse(
-    attributeName: string,
-    kind: AttributeUse["kind"],
-    ruleTargetName: string | undefined,
-  ) {
+  function addUse(attributeName: string, use: AttributeUse) {
     if (attributeName.startsWith("@")) {
       return;
     }
-    const uses = attributes.get(attributeName) ?? [];
-    let use = uses.find((other) => other.kind === kind);
-    if (!use) {
-      use = { kind, names: [] };
-      uses.push(use);
-    }
-    if (ruleTargetName) {
-      use.names.push(ruleTargetName);
-    }
-    attributes.set(attributeName, uses);
+    const uses = attributes.get(attributeName) ?? new Set<AttributeUse>();
+    attributes.set(attributeName, uses.add(use));
   }
-
-  const tableNames = new Map(
-    databases.flatMap((database) =>
-      (database.tables ?? []).map((table) => [table.id, table.display_name]),
-    ),
-  );
-  const databaseNames = new Map(
-    databases.map((database) => [database.id, database.name]),
-  );
 
   policies
     .filter((policy) => groupIds.has(policy.group_id))
     .forEach((policy) =>
       Object.keys(policy.attribute_remappings).forEach((attributeName) =>
-        addUse(attributeName, "sandbox", tableNames.get(policy.table_id)),
+        addUse(attributeName, "sandbox"),
       ),
     );
 
   impersonations
     .filter((impersonation) => groupIds.has(impersonation.group_id))
     .forEach((impersonation) =>
-      addUse(
-        impersonation.attribute,
-        "impersonation",
-        databaseNames.get(impersonation.db_id),
-      ),
+      addUse(impersonation.attribute, "impersonation"),
     );
 
   databases.forEach((database) => {
@@ -95,23 +66,21 @@ export function getGroupAttributes({
       database.router_user_attribute &&
       viewableDatabaseIds.has(database.id)
     ) {
-      addUse(database.router_user_attribute, "routing", database.name);
+      addUse(database.router_user_attribute, "routing");
     }
   });
 
-  return [...attributes].map(([name, uses]) => ({ name, uses }));
+  return [...attributes].map(([name, uses]) => ({ name, uses: [...uses] }));
 }
 
-/** The sentence that names the rules of one kind that read an attribute. */
-export function getUseDescription({ kind, names }: AttributeUse) {
-  const list = formatList(names);
-
-  switch (kind) {
+/** The sentence that says which kind of rule reads an attribute. */
+export function getUseDescription(use: AttributeUse) {
+  switch (use) {
     case "sandbox":
-      return t`Used by row and column security on ${list}`;
+      return t`Used by row and column security`;
     case "impersonation":
-      return t`Used by connection impersonation on ${list}`;
+      return t`Used by connection impersonation`;
     case "routing":
-      return t`Used by database routing on ${list}`;
+      return t`Used by database routing`;
   }
 }

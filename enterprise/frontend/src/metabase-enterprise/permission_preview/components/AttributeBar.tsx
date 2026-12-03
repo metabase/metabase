@@ -47,7 +47,7 @@ export function AttributeBar({ group, values, onApply }: AttributeBarProps) {
     group_id: group.id,
   });
   const { data: impersonations = [] } = useListImpersonationsQuery();
-  const { data: databases } = useListDatabasesQuery({ include: "tables" });
+  const { data: databases } = useListDatabasesQuery();
   const { data: graph } = useGetGroupPermissionsGraphQuery(group.id);
   const { data: magicGraph } = useGetGroupPermissionsGraphQuery(
     magicGroup?.id ?? skipToken,
@@ -155,7 +155,7 @@ function AttributeChip({ attribute, value, onApply }: AttributeChipProps) {
           data-autofocus
           label={attribute.name}
           description={attribute.uses.map((use) => (
-            <Box component="span" display="block" key={use.kind}>
+            <Box component="span" display="block" key={use}>
               {getUseDescription(use)}
             </Box>
           ))}
