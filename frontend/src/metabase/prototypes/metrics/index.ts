@@ -17,6 +17,7 @@ import {
 import { ExtendedMappingPrototype } from "./extended_mapping/MetricCreationPrototype";
 import { InvestigationModePrototype } from "./investigation/InvestigationModePrototype";
 import { InvestigationModePrototype as InvestigationModePrototypeV2 } from "./investigation_v2/InvestigationModePrototype";
+import { InvestigationModePrototype as InvestigationModePrototypeV3 } from "./investigation_v3/InvestigationModePrototype";
 import {
   DimensionsVariantPrototype,
   FiltersInPillPrototype,
@@ -183,6 +184,14 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
       "V3's Dimensions tab with no list of dimensions outside the metric: + Add under its dimensions opens a panel to name one and pick its dimension from each measure.",
     group: "Iteration 3",
     Component: DimensionsVariantPrototype,
+  },
+  {
+    id: "investigation-mode-v3",
+    name: "Investigation mode: on demand",
+    description:
+      "Investigation mode where no breakdown runs until you ask. Cards show each term's share of its parent's change, from one query per card. In the side panel, run one breakdown or check them all and watch the ranked list fill in. Hover a loaded row to compare it on the trend chart, click to keep it, then focus the tree on it. Latency is faked.",
+    group: "Iteration 3",
+    Component: InvestigationModePrototypeV3,
   },
   // Last, so /prototypes opens it.
   {
