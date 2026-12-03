@@ -1041,7 +1041,10 @@
     :enabled   (premium-features/enable-writable-connection?)}
    {:name      :ai-controls
     :available (premium-features/enable-ai-controls?)
-    :enabled   (premium-features/enable-ai-controls?)}])
+    :enabled   (premium-features/enable-ai-controls?)}
+   {:name      :metabot-doctor
+    :available (premium-features/enable-metabot-doctor?)
+    :enabled   (premium-features/enable-metabot-doctor?)}])
 
 (defn- snowplow-features
   []

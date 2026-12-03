@@ -357,6 +357,7 @@ export const tokenFeatures = [
   "offer-metabase-ai-managed",
   "metabase-ai-managed",
   "metabot-v3",
+  "metabot-doctor",
   "multi-factor-auth",
   "official_collections",
   "sandboxes",
