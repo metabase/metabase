@@ -43,7 +43,7 @@ export function TableAttributesEditBulk({
   onUpdate,
 }: TableAttributesEditBulkProps) {
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
   const {
     selectedDatabases,

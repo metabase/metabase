@@ -24,7 +24,7 @@ type ColumnDefProps = {
 
 export const useColumnDef = ({ handleUnarchiveClick }: ColumnDefProps) => {
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
 
   return useMemo<TreeTableColumnDef<TreeItem>[]>(

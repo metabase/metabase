@@ -16,7 +16,7 @@ export type TableMoreMenuProps = {
 
 export function TableMoreMenu({ table, onOpenModal }: TableMoreMenuProps) {
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
 
   const dbId = "db_id" in table ? table.db_id : table.database_id;

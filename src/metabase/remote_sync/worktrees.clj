@@ -10,7 +10,7 @@
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which none can without the enterprise code."
-  metabase-enterprise.remote-sync.models.remote-sync-worktree
+  metabase-enterprise.remote-sync.settings
   []
   false)
 

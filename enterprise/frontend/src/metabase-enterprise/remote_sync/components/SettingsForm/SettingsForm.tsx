@@ -64,7 +64,6 @@ import {
   getAdvancedDescription,
   getInitialValues,
   getSettingsRequest,
-  hasSyncedCollections,
   isLibraryCreated,
   isSyncableRootCollection,
 } from "./utils";
@@ -176,7 +175,7 @@ function LoadedSettingsForm({
   const [sendToast] = useToast();
 
   const getLibrary = async (values: SettingsFormValues) => {
-    if (isLibraryCreated(library) || !hasSyncedCollections(values)) {
+    if (isLibraryCreated(library) || values.type === "read-only") {
       return library;
     }
     return createLibrary().unwrap();
@@ -369,12 +368,10 @@ function SyncSection({
           <>
             <ProtectMainBranchSwitch />
             {values.protectMainBranch && <AutoImportSwitch />}
-            {hasSyncedCollections(values) && (
-              <CollectionsSection
-                regularCollections={regularCollections}
-                tenantCollections={tenantCollections}
-              />
-            )}
+            <CollectionsSection
+              regularCollections={regularCollections}
+              tenantCollections={tenantCollections}
+            />
           </>
         ))
         .with("read-only", () => <AutoImportSwitch />)

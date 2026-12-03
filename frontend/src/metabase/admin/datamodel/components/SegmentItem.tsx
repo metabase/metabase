@@ -20,7 +20,7 @@ export const SegmentItem = ({ segment, onRetire }: Props) => {
   const canEdit = !!onRetire;
   const segmentIcon = modelIconMap.segment;
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
   const { data: table } = useGetTableQuery({ id: segment.table_id });
   // Treat a table that has not loaded as published, so the write actions stay

@@ -24,7 +24,7 @@ export function ArchivedActionListPage() {
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
   const [updateAction] = useUpdateActionMutation();
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
 
   const handleUnarchive = useCallback(

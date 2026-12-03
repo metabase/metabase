@@ -47,15 +47,16 @@
   "Throws a 400 unless this instance uses git-backed version control, which can push, and `branch` isn't the protected
   synced branch."
   [branch]
-  (api/check-400 (not (remote-sync/read-only?))
+  (api/check-400 (not (remote-sync.settings/read-only?))
                  (tru "You can only push when using git-backed version control."))
-  (api/check-400 (not (remote-sync.settings/protected-branch? branch))
+  (api/check-400 (not (and (remote-sync.settings/remote-sync-protect-main-branch)
+                           (= branch (setting/get :remote-sync-branch))))
                  (tru "The branch {0} is protected. Push to another branch and open a pull request." branch)))
 
 (defn- check-worktrees-enabled
   "Throws a 400 unless this instance uses git-backed version control, which can work in worktrees."
   []
-  (api/check-400 (remote-sync/worktrees-enabled?)
+  (api/check-400 (remote-sync.settings/worktrees-enabled?)
                  (tru "Worktrees are only available with git-backed version control.")))
 
 (defn- started
@@ -326,7 +327,7 @@
     (events/publish-event! :event/remote-sync-settings-update
                            {:details {:remote-sync-type (:remote-sync-type settings)}
                             :user-id api/*current-user-id*})
-    (if (and (remote-sync/read-only?) (or (nil? (tasks/base-version)) (not= source (pull-source))))
+    (if (and (remote-sync.settings/read-only?) (or (nil? (tasks/base-version)) (not= source (pull-source))))
       (let [branch (setting/get :remote-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]

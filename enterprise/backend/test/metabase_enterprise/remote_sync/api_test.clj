@@ -777,7 +777,7 @@
                              (mt/user-http-request :crowberto :get 200 "session/properties")))))
                (testing "main app keeps synced content read-only and cannot push"
                  (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"})
-                 (is (= "You can only push when using git-backed version control."
+                 (is (= "The branch main is protected. Push to another branch and open a pull request."
                         (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"}))))
                (testing "worktree edits synced content and pushes its branch"
                  (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts {:name "Worktree edit"})

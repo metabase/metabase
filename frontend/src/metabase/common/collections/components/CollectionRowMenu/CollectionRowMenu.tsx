@@ -41,7 +41,7 @@ export function CollectionRowMenu({
 }: CollectionRowMenuProps) {
   const isAdmin = useSelector(getUserIsAdmin);
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
 
   const hasPermissionsModal = match(collection.namespace)

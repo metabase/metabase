@@ -33,7 +33,7 @@ export const useBuildSnippetTree = ({ archived = false } = {}): {
     { refetchOnMountOrArgChange: true },
   );
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
 
   return useMemo(() => {

@@ -178,7 +178,7 @@ export const NativeQueryEditorRoot = forwardRef<
   } = props;
 
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
   const { data: snippets = [] } = useListSnippetsQuery();
   const { data: snippetCollections = [] } = useListCollectionsQuery({

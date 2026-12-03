@@ -55,14 +55,6 @@ export function getInitialValues(
   };
 }
 
-export function isPullOnly(values: SettingsFormValues): boolean {
-  return values.type === "read-only" || values.protectMainBranch;
-}
-
-export function hasSyncedCollections(values: SettingsFormValues): boolean {
-  return values.type === "read-write" && !values.protectMainBranch;
-}
-
 export function getSettingsRequest(
   values: SettingsFormValues,
   collections: CollectionItem[],
@@ -73,11 +65,11 @@ export function getSettingsRequest(
     "remote-sync-type": values.type,
     "remote-sync-branch": values.branch || null,
     "remote-sync-auto-import": values.autoImport,
-    "remote-sync-protect-main-branch":
-      values.type === "read-write" && values.protectMainBranch,
-    collections: hasSyncedCollections(values)
-      ? getCollectionChanges(values, collections, library)
-      : null,
+    "remote-sync-protect-main-branch": values.protectMainBranch,
+    collections:
+      values.type === "read-write"
+        ? getCollectionChanges(values, collections, library)
+        : null,
   };
 }
 
@@ -117,14 +109,14 @@ export function getAdvancedDescription(
 ): string {
   const branch = values.branch.trim();
   return match({
-    isPullOnly: isPullOnly(values),
+    type: values.type,
     autoImport: values.autoImport,
     branch,
     autoImportRate,
   })
     .with(
       {
-        isPullOnly: true,
+        type: "read-only",
         autoImport: true,
         branch: "",
         autoImportRate: P.nullish,
@@ -132,12 +124,12 @@ export function getAdvancedDescription(
       () => t`Checks the default branch for changes regularly.`,
     )
     .with(
-      { isPullOnly: true, autoImport: true, autoImportRate: P.nullish },
+      { type: "read-only", autoImport: true, autoImportRate: P.nullish },
       () => t`Checks ${branch} for changes regularly.`,
     )
     .with(
       {
-        isPullOnly: true,
+        type: "read-only",
         autoImport: true,
         branch: "",
         autoImportRate: P.number,
@@ -150,7 +142,7 @@ export function getAdvancedDescription(
         ),
     )
     .with(
-      { isPullOnly: true, autoImport: true, autoImportRate: P.number },
+      { type: "read-only", autoImport: true, autoImportRate: P.number },
       ({ autoImportRate }) =>
         ngettext(
           msgid`Checks ${branch} for changes every ${autoImportRate} minute.`,
@@ -159,20 +151,20 @@ export function getAdvancedDescription(
         ),
     )
     .with(
-      { isPullOnly: true, branch: "" },
+      { type: "read-only", branch: "" },
       () => t`Pulls changes from the default branch when you pull them.`,
     )
     .with(
-      { isPullOnly: true },
+      { type: "read-only" },
       () => t`Pulls changes from ${branch} when you pull them.`,
     )
     .with(
-      { isPullOnly: false, branch: "" },
+      { type: "read-write", branch: "" },
       () =>
         t`Pushes and pulls changes on the default branch when you choose to.`,
     )
     .with(
-      { isPullOnly: false },
+      { type: "read-write" },
       () => t`Pushes and pulls changes on ${branch} when you choose to.`,
     )
     .exhaustive();

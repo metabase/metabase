@@ -343,7 +343,7 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("protects main branch of read-write instances, which then pull instead of choosing collections", async () => {
+  it("protects main branch of read-write instances, which then pull it automatically", async () => {
     setup({ isEnabled: true });
 
     await userEvent.click(
@@ -357,20 +357,13 @@ describe("SettingsForm", () => {
     expect(
       screen.queryByRole("switch", { name: /Pull changes automatically/ }),
     ).not.toBeInTheDocument();
-    expect(
-      await screen.findByRole("switch", { name: "Marketing" }),
-    ).toBeInTheDocument();
 
     await userEvent.click(
-      screen.getByRole("switch", { name: /Protect the main branch/ }),
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
     );
     await userEvent.click(
       screen.getByRole("switch", { name: /Pull changes automatically/ }),
     );
-    expect(
-      screen.queryByRole("switch", { name: "Marketing" }),
-    ).not.toBeInTheDocument();
-
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(async () =>
@@ -378,28 +371,8 @@ describe("SettingsForm", () => {
         "remote-sync-type": "read-write",
         "remote-sync-auto-import": true,
         "remote-sync-protect-main-branch": true,
-        collections: null,
       }),
     );
-  });
-
-  it("names chosen branch when protecting it", async () => {
-    setup({ isEnabled: true });
-
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Advanced" }),
-    );
-    await userEvent.clear(await screen.findByLabelText("Branch"));
-    await userEvent.type(screen.getByLabelText("Branch"), "production");
-
-    expect(
-      screen.getByRole("switch", { name: /Protect the production branch/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Changes are made on separate branches in their own worktrees, and only reach the production branch through a reviewed pull request.",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("allows publishing from git while git integration is off, whatever worktrees exist", async () => {

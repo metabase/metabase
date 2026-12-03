@@ -45,7 +45,7 @@
   which syncs every suite, does not keep synced content read-only."
   []
   (and (api/entitled-data-analyst?)
-       (not (remote-sync/read-only?))))
+       (not (remote-sync/synced-content-read-only?))))
 
 (defmethod mi/can-create? :model/TestSuite
   [_model _suite]

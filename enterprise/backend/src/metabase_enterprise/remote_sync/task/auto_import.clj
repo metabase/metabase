@@ -8,7 +8,6 @@
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.settings.core :as setting]
    [metabase.task.core :as task]
    [metabase.util.log :as log]))
@@ -16,10 +15,12 @@
 (set! *warn-on-reflection* true)
 
 (defn- auto-import!
-  "Pulls the synced branch into a read-only instance with auto-import on, when it moved on since the last sync."
+  "Pulls the synced branch, when it moved on since the last sync, into a read-only instance or the main app of one that
+  protects it, with auto-import on."
   []
   (let [branch (setting/get :remote-sync-branch)]
-    (when (and (remote-sync/read-only?) (setting/get :remote-sync-auto-import))
+    (when (and (or (remote-sync.settings/read-only?) (remote-sync.settings/remote-sync-protect-main-branch))
+               (setting/get :remote-sync-auto-import))
       (if (= (with-open [repo (remote-sync.settings/repository)]
                (protocol/fetch! repo)
                (protocol/version repo branch))

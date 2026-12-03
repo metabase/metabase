@@ -311,7 +311,7 @@ function SnippetSidebarWithSearch(props: SnippetSidebarWithSearchProps) {
 export function SnippetSidebar(props: SnippetSidebarProps) {
   const dispatch = useDispatch();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
   const collectionId =
     props.snippetCollectionId === null ? "root" : props.snippetCollectionId;
@@ -403,7 +403,7 @@ function ArchivedSnippetsInner({
 
 function ArchivedSnippets(props: { onBack: () => void }) {
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
 
   const {

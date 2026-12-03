@@ -94,7 +94,11 @@
   :visibility :authenticated
   :export? false
   :encryption :no
-  :default false)
+  :default false
+  :getter (fn []
+            (boolean (and (remote-sync-enabled)
+                          (= :read-write (remote-sync-type))
+                          (setting/get-value-of-type :boolean :remote-sync-protect-main-branch)))))
 
 (defsetting remote-sync-auto-import-rate
   (deferred-tru "How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.")
@@ -123,30 +127,26 @@
   :encryption :no
   :default 60)
 
-(defn read-only-instance?
-  "Whether remote sync is on and only pulls, so that no worktree can be created or worked in."
+(defn read-only?
+  "Whether remote sync is on and only pulls from the repository."
   []
   (boolean (and (remote-sync-enabled) (= :read-only (remote-sync-type)))))
 
-(defn- protected-main-app?
-  "Whether remote sync is on and protects the synced branch, and the current request works in the main app."
-  []
-  (boolean (and (remote-sync-enabled) (remote-sync-protect-main-branch) (not (mdb/non-default-worktree?)))))
-
-(defenterprise read-only?
-  "Whether remote sync is on and keeps the rows it syncs read-only: on a read-only instance, and in the main app of a
-  read-write instance that protects the synced branch. Without the `:remote-sync` feature it is false: synced content
-  can be edited, and the next force pull once the feature returns overwrites those edits."
+(defenterprise synced-content-read-only?
+  "Whether the current request can't edit synced content: on a read-only instance, and in the main app while the
+  synced branch is protected. Without the `:remote-sync` feature it is false: synced content can be edited, and the
+  next force pull once the feature returns overwrites those edits."
   :feature :remote-sync
   []
-  (or (read-only-instance?) (protected-main-app?)))
+  (or (read-only?)
+      (and (remote-sync-protect-main-branch) (not (mdb/non-default-worktree?)))))
 
-(defn protected-branch?
-  "Whether a push to `branch` is refused because remote sync protects it, being the synced branch of the main app."
-  [branch]
-  (boolean (and (remote-sync-enabled)
-                (remote-sync-protect-main-branch)
-                (= branch (setting/get :remote-sync-branch)))))
+(defenterprise worktrees-enabled?
+  "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
+  unless the instance is read-only."
+  :feature :remote-sync
+  []
+  (not (read-only?)))
 
 (defn branch
   "The branch the current request syncs: its worktree's, or the `remote-sync-branch` setting in the main app."
@@ -205,7 +205,7 @@
   (when (and (contains? settings :remote-sync-type)
              (not= :read-write (keyword (:remote-sync-type settings)))
              (remote-sync-enabled)
-             (not (read-only-instance?))
+             (not (read-only?))
              (seq (remote-sync.db/worktrees)))
     (throw (ex-info (tru "Delete the worktrees before publishing from Git.") {:status-code 400}))))
 

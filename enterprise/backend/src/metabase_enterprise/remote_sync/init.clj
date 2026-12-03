@@ -10,7 +10,6 @@
    [metabase-enterprise.remote-sync.task.table-cleanup]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase.collections.core :as collections]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.settings.core :as setting]
    [metabase.startup.core :as startup]
    [metabase.util.log :as log]))
@@ -28,7 +27,7 @@
       (log/info "Remote sync is off: no collection but the Library is synced any more")
       (collections/clear-remote-synced-collection!))
 
-    (remote-sync/read-only?)
+    (remote-sync.settings/read-only?)
     (let [branch (setting/get :remote-sync-branch)]
       (tasks/start! {:type "import" :branch branch :event :event/remote-sync-import}
                     (fn [report]

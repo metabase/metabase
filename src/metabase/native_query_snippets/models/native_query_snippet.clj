@@ -140,7 +140,7 @@
   together."
   [_model _k snippets]
   (run! #(when % (check-permission-keys %)) snippets)
-  (let [writable (if (remote-sync/read-only?)
+  (let [writable (if (remote-sync/synced-content-read-only?)
                    #{}
                    (snippet.perms/permitted-snippet-ids (remove nil? snippets) :write))]
     (for [snippet snippets]
@@ -150,7 +150,7 @@
 (defmethod mi/can-create? :model/NativeQuerySnippet
   [model snippet]
   (and (snippet.perms/can-create? model snippet)
-       (not (remote-sync/read-only?))))
+       (not (remote-sync/synced-content-read-only?))))
 
 (defenterprise sandboxes-allow-snippet-update?
   "Whether sandboxing lets the current user apply `changes` to `snippet`, which OSS always does."
@@ -165,8 +165,8 @@
   true)
 
 (defn- unsynced-change?
-  "Whether `changes` touch no synced column of `snippet`, which a read-only instance still accepts from a user the
-  other rules of the update allow."
+  "Whether `changes` touch no synced column of `snippet`, which are still accepted while synced content is read-only from
+  a user the other rules of the update allow."
   [snippet changes]
   (not (remote-sync/synced-changes? :model/NativeQuerySnippet snippet changes)))
 

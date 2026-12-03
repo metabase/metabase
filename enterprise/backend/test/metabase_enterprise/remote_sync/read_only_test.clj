@@ -18,30 +18,30 @@
   (mt/with-premium-features #{:remote-sync}
     (testing "remote sync is off without a repository"
       (mt/with-temporary-setting-values [remote-sync-url nil]
-        (is (false? (remote-sync/read-only?)))))
+        (is (false? (remote-sync/synced-content-read-only?)))))
     (testing "read-only instance syncs from the remote"
       (remote-sync.tu/with-remote-sync [url :read-only]
-        (is (true? (remote-sync/read-only?)))))
+        (is (true? (remote-sync/synced-content-read-only?)))))
     (testing "read-write instance pushes to the remote"
       (remote-sync.tu/with-remote-sync [url :read-write]
-        (is (false? (remote-sync/read-only?)))))
+        (is (false? (remote-sync/synced-content-read-only?)))))
     (testing "read-write instance protecting synced branch keeps only main app read-only"
       (remote-sync.tu/with-remote-sync [url :read-write]
         (mt/with-temporary-setting-values [remote-sync-protect-main-branch true]
-          (is (true? (remote-sync/read-only?)))
+          (is (true? (remote-sync/synced-content-read-only?)))
           (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
             (mdb/with-worktree-scope worktree-id
-              (is (false? (remote-sync/read-only?))))))))
+              (is (false? (remote-sync/synced-content-read-only?))))))))
     (testing "read-only instance stays read-only in every worktree"
       (remote-sync.tu/with-remote-sync [url :read-only]
         (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
           (mdb/with-worktree-scope worktree-id
-            (is (true? (remote-sync/read-only?)))))))
+            (is (true? (remote-sync/synced-content-read-only?)))))))
     (testing "type other than read-write from environment variable reads as read-only"
       (remote-sync.tu/with-remote-sync [url :read-write]
         (mt/with-temp-env-var-value! [mb-remote-sync-type "production"]
           (is (= :read-only (remote-sync.settings/remote-sync-type)))
-          (is (true? (remote-sync/read-only?))))))))
+          (is (true? (remote-sync/synced-content-read-only?))))))))
 
 (deftest can-write-test
   (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}

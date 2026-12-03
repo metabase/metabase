@@ -44,7 +44,7 @@ export const SegmentForm = ({
   // reads the store at call time rather than closing over a selected value.
   const store = useStore();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsSyncedContentReadOnly,
   );
   const { isValid, getFieldProps, getFieldMeta, handleSubmit, dirty } =
     useFormik({
