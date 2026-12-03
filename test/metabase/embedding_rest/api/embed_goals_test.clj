@@ -1,7 +1,10 @@
 (ns metabase.embedding-rest.api.embed-goals-test
   "Dynamic goals on static embeds and embed previews, served by the `/goal-values` routes. Goal sources run without
   the token's parameter values, so a token that signs one gets its goals withheld."
-  {:clj-kondo/config '{:linters {:discouraged-var {metabase.test/with-temp {:level :off}}}}}
+  {:clj-kondo/config '{:linters
+                       {:discouraged-var {metabase.test/with-temp {:level :off}}
+                        :deprecated-var  {:exclude {metabase.test.data/mbql-query
+                                                    {:namespaces [metabase.embedding-rest.api.embed-goals-test]}}}}}}
   (:require
    [clojure.test :refer :all]
    [metabase.embedding-rest.api.embed-test :as embed-test]
@@ -92,6 +95,38 @@
             (is (=? {:card    {goal-id {:status "completed" :data {:rows [[100]]}}}
                      :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
                     (mt/user-http-request :crowberto :get 202 url)))))))))
+
+(deftest goal-values-source-columns-test
+  (testing "each source column on the embed and preview goal routes has its name only"
+    (embed-test/with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Card      {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
+                                                                                              :order-by [[:asc $id]]
+                                                                                              :limit    1})}
+                     :model/Measure   {measure-id :id} (venue-count-measure)
+                     :model/Card      {card-id :id :as card}
+                     (assoc (main-card goal-id {} measure-id)
+                            :visualization_settings
+                            {:scalar.segments [{:min   {:id goal-id :type "card" :column "PRICE"}
+                                                :max   (goal "measure" measure-id)
+                                                :color "red"}]})
+                     :model/Dashboard {dash-id :id}    {:enable_embedding true}
+                     :model/DashboardCard dashcard     {:dashboard_id dash-id :card_id card-id}]
+        ;; a nil user requests without a session; previews need a superuser's
+        (doseq [[label user url] [["embed card"       nil        (card-goal-url card {})]
+                                  ["embed dashcard"   nil        (dashcard-goal-url dashcard {})]
+                                  ["preview card"     :crowberto (preview-card-goal-url card {:_embedding_params {}})]
+                                  ["preview dashcard" :crowberto (preview-dashcard-goal-url dashcard
+                                                                                            {:_embedding_params {}})]]]
+          (testing label
+            (let [response (if user
+                             (mt/user-http-request user :get 202 url)
+                             (client/client :get 202 url))]
+              (is (=? {:card    {goal-id {:status "completed" :data {:rows [[3]]}}}
+                       :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                      response))
+              (doseq [[source-type id] [[:card goal-id] [:measure measure-id]]]
+                (is (= [#{:name}]
+                       (map #(set (keys %)) (get-in response [source-type id :data :cols]))))))))))))
 
 (deftest static-embed-card-withholds-goals-for-signed-values-test
   (embed-test/with-embedding-enabled-and-new-secret-key!
