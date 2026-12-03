@@ -23,7 +23,9 @@
   True for a key that never fired."
   [fired-at ^long now ^long interval-ms]
   (or (nil? fired-at)
-      (>= (- now (long fired-at)) interval-ms)))
+      (>= (- now #?(:clj  (long fired-at)
+                    :cljs fired-at))
+          interval-ms)))
 
 (defn allow?
   "Return `true` (and record the current time against `k`) if `k` has not fired within the last
