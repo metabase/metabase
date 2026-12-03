@@ -694,7 +694,7 @@
                 (is (= #{["collection" "101"] ["table" "101"] ["card" "102"]}
                        (into #{} (comp (filter #(zero? (:total_score %))) (map (juxt :model :model_id))) rows)))))))))))
 
-(deftest streamed-candidate-cap-test
+(deftest candidate-window-test
   (with-index-contents
     (map-indexed (fn [i id]
                    {:model         "card"
@@ -704,33 +704,38 @@
                     :archived      false
                     :view_count    (- 40 (* i 10))})
                  [2 9 10 12])
-    (with-weights {:view-count 1}
-      (binding [search.config/*db-max-results* 3]
-        (let [ctx (search.impl/search-context {:current-user-id       (mt/user->id :crowberto)
-                                               :is-superuser?         true
-                                               :is-impersonated-user? false
-                                               :is-sandboxed-user?    false
-                                               :is-routed-user?       false
-                                               :models               #{"card"}
-                                               :search-engine        "appdb"
-                                               :search-string        "ibis cap"
-                                               :limit                1
-                                               :offset               1})]
-          (testing "The query returns the candidate window, independent of the requested page"
-            (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
-          (testing "The page contains realized values after the query cursor closes"
-            (let [response (search.impl/search ctx)]
-              (is (= 3 (:total response)))
-              (is (= [9] (mapv :id (:data response))))))
-          (testing "A zero-sized page still reports the capped total"
-            (let [response (search.impl/search (assoc ctx :limit-int 0))]
-              (is (= 3 (:total response)))
-              (is (empty? (:data response)))))
-          (testing "The raw candidate cap can be zero"
-            (binding [search.config/*db-max-results* 0]
-              (is (empty? (search.engine/results ctx))))))))))
+    (t2/with-connection [_conn]
+      (with-weights {:view-count 1}
+        (binding [search.config/*db-max-results* 3]
+          (let [ctx (search.impl/search-context {:current-user-id       (mt/user->id :crowberto)
+                                                 :is-superuser?         true
+                                                 :is-impersonated-user? false
+                                                 :is-sandboxed-user?    false
+                                                 :is-routed-user?       false
+                                                 :models               #{"card"}
+                                                 :search-engine        "appdb"
+                                                 :search-string        "ibis cap"
+                                                 :limit                1
+                                                 :offset               1})]
+            (testing "The query returns the candidate window, independent of the requested page"
+              (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
+            (testing "The cap does not affect a later query on the same connection"
+              (is (= 4 (count (t2/query {:select [:model_id]
+                                         :from   [(search.index/active-table)]
+                                         :where  [:= :model "card"]})))))
+            (testing "The page contains realized values after the query finishes"
+              (let [response (search.impl/search ctx)]
+                (is (= 3 (:total response)))
+                (is (= [9] (mapv :id (:data response))))))
+            (testing "A zero-sized page still reports the capped total"
+              (let [response (search.impl/search (assoc ctx :limit-int 0))]
+                (is (= 3 (:total response)))
+                (is (empty? (:data response)))))
+            (testing "The raw candidate cap can be zero"
+              (binding [search.config/*db-max-results* 0]
+                (is (empty? (search.engine/results ctx)))))))))))
 
-(deftest streamed-candidate-cap-precedes-post-query-permissions-test
+(deftest candidate-window-precedes-post-query-permissions-test
   (search.tu/with-temp-index-table
     (mt/with-temp [:model/Collection {read-id :id} {}
                    :model/Collection {write-id :id} {}

@@ -118,16 +118,17 @@
   (mdb/streaming-reducible-query (legacy/full-search-query search-ctx)))
 
 (mu/defn scored-search-rows
-  "A reducible of scored, filtered search index rows, best first.
-  The prepared `scorers` map supplies each score's SQL expression.
-  Realize each row during reduction, before the cursor closes."
+  "At most [[search.config/*db-max-results*]] scored, filtered index rows, best first.
+  The prepared `scorers` map supplies each score's SQL expression."
   [index-table   :- [:or :keyword :string]
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
-  (mdb/streaming-reducible-query
-   (search.scoring/with-scores search-ctx scorers
-     (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))))
+  ;; PostgreSQL can choose a slower join plan with SQL LIMIT than with a JDBC row limit.
+  (when (pos? search.config/*db-max-results*)
+    (mdb/query (search.scoring/with-scores search-ctx scorers
+                 (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))
+               :max-rows search.config/*db-max-results*)))
 
 (mu/defn distinct-model-rows
   "The distinct `:model` rows of the search index `index-table` with at least one visible result for `search-ctx`."
