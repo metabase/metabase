@@ -1,12 +1,16 @@
 import {
+  type Attribution,
   type Finding,
+  type GitHubAuthor,
   MAX_BISECTS,
   MAX_LISTED,
   MAX_MSG,
   applyBisected,
   bisectTargets,
+  cacheAuthors,
   carryOver,
   formatReport,
+  matchAttribution,
   matchAuthor,
   namespaceOf,
   parseWarnings,
@@ -33,7 +37,7 @@ const context = {
   repoUrl: "https://github.com/metabase/metabase",
   headSha: "h".repeat(40),
   baseSha: "b".repeat(40),
-  authors: new Map(),
+  authors: new Map<string, Attribution>(),
 };
 
 const headings = (report: string) =>
@@ -233,7 +237,7 @@ describe("formatReport", () => {
     );
     const report = formatReport(many, {
       ...context,
-      authors: new Map([[one.sha, { login: "ada" }]]),
+      authors: new Map([[one.sha, { author: { login: "ada" } }]]),
     });
     expect(
       report.split("\n").filter((line) => line.startsWith("- ")),
@@ -275,8 +279,13 @@ describe("formatReport", () => {
       {
         ...context,
         authors: new Map([
-          [one.sha, { linearUrl: "https://linear.app/metabase/profiles/ada" }],
-          [two.sha, { login: "bob" }],
+          [
+            one.sha,
+            {
+              author: { linearUrl: "https://linear.app/metabase/profiles/ada" },
+            },
+          ],
+          [two.sha, { author: { login: "bob" } }],
         ]),
       },
     );
@@ -300,11 +309,18 @@ describe("formatReport", () => {
           [
             one.sha,
             {
-              linearUrl: "https://linear.app/metabase/profiles/ada",
-              login: "ada",
+              author: {
+                linearUrl: "https://linear.app/metabase/profiles/ada",
+                login: "ada",
+              },
             },
           ],
-          [two.sha, { linearUrl: "https://linear.app/metabase/profiles/bob" }],
+          [
+            two.sha,
+            {
+              author: { linearUrl: "https://linear.app/metabase/profiles/bob" },
+            },
+          ],
         ]),
       },
     );
@@ -393,5 +409,170 @@ describe("matchAuthor", () => {
       matchAuthor({ user: { ...user, id: 42, type: "Bot" }, email }, [ada]),
     ).toBeUndefined();
     expect(matchAuthor({ email }, [ada, bob])).toBeUndefined();
+  });
+});
+
+describe("merger attribution", () => {
+  const author = { login: "contributor", id: 7, type: "User" };
+  const merger = { login: "maintainer", id: 42, type: "User" };
+  const linearUser = {
+    gitHubUserId: "42",
+    email: "maintainer@metabase.com",
+    url: "https://linear.app/metabase/profiles/maintainer",
+  };
+  const identity: GitHubAuthor = {
+    user: author,
+    email: "contributor@example.com",
+    merger,
+  };
+
+  it("mentions the merger while retaining the external author's attribution", () => {
+    const attribution = matchAttribution(identity, [linearUser]);
+    expect(attribution).toEqual({
+      author: { login: "contributor" },
+      merger: { login: "maintainer", linearUrl: linearUser.url },
+    });
+    const report = formatReport(
+      [finding({ cause: { sha: "a".repeat(40), subject: "Fix (#123)" } })],
+      {
+        ...context,
+        authors: new Map([["a".repeat(40), attribution]]),
+      },
+    );
+    expect(report).toContain(
+      "Author: [contributor](https://github.com/contributor) on GitHub",
+    );
+    expect(report).toContain(`Merged by: ${linearUser.url}`);
+  });
+
+  it("mentions the author instead when both have Linear accounts", () => {
+    const attribution = matchAttribution(identity, [
+      linearUser,
+      {
+        ...linearUser,
+        gitHubUserId: "7",
+        url: "https://linear.app/metabase/profiles/contributor",
+      },
+    ]);
+    expect(attribution).toEqual({
+      author: {
+        login: "contributor",
+        linearUrl: "https://linear.app/metabase/profiles/contributor",
+      },
+    });
+  });
+
+  it("uses the merger when the author is unknown or a bot", () => {
+    for (const user of [undefined, { ...author, type: "Bot" }]) {
+      expect(matchAttribution({ ...identity, user }, [linearUser])).toEqual({
+        author: undefined,
+        merger: { login: "maintainer", linearUrl: linearUser.url },
+      });
+    }
+  });
+
+  it("keeps GitHub attribution when neither person has a Linear account", () => {
+    expect(matchAttribution(identity, [])).toEqual({
+      author: { login: "contributor" },
+      merger: undefined,
+    });
+  });
+
+  it("does not mention the merger again for carried findings", () => {
+    const cause = { sha: "a".repeat(40), subject: "Fix (#123)" };
+    const report = formatReport([finding({ cause, carried: true })], {
+      ...context,
+      authors: new Map([[cause.sha, matchAttribution(identity, [linearUser])]]),
+    });
+    expect(report).not.toContain("linear.app");
+    expect(report).toContain(
+      "Author: [contributor](https://github.com/contributor) on GitHub",
+    );
+    expect(report).toContain(
+      "Merged by: [maintainer](https://github.com/maintainer) on GitHub",
+    );
+  });
+});
+
+describe("cached GitHub identities", () => {
+  const identity: GitHubAuthor = {
+    user: { login: "contributor", id: 7, type: "User" },
+    email: "contributor@example.com",
+    merger: { login: "maintainer", id: 42, type: "User" },
+  };
+  const cause = { sha: "a".repeat(40), subject: "Fix (#123)" };
+
+  it("looks up a commit once and preserves both identities across weekly runs", async () => {
+    const lookup = jest.fn(
+      async (_cause: NonNullable<Finding["cause"]>): Promise<GitHubAuthor> =>
+        identity,
+    );
+    const attributed = await cacheAuthors(
+      [finding({ cause }), finding({ cause, line: 20 })],
+      lookup,
+    );
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(attributed.map(({ cause }) => cause?.author)).toEqual([
+      identity,
+      identity,
+    ]);
+    const stored: unknown = JSON.parse(JSON.stringify(attributed));
+    expect(stored).toEqual(attributed);
+    const carried = carryOver(
+      [finding({ line: 30 })],
+      attributed,
+      "2026-12-03",
+    );
+    const next = await cacheAuthors(carried, lookup);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(next[0].cause?.author).toEqual(identity);
+  });
+
+  it("uses a cached identity even when another finding for the commit lacks one", async () => {
+    const lookup = jest.fn(
+      async (_cause: NonNullable<Finding["cause"]>): Promise<GitHubAuthor> => {
+        throw new Error("unexpected lookup");
+      },
+    );
+    const attributed = await cacheAuthors(
+      [finding({ cause }), finding({ cause: { ...cause, author: identity } })],
+      lookup,
+    );
+    expect(lookup).not.toHaveBeenCalled();
+    expect(attributed[0].cause?.author).toEqual(identity);
+  });
+
+  it("retries failed lookups on the next run", async () => {
+    const lookup = jest.fn(
+      async (_cause: NonNullable<Finding["cause"]>): Promise<GitHubAuthor> =>
+        identity,
+    );
+    lookup.mockRejectedValueOnce(new Error("GitHub unavailable"));
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const failed = await cacheAuthors([finding({ cause })], lookup);
+      expect(failed[0].cause?.author).toBeUndefined();
+      const retried = await cacheAuthors(failed, lookup);
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(retried[0].cause?.author).toEqual(identity);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("matches cached identities against current Linear accounts", () => {
+    expect(matchAttribution(identity, []).merger).toBeUndefined();
+    expect(
+      matchAttribution(identity, [
+        {
+          gitHubUserId: "42",
+          email: "maintainer@metabase.com",
+          url: "https://linear.app/metabase/profiles/maintainer",
+        },
+      ]).merger,
+    ).toEqual({
+      login: "maintainer",
+      linearUrl: "https://linear.app/metabase/profiles/maintainer",
+    });
   });
 });

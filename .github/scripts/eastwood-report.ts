@@ -1,5 +1,5 @@
 // Turns the weekly Eastwood run's warnings into Linear reports that name the commit behind each finding,
-// one issue for each target, and mention the author of that commit.
+// one issue for each target, and mention the author or merger of that commit.
 //
 //   bun eastwood-report.ts attribute <findings.json> <base-sha|""> <previous.json|""> <target>=<warnings.txt>...
 //   bun eastwood-report.ts bisect-targets <findings.json>
@@ -20,10 +20,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 import { linear, reportIssue } from "./report-issue";
 
-type Cause = { sha: string; subject: string };
+type Cause = { sha: string; subject: string; author?: GitHubAuthor };
 
 /** A Linear account to mention, with the GitHub login when there is one, or only the login. */
 export type Author = { linearUrl: string; login?: string } | { login: string };
+
+/** The original author and, when they have no Linear account, the merger to mention. */
+export type Attribution = { author?: Author; merger?: Author };
 
 /** What each target lints, as its report names it. */
 export const TARGETS = {
@@ -192,8 +195,8 @@ type ReportContext = {
   headSha: string;
   /** The commit the previous run linted, or an empty string when there was none. */
   baseSha: string;
-  /** The author of each cause, by its sha. */
-  authors: Map<string, Author>;
+  /** The author and fallback merger for each cause, by its sha. */
+  authors: Map<string, Attribution>;
 };
 
 const short = (sha: string) => sha.slice(0, 11);
@@ -217,16 +220,20 @@ function causeLink(cause: Cause | undefined, repoUrl: string): string {
 }
 
 /**
- * The line naming a cause's author: a Linear mention when asked for and they have an account, else their GitHub
- * login. Nothing when neither applies.
+ * A person's attribution line: a Linear mention when requested, otherwise their GitHub login.
+ * Nothing when neither applies.
  */
-function authorLine(author: Author, mention: boolean): string | undefined {
+function authorLine(
+  label: string,
+  author: Author,
+  mention: boolean,
+): string | undefined {
   // A bare profile URL is what Linear turns into a mention.
   if (mention && "linearUrl" in author) {
-    return `Author: ${author.linearUrl}`;
+    return `${label}: ${author.linearUrl}`;
   }
   return author.login
-    ? `Author: [${author.login}](https://github.com/${author.login}) on GitHub`
+    ? `${label}: [${author.login}](https://github.com/${author.login}) on GitHub`
     : undefined;
 }
 
@@ -265,12 +272,17 @@ function byCause(
         .sort()[0];
       const seen = carried && firstSeen ? `, first seen ${firstSeen}` : "";
       const cause = group[0].cause;
-      const author = cause && context.authors.get(cause.sha);
-      const line = author && authorLine(author, !carried);
+      const attribution = cause && context.authors.get(cause.sha);
+      const lines = [
+        attribution?.author &&
+          authorLine("Author", attribution.author, !carried),
+        attribution?.merger &&
+          authorLine("Merged by", attribution.merger, !carried),
+      ].filter((line) => line !== undefined);
       return {
         heading: [
           `### ${causeLink(cause, context.repoUrl)}${seen}`,
-          ...(line ? ["", line] : []),
+          ...lines.flatMap((line) => ["", line]),
         ],
         items: group.map((finding) => item(finding, context)),
       };
@@ -403,6 +415,7 @@ export type GitHubUser = { login: string; id: number; type: string };
 /** Who opened a pull request or wrote a commit: their GitHub account, if any, and the commit's email. */
 export type GitHubAuthor = {
   user?: GitHubUser;
+  merger?: GitHubUser;
   /** The commit's author email, which matches a Linear account that has no GitHub link. */
   email: string;
 };
@@ -431,6 +444,29 @@ export function matchAuthor(
   return linearUser ? { linearUrl: linearUser.url, ...gitHub } : gitHub;
 }
 
+/** The author to name and, if needed, the merger whose Linear account receives the mention. */
+export function matchAttribution(
+  identity: GitHubAuthor,
+  users: LinearUser[],
+): Attribution {
+  const author = matchAuthor(identity, users);
+  if (author && "linearUrl" in author) {
+    return { author };
+  }
+  const merger = identity.merger;
+  const linearUser =
+    merger?.type === "User"
+      ? users.find((user) => user.gitHubUserId === String(merger.id))
+      : undefined;
+  return {
+    author,
+    merger:
+      merger && linearUser
+        ? { login: merger.login, linearUrl: linearUser.url }
+        : undefined,
+  };
+}
+
 /** The REST response for a path in this repository, or undefined when there is nothing there. */
 async function github<T>(path: string): Promise<T | undefined> {
   const response = await fetch(
@@ -457,7 +493,10 @@ async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor> {
   const pr = pullRequestOf(cause.subject);
   // A `(#N)` that names an issue rather than a pull request falls back to the commit.
   const pull =
-    pr && (await github<{ user: GitHubUser | null }>(`pulls/${pr.number}`));
+    pr &&
+    (await github<{ user: GitHubUser | null; merged_by: GitHubUser | null }>(
+      `pulls/${pr.number}`,
+    ));
   // A commit's author is null when its email belongs to no GitHub account.
   const user = pull
     ? pull.user
@@ -465,6 +504,7 @@ async function gitHubAuthor(cause: Cause): Promise<GitHubAuthor> {
         ?.author;
   return {
     user: user ?? undefined,
+    merger: pull ? (pull.merged_by ?? undefined) : undefined,
     email: git("log", "-1", "--format=%ae", cause.sha),
   };
 }
@@ -495,18 +535,44 @@ async function linearUsers(): Promise<LinearUser[]> {
   return users;
 }
 
-/**
- * The author of each cause, by its sha.
- * A failed lookup is logged and leaves out that author.
- * When the Linear users can't be listed, authors are named by their GitHub login and nobody is mentioned.
- */
-async function authorsOf(findings: Finding[]): Promise<Map<string, Author>> {
-  const authors = new Map<string, Author>();
-  const causes = [
-    ...new Map(
-      findings.flatMap(({ cause }) => (cause ? [[cause.sha, cause]] : [])),
-    ).values(),
-  ];
+/** Findings with successful GitHub identity lookups cached on each cause. Failed lookups are retried next run. */
+export async function cacheAuthors(
+  findings: Finding[],
+  lookupAuthor: (cause: Cause) => Promise<GitHubAuthor> = gitHubAuthor,
+): Promise<Finding[]> {
+  const causes = new Map<string, Cause>();
+  const identities = new Map<string, GitHubAuthor>();
+  for (const { cause } of findings) {
+    if (cause) {
+      causes.set(cause.sha, cause);
+      if (cause.author) {
+        identities.set(cause.sha, cause.author);
+      }
+    }
+  }
+  for (const cause of causes.values()) {
+    if (!identities.has(cause.sha)) {
+      try {
+        identities.set(cause.sha, await lookupAuthor(cause));
+      } catch (error) {
+        console.warn(`Couldn't find the author of ${cause.sha}: ${error}`);
+      }
+    }
+  }
+  return findings.map((finding) => {
+    const cause = finding.cause;
+    const author = cause && identities.get(cause.sha);
+    return cause && author
+      ? { ...finding, cause: { ...cause, author } }
+      : finding;
+  });
+}
+
+/** Findings with cached identities, and their attribution against current Linear accounts. */
+async function authorsOf(findings: Finding[]): Promise<{
+  findings: Finding[];
+  authors: Map<string, Attribution>;
+}> {
   let users: LinearUser[] = [];
   try {
     users = process.env.LINEAR_API_KEY ? await linearUsers() : [];
@@ -516,17 +582,14 @@ async function authorsOf(findings: Finding[]): Promise<Map<string, Author>> {
       `Couldn't list Linear users, so no author is mentioned: ${error}`,
     );
   }
-  for (const cause of causes) {
-    try {
-      const author = matchAuthor(await gitHubAuthor(cause), users);
-      if (author) {
-        authors.set(cause.sha, author);
-      }
-    } catch (error) {
-      console.warn(`Couldn't find the author of ${cause.sha}: ${error}`);
+  const attributed = await cacheAuthors(findings);
+  const authors = new Map<string, Attribution>();
+  for (const { cause } of attributed) {
+    if (cause?.author && !authors.has(cause.sha)) {
+      authors.set(cause.sha, matchAttribution(cause.author, users));
     }
   }
-  return authors;
+  return { findings: attributed, authors };
 }
 
 const readText = (file: string) =>
@@ -564,10 +627,8 @@ async function main([command, ...args]: string[]) {
       return;
     case "report": {
       const [file, bisected, out, dir] = args;
-      const findings = applyBisected(
-        readFindings(file),
-        readText(bisected),
-        subjectOf,
+      const { findings, authors } = await authorsOf(
+        applyBisected(readFindings(file), readText(bisected), subjectOf),
       );
       writeFindings(out, findings);
       const reports = reportsByTarget(findings, {
@@ -576,7 +637,7 @@ async function main([command, ...args]: string[]) {
         repoUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`,
         headSha: env.GITHUB_SHA ?? "",
         baseSha: env.BASE_SHA ?? "",
-        authors: await authorsOf(findings),
+        authors,
       });
       mkdirSync(dir, { recursive: true });
       for (const [target, report] of Object.entries(reports)) {
