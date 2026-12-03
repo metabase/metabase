@@ -57,15 +57,15 @@ export function CollectionDetail({
 
   const getSentence = () => {
     if (collection.value === "none") {
-      return t`${who} can't open the ${name} collection.`;
+      return t`${who} can't open ${name}.`;
     }
     if (collection["by-rule"]) {
       return t`${who} has ${status.label} access to ${name}, by rule.`;
     }
     const source = !isSameForAll(collection.groups) && getSourceText(applying);
     return source
-      ? t`${who} has ${status.label} access to the ${name} collection, ${source}.`
-      : t`${who} has ${status.label} access to the ${name} collection.`;
+      ? t`${who} has ${status.label} access to ${name}, ${source}.`
+      : t`${who} has ${status.label} access to ${name}.`;
   };
 
   return (
@@ -101,8 +101,7 @@ export function TableDetail({
 }: TableDetailProps) {
   const isViewData = permission === "view-data";
   const isBlocked = isViewData && table["view-data"].value === "blocked";
-  const sandboxes =
-    isViewData && !isBlocked ? getEnforcedSandboxes(table) : [];
+  const sandboxes = isViewData && !isBlocked ? getEnforcedSandboxes(table) : [];
   const impersonations =
     isViewData && !isBlocked ? getImpersonations(table, reasons) : [];
 

@@ -230,7 +230,7 @@ function ExplainedDashboard({ userId, id, ...props }: ExplainedItemProps) {
       itemType="dashboard"
       name={dashboard.currentData?.name ?? ""}
       icon="dashboard"
-      error={read.error ?? query.error}
+      error={read.error ?? query.error ?? dashboard.error}
       read={read.currentData}
       query={query.currentData}
     />
@@ -291,6 +291,7 @@ function ExplainedData({
     }
     return null;
   };
+  const detailView = getDetailView();
 
   return (
     <Stack gap="xl">
@@ -308,17 +309,21 @@ function ExplainedData({
         loading={!error && !(answers && !isLoadingDownload)}
         error={error ? t`Couldn't explain this access.` : null}
       >
-        {answers &&
-          !isLoadingDownload &&
-          (getDetailView() ?? (
-            <ExplainAccessBody
-              target={target}
-              itemType={itemType}
-              answers={answers}
-              download={download}
-              onOpenDetail={onOpenDetail}
-            />
-          ))}
+        {answers && !isLoadingDownload && (
+          <>
+            {detailView}
+            {/* Hidden, not unmounted, so Back finds the folds as they were left */}
+            <Box display={detailView ? "none" : undefined}>
+              <ExplainAccessBody
+                target={target}
+                itemType={itemType}
+                answers={answers}
+                download={download}
+                onOpenDetail={onOpenDetail}
+              />
+            </Box>
+          </>
+        )}
       </LoadingAndErrorWrapper>
     </Stack>
   );

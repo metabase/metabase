@@ -5,6 +5,7 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupDashboardEndpoints,
+  setupDashboardNotFoundEndpoint,
   setupPermissionDebugEndpoints,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
@@ -140,6 +141,16 @@ const SQL_SENTENCE = "Row and column security never applies to SQL questions.";
 describe("ExplainAccess", () => {
   it("shows an error instead of a verdict when the run check fails", async () => {
     setup({ answers: { "card/query": 500 } });
+
+    expect(
+      await screen.findByText("Couldn't explain this access."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Sandy Sales can/)).not.toBeInTheDocument();
+  });
+
+  it("says it can't explain the access to a dashboard that fails to load", async () => {
+    setupDashboardNotFoundEndpoint(createMockDashboard({ id: 3 }));
+    setup({ item: "dashboard/3" });
 
     expect(
       await screen.findByText("Couldn't explain this access."),
@@ -639,7 +650,7 @@ describe("ExplainAccess", () => {
       text: "Sandy Sales can open this dashboard but can't see any of its cards.",
     },
   ])(
-    "says that the person can't see $cards of a dashboard's cards, with no Download row",
+    "says that the person can't see $cards of a dashboard's cards",
     async ({ blocked, text }) => {
       setup({
         item: "dashboard/3",
@@ -657,7 +668,6 @@ describe("ExplainAccess", () => {
       expect(await screen.findByText(text)).toBeInTheDocument();
       expect(screen.getByText("Sales dashboard")).toBeInTheDocument();
       expect(screen.getByText("Data in this dashboard")).toBeInTheDocument();
-      expect(screen.queryByText("Download")).not.toBeInTheDocument();
     },
   );
 
@@ -685,6 +695,218 @@ describe("ExplainAccess", () => {
 
     expect(screen.getByText("Orders by state")).toBeInTheDocument();
     expect(screen.getByText("Orders by month")).toBeInTheDocument();
+  });
+
+  it("opens a dashboard's downloads to each question and the tables it reads, though it can't tell", async () => {
+    const people = createTable({
+      "table-id": 2,
+      name: "People",
+      "download-results": {
+        value: "no",
+        groups: [createGroupValue("Sales", "no")],
+      },
+    });
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables(
+          {
+            tables: [createTable(), people],
+            downloads: {
+              cards: [
+                {
+                  "card-id": 12,
+                  name: "Orders over time",
+                  value: "one-million-rows",
+                  "table-ids": [1],
+                },
+                {
+                  "card-id": 13,
+                  name: "Customers",
+                  value: "no",
+                  "table-ids": [2],
+                },
+              ],
+              databases: [],
+            },
+          },
+          { decision: "undecided" },
+        ),
+      },
+    });
+
+    const results = await screen.findByRole("button", {
+      name: /Query builder results · 2$/,
+    });
+    expect(screen.getByText("Varies by question")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /SQL results/ }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(results);
+
+    expect(screen.getByText("Up to 1 million rows")).toBeInTheDocument();
+    expect(screen.getByText("No downloads")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Customers$/ }));
+
+    expect(
+      screen.getByText("from every group · sets the limit"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "People: No" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("They can't download these results."),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each<{
+    refusal: string;
+    read: PermissionDebugAnswer["decision"];
+    value: string;
+    opens: RegExp[];
+  }>([
+    {
+      refusal: "a question they can't read",
+      read: "allow",
+      value: "no",
+      opens: [/Query builder results · 1$/, /Orders over time$/],
+    },
+    {
+      refusal: "a dashboard they can't open",
+      read: "denied",
+      value: "one-million-rows",
+      opens: [/Query builder results · 1$/],
+    },
+  ])(
+    "says nothing downloads from $refusal, though its tables allow it",
+    async ({ read, value, opens }) => {
+      setup({
+        item: "dashboard/3",
+        answers: {
+          "dashboard/read": createAnswer({
+            decision: read,
+            reasons: { collection: createCollection() },
+          }),
+          "dashboard/query": withTables({
+            downloads: {
+              cards: [
+                {
+                  "card-id": 12,
+                  name: "Orders over time",
+                  value,
+                  "table-ids": [1],
+                },
+              ],
+              databases: [],
+            },
+          }),
+        },
+      });
+
+      await screen.findByRole("button", { name: opens[0] });
+      expect(screen.getByText("No downloads")).toBeInTheDocument();
+
+      for (const name of opens) {
+        await userEvent.click(screen.getByRole("button", { name }));
+      }
+
+      expect(
+        screen.getByText("They can't download these results."),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("opens a dashboard's SQL downloads straight to the groups of its one database", async () => {
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables({
+          downloads: {
+            cards: [],
+            databases: [
+              {
+                "db-id": 1,
+                cards: 2,
+                value: "ten-thousand-rows",
+                groups: [
+                  {
+                    "group-id": 9,
+                    "group-name": "Sales",
+                    value: "ten-thousand-rows",
+                    "limiting-table": "Products",
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      },
+    });
+
+    const results = await screen.findByRole("button", {
+      name: /SQL results · 2$/,
+    });
+    expect(screen.getByText("Up to 10,000 rows")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Query builder results/ }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(results);
+
+    expect(screen.getByText("because of Products")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Sample Database/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("lists a dashboard's SQL downloads by database when it has two", async () => {
+    const groups = [
+      {
+        "group-id": 9,
+        "group-name": "Sales",
+        value: "one-million-rows",
+        "limiting-table": null,
+      },
+    ];
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables({
+          tables: [
+            createTable(),
+            createTable({
+              "table-id": 2,
+              "db-id": 2,
+              "db-name": "Warehouse",
+              name: "Stock",
+            }),
+          ],
+          downloads: {
+            cards: [],
+            databases: [
+              { "db-id": 1, cards: 2, value: "ten-thousand-rows", groups },
+              { "db-id": 2, cards: 1, value: "one-million-rows", groups },
+            ],
+          },
+        }),
+      },
+    });
+
+    const results = await screen.findByRole("button", {
+      name: /SQL results · 3$/,
+    });
+    expect(screen.getByText("Varies by database")).toBeInTheDocument();
+
+    await userEvent.click(results);
+
+    expect(
+      screen.getByRole("button", { name: /Sample Database · 2$/ }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Warehouse$/ }));
+
+    expect(screen.getByText("every table allows it")).toBeInTheDocument();
   });
 
   it.each<{
@@ -773,9 +995,38 @@ describe("ExplainAccess", () => {
       screen.getByRole("button", { name: "Our analytics: Curate" }),
     );
 
+    expect(
+      screen.getByText(
+        "Sandy Sales has Curate access to Our analytics, from Sales.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("Groups")).toBeInTheDocument();
     expect(
       screen.getByText("The most permissive group applies."),
+    ).toBeInTheDocument();
+  });
+
+  it("says in a collection's reason that the person can't open it", async () => {
+    setup({
+      item: "collection/5",
+      answers: {
+        "collection/read": createAnswer({
+          reasons: {
+            collection: createCollection({
+              value: "none",
+              groups: [createGroupValue("Sales", "none")],
+            }),
+          },
+        }),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Sales reports: No access" }),
+    );
+
+    expect(
+      screen.getByText("Sandy Sales can't open Sales reports."),
     ).toBeInTheDocument();
   });
 
@@ -822,7 +1073,7 @@ describe("ExplainAccess", () => {
       status: "collection access",
       button: "Sales reports: Curate",
       results: [
-        "Sandy Sales has Curate access to the Sales reports collection, from Sales.",
+        "Sandy Sales has Curate access to Sales reports, from Sales.",
         "The most permissive group applies.",
       ],
     },
@@ -907,15 +1158,44 @@ describe("ExplainAccess", () => {
       await userEvent.click(screen.getByRole("button", { name: button }));
 
       for (const result of results) {
-        expect(screen.getByText(result)).toBeInTheDocument();
+        // The reason comes before the cards, which stay hidden under it
+        expect(screen.getAllByText(result)[0]).toBeVisible();
       }
-      expect(screen.queryByText(verdict)).not.toBeInTheDocument();
+      expect(screen.getByText(verdict)).not.toBeVisible();
 
       await userEvent.click(screen.getByRole("button", { name: /Back$/ }));
 
-      expect(screen.getByText(verdict)).toBeInTheDocument();
+      expect(screen.getByText(verdict)).toBeVisible();
     },
   );
+
+  it("keeps an opened fold open after Back", async () => {
+    const people = createTable({
+      "table-id": 2,
+      name: "People",
+      "view-data": {
+        value: "blocked",
+        groups: [createGroupValue("Sales", "blocked", true)],
+      },
+    });
+    setup({
+      answers: {
+        "card/query": withTables({ tables: [createTable(), people] }),
+      },
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: /2 tables$/ }),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "People: Query builder only" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Back$/ }));
+
+    expect(
+      screen.getByRole("button", { name: "People: Query builder only" }),
+    ).toBeVisible();
+  });
 
   it("starts from the cards again when the frame shows another item", async () => {
     const { showItem } = setup();
