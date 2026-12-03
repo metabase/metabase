@@ -1,5 +1,7 @@
 (ns metabase.channel.email
   (:require
+   [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.data :as data]
    [clojure.set :as set]
    [clojure.string :as str]
@@ -343,6 +345,16 @@
       (if-let [working-security-type (guess-smtp-security details)]
         (assoc details :security working-security-type)
         initial-attempt))))
+
+(defn smtp-settings-digest
+  "A SHA-256 digest of the SMTP settings that [[check-smtp-connection]] uses, to tell when they change."
+  []
+  (-> (smtp-settings)
+      (dissoc :reply-to :from-name)
+      (->> (into (sorted-map)))
+      pr-str
+      buddy-hash/sha256
+      codecs/bytes->hex))
 
 (defn check-smtp-connection
   "Connects and authenticates to the SMTP server that sends email, the custom one when it is active, then disconnects

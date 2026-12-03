@@ -2,6 +2,8 @@
   "The work of the `notification-channels` health check: [[refresh]] probes each Security Center notification channel
   without sending anything, and [[items]] turns the stored result into the items of the check."
   (:require
+   [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.security-center.db :as security-center.db]
@@ -37,11 +39,12 @@
   (into [:enum] (keys result->status)))
 
 (mr/def ::channel-result
-  "The result for one channel."
+  "The result for one channel. `fingerprint` identifies the email settings that the probe used."
   [:map
-   [:channel [:enum "email" "slack"]]
-   [:target  {:optional true} :string]
-   [:result  ::result]])
+   [:channel     [:enum "email" "slack"]]
+   [:target      {:optional true} :string]
+   [:fingerprint {:optional true} :string]
+   [:result      ::result]])
 
 (mr/def ::stored
   "What [[refresh]] returns and the setting holds for this check."
@@ -87,12 +90,21 @@
           (do (log/warn e "Security Center notifications: couldn't check Slack")
               "error"))))))
 
+(defn- email-fingerprint
+  "A digest of the SMTP settings and the recipient addresses, so a result reads as stale once either changes."
+  []
+  (-> [(email/smtp-settings-digest) (sort (notification/email-addresses))]
+      pr-str
+      buddy-hash/sha256
+      codecs/bytes->hex))
+
 (defn- configured-channels
-  "The channels advisory notifications go through with the saved settings, as `{:channel ..., :target ...}`."
+  "The channels advisory notifications go through with the saved settings, as `{:channel ..., :target ...}` for Slack
+  and `{:channel ..., :fingerprint ...}` for email."
   []
   (let [slack-channel (settings/security-center-slack-channel)]
     (cond-> []
-      (channel.settings/email-configured?) (conj {:channel "email"})
+      (channel.settings/email-configured?) (conj {:channel "email", :fingerprint (email-fingerprint)})
       slack-channel                        (conj {:channel "slack", :target slack-channel}))))
 
 (defn- check-channel
@@ -107,7 +119,7 @@
 
 (defn- same-channel?
   [a b]
-  (= (select-keys a [:channel :target]) (select-keys b [:channel :target])))
+  (= (select-keys a [:channel :target :fingerprint]) (select-keys b [:channel :target :fingerprint])))
 
 (mu/defn refresh :- ::stored
   "Probes every channel advisory notifications go through, without sending."

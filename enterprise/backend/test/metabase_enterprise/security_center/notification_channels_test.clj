@@ -28,6 +28,7 @@
   (let [outcome (fn [x] (if (instance? Throwable x) (throw x) x))]
     (mt/with-dynamic-fn-redefs [channel.settings/email-configured?                     (constantly email?)
                                 notification/email-addresses                           (constantly recipients)
+                                notification-channels/email-fingerprint                (constantly "fp")
                                 email/check-smtp-connection                            #(outcome smtp)
                                 settings/security-center-slack-channel                 (constantly slack-channel)
                                 channel.settings/slack-configured?                     (constantly true)
@@ -72,9 +73,27 @@
       (is (mr/validate ::notification-channels/stored stored))
       (is (= stored (json/decode+kw (json/encode stored)))))))
 
+(deftest email-fingerprint-test
+  (testing "the fingerprint changes with the SMTP host, the password and the recipients"
+    (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                       email-smtp-port     587
+                                       email-smtp-username "user"
+                                       email-smtp-password "secret"]
+      (let [fingerprint  (fn [recipients]
+                           (mt/with-dynamic-fn-redefs [notification/email-addresses (constantly recipients)]
+                             (#'notification-channels/email-fingerprint)))
+            original     (fingerprint #{"admin@example.com"})]
+        (is (= original (fingerprint #{"admin@example.com"})))
+        (is (not= original (fingerprint #{"admin@example.com" "sec@example.com"})))
+        (mt/with-temporary-setting-values [email-smtp-host "smtp.other.com"]
+          (is (not= original (fingerprint #{"admin@example.com"}))))
+        (mt/with-temporary-setting-values [email-smtp-password "changed"]
+          (is (not= original (fingerprint #{"admin@example.com"}))))))))
+
 (defn- items
-  [stored & {:keys [email? slack-channel undelivered checked-at] :or {email? true}}]
+  [stored & {:keys [email? slack-channel undelivered checked-at fingerprint] :or {email? true, fingerprint "fp"}}]
   (mt/with-dynamic-fn-redefs [channel.settings/email-configured?            (constantly email?)
+                              notification-channels/email-fingerprint       (constantly fingerprint)
                               settings/security-center-slack-channel        (constantly slack-channel)
                               notification-channels/undelivered-counts      (constantly undelivered)]
     (notification-channels/items stored (or checked-at (t/offset-date-time)))))
@@ -93,7 +112,7 @@
 (deftest ^:parallel items-test
   (testing "no channel configured fails, whatever was stored"
     (is (= [:fail] (item-statuses nil :email? false)))
-    (is (= [:fail] (item-statuses {:channels [{:channel "email", :result "ok"}]} :email? false))))
+    (is (= [:fail] (item-statuses {:channels [{:channel "email", :fingerprint "fp", :result "ok"}]} :email? false))))
   (testing "not checked yet"
     (is (= [:unknown] (item-statuses nil))))
   (testing "a Slack target missing from the cache doesn't fail"
@@ -103,18 +122,21 @@
     (is (= [:unknown] (item-statuses {:channels [{:channel "slack", :target "#security", :result "error"}]}
                                      :email? false :slack-channel "#security"))))
   (testing "a result older than two refresh intervals reads as unknown: the refreshes since didn't finish"
-    (let [ok {:channels [{:channel "email", :result "ok"}]}]
+    (let [ok {:channels [{:channel "email", :fingerprint "fp", :result "ok"}]}]
       (is (= [:pass] (item-statuses ok :checked-at (t/minus (t/offset-date-time) (t/hours 12)))))
       (is (=? [{:status :unknown, :message #"Not checked in the last 12 hours"}]
               (items ok :checked-at (t/minus (t/offset-date-time) (t/days 30)))))))
+  (testing "an email result taken with other SMTP settings or recipients reads as unknown"
+    (is (=? [{:status :unknown, :message "Not checked since the notification settings changed"}]
+            (items {:channels [{:channel "email", :fingerprint "fp", :result "ok"}]} :fingerprint "fp2"))))
   (testing "a channel the last refresh didn't check, because the settings changed since, reads as unknown"
     (is (= [:pass :unknown]
-           (item-statuses {:channels [{:channel "email", :result "ok"}
+           (item-statuses {:channels [{:channel "email", :fingerprint "fp", :result "ok"}
                                       {:channel "slack", :target "#old", :result "not-connected"}]}
                           :slack-channel "#new")))))
 
 (deftest ^:parallel undelivered-advisories-test
-  (let [ok-probe {:channels [{:channel "email", :result "ok"}
+  (let [ok-probe {:channels [{:channel "email", :fingerprint "fp", :result "ok"}
                              {:channel "slack", :target "#security", :result "ok"}]}]
     (testing "a channel that open advisories couldn't be delivered through gets a failing item, even when its probe passes"
       (is (= [:pass :pass :fail]
