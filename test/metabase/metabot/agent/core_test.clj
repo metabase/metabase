@@ -2873,8 +2873,8 @@
 ;;; Profile permission checks
 ;;; ──────────────────────────────────────────────────────────────────
 
-(deftest check-metabot-access-test
-  (let [check! #'agent/check-metabot-access!]
+(deftest check-profile-access-test
+  (let [check! profiles/check-profile-access!]
     (testing "base metabot permission"
       (testing "metabot :no blocks any profile"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
@@ -2913,11 +2913,11 @@
         (is (nil? (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :yes})))))))
 
 (deftest eval-only-profile-needs-an-eval-instance-test
-  (let [check!  #'agent/check-metabot-access!
+  (let [check!  profiles/check-profile-access!
         sql-yes {:permission/metabot :yes :permission/metabot-sql-generation :yes}]
     (testing "without the eval setting, internal-sql is refused as an unknown profile, even with every permission"
       (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown profile$" (check! :internal-sql sql-yes)))]
-        (is (= {:status-code 400} (ex-data e)))))
+        (is (= {:status-code 400 :profile-id :internal-sql} (ex-data e)))))
     (testing "on an eval instance it needs the SQL generation permission, as before"
       (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
         (is (nil? (check! :internal-sql sql-yes)))

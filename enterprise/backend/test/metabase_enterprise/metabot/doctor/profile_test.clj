@@ -6,7 +6,6 @@
    [metabase.api.common :as api]
    [metabase.llm.settings :as llm.settings]
    [metabase.llm.test-util :as llm.tu]
-   [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.conversation-title :as conversation-title]
    [metabase.metabot.scope :as scope]
@@ -35,7 +34,7 @@
       (is (empty? (profiles/get-tools-for-profile :doctor #{}))))))
 
 (deftest doctor-profile-needs-a-superuser-test
-  (let [check! #'agent/check-metabot-access!]
+  (let [check! profiles/check-profile-access!]
     (testing "a user with every Metabot permission who is not a superuser gets a 403"
       (binding [api/*is-superuser?* false]
         (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Only admins can use this assistant"

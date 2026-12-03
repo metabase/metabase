@@ -28,6 +28,7 @@
    [metabase.metabot.envelope :as metabot.envelope]
    [metabase.metabot.feedback :as metabot.feedback]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.scope :as metabot.scope]
    [metabase.metabot.self :as metabot.self]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.settings :as metabot.settings]
@@ -349,12 +350,9 @@
         _          (metabot.config/check-metabot-enabled! metabot)
         _          (metabot.usage/check-metabase-managed-free-limit!)
         profile-id (metabot.config/resolve-dynamic-profile-id profile_id (:entity_id metabot))
-        ;; reject before `start-turn!` persists anything or the title job calls the LLM. An eval-only profile on an
-        ;; instance that doesn't run evals gets the same refusal, so nobody can tell it exists.
-        _          (when-not (profiles/profile-available? (keyword profile-id))
-                     (throw (ex-info (tru "Unknown profile") {:status-code 400 :profile-id profile-id})))
-        ;; The agent loop makes this check too; this one refuses before the turn is saved.
-        _          (profiles/check-superuser-profile! (keyword profile-id))
+        ;; Refuse before `start-turn!` persists anything or the title job calls the LLM. The agent loop makes this
+        ;; check too.
+        _          (profiles/check-profile-access! (keyword profile-id) (metabot.scope/current-user-metabot-permissions))
         ;; Only allow debug mode in dev — never in production
         debug?     (and config/is-dev? (boolean debug))
         hostname   (analytics.core/extract-hostname (:origin request-info))
