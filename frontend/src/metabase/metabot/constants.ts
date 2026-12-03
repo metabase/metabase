@@ -127,9 +127,17 @@ export const TOOL_MESSAGES = {
     active: () => t`Analyzing the data`,
     done: () => t`Analyzed the data`,
   },
+  check_database_connection: {
+    active: () => t`Testing the database connection`,
+    done: () => t`Tested the database connection`,
+  },
   construct_notebook_query: {
     active: () => t`Creating a query`,
     done: () => t`Created a query`,
+  },
+  database_status: {
+    active: () => t`Reading the database status`,
+    done: () => t`Read the database status`,
   },
   get_field_values: {
     active: () => t`Retrieving table metadata`,

@@ -92,6 +92,15 @@
   [{:keys [status task]} :- [:maybe FilterAndSortParams]]
   (task-history.db/task-history-count status task))
 
+(mu/defn for-database
+  "Up to `limit` TaskHistory entries of the Database with `db-id`, newest first, optionally narrowed to `status` and to
+  the task names `tasks`. It does not check the current user: the caller makes sure that the user may read task
+  history."
+  [db-id   :- ms/PositiveInt
+   filters :- ::task-history.schema/database-task-filters
+   limit   :- ms/PositiveInt]
+  (task-history.db/database-task-histories db-id filters limit))
+
 (defn unique-tasks
   "Return _vector_ of all unique tasks' names in alphabetical order."
   []

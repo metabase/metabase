@@ -6,6 +6,7 @@
    [metabase.api.common :as api]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.skills :as skills]
    [metabase.metabot.test-util :as mut]
    [metabase.metabot.usage :as metabot.usage]
    [metabase.test :as mt]
@@ -31,11 +32,27 @@
 (deftest ^:parallel doctor-tools-need-a-superuser-scope-test
   (testing "a superuser's unrestricted scope set gets the doctor's tools"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
-      (is (= #{"instance_status"}
+      (is (= #{"instance_status" "database_status" "check_database_connection" "read_resource" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
-  (testing "no Metabot permission grants the doctor scope"
+  (testing "no Metabot permission grants the doctor scope, so only the shared `read_resource` stays"
     (binding [scope/*current-user-scope* (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
-      (is (empty? (profiles/get-tools-for-profile :doctor #{}))))))
+      (is (= #{"read_resource" "load_skill"}
+             (set (keys (profiles/get-tools-for-profile :doctor #{}))))))))
+
+(defn- catalog-ids
+  "The ids of the skills in the catalog of `profile-id` for the current user."
+  [profile-id]
+  (let [profile (profiles/get-profile profile-id)]
+    (set (map :id (:catalog (skills/build-skill-manifest profile (keys (profiles/profile->tools profile #{})) #{}))))))
+
+(deftest doctor-skills-test
+  (binding [scope/*current-user-scope* api-scope/unrestricted]
+    (testing "the doctor's catalog has the database troubleshooting skills"
+      (is (= #{"read-resource" "troubleshoot-db-connection" "troubleshoot-sync-scan"}
+             (catalog-ids :doctor))))
+    (testing "other profiles do not get them"
+      (is (not-any? #{"troubleshoot-db-connection" "troubleshoot-sync-scan"}
+                    (catalog-ids :internal))))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}
