@@ -52,7 +52,13 @@ import {
   isVisualizerDashboardCard,
 } from "metabase-types/guards/dashboard";
 
-import { editCardQuery, isAdhocCard } from "../CardQuerySidebar";
+import {
+  CardStyleBar,
+  editCardQuery,
+  hasStyleBar,
+  isAdhocCard,
+} from "../CardQuerySidebar";
+import { useDashboardMode } from "../DashboardMode";
 
 import S from "./DashCard.module.css";
 import { DashCardActionsPanel } from "./DashCardActionsPanel/DashCardActionsPanel";
@@ -372,8 +378,21 @@ function DashCardInner({
     !isVisualizerDashboardCard(dashcard) &&
     (isAdhocCard(dashcard.card) || question.type() === "question") &&
     canEditQuery(question.query());
+  const mode = useDashboardMode();
+  // PROTOTYPE: in "Style", a bar, line or combo chart shows its essential style choices on hover,
+  // in place of the card's own buttons (replace, remove…), which belong to "Build"
+  const showsStyleBar =
+    isEditing &&
+    mode === "style" &&
+    isQuestionDashCard(dashcard) &&
+    !isVisualizerDashboardCard(dashcard) &&
+    hasStyleBar(dashcard.card.display);
+
+  // PROTOTYPE: the preview shows the dashboard as it will look, so without the selected card's outline
   const isBuildingQuery =
-    sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
+    mode !== "preview" &&
+    sidebar.name === "cardQuery" &&
+    sidebar.props.dashcardId === dashcard.id;
 
   return (
     <ErrorBoundary>
@@ -417,7 +436,10 @@ function DashCardInner({
           }
         }}
       >
-        {isEditingDashboardLayout && (
+        {showsStyleBar && (
+          <CardStyleBar dashcard={dashcard} cardRef={cardRootRef} />
+        )}
+        {isEditingDashboardLayout && !showsStyleBar && (
           <DashCardActionsPanel
             className={S.DashCardActionsPanel}
             onMouseDown={preventDragging}

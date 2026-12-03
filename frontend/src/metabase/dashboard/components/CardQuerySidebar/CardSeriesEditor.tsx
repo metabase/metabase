@@ -1,297 +1,271 @@
 /* oxlint-disable boundaries/element-types, metabase/enforce-module-public-api --
    PROTOTYPE: the summarize wells live inside the query builder for now. To ship this, they'd move
    somewhere both the query builder and the dashboard can import from. */
+import cx from "classnames";
 import { useState } from "react";
 import { t } from "ttag";
 
-import {
-  getColumnOperatorOptions,
-  getItemKey,
-} from "metabase/query_builder/components/view/SummarySidebar/utils";
-import { useDispatch } from "metabase/redux";
+import { getItemKey } from "metabase/query_builder/components/view/SummarySidebar/utils";
 import {
   ActionIcon,
   Box,
   Button,
-  Group,
   Icon,
+  Popover,
   Select,
-  Stack,
   Text,
+  UnstyledButton,
 } from "metabase/ui";
 import type * as Lib from "metabase-lib";
-import type { DashCardId, TableId } from "metabase-types/api";
+import type { CardId } from "metabase-types/api";
 
-import S from "./CardQuerySidebar.module.css";
-import { DataSourcePicker } from "./DataSourcePicker";
-import { addCardSeries, applyCardDraft } from "./actions";
-import { generateAdhocCardId } from "./adhoc-card";
+import S from "./CardSeriesEditor.module.css";
+import { OptionList } from "./OptionList";
+import { SeriesSettings } from "./SeriesSettings";
 import {
   type BreakoutDraft,
   type BuiltSeries,
   type CardDraft,
-  type LinkedSeries,
+  type SeriesDraft,
+  type TimeRange,
+  type TimeUnit,
   addBreakout,
-  addSeries,
-  createDraftId,
   getBreakoutLabel,
   getColumnName,
   getGroupingColumns,
   getSeriesLabel,
-  getUnmatchedBreakouts,
-  getValueChoiceKey,
-  getValueChoices,
   isBuiltSeries,
+  isTimeRange,
+  isTimeUnit,
   removeBreakout,
   removeSeries,
   setBreakoutColumn,
-  setSeriesValue,
-  withOperator,
+  setView,
 } from "./card-draft";
 
-type CardSeriesEditorProps = {
-  dashcardId: DashCardId;
+export type SeriesColors = ReadonlyMap<CardId, string>;
+
+type EditorProps = {
   draft: CardDraft;
-};
-
-/**
- * PROTOTYPE: the Data tab. A card is a list of series, each its own query, and a list of
- * groupings they share. Every grouping shows which column each series uses for it, because the
- * series can come from different tables.
- */
-export function CardSeriesEditor({ dashcardId, draft }: CardSeriesEditorProps) {
-  const dispatch = useDispatch();
-  const [isAdding, setIsAdding] = useState(draft.series.length === 0);
-  const builtSeries = draft.series.filter(isBuiltSeries);
-
-  const handleChange = (nextDraft: CardDraft) =>
-    dispatch(applyCardDraft({ dashcardId, draft: nextDraft }));
-
-  const handlePickSource = (sourceId: TableId) => {
-    setIsAdding(false);
-    dispatch(addCardSeries({ dashcardId, draft, sourceId }));
-  };
-
-  // a new aggregation on a table the card already uses skips picking the table
-  const handleAddOnSameTable = (series: BuiltSeries) => {
-    setIsAdding(false);
-    handleChange(
-      addSeries(draft, {
-        ...series,
-        id: createDraftId("series"),
-        cardId: generateAdhocCardId(),
-        value: null,
-      }),
-    );
-  };
-
-  return (
-    <Stack gap={0}>
-      <Box className={S.Section}>
-        <Text className={S.Label}>{t`Series`}</Text>
-        {draft.series.map((series) =>
-          series.kind === "built" ? (
-            <BuiltSeriesItem
-              key={series.id}
-              series={series}
-              draft={draft}
-              onChange={handleChange}
-            />
-          ) : (
-            <LinkedSeriesItem
-              key={series.id}
-              series={series}
-              onRemove={() => handleChange(removeSeries(draft, series.id))}
-            />
-          ),
-        )}
-        {!isAdding && (
-          <Box>
-            <Button
-              variant="subtle"
-              leftSection={<Icon name="add" />}
-              onClick={() => setIsAdding(true)}
-            >{t`Add series`}</Button>
-          </Box>
-        )}
-      </Box>
-      {isAdding && (
-        <>
-          <DataSourcePicker
-            label={t`Add a series`}
-            onChange={handlePickSource}
-          />
-          <SameTableShortcuts
-            builtSeries={builtSeries}
-            onPick={handleAddOnSameTable}
-          />
-        </>
-      )}
-      {draft.series.length > 0 && (
-        <Box className={S.Section}>
-          <Text className={S.Label}>{t`Group by`}</Text>
-          {draft.breakouts.map((breakout) => (
-            <BreakoutItem
-              key={breakout.id}
-              breakout={breakout}
-              draft={draft}
-              onChange={handleChange}
-            />
-          ))}
-          <AddBreakout draft={draft} onChange={handleChange} />
-        </Box>
-      )}
-    </Stack>
-  );
-}
-
-type ItemProps = {
-  draft: CardDraft;
+  /** The color each series has on the chart, by the id of its question. */
+  colors: SeriesColors;
   onChange: (draft: CardDraft) => void;
 };
 
-function ItemHeader({
-  title,
-  subtitle,
-  removeLabel,
-  onRemove,
-}: {
-  title: string;
-  subtitle?: string;
-  removeLabel: string;
-  onRemove: () => void;
-}) {
+/**
+ * PROTOTYPE: the default state of the Data tab. Two wells: the card's series, and the groupings
+ * they share. A grouping holds one pill per series with the column that series uses for it,
+ * because the series can come from different tables.
+ */
+export function CardSeriesEditor({
+  onAddSeries,
+  ...props
+}: EditorProps & { onAddSeries: () => void }) {
+  const { draft, onChange } = props;
   return (
-    <Group justify="space-between" wrap="nowrap" align="flex-start">
-      <Box miw={0}>
-        <Text fw="bold" truncate>
-          {title}
-        </Text>
-        {subtitle != null && (
-          <Text c="text-secondary" size="sm">
-            {subtitle}
-          </Text>
-        )}
+    <>
+      <Box className={S.Section}>
+        <Box className={S.SectionHeader}>
+          <Text className={S.SectionLabel}>{t`Series`}</Text>
+          <AddButton label={t`Add series`} onClick={onAddSeries} />
+        </Box>
+        <SeriesWell {...props} />
       </Box>
-      <ActionIcon variant="subtle" aria-label={removeLabel} onClick={onRemove}>
-        <Icon name="close" />
-      </ActionIcon>
-    </Group>
+      <Box className={S.Section}>
+        <Box className={S.SectionHeader}>
+          <Text className={S.SectionLabel}>{t`Group by`}</Text>
+          <AddGrouping draft={draft} onChange={onChange} />
+        </Box>
+        {draft.breakouts.map((breakout) => (
+          <GroupingWell key={breakout.id} breakout={breakout} {...props} />
+        ))}
+      </Box>
+    </>
   );
 }
 
-/** A series built here: what it measures can be changed, and it follows the card's groupings. */
-function BuiltSeriesItem({
-  series,
-  draft,
-  onChange,
-}: ItemProps & { series: BuiltSeries }) {
-  const { base, value } = series;
-  const choices = getValueChoices(base);
-  const operators =
-    value?.type === "column"
-      ? getColumnOperatorOptions(base, value.column)
-      : [];
-  const unmatched = getUnmatchedBreakouts(series, draft.breakouts);
-
-  return (
-    <Stack gap="xs" data-testid="card-series">
-      <ItemHeader
-        title={getSeriesLabel(series)}
-        subtitle={series.sourceName}
-        removeLabel={t`Remove series`}
-        onRemove={() => onChange(removeSeries(draft, series.id))}
-      />
-      <Select
-        searchable
-        aria-label={t`What to measure`}
-        placeholder={t`Pick what to measure…`}
-        value={value == null ? null : getValueChoiceKey(base, value)}
-        data={choices.map(({ key, label }) => ({ value: key, label }))}
-        onChange={(key) => {
-          const choice = choices.find((choice) => choice.key === key);
-          if (choice != null) {
-            onChange(setSeriesValue(draft, series.id, choice.value));
-          }
-        }}
-      />
-      {value?.type === "column" && operators.length > 0 && (
-        <Select
-          aria-label={t`How to measure it`}
-          value={value.operatorShortName}
-          data={operators.map(({ shortName, displayName }) => ({
-            value: shortName,
-            label: displayName,
-          }))}
-          onChange={(shortName) => {
-            if (shortName != null) {
-              onChange(
-                setSeriesValue(
-                  draft,
-                  series.id,
-                  withOperator(value, shortName),
-                ),
-              );
-            }
-          }}
-        />
-      )}
-      {value != null && unmatched.length > 0 && (
-        <Text c="feedback-warning" size="sm">
-          {t`Not on the chart: no matching column for ${unmatched
-            .map((breakout) => getBreakoutLabel(draft, breakout))
-            .join(", ")}.`}
-        </Text>
-      )}
-    </Stack>
-  );
-}
-
-/** A saved question shown as it is. */
-function LinkedSeriesItem({
-  series,
-  onRemove,
+function AddButton({
+  label,
+  disabled,
+  onClick,
 }: {
-  series: LinkedSeries;
-  onRemove: () => void;
+  label: string;
+  disabled?: boolean;
+  onClick?: () => void;
 }) {
   return (
-    <Stack gap="xs" data-testid="card-series">
-      <ItemHeader
-        title={getSeriesLabel(series)}
-        subtitle={t`Linked question · it keeps its own data and grouping`}
-        removeLabel={t`Remove series`}
-        onRemove={onRemove}
-      />
-    </Stack>
+    <Button
+      variant="subtle"
+      size="compact-sm"
+      leftSection={<Icon name="add" size={12} />}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+    >{t`Add`}</Button>
   );
 }
 
-/** One "New aggregation on …" button per table the card already uses. */
-function SameTableShortcuts({
-  builtSeries,
-  onPick,
-}: {
-  builtSeries: BuiltSeries[];
-  onPick: (series: BuiltSeries) => void;
-}) {
-  const firstPerTable = builtSeries.filter(
-    (series, index) =>
-      builtSeries.findIndex(
-        (other) => other.sourceName === series.sourceName,
-      ) === index,
+function Dot({ color }: { color: string | undefined }) {
+  return <Box className={S.Dot} style={{ backgroundColor: color }} />;
+}
+
+function PillText({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <Box className={S.PillText}>
+      <Text fw="bold" truncate>
+        {title}
+      </Text>
+      <Text size="sm" c="text-secondary" truncate>
+        {subtitle}
+      </Text>
+    </Box>
   );
-  if (firstPerTable.length === 0) {
+}
+
+/** The series well: one pill per series. Also shown on top of "Add series". */
+export function SeriesWell({ draft, colors, onChange }: EditorProps) {
+  if (draft.series.length === 0) {
     return null;
   }
   return (
-    <Stack gap={0} px="lg" pb="md" align="flex-start">
-      {firstPerTable.map((series) => (
-        <Button key={series.id} variant="subtle" onClick={() => onPick(series)}>
-          {t`New aggregation on ${series.sourceName}`}
-        </Button>
+    <Box className={S.Well} data-testid="series-well">
+      {draft.series.map((series) => (
+        <SeriesPill
+          key={series.id}
+          series={series}
+          draft={draft}
+          color={colors.get(series.cardId)}
+          onChange={onChange}
+        />
       ))}
-    </Stack>
+    </Box>
+  );
+}
+
+/** Where a series comes from: its table, or what kind of saved thing it is. */
+function getSeriesOrigin(series: SeriesDraft) {
+  if (series.kind === "linked") {
+    return t`Question`;
+  }
+  return series.value?.type === "metric" ? t`Metric` : series.sourceName;
+}
+
+/** Only a count or a summarized column can be changed here: a metric is what it is. */
+const hasSettings = (series: SeriesDraft): series is BuiltSeries =>
+  series.kind === "built" &&
+  (series.value == null ||
+    series.value.type === "count" ||
+    series.value.type === "column");
+
+function SeriesPill({
+  series,
+  draft,
+  color,
+  onChange,
+}: {
+  series: SeriesDraft;
+  draft: CardDraft;
+  color: string | undefined;
+  onChange: (draft: CardDraft) => void;
+}) {
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const label = getSeriesLabel(series);
+
+  return (
+    <Box
+      className={S.Pill}
+      data-active={isSettingsOpen || undefined}
+      data-testid="series-pill"
+    >
+      <Dot color={color} />
+      <PillText title={label} subtitle={getSeriesOrigin(series)} />
+      <Box className={S.PillActions}>
+        {hasSettings(series) && (
+          <Popover
+            opened={isSettingsOpen}
+            position="bottom-end"
+            width={280}
+            onChange={setIsSettingsOpen}
+          >
+            <Popover.Target>
+              <ActionIcon
+                variant="subtle"
+                aria-label={t`Settings of ${label}`}
+                onClick={() => setIsSettingsOpen((isOpen) => !isOpen)}
+              >
+                <Icon name="sliders" />
+              </ActionIcon>
+            </Popover.Target>
+            <Popover.Dropdown p="sm">
+              <SeriesSettings
+                series={series}
+                draft={draft}
+                onChange={onChange}
+                onClose={() => setIsSettingsOpen(false)}
+              />
+            </Popover.Dropdown>
+          </Popover>
+        )}
+        <ActionIcon
+          variant="subtle"
+          aria-label={t`Remove ${label}`}
+          onClick={() => onChange(removeSeries(draft, series.id))}
+        >
+          <Icon name="close" />
+        </ActionIcon>
+      </Box>
+    </Box>
+  );
+}
+
+/** A grouping: its name on top, then the column every series uses for it. */
+function GroupingWell({
+  breakout,
+  draft,
+  colors,
+  onChange,
+}: EditorProps & { breakout: BreakoutDraft }) {
+  const label = getBreakoutLabel(draft, breakout);
+  return (
+    <Box className={cx(S.Well, S.GroupingWell)} data-testid="grouping-well">
+      <Box className={S.GroupingHeader}>
+        {label}
+        <Box className={S.PillActions}>
+          <ActionIcon
+            variant="subtle"
+            aria-label={t`Remove the grouping by ${label}`}
+            onClick={() => onChange(removeBreakout(draft, breakout.id))}
+          >
+            <Icon name="close" />
+          </ActionIcon>
+        </Box>
+      </Box>
+      <Box className={S.GroupingPills}>
+        {draft.series.map((series) =>
+          series.kind === "built" ? (
+            <ColumnPill
+              key={series.id}
+              series={series}
+              column={breakout.columns[series.id] ?? null}
+              color={colors.get(series.cardId)}
+              onChange={(column) =>
+                onChange(
+                  setBreakoutColumn(draft, breakout.id, series.id, column),
+                )
+              }
+            />
+          ) : (
+            <Box key={series.id} className={S.Pill}>
+              <Dot color={colors.get(series.cardId)} />
+              <PillText
+                title={t`Its own grouping`}
+                subtitle={getSeriesLabel(series)}
+              />
+            </Box>
+          ),
+        )}
+      </Box>
+    </Box>
   );
 }
 
@@ -299,101 +273,167 @@ function getColumnOptions(series: BuiltSeries) {
   const columns = getGroupingColumns(series.base);
   return {
     columns,
-    data: columns.map((column, index) => ({
-      value: String(index),
+    options: columns.map((column) => ({
+      key: getItemKey(series.base, column),
       label: getColumnName(series.base, column),
     })),
   };
 }
 
-/** Which of a series' columns a grouping uses for it. */
-function ColumnMatch({
+/**
+ * The column a series uses for a grouping. Clicking it picks another one. A series with no
+ * column asks for one, and stays off the chart until it has it.
+ */
+function ColumnPill({
   series,
   column,
+  color,
   onChange,
 }: {
   series: BuiltSeries;
   column: Lib.ColumnMetadata | null;
-  onChange: (column: Lib.ColumnMetadata | null) => void;
+  color: string | undefined;
+  onChange: (column: Lib.ColumnMetadata) => void;
 }) {
-  const { columns, data } = getColumnOptions(series);
-  const columnKey = column == null ? null : getItemKey(series.base, column);
-  const index = columns.findIndex(
-    (candidate) => getItemKey(series.base, candidate) === columnKey,
-  );
-  return (
-    <Select
-      searchable
-      clearable
-      label={`${getSeriesLabel(series)} · ${series.sourceName}`}
-      placeholder={t`No matching column`}
-      error={column == null}
-      value={index < 0 ? null : String(index)}
-      data={data}
-      onChange={(value) =>
-        onChange(value == null ? null : (columns[Number(value)] ?? null))
-      }
-    />
-  );
-}
+  const [isOpen, setIsOpen] = useState(false);
+  const { columns, options } = getColumnOptions(series);
 
-/** A grouping, with the column every series uses for it. */
-function BreakoutItem({
-  breakout,
-  draft,
-  onChange,
-}: ItemProps & { breakout: BreakoutDraft }) {
   return (
-    <Stack gap="xs" data-testid="card-breakout">
-      <ItemHeader
-        title={getBreakoutLabel(draft, breakout)}
-        removeLabel={t`Remove grouping`}
-        onRemove={() => onChange(removeBreakout(draft, breakout.id))}
-      />
-      {draft.series.map((series) =>
-        series.kind === "built" ? (
-          <ColumnMatch
-            key={series.id}
-            series={series}
-            column={breakout.columns[series.id] ?? null}
-            onChange={(column) =>
-              onChange(setBreakoutColumn(draft, breakout.id, series.id, column))
+    <Popover
+      opened={isOpen}
+      position="bottom-end"
+      width={280}
+      onChange={setIsOpen}
+    >
+      <Popover.Target>
+        <UnstyledButton
+          className={S.Pill}
+          data-active={isOpen || undefined}
+          data-warning={column == null || undefined}
+          data-testid="grouping-pill"
+          onClick={() => setIsOpen((isOpen) => !isOpen)}
+        >
+          <Dot color={color} />
+          <PillText
+            title={
+              column == null
+                ? t`Pick a column`
+                : getColumnName(series.base, column)
             }
+            subtitle={getSeriesLabel(series)}
           />
-        ) : (
-          <Text key={series.id} c="text-secondary" size="sm">
-            {t`${getSeriesLabel(series)} keeps its own grouping`}
-          </Text>
-        ),
-      )}
-    </Stack>
+          <Box className={S.PillActions}>
+            <Icon name="chevrondown" size={12} />
+          </Box>
+        </UnstyledButton>
+      </Popover.Target>
+      <Popover.Dropdown p="sm">
+        <OptionList
+          options={options}
+          selectedKey={column == null ? null : getItemKey(series.base, column)}
+          onPick={(key) => {
+            const picked = columns.find(
+              (candidate) => getItemKey(series.base, candidate) === key,
+            );
+            if (picked != null) {
+              onChange(picked);
+            }
+            setIsOpen(false);
+          }}
+        />
+      </Popover.Dropdown>
+    </Popover>
   );
 }
 
-/** Adds a grouping from the columns of the card's first built series; the rest are matched to it. */
-function AddBreakout({ draft, onChange }: ItemProps) {
+/**
+ * PROTOTYPE: the minimal way to add a grouping. It lists the columns of the first series built
+ * here; the other series are matched to the one picked.
+ */
+function AddGrouping({ draft, onChange }: Omit<EditorProps, "colors">) {
+  const [isOpen, setIsOpen] = useState(false);
   const reference = draft.series.find(isBuiltSeries);
   if (reference == null) {
-    return (
-      <Text c="text-secondary" size="sm">
-        {t`A linked question brings its own grouping.`}
-      </Text>
-    );
+    return <AddButton label={t`Add grouping`} disabled />;
   }
-  const { columns, data } = getColumnOptions(reference);
+  const { columns, options } = getColumnOptions(reference);
+
   return (
-    <Select
-      searchable
-      aria-label={t`Add a grouping`}
-      placeholder={t`Add a grouping…`}
-      value={null}
-      data={data}
-      onChange={(value) => {
-        const column = value == null ? undefined : columns[Number(value)];
-        if (column != null) {
-          onChange(addBreakout(draft, reference, column));
-        }
-      }}
-    />
+    <Popover
+      opened={isOpen}
+      position="bottom-end"
+      width={280}
+      onChange={setIsOpen}
+    >
+      <Popover.Target>
+        <Box>
+          <AddButton
+            label={t`Add grouping`}
+            onClick={() => setIsOpen((isOpen) => !isOpen)}
+          />
+        </Box>
+      </Popover.Target>
+      <Popover.Dropdown p="sm">
+        <OptionList
+          options={options}
+          onPick={(key) => {
+            const picked = columns.find(
+              (candidate) => getItemKey(reference.base, candidate) === key,
+            );
+            if (picked != null) {
+              onChange(addBreakout(draft, reference, picked));
+            }
+            setIsOpen(false);
+          }}
+        />
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+const getRangeOptions = (): { value: TimeRange; label: string }[] => [
+  { value: "all", label: t`All time` },
+  { value: "past-30-days", label: t`Previous 30 days` },
+  { value: "past-3-months", label: t`Previous 3 months` },
+  { value: "past-12-months", label: t`Previous 12 months` },
+  { value: "this-year", label: t`This year` },
+];
+
+const getUnitOptions = (): { value: TimeUnit; label: string }[] => [
+  { value: "day", label: t`by day` },
+  { value: "week", label: t`by week` },
+  { value: "month", label: t`by month` },
+  { value: "quarter", label: t`by quarter` },
+  { value: "year", label: t`by year` },
+];
+
+/**
+ * PROTOTYPE: the view settings of a card grouped by time, for every series built here at once:
+ * which dates to show and the unit of time. It stays at the bottom of the panel.
+ */
+export function ViewBar({ draft, onChange }: Omit<EditorProps, "colors">) {
+  return (
+    <Box className={S.ViewBar} data-testid="card-view-bar">
+      <Select
+        aria-label={t`Dates shown`}
+        value={draft.view.range}
+        data={getRangeOptions()}
+        onChange={(range) => {
+          if (isTimeRange(range)) {
+            onChange(setView(draft, { range }));
+          }
+        }}
+      />
+      <Select
+        aria-label={t`Time unit`}
+        value={draft.view.unit}
+        data={getUnitOptions()}
+        onChange={(unit) => {
+          if (isTimeUnit(unit)) {
+            onChange(setView(draft, { unit }));
+          }
+        }}
+      />
+    </Box>
   );
 }

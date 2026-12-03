@@ -46,11 +46,12 @@ import {
   addSeries,
   createDraftId,
   findMetricValue,
+  getCountValue,
   getSeriesLabel,
   getSeriesQuestion,
   isBuiltSeries,
 } from "./card-draft";
-import { rememberCardDraft } from "./card-drafts";
+import { getRememberedCardDraft, rememberCardDraft } from "./card-drafts";
 
 /** Opens the side panel on a dashboard card's query. */
 export const editCardQuery = (dashcardId: DashCardId) => (dispatch: Dispatch) =>
@@ -116,7 +117,7 @@ function getDraftCards(draft: CardDraft, previousCard: Card | undefined) {
     if (series.kind === "linked") {
       return [series.card];
     }
-    const question = getSeriesQuestion(series, draft.breakouts);
+    const question = getSeriesQuestion(series, draft.breakouts, draft.view);
     return question == null
       ? []
       : [toCard(series, withPickedDisplay(question, previousCard))];
@@ -210,7 +211,7 @@ async function resolveSource(
     : { kind: "metric", tableId, metricName: card.name };
 }
 
-/** A new series on a table, with nothing to measure yet. */
+/** A new series on a table. It counts the table's rows until something else is picked. */
 async function buildTableSeries(
   tableId: TableId,
   dispatch: Dispatch,
@@ -243,7 +244,7 @@ async function buildTableSeries(
     sourceQuestion,
     base: getSummaryBase(sourceQuestion.query()),
     sourceName: checkNotNull(tableMetadata).display_name,
-    value: null,
+    value: getCountValue(),
   };
 }
 
@@ -266,6 +267,8 @@ export const addCardSeries =
     if (source == null) {
       return;
     }
+    // several series can be added in a row: each goes on top of the ones added while it loaded
+    const getDraft = () => getRememberedCardDraft(dashcardId) ?? draft;
     if (source.kind === "question") {
       const series: SeriesDraft = {
         kind: "linked",
@@ -273,7 +276,9 @@ export const addCardSeries =
         cardId: source.card.id,
         card: source.card,
       };
-      dispatch(applyCardDraft({ dashcardId, draft: addSeries(draft, series) }));
+      dispatch(
+        applyCardDraft({ dashcardId, draft: addSeries(getDraft(), series) }),
+      );
       return;
     }
     const tableSeries = await buildTableSeries(
@@ -291,7 +296,9 @@ export const addCardSeries =
             value: findMetricValue(tableSeries.base, source.metricName),
           }
         : tableSeries;
-    dispatch(applyCardDraft({ dashcardId, draft: addSeries(draft, series) }));
+    dispatch(
+      applyCardDraft({ dashcardId, draft: addSeries(getDraft(), series) }),
+    );
   };
 
 /**

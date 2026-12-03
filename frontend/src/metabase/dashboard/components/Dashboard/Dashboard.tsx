@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import DashboardS from "metabase/css/dashboard.module.css";
 import { DashboardHeader } from "metabase/dashboard/components/DashboardHeader";
@@ -21,6 +21,11 @@ import {
   ExportAsPdfButton,
   FullscreenToggle,
 } from "../DashboardHeader/buttons";
+import {
+  EditToolbar,
+  setDashboardMode,
+  useDashboardMode,
+} from "../DashboardMode";
 import { DashboardParameterPanel } from "../DashboardParameterPanel";
 import { DashboardSidebars } from "../DashboardSidebars";
 import { DashboardTabs } from "../DashboardTabs";
@@ -46,6 +51,15 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
 
   useDashboardChartPaste();
   useDashboardTimelines();
+
+  // PROTOTYPE: editing always starts in "build"
+  const mode = useDashboardMode();
+  const isPreview = isEditing && mode === "preview";
+  useEffect(() => {
+    if (!isEditing) {
+      setDashboardMode("build");
+    }
+  }, [isEditing]);
 
   const isHeaderVisible = useSelector(getIsHeaderVisible);
 
@@ -119,26 +133,30 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
           [S.isEmbeddingSdk]: isEmbeddingSdk(),
         })}
       >
-        <Box
-          className={cx(S.ParametersAndCardsContainer, {
-            [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
-              !isFullscreen && (isEditing || hasDockedSidebar),
-            [S.notEmpty]: !isEmpty,
-          })}
-          id={DASHBOARD_PDF_EXPORT_ROOT_ID}
-          data-element-id="dashboard-parameters-and-cards"
-          data-testid="dashboard-parameters-and-cards"
-        >
-          <DashboardParameterPanel />
-          <FullWidthContainer
-            className={S.CardsContainer}
-            data-element-id="dashboard-cards-container"
+        <Flex className={S.CardsArea}>
+          <Box
+            className={cx(S.ParametersAndCardsContainer, {
+              [S.isPreview]: isPreview,
+              [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
+                !isFullscreen && (isEditing || hasDockedSidebar),
+              [S.notEmpty]: !isEmpty,
+            })}
+            id={DASHBOARD_PDF_EXPORT_ROOT_ID}
+            data-element-id="dashboard-parameters-and-cards"
+            data-testid="dashboard-parameters-and-cards"
           >
-            <Dashboard.Grid />
-          </FullWidthContainer>
-        </Box>
+            <DashboardParameterPanel />
+            <FullWidthContainer
+              className={S.CardsContainer}
+              data-element-id="dashboard-cards-container"
+            >
+              <Dashboard.Grid />
+            </FullWidthContainer>
+          </Box>
+          {isEditing && mode === "build" && <EditToolbar />}
+        </Flex>
 
-        <DashboardSidebars />
+        {!isPreview && <DashboardSidebars />}
       </Flex>
 
       <FilterApplyToast />

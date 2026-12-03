@@ -10,6 +10,7 @@ import {
   getVisualizationTransformed,
 } from "metabase/viz-core";
 import type {
+  CardId,
   QuestionDashboardCard,
   RawSeries,
   VisualizationSettings,
@@ -96,3 +97,16 @@ export function useCardDisplay(dashcard: QuestionDashboardCard) {
 }
 
 export type CardDisplay = ReturnType<typeof useCardDisplay>;
+
+/** The color each of the chart's series has, by the id of the question it comes from. */
+export function getSeriesColors({ series, settings }: CardDisplay) {
+  const colors = new Map<CardId, string>();
+  series?.forEach((single) => {
+    const color = settings.series?.(single)?.color;
+    const cardId = single.card.id;
+    if (color != null && cardId != null && !colors.has(cardId)) {
+      colors.set(cardId, color);
+    }
+  });
+  return colors;
+}

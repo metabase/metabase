@@ -23,7 +23,14 @@ import type Question from "metabase-lib/v1/Question";
 import type { Card, CardId } from "metabase-types/api";
 
 import { generateAdhocCardId } from "./adhoc-card";
-import type { BreakoutDraft, CardDraft, SeriesDraft } from "./card-draft";
+import {
+  type BreakoutDraft,
+  type CardDraft,
+  DEFAULT_VIEW,
+  type SeriesDraft,
+  type TimeUnit,
+  isTimeUnit,
+} from "./card-draft";
 
 const STAGE_INDEX = -1;
 
@@ -184,7 +191,8 @@ const isLinked = (card: Card, linkedCardIds: readonly CardId[]) =>
 /**
  * Reads a card's series and groupings back from the questions on it. Each thing a question
  * measures becomes a series, and the questions' groupings are lined up by position: the first
- * grouping of every question is the card's first grouping, and so on.
+ * grouping of every question is the card's first grouping, and so on. The dates shown aren't
+ * read back: a range picked before is part of each series' own data by then.
  */
 export function restoreCardDraft(
   cards: Card[],
@@ -193,6 +201,8 @@ export function restoreCardDraft(
 ): CardDraft {
   const series: SeriesDraft[] = [];
   const breakouts: BreakoutDraft[] = [];
+  // the card's time unit is the one of the first date grouping found
+  let unit: TimeUnit | undefined;
 
   cards.forEach((card) => {
     if (isLinked(card, linkedCardIds)) {
@@ -219,6 +229,17 @@ export function restoreCardDraft(
       (dimension) => ("column" in dimension ? dimension.column : null),
     );
 
+    columns.forEach((column) => {
+      const bucket = column == null ? null : Lib.temporalBucket(column);
+      const shortName =
+        bucket == null
+          ? null
+          : Lib.displayInfo(base.query, base.stageIndex, bucket).shortName;
+      if (unit == null && isTimeUnit(shortName)) {
+        unit = shortName;
+      }
+    });
+
     values.forEach((value, valueIndex) => {
       const seriesId = `card-${card.id}-${valueIndex}`;
       series.push({
@@ -244,5 +265,9 @@ export function restoreCardDraft(
     });
   });
 
-  return { series, breakouts };
+  return {
+    series,
+    breakouts,
+    view: { ...DEFAULT_VIEW, unit: unit ?? DEFAULT_VIEW.unit },
+  };
 }

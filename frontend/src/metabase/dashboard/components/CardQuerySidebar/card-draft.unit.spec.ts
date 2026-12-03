@@ -19,7 +19,9 @@ import {
   getSeriesQuestion,
   getUnmatchedBreakouts,
   getValueChoices,
+  hasTimeBreakout,
   setBreakoutColumn,
+  setView,
 } from "./card-draft";
 import { restoreCardDraft } from "./restore-session";
 
@@ -70,6 +72,16 @@ function getBreakoutNames(series: BuiltSeries, question: Question | null) {
   );
 }
 
+function getFilterNames(question: Question | null) {
+  if (question == null) {
+    return null;
+  }
+  const query = question.query();
+  return Lib.filters(query, -1).map(
+    (filter) => Lib.displayInfo(query, -1, filter).displayName,
+  );
+}
+
 describe("card draft", () => {
   const orders = setupSeries({ id: "orders", tableId: ORDERS_ID, cardId: -1 });
   const people = setupSeries({ id: "people", tableId: PEOPLE_ID, cardId: -2 });
@@ -90,7 +102,8 @@ describe("card draft", () => {
     );
     const [breakout] = draft.breakouts;
 
-    expect(getBreakoutLabel(draft, breakout)).toBe("Created At: Month");
+    expect(getBreakoutLabel(draft, breakout)).toBe("Time");
+    expect(hasTimeBreakout(draft)).toBe(true);
     expect(getUnmatchedBreakouts(people, draft.breakouts)).toEqual([]);
     expect(
       getBreakoutNames(orders, getSeriesQuestion(orders, draft.breakouts)),
@@ -98,6 +111,32 @@ describe("card draft", () => {
     expect(
       getBreakoutNames(people, getSeriesQuestion(people, draft.breakouts)),
     ).toEqual(["Created At: Month"]);
+  });
+
+  it("applies the card's time unit and dates to every series", () => {
+    const twoSeries = addSeries(addSeries(EMPTY_DRAFT, orders), people);
+    const draft = setView(
+      addBreakout(twoSeries, orders, findColumn(orders, "Created At")),
+      { unit: "week", range: "past-30-days" },
+    );
+
+    [orders, people].forEach((series) => {
+      const question = getSeriesQuestion(series, draft.breakouts, draft.view);
+      expect(getBreakoutNames(series, question)).toEqual(["Created At: Week"]);
+      expect(getFilterNames(question)).toEqual([
+        "Created At is in the previous 30 days",
+      ]);
+    });
+  });
+
+  it("names a grouping that isn't a date after its column", () => {
+    const draft = addBreakout(
+      addSeries(EMPTY_DRAFT, orders),
+      orders,
+      findColumn(orders, "Quantity"),
+    );
+    expect(getBreakoutLabel(draft, draft.breakouts[0])).toBe("Quantity");
+    expect(hasTimeBreakout(draft)).toBe(false);
   });
 
   it("leaves a series off the chart when a grouping has no column for it", () => {
@@ -156,9 +195,8 @@ describe("card draft", () => {
 
     expect(restored.series.map(getSeriesLabel)).toEqual(["Count", "Count"]);
     expect(restored.breakouts).toHaveLength(1);
-    expect(getBreakoutLabel(restored, restored.breakouts[0])).toBe(
-      "Created At: Month",
-    );
+    expect(getBreakoutLabel(restored, restored.breakouts[0])).toBe("Time");
+    expect(restored.view.unit).toBe("month");
     expect(
       restored.series.every(
         (series) =>

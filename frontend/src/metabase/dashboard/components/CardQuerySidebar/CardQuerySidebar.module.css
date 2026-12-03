@@ -45,42 +45,14 @@
   color: var(--mb-color-text-primary);
 }
 
-/* An invisible line along the bottom of the data field; the list of data opens under it */
-.PickerAnchor {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 0;
-}
-
-/* The Data / Display switch under the title; the padding lines it up with the title */
+/* The Display / X-axis / Y-axis tabs under the title, in "Style"; the padding lines them up with the title */
 .TabBar {
   flex: none;
-  padding: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
-  border-bottom: 1px solid var(--mb-color-border-neutral);
+  padding: 0 var(--mantine-spacing-lg);
 }
 
 /* The content of a tab fills the panel below the switch, and scrolls when it's taller */
 .TabPanel {
   flex: 1;
   min-height: 0;
-}
-
-/* The wells, with the formula bar above them while a formula is open */
-.Wells {
-  display: flex;
-  flex-direction: column;
-}
-
-/* On the question page the wells fill a fixed-height column and scroll on their own. Here they're
-   as tall as their content, and the tab's scroll area does the scrolling */
-.Wells > [data-testid="summary-wells"] {
-  flex: none;
-  overflow: visible;
-}
-
-/* The formula bar: the space around it matches the wells' */
-.FormulaBar {
-  margin: var(--mantine-spacing-md) var(--mantine-spacing-md) 0;
 }

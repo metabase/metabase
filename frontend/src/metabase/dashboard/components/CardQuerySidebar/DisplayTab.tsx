@@ -38,18 +38,38 @@ import { type CardDisplay, useCardDisplay } from "./use-card-display";
 
 const SHORT_LIST_LENGTH = 3;
 
+export const STYLE_SECTIONS = ["display", "x-axis", "y-axis"] as const;
+
+/** The tabs of the card panel in "Style": the same settings, divided by what they are about. */
+export type StyleSection = (typeof STYLE_SECTIONS)[number];
+
+export const isStyleSection = (value: unknown): value is StyleSection =>
+  STYLE_SECTIONS.some((section) => section === value);
+
 /**
- * PROTOTYPE: the Display tab of the card side panel (Figma node 64:6448). Each control reads and
- * writes a real chart setting, and shows only when the chart, with its current data, has that
- * setting.
+ * PROTOTYPE: the display settings of a card, one section at a time (Figma nodes 98:15917,
+ * 98:16507 and 98:16972). Each control reads and writes a real chart setting, and shows only when
+ * the chart, with its current data, has that setting.
  */
-export function DisplayTab({ dashcard }: { dashcard: QuestionDashboardCard }) {
+export function DisplayTab({
+  dashcard,
+  section,
+}: {
+  dashcard: QuestionDashboardCard;
+  section: StyleSection;
+}) {
   const cardDisplay = useCardDisplay(dashcard);
   const [openSeriesKey, setOpenSeriesKey] = useState<string | null>(null);
   const { display } = dashcard.card;
   const seriesItems = getSeriesItems(cardDisplay, display);
   const openSeries = seriesItems.find((item) => item.key === openSeriesKey);
 
+  if (section === "x-axis") {
+    return <XAxisSettings cardDisplay={cardDisplay} />;
+  }
+  if (section === "y-axis") {
+    return <YAxisSettings cardDisplay={cardDisplay} />;
+  }
   if (openSeries != null) {
     return (
       <SeriesDetail
@@ -68,8 +88,6 @@ export function DisplayTab({ dashcard }: { dashcard: QuestionDashboardCard }) {
       )}
       <ChartTypeSettings dashcard={dashcard} cardDisplay={cardDisplay} />
       <GeneralSettings cardDisplay={cardDisplay} />
-      <XAxisSettings cardDisplay={cardDisplay} />
-      <YAxisSettings cardDisplay={cardDisplay} />
     </>
   );
 }

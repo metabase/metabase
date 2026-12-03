@@ -65,12 +65,43 @@ export type BreakoutDraft = {
   columns: Record<string, Lib.ColumnMetadata | null>;
 };
 
+export const TIME_UNITS = ["day", "week", "month", "quarter", "year"] as const;
+export type TimeUnit = (typeof TIME_UNITS)[number];
+
+export const TIME_RANGES = [
+  "all",
+  "past-30-days",
+  "past-3-months",
+  "past-12-months",
+  "this-year",
+] as const;
+export type TimeRange = (typeof TIME_RANGES)[number];
+
+/**
+ * How the card looks at time, for every series at once: the unit of the time grouping and the
+ * dates shown. A linked question keeps its own.
+ */
+export type CardView = { unit: TimeUnit; range: TimeRange };
+
 export type CardDraft = {
   series: SeriesDraft[];
   breakouts: BreakoutDraft[];
+  view: CardView;
 };
 
-export const EMPTY_DRAFT: CardDraft = { series: [], breakouts: [] };
+export const DEFAULT_VIEW: CardView = { unit: "month", range: "all" };
+
+export const EMPTY_DRAFT: CardDraft = {
+  series: [],
+  breakouts: [],
+  view: DEFAULT_VIEW,
+};
+
+export const isTimeUnit = (value: unknown): value is TimeUnit =>
+  TIME_UNITS.some((unit) => unit === value);
+
+export const isTimeRange = (value: unknown): value is TimeRange =>
+  TIME_RANGES.some((range) => range === value);
 
 const EMPTY_DEFINITION: SummaryDefinition = {
   rows: [],
@@ -166,6 +197,94 @@ export function findMetricValue(base: SummaryBase, metricName: string) {
     : getFirstValue(addMetricValue(base, EMPTY_DEFINITION, metric));
 }
 
+/** A count of the table's rows: what a new series on a table measures at first. */
+export function getCountValue() {
+  return getFirstValue(addCountValue(EMPTY_DEFINITION));
+}
+
+export type OperatorChoice = {
+  shortName: string;
+  label: string;
+  requiresColumn: boolean;
+};
+
+/** The ways to summarize: "Count of rows", and the ones that need a column ("Sum of …"). */
+export function getOperatorChoices({
+  query,
+  stageIndex,
+}: SummaryBase): OperatorChoice[] {
+  return Lib.availableAggregationOperators(query, stageIndex)
+    .map((operator) => Lib.displayInfo(query, stageIndex, operator))
+    .filter((info) => info.requiresColumn || info.shortName === "count")
+    .map((info) => ({
+      shortName: info.shortName,
+      label: info.displayName,
+      requiresColumn: info.requiresColumn,
+    }));
+}
+
+/** The short name of how the series is summarized now, e.g. "count" or "sum". */
+export function getOperatorShortName(value: SummaryValue | null) {
+  if (value?.type === "count") {
+    return "count";
+  }
+  return value?.type === "column" ? value.operatorShortName : null;
+}
+
+const canSummarize = (
+  base: SummaryBase,
+  column: Lib.ColumnMetadata,
+  operatorShortName: string,
+) =>
+  getColumnOperatorOptions(base, column).some(
+    (option) => option.shortName === operatorShortName,
+  );
+
+/** The columns that can be summarized with the operator; with `null`, in any way at all. */
+export function getOperatorColumns(
+  base: SummaryBase,
+  operatorShortName: string | null,
+) {
+  return Lib.breakoutableColumns(base.query, base.stageIndex).filter((column) =>
+    operatorShortName == null
+      ? getColumnOperatorOptions(base, column).length > 0
+      : canSummarize(base, column, operatorShortName),
+  );
+}
+
+/** A column summarized with the operator, or the column's usual one when it can't use it. */
+export function getColumnValue(
+  base: SummaryBase,
+  column: Lib.ColumnMetadata,
+  operatorShortName: string | null,
+) {
+  const value = getFirstValue(
+    dropOnWell(
+      base,
+      EMPTY_DEFINITION,
+      { kind: "column", column, label: "" },
+      "values",
+    ),
+  );
+  return value != null &&
+    operatorShortName != null &&
+    canSummarize(base, column, operatorShortName)
+    ? withOperator(value, operatorShortName)
+    : value;
+}
+
+/** Whether the column the series summarizes can also be summarized with the operator. */
+export function canUseOperator(
+  base: SummaryBase,
+  value: SummaryValue | null,
+  operatorShortName: string,
+) {
+  return (
+    value?.type === "column" &&
+    canSummarize(base, value.column, operatorShortName)
+  );
+}
+
 // ── columns and matching ──
 
 /** A column's name with the table it comes from, e.g. "Product → Category". */
@@ -243,6 +362,7 @@ function getSeriesDefinition(
 export function getSeriesQuestion(
   series: BuiltSeries,
   breakouts: BreakoutDraft[],
+  view: CardView = DEFAULT_VIEW,
 ): Question | null {
   const definition = getSeriesDefinition(series, breakouts);
   if (definition == null) {
@@ -254,7 +374,82 @@ export function getSeriesQuestion(
     definition,
     outputFilters: [],
   };
-  return getSummaryQuestion(session);
+  const question = getSummaryQuestion(session);
+  return question == null
+    ? null
+    : question.setQuery(
+        withView(
+          question.query(),
+          series,
+          getTimeColumn(breakouts, series),
+          view,
+        ),
+      );
+}
+
+/** The series' column for the card's time grouping, if the card has one. */
+function getTimeColumn(breakouts: BreakoutDraft[], series: BuiltSeries) {
+  return (
+    breakouts
+      .map((breakout) => breakout.columns[series.id])
+      .find((column) => column != null && Lib.isTemporal(column)) ?? null
+  );
+}
+
+const RANGE_FILTERS: Record<
+  Exclude<TimeRange, "all">,
+  { value: number; unit: "day" | "month" | "year" }
+> = {
+  "past-30-days": { value: -30, unit: "day" },
+  "past-3-months": { value: -3, unit: "month" },
+  "past-12-months": { value: -12, unit: "month" },
+  // 0 stands for the current one: "this year"
+  "this-year": { value: 0, unit: "year" },
+};
+
+/** The series' query with the card's time unit on its date groupings, and only the dates shown. */
+function withView(
+  summaryQuery: Lib.Query,
+  { base: { stageIndex } }: BuiltSeries,
+  timeColumn: Lib.ColumnMetadata | null,
+  view: CardView,
+) {
+  let query = summaryQuery;
+  Lib.breakouts(summaryQuery, stageIndex).forEach((clause) => {
+    const column = Lib.breakoutColumn(query, stageIndex, clause);
+    if (
+      column == null ||
+      !Lib.isTemporalBucketable(query, stageIndex, column)
+    ) {
+      return;
+    }
+    const bucket = Lib.availableTemporalBuckets(query, stageIndex, column).find(
+      (bucket) =>
+        Lib.displayInfo(query, stageIndex, bucket).shortName === view.unit,
+    );
+    if (bucket != null) {
+      query = Lib.replaceClause(
+        query,
+        stageIndex,
+        clause,
+        Lib.withTemporalBucket(column, bucket),
+      );
+    }
+  });
+  if (timeColumn != null && view.range !== "all") {
+    query = Lib.filter(
+      query,
+      stageIndex,
+      Lib.relativeDateFilterClause({
+        column: timeColumn,
+        ...RANGE_FILTERS[view.range],
+        offsetUnit: null,
+        offsetValue: null,
+        options: {},
+      }),
+    );
+  }
+  return query;
 }
 
 export function getSeriesLabel(series: SeriesDraft) {
@@ -281,30 +476,25 @@ export function getUnmatchedBreakouts(
   return breakouts.filter((breakout) => breakout.columns[series.id] == null);
 }
 
-/** A grouping's name: the column of the first series that has one, with its unit ("…: Month"). */
+/**
+ * A grouping's name. Dates are "Time" whatever each series calls its column; anything else is
+ * named after the column of the first series that has one.
+ */
 export function getBreakoutLabel(draft: CardDraft, breakout: BreakoutDraft) {
-  for (const series of draft.series.filter(isBuiltSeries)) {
-    const column = breakout.columns[series.id];
-    if (column != null) {
-      const definition = dropOnWell(
-        series.base,
-        EMPTY_DEFINITION,
-        { kind: "column", column, label: "" },
-        "columns",
-      );
-      const dimension = definition.columns[0];
-      const labels = getItemLabels(
-        series.base,
-        definition,
-        buildSummaryQuery(series.base, definition),
-      );
-      return (
-        (dimension && labels.get(dimension.id)) ??
-        getColumnName(series.base, column)
-      );
-    }
+  const reference = findReference(draft, breakout);
+  if (reference == null) {
+    return t`Grouping`;
   }
-  return t`Grouping`;
+  return Lib.isTemporal(reference.column)
+    ? t`Time`
+    : getColumnName(reference.series.base, reference.column);
+}
+
+export function hasTimeBreakout(draft: CardDraft) {
+  return draft.breakouts.some((breakout) => {
+    const reference = findReference(draft, breakout);
+    return reference != null && Lib.isTemporal(reference.column);
+  });
 }
 
 // ── changes ──
@@ -325,6 +515,7 @@ export function addSeries(draft: CardDraft, series: SeriesDraft): CardDraft {
     return { ...draft, series: [...draft.series, series] };
   }
   return {
+    ...draft,
     series: [...draft.series, series],
     breakouts: draft.breakouts.map((breakout) => {
       const reference = findReference(draft, breakout);
@@ -342,6 +533,7 @@ export function addSeries(draft: CardDraft, series: SeriesDraft): CardDraft {
 
 export function removeSeries(draft: CardDraft, seriesId: string): CardDraft {
   return {
+    ...draft,
     series: draft.series.filter((series) => series.id !== seriesId),
     breakouts: draft.breakouts.map((breakout) => {
       const { [seriesId]: _removed, ...columns } = breakout.columns;
@@ -411,4 +603,11 @@ export function setBreakoutColumn(
         : breakout,
     ),
   };
+}
+
+export function setView(
+  draft: CardDraft,
+  change: Partial<CardView>,
+): CardDraft {
+  return { ...draft, view: { ...draft.view, ...change } };
 }

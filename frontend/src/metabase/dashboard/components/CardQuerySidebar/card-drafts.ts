@@ -21,6 +21,10 @@ export function rememberCardDraft(dashcardId: DashCardId, draft: CardDraft) {
   listeners.forEach((listener) => listener());
 }
 
+export function getRememberedCardDraft(dashcardId: DashCardId) {
+  return drafts.get(dashcardId);
+}
+
 /** The series and groupings last edited on a dashboard card, if any were in this session. */
 export function useRememberedCardDraft(dashcardId: DashCardId) {
   return useSyncExternalStore(subscribe, () => drafts.get(dashcardId));
