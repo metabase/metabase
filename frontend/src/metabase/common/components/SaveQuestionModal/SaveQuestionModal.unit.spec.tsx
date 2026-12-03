@@ -13,6 +13,7 @@ import {
   setupDatabasesEndpoints,
   setupLibraryEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupUnauthorizedCollectionEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
@@ -104,8 +105,11 @@ const setup = async (
     personalCollectionItems = [],
     recentSelections = [],
     pickerRecentItems = [],
+    hasRootCollectionAccess = true,
   }: {
     collectionEndpoints?: CollectionEndpoints;
+    /** Without access, the API answers 403 for the root collection */
+    hasRootCollectionAccess?: boolean;
     createError?: unknown;
     personalCollectionItems?: CollectionItem[];
     recentSelections?: RecentItem[];
@@ -123,6 +127,10 @@ const setup = async (
   );
   const onSaveMock = jest.fn(() => Promise.resolve());
   const onCloseMock = jest.fn();
+
+  if (!hasRootCollectionAccess) {
+    setupUnauthorizedCollectionEndpoints(ROOT_TEST_COLLECTION);
+  }
 
   if (collectionEndpoints) {
     setupCollectionByIdEndpoint({
@@ -1089,7 +1097,7 @@ describe("SaveQuestionModal", () => {
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     });
 
-    it("should not allow overwriting when user does not have curate permission on collection (metabase#20717)", async () => {
+    it("should not allow overwriting, nor saving to the original collection, when user does not have curate permission on it (metabase#20717, metabase#22727)", async () => {
       const originalQuestion = getQuestion({
         isSaved: true,
         name: "Beautiful Orders",
@@ -1104,6 +1112,13 @@ describe("SaveQuestionModal", () => {
       expect(
         screen.queryByText(/Replace original question, ".*"/),
       ).not.toBeInTheDocument();
+
+      // The original question is in "Our analytics", where the user can only
+      // view, so the new question goes to the personal collection (metabase#22727)
+      await waitFor(() =>
+        expect(saveLocDropdown()).toHaveTextContent(BOBBY_TEST_COLLECTION.name),
+      );
+      expect(saveLocDropdown()).not.toHaveTextContent("Our analytics");
     });
 
     it("should not render empty content when render happens after question is saved (metabase#45416)", async () => {
@@ -1118,6 +1133,35 @@ describe("SaveQuestionModal", () => {
 
       // verify that modal still has content
       expect(screen.getByText(/replace or save as new/i)).toBeInTheDocument();
+    });
+  });
+
+  describe("without access to the root collection", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("should not show the root collection name in the save location picker without access to it (metabase#23981)", async () => {
+      mockGetBoundingClientRect();
+      await setup(getQuestion(), null, { hasRootCollectionAccess: false });
+
+      await waitFor(() =>
+        expect(saveLocDropdown()).toHaveTextContent(BOBBY_TEST_COLLECTION.name),
+      );
+      await userEvent.click(saveLocDropdown());
+
+      const picker = await screen.findByRole("dialog", {
+        name: /Select a collection/,
+      });
+      expect(await within(picker).findByText("Collections")).toBeVisible();
+      expect(
+        within(picker).queryByText("Our analytics"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(within(picker).getByText("Collections"));
+      expect(
+        within(picker).getByRole("button", { name: "Select this collection" }),
+      ).toBeDisabled();
     });
   });
 
