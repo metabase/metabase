@@ -2,8 +2,8 @@
   "Hook for `mu/defn`. It runs the dynamic-var check of every def-like form, and `:metabase/mu-defn-schemas`: a public
   `mu/defn` must give a schema for its result (`:-` after the name) and for each argument (`:-` after the binding).
 
-  `:metabase/mu-defn-schemas` is off by default. A namespace group turns it on in `.clj-kondo/config.edn`, for code
-  whose public functions must all state their contract."
+  `:metabase/mu-defn-schemas` has no level in the top-level `:linters`, so it is off. A namespace group turns it on in
+  `:config-in-ns` of `.clj-kondo/config.edn`, for code whose public functions must all state their contract."
   (:require
    [clj-kondo.hooks-api :as hooks]
    [hooks.clojure.core.def :as def]))

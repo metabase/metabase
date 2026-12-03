@@ -72,8 +72,6 @@
   :metabase/mbql-query-first-arg                             {:level :warning}
   :metabase/missing-test-expr-requires-in-cljs               {:level :warning}
   :metabase/modules                                          {:level :warning} ; more config in `.clj-kondo/config/modules/config.edn`
-  ;; on only for the namespace groups that turn it on in `:config-in-ns` (`doctor-namespaces`)
-  :metabase/mu-defn-schemas                                  {:level :off}
   :metabase/namespace-name                                   {:level :warning}
   :metabase/no-jsqlparser-imports                            {:level :warning}
   :metabase/prefer-with-dynamic-fn-redefs                    {:level :warning}
