@@ -34,7 +34,6 @@ import {
   getCollectionName,
   getEnforcedSandboxes,
   getImpersonations,
-  getSharedValue,
   getSourceText,
   getSqlGroupReason,
   getTablesWithStatus,
@@ -592,8 +591,13 @@ function DashboardDownloadCard({
   if (cards.length === 0 && databases.length === 0) {
     return null;
   }
-  const getKindValue = (items: { value: string }[]) =>
-    isRefused ? "no" : getSharedValue(items.map((item) => item.value));
+  const getKindValue = (items: { value: string }[]) => {
+    if (isRefused) {
+      return "no";
+    }
+    const values = new Set(items.map((item) => item.value));
+    return values.size === 1 ? items[0].value : null;
+  };
   const isRefusedAbove = (items: { value: string }[]) =>
     isRefused && items.some((item) => item.value !== "no");
   const sqlCount = databases.reduce(

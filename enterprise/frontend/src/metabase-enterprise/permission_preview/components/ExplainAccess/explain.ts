@@ -205,11 +205,6 @@ export function usesSql(reasons: PermissionDebugReasons) {
   return (reasons["sql-cards"] ?? []).length > 0;
 }
 
-/** The value every one of `values` has, or null when they differ */
-export function getSharedValue(values: string[]) {
-  return new Set(values).size === 1 ? values[0] : null;
-}
-
 /**
  * Whether `table` sets a question's download at `level`: its level is `level`,
  * and it is the question's only table or the question's tables differ in level
