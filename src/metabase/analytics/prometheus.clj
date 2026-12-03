@@ -940,6 +940,20 @@
    (prometheus/counter :metabase-sync/failures
                        {:description "Number of sync operation failures."
                         :labels [:driver]})
+   (prometheus/counter :metabase-sync/step-query-rows
+                       {:description "Number of rows that the warehouse queries of sync steps returned."
+                        :labels [:driver :step]})
+   ;; its `_count` is the number of queries, so there is no counter of its own for them
+   (prometheus/histogram :metabase-sync/step-query-duration-ms
+                         {:description "Duration in milliseconds of each warehouse query of a sync step, to the end of its rows."
+                          :labels [:driver :step]
+                          :buckets [1000 30000 300000]})
+   (prometheus/counter :metabase-sync/catalog-reads
+                       {:description "Number of catalog reads (tables, fields, indexes, nested fields) that sync made."
+                        :labels [:driver :read]})
+   (prometheus/counter :metabase-sync/catalog-read-ms
+                       {:description "Total duration in milliseconds of the catalog reads that sync made."
+                        :labels [:driver :read]})
    (prometheus/counter :metabase-api/unhandled-errors
                        {:description "Number of unhandled API errors (500s without explicit status code)."})
    (prometheus/counter :metabase-frontend/errors
