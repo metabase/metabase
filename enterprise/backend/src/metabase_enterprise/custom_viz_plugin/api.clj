@@ -48,8 +48,8 @@
     tempfile))
 
 (defn- check-identifier-free!
-  "Throw a 400 when a plugin already has `identifier`, or has it in another case: a repository names a plugin's
-   directory by its identifier, and case-insensitive filesystems would merge the two."
+  "Throw a 400 when a plugin already has `identifier`, or has it in another case: identifiers are unique ignoring
+   case."
   [identifier]
   (cache/check-identifier-free!
    identifier nil (format "A custom visualization with identifier \"%s\" already exists." identifier)))
