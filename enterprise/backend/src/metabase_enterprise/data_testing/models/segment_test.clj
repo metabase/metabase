@@ -40,7 +40,8 @@
   :model/Segment)
 
 (t2/deftransforms :model/SegmentTest
-  {:inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
+  {:now          data-testing.models/now-column
+   :inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
    :expectations (data-testing.util/json-column ::data-testing.schema/expectations)})
 
 (methodical/defmethod t2/batched-hydrate [:model/SegmentTest :last_run]
@@ -102,8 +103,8 @@
     (data-testing.subject.segment/check-testable)))
 
 (mu/defn validate-test :- :nil
-  "Throws the typed refusal of a test of the Segment `segment-id` with the inputs and expectations of `definition`
-  that could not run."
+  "Throws the typed refusal of a test of the Segment `segment-id` with the inputs, expectations and `now` of
+  `definition` that could not run."
   [segment-id :- ::lib.schema.id/segment
    definition :- ::data-testing.runner/definition]
   (data-testing.runner/validate-test :segment (testable-segment segment-id) definition))
@@ -160,7 +161,7 @@
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 
 (def ^:private revision-columns
-  [:segment_id :name :description :inputs :expectations])
+  [:segment_id :name :description :now :inputs :expectations])
 
 (defn- revert-segment-test!
   [id _user-id snapshot]
@@ -187,7 +188,8 @@
    :delete!             delete-segment-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:segment_id (serialization/fk-transform :model/Segment)
-                         :creator_id serialization/user-transform}
+                         :creator_id serialization/user-transform
+                         :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/segment-test-storage-paths
    :import-dependencies data-testing.serialization/segment-test-import-dependencies})
 
@@ -205,6 +207,6 @@
    :revert!       revert-segment-test!})
 
 (defmethod audit/spec :model/SegmentTest [_model]
-  {:track          [:segment_id :name :description]
+  {:track          [:segment_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})
