@@ -74,10 +74,10 @@
 ;;; ------------------------------------------------ add-insert-clause ------------------------------------------------
 
 (defn- parse-one-nonempty
-  "[[ast/parse-one]] of `sql` with its empty statements dropped (stray semicolons, and a comment after the final
-  semicolon): the one statement, or a Block of the statements when several are left. Throws an [[ast/python-error]]
-  named `ParseError`, an `ExceptionInfo` and not the parser's `ParseError` class, when none is left.
-  Port of `_parse_one_nonempty`."
+  "[[ast/parse-one]] of `sql` with its empty statements dropped (stray semicolons, and the comments the parser
+  attaches to a semicolon): the one statement, or a Block of the statements when several are left. Throws an
+  [[ast/python-error]] named `ParseError`, an `ExceptionInfo` and not the parser's `ParseError` class, when none is
+  left. Port of `_parse_one_nonempty`."
   [sql dialect]
   (let [stmts (ast/nonempty-statements (ast/parse sql dialect))]
     (case (count stmts)
@@ -87,9 +87,9 @@
 
 (defn add-insert-clause
   "`sql`, a query, as `INSERT INTO table-name <query>`. Any WITH clause of the query goes before INSERT INTO. Empty
-  statements around the query are skipped: stray semicolons (`;WITH ...`), and a comment after the final semicolon,
-  which is dropped (`SELECT ...; -- done`). SQL with more than one non-empty statement is an error.
-  Port of `add_insert_clause`."
+  statements around the query are skipped: stray semicolons (`;WITH ...`), and the comments the parser attaches to a
+  semicolon, which are dropped, such as a comment after the final semicolon (`SELECT ...; -- done`) or before a
+  leading semicolon. SQL with more than one non-empty statement is an error. Port of `add_insert_clause`."
   [dialect sql table-name]
   (let [stmt (parse-one-nonempty sql dialect)]
     (when-not (instance? Expressions$Query stmt)
