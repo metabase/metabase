@@ -6,7 +6,7 @@ import { getPillToken } from "../../nodes/nodes";
 import { isPillNode } from "../../nodes/types";
 import { editPill } from "../actions";
 import { placeCaretInField } from "../layout";
-import type { DraftStep } from "../types";
+import { isDraftStep } from "../types";
 
 export const getClickedField = ({ target }: MouseEvent) => {
   const value =
@@ -18,12 +18,10 @@ export const getClickedField = ({ target }: MouseEvent) => {
   return [...root.querySelectorAll("[data-part=value]")].indexOf(value);
 };
 
-const PARTS: DraftStep[] = ["column", "operator", "value"];
-
 const getClickedPart = ({ target }: MouseEvent) => {
   const element = target instanceof Element ? target : null;
   const part = element?.closest("[data-part]")?.getAttribute("data-part");
-  return PARTS.find((step) => step === part) ?? null;
+  return isDraftStep(part) ? part : null;
 };
 
 export const createDraftClick = <F>(context: ExtensionContext<F>) =>

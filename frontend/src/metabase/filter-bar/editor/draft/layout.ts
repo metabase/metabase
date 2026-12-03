@@ -13,21 +13,17 @@ import {
   rangeAndContent,
   valueContent,
 } from "../nodes/nodes";
-import {
-  type DraftNode,
-  isColumnNode,
-  isOperatorNode,
-  isValueNode,
-} from "../nodes/types";
+import type { DraftNode } from "../nodes/types";
 
 import { findDraftAt, getInputs, readDraft } from "./read";
-import type {
-  ColumnPart,
-  DraftLayout,
-  DraftParts,
-  DraftPos,
-  DraftStep,
-  ValuesPart,
+import {
+  type ColumnPart,
+  type DraftLayout,
+  type DraftParts,
+  type DraftPos,
+  type DraftStep,
+  type ValuesPart,
+  isDraftStep,
 } from "./types";
 
 const buildValuesPart = ({
@@ -186,25 +182,13 @@ export const setDraftValues = (
     "value",
   );
 
-const getPartStep = (node: PmNode): DraftStep | null => {
-  if (isColumnNode(node)) {
-    return "column";
-  }
-  if (isOperatorNode(node)) {
-    return "operator";
-  }
-  return isValueNode(node) ? "value" : null;
-};
-
 export const editClickedPart = (
   editor: Editor,
   node: PmNode,
   nodePos: number,
 ) => {
-  const step = getPartStep(node);
-  const draft = step
-    ? findDraftAt(editor.state.doc.resolve(nodePos))
-    : undefined;
+  const step = isDraftStep(node.type.name) ? node.type.name : null;
+  const draft = findDraftAt(editor.state.doc.resolve(nodePos));
   if (!step || !draft) {
     return false;
   }

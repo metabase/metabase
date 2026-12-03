@@ -18,6 +18,11 @@ export type ExternalEditorRequest<F> = (
 
 export type DraftStep = "column" | "operator" | "value";
 
+const DRAFT_STEPS: readonly DraftStep[] = ["column", "operator", "value"];
+
+export const isDraftStep = (value: unknown): value is DraftStep =>
+  DRAFT_STEPS.some((step) => step === value);
+
 export type ColumnPart = {
   type: "column";
   column: FilterColumn;
