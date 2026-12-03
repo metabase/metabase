@@ -396,7 +396,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "ansi-regex": "5.0.1",
-    "cross-spawn": "^7.0.5",
+    "cross-spawn": "^7.1.2",
     "csstype": "^3.2.3",
     "debug": "^4.3.4",
     "esbuild": "^0.28.1",
