@@ -730,6 +730,8 @@ describe("scenarios > dashboard > title drill", () => {
         const cardQueryUrl = `/api/dashboard/${this.dashboardId}/dashcard/*/card/${this.cardId}/query`;
 
         cy.log("as a user with access to underlying data");
+        // Park the cursor off the grid, so only the mouseover below computes the title's href.
+        cy.get("body").realHover({ position: "topLeft" });
         cy.intercept("POST", cardQueryUrl).as("cardQuery");
         H.visitDashboard(this.dashboardId);
         cy.wait("@cardQuery");
@@ -757,6 +759,8 @@ describe("scenarios > dashboard > title drill", () => {
         cy.title().should("eq", "GUI Question · Metabase");
 
         cy.log("as a user without access to underlying data");
+        // Park the cursor off the grid, so only the mouseover below computes the title's href.
+        cy.get("body").realHover({ position: "topLeft" });
         cy.signIn("nodata");
         cy.intercept("POST", cardQueryUrl).as("nodataCardQuery");
         H.visitDashboard(this.dashboardId);
@@ -885,6 +889,8 @@ describe("scenarios > dashboard > title drill", () => {
 
     it("should lead you to a table question with filtered ID (metabase#17213)", () => {
       const productRecordId = 3;
+      // Park the cursor off the grid, so only the mouseover below computes the title's href.
+      cy.get("body").realHover({ position: "topLeft" });
       H.visitDashboard("@dashboardId", { params: { id: productRecordId } });
 
       H.getDashboardCard()

@@ -1,12 +1,10 @@
 import { useCallback, useMemo } from "react";
-import { t } from "ttag";
 
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
 } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { Loader } from "metabase/ui";
 import type { DashboardCard } from "metabase-types/api";
 
 import { useDashboardStableContext } from "../../../context";
@@ -74,13 +72,11 @@ export const Grid = ({
 
   const isEmpty = !dashboardHasCards || (dashboardHasCards && !tabHasCards);
 
-  if (!dashboard) {
+  // Keep the skeleton visible while `dashboard` is absent or `fetchDashboard`
+  // is still waiting on `query_metadata`, avoiding a blank/spinner flash
+  // between `dashboardLayoutFetched` and `fetchDashboard.fulfilled`.
+  if (!dashboard || isLoadingWithoutCards) {
     return <DashboardGridSkeleton dashboardId={dashboardId} />;
-  }
-
-  // Only a refetch of a dashboard that's already open gets here.
-  if (isLoadingWithoutCards) {
-    return <Loader size="lg" label={t`Loading…`} />;
   }
 
   if (isEmpty) {

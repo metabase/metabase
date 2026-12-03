@@ -230,6 +230,7 @@ async function setup(options: Options = {}) {
 describe("DashboardApp", () => {
   afterEach(() => {
     jest.clearAllMocks();
+    window.sessionStorage.clear();
   });
 
   describe("beforeunload events", () => {
