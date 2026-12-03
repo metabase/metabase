@@ -355,6 +355,8 @@
         ;; instance that doesn't run evals gets the same refusal, so nobody can tell it exists.
         _          (when-not (profiles/profile-available? (keyword profile-id))
                      (throw (ex-info (tru "Unknown profile") {:status-code 400 :profile-id profile-id})))
+        ;; The agent loop makes this check too; this one refuses before the turn is saved.
+        _          (profiles/check-superuser-profile! (keyword profile-id))
         ;; Only allow debug mode in dev — never in production
         debug?     (and config/is-dev? (boolean debug))
         hostname   (analytics.core/extract-hostname (:origin request-info))
