@@ -132,7 +132,7 @@
                      (into #{} (comp (filter #(= :metabase-search/stage-duration-ms (first %)))
                                      (map #(get-in % [1 :stage])))
                            @observed)))
-              (is (= {"query" 4, "rank" 4, "page" 2, "model-set" 1, "request" 2}
+              (is (= {"query" 4, "rank" 4, "page" 2, "request" 2}
                      (into {} (comp (filter #(= :metabase-search/stage-rows (first %)))
                                     (map (fn [[_ labels rows]] [(:stage labels) rows])))
                            @observed)))
