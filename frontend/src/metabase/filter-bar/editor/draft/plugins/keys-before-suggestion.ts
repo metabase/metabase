@@ -1,18 +1,12 @@
 import { type Editor, Extension } from "@tiptap/core";
-import { Plugin } from "@tiptap/pm/state";
 
 import type { ExtensionContext } from "../../extensions";
-import { getPillToken } from "../../nodes/nodes";
-import { isPillNode } from "../../nodes/types";
 import {
   advanceValues,
   commitDraft,
-  editPill,
   editSelectedPill,
   removeLastValue,
 } from "../actions";
-import { getClickedField, getClickedPart } from "../clicked-field";
-import { placeCaretInField } from "../layout";
 import { findDraftAt, readDraft } from "../read";
 
 import { finishPartEdit } from "./keys";
@@ -43,28 +37,4 @@ export const createDraftKeysBeforeSuggestion = <F>(
       ",": ({ editor }) => advanceValues(context, editor, ","),
       Tab: ({ editor }) => advanceValues(context, editor, "Tab"),
     }),
-    addProseMirrorPlugins() {
-      const { editor } = this;
-      return [
-        new Plugin({
-          props: {
-            handleClickOn: (_, __, node, nodePos, event) => {
-              const token = isPillNode(node) ? getPillToken<F>(node) : null;
-              const isOpaque = token !== null && token.content.type !== "parts";
-              const part = getClickedPart(event);
-              const isPartClick = token !== null && part !== null;
-              if (!isOpaque && !isPartClick) {
-                return false;
-              }
-              const field = getClickedField(event);
-              editPill(context, editor, nodePos, part ?? "value");
-              if (field !== null) {
-                placeCaretInField(editor, field);
-              }
-              return true;
-            },
-          },
-        }),
-      ];
-    },
   });

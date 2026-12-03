@@ -8,7 +8,7 @@ export {
   tokensToContent,
   replaceDocument,
 } from "./document";
-export { getClickedField } from "./draft/clicked-field";
+export { getClickedField } from "./draft/plugins/click";
 export { editClickedPart, placeCaretInField } from "./draft/layout";
 export { findDraftStartingAt, readDraft } from "./draft/read";
 export type {
