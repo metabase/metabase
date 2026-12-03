@@ -83,20 +83,24 @@
 
 (deftest catalog-reads-are-prometheus-metrics-test
   (testing "the catalog reads of sync are Prometheus metrics, by driver and read"
-    (mt/with-prometheus-system! [_ system]
-      (let [database (driver.u/lib-database (mt/id))
-            table    (t2/select-one :model/Table :id (mt/id :venues))]
+    ;; outside the system, so that the sync that creates the test database is not counted
+    (let [database (driver.u/lib-database (mt/id))
+          table    (t2/select-one :model/Table :id (mt/id :venues))]
+      (mt/with-prometheus-system! [_ system]
         (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
         (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
         (let [labels {:driver "h2" :read "describe-table-fields"}]
           (is (= 2.0 (mt/metric-value system :metabase-sync/catalog-reads labels)))
-          (is (=? {:count 2.0} (mt/metric-value system :metabase-sync/catalog-read-duration-ms labels))))))))
+          (testing "the time of the reads is a total in a counter, not a histogram"
+            (is (number? (mt/metric-value system :metabase-sync/catalog-read-ms labels)))
+            (is (nil? (mt/metric-value system :metabase-sync/catalog-read-duration-ms labels)))))))))
 
 (deftest describe-database-is-not-a-catalog-read-metric-test
   (testing "the table list can be a reducible that the sync-tables step reads while it writes, so it has no metric of its own"
-    (mt/with-prometheus-system! [_ system]
-      (fetch-metadata/db-metadata (driver.u/lib-database (mt/id)))
-      (is (zero? (or (mt/metric-value system :metabase-sync/catalog-reads {:driver "h2" :read "describe-database"}) 0))))))
+    (let [database (driver.u/lib-database (mt/id))]
+      (mt/with-prometheus-system! [_ system]
+        (fetch-metadata/db-metadata database)
+        (is (zero? (or (mt/metric-value system :metabase-sync/catalog-reads {:driver "h2" :read "describe-database"}) 0)))))))
 
 (deftest nested-field-search-is-counted-test
   (testing "the field sync step says in how many tables it searched for nested field columns"

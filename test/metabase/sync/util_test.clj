@@ -191,9 +191,10 @@
                                                                      (qp/process-query (lib/limit venues 3))
                                                                      (qp/process-query (lib/limit venues 2))
                                                                      {:total-tables 1}))])
-        (is (= 2.0 (mt/metric-value system :metabase-sync/step-queries labels)))
-        (is (= 5.0 (mt/metric-value system :metabase-sync/step-query-rows labels)))
-        (is (=? {:count 2.0} (mt/metric-value system :metabase-sync/step-query-duration-ms labels)))))))
+        (testing "the histogram counts the queries, so there is no counter of its own for them"
+          (is (=? {:count 2.0} (mt/metric-value system :metabase-sync/step-query-duration-ms labels)))
+          (is (nil? (mt/metric-value system :metabase-sync/step-queries labels))))
+        (is (= 5.0 (mt/metric-value system :metabase-sync/step-query-rows labels)))))))
 
 (deftest call-stats-on-tracing-span-test
   (testing "the call counters of a step are attributes of its tracing span"

@@ -676,7 +676,6 @@
             (swap! counters #(merge-with + % {:query-calls   1
                                               :query-rows    @rows
                                               :query-call-ms ms}))
-            (analytics/inc! :metabase-sync/step-queries labels)
             (analytics/inc! :metabase-sync/step-query-rows labels @rows)
             (analytics/observe! :metabase-sync/step-query-duration-ms labels ms)))))))
 
@@ -690,7 +689,8 @@
 
   The catalog reads of a step are tracing spans of their own (`sync.catalog.*`). The counters also become attributes
   of the tracing span of the step, `:sync/query-calls` and so on, and Prometheus metrics by driver and `step-name`
-  (`metabase-sync/step-queries` and so on)."
+  (`metabase-sync/step-query-duration-ms`, whose count is the number of queries, and
+  `metabase-sync/step-query-rows`)."
   [step-name thunk]
   (let [counters (atom {})
         result   (binding [qp.pipeline/*execute* (counting-execute step-name counters qp.pipeline/*execute*)]

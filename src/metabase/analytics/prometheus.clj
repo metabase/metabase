@@ -926,23 +926,20 @@
    (prometheus/counter :metabase-sync/failures
                        {:description "Number of sync operation failures."
                         :labels [:driver]})
-   (prometheus/counter :metabase-sync/step-queries
-                       {:description "Number of warehouse queries that sync steps ran through the query processor."
-                        :labels [:driver :step]})
    (prometheus/counter :metabase-sync/step-query-rows
                        {:description "Number of rows that the warehouse queries of sync steps returned."
                         :labels [:driver :step]})
+   ;; its `_count` is the number of queries, so there is no counter of its own for them
    (prometheus/histogram :metabase-sync/step-query-duration-ms
                          {:description "Duration in milliseconds of each warehouse query of a sync step, to the end of its rows."
                           :labels [:driver :step]
-                          :buckets [10 50 100 500 1000 5000 10000 30000 60000 300000]})
+                          :buckets [100 1000 5000 30000 60000 300000]})
    (prometheus/counter :metabase-sync/catalog-reads
                        {:description "Number of catalog reads (tables, fields, indexes, nested fields) that sync made."
                         :labels [:driver :read]})
-   (prometheus/histogram :metabase-sync/catalog-read-duration-ms
-                         {:description "Duration in milliseconds of each catalog read that sync made."
-                          :labels [:driver :read]
-                          :buckets [10 50 100 500 1000 5000 10000 30000 60000 300000]})
+   (prometheus/counter :metabase-sync/catalog-read-ms
+                       {:description "Total duration in milliseconds of the catalog reads that sync made."
+                        :labels [:driver :read]})
    (prometheus/counter :metabase-api/unhandled-errors
                        {:description "Number of unhandled API errors (500s without explicit status code)."})
    (prometheus/counter :metabase-frontend/errors

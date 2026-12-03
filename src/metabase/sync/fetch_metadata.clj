@@ -72,7 +72,7 @@
 (defn- do-catalog-read
   "Call `thunk`, a catalog read named `read-name` on `driver`, in a tracing span `sync.catalog.<read-name>` with
   `span-attrs`, and add it to the Prometheus metrics `metabase-sync/catalog-reads` and
-  `metabase-sync/catalog-read-duration-ms`, whether it succeeds or throws."
+  `metabase-sync/catalog-read-ms`, whether it succeeds or throws."
   [driver read-name span-attrs thunk]
   (let [timer (u/start-timer)]
     (try
@@ -81,7 +81,7 @@
       (finally
         (let [labels {:driver (name driver) :read read-name}]
           (analytics/inc! :metabase-sync/catalog-reads labels)
-          (analytics/observe! :metabase-sync/catalog-read-duration-ms labels (u/since-ms timer)))))))
+          (analytics/inc! :metabase-sync/catalog-read-ms labels (u/since-ms timer)))))))
 
 (mu/defn db-metadata :- i/DatabaseMetadata
   "Get basic Metadata about a `database` and its Tables. Doesn't include information about the Fields.
