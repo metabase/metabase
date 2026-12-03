@@ -155,6 +155,21 @@ describe("rewriteMarkdown", () => {
     expect([...missed]).toEqual(["docs/questions/images/a.png"]);
   });
 
+  it.each([
+    "![D](./images/a.png#gh-dark-mode-only 'Title')",
+    "![D](./images/a.png#gh-dark-mode-only (Title))",
+    "![D][d]\n\n[d]: ./images/a.png#gh-dark-mode-only",
+    '<img src="./images/a.png#gh-light-mode-only">',
+  ])("reports a themed image it can't wrap: %s", (markdown) => {
+    const { used, missed } = rewriteMarkdown(
+      markdown,
+      "docs/questions/page.md",
+      urls,
+    );
+    expect([...used]).toEqual(["docs/questions/images/a.png"]);
+    expect([...missed]).toEqual(["docs/questions/images/a.png"]);
+  });
+
   it("doesn't wrap an image that's already linked", () => {
     const { text } = rewriteMarkdown(
       "[![D](./images/a.png)](./images/a.png#gh-dark-mode-only)",

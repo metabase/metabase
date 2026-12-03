@@ -62,7 +62,14 @@ export function rewriteMarkdown(
   const urls = new Set(urlByRepoPath.values());
   const wrapped = rewritten.replace(
     /(?<!\[)!\[((?:[^[\]]|\[[^\]]*\])*)\]\(([^\s)#?]+)(\?[^\s)#]*)?(#gh-(?:dark|light)-mode-only)(\s+"[^"]*")?\)/g,
-    (match, alt: string, url: string, query = "", suffix: string, title = "") =>
+    (
+      match,
+      alt: string,
+      url: string,
+      query = "",
+      suffix: string,
+      title = "",
+    ) =>
       urls.has(url)
         ? `[![${alt}](${url}${query}${title})](${url}${query}${suffix})`
         : match,
@@ -74,6 +81,23 @@ export function rewriteMarkdown(
       .filter(({ url }) => url)
       .map(({ target }) => target),
   );
+  // A themed image the wrap skipped would show in both themes on GitHub.
+  const targetByUrl = new Map(
+    [...urlByRepoPath].map(([target, url]) => [url, target]),
+  );
+  const themed = String.raw`(https://cdn\.metabase\.com/[^\s"'()?#]+)[^\s"')]*#gh-(?:dark|light)-mode-only`;
+  for (const form of [
+    String.raw`(?<!\[)!\[(?:[^[\]]|\[[^\]]*\])*\]\(`,
+    String.raw`^ {0,3}\[[^\]]+\]:[ \t]*`,
+    String.raw`<img\s[^>]*?\bsrc\s*=\s*["']`,
+  ]) {
+    for (const [, url] of wrapped.matchAll(new RegExp(form + themed, "gim"))) {
+      const target = targetByUrl.get(url);
+      if (target) {
+        missed.add(target);
+      }
+    }
+  }
   return {
     text: wrapped.replace(/\0(\d+)\0/g, (_, i) => code[Number(i)]),
     used,
