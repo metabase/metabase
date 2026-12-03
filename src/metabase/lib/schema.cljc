@@ -851,8 +851,9 @@
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:habit.active {:optional true} [:map
-                                    [:name :string]
-                                    [:conditions [:sequential {:min 1}
-                                                  ::expression/boolean]]]]
+   [:habit.active {:optional true} [:maybe [:map
+                                            [:name :string]
+                                            [:conditions [:sequential {:min 1}
+                                                          ::expression/boolean]]]]]
+   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
    [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]])
