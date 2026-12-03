@@ -25,7 +25,8 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [methodical.core :as methodical])
+   [methodical.core :as methodical]
+   [toucan2.realize :as t2.realize])
   (:import
    (java.time OffsetDateTime)))
 
@@ -82,7 +83,9 @@
         percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
         scorers     (search.scoring/scorers search-ctx percentiles)]
     (->> (search.instrumentation/with-stage search-ctx :query
-           #(search.db/scored-search-rows table search-ctx search-string scorers))
+           #(into []
+                  (comp (take search.config/*db-max-results*) (map t2.realize/realize))
+                  (search.db/scored-search-rows table search-ctx search-string scorers)))
          (map (partial rehydrate weights (keys scorers))))))
 
 (defn- results
