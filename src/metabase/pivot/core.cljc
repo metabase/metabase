@@ -72,17 +72,21 @@
 (defn split-pivot-data
   "Pulls apart different aggregations that were packed into one result set returned from the QP.
   The pivot-grouping column indicates which breakouts were used to compute a given row. We used that column
-  to split apart the data and convert field refs to indices"
+  to split apart the data and convert field refs to indices. Without that column every row is a primary row."
   [data]
   (let [group-index   (u/index-of pivot-group-column? (:cols data))
         columns       (columns-without-pivot-group (:cols data))
         breakouts     (filter #(= (keyword (:source %)) :breakout) columns)
         num-breakouts (count breakouts)
-        pivot-data    (->> (:rows data)
-                           (group-by #(nth % group-index))
-                           (m/map-kv #(process-grouped-rows %1 %2 group-index num-breakouts)))]
+        primary-key   (vec (range num-breakouts))
+        pivot-data    (if group-index
+                        (->> (:rows data)
+                             (group-by #(nth % group-index))
+                             (m/map-kv #(process-grouped-rows %1 %2 group-index num-breakouts)))
+                        (cond-> {}
+                          (seq (:rows data)) (assoc primary-key (vec (:rows data)))))]
     {:pivot-data pivot-data
-     :primary-rows-key (vec (range num-breakouts))
+     :primary-rows-key primary-key
      :columns columns}))
 
 (defn- get-subtotal-values
