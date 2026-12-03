@@ -34,7 +34,6 @@ import {
   MIN_ROW_HEIGHT,
 } from "metabase/utils/dashboard_grid";
 import LegendS from "metabase/visualizations/components/Legend.module.css";
-import type { DirectEditorAnchor } from "metabase/visualizer/components/VisualizationEditor/DirectEditor";
 import {
   VisualizationEditorModal,
   type VisualizationEditorMode,
@@ -107,8 +106,6 @@ interface DashboardGridInnerState {
     dashcardId: number;
     state: VisualizerVizDefinition;
     mode: VisualizationEditorMode;
-    /** PROTOTYPE: where the card was clicked */
-    anchor?: DirectEditorAnchor;
     /** PROTOTYPE: a question dropped on the card, to combine with it */
     combineQuestion?: DraggedQuestion;
   };
@@ -486,14 +483,12 @@ class DashboardGridInner extends Component<
     dashcard: BaseDashboardCard,
     initialState: VisualizerVizDefinition,
     mode: VisualizationEditorMode,
-    anchor?: DirectEditorAnchor,
   ) => {
     this.setState({
       visualizerModalStatus: {
         dashcardId: dashcard.id,
         state: initialState,
         mode,
-        anchor,
       },
     });
 
@@ -630,15 +625,13 @@ class DashboardGridInner extends Component<
 
     return (
       <VisualizationEditorModal
-        // PROTOTYPE: in the "Inspector" version the dashboard stays usable, so
-        // the editor can be opened for another card while it is open; the key
-        // starts it again for that card
+        // PROTOTYPE: the dashboard stays usable next to the sidebar, so another
+        // card can be selected while the editor is open; the key starts the
+        // editor again for that card
         key={`${visualizerModalStatus.dashcardId}-${visualizerModalStatus.mode}`}
-        mode={visualizerModalStatus.mode}
         initialState={visualizerModalStatus.state}
         dashboardId={this.props.dashboard.id}
         dashcardId={visualizerModalStatus.dashcardId}
-        anchor={visualizerModalStatus.anchor}
         combineCardId={visualizerModalStatus.combineQuestion?.cardId}
         closeRequestCount={this.state.editorCloseRequestCount}
         onCombineFailed={this.onCombineFailed}

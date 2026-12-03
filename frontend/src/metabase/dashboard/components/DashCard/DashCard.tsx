@@ -33,10 +33,6 @@ import { Box } from "metabase/ui";
 import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import type { CardSlownessStatus } from "metabase/visualizations/types";
-import {
-  type DirectEditorAnchor,
-  getClickedSeries,
-} from "metabase/visualizer/components/VisualizationEditor/DirectEditor";
 import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
 import { isNumberChart } from "metabase/visualizer/components/VisualizationEditor/card-axis";
 import {
@@ -120,8 +116,6 @@ export interface DashCardProps {
     dashcard: StoreDashcard,
     initialState: VisualizerVizDefinitionWithColumns,
     mode: VisualizationEditorMode,
-    /** PROTOTYPE: where the card was clicked */
-    anchor?: DirectEditorAnchor,
   ) => void;
 }
 
@@ -372,11 +366,11 @@ function DashCardInner({
   }, [dashcard, datasets, series]);
 
   const onEditVisualizationClick = useCallback(
-    (mode: VisualizationEditorMode, anchor?: DirectEditorAnchor) => {
+    (mode: VisualizationEditorMode) => {
       const initialState = getVisualizerInitialState();
 
       if (initialState != null) {
-        onEditVisualization(dashcard, initialState, mode, anchor);
+        onEditVisualization(dashcard, initialState, mode);
       }
     },
     [dashcard, onEditVisualization, getVisualizerInitialState],
@@ -454,11 +448,7 @@ function DashCardInner({
         CLICK_MAX_DISTANCE_PX;
     if (isClick && canEditVisualization && handleEditVisualization) {
       const hasSeries = canEditorAddSeries(visualizationDisplay);
-      handleEditVisualization(hasSeries ? "series" : "appearance", {
-        x: event.clientX,
-        y: event.clientY,
-        ...getClickedSeries(event.currentTarget, event.clientX, event.clientY),
-      });
+      handleEditVisualization(hasSeries ? "series" : "appearance");
     }
   };
 
