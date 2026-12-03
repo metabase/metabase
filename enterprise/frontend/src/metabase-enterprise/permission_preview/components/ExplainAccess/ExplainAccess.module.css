@@ -19,13 +19,3 @@
   min-width: 0;
   text-align: left;
 }
-
-.attribute {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--mantine-spacing-xs);
-  height: 1.5rem;
-  padding: 0 var(--mantine-spacing-sm);
-  border: 1px solid var(--mb-color-border-neutral-strong);
-  border-radius: var(--mantine-radius-sm);
-}
