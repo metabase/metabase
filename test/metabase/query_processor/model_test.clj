@@ -283,3 +283,32 @@
                   [2 "Stout Burgers & Beers"]
                   [2 "The Apple Pan"]]
                  (rows-compiled-by driver query))))))))
+
+(deftest ^:parallel mbql-stage-metadata-does-not-rename-columns-test
+  (testing "Stage metadata attached to an MBQL stage does not rename its columns by position, whether stages compile
+            to subselects or to CTEs"
+    (let [mp         (mt/metadata-provider)
+          stage-0    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                         (lib/order-by (lib.metadata/field mp (mt/id :venues :id)))
+                         (lib/limit 3))
+          ;; duplicate source aliases with distinct desired aliases: the shape that gets a positional column list
+          forged     (mapv (fn [col]
+                             (case (:name col)
+                               "ID"    (assoc col :lib/source-column-alias "NAME")
+                               "NAME"  (assoc col :lib/desired-column-alias "PRICE")
+                               "PRICE" (assoc col :lib/desired-column-alias "NAME")
+                               col))
+                           (lib.metadata.result-metadata/returned-columns stage-0))
+          field-ref  (fn [col-name base-type]
+                       [:field {:lib/uuid (str (random-uuid)) :base-type base-type} col-name])
+          query      (-> stage-0
+                         lib/append-stage
+                         (assoc-in [:stages 0 :lib/stage-metadata] {:lib/type :metadata/results, :columns forged})
+                         (assoc-in [:stages 1 :fields] [(field-ref "PRICE" :type/Integer)
+                                                        (field-ref "NAME" :type/Text)]))]
+      (doseq [driver [:h2 ::h2-with-stage-ctes]]
+        (testing driver
+          (is (= [[3 "Red Medicine"]
+                  [2 "Stout Burgers & Beers"]
+                  [2 "The Apple Pan"]]
+                 (rows-compiled-by driver query))))))))
