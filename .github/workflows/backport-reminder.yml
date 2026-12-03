@@ -5,13 +5,15 @@ on:
     types: [opened, edited, auto_merge_enabled, review_requested, labeled, unlabeled, synchronize]
     branches:
       - "master"
+  merge_group:
 
 concurrency:
-  group: "backport-reminder-${{ github.event.pull_request.number }}"
+  group: "backport-reminder-${{ github.event.pull_request.number || github.run_id }}"
   cancel-in-progress: true
 
 jobs:
   flags:
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
@@ -27,6 +29,7 @@ jobs:
             contains(github.event.pull_request.labels.*.name, 'triple-backport') }}" >> "$GITHUB_OUTPUT"
 
   files-changed:
+    if: ${{ github.event_name == 'pull_request' }}
     name: Check which files changed
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 3
@@ -59,6 +62,7 @@ jobs:
           exit 1
 
   priority-backport-reminder:
+    if: ${{ github.event_name == 'pull_request' }}
     name: Remind about backporting P0 + P1 fixes
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5

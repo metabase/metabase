@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Retrieve Embedding SDK dist artifact

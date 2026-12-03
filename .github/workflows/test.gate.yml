@@ -49,9 +49,10 @@ on:
         value: ${{ jobs.should-run.outputs.verdict }}
       diff-base:
         description: >-
-          The commit to diff against instead of the PR's own base: set only on the top PR of a
-          stack, to the newest base-branch commit its merge commit contains. Callers that narrow by
-          diff should diff the checkout against it when it is set.
+          The commit to diff against instead of the PR's own base: set on `merge_group` runs to
+          `merge_group.base_sha`, and on the top PR of a stack to the newest base-branch commit its
+          merge commit contains. Callers that narrow by diff should diff the checkout against it
+          when it is set.
         value: ${{ jobs.should-run.outputs.diff-base }}
 
 jobs:
@@ -62,7 +63,7 @@ jobs:
     outputs:
       verdict: ${{ steps.decide.outputs.verdict }}
       filters: ${{ steps.decide.outputs.filters }}
-      diff-base: ${{ steps.diff-base.outputs.sha }}
+      diff-base: ${{ github.event.merge_group.base_sha || steps.diff-base.outputs.sha }}
     steps:
       - name: Decide
         id: decide
