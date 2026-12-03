@@ -1,19 +1,19 @@
 import { useField } from "formik";
+import { useId } from "react";
 import { msgid, ngettext, t } from "ttag";
 
 import { FormSwitch } from "metabase/forms";
 import { useSetting } from "metabase/settings";
 import { Input } from "metabase/ui";
 
-const AUTO_IMPORT_ID = "remote-sync-auto-import";
-
 export function AutoImportSwitch() {
+  const id = useId();
   const [{ value: isAutoImport }] = useField<boolean>("autoImport");
   const rate = useSetting("remote-sync-auto-import-rate");
 
   return (
     <Input.Wrapper
-      id={AUTO_IMPORT_ID}
+      id={id}
       label={t`Pull changes automatically`}
       description={
         rate != null
@@ -26,7 +26,7 @@ export function AutoImportSwitch() {
       }
     >
       <FormSwitch
-        id={AUTO_IMPORT_ID}
+        id={id}
         name="autoImport"
         label={isAutoImport ? t`Enabled` : t`Disabled`}
       />

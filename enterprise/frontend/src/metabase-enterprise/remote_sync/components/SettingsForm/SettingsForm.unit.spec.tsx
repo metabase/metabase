@@ -150,6 +150,7 @@ function setup({
         "remote-sync-type",
         "remote-sync-branch",
         "remote-sync-auto-import",
+        "remote-sync-protect-main-branch",
       ] as const
     ).map((key) => createMockSettingDefinition({ key, value: settings[key] })),
   );
@@ -239,6 +240,7 @@ describe("SettingsForm", () => {
       "remote-sync-type": "read-write",
       "remote-sync-branch": null,
       "remote-sync-auto-import": true,
+      "remote-sync-protect-main-branch": false,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
   });
@@ -339,6 +341,65 @@ describe("SettingsForm", () => {
       "remote-sync-auto-import": true,
       collections: null,
     });
+  });
+
+  it("protects main branch of read-write instances, which then pull instead of choosing collections", async () => {
+    setup({ isEnabled: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    expect(
+      await screen.findByText(
+        "Changes are made on separate branches in their own worktrees, and only reach the main branch through a reviewed pull request.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("switch", { name: /Pull changes automatically/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole("switch", { name: "Marketing" }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("switch", { name: /Protect the main branch/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("switch", { name: /Pull changes automatically/ }),
+    );
+    expect(
+      screen.queryByRole("switch", { name: "Marketing" }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(async () =>
+      expect(await getSettingsRequestBody()).toMatchObject({
+        "remote-sync-type": "read-write",
+        "remote-sync-auto-import": true,
+        "remote-sync-protect-main-branch": true,
+        collections: null,
+      }),
+    );
+  });
+
+  it("names chosen branch when protecting it", async () => {
+    setup({ isEnabled: true });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
+    await userEvent.clear(await screen.findByLabelText("Branch"));
+    await userEvent.type(screen.getByLabelText("Branch"), "production");
+
+    expect(
+      screen.getByRole("switch", { name: /Protect the production branch/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Changes are made on separate branches in their own worktrees, and only reach the production branch through a reviewed pull request.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("allows publishing from git while git integration is off, whatever worktrees exist", async () => {

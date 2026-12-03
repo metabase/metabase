@@ -9,6 +9,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -84,10 +85,10 @@
 
 (defenterprise worktrees-enabled?
   "Whether a request can work in a worktree other than the default one, which it can with the `:remote-sync` feature
-  unless the instance is read-only."
+  unless the instance is read-only. Protecting the synced branch keeps only the main app read-only."
   :feature :remote-sync
   []
-  (not (remote-sync/read-only?)))
+  (not (and (setting/get :remote-sync-url) (= :read-only (setting/get :remote-sync-type)))))
 
 (defenterprise non-default-worktrees
   "Every worktree but the default one."

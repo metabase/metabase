@@ -51,6 +51,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
+import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
@@ -63,6 +64,7 @@ import {
   getAdvancedDescription,
   getInitialValues,
   getSettingsRequest,
+  hasSyncedCollections,
   isLibraryCreated,
   isSyncableRootCollection,
 } from "./utils";
@@ -174,7 +176,7 @@ function LoadedSettingsForm({
   const [sendToast] = useToast();
 
   const getLibrary = async (values: SettingsFormValues) => {
-    if (isLibraryCreated(library) || values.type === "read-only") {
+    if (isLibraryCreated(library) || !hasSyncedCollections(values)) {
       return library;
     }
     return createLibrary().unwrap();
@@ -364,10 +366,16 @@ function SyncSection({
       <BranchInput />
       {match(values.type)
         .with("read-write", () => (
-          <CollectionsSection
-            regularCollections={regularCollections}
-            tenantCollections={tenantCollections}
-          />
+          <>
+            <ProtectMainBranchSwitch />
+            {values.protectMainBranch && <AutoImportSwitch />}
+            {hasSyncedCollections(values) && (
+              <CollectionsSection
+                regularCollections={regularCollections}
+                tenantCollections={tenantCollections}
+              />
+            )}
+          </>
         ))
         .with("read-only", () => <AutoImportSwitch />)
         .exhaustive()}

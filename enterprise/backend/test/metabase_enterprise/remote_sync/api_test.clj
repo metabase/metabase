@@ -760,6 +760,42 @@
                    (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
                                          {:worktree_id worktree-id})))))))))
 
+(deftest protected-main-branch-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (let [opts (worktree.tu/worktree-request-options worktree-id)]
+               (testing "settings save protection of synced branch"
+                 (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                       {:remote-sync-protect-main-branch true})
+                 (is (true? (:remote-sync-protect-main-branch
+                             (mt/user-http-request :crowberto :get 200 "session/properties")))))
+               (testing "main app keeps synced content read-only and cannot push"
+                 (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"})
+                 (is (= "You can only push when using git-backed version control."
+                        (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"}))))
+               (testing "worktree edits synced content and pushes its branch"
+                 (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts {:name "Worktree edit"})
+                 (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts
+                                                               {:branch "feature"})]
+                   (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id opts)))))
+               (testing "worktrees can still be created, but one of synced branch cannot push"
+                 (let [main-opts (worktree.tu/worktree-request-options
+                                  (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                             {:branch "main"})))]
+                   (is (= "The branch main is protected. Push to another branch and open a pull request."
+                          (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" main-opts
+                                                {:branch "main"})))))
+               (testing "switching to read-only is still refused while worktrees exist"
+                 (is (re-find #"Delete the worktrees before publishing from Git"
+                              (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                                    {:remote-sync-type :read-only}))))))))))))
+
 (deftest worktree-pulls-its-branch-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]

@@ -11,7 +11,12 @@ import {
 } from "metabase-enterprise/api";
 
 import { trackPullChanges } from "../../analytics";
-import { getCurrentWorktree, getIsRemoteSyncVisible } from "../../selectors";
+import {
+  getCurrentWorktree,
+  getIsRemoteSyncBranchProtected,
+  getIsRemoteSyncReadOnly,
+  getIsRemoteSyncVisible,
+} from "../../selectors";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { PullModal } from "./PullModal";
@@ -29,19 +34,26 @@ export function AppBarControls() {
   const worktree = useSelector(getCurrentWorktree);
   const settingBranch = useSetting("remote-sync-branch");
   const branch = worktree != null ? worktree.branch : settingBranch;
+  const isReadOnly = useSelector(getIsRemoteSyncReadOnly);
+  const isBranchProtected = useSelector((state) =>
+    getIsRemoteSyncBranchProtected(state, branch ?? ""),
+  );
 
   if (!isVisible || !branch) {
     return null;
   }
 
-  return <Controls branch={branch} />;
+  return (
+    <Controls branch={branch} canPush={!isReadOnly && !isBranchProtected} />
+  );
 }
 
 type ControlsProps = {
   branch: string;
+  canPush: boolean;
 };
 
-function Controls({ branch }: ControlsProps) {
+function Controls({ branch, canPush }: ControlsProps) {
   const [modal, setModal] = useState<ControlsModal | null>(null);
   const [checkIsDirty] = useLazyGetRemoteSyncIsDirtyQuery();
   const [importChanges, { isLoading: isPulling }] = useImportChangesMutation();
@@ -96,6 +108,7 @@ function Controls({ branch }: ControlsProps) {
     <>
       <SyncMenu
         branch={branch}
+        canPush={canPush}
         onPull={handlePull}
         onPush={() => setModal({ type: "push" })}
       />

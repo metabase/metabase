@@ -44,10 +44,13 @@
                        :response/keys   #{:branch_mismatch :current_branch}})))))
 
 (defn- check-writable
-  "Throws a 400 unless this instance uses git-backed version control, which can push."
-  []
+  "Throws a 400 unless this instance uses git-backed version control, which can push, and `branch` isn't the protected
+  synced branch."
+  [branch]
   (api/check-400 (not (remote-sync/read-only?))
-                 (tru "You can only push when using git-backed version control.")))
+                 (tru "You can only push when using git-backed version control."))
+  (api/check-400 (not (remote-sync.settings/protected-branch? branch))
+                 (tru "The branch {0} is protected. Push to another branch and open a pull request." branch)))
 
 (defn- check-worktrees-enabled
   "Throws a 400 unless this instance uses git-backed version control, which can work in worktrees."
@@ -219,7 +222,7 @@
   (api/check-superuser)
   (check-configured)
   (let [user api/*current-user-id*]
-    (check-writable)
+    (check-writable branch)
     (check-branch branch)
     (let [task (started (tasks/start! {:type "export" :branch branch :user-id user :event :event/remote-sync-export}
                                       (fn [report]
@@ -303,6 +306,7 @@
        [:remote-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]
        [:remote-sync-branch {:optional true} [:maybe :string]]
        [:remote-sync-auto-import {:optional true} [:maybe :boolean]]
+       [:remote-sync-protect-main-branch {:optional true} [:maybe :boolean]]
        [:collections {:optional true} [:maybe [:map-of pos-int? :boolean]]]]]
   (api/check-superuser)
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
@@ -354,7 +358,7 @@
   (api/check-superuser)
   (check-configured)
   (let [user api/*current-user-id*]
-    (check-writable)
+    (check-writable new-branch)
     (let [task (started (tasks/start! {:type "export" :branch new-branch :user-id user :event :event/remote-sync-stash}
                                       (fn [report]
                                         (with-open [repo (remote-sync.settings/repository)]
