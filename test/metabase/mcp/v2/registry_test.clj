@@ -785,3 +785,67 @@
        (is (= common/error-code-invalid-params
               (get-in (registry/call-tool #{"agent:query:run"} nil (:name tool) {:value "{\"limit\":1}"})
                       [:error :code])))))))
+
+(deftest json-string-object-and-array-union-test
+  (v2.tu/do-with-temp-tool!
+   {:name           "object_array_probe"
+    :scope          "agent:query:run"
+    :default-access :allowed
+    :description    "Echo an object or array."
+    :args           [:map {:closed true}
+                     [:value {:optional true} [:maybe [:or [:map] [:sequential :any]]]]]
+    :handler        (fn [args _] (common/success-content args args))}
+   (fn []
+     (doseq [[options expected] [[{} #{"object" "array" "null"}]
+                                 [{:standard-input-schemas? true} #{"object" "array"}]
+                                 [{:json-string-objects? true} #{"string" "array"}]]]
+       (let [schema (->> (registry/list-tools options)
+                         (some #(when (= "object_array_probe" (:name %))
+                                  (get-in % [:inputSchema :properties :value]))))]
+         (is (= expected (set (:type schema))))
+         (is (= {} (:items schema)))))
+     ;; The object representation changes; arrays and ordinary object calls still work.
+     (doseq [[value expected] [[{:aggregation [["count" {}]]} {:aggregation [["count" {}]]}]
+                               ["{\"aggregation\":[[\"count\",{}]]}" {:aggregation [["count" {}]]}]
+                               [[["count" {}]] [["count" {}]]]]]
+       (is (= {:value expected}
+              (get-in (registry/call-tool #{"agent:query:run"} nil "object_array_probe" {:value value})
+                      [:result :structuredContent])))))))
+
+(deftest json-string-object-preserves-union-records-test
+  (v2.tu/do-with-temp-tool!
+   {:name           "object_record_probe"
+    :scope          "agent:query:run"
+    :default-access :allowed
+    :description    "Echo an opaque object or typed record."
+    :args           [:map {:closed true} [:value [:or [:map] [:map {:closed true} [:limit :int]]]]]
+    :handler        (fn [args _] (common/success-content args args))}
+   (fn []
+     (let [schema (->> (registry/list-tools {:json-string-objects? true})
+                       (some #(when (= "object_record_probe" (:name %))
+                                (get-in % [:inputSchema :properties :value]))))]
+       (is (= ["string" "object"] (mapv :type (:anyOf schema))))
+       (is (= {:limit {:type "integer"}} (get-in schema [:anyOf 1 :properties])))
+       (is (= {:value {:limit 3}}
+              (get-in (registry/call-tool #{"agent:query:run"} nil "object_record_probe"
+                                          {:value "{\"limit\":3}"})
+                      [:result :structuredContent])))))))
+
+(deftest json-string-object-leaves-string-unions-unchanged-test
+  (v2.tu/do-with-temp-tool!
+   {:name           "object_string_probe"
+    :scope          "agent:query:run"
+    :default-access :allowed
+    :description    "Echo an object or literal string."
+    :args           [:map {:closed true} [:value [:or [:map] :string]]]
+    :handler        (fn [args _] (common/success-content args args))}
+   (fn []
+     (let [schema-for (fn [options]
+                        (->> (registry/list-tools options)
+                             (some #(when (= "object_string_probe" (:name %)) (:inputSchema %)))))]
+       (is (= (schema-for {:standard-input-schemas? true})
+              (schema-for {:json-string-objects? true}))))
+     (doseq [value ["literal text" "{\"limit\":3}"]]
+       (is (= {:value value}
+              (get-in (registry/call-tool #{"agent:query:run"} nil "object_string_probe" {:value value})
+                      [:result :structuredContent])))))))
