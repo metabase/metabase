@@ -2,6 +2,7 @@
   "SQL tool wrappers."
   (:require
    [metabase.metabot.agent.links :as links]
+   [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tmpl :as te]
@@ -156,7 +157,9 @@
 
 (mu/defn ^{:tool-name    "edit_sql_query"
            :scope        scope/agent-sql-edit
-           :capabilities #{:permission-write-sql-queries}}
+           :capabilities #{:permission-write-sql-queries}
+           ;; Calls in the same model response read the query this edits, so they wait for it, see `tool-executor-xf`
+           :runs-alone?  true}
   edit-sql-query-tool
   "Edit an existing SQL query using structured edits. Provide a short,
   human-friendly `title` shown above the results."
@@ -174,6 +177,9 @@
         (let [structured (assoc action-result :result-type :query)
               buffer-id  (first-code-editor-buffer-id)
               instr      (instructions/edit-sql-query-instructions-for query-id (some? buffer-id))]
+          ;; The calls after this one in the same model response read this query before the agent loop stores the
+          ;; results
+          (some-> shared/*memory-atom* (swap! memory/set-query query-id query))
           {:output (format-query-output structured instr)
            :structured-output structured
            :instructions instr
@@ -205,7 +211,9 @@
 
 (mu/defn ^{:tool-name    "replace_sql_query"
            :scope        scope/agent-sql-edit
-           :capabilities #{:permission-write-sql-queries}}
+           :capabilities #{:permission-write-sql-queries}
+           ;; Calls in the same model response read the query this edits, so they wait for it, see `tool-executor-xf`
+           :runs-alone?  true}
   replace-sql-query-tool
   "Replace the SQL content of an existing query entirely. Provide a short,
   human-friendly `title` shown above the results."
@@ -223,6 +231,9 @@
         (let [structured (assoc action-result :result-type :query)
               buffer-id  (first-code-editor-buffer-id)
               instr      (instructions/replace-sql-query-instructions-for query-id (some? buffer-id))]
+          ;; The calls after this one in the same model response read this query before the agent loop stores the
+          ;; results
+          (some-> shared/*memory-atom* (swap! memory/set-query query-id query))
           {:output (format-query-output structured instr)
            :structured-output structured
            :instructions instr

@@ -216,6 +216,32 @@
                       (is (= 1 (count parts)))
                       (is (= "code_edit" (:data-type (first parts)))))))))))))))
 
+(deftest edit-and-replace-sql-query-store-the-edited-query-at-once-test
+  (testing "the SQL edit tools store the edited query as they return, so later calls in the same model response read it"
+    (mt/test-drivers #{:h2}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Database {:as db} {:engine :h2}]
+          (mt/with-db db
+            (let [mp       (mt/metadata-provider)
+                  query-id "test-edit-q"
+                  query    (-> (lib/native-query mp "SELECT * FROM t") lib/->legacy-MBQL)]
+              (doseq [[tool-name tool args] [["edit_sql_query" agent-sql/edit-sql-query-tool
+                                              {:edits [{:old_string "SELECT *" :new_string "SELECT id"}]}]
+                                             ["replace_sql_query" agent-sql/replace-sql-query-tool
+                                              {:new_query "SELECT id FROM t"}]]]
+                (testing tool-name
+                  (let [memory (atom {:state   {:queries {query-id query}
+                                                :charts  {"c-1" {:chart_id "c-1" :query_id query-id :queries [query]}}}
+                                      :context {}})
+                        result (binding [shared/*memory-atom* memory]
+                                 (tool (assoc args :query_id query-id :checklist "- [x] checked" :title "Results")))
+                        edited (get-in result [:structured-output :query])]
+                    (is (some? edited))
+                    (is (not= query edited))
+                    (is (= {:queries {query-id edited}
+                            :charts  {"c-1" {:chart_id "c-1" :query_id query-id :queries [edited]}}}
+                           (:state @memory)))))))))))))
+
 (def ^:private no-native-permission-output
   "You do not have permission to write SQL queries against this database. Native query permissions are required.")
 
