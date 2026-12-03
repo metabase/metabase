@@ -4,10 +4,9 @@ import { Plugin, type Transaction } from "@tiptap/pm/state";
 
 import { PAREN_TEXT } from "../../../model";
 import { insertBoolOp } from "../../commands";
-import { getStageAt } from "../../document";
 import { getEditedPill, pillContent } from "../../nodes/nodes";
 import { type DraftNode, isDraftNode } from "../../nodes/types";
-import { draftContent, insertDraft } from "../layout";
+import { insertDraftWithText } from "../layout";
 import { findDraftAt, getDraftRange, hasParts } from "../read";
 import type { DraftPos } from "../types";
 
@@ -49,15 +48,10 @@ const createTyping = (editor: Editor) =>
         if (isParen) {
           return false;
         }
-        if (text.trim() === "") {
-          return true;
+        if (text.trim() !== "") {
+          insertDraftWithText(editor, { from, to }, text);
         }
-        return insertDraft(
-          editor,
-          { from, to },
-          draftContent(text),
-          getStageAt(editor.state.doc, from),
-        );
+        return true;
       },
     },
   });

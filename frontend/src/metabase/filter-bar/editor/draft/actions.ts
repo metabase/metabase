@@ -11,8 +11,7 @@ import { getPillToken } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
 
 import {
-  columnDraftContent,
-  insertDraft,
+  insertDraftWithColumn,
   insertPillDraft,
   placeDraftInput,
   setDraftValues,
@@ -176,7 +175,7 @@ const draftActions = (() => {
     const columnPart: ColumnPart = { type: "column", column, targetStage };
     const parts = draft ? readDraft(draft) : null;
     if (!draft || !parts || !parts.edited) {
-      insertDraft(editor, range, columnDraftContent(columnPart), targetStage);
+      insertDraftWithColumn(editor, range, columnPart);
       return;
     }
     const previous = parts.operator?.operator;

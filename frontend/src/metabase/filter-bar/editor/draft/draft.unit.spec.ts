@@ -16,9 +16,8 @@ import type { FilterColumn, FilterOperator } from "../../types";
 import { tokensToContent } from "../document";
 
 import {
-  columnDraftContent,
   editClickedPart,
-  insertDraft,
+  insertDraftWithColumn,
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
@@ -212,12 +211,7 @@ describe("draft", () => {
 
     it("matches the operator step once the draft has a column", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       type(editor, "is");
       expect(findPartStep(editor.state.selection.$from)).toMatchObject({
         range: { from: 1, to: 8 },
@@ -227,12 +221,7 @@ describe("draft", () => {
 
     it("does not match once the draft has an operator", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       placeDraftInput(
         editor,
         getCaretDraft(editor),
@@ -256,36 +245,21 @@ describe("draft", () => {
   describe("column part", () => {
     it("replaces the draft text with the column, the caret after it", () => {
       const { editor } = createWithDraft([A], 1, "st");
-      insertDraft(
-        editor,
-        { from: 1, to: 7 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 7 }, COLUMN_PART);
       expect(findDraft(editor)).toEqual({ pos: 1, text: "" });
       expect(editor.state.selection.from).toBe(4);
     });
 
     it("keeps and / or as text after the column", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       type(editor, "or ");
       expect(findDraft(editor)?.text).toBe("or ");
     });
 
     it("removes the column on Backspace right after it", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       press(editor, "Backspace");
       expect(findDraft(editor)).toBeNull();
     });
