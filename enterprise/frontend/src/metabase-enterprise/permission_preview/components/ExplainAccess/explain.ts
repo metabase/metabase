@@ -5,12 +5,19 @@ import type {
   PermissionDebugCollection,
   PermissionDebugGroupValue,
   PermissionDebugReasons,
+  PermissionDebugSqlDownloadGroup,
   PermissionDebugTable,
 } from "metabase-types/api";
 
 import type { PreviewTarget } from "../types";
 
-export type TableStatus = "blocked" | "filtered" | "full-access";
+/** A table's View data as the permissions page words it */
+export type TableStatus =
+  | "blocked"
+  | "sandboxed"
+  | "impersonated"
+  | "no-self-service"
+  | "can-view";
 
 export type Verdict =
   | { kind: "success" | "filtered" | "warning" | "error"; text: string }
@@ -44,7 +51,9 @@ export function getVerdict(
   // The segment is empty when the query couldn't be prepared, so the tables' rules count too
   const isFiltered =
     query.segment.length > 0 ||
-    getTablesWithStatus(query).some(({ status }) => status === "filtered");
+    getTablesWithStatus(query).some(
+      ({ status }) => status === "sandboxed" || status === "impersonated",
+    );
   return {
     kind: isFiltered ? "filtered" : "success",
     text: sentences.canSee,
@@ -75,8 +84,10 @@ function getVerdictSentences(target: PreviewTarget) {
 export function getTablesWithStatus(query: PermissionDebugAnswer) {
   const order: Record<TableStatus, number> = {
     blocked: 0,
-    filtered: 1,
-    "full-access": 2,
+    sandboxed: 1,
+    impersonated: 2,
+    "no-self-service": 3,
+    "can-view": 4,
   };
   return (query.reasons.tables ?? [])
     .map((table) => ({ table, status: getTableStatus(table, query) }))
@@ -87,16 +98,18 @@ export function getTableStatus(
   table: PermissionDebugTable,
   query: PermissionDebugAnswer,
 ): TableStatus {
-  if (table["view-data"].value === "blocked") {
+  const viewData = table["view-data"].value;
+  if (viewData === "blocked") {
     return "blocked";
   }
-  const isImpersonated = getImpersonations(table, query.reasons).length > 0;
-  return areRowsFiltered(table) || isImpersonated ? "filtered" : "full-access";
-}
-
-// Read from the rules, not from what preparing the query did, which fails for an unset attribute
-function areRowsFiltered(table: PermissionDebugTable) {
-  return getEnforcedSandboxes(table).length > 0 && !table["sql-only?"];
+  // Read from the rules, not from what preparing the query did, which fails for an unset attribute
+  if (getEnforcedSandboxes(table).length > 0) {
+    return "sandboxed";
+  }
+  if (getImpersonations(table, query.reasons).length > 0) {
+    return "impersonated";
+  }
+  return viewData === "legacy-no-self-service" ? "no-self-service" : "can-view";
 }
 
 export function getEnforcedSandboxes(table: PermissionDebugTable) {
@@ -113,16 +126,31 @@ export function getImpersonations(
   );
 }
 
-function usesSql(reasons: PermissionDebugReasons) {
+export function usesSql(reasons: PermissionDebugReasons) {
   return (reasons["sql-cards"] ?? []).length > 0;
 }
 
-/** Row and column security rules never apply to SQL, which a person who has one should know */
-export function shouldWarnAboutSql(reasons: PermissionDebugReasons) {
+/** Whether a table is one that holds a question's download at `level` */
+export function setsDownloadLimit(
+  table: PermissionDebugTable,
+  tables: PermissionDebugTable[],
+  level: string,
+) {
+  const levels = new Set(tables.map((each) => each["download-results"].value));
   return (
-    usesSql(reasons) &&
-    (reasons.tables ?? []).some((table) => table.sandboxes.length > 0)
+    table["download-results"].value === level &&
+    (tables.length === 1 || levels.size > 1)
   );
+}
+
+/** Why a group's SQL downloads stop at its level */
+export function getSqlGroupReason(group: PermissionDebugSqlDownloadGroup) {
+  if (group["limiting-table"] !== null) {
+    return t`because of ${group["limiting-table"]}`;
+  }
+  return group.value === "one-million-rows"
+    ? t`every table allows it`
+    : t`set on every table`;
 }
 
 export function getCollectionName(

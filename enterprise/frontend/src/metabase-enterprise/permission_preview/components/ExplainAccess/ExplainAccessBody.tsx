@@ -5,10 +5,10 @@ import { Code, Flex, Stack } from "metabase/ui";
 import type {
   PermissionDebugAnswer,
   PermissionDebugCollection,
-  PermissionDebugDecision,
   PermissionDebugImpersonation,
   PermissionDebugReasons,
   PermissionDebugRoute,
+  PermissionDebugSqlDownloadGroup,
   PermissionDebugTable,
 } from "metabase-types/api";
 
@@ -31,13 +31,16 @@ import {
   getEnforcedSandboxes,
   getImpersonations,
   getSourceText,
+  getSqlGroupReason,
   getTablesWithStatus,
   getVerdict,
-  shouldWarnAboutSql,
+  setsDownloadLimit,
+  usesSql,
 } from "./explain";
 import {
   getCollectionStatus,
   getCreateQueriesStatus,
+  getDownloadResultsStatus,
   getDownloadStatus,
   getTableStatusDisplay,
 } from "./labels";
@@ -111,13 +114,13 @@ function DataCard({ query }: { query: PermissionDebugAnswer }) {
   const ofStatus = (wanted: TableStatus) =>
     rows.filter(({ status }) => status === wanted);
   const blocked = ofStatus("blocked");
-  const limited = ofStatus("filtered");
-  const fullAccess = ofStatus("full-access");
+  const ruled = [...ofStatus("sandboxed"), ...ofStatus("impersonated")];
+  const noSelfService = ofStatus("no-self-service");
+  const canView = ofStatus("can-view");
   const isLoneTable = rows.length === 1;
   const hasToggleRow =
-    (limited.length > 0 && !isLoneTable) ||
-    blocked.length > 1 ||
-    fullAccess.length > 1;
+    (ruled.length > 0 && !isLoneTable) ||
+    [blocked, noSelfService, canView].some((fold) => fold.length > 1);
 
   return (
     <SheetCard
@@ -132,7 +135,7 @@ function DataCard({ query }: { query: PermissionDebugAnswer }) {
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
       />
-      {limited.map(({ table, status }) => {
+      {ruled.map(({ table, status }) => {
         const tableStatus = <Status status={getTableStatusDisplay(status)} />;
         const rules = <TableRules table={table} reasons={query.reasons} />;
         // A lone table has nothing to fold away from, so its rules stay shown
@@ -156,11 +159,16 @@ function DataCard({ query }: { query: PermissionDebugAnswer }) {
         );
       })}
       <FoldedRows
-        rows={fullAccess}
+        rows={noSelfService}
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
       />
-      {shouldWarnAboutSql(query.reasons) && (
+      <FoldedRows
+        rows={canView}
+        reasons={query.reasons}
+        hasChevronSlot={hasToggleRow}
+      />
+      {usesSql(query.reasons) && (
         <BodyText c="text-secondary" py="sm">
           {t`Row and column security never applies to SQL questions.`}
         </BodyText>
@@ -211,9 +219,8 @@ interface TableRulesProps {
 /** What limits a table: how it connects, one line per attribute, and who set the rule */
 function TableRules({ table, reasons }: TableRulesProps) {
   const sandboxes = getEnforcedSandboxes(table);
-  const groups = [
-    ...new Set(sandboxes.map((sandbox) => sandbox["group-name"])),
-  ];
+  const rules = [...sandboxes, ...getImpersonations(table, reasons)];
+  const groups = [...new Set(rules.map((rule) => rule["group-name"]))];
 
   return (
     <Stack gap="sm" pb="sm">
@@ -366,45 +373,91 @@ interface DownloadCardProps {
   download: PermissionDebugAnswer;
 }
 
-/** The download level that says what the whole question's download comes to */
-const DOWNLOAD_VALUES: Record<PermissionDebugDecision, string> = {
-  allow: "one-million-rows",
-  limited: "ten-thousand-rows",
-  denied: "no",
-  undecided: "undecided",
-};
-
+/** What an export of the question gets, opening to what sets it */
 function DownloadCard({ tables, download }: DownloadCardProps) {
-  const sentences: Record<PermissionDebugDecision, string> = {
-    allow: t`They can download the full result.`,
-    limited: t`Their downloads are capped below the full result.`,
-    denied: t`They can't download these results.`,
-    undecided: t`Download access depends on whether they can see the results.`,
-  };
+  const reason = download.reasons.download;
+  if (!reason) {
+    return null;
+  }
+  const isRefused = download.decision === "denied";
 
   return (
-    <SheetCard>
+    <SheetCard title={t`Download`}>
       <ToggleRow
-        name={t`Download`}
-        summary={
-          <Status
-            status={getDownloadStatus(DOWNLOAD_VALUES[download.decision])}
-          />
+        name={reason.kind === "sql" ? t`SQL results` : t`Query builder results`}
+        status={
+          <Status status={getDownloadStatus(isRefused ? "no" : reason.value)} />
         }
       >
-        <BodyText py="sm">{sentences[download.decision]}</BodyText>
-        {tables.map((table) => (
+        {/* A level above none says nothing about why the export is refused */}
+        {isRefused && reason.value !== "no" && (
+          <BodyText py="sm">{t`They can't download these results.`}</BodyText>
+        )}
+        {reason.kind === "sql" ? (
+          <SqlDownloadRows groups={reason.groups} />
+        ) : (
+          <TableDownloadRows tables={tables} level={reason.value} />
+        )}
+      </ToggleRow>
+    </SheetCard>
+  );
+}
+
+interface TableDownloadRowsProps {
+  tables: PermissionDebugTable[];
+  /** What the question's export gets */
+  level: string;
+}
+
+function TableDownloadRows({ tables, level }: TableDownloadRowsProps) {
+  return (
+    <>
+      <BodyText c="text-secondary" py="sm">
+        {t`The question gets the lowest level among the tables it reads. Each table uses the best level that any of their groups gives.`}
+      </BodyText>
+      {tables.map((table) => {
+        const { value, groups } = table["download-results"];
+        const detail = [
+          value === "no" ? t`from every group` : getSourceText(groups),
+          setsDownloadLimit(table, tables, level) ? t`sets the limit` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+
+        return (
           <Row
             key={table["table-id"]}
             name={table.name}
             database={table["db-name"]}
+            detail={detail}
           >
-            <Status
-              status={getDownloadStatus(table["download-results"].value)}
-            />
+            <Status status={getDownloadResultsStatus(value)} />
           </Row>
-        ))}
-      </ToggleRow>
-    </SheetCard>
+        );
+      })}
+    </>
+  );
+}
+
+function SqlDownloadRows({
+  groups,
+}: {
+  groups: PermissionDebugSqlDownloadGroup[];
+}) {
+  return (
+    <>
+      <BodyText c="text-secondary" py="sm">
+        {t`Each group gets its lowest level on any table in the database. The best group's level applies.`}
+      </BodyText>
+      {groups.map((group) => (
+        <Row
+          key={group["group-id"]}
+          name={group["group-name"]}
+          detail={getSqlGroupReason(group)}
+        >
+          <Status status={getDownloadResultsStatus(group.value)} />
+        </Row>
+      ))}
+    </>
   );
 }

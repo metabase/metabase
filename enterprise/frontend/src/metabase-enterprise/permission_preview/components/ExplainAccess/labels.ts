@@ -27,14 +27,26 @@ export function getTableStatusDisplay(status: TableStatus): ValueStatus {
   switch (status) {
     case "blocked":
       return { label: t`Blocked`, icon: "close", color: "feedback-negative" };
-    case "filtered":
+    case "sandboxed":
       return {
-        label: t`Rows filtered`,
+        label: t`Row and column security`,
         icon: "permissions_limited",
         color: "core-brand",
       };
-    case "full-access":
-      return { label: t`Full access`, icon: "eye", color: "feedback-positive" };
+    case "impersonated":
+      return {
+        label: t`Impersonated`,
+        icon: "database",
+        color: "feedback-warning",
+      };
+    case "no-self-service":
+      return {
+        label: t`No self-service (Deprecated)`,
+        icon: "eye_crossed_out",
+        color: "accent5",
+      };
+    case "can-view":
+      return { label: t`Can view`, icon: "eye", color: "feedback-positive" };
   }
 }
 
@@ -71,13 +83,23 @@ export function getDownloadStatus(value: string): ValueStatus {
         icon: "permissions_limited",
         color: "feedback-warning",
       };
-    case "undecided":
-      return { label: t`Unknown` };
     default:
       return {
         label: t`No downloads`,
         icon: "close",
         color: "feedback-negative",
       };
+  }
+}
+
+/** A group's or a table's Download results, in the words of the permissions page */
+export function getDownloadResultsStatus(value: string): ValueStatus {
+  switch (value) {
+    case "one-million-rows":
+      return { label: t`1 million rows`, icon: "1m", color: "accent7" };
+    case "ten-thousand-rows":
+      return { label: t`10 thousand rows`, icon: "10k", color: "accent7" };
+    default:
+      return { label: t`No`, icon: "close", color: "feedback-negative" };
   }
 }

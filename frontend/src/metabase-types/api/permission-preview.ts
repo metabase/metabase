@@ -82,8 +82,6 @@ export type PermissionDebugTable = {
   "create-queries": PermissionDebugTablePermission;
   "download-results": PermissionDebugTablePermission;
   sandboxes: PermissionDebugSandbox[];
-  /** Only the question's SQL could read it, so no security rule filters it */
-  "sql-only?": boolean;
 };
 
 export type PermissionDebugImpersonation = {
@@ -107,6 +105,20 @@ export type PermissionDebugRoute = {
   "destination-name": string | null;
 };
 
+export type PermissionDebugSqlDownloadGroup = {
+  "group-id": GroupId;
+  "group-name": string;
+  /** The group's lowest Download results level on any table of the database */
+  value: string;
+  /** A table with that level, or null when every table has it */
+  "limiting-table": string | null;
+};
+
+/** What an export gets, under the query builder's rule or the SQL one */
+export type PermissionDebugDownload =
+  | { kind: "query-builder"; value: string }
+  | { kind: "sql"; value: string; groups: PermissionDebugSqlDownloadGroup[] };
+
 export type PermissionDebugReasons = {
   collection?: PermissionDebugCollection;
   /** A query check only: the question, when its query uses SQL */
@@ -114,6 +126,8 @@ export type PermissionDebugReasons = {
   tables?: PermissionDebugTable[];
   impersonations?: PermissionDebugImpersonation[];
   routes?: PermissionDebugRoute[];
+  /** A download check of a question only */
+  download?: PermissionDebugDownload;
 };
 
 export type PermissionDebugAnswer = {

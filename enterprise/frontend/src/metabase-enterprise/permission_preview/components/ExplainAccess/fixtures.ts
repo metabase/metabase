@@ -87,7 +87,6 @@ export function createTable(
       groups: [createGroupValue("Sales", "one-million-rows", true)],
     },
     sandboxes: [],
-    "sql-only?": false,
     ...opts,
   };
 }

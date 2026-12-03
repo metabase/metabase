@@ -259,10 +259,11 @@ function UnknownExamples({ intro }: { intro: string }) {
           {intro}
           {/* List items set their own color, which is unreadable on the tooltip */}
           <List size="sm" mt="sm" styles={{ item: { color: "inherit" } }}>
+            <List.Item>{t`is written in SQL`}</List.Item>
             <List.Item>{t`uses another saved question, model, or metric`}</List.Item>
             <List.Item>{t`reads a table that uses a saved SQL question as its row and column security rule`}</List.Item>
             <List.Item>{t`includes data from Usage analytics`}</List.Item>
-            <List.Item>{t`reads, or could read, a table that's been removed from the database`}</List.Item>
+            <List.Item>{t`reads a table that's been removed from the database`}</List.Item>
           </List>
         </>
       }
