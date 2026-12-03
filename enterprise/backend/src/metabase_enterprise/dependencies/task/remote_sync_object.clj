@@ -69,7 +69,7 @@
   where their writes can't run."
   []
   (when-not (cloud-migration/read-only-mode)
-    (task.util/drain! [task.result-metadata/run-batch-in-place! run-batch-in-place!]))
+    (task.util/drain! [#(task.result-metadata/run-batch-in-place! {}) run-batch-in-place!]))
   nil)
 
 (defmethod task/init! ::UpdateRemoteSyncObjects [_]
