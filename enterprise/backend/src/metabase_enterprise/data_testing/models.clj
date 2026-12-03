@@ -107,12 +107,12 @@
 
 (defn- run-check
   "A predicate on any of `subjects`, hydrated with `:can_query`: whether the current user may run a test of it. They
-  must be able to run the subject and to run native SQL against its Database, which `db-id` gives. No one may, admins
-  included, when `db-id` gives nil."
-  [subjects db-id]
-  (let [native-ids (query-perms/native-query-database-ids (into [] (keep db-id) subjects))]
+  must be able to run the subject and to run native SQL against its Database, whose id `subject->db-id` gives. No one
+  may, admins included, when that id is nil."
+  [subjects subject->db-id]
+  (let [native-ids (query-perms/native-query-database-ids (into [] (keep subject->db-id) subjects))]
     #(and (mi/can-query? %)
-          (contains? native-ids (db-id %)))))
+          (contains? native-ids (subject->db-id %)))))
 
 (defn- subject-writable-where-read-only?
   "Whether `subject` may take tests on an instance where remote sync keeps synced content read-only, which then needs
@@ -123,25 +123,25 @@
 
 (defn can-create-test?
   "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
-  with `db-id` giving its Database, and may edit it on a read-only instance."
-  [subject db-id]
+  with `subject->db-id` giving its Database, and may edit it on a read-only instance."
+  [subject subject->db-id]
   (boolean (and subject
-                ((run-check [subject] db-id) (t2/hydrate subject :can_query))
+                ((run-check [subject] subject->db-id) (t2/hydrate subject :can_query))
                 (subject-writable-where-read-only? subject))))
 
 (defn can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
-  Database, which `db-id` gives, of the subject it has after the change, and a change of subject needs
+  Database, which `subject->db-id` gives, of the subject it has after the change, and a change of subject needs
   [[can-create-test?]] of the new one."
-  [test changes {:keys [subject-key load-subject db-id writable?]}]
+  [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
   (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
         new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
     (boolean
      (and writable?
           (cond
-            (changes? subject-key)         (can-create-test? @new-subject db-id)
-            (some changes? native-columns) (some-> @new-subject db-id can-run-native-query?)
+            (changes? subject-key)         (can-create-test? @new-subject subject->db-id)
+            (some changes? native-columns) (some-> @new-subject subject->db-id can-run-native-query?)
             :else                          true)))))
 
 (defn assoc-subject-answers
@@ -156,13 +156,13 @@
 (defn assoc-can-query
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it. They must be able
   to run its subject, as the subject's `:can_query` says, and to run native SQL against the subject's Database, whose
-  id `subject->database-id` gives. No one may, admins included, when that id is nil."
-  [tests k {:keys [subject-key subjects subject->database-id]}]
+  id `subject->db-id` gives. No one may, admins included, when that id is nil."
+  [tests k {:keys [subject-key subjects subject->db-id]}]
   (assoc-subject-answers tests k
                          {:subject-key   subject-key
                           :subjects      subjects
                           :subject-k     :can_query
-                          :subject-check (run-check subjects subject->database-id)}))
+                          :subject-check (run-check subjects subject->db-id)}))
 
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
@@ -188,7 +188,7 @@
     (assoc-subject-answers transform-tests k
                            {:subject-key   :transform_id
                             :subjects      (data-testing.db/transforms
-                                            (into [] (comp (keep :transform_id) (distinct)) transform-tests))
+                                      (into [] (comp (keep :transform_id) (distinct)) transform-tests))
                             :subject-k     :can_write
                             :subject-check #(and (not read-only?) (mi/can-write? %))})))
 
@@ -197,10 +197,10 @@
   source Database, loading the transforms at once."
   [_model k transform-tests]
   (assoc-can-query transform-tests k
-                   {:subject-key          :transform_id
-                    :subjects             (data-testing.db/transforms
-                                           (into [] (comp (keep :transform_id) (distinct)) transform-tests))
-                    :subject->database-id transforms-base.i/source-db-id}))
+                   {:subject-key    :transform_id
+                    :subjects       (data-testing.db/transforms
+                                     (into [] (comp (keep :transform_id) (distinct)) transform-tests))
+                    :subject->db-id transforms-base.i/source-db-id}))
 
 (defmethod mi/can-create? :model/TransformTest
   [_model instance]
@@ -214,12 +214,12 @@
 (defmethod mi/can-update? :model/TransformTest
   [instance changes]
   (can-update-test? instance changes
-                    {:subject-key  :transform_id
-                     :load-subject data-testing.db/transform
-                     :db-id        transforms-base.i/source-db-id
-                     :writable?    (or (mi/can-write? instance)
-                                       (and (not (remote-sync/synced-changes? :model/TransformTest instance changes))
-                                            (transform-writable? (:transform_id instance))))}))
+                    {:subject-key    :transform_id
+                     :load-subject   data-testing.db/transform
+                     :subject->db-id transforms-base.i/source-db-id
+                     :writable?      (or (mi/can-write? instance)
+                                         (and (not (remote-sync/synced-changes? :model/TransformTest instance changes))
+                                              (transform-writable? (:transform_id instance))))}))
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 

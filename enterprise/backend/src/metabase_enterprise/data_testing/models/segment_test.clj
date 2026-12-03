@@ -68,7 +68,7 @@
         segment-tests k
         {:subject-key   :segment_id
          :subjects      (data-testing.db/segments-by-ids
-                         (into [] (comp (keep :segment_id) (distinct)) segment-tests))
+                   (into [] (comp (keep :segment_id) (distinct)) segment-tests))
          :subject-k     :can_write
          :subject-check mi/can-write?})))
 
@@ -78,10 +78,10 @@
   [_model k segment-tests]
   (vec (data-testing.models/assoc-can-query
         segment-tests k
-        {:subject-key          :segment_id
-         :subjects             (data-testing.db/segments-by-ids
-                                (into [] (comp (keep :segment_id) (distinct)) segment-tests))
-         :subject->database-id segment-database-id})))
+        {:subject-key    :segment_id
+         :subjects       (data-testing.db/segments-by-ids
+                          (into [] (comp (keep :segment_id) (distinct)) segment-tests))
+         :subject->db-id segment-database-id})))
 
 (defmethod mi/can-create? :model/SegmentTest
   [_model instance]
@@ -90,10 +90,10 @@
 (defmethod mi/can-update? :model/SegmentTest
   [instance changes]
   (data-testing.models/can-update-test? instance changes
-                                        {:subject-key  :segment_id
-                                         :load-subject data-testing.db/segment
-                                         :db-id        segment-database-id
-                                         :writable?    (mi/can-write? instance)}))
+                                        {:subject-key    :segment_id
+                                         :load-subject   data-testing.db/segment
+                                         :subject->db-id segment-database-id
+                                         :writable?      (mi/can-write? instance)}))
 
 ;;; -------------------------------------------------- Validation --------------------------------------------------
 

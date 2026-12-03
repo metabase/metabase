@@ -67,7 +67,7 @@
         card-tests k
         {:subject-key   :card_id
          :subjects      (data-testing.db/cards-by-ids
-                         (into [] (comp (keep :card_id) (distinct)) card-tests))
+                   (into [] (comp (keep :card_id) (distinct)) card-tests))
          :subject-k     :can_write
          :subject-check mi/can-write?})))
 
@@ -77,10 +77,10 @@
   [_model k card-tests]
   (vec (data-testing.models/assoc-can-query
         card-tests k
-        {:subject-key          :card_id
-         :subjects             (data-testing.db/cards-by-ids
-                                (into [] (comp (keep :card_id) (distinct)) card-tests))
-         :subject->database-id card-database-id})))
+        {:subject-key    :card_id
+         :subjects       (data-testing.db/cards-by-ids
+                          (into [] (comp (keep :card_id) (distinct)) card-tests))
+         :subject->db-id card-database-id})))
 
 (defmethod mi/can-create? :model/CardTest
   [_model instance]
@@ -89,10 +89,10 @@
 (defmethod mi/can-update? :model/CardTest
   [instance changes]
   (data-testing.models/can-update-test? instance changes
-                                        {:subject-key  :card_id
-                                         :load-subject data-testing.db/card
-                                         :db-id        card-database-id
-                                         :writable?    (mi/can-write? instance)}))
+                                        {:subject-key    :card_id
+                                         :load-subject   data-testing.db/card
+                                         :subject->db-id card-database-id
+                                         :writable?      (mi/can-write? instance)}))
 
 ;;; -------------------------------------------------- Validation --------------------------------------------------
 
