@@ -12,10 +12,10 @@ import type {
   PermissionDebugTable,
 } from "metabase-types/api";
 
+import { AttributeChip } from "../AttributeChip";
 import type { PreviewTarget } from "../types";
 
 import {
-  AttributeTag,
   BodyText,
   Row,
   SheetCard,
@@ -226,7 +226,10 @@ function TableRules({ table, reasons }: TableRulesProps) {
             gap="sm"
             wrap="wrap"
           >
-            <AttributeTag name={filter.attribute} value={filter.value} />
+            <AttributeChip
+              name={filter.attribute}
+              value={filter.value || null}
+            />
             <SmallText>{`→ ${filter.column}`}</SmallText>
           </Flex>
         )),
@@ -282,10 +285,10 @@ function RouteSentence({ route }: { route: PermissionDebugRoute }) {
     case "missing-value":
     case "no-destination":
       return jt`Database routing: ${(
-        <AttributeTag
+        <AttributeChip
           key="attribute"
           name={route.attribute}
-          value={route.value}
+          value={route.value || null}
         />
       )}`;
   }
@@ -299,7 +302,7 @@ function ImpersonationSentence({ impersonation }: ImpersonationSentenceProps) {
   // Without a value there is no role to name
   if (!impersonation.value?.trim()) {
     return jt`Impersonation: ${(
-      <AttributeTag
+      <AttributeChip
         key="attribute"
         name={impersonation.attribute}
         value={null}

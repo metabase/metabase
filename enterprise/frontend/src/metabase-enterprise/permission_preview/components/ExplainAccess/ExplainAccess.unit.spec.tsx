@@ -91,10 +91,11 @@ function sentence(text: string) {
     element.querySelector("p, div") == null;
 }
 
-/** A connection line that is a prefix and an attribute chip */
-function chipLine(text: string) {
+/** The innermost element with this text, which an attribute chip splits up */
+function chipText(text: string) {
   return (_content: string, element: Element | null) =>
-    element?.textContent === text && element.querySelector("p, div") == null;
+    element?.textContent === text &&
+    Array.from(element.children).every((child) => child.textContent !== text);
 }
 
 const SANDBOXED = createTable({ sandboxes: [createSandbox()] });
@@ -196,7 +197,7 @@ describe("ExplainAccess", () => {
     });
 
     expect(await screen.findByText("Rows filtered")).toBeInTheDocument();
-    expect(screen.getByText("category")).toBeInTheDocument();
+    expect(screen.getByText("category:")).toBeInTheDocument();
     expect(screen.getByText("Gizmo")).toBeInTheDocument();
     expect(screen.getByText("→ Products.Category")).toBeInTheDocument();
     expect(screen.getByText("Rules set by Sales")).toBeInTheDocument();
@@ -227,12 +228,12 @@ describe("ExplainAccess", () => {
           createImpersonation({ value: null, "missing?": true }),
         ],
       },
-      text: "Impersonation: db_roleNo value",
+      text: "Impersonation: db_role:No value",
     },
     {
       line: "an impersonation whose attribute is blank",
       reasons: { impersonations: [createImpersonation({ value: " " })] },
-      text: "Impersonation: db_roleNo value",
+      text: "Impersonation: db_role:No value",
     },
     {
       line: "a route whose attribute isn't set",
@@ -246,7 +247,7 @@ describe("ExplainAccess", () => {
           }),
         ],
       },
-      text: "Database routing: regionNo value",
+      text: "Database routing: region:No value",
     },
     {
       line: "a route whose value names no destination",
@@ -260,14 +261,50 @@ describe("ExplainAccess", () => {
           }),
         ],
       },
-      text: "Database routing: regionwest",
+      text: "Database routing: region:west",
+    },
+    {
+      line: "a route whose attribute is empty",
+      reasons: {
+        routes: [
+          createRoute({
+            value: "",
+            status: "missing-value",
+            "destination-id": null,
+            "destination-name": null,
+          }),
+        ],
+      },
+      text: "Database routing: region:No value",
+    },
+    {
+      line: "a rule whose attribute is empty",
+      reasons: {
+        tables: [
+          createTable({
+            sandboxes: [
+              createSandbox({
+                filters: [
+                  {
+                    attribute: "state",
+                    value: "",
+                    column: "People.State",
+                    "missing?": true,
+                  },
+                ],
+              }),
+            ],
+          }),
+        ],
+      },
+      text: "state:No value",
     },
   ])(
     "shows only the attribute and its value for $line",
     async ({ reasons, text }) => {
       setup({ answers: { "card/query": withTables(reasons) } });
 
-      expect(await screen.findByText(chipLine(text))).toBeInTheDocument();
+      expect(await screen.findByText(chipText(text))).toBeInTheDocument();
     },
   );
 
@@ -349,7 +386,7 @@ describe("ExplainAccess", () => {
     expect(
       await screen.findByText("uses another saved question, model, or metric"),
     ).toBeInTheDocument();
-    expect(screen.getByText("state")).toBeInTheDocument();
+    expect(screen.getByText("state:")).toBeInTheDocument();
     expect(screen.getByText("No value")).toBeInTheDocument();
     expect(screen.getByText("Rules set by Sales")).toBeInTheDocument();
     expect(screen.queryByText("Full access")).not.toBeInTheDocument();

@@ -304,22 +304,3 @@ export function ItemLine({ name, target }: ItemLineProps) {
     </Flex>
   );
 }
-
-interface AttributeTagProps {
-  name: string;
-  value: string | null;
-}
-
-/** One of the person's user attributes and its value */
-export function AttributeTag({ name, value }: AttributeTagProps) {
-  return (
-    <span className={S.attribute}>
-      <Text component="span" fw="bold" c="text-primary">
-        {name}
-      </Text>
-      <Text component="span" c={value ? "text-primary" : "text-secondary"}>
-        {value || t`No value`}
-      </Text>
-    </span>
-  );
-}
