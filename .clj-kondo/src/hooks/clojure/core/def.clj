@@ -60,13 +60,8 @@
             (:meta symbol-node))
       (true? (get (attr-map def-node) k))))
 
-(defn- dynamic?
-  "Whether the var defined by `def-node` is dynamic, through metadata on `symbol-node` or a `defn` attr-map."
-  [def-node symbol-node]
-  (var-flag? def-node symbol-node :dynamic))
-
 (defn- check-symbol-is-not-dynamic [def-node symbol-node]
-  (when (dynamic? def-node symbol-node)
+  (when (var-flag? def-node symbol-node :dynamic)
     ;; Report on the form, not the name: `kondo-insert-ignores` puts the ignore on the line above the finding,
     ;; and the line above the name can be inside the form, where an ignore has no effect.
     (hooks/reg-finding!
