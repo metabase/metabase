@@ -8,7 +8,7 @@ type SdkInitStep =
 type SdkInitMark = `${SdkInitStep}_${"start" | "end"}`;
 
 export type SdkInitMarks = Partial<Record<SdkInitMark, number>>;
-/** How and where should we record the mark*/
+/** How and where should we record the mark */
 export type RecordSdkInitMark = (mark: SdkInitMark, timeMs: number) => void;
 
 /** Wraps a function and records a mark at the start and end of the function */

@@ -36,6 +36,7 @@ export interface SdkAuthState {
   startedAtMs?: number;
   /** `performance.now()` when the bootstrap had the user and settings. */
   completedAtMs?: number;
+  /** `performance.now()` at the start and end of each auth request the bootstrap made. */
   initMarks?: SdkInitMarks;
   /** The bootstrap skipped the SSO discovery request because `jwtProviderUri` was passed. */
   isJwtProviderUriPassed?: boolean;
