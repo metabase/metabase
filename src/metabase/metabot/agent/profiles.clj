@@ -89,6 +89,10 @@
     loop also tracks each turn under it.
   - :required-feature - Optional token feature. Without it, the instance refuses the profile as an unknown one
     (see [[profile-available?]]).
+  - :eval-only? - Optional boolean (default false). When true, the profile may run only where
+    `metabot-eval-profiles-enabled?` is set; elsewhere it is refused as an unknown one (see [[profile-available?]]).
+  - :usage-log? - Optional boolean (default true). When false, `ai_usage_log` holds no rows under the profile's id
+    (see [[usage-logged-profile-ids]]).
 
   Tool vars are validated at registration time to ensure they have required metadata; any
   `:always-on-skills` are validated to refer to registered skills, and any `:terminal-tools` to
@@ -106,7 +110,9 @@
                [:system-prompt-context {:optional true} [:fn ifn?]]
                [:superusers-only? {:optional true} :boolean]
                [:required-permission {:optional true} (into [:enum] scope/perm-types)]
-               [:required-feature {:optional true} :keyword]]]
+               [:required-feature {:optional true} :keyword]
+               [:eval-only? {:optional true} :boolean]
+               [:usage-log? {:optional true} :boolean]]]
   (let [tool-vars     (:tools profile)
         ;; The declaration, not the var's metadata: a converted tool is a record held by a var and
         ;; carries no `:tool-name` meta, so reading meta made every converted tool in a profile
@@ -194,6 +200,9 @@
   :max-iterations      20
   ;; This profile queries in SQL only.
   :required-permission :permission/metabot-sql-generation
+  ;; It lets a user run SQL with only the SQL generation permission, which no other profile allows.
+  :eval-only?          true
+  :usage-log?          false
   :tools               (into []
                              ;; run_dashboard_card runs a card whether it holds SQL or not, so it has no place here
                              (comp (remove #{#'tools/construct-notebook-query-tool #'tools/run-dashboard-card-tool})
@@ -256,6 +265,8 @@
   :max-iterations      20
   ;; The same gate as :nlq, for a request that names this profile.
   :required-permission :permission/metabot-nlq
+  ;; An :nlq request that this profile serves keeps the id `nlq` in `ai_usage_log`.
+  :usage-log?          false
   :tools               [#'tools/nlq-search-tool
                         #'tools/read-resource-tool
                         #'tools/construct-notebook-query-tool
@@ -362,32 +373,27 @@
   [profile-id]
   (contains? @*profiles profile-id))
 
-(mu/defn registered-profile-ids :- [:set :keyword]
-  "The ids of all registered profiles, Enterprise profiles included once their module has loaded."
+(mu/defn usage-logged-profile-ids :- [:set :keyword]
+  "The ids of the registered profiles that `ai_usage_log` holds rows under: each one without `:usage-log? false`,
+  Enterprise profiles included once their module has loaded."
   []
-  (set (keys @*profiles)))
+  (into #{} (keep (fn [[id profile]] (when (:usage-log? profile true) id))) @*profiles))
 
 (mu/defn required-permission :- [:maybe :keyword]
   "The Metabot permission, next to `:permission/metabot`, that a user needs for the profile `profile-id`, or nil."
   [profile-id :- :keyword]
   (get-in @*profiles [profile-id :required-permission]))
 
-(def ^:private eval-profile-ids
-  "Profiles that exist only for evals.
-  `:internal-sql` lets a user run SQL with only the SQL generation permission, which no other profile allows."
-  #{:internal-sql})
-
 (defn profile-available?
   "Whether `profile-id` is registered and may run on this instance.
-  An eval-only profile may run only where `metabot-eval-profiles-enabled?` is set, and a profile with a
+  A profile with `:eval-only?` may run only where `metabot-eval-profiles-enabled?` is set, and a profile with a
   `:required-feature` only where the token has that feature."
   [profile-id]
-  (and (profile-registered? profile-id)
-       (or (not (contains? eval-profile-ids profile-id))
-           (metabot.settings/metabot-eval-profiles-enabled?))
-       (if-let [feature (get-in @*profiles [profile-id :required-feature])]
-         (premium-features/has-feature? feature)
-         true)))
+  (when-let [{:keys [eval-only? required-feature]} (get @*profiles profile-id)]
+    (and (or (not eval-only?)
+             (metabot.settings/metabot-eval-profiles-enabled?))
+         (or (nil? required-feature)
+             (premium-features/has-feature? required-feature)))))
 
 (mu/defn check-profile-access! :- :nil
   "Throw when the current user cannot use the profile `profile-id` with the Metabot permissions `perms`:
