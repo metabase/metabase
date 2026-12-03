@@ -118,9 +118,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run an action test. Needs read access to the test, to its action and to every card that the action's SQL includes,
-  and unrestricted view-data permission on every table of the action's database, with no row and column security or
-  connection impersonation there. A run on a database with actions turned off, or with no writable connection, is
-  refused; a workspace instance needs no writable connection.
+  and native query access to the action's database, with no connection impersonation there. A run on a database with
+  actions turned off, or with no writable connection, is refused; a workspace instance needs no writable connection.
   The action's SQL runs as written on the database's default connection, with temp tables in place of the tables it
   names, in a transaction that rolls back. A rollback does not undo every change that SQL can make: where the default
   connection's login can write to the database's own tables, a run can change real data. A persisted model that the

@@ -701,10 +701,10 @@
                           (lib.metadata/field mp (mt/id :venues :price))]))))
 
 (defn- do-with-database-b!
-  "Calls `f` with `{:db-a :db-b :query-a :query-b :coll-id}`, as a user who is a data analyst and who, on database A,
-  views every table and builds queries, and on database B, a copy of A, views every table but `users`, which is blocked,
-  and builds queries. Such a user may run a card on B and may not run a test of it, which needs native results on a
-  Database whose tables they all view. `f` runs as no user in particular."
+  "Calls `f` with `{:db-a :db-b :query-a :query-b :coll-id}`, as a user who is a data analyst and who views every table
+  of database A and of database B, a copy of A, with native queries on A and the query builder alone on B. Such a user
+  may run a card on B and may not run a test of it, which needs native queries on B. `f` runs as no user in
+  particular."
   [f]
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
@@ -713,14 +713,13 @@
           (mt/with-temp [:model/Collection {coll-id :id} {}]
             (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                          :perms/create-queries :query-builder}
+                                                                          :perms/create-queries :query-builder-and-native}
               (let [db-a    (mt/id)
                     query-a (venues-query)]
                 (mt/with-temp-copy-of-db
                   (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                                 :perms/create-queries :query-builder}
-                    (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :users) :perms/view-data :blocked
-                      (f {:db-a db-a :db-b (mt/id) :query-a query-a :query-b (venues-query) :coll-id coll-id}))))))))))))
+                    (f {:db-a db-a :db-b (mt/id) :query-a query-a :query-b (venues-query) :coll-id coll-id})))))))))))
 
 (defn- run-suite-of-two-cards-as-lucky!
   "Runs as lucky, through the API, a suite of a test of a card on database A and a test of a second card on A, with

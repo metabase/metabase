@@ -5887,3 +5887,14 @@
       (testing "the retired value in settings is cleared, as not set by a user, and other values are kept"
         (is (= {upload nil, admin-set nil, computed "computed"}
                (t2/select-fn->fn :table_id :data_authority :metabase_table_user_settings :table_id [:in ids])))))))
+
+(deftest default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
+  (impl/test-migrations ["l9dowg" "qk7d1w"] [migrate!]
+    (t2/query [(if (= (mdb/db-type) :mysql)
+                 "ALTER TABLE remote_sync_worktree AUTO_INCREMENT = 5"
+                 "ALTER TABLE remote_sync_worktree ALTER COLUMN id RESTART WITH 5")])
+    (migrate!)
+    (testing "default worktree has id every worktree_id column defaults to"
+      (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
+    (testing "next worktree gets new id"
+      (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))

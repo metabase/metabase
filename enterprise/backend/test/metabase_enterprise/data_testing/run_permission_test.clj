@@ -193,9 +193,9 @@
                                                                         :sql  "SELECT * FROM public.venues_summary WHERE id <> 1"}]}
                    :model/TestSuite     {suite-id :id} {}]
       (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
-      (data-testing.test-util/add-members! suite-id [["card" (:entity_id card-test)]
-                                                     ["segment" (:entity_id segment-test)]
-                                                     ["transform" (:entity_id transform-test)]])
+      (data-testing.test-util/add-members! suite-id [[:card (:entity_id card-test)]
+                                                     [:segment (:entity_id segment-test)]
+                                                     [:transform (:entity_id transform-test)]])
       (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
         (f {:card           {:path (str "ee/card-test/" (:id card-test)) :subject card}
             :segment        {:path (str "ee/segment-test/" (:id segment-test)) :subject segment}
@@ -238,7 +238,7 @@
       (is (= (mapv (constantly "forbidden") (test-types-in tests)) (mapv :status (:members response))))
       (is (not-any? #(or (contains? % :result) (contains? % :error)) (:members response))))))
 
-(deftest a-run-needs-unrestricted-view-of-the-whole-database-and-no-sandbox-test
+(deftest a-run-needs-native-queries-on-the-database-and-no-sandbox-test
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled (conj data-testing.test-util/data-analyst-features :sandboxes)
       (mt/with-non-admin-groups-no-root-collection-perms
@@ -248,7 +248,15 @@
           (perms.tu/with-no-data-perms-for-all-users!
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder}
-              (testing "a user who views every table of the database, without native queries, runs every test"
+              (testing "a user who views every table of the database, without native queries, runs none"
+                (do-with-a-test-of-each-type!
+                 (fn [tests]
+                   (runs-no-test :lucky tests)
+                   (testing "control: an admin runs them"
+                     (runs-every-test :crowberto tests))))))
+            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                          :perms/create-queries :query-builder-and-native}
+              (testing "a user with native queries on the database runs every test"
                 (do-with-a-test-of-each-type! #(runs-every-test :lucky %)))
               (testing "a user who may not view one table of the database, which no subject reads, runs none"
                 (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :users) :perms/view-data :blocked
@@ -257,9 +265,13 @@
                      (runs-no-test :lucky tests)
                      (testing "control: an admin runs them"
                        (runs-every-test :crowberto tests))))))))
-          (testing "a user with a sandbox on one table of the database runs none"
+          (testing "a user with a sandbox on one table of the database, whose group has native queries there, runs none"
             (met/with-gtaps-for-user! :lucky {:gtaps      {:venues {:remappings {"price" [:dimension [:field (mt/id :venues :price) nil]]}}}
                                               :attributes {"price" 1}}
+              (perms/set-database-permission! &group (mt/id) :perms/view-data :unrestricted)
+              (perms/set-database-permission! &group (mt/id) :perms/create-queries :query-builder-and-native)
+              (testing "premise: the sandbox is enforced for the user on the database"
+                (is (perms/sandboxed-user-for-db? (mt/id))))
               (do-with-a-test-of-each-type!
                (fn [tests]
                  (runs-no-test :lucky tests)
@@ -281,12 +293,12 @@
                                                        :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]}
                      :model/TestSuite  {suite-id :id} {}]
         (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
-        (data-testing.test-util/add-members! suite-id [["action" (:entity_id action-test)]])
+        (data-testing.test-util/add-members! suite-id [[:action (:entity_id action-test)]])
         (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
           (f {:action         {:path (str "ee/action-test/" (:id action-test))}
               :suite-run-path (str "ee/test-suite/" suite-id "/run")}))))))
 
-(deftest an-action-test-run-needs-unrestricted-view-of-the-whole-database-and-no-sandbox-test
+(deftest an-action-test-run-needs-native-queries-on-the-database-and-no-sandbox-test
   (mt/test-driver :postgres
     (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :sandboxes)
       (data-testing.test-util/with-actions-test-data-and-a-writable-connection
@@ -297,7 +309,15 @@
             (perms.tu/with-no-data-perms-for-all-users!
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder}
-                (testing "a user who views every table of the database, without native queries"
+                (testing "a user who views every table of the database, without native queries, does not run it"
+                  (do-with-an-action-test!
+                   (fn [tests]
+                     (runs-no-test :lucky tests)
+                     (testing "control: an admin runs it"
+                       (runs-every-test :crowberto tests))))))
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                            :perms/create-queries :query-builder-and-native}
+                (testing "a user with native queries on the database"
                   (do-with-an-action-test!
                    (fn [tests]
                      (runs-every-test :lucky tests)
@@ -314,7 +334,7 @@
                        (runs-no-test :lucky tests)
                        (testing "control: an admin runs it"
                          (runs-every-test :crowberto tests))))))))
-            (testing "a user with a sandbox on a table of the database does not run it"
+            (testing "a user with a sandbox on a table of the database, whose group has native queries there, does not run it"
               ;; The sandbox is set by hand: `with-gtaps!` works on a copy of the Database.
               (perms.tu/with-no-data-perms-for-all-users!
                 (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
@@ -323,7 +343,7 @@
                                                                                  :table_id             (mt/id :categories)
                                                                                  :attribute_remappings {"name" [:dimension [:field (mt/id :categories :name) nil]]}}]
                   (perms/set-database-permission! group-id (mt/id) :perms/view-data :unrestricted)
-                  (perms/set-database-permission! group-id (mt/id) :perms/create-queries :query-builder)
+                  (perms/set-database-permission! group-id (mt/id) :perms/create-queries :query-builder-and-native)
                   (met/with-user-attributes! :lucky {"name" "Toy"}
                     (testing "premise: the sandbox is enforced for the user"
                       (is (mt/with-test-user :lucky (perms/sandboxed-user-for-db? (mt/id)))))

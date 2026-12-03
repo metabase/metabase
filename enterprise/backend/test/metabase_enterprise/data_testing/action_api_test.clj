@@ -455,8 +455,8 @@
            (mt/user-http-request :rasta :delete 403 path)))
        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                      :perms/create-queries :query-builder}
-         (testing "no native queries on the action's database: get and run"
-           (is (= "passed" (:status (mt/user-http-request :rasta :post 200 (str path "/run")))))
+         (testing "no native queries on the action's database: get, and 403 on run"
+           (mt/user-http-request :rasta :post 403 (str path "/run"))
            (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))))))))
 
 (deftest a-suite-member-that-is-an-action-test-refused-by-the-run-check-is-forbidden-test
@@ -469,11 +469,11 @@
          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
          (mt/with-data-analyst-role! (mt/user->id :lucky)
            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                         :perms/create-queries :query-builder}
+                                                                         :perms/create-queries :query-builder-and-native}
              (let [run-path (str "ee/test-suite/" suite-id "/run")
                    runs     #(t2/count :model/DataTestRun :test_type "action" :test_id test-id)
                    asked    (atom 0)]
-               (testing "control: the member passes for a user who may view the one table of the database"
+               (testing "control: the member passes for a user with native queries on the database"
                  (is (=? {:members [{:status "passed"}]}
                          (mt/user-http-request :lucky :post 200 run-path)))
                  (is (= 1 (runs))))
@@ -563,9 +563,9 @@
              run-path  (str "ee/action-test/" test-id "/run")]
          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
          (try
-           ;; Without native queries: a run needs none, so the refusal is for the card.
+           ;; With native queries, which a run needs, so the refusal is for the card.
            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                         :perms/create-queries :query-builder}
+                                                                         :perms/create-queries :query-builder-and-native}
              (testing "premise: the user can read the action, and cannot read the card its SQL includes"
                (is (= action-id (:id (mt/user-http-request :rasta :get 200 (str "action/" action-id)))))
                (mt/user-http-request :rasta :get 403 (str "card/" hidden-id)))

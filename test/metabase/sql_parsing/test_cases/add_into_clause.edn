@@ -100,7 +100,7 @@
    :table-name "#tmp_cte"
    :expected   "WITH cte AS (SELECT 1 AS x) SELECT x INTO [#tmp_cte] FROM cte"}
 
-  {:name       "a CTE query after a leading semicolon gets the same INTO"
+  {:name       "a leading semicolon before a CTE query is skipped"
    :dialect    "tsql"
    :sql        ";WITH cte AS (SELECT 1 AS x) SELECT x FROM cte"
    :table-name "#tmp_cte"
@@ -131,7 +131,7 @@
    :table-name "#tmp_stmt"
    :error      "ValueError: SQL must be a SELECT statement, or a set operation whose first query is one"}
 
-  {:name       "a second statement after a leading semicolon fails the same way"
+  {:name       "a second statement after a leading semicolon fails"
    :dialect    "tsql"
    :sql        ";SELECT id FROM a; SELECT id FROM b"
    :table-name "#tmp_stmt"

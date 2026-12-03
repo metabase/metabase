@@ -383,8 +383,9 @@ def _wrap_base_table(table):
     return self_union.subquery(alias=alias)
 
 def _parse_one_nonempty(sql, dialect):
-    """`sqlglot.parse_one` of `sql` without its empty statements (see `_nonempty_statements`): the statement, or a
-    Block of them when there are several. Raises `ParseError` when there is none."""
+    """`sqlglot.parse_one` of `sql` with its empty statements dropped (stray semicolons, and a comment after the final
+    semicolon): the one statement, or a Block of the statements when several are left. Raises `ParseError` when none
+    is left."""
     stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
     if not stmts:
         raise ParseError(f"No expression was parsed from '{sql}'")
@@ -395,8 +396,9 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
     Add an INTO clause to a SELECT statement for SQL Server SELECT INTO syntax, and rewrite every
     base-table reference into a self-UNION subquery so the new table doesn't inherit a source
     column's IDENTITY property. A set operation (UNION, INTERSECT, EXCEPT) takes the INTO in its
-    first SELECT. Empty statements around the SELECT (`;WITH ...`, trailing semicolons) are skipped;
-    a second statement is an error.
+    first SELECT. Empty statements around the SELECT are skipped: stray semicolons (`;WITH ...`), and a
+    comment after the final semicolon, which is dropped (`SELECT ...; -- done`). SQL with more than one
+    non-empty statement is an error.
 
     Transforms: SELECT * FROM products
     Into:       SELECT * INTO "new_table" FROM (SELECT * FROM products UNION ALL SELECT * FROM products WHERE 1 = 0) AS products

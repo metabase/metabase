@@ -275,6 +275,96 @@ describe("metabot reducer", () => {
     });
   });
 
+  describe("reply duration", () => {
+    const conversationId = testConversationId("omnibot");
+    const lastMessage = (store: ReturnType<typeof createTestStore>) =>
+      convoForAgent(store, "omnibot").messages.at(-1);
+    const settle = (
+      store: ReturnType<typeof createTestStore>,
+      messageMetadata: { elapsedMs?: number },
+    ) =>
+      store.dispatch({
+        type: sendAgentRequest.fulfilled.type,
+        payload: {
+          conversation_id: conversationId,
+          processedResponse: { messageMetadata },
+        },
+        meta: { arg: { conversation_id: conversationId } },
+      });
+
+    it("stores the server's elapsed time on the reply when the turn finishes", () => {
+      const store = createStreamingStore();
+      settle(store, { elapsedMs: 21000 });
+
+      expect(lastMessage(store)).toMatchObject({
+        status: { type: "done" },
+        elapsedMs: 21000,
+      });
+    });
+
+    it("leaves the reply without a duration when the server sends none", () => {
+      const store = createStreamingStore();
+      settle(store, {});
+
+      expect(lastMessage(store)?.status).toEqual({ type: "done" });
+      expect(lastMessage(store)?.elapsedMs).toBeUndefined();
+    });
+
+    it("stores the server's elapsed time on a reply that errored", () => {
+      const store = createStreamingStore();
+      store.dispatch({
+        type: sendAgentRequest.rejected.type,
+        payload: {
+          type: "error",
+          conversation_id: conversationId,
+          shouldRetry: true,
+          serverStarted: true,
+          error: { message: "boom" },
+          elapsedMs: 900,
+        },
+        error: { message: "Rejected" },
+        meta: { arg: { conversation_id: conversationId } },
+      });
+
+      expect(lastMessage(store)).toMatchObject({
+        status: { type: "errored" },
+        elapsedMs: 900,
+      });
+    });
+
+    it("leaves a stopped reply without a duration", () => {
+      const store = createStreamingStore();
+      store.dispatch({
+        type: sendAgentRequest.rejected.type,
+        payload: {
+          type: "abort",
+          conversation_id: conversationId,
+          shouldRetry: false,
+          unresolved_tool_calls: [],
+        },
+        error: { message: "Aborted" },
+        meta: { aborted: true, arg: { conversation_id: conversationId } },
+      });
+
+      expect(lastMessage(store)?.status).toEqual({ type: "aborted" });
+      expect(lastMessage(store)?.elapsedMs).toBeUndefined();
+    });
+
+    it("keeps the elapsed time of a reply loaded from a snapshot", () => {
+      const store = createTestStore();
+      store.dispatch(
+        metabotActions.setConversationSnapshot({
+          conversationId,
+          messages: [
+            createMockMetabotMessage({ role: "agent", elapsedMs: 42500 }),
+          ],
+        }),
+      );
+
+      expect(lastMessage(store)?.elapsedMs).toBe(42500);
+    });
+  });
+
   describe("tool calls", () => {
     const conversationId = testConversationId("omnibot");
     const getToolCallMessages = (store: ReturnType<typeof createTestStore>) =>

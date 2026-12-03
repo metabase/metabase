@@ -11,7 +11,6 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
-   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -103,18 +102,17 @@
   native queries there."
   [:inputs :expectations])
 
-(defn- subject-native?
-  "Whether the current user, unless a superuser, may run native SQL against the Database that `db-id` gives for
-  `subject`, false when there is no subject."
-  [db-id subject]
-  (boolean (and subject
-                (or (mi/superuser?)
-                    (some-> (db-id subject) can-run-native-query?)))))
-
-(defn- subject-can-query?
-  "Whether the current user may run `subject`, as its `:can_query` says, false when there is no subject."
-  [subject]
-  (boolean (some-> subject (t2/hydrate :can_query) mi/can-query?)))
+(defn- run-check
+  "A predicate on any of `subjects`, hydrated with `:can_query`: whether the current user may run a test of it. They
+  must be able to run the subject and to run native SQL against its Database, whose id `subject->db-id` gives. No one
+  may, admins included, when that id is nil or is the audit Database's. `permitted-db-ids` gives those of the
+  Databases with given ids that they may run native SQL against, [[query-perms/native-query-database-ids]] by default."
+  ([subjects subject->db-id]
+   (run-check subjects subject->db-id query-perms/native-query-database-ids))
+  ([subjects subject->db-id permitted-db-ids]
+   (let [permitted (permitted-db-ids (into [] (keep subject->db-id) subjects))]
+     #(and (mi/can-query? %)
+           (contains? permitted (subject->db-id %))))))
 
 (defn- subject-writable?
   "Whether the current user may edit `subject`, false when there is none."
@@ -129,34 +127,27 @@
       (subject-writable? subject)))
 
 (defn- can-create-test?
-  "Whether the current user may create a test of `subject`: they may run native SQL against its Database, which
-  `db-id` gives, run the subject, and edit it on a read-only instance."
-  [subject db-id]
-  (and (subject-native? db-id subject)
-       (subject-can-query? subject)
-       (subject-writable-where-read-only? subject)))
+  "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
+  with `subject->db-id` giving its Database, and may edit it on a read-only instance."
+  [subject subject->db-id]
+  (boolean (and subject
+                ((run-check [subject] subject->db-id) (t2/hydrate subject :can_query))
+                (subject-writable-where-read-only? subject))))
 
 (defn- can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
-  Database of its new subject, which `db-id` gives, and a change of subject needs that they may run the new one and,
-  on a read-only instance, edit it. A change to a subject on another Database also needs native SQL there, since the
-  test's inputs and expectations then run on that Database."
-  [test changes {:keys [subject-key load-subject db-id writable?]}]
-  (let [changes?       #(and (contains? changes %) (not= (get changes %) (get test %)))
-        database-id    #(some-> % db-id)
-        new-subject    (delay (some-> (get changes subject-key (get test subject-key)) load-subject))
-        new-database?  (delay (and (changes? subject-key)
-                                   (not= (database-id (some-> (get test subject-key) load-subject))
-                                         (database-id @new-subject))))]
+  Database, which `subject->db-id` gives, of the subject it has after the change, and a change of subject needs
+  [[can-create-test?]] of the new one."
+  [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
+  (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
+        new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
     (boolean
      (and writable?
-          (or (and (not-any? changes? native-columns)
-                   (not @new-database?))
-              (subject-native? db-id @new-subject))
-          (or (not (changes? subject-key))
-              (and (subject-can-query? @new-subject)
-                   (subject-writable-where-read-only? @new-subject)))))))
+          (cond
+            (changes? subject-key)         (can-create-test? @new-subject subject->db-id)
+            (some changes? native-columns) (some-> @new-subject subject->db-id can-run-native-query?)
+            :else                          true)))))
 
 (defn assoc-subject-answers
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the subject its `subject-key` names among
@@ -168,22 +159,17 @@
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
 (defn assoc-can-query
-  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it, all answered at
-  once. A run needs that they read the test, as its `:can_read` says, may run its subject, the one its `subject-key`
-  names among `subjects`, as the subject's `:can_query` says, and may see what native SQL returns on the subject's
-  Database, which `db-id` gives, as the SQL of a test is native SQL there, with a connection to it that is not
-  impersonated. A subject with no Database needs no more than the first two: a run of its test sends no SQL."
-  [tests k subject-key subjects db-id]
-  (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))
-        runnable    (data-testing.runner/runnable-database-ids (into [] (keep db-id) subjects))]
-    (for [saved-test (t2/hydrate tests :can_read)]
-      (when saved-test
-        (assoc saved-test k (boolean (and (mi/can-read? saved-test)
-                                          (when-let [subject (get id->subject (subject-key saved-test))]
-                                            (and (mi/can-query? subject)
-                                                 (let [database-id (db-id subject)]
-                                                   (or (nil? database-id)
-                                                       (contains? runnable database-id))))))))))))
+  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it. They must be able
+  to run its subject, as the subject's `:can_query` says, and to run native SQL against the subject's Database, whose
+  id `subject->db-id` gives, with a connection to it that is not impersonated. No one may, admins included, when that
+  id is nil or is the audit Database's."
+  [tests k {:keys [subject-key subjects subject->db-id]}]
+  (assoc-subject-answers tests k
+                         {:subject-key   subject-key
+                          :subjects      subjects
+                          :subject-k     :can_query
+                          :subject-check (run-check subjects subject->db-id
+                                                    data-testing.runner/runnable-database-ids)}))
 
 (defn- with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
@@ -272,11 +258,14 @@
                                  :subject-check #(and (not refused?) (mi/can-write? %))}))))
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_query]
-  "Add whether the current user may run each saved test, as [[assoc-can-query]] answers for its subject and the
-  Database a run of it sends SQL to, loading the subjects at once."
+  "Add whether the current user may run each saved test, as [[assoc-can-query]] answers it for the Database a run of
+  it sends SQL to, loading the subjects at once."
   [model k saved-tests]
   (let [{:keys [subject-key database-id]} (saved-test-spec model)]
-    (vec (assoc-can-query saved-tests k subject-key (subjects-of model saved-tests) database-id))))
+    (vec (assoc-can-query saved-tests k
+                          {:subject-key    subject-key
+                           :subjects       (subjects-of model saved-tests)
+                           :subject->db-id database-id}))))
 
 (defmethod mi/can-create? ::saved-test
   [model instance]
@@ -288,13 +277,13 @@
   (let [model                                                        (t2/model instance)
         {:keys [subject-key subject database-id remote-sync-guard?]} (saved-test-spec model)]
     (can-update-test? instance changes
-                      {:subject-key  subject-key
-                       :load-subject subject
-                       :db-id        database-id
-                       :writable?    (or (mi/can-write? instance)
-                                         (and remote-sync-guard?
-                                              (not (remote-sync/synced-changes? model instance changes))
-                                              (subject-writable? (some-> (subject-key instance) subject))))})))
+                      {:subject-key    subject-key
+                       :load-subject   subject
+                       :subject->db-id database-id
+                       :writable?      (or (mi/can-write? instance)
+                                           (and remote-sync-guard?
+                                                (not (remote-sync/synced-changes? model instance changes))
+                                                (subject-writable? (some-> (subject-key instance) subject))))})))
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -433,23 +422,14 @@
           (check-testable kept))
         (data-testing.subject/check-not-archived test-type kept)))))
 
-(defn- check-revert-permission
-  "Throws a 403 unless the current user may make the edit that a revert of the saved test `current` to `snapshot`
-  makes: the change of the keys whose values the revert changes, as [[mi/can-update?]] answers for an edit."
-  [current snapshot]
-  (api/check-403 (mi/can-update? (t2/hydrate current :can_write)
-                                 (select-keys snapshot (reverted-keys current snapshot)))))
-
 (defn check-revert
   "Returns `snapshot`, after refusing a revert of the saved test `id` of `model` to it as an edit to the same state
   would be refused."
   [model id _user-id snapshot]
   (check-revert-available)
-  (let [current (first (data-testing.db/saved-tests-where model :id [id]))]
-    (check-revert-permission current snapshot)
-    (data-testing.errors/refusing
-     (str (name (:test-type (saved-test-spec model))) "-test")
-     #(check-edit model snapshot (reverted-keys current snapshot))))
+  (data-testing.errors/refusing
+   (str (name (:test-type (saved-test-spec model))) "-test")
+   #(check-edit model snapshot (reverted-keys (first (data-testing.db/saved-tests-where model :id [id])) snapshot)))
   snapshot)
 
 (defn- revert-transform-test!

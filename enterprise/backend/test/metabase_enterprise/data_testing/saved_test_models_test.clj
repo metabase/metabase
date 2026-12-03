@@ -42,7 +42,9 @@
   [test-type f]
   (case test-type
     :transform (mt/with-temp [:model/Transform {id :id} {}] (f id))
-    :card      (mt/with-temp [:model/Card {id :id} {}] (f id))
+    ;; The card has a query: a test of a card with none names no database, so no one may create or run it.
+    :card      (mt/with-temp [:model/Card {id :id} {:dataset_query (data-testing.test-util/table-query :venues)}]
+                 (f id))
     :segment   (mt/with-temp [:model/Segment {id :id} (data-testing.test-util/from-google-segment)] (f id))
     :action    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
                                  {:keys [action-id]} {}]
@@ -370,8 +372,8 @@
         (mt/with-data-analyst-role! (mt/user->id :lucky)
           (testing "a data analyst with native queries and no transforms permission: read, create and run"
             (is (= (only :read :create :run) (answers :lucky :no :query-builder-and-native))))
-          (testing "a data analyst with neither: read and run"
-            (is (= (only :read :run) (answers :lucky :no :query-builder))))
+          (testing "a data analyst with neither: read only"
+            (is (= (only :read) (answers :lucky :no :query-builder))))
           (testing "a data analyst with both: everything"
             (is (= (only :read :write :create :update-name :update-inputs :run)
                    (answers :lucky :yes :query-builder-and-native)))))))))
@@ -404,7 +406,7 @@
                          (answers :crowberto false :no))))
                 (testing "a user who reads the action and has native queries: read and run, since only a superuser edits an action"
                   (is (= (only :read :run) (answers :rasta true :query-builder-and-native))))
-                (testing "a user who reads the action, without native queries: read and run"
-                  (is (= (only :read :run) (answers :rasta true :query-builder))))
+                (testing "a user who reads the action, without native queries: read only"
+                  (is (= (only :read) (answers :rasta true :query-builder))))
                 (testing "native queries without access to the action: nothing"
                   (is (= (only) (answers :rasta false :query-builder-and-native))))))))))))
