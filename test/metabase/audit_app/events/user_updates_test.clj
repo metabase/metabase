@@ -64,8 +64,10 @@
       (let [before (max-id)]
         (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
         (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived false})
-        (is (=? [{:topic :card-update :model "Card" :model_id card-id :user_id (mt/user->id :crowberto)}
-                 {:topic :card-update :model "Card" :model_id card-id :user_id (mt/user->id :crowberto)}]
+        (is (=? [{:topic   :card-update :model "Card" :model_id card-id :user_id (mt/user->id :crowberto)
+                  :details {:name "Archive me" :previous {:archived false} :new {:archived true}}}
+                 {:topic   :card-update :model "Card" :model_id card-id :user_id (mt/user->id :crowberto)
+                  :details {:name "Archive me" :previous {:archived true} :new {:archived false}}}]
                 (rows-since before)))))))
 
 (deftest card-bookkeeping-update-records-nothing-test
@@ -155,12 +157,13 @@
     (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db)) :name "Audited"}]
       (doseq [[what changes] {"description" {:description "A description"}
                               "caveats"     {:caveats "Some caveats"}
-                              "settings"    {:settings {:database-enable-actions true}}}]
+                              "settings"    {:settings {:database-enable-actions true}}}
+              :let [column (name (key (first changes)))]]
         (testing (str "changing the " what " records one database-update row for the admin")
           (let [before (max-id)]
             (mt/user-http-request :crowberto :put 200 (str "database/" db-id) changes)
             (is (= [{:topic :database-update :model "Database" :model_id db-id :user_id (mt/user->id :crowberto)
-                     :details {:previous {} :new {}}}]
+                     :details {:id db-id :name "Audited" :engine "h2" :redacted [column]}}]
                    (rows-since before))))))
       (testing "changing the connection details records one database-update row for the admin"
         (let [before (max-id)]

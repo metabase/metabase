@@ -3057,8 +3057,8 @@
    :revert!       revert-card!})
 
 (defmethod audit/spec :model/Card [_model]
-  {:track          [:name :description :database_id :table_id]
-   :track-redacted [:archived :archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
+  {:track          [:name :description :database_id :table_id :archived]
+   :track-redacted [:archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
                     :dataset_query :dataset_query_metrics_v2_migration_backup :dimension_mappings :dimensions :display
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
