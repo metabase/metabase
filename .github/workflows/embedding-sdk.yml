@@ -19,10 +19,10 @@ jobs:
   embedding-sdk-cli-snippets-type-check:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 20
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Retrieve Embedding SDK dist artifact
@@ -36,10 +36,10 @@ jobs:
   embedding-sdk-docs-snippets-type-check:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_documentation') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 20
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Retrieve Embedding SDK dist artifact
@@ -53,10 +53,10 @@ jobs:
   embedding-sdk-api-documentation-generation-validation:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 20
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
         with:
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Prepare front-end environment

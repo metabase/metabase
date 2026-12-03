@@ -28,7 +28,7 @@ jobs:
   semantic-search-tests-h2:
     needs: gate
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -58,7 +58,7 @@ jobs:
       CI: 'true'
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -73,7 +73,7 @@ jobs:
   semantic-search-tests-mariadb:
     needs: gate
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -124,7 +124,7 @@ jobs:
       MB_PGVECTOR_DB_URL: 'jdbc:postgres://localhost:5432/mb_semantic_search?user=postgres&password=postgres'
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -139,7 +139,7 @@ jobs:
   semantic-search-tests-mysql:
     needs: gate
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -197,7 +197,7 @@ jobs:
       MB_PGVECTOR_DB_URL: 'jdbc:postgres://localhost:5432/mb_semantic_search?user=postgres&password=postgres'
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -212,7 +212,7 @@ jobs:
   semantic-search-tests-postgres:
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -266,7 +266,7 @@ jobs:
       MB_PGVECTOR_DB_URL: 'jdbc:postgres://localhost:5432/mb_semantic_search?user=postgres&password=postgres'
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -284,7 +284,7 @@ jobs:
   semantic-search-tests-appdb-mode:
     needs: gate
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -321,7 +321,7 @@ jobs:
       MB_APPDB_PGVECTOR_MODE_TEST: 'true'
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: metabase/metabase/.github/actions/checkout@blacksmith-runners
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
