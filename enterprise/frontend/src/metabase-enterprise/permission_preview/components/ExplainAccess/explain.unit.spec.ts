@@ -49,7 +49,7 @@ describe("getTableStatus", () => {
       status: "sandboxed",
     },
     {
-      case: "the person's other group lifts the rule",
+      case: "another of the person's groups lifts the rule",
       table: createTable({
         sandboxes: [createSandbox({ "enforced?": false })],
       }),
@@ -57,7 +57,7 @@ describe("getTableStatus", () => {
       status: "can-view",
     },
     {
-      case: "a table with a rule is on a SQL question",
+      case: "a SQL question reads a table with a rule",
       table: SANDBOXED,
       query: { reasons: { "sql-cards": SQL_CARDS } },
       status: "sandboxed",
@@ -88,7 +88,7 @@ describe("getTableStatus", () => {
       },
       status: "impersonated",
     },
-  ])("is $status when $case", ({ table, query, status }) => {
+  ])("marks a table $status when $case", ({ table, query, status }) => {
     expect(getTableStatus(table, createAnswer(query))).toBe(status);
   });
 });
@@ -141,7 +141,7 @@ describe("getVerdict", () => {
 });
 
 describe("getCollectionName", () => {
-  it("calls the previewed person's own personal collection theirs", () => {
+  it("shortens the previewed person's collection to \"Sandy Sales's personal collection\"", () => {
     expect(
       getCollectionName(
         createCollection({

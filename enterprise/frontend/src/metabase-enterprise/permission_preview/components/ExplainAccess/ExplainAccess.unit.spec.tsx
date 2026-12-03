@@ -115,7 +115,7 @@ const SANDBOXED = createTable({ sandboxes: [createSandbox()] });
 const SQL_SENTENCE = "Row and column security never applies to SQL questions.";
 
 describe("ExplainAccess", () => {
-  it("says it can't explain the access, with no verdict, when the run check fails", async () => {
+  it("shows an error instead of a verdict when the run check fails", async () => {
     setup({ answers: { "card/query": 500 } });
 
     expect(
@@ -124,7 +124,7 @@ describe("ExplainAccess", () => {
     expect(screen.queryByText(/Sandy Sales can/)).not.toBeInTheDocument();
   });
 
-  it("explains a group's question as its stand-in, once the preview started", async () => {
+  it("explains a group's question as the group's stand-in user after the preview starts", async () => {
     setup({ target: GROUP_TARGET, userId: 100 });
 
     expect(
@@ -138,7 +138,7 @@ describe("ExplainAccess", () => {
     ).toEqual(["100", "100", "100"]);
   });
 
-  it("asks for no explanation before a group's preview started", async () => {
+  it("requests no explanation before a group's preview starts", async () => {
     setup({ target: GROUP_TARGET, userId: null });
 
     expect(await screen.findByText("Orders by state")).toBeInTheDocument();
@@ -148,7 +148,7 @@ describe("ExplainAccess", () => {
     ).toHaveLength(0);
   });
 
-  it("says the person can see the question and names the collection's group", async () => {
+  it("says the person can see the question, and names the group that gives collection access", async () => {
     setup();
 
     expect(
@@ -225,7 +225,7 @@ describe("ExplainAccess", () => {
       text: "Impersonation: connects as the role sales_reader, set by db_role.",
     },
     {
-      rule: "the database a route picks and the attribute that picks it",
+      rule: "the database that routing picks, and the attribute that picks it",
       reasons: { routes: [createRoute()] },
       text: "Database routing: queries go to East warehouse, picked by region = east.",
     },
@@ -265,7 +265,7 @@ describe("ExplainAccess", () => {
       text: "Database routing: region:No value",
     },
     {
-      line: "a route whose value names no destination",
+      line: "a route whose value matches no database",
       reasons: {
         routes: [
           createRoute({
@@ -315,7 +315,7 @@ describe("ExplainAccess", () => {
       text: "state:No value",
     },
   ])(
-    "shows only the attribute and its value for $line",
+    "shows just the attribute and its value for $line",
     async ({ reasons, text }) => {
       setup({ answers: { "card/query": withTables(reasons) } });
 
@@ -323,7 +323,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("opens a question's download to each table it reads, marking the one that sets the limit, though its run is undecided", async () => {
+  it("expanding Download lists each table the question reads and marks the one that sets the limit, even when access is unknown", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -359,7 +359,7 @@ describe("ExplainAccess", () => {
     expect(screen.getByText("from Sales · sets the limit")).toBeInTheDocument();
   });
 
-  it("names every group on a table nobody may download from", async () => {
+  it("lists every group on a table that no group can download from", async () => {
     const closed = createTable({
       "download-results": { value: "no", groups: [] },
     });
@@ -385,7 +385,7 @@ describe("ExplainAccess", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("opens a SQL question's download to what holds each group back, though its run is undecided", async () => {
+  it("expanding a SQL question's Download shows the table that limits each group, even when access is unknown", async () => {
     setup({
       answers: {
         "card/download-data": withDownload(
@@ -433,7 +433,7 @@ describe("ExplainAccess", () => {
     expect(screen.getByText("set on every table")).toBeInTheDocument();
   });
 
-  it("says a refused download is none, whatever level the tables allow", async () => {
+  it("shows No downloads when the download is refused, even if the tables allow it", async () => {
     setup({
       answers: {
         "card/download-data": withDownload(
@@ -455,7 +455,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a rule whose attribute isn't set as filtering rows, though the query couldn't be prepared", async () => {
+  it("shows a table as filtered when its rule's attribute isn't set and the query can't be prepared", async () => {
     const table = createTable({
       sandboxes: [
         createSandbox({
@@ -540,7 +540,7 @@ describe("ExplainAccess", () => {
     },
     { case: "no rule", reasons: {}, status: "Can view" },
   ])(
-    "shows a SQL question's table with $case as $status, and says no rule applies to SQL",
+    "on a SQL question, shows a table with $case as $status, and says row and column security never applies to SQL",
     async ({ reasons, status }) => {
       setup({
         answers: {
@@ -561,7 +561,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("shows Loading for the next question, with no previous verdict, and asks for a question on other items", async () => {
+  it("clears the old verdict while the next question loads, and asks for a question on other pages", async () => {
     const held = defer<PermissionDebugAnswer>();
     const { showItem } = setup();
     expect(

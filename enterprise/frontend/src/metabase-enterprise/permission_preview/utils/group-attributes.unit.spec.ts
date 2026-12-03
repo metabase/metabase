@@ -72,7 +72,7 @@ describe("getGroupAttributes", () => {
 });
 
 describe("getReadAttributeNames", () => {
-  it("names the attributes of the enforced security rules, impersonations and routes, and not a lifted rule's", () => {
+  it("returns attributes from enforced security rules, impersonations and routes, but not from lifted rules", () => {
     const names = getReadAttributeNames({
       tables: [
         createTable({

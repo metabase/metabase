@@ -135,7 +135,7 @@ describe("scenarios > admin > permissions > preview access", () => {
     leavePreviewAccessTab();
   });
 
-  it("previews a group, and explains a question with the rows that the picked attribute value allows", () => {
+  it("previews a group, filters rows by the picked attribute value, and explains the question", () => {
     H.blockUserGroupPermissions(ALL_USERS_GROUP);
     cy.sandboxTable({
       table_id: ORDERS_ID,
@@ -214,7 +214,7 @@ describe("scenarios > admin > permissions > preview access", () => {
     leavePreviewAccessTab();
   });
 
-  it("explains a question the user can see only in part", () => {
+  it("explains a question that row and column security filters for the user", () => {
     H.blockUserGroupPermissions(ALL_USERS_GROUP);
     cy.sandboxTable({
       table_id: ORDERS_ID,
