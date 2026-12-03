@@ -474,14 +474,13 @@ Tag response Malli `:map` schemas with `{:closed true}` so the generated OpenAPI
 
 - No raw MBQL introspection outside of `lib`, `lib-be`, or `query-processor` modules
 - Use Lib and MBQL 5 in new source code; avoid legacy MBQL
-- Never call `lib/->legacy-MBQL` (`metabase.lib.convert/->legacy-MBQL`), in source or in tests. It is deprecated and
-  will be removed very soon, with the rest of legacy MBQL support. Do not write code that needs a query in legacy
-  shape. Code that is handed a legacy query converts it to MBQL 5 once, where it comes in (`lib-be/normalize-query`, or
-  `lib/query` with a metadata provider), and works with MBQL 5 from there
+- A query cannot be converted to legacy MBQL: `lib/->legacy-MBQL` (`metabase.lib.convert/->legacy-MBQL`) has been
+  removed, and the rest of legacy MBQL support will follow. Do not write code that needs a query in legacy shape. Code
+  that is handed a legacy query converts it to MBQL 5 once, where it comes in (`lib-be/normalize-query`, or `lib/query`
+  with a metadata provider), and works with MBQL 5 from there
 - Don't add to or change the legacy MBQL schema (`metabase.legacy-mbql.schema` and `legacy_mbql/schema/`). Add new
-  clauses, options and keys to the MBQL 5 schema in `lib.schema` only. A new clause, option or key may break conversion
-  to legacy MBQL: that is fine, since the conversion is being removed. Don't add `->legacy-MBQL` or `->mbql5` methods
-  in `metabase.lib.convert` for it, or tests that convert it
+  clauses, options and keys to the MBQL 5 schema in `lib.schema` only. A new clause, option or key needs no legacy MBQL
+  equivalent. Don't add `->mbql5` methods in `metabase.lib.convert` for it, or tests that convert it
 
 ## Database and Models
 

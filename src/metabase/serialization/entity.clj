@@ -222,6 +222,23 @@
                          (keyword? v) u/qualified-name)))]
         (if (next values) (vec values) (first values))))))
 
+(defn row-keys
+  "The `[model ref]` key of the entity each of `rows`, rows of `model` holding at least its identity columns, exports
+  to, with their database ids resolved in `store` all at once."
+  [model store rows]
+  (let [spec     (serialization.spec/spec-of model)
+        defaults (:defaults spec)
+        columns  (for [k (serialization.spec/identity-columns model)
+                       :let [{:keys [export as]} (get-in spec [:transform k])]]
+                   [(or as k) (if export (transformed store rows k {} export) (mapv #(get % k) rows))])]
+    (mapv (fn [i]
+            [model (entity-ref model (into {}
+                                           (keep (fn [[k values]]
+                                                   (let [v (nth values i)]
+                                                     (when (exported? defaults k v) [k v]))))
+                                           columns))])
+          (range (count rows)))))
+
 (defn key-of
   "The `[model ref]` key of `entity`, which the dependencies of other entities name."
   [entity]

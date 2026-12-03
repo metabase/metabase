@@ -1417,6 +1417,28 @@
               (is (= expected-keys
                      (set (keys db)))))))))))
 
+(deftest databases-list-transforms-permissions-test
+  (testing "GET /api/database gives each Database the transforms permission that the current user has on it"
+    (mt/with-temp [:model/Database         {granted-id :id} {}
+                   :model/Database         {denied-id :id}  {}
+                   :model/PermissionsGroup {group-id :id}   {}
+                   :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-data-analyst-role! (mt/user->id :rasta)
+          (doseq [db-id [granted-id denied-id]]
+            (data-perms/set-database-permission! group-id db-id :perms/view-data :unrestricted)
+            (data-perms/set-database-permission! group-id db-id :perms/create-queries :query-builder-and-native))
+          (data-perms/set-database-permission! group-id granted-id :perms/transforms :yes)
+          (data-perms/set-database-permission! group-id denied-id :perms/transforms :no)
+          (let [dbs (->> (mt/user-http-request :rasta :get 200 "database")
+                         :data
+                         (filter (comp #{granted-id denied-id} :id))
+                         (map (juxt :id :transforms_permissions))
+                         (into {}))]
+            (is (= {granted-id "write"
+                    denied-id  "none"}
+                   dbs))))))))
+
 (defn- database-list-call-count
   "The number of app-db queries a `GET /api/database` by Rasta makes once its caches are warm."
   []
@@ -3079,6 +3101,15 @@
             (let [db (t2/select-one :model/Database :id db-id)]
               (is (= "new-write-host" (get-in db [:write_data_details :host])))
               (is (= "original-pass" (get-in db [:write_data_details :password]))))))))
+    (testing "Pro and Enterprise plans can set write_data_details with :writable-connection-basic"
+      (mt/with-premium-features #{:writable-connection-basic}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2
+                                                    :details {:host "localhost"}}]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                  {:write_data_details {:host "write-host" :write-data-connection true}})
+            (is (= {:host "write-host" :write-data-connection true}
+                   (t2/select-one-fn :write_data_details :model/Database :id db-id)))))))
     (testing "Returns 402 without :writable-connection feature"
       (mt/with-dynamic-fn-redefs [premium-features/has-feature? (constantly false)]
         (mt/with-temp [:model/Database {db-id :id} {:engine :h2

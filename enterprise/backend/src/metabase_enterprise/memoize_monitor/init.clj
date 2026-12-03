@@ -8,19 +8,17 @@
 
   - `:metabase-memoize/cache-size`             -- number of entries
 
-  This lives in enterprise because the monitored caches span both OSS and enterprise modules
-  ([[metabase-enterprise.serialization.dump]]); an OSS namespace cannot depend on enterprise code. OSS-only builds get
-  no memoize-cache telemetry.
+  It is an enterprise feature, so OSS-only builds get no memoize-cache telemetry.
 
   Only caches built with [[clojure.core.memoize]] (`memo`, `ttl`, and
   [[metabase.app-db.core/memoize-for-application-db]], which is built on `memo`) can be measured, because their
   backing cache is reachable through the memoized function's metadata."
   (:require
-   [metabase-enterprise.serialization.dump :as serialization.dump]
    [metabase.analytics-interface.core :as analytics.interface]
    [metabase.analytics.core :as analytics]
    [metabase.driver.util :as driver.u]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.util.log :as log])
   (:import
    (clojure.core.memoize PluggableMemoization)))
@@ -33,7 +31,7 @@
   [#'driver.u/memoized-supports?*
    #'driver.u/memoized-features*
    #'mi/cached-encrypted-json-out
-   #'serialization.dump/serialization-sorted-map])
+   #'serialization/serialization-sorted-map])
 
 (defn- cache-object
   "The backing cache of a [[clojure.core.memoize]]-memoized function `f`, or `nil` if it isn't reachable. The returned

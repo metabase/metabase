@@ -137,7 +137,9 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
       invalidatesTags: (_, error) =>
         invalidateTags(error, [
           tag("session-properties"),
+          tag("current-user"),
           listTag("collection"),
+          listTag("remote-sync-worktree"),
           tag("remote-sync-branches"),
           tag("remote-sync-changes"),
           tag("remote-sync-current-task"),

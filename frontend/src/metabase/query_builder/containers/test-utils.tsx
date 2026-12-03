@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import type { ComponentPropsWithoutRef } from "react";
 
+import { TestAppBarLayout } from "__support__/app-bar";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupAdhocQueryMetadataEndpoint,
@@ -267,6 +268,10 @@ interface SetupOpts {
    */
   syncWindowLocation?: boolean;
   hasEnterprisePlugins?: boolean;
+  /**
+   * Renders the app bar above the query builder, as the app does.
+   */
+  withAppBar?: boolean;
 }
 
 export const setup = async ({
@@ -299,6 +304,7 @@ export const setup = async ({
   tokenFeatures,
   syncWindowLocation = false,
   hasEnterprisePlugins = false,
+  withAppBar = false,
 }: SetupOpts) => {
   const instanceSettings = mockSettings({
     "site-url": "http://localhost:3000",
@@ -355,7 +361,7 @@ export const setup = async ({
 
   const { container, router, store } = renderWithProviders(
     <>
-      <Route>
+      <Route element={withAppBar ? <TestAppBarLayout /> : undefined}>
         <Route path="/" element={<TestHome />} />
         <Route path="/model">
           <Route path="query" element={<TestQueryBuilder />} />
@@ -381,6 +387,7 @@ export const setup = async ({
     {
       withRouter: true,
       withUndos,
+      withKBar: withAppBar,
       initialRoute,
       storeInitialState: createMockState({
         currentUser,
