@@ -1805,31 +1805,6 @@
                 (is (= "Failed to parse datetime value: today~"
                        (mt/user-http-request :crowberto :get 400 "search" :q search-term :last_edited_at "today~" :creator_id (mt/user->id :rasta))))))))))))
 
-(deftest filter-by-ids-test
-  (let [ids #(->> % :data (map :id) set)]
-    (mt/with-model-cleanup [:model/Card]
-      (let [[{c1 :id} {c2 :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                      :database_id (mt/id)
-                                                      :display :table
-                                                      :visualization_settings {}
-                                                      :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                      :name "a"} {:creator_id (mt/user->id :rasta)
-                                                                  :database_id (mt/id)
-                                                                  :display :table
-                                                                  :visualization_settings {}
-                                                                  :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                  :name "b"}])]
-        (testing "returns exactly the instances we need"
-          (is (= #{c1}
-                 (ids (mt/user-http-request :crowberto :get 200 "search" :models "card" :ids c1))))
-          (is (= #{c1 c2}
-                 (ids (mt/user-http-request :crowberto :get 200 "search" :models "card" :ids c1 :ids c2)))))
-        (testing "requires single model type to be supplied"
-          (is (= "Filtering by ids work only when you ask for a single model"
-                 (mt/user-http-request :crowberto :get 400 "search" :models "card" :models "dashboard" :ids c1)))
-          (is (= "Filtering by ids work only when you ask for a single model"
-                 (mt/user-http-request :crowberto :get 400 "search" :ids c1))))))))
-
 (deftest available-models-should-be-independent-of-models-param-test
   (testing "if a search request includes `models` params, the `available_models` from the response should not be restricted by it"
     (let [search-term "Available models"]
@@ -2949,3 +2924,14 @@
               :filters (is (contains? search.config/filters nested))
               :vector-search (is (contains? vector-keys nested))
               (is (= 1 (count path))))))))))
+
+(deftest removed-http-filters-test
+  (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (AssertionError. "Search must not run")))
+                              search/diagnose (fn [& _] (throw (AssertionError. "Diagnosis must not run")))]
+    (doseq [[endpoint params] [["search" [:q "bird"]]
+                               ["search/debug" [:q "bird" :expected_result_type "card" :expected_result_id 1]]]
+            param [:ids :display_type]
+            value ["" "1" ["1" "2"]]]
+      (testing (str endpoint " " param " " value)
+        (is (= (str "The search parameter " (name param) " is no longer supported. Remove it from your request.")
+               (apply mt/user-http-request :crowberto :get 400 endpoint (concat params [param value]))))))))
