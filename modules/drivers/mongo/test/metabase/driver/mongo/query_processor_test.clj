@@ -305,7 +305,8 @@
       (is (= {:projections ["count" "count_2"]
               :query
               [{"$group" {"_id" nil, "count" {"$addToSet" "$name"}, "count_2" {"$addToSet" "$price"}}}
-               {"$addFields" {"count" {"$size" "$count"} "count_2" {"$size" "$count_2"}}}
+               {"$addFields" {"count"   {"$size" {"$setDifference" ["$count" [nil]]}}
+                              "count_2" {"$size" {"$setDifference" ["$count_2" [nil]]}}}}
                {"$sort" {"_id" 1}}
                {"$project" {"_id" false, "count" true, "count_2" true}}
                {"$limit" 5}],
@@ -330,8 +331,10 @@
                  "expression_2~count"  {"$addToSet" "$name"},
                  "expression_2~count1" {"$addToSet" "$price"}}}
                {"$addFields"
-                {"expression"   {"$add" [{"$size" "$expression~count"} {"$size" "$expression~count1"}]},
-                 "expression_2" {"$subtract" [{"$size" "$expression_2~count"} {"$size" "$expression_2~count1"}]}}}
+                {"expression"   {"$add" [{"$size" {"$setDifference" ["$expression~count" [nil]]}}
+                                         {"$size" {"$setDifference" ["$expression~count1" [nil]]}}]},
+                 "expression_2" {"$subtract" [{"$size" {"$setDifference" ["$expression_2~count" [nil]]}}
+                                              {"$size" {"$setDifference" ["$expression_2~count1" [nil]]}}]}}}
                {"$sort" {"_id" 1}}
                {"$project" {"_id" false, "expression" true, "expression_2" true}}
                {"$limit" 5}],

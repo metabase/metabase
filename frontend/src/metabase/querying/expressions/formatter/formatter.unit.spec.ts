@@ -281,6 +281,27 @@ describe("format", () => {
     });
   });
 
+  describe("printWidth = 52, aggregation mode", () => {
+    const { assertFormatted } = setup(52, "aggregation");
+
+    it("formats an aggregation with a condition", async () => {
+      await assertFormatted([
+        expression`
+          Filtered(Sum([Total]), [Tax] > 5)
+        `,
+        expression`
+          Filtered([Foo Metric], [Expensive Things])
+        `,
+        expression`
+          Filtered(
+            Sum([Total]) / Count(),
+            [Tax] > 5 AND [Total] < 100
+          )
+        `,
+      ]);
+    });
+  });
+
   describe("formats unknown references", () => {
     const metadata = createMockMetadata({
       databases: [
@@ -694,6 +715,21 @@ describe("if printWidth = Infinity, it should return the same results as the sin
         "distinct-where",
         fields.orders.USER_ID,
         op(">", fields.orders.TOTAL, 50),
+      ),
+      "Filtered(Sum([Total]), [Tax] > 5)": op(
+        "filtered",
+        op("sum", fields.orders.TOTAL),
+        op(">", fields.orders.TAX, 5),
+      ),
+      "Filtered(Sum([Total]) / Count(), [Tax] > 5)": op(
+        "filtered",
+        op("/", op("sum", fields.orders.TOTAL), op("count")),
+        op(">", fields.orders.TAX, 5),
+      ),
+      "Filtered([Foo Metric], [Tax] > 5)": op(
+        "filtered",
+        metrics.FOO,
+        op(">", fields.orders.TAX, 5),
       ),
     });
 

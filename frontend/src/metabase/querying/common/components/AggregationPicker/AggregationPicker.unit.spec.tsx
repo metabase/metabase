@@ -112,6 +112,37 @@ function createQueryWithInlineExpressionWithOperator() {
   });
 }
 
+function createQueryWithFilteredAggregation() {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        aggregations: [
+          {
+            type: "operator",
+            operator: "filtered",
+            args: [
+              {
+                type: "operator",
+                operator: "sum",
+                args: [{ type: "column", name: "TOTAL" }],
+              },
+              {
+                type: "operator",
+                operator: ">",
+                args: [
+                  { type: "column", name: "TAX" },
+                  { type: "literal", value: 5 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+}
+
 const ORDERS_METRIC = createMockCard({
   id: 101,
   name: "Orders metric",
@@ -555,6 +586,15 @@ describe("AggregationPicker", () => {
 
       expect(await screen.findByText("Custom Expression")).toBeInTheDocument();
       expect(screen.getByDisplayValue("My count")).toBeInTheDocument();
+    });
+
+    it("should open the editor when an aggregation with a condition is used", async () => {
+      setup({ query: createQueryWithFilteredAggregation() });
+
+      expect(await screen.findByText("Custom Expression")).toBeInTheDocument();
+      expect(
+        await screen.findByTestId("custom-expression-query-editor"),
+      ).toHaveTextContent("Filtered(Sum([Total]), [Tax] > 5)");
     });
 
     it("shouldn't be available if database doesn't support custom expressions", async () => {

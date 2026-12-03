@@ -1180,3 +1180,63 @@
               [(lib/aggregation-column query -1 (first (lib/aggregations query)))]))
       (is (= ["NAME" "sum" "sum_2" "count" "count_2" "NAME_2" "sum_3" "revenue"]
              (map :name (lib/returned-columns query)))))))
+
+(deftest ^:parallel filtered-test
+  (let [query    (lib/query meta/metadata-provider (meta/table-metadata :orders))
+        total    (meta/field-metadata :orders :total)
+        quantity (meta/field-metadata :orders :quantity)
+        many     #(lib/> quantity 5)
+        column   (fn [aggregation]
+                   (lib/aggregation-column query -1 aggregation))]
+    (testing "the clause"
+      (is (=? [:filtered {:lib/uuid string?}
+               [:median {} [:field {} (meta/id :orders :total)]]
+               [:> {} [:field {} (meta/id :orders :quantity)] 5]]
+              (lib/filtered (lib/median total) (many)))))
+    (testing "the column has the name and the type of the aggregation it wraps"
+      (are [aggregation expected] (=? expected
+                                      (column aggregation))
+        (lib/filtered (lib/median total) (many))
+        {:name         "median"
+         :display-name "Median of Total where Quantity is greater than 5"
+         :base-type    :type/Float}
+
+        (lib/filtered (lib/count) (many))
+        {:name          "count"
+         :display-name  "Count where Quantity is greater than 5"
+         :base-type     :type/Integer
+         :semantic-type :type/Quantity}
+
+        (lib/filtered (lib// (lib/sum total) (lib/count)) (many))
+        {:name         "expression"
+         :display-name "Sum of Total ÷ Count where Quantity is greater than 5"
+         :base-type    :type/Float}
+
+        (lib/filtered (lib/filtered (lib/count) (many)) (lib/< total 100))
+        {:name         "count"
+         :display-name "Count where Quantity is greater than 5 where Total is less than 100"}
+
+        (lib/with-expression-name (lib/filtered (lib/count) (many)) "Big orders")
+        {:name         "Big orders"
+         :display-name "Big orders"}))))
+
+(deftest ^:parallel filtered-metric-test
+  (testing "A :filtered clause around a :metric reference has the column name of a plain reference to the Metric"
+    (let [mp     (lib.tu/mock-metadata-provider
+                  meta/metadata-provider
+                  {:cards [{:id            1
+                            :type          :metric
+                            :name          "Big orders"
+                            :database-id   (meta/id)
+                            :dataset-query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                               (lib/filter (lib/> (meta/field-metadata :orders :total) 100))
+                                               (lib/aggregate (lib/count)))}]})
+          metric (lib.metadata/metric mp 1)
+          query  (-> (lib/query mp (meta/table-metadata :orders))
+                     (lib/aggregate metric)
+                     (lib/aggregate (lib/filtered metric (lib/> (meta/field-metadata :orders :quantity) 5))))]
+      (is (=? [{:name "count", :display-name "Big orders", :base-type :type/Integer}
+               {:name         "count_2"
+                :display-name "Big orders where Quantity is greater than 5"
+                :base-type    :type/Integer}]
+              (lib/returned-columns query))))))

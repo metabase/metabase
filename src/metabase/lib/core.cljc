@@ -76,6 +76,7 @@
    [metabase.lib.filter.negate]
    [metabase.lib.filter.simplify-compound]
    [metabase.lib.filter.update :as lib.filter.update]
+   [metabase.lib.filtered-aggregations]
    [metabase.lib.join :as lib.join]
    [metabase.lib.join.util :as lib.join.util]
    [metabase.lib.limit :as lib.limit]
@@ -192,6 +193,7 @@
          metabase.lib.filter.negate/keep-me
          metabase.lib.filter.simplify-compound/keep-me
          lib.filter/keep-me
+         metabase.lib.filtered-aggregations/keep-me
          lib.join/keep-me
          lib.join.util/keep-me
          lib.limit/keep-me
@@ -571,6 +573,7 @@
   count-where
   distinct
   distinct-where
+  filtered
   max
   median
   min
@@ -1575,6 +1578,9 @@
   update-lat-lon-filter
   update-numeric-filter
   update-temporal-filter]
+ [metabase.lib.filtered-aggregations
+  expand-filtered-aggregations
+  filter-aggregation]
  [lib.metric
   available-metrics]
  [lib.limit

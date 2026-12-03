@@ -234,6 +234,26 @@ const AGGREGATION = defineClauses(
       ],
       docsPage: "sumif",
     },
+    filtered: {
+      displayName: "Filtered",
+      type: "aggregation",
+      description: () =>
+        t`Calculates an aggregation using only the rows where the condition is \`true\`.`,
+      args: () => [
+        {
+          name: t`aggregation`,
+          type: "aggregation",
+          description: t`The aggregation to calculate, like a median, a calculation with several aggregations, or a metric.`,
+          example: op("median", dimension(t`Total`)),
+        },
+        {
+          name: t`condition`,
+          type: "boolean",
+          description: t`Something that evaluates to \`true\` or \`false\`.`,
+          example: op("=", dimension(t`Order Status`), "Completed"),
+        },
+      ],
+    },
     var: {
       displayName: "Variance",
       type: "aggregation",

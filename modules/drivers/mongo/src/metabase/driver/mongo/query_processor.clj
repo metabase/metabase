@@ -19,7 +19,7 @@
                                             $match $max $min $minute $mod
                                             $month $multiply $ne $not $or
                                             $project $regexMatch $replaceRoot
-                                            $second $setWindowFields $size $skip
+                                            $second $setDifference $setWindowFields $size $skip
                                             $sort $strcasecmp $subtract $sum
                                             $toBool $toLower $unionWith $unwind $year]]
    [metabase.driver.util :as driver.u]
@@ -1192,7 +1192,9 @@ function(bin) {
 
 (mu/defmethod ->rvalue ::size
   [_query _stage-number [_ _opts x]]
-  {$size x})
+  ;; `x` is the set of values that `$addToSet` collected for a `:distinct` aggregation. `$addToSet` keeps NULL as a
+  ;; member of the set, and a distinct count does not count NULL (#89016).
+  {$size {$setDifference [x [nil]]}})
 
 (defmulti compile-filter
   "Compile an mbql filter clause to datastructures suitable to query mongo. Note this is not the whole query but just
