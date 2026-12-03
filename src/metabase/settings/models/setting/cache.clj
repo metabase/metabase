@@ -102,11 +102,11 @@
   ([state loaded]
    (log/debug "Refreshing Settings cache...")
    (if (mdb/in-transaction?)
-       (swap! (cache* state) (fn [cache]
-                               (if-let [marker (core/get cache settings-last-updated-key)]
-                                 (assoc loaded settings-last-updated-key marker)
-                                 (dissoc loaded settings-last-updated-key))))
-       (reset! (cache* state) loaded))))
+     (swap! (cache* state) (fn [cache]
+                             (if-let [marker (core/get cache settings-last-updated-key)]
+                               (assoc loaded settings-last-updated-key marker)
+                               (dissoc loaded settings-last-updated-key))))
+     (reset! (cache* state) loaded))))
 
 (defn update-settings-last-updated!
   "Store a new `settings-last-updated` marker, inserting its row if there is none. Then reload the cache for the

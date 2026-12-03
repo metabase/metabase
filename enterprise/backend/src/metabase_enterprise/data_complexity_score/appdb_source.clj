@@ -1,10 +1,7 @@
 (ns metabase-enterprise.data-complexity-score.appdb-source
-  "The appdb version checks, universe reads and score write for the Data Complexity CLI.
-  The CLI scores an appdb with a jar that may be newer, and it runs no migrations.
-  The jar's Toucan models target the jar's schema, so a hook or transform added in a later release would break the CLI
-  on every older appdb.
-  Card and Table reads and the write therefore go through raw queries here.
-  The other reads still use the models: today their hooks and transforms touch none of the columns the CLI reads."
+  "Version checks, raw Card and Table reads, and score writes for the Data Complexity CLI.
+  Supports appdbs older than this jar without running migrations.
+  The remaining entity reads use the models."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-complexity-score.db :as data-complexity-score.db]
