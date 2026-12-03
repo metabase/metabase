@@ -10,6 +10,7 @@ import { defer } from "metabase/utils/promise";
 import type {
   PermissionDebugAction,
   PermissionDebugAnswer,
+  PermissionDebugDownload,
   PermissionDebugReasons,
   UserId,
 } from "metabase-types/api";
@@ -23,6 +24,7 @@ import {
   USER_TARGET,
   createAnswer,
   createCollection,
+  createGroupValue,
   createImpersonation,
   createRoute,
   createSandbox,
@@ -52,7 +54,10 @@ function setup({
   setupPermissionDebugEndpoints({
     "card/read": createAnswer({ reasons: { collection: createCollection() } }),
     "card/query": withTables({}),
-    "card/download-data": createAnswer(),
+    "card/download-data": withDownload({
+      kind: "query-builder",
+      value: "one-million-rows",
+    }),
     ...answers,
   });
 
@@ -83,6 +88,14 @@ function withTables(
   });
 }
 
+/** The answer of a download check, which carries what an export gets */
+function withDownload(
+  download: PermissionDebugDownload,
+  opts: Partial<PermissionDebugAnswer> = {},
+) {
+  return createAnswer({ reasons: { download }, ...opts });
+}
+
 /** A sentence whose values are in code elements, so its text is split up */
 function sentence(text: string) {
   return (_content: string, element: Element | null) =>
@@ -99,10 +112,7 @@ function chipText(text: string) {
 }
 
 const SANDBOXED = createTable({ sandboxes: [createSandbox()] });
-const SQL_ONLY_SANDBOXED = createTable({
-  sandboxes: [createSandbox()],
-  "sql-only?": true,
-});
+const SQL_SENTENCE = "Row and column security never applies to SQL questions.";
 
 describe("ExplainAccess", () => {
   it("says it can't explain the access, with no verdict, when the run check fails", async () => {
@@ -149,6 +159,8 @@ describe("ExplainAccess", () => {
     expect(screen.getByText("Sales reports")).toBeInTheDocument();
     expect(screen.getByText("Curate")).toBeInTheDocument();
     expect(screen.getAllByText("from Sales")).not.toHaveLength(0);
+    expect(screen.getByText("Can view")).toBeInTheDocument();
+    expect(screen.queryByText(SQL_SENTENCE)).not.toBeInTheDocument();
   });
 
   it("says only that the person can't open the question, and names the collection with No access", async () => {
@@ -196,7 +208,9 @@ describe("ExplainAccess", () => {
       },
     });
 
-    expect(await screen.findByText("Rows filtered")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Row and column security"),
+    ).toBeInTheDocument();
     expect(screen.getByText("category:")).toBeInTheDocument();
     expect(screen.getByText("Gizmo")).toBeInTheDocument();
     expect(screen.getByText("→ Products.Category")).toBeInTheDocument();
@@ -308,44 +322,137 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it.each([
-    {
-      decision: "allow",
-      status: "Up to 1 million rows",
-      explanation: "They can download the full result.",
-    },
-    {
-      decision: "limited",
-      status: "Up to 10,000 rows",
-      explanation: "Their downloads are capped below the full result.",
-    },
-    {
-      decision: "denied",
-      status: "No downloads",
-      explanation: "They can't download these results.",
-    },
-    {
-      decision: "undecided",
-      status: "Unknown",
-      explanation:
-        "Download access depends on whether they can see the results.",
-    },
-  ] as const)(
-    "shows the outcome of a download decided $decision, and explains it once opened",
-    async ({ decision, status, explanation }) => {
-      setup({
-        answers: { "card/download-data": createAnswer({ decision }) },
-      });
+  it("opens a question's download to each table it reads, marking the one that sets the limit", async () => {
+    const people = createTable({
+      "table-id": 2,
+      name: "People",
+      "download-results": {
+        value: "ten-thousand-rows",
+        groups: [createGroupValue("Sales", "ten-thousand-rows", true)],
+      },
+    });
+    setup({
+      answers: {
+        "card/query": withTables({ tables: [createTable(), people] }),
+        "card/download-data": withDownload(
+          { kind: "query-builder", value: "ten-thousand-rows" },
+          { decision: "limited" },
+        ),
+      },
+    });
 
-      const download = await screen.findByRole("button", { name: /Download$/ });
-      expect(screen.getByText(status)).toBeInTheDocument();
-      expect(screen.queryByText(explanation)).not.toBeInTheDocument();
+    const results = await screen.findByRole("button", {
+      name: /Query builder results$/,
+    });
+    expect(screen.getByText("Up to 10,000 rows")).toBeInTheDocument();
 
-      await userEvent.click(download);
+    await userEvent.click(results);
 
-      expect(screen.getByText(explanation)).toBeInTheDocument();
-    },
-  );
+    expect(
+      screen.getByText(
+        "The question gets the lowest level among the tables it reads. Each table uses the best level that any of their groups gives.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 million rows")).toBeInTheDocument();
+    expect(screen.getByText("10 thousand rows")).toBeInTheDocument();
+    expect(screen.getByText("from Sales · sets the limit")).toBeInTheDocument();
+  });
+
+  it("names every group on a table nobody may download from", async () => {
+    const closed = createTable({
+      "download-results": { value: "no", groups: [] },
+    });
+    setup({
+      answers: {
+        "card/query": withTables({ tables: [closed] }),
+        "card/download-data": withDownload(
+          { kind: "query-builder", value: "no" },
+          { decision: "denied" },
+        ),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Query builder results$/ }),
+    );
+
+    expect(
+      screen.getByText("from every group · sets the limit"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("They can't download these results."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens a SQL question's download to what holds each group back, though its run is undecided", async () => {
+    setup({
+      answers: {
+        "card/download-data": withDownload(
+          {
+            kind: "sql",
+            value: "one-million-rows",
+            groups: [
+              {
+                "group-id": 9,
+                "group-name": "Sales",
+                value: "one-million-rows",
+                "limiting-table": null,
+              },
+              {
+                "group-id": 10,
+                "group-name": "Support",
+                value: "ten-thousand-rows",
+                "limiting-table": "Products",
+              },
+              {
+                "group-id": 1,
+                "group-name": "All Users",
+                value: "no",
+                "limiting-table": null,
+              },
+            ],
+          },
+          { decision: "undecided" },
+        ),
+      },
+    });
+
+    const results = await screen.findByRole("button", { name: /SQL results$/ });
+    expect(screen.getByText("Up to 1 million rows")).toBeInTheDocument();
+
+    await userEvent.click(results);
+
+    expect(
+      screen.getByText(
+        "Each group gets its lowest level on any table in the database. The best group's level applies.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("every table allows it")).toBeInTheDocument();
+    expect(screen.getByText("because of Products")).toBeInTheDocument();
+    expect(screen.getByText("set on every table")).toBeInTheDocument();
+  });
+
+  it("says a refused download is none, whatever level the tables allow", async () => {
+    setup({
+      answers: {
+        "card/download-data": withDownload(
+          { kind: "query-builder", value: "one-million-rows" },
+          { decision: "denied" },
+        ),
+      },
+    });
+
+    const results = await screen.findByRole("button", {
+      name: /Query builder results$/,
+    });
+    expect(screen.getByText("No downloads")).toBeInTheDocument();
+
+    await userEvent.click(results);
+
+    expect(
+      screen.getByText("They can't download these results."),
+    ).toBeInTheDocument();
+  });
 
   it("shows a rule whose attribute isn't set as filtering rows, though the query couldn't be prepared", async () => {
     const table = createTable({
@@ -371,7 +478,9 @@ describe("ExplainAccess", () => {
       },
     });
 
-    expect(await screen.findByText("Rows filtered")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Row and column security"),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("Can't tell if Sandy Sales can see this question."),
     ).toBeInTheDocument();
@@ -386,10 +495,14 @@ describe("ExplainAccess", () => {
     expect(
       await screen.findByText("uses another saved question, model, or metric"),
     ).toBeInTheDocument();
+    expect(screen.getByText("is written in SQL")).toBeInTheDocument();
+    expect(
+      screen.getByText("reads a table that's been removed from the database"),
+    ).toBeInTheDocument();
     expect(screen.getByText("state:")).toBeInTheDocument();
     expect(screen.getByText("No value")).toBeInTheDocument();
     expect(screen.getByText("Rules set by Sales")).toBeInTheDocument();
-    expect(screen.queryByText("Full access")).not.toBeInTheDocument();
+    expect(screen.queryByText("Can view")).not.toBeInTheDocument();
   });
 
   it("says Create queries varies by table when the tables differ", async () => {
@@ -411,36 +524,21 @@ describe("ExplainAccess", () => {
     expect(await screen.findByText("Varies by table")).toBeInTheDocument();
   });
 
-  it.each<{
-    case: string;
-    reasons: PermissionDebugReasons;
-    status: string;
-    hasWarning: boolean;
-  }>([
+  it.each<{ case: string; reasons: PermissionDebugReasons; status: string }>([
     {
       case: "a row and column security rule",
-      reasons: { tables: [SQL_ONLY_SANDBOXED] },
-      status: "Full access",
-      hasWarning: true,
+      reasons: { tables: [SANDBOXED] },
+      status: "Row and column security",
     },
     {
-      case: "a rule and an enforced impersonation",
-      reasons: {
-        tables: [SQL_ONLY_SANDBOXED],
-        impersonations: [createImpersonation()],
-      },
-      status: "Rows filtered",
-      hasWarning: true,
+      case: "an enforced impersonation",
+      reasons: { impersonations: [createImpersonation()] },
+      status: "Impersonated",
     },
-    {
-      case: "no row and column security rule",
-      reasons: {},
-      status: "Full access",
-      hasWarning: false,
-    },
+    { case: "no rule", reasons: {}, status: "Can view" },
   ])(
-    "shows a SQL question's table with $case as $status",
-    async ({ reasons, status, hasWarning }) => {
+    "shows a SQL question's table with $case as $status, and says no rule applies to SQL",
+    async ({ reasons, status }) => {
       setup({
         answers: {
           "card/query": withTables({
@@ -453,13 +551,9 @@ describe("ExplainAccess", () => {
       });
 
       expect(await screen.findByText(status)).toBeInTheDocument();
-      expect(
-        screen.queryAllByText(
-          "Row and column security never applies to SQL questions.",
-        ),
-      ).toHaveLength(hasWarning ? 1 : 0);
-      expect(screen.queryAllByText("Rows filtered")).toHaveLength(
-        status === "Rows filtered" ? 1 : 0,
+      expect(screen.getByText(SQL_SENTENCE)).toBeInTheDocument();
+      expect(screen.queryAllByText("Rules set by Sales")).toHaveLength(
+        status === "Can view" ? 0 : 1,
       );
     },
   );

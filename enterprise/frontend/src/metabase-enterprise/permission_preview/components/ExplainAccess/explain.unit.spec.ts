@@ -40,13 +40,13 @@ describe("getTableStatus", () => {
       case: "a security rule filtered the query",
       table: SANDBOXED,
       query: { segment: ["sandboxed"] },
-      status: "filtered",
+      status: "sandboxed",
     },
     {
       case: "a security rule applies and the query couldn't be prepared",
       table: SANDBOXED,
       query: { segment: [] },
-      status: "filtered",
+      status: "sandboxed",
     },
     {
       case: "the person's other group lifts the rule",
@@ -54,28 +54,27 @@ describe("getTableStatus", () => {
         sandboxes: [createSandbox({ "enforced?": false })],
       }),
       query: {},
-      status: "full-access",
+      status: "can-view",
     },
     {
-      case: "only a question's SQL reads a table with a rule",
-      table: createTable({
-        sandboxes: [createSandbox()],
-        "sql-only?": true,
-      }),
-      query: { reasons: { "sql-cards": SQL_CARDS } },
-      status: "full-access",
-    },
-    {
-      case: "a table with a rule is joined onto a SQL source",
+      case: "a table with a rule is on a SQL question",
       table: SANDBOXED,
       query: { reasons: { "sql-cards": SQL_CARDS } },
-      status: "filtered",
+      status: "sandboxed",
+    },
+    {
+      case: "View data is the deprecated No self-service",
+      table: createTable({
+        "view-data": { value: "legacy-no-self-service", groups: [] },
+      }),
+      query: {},
+      status: "no-self-service",
     },
     {
       case: "impersonation is enforced on its database",
       table: createTable(),
       query: { reasons: { impersonations: [createImpersonation()] } },
-      status: "filtered",
+      status: "impersonated",
     },
     {
       case: "an enforced impersonation's attribute isn't set",
@@ -87,7 +86,7 @@ describe("getTableStatus", () => {
           ],
         },
       },
-      status: "filtered",
+      status: "impersonated",
     },
   ])("is $status when $case", ({ table, query, status }) => {
     expect(getTableStatus(table, createAnswer(query))).toBe(status);

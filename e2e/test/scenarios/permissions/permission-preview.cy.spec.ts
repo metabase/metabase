@@ -183,7 +183,7 @@ describe("scenarios > admin > permissions > preview access", () => {
       cy.findByText(
         "Can't tell if a member of collection can see this question.",
       ).should("be.visible");
-      cy.findByText("Rows filtered").should("be.visible");
+      cy.findByText("Row and column security").should("be.visible");
       cy.findByText("user_id:").should("be.visible");
       cy.findByText("No value").should("be.visible");
       cy.findByText("→ Orders.User ID").should("be.visible");
@@ -207,7 +207,7 @@ describe("scenarios > admin > permissions > preview access", () => {
         "be.visible",
       );
       cy.findByText("as a member of collection").should("be.visible");
-      cy.findByText("Rows filtered").should("be.visible");
+      cy.findByText("Row and column security").should("be.visible");
     });
 
     leavePreviewAccessTab();
@@ -241,7 +241,7 @@ describe("scenarios > admin > permissions > preview access", () => {
       cy.findByText(`${SANDBOXED_USER_NAME} can see this question.`).should(
         "be.visible",
       );
-      cy.findByText("Rows filtered").should("be.visible");
+      cy.findByText("Row and column security").should("be.visible");
       cy.findByText("attr_uid:").should("be.visible");
       cy.findByText("→ Orders.User ID").should("be.visible");
       cy.findByText("Rules set by collection").should("be.visible");
