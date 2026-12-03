@@ -70,9 +70,9 @@ export function PreviewToolbar({
         </Tooltip>
         <AddressBox linkText={linkText} frameKey={frameKey} onOpen={onOpen} />
         <Button
-          // The toolbar's own white would hide the light variant of an open panel
+          // The toolbar's own white would hide the filled variant of an open panel
           className={isExplainOpen ? undefined : S.toolbarButton}
-          variant={isExplainOpen ? "light" : "default"}
+          variant={isExplainOpen ? "filled" : "default"}
           aria-pressed={isExplainOpen}
           disabled={!isStarted}
           onClick={onToggleExplain}

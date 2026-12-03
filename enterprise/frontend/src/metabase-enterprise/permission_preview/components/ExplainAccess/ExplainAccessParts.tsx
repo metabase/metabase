@@ -3,7 +3,6 @@ import { t } from "ttag";
 
 import { SidesheetCard } from "metabase/common/components/Sidesheet";
 import {
-  Alert,
   Box,
   Ellipsified,
   Flex,
@@ -209,9 +208,10 @@ export function ToggleRow({
 }
 
 const VERDICT_ICONS: Record<
-  Exclude<Verdict["kind"], "error">,
+  Verdict["kind"],
   { name: IconName; color: ValueStatus["color"] }
 > = {
+  error: { name: "close", color: "feedback-negative" },
   success: { name: "check", color: "feedback-positive" },
   filtered: { name: "permissions_limited", color: "core-brand" },
   warning: { name: "warning", color: "feedback-warning" },
@@ -219,22 +219,19 @@ const VERDICT_ICONS: Record<
 };
 
 export function VerdictView({ verdict }: { verdict: Verdict }) {
-  if (verdict.kind === "error") {
-    return (
-      <Alert color="error" icon={<Icon name="close" />}>
-        <BodyText fw="bold">{verdict.text}</BodyText>
-      </Alert>
-    );
-  }
   const icon = VERDICT_ICONS[verdict.kind];
   return (
     <Flex gap="sm" align="flex-start" wrap="nowrap">
       <Icon name={icon.name} c={icon.color} mt="xs" flex="none" />
       <Box miw={0}>
-        <BodyText fw="bold">
-          {verdict.text}
-          {verdict.kind === "unknown" && (
-            <UnknownExamples intro={verdict.examplesIntro} />
+        <BodyText fw="bold" style={{ overflowWrap: "anywhere" }}>
+          {verdict.kind === "unknown" ? (
+            <TextWithExamples
+              text={verdict.text}
+              intro={verdict.examplesIntro}
+            />
+          ) : (
+            verdict.text
           )}
         </BodyText>
         {verdict.kind === "unknown" && (
@@ -244,6 +241,27 @@ export function VerdictView({ verdict }: { verdict: Verdict }) {
         )}
       </Box>
     </Flex>
+  );
+}
+
+interface TextWithExamplesProps {
+  text: string;
+  intro: string;
+}
+
+/** A sentence with the ⓘ after it, which never wraps to a line of its own */
+function TextWithExamples({ text, intro }: TextWithExamplesProps) {
+  // Only the last character: a whole word, or a sentence without spaces, couldn't break
+  const lastCharacterStart = text.search(/\P{Mark}\p{Mark}*$/u);
+
+  return (
+    <>
+      {text.slice(0, lastCharacterStart)}
+      <span style={{ whiteSpace: "nowrap" }}>
+        {text.slice(lastCharacterStart)}
+        <UnknownExamples intro={intro} />
+      </span>
+    </>
   );
 }
 
