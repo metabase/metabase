@@ -10,11 +10,6 @@ import { findDraftAt, getCaretInput, getInputRange, readDraft } from "../read";
 
 import { finishPartEdit } from "./keys";
 
-const finishPartEditAtCaret = (editor: Editor) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  return draft ? finishPartEdit(editor, draft) : false;
-};
-
 const editSelectedPill = <F>(context: ExtensionContext<F>, editor: Editor) => {
   const { selection } = editor.state;
   return (
@@ -85,7 +80,10 @@ export const createDraftKeysBeforeSuggestion = <F>(
           : editSelectedPill(context, editor);
       },
       ArrowDown: ({ editor }) => editSelectedPill(context, editor),
-      Escape: ({ editor }) => finishPartEditAtCaret(editor),
+      Escape: ({ editor }) => {
+        const draft = findDraftAt(editor.state.selection.$from);
+        return draft ? finishPartEdit(editor, draft) : false;
+      },
       Backspace: ({ editor }) => removeLastValue(editor),
       ",": ({ editor }) => advanceValues(context, editor, ","),
       Tab: ({ editor }) => advanceValues(context, editor, "Tab"),
