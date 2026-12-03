@@ -190,19 +190,20 @@
     (testing "a query-builder question on an inactive table, whose run is refused"
       (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
         (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))
-    (testing "a SQL question whose database has an inactive table, which the permission checks count and a run doesn't"
+    (testing "a SQL question's download isn't refused over an inactive table, which only the permission checks count"
       (mt/with-temp [:model/Card {sql-card-id :id} {:dataset_query (sql-query)}]
         (let [categories-id (mt/id :categories)]
           (mt/with-temp-vals-in-db :model/Table categories-id {:active false}
-            (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) sql-card-id))))
-            (testing "nor is its download refused over that table"
-              (mt/with-no-data-perms-for-all-users!
-                (doseq [[permission value] {:perms/view-data        :unrestricted
-                                            :perms/create-queries   :query-builder-and-native
-                                            :perms/download-results :one-million-rows}]
-                  (perms/set-database-permission! (perms/all-users-group) (mt/id) permission value))
-                (perms/set-table-permission! (perms/all-users-group) categories-id :perms/download-results :no)
-                (is (= "undecided" (:decision (debug :card/download-data (mt/user->id :rasta) sql-card-id))))))))))
+            (mt/with-no-data-perms-for-all-users!
+              (doseq [[permission value] {:perms/view-data        :unrestricted
+                                          :perms/create-queries   :query-builder-and-native
+                                          :perms/download-results :one-million-rows}]
+                (perms/set-database-permission! (perms/all-users-group) (mt/id) permission value))
+              (perms/set-table-permission! (perms/all-users-group) categories-id :perms/download-results :no)
+              (let [result (debug :card/download-data (mt/user->id :rasta) sql-card-id)]
+                (is (= "undecided" (:decision result)))
+                (is (=? {:value "one-million-rows" :groups [{:value "one-million-rows" :limiting-table nil}]}
+                        (-> result :reasons :download)))))))))
     (testing "a question on a saved question in a collection they can't read, whose run is refused"
       (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
                      :model/Card {source-id :id} {:collection_id collection-id :dataset_query (mt/mbql-query venues)}
@@ -243,58 +244,91 @@
         (testing "the SQL of the person's rule doesn't make the question a SQL one"
           (is (= [] (-> result :reasons :sql-cards))))
         (testing "so the other tables of the database stay out"
-          (is (= #{(mt/id :venues)} (reason-table-ids result))))))))
+          (is (= #{(mt/id :venues)} (reason-table-ids result)))))
+      (testing "and its download follows the query-builder rule"
+        (is (= "query-builder" (-> (debug :card/download-data user-id card-id) :reasons :download :kind)))))))
 
-(deftest sql-question-is-not-filtered-by-a-security-rule-test
+(deftest query-builder-question-with-a-sql-security-rule-lists-what-it-and-its-rules-read-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
+                   :model/User {user-id :id} {}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                   :model/Card {sql-rule-id :id} {:dataset_query (sql-query)}
+                   :model/Card {join-rule-id :id} {:dataset_query (mt/mbql-query categories
+                                                                    {:joins [{:source-table $$users
+                                                                              :alias        "Users"
+                                                                              :condition    [:= $id &Users.users.id]
+                                                                              :fields       :all}]})}
+                   :model/Sandbox _ {:group_id             group-id
+                                     :table_id             (mt/id :venues)
+                                     :card_id              sql-rule-id
+                                     :attribute_remappings {}}
+                   :model/Sandbox _ {:group_id             group-id
+                                     :table_id             (mt/id :categories)
+                                     :card_id              join-rule-id
+                                     :attribute_remappings {}}
+                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues
+                                                               {:joins [{:source-table $$categories
+                                                                         :alias        "Categories"
+                                                                         :condition    [:= $category_id &Categories.categories.id]
+                                                                         :fields       :all}]})}]
+      (grant-venues! group)
+      (is (= #{(mt/id :venues) (mt/id :categories) (mt/id :users)}
+             (reason-table-ids (debug :card/query user-id card-id)))))))
+
+(deftest sql-question-is-never-answered-yes-or-no-test
   (mt/with-no-data-perms-for-all-users!
     (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
                    :model/User {user-id :id} {}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
                    :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil} (category-sandbox))
-                   :model/Card {card-id :id} {:dataset_query (sql-query)}]
+                   :model/Collection {collection-id :id :as collection} {}
+                   :model/Card {card-id :id} {:collection_id collection-id :dataset_query (sql-query)}]
       (grant-venues! group)
       (perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder-and-native)
+      (perms/grant-collection-read-permissions! group collection)
       (is (nil? (run-error user-id card-id)))
       (let [result (debug :card/query user-id card-id)]
-        (is (= "allow" (:decision result)))
-        (testing "and the rows aren't filtered, so the answer doesn't say they are"
+        (testing "a run that works isn't called either way"
+          (is (= "undecided" (:decision result))))
+        (testing "no rows are said to be filtered, though the table is listed with its rule"
           (is (= #{} (:segment result)))
-          (is (true? (:sql-only? (table-entry result "Venues")))))))))
+          (is (seq (:sandboxes (table-entry result "Venues"))))))
+      (testing "a collection the person can't read still refuses it"
+        (perms/revoke-collection-permissions! group collection)
+        (is (= "denied" (:decision (debug :card/query user-id card-id))))))))
 
-(deftest table-joined-onto-a-sql-source-is-not-read-by-sql-only-test
+(deftest sql-download-lists-what-holds-each-group-back-test
   (mt/with-no-data-perms-for-all-users!
-    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
-                   :model/User {user-id :id} {:login_attributes {"category" "2"}}
+    (mt/with-temp [:model/PermissionsGroup {low-id :id :as low} {:name "Low"}
+                   :model/PermissionsGroup {high-id :id :as high} {:name "High"}
+                   :model/User {user-id :id} {}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
-                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Card {sandbox-card-id :id} {:dataset_query (mt/native-query {:query "SELECT * FROM VENUES"})}
-                   :model/Sandbox {sandbox-id :id} (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil}
-                                                          (category-sandbox))
-                   :model/Card source {:dataset_query (mt/native-query {:query "SELECT * FROM CHECKINS"})
-                                       :result_metadata [{:name "VENUE_ID" :display_name "Venue ID" :base_type :type/Integer}]}
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues
-                                                               {:source-table (str "card__" (:id source))
-                                                                :joins        [{:source-table $$venues
-                                                                                :alias        "Venues"
-                                                                                :condition    [:= [:field "VENUE_ID" {:base-type :type/Integer}]
-                                                                                               &Venues.venues.id]
-                                                                                :fields       :all}]})}]
-      (grant-venues! group)
-      (perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder-and-native)
-      (let [sql-only (fn []
-                       (let [result (debug :card/query user-id card-id)]
-                         (is (= [card-id] (map :card-id (-> result :reasons :sql-cards))))
-                         (map #(:sql-only? (table-entry result %)) ["Venues" "Checkins"])))]
-        (testing "the joined table takes its rule, the one only the SQL could read doesn't"
-          (is (= [false true] (sql-only))))
-        (testing "also when the rule is a SQL one, which takes the table out of the person's query"
-          (t2/update! :model/Sandbox :id sandbox-id {:card_id sandbox-card-id :attribute_remappings {}})
-          (is (= [false true] (sql-only))))
-        (testing "and when the query can't be prepared for the person"
-          (t2/update! :model/Sandbox :id sandbox-id {:card_id nil :attribute_remappings (:attribute_remappings (category-sandbox))})
-          (t2/update! :model/User :id user-id {:login_attributes {}})
-          (is (= [false true] (sql-only))))))))
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id low-id}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id high-id}
+                   :model/Card source {:dataset_query   (sql-query)
+                                       :result_metadata [{:name "ID" :display_name "ID" :base_type :type/Integer}]}
+                   :model/Card {on-source-id :id} {:dataset_query (mt/mbql-query nil
+                                                                    {:source-table (str "card__" (:id source))})}]
+      (doseq [group [low high]]
+        (perms/set-database-permission! group (mt/id) :perms/download-results :one-million-rows))
+      ;; each table gets 1 million rows from some group, and each group is held back by one of them
+      (perms/set-table-permission! low (mt/id :venues) :perms/download-results :no)
+      (perms/set-table-permission! high (mt/id :categories) :perms/download-results :ten-thousand-rows)
+      (testing "the level is the export's own: the best group's lowest table"
+        (is (= {:kind   "sql"
+                :value  "ten-thousand-rows"
+                :groups [{:group-id high-id :group-name "High" :value "ten-thousand-rows" :limiting-table "Categories"}
+                         {:group-id       (:id (perms/all-users-group))
+                          :group-name     "All Users"
+                          :value          "no"
+                          :limiting-table nil}
+                         {:group-id low-id :group-name "Low" :value "no" :limiting-table "Venues"}]}
+               (-> (debug :card/download-data user-id (:id source)) :reasons :download))))
+      (testing "a query-builder question on a SQL question follows the SQL rule"
+        (is (= "sql" (-> (debug :card/download-data user-id on-source-id) :reasons :download :kind)))))))
 
 (deftest impersonation-reasons-test
   (mt/with-no-data-perms-for-all-users!
@@ -358,7 +392,10 @@
         (is (= "limited" (:decision result)))
         (is (= "ten-thousand-rows" (-> (table-entry result "Venues") :download-results :value)))
         (is (= #{"no" "ten-thousand-rows"}
-               (set (vals (group-values (:download-results (table-entry result "Venues")))))))))))
+               (set (vals (group-values (:download-results (table-entry result "Venues")))))))
+        (testing "with the export's own level"
+          (is (= {:kind "query-builder" :value "ten-thousand-rows"}
+                 (-> result :reasons :download))))))))
 
 (deftest download-is-denied-with-no-download-permission-row-test
   (mt/with-no-data-perms-for-all-users!
