@@ -1,7 +1,6 @@
 import cx from "classnames";
 import { useMount } from "react-use";
 
-import { useUpgradeAction } from "metabase/common/components/upsells/components/UpgradeModal";
 import { UpsellCta } from "metabase/common/components/upsells/components/UpsellCta";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import { UpsellWrapper } from "metabase/common/components/upsells/components/UpsellWrapper";
@@ -9,7 +8,6 @@ import {
   trackUpsellClicked,
   trackUpsellViewed,
 } from "metabase/common/components/upsells/components/analytics";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { Box, Flex, Image, Stack, Text, Title } from "metabase/ui";
 
 import S from "./UpsellCard.module.css";
@@ -30,12 +28,12 @@ type CardWidthProps =
 
 type CardLinkProps =
   | {
-      buttonLink: string;
+      url?: string;
       internalLink?: never;
     }
   | {
       internalLink: string;
-      buttonLink?: never;
+      url?: never;
     };
 
 export type UpsellCardProps = {
@@ -55,7 +53,7 @@ export type UpsellCardProps = {
 export const UpsellCardInner: React.FC<UpsellCardProps> = ({
   title,
   buttonText,
-  buttonLink,
+  url,
   campaign,
   location,
   illustrationSrc,
@@ -68,12 +66,6 @@ export const UpsellCardInner: React.FC<UpsellCardProps> = ({
   buttonStyle,
   ...props
 }: UpsellCardProps) => {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: buttonLink ?? UPGRADE_URL,
-    campaign,
-    location,
-  });
-
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
@@ -87,9 +79,6 @@ export const UpsellCardInner: React.FC<UpsellCardProps> = ({
 
   const normalizedMaxWidth =
     maxWidth === "initial" ? undefined : `${maxWidth ?? 200}px`;
-
-  // Use onClick if provided, otherwise use upgrade action
-  const handleClick = onClick ?? upgradeOnClick;
 
   return (
     <Box
@@ -114,8 +103,8 @@ export const UpsellCardInner: React.FC<UpsellCardProps> = ({
           <Box mx="lg">
             <UpsellCta
               style={buttonStyle}
-              onClick={handleClick}
-              url={upgradeUrl}
+              onClick={onClick}
+              url={url}
               internalLink={internalLink}
               buttonText={buttonText}
               onClickCapture={() => trackUpsellClicked({ location, campaign })}

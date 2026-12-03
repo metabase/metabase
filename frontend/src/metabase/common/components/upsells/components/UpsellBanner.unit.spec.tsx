@@ -11,6 +11,11 @@ import { createMockUser } from "metabase-types/api/mocks";
 
 import { UpsellBanner, type UpsellBannerProps } from "./UpsellBanner";
 
+// `metabase/analytics` is auto-mocked for every test (see `__support__/mocks`).
+const { trackSchemaEvent: mockTrackSchemaEvent } = jest.requireMock<{
+  trackSchemaEvent: jest.Mock;
+}>("metabase/analytics");
+
 function setup(
   props: UpsellBannerProps,
   options?: {
@@ -71,7 +76,7 @@ describe("UpsellsBanner > Upsell Banner", () => {
       campaign: "test-campaign",
       location: "test-location",
       children: "Banner content",
-      buttonLink: "https://test-store.metabase.com",
+      url: "https://test-store.metabase.com",
       onClick,
     });
 
@@ -80,6 +85,48 @@ describe("UpsellsBanner > Upsell Banner", () => {
     );
 
     expect(onClick).toHaveBeenCalled();
+  });
+
+  it("should render a link to url when it is provided", () => {
+    setup({
+      buttonText: "Test link text",
+      title: "Test title",
+      campaign: "test-campaign",
+      location: "test-location",
+      url: "https://www.metabase.com/upgrade",
+    });
+
+    expect(
+      screen.getByRole("link", { name: "Test link text" }),
+    ).toHaveAttribute("href", "https://www.metabase.com/upgrade");
+  });
+
+  it("should track views and clicks", async () => {
+    mockTrackSchemaEvent.mockClear();
+    setup({
+      buttonText: "Test button text",
+      title: "Test title",
+      campaign: "test-campaign",
+      location: "test-location",
+      onClick: jest.fn(),
+    });
+
+    expect(mockTrackSchemaEvent).toHaveBeenCalledTimes(1);
+    expect(mockTrackSchemaEvent).toHaveBeenCalledWith("upsell", {
+      event: "upsell_viewed",
+      promoted_feature: "test-campaign",
+      upsell_location: "test-location",
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test button text" }),
+    );
+    expect(mockTrackSchemaEvent).toHaveBeenCalledTimes(2);
+    expect(mockTrackSchemaEvent).toHaveBeenLastCalledWith("upsell", {
+      event: "upsell_clicked",
+      promoted_feature: "test-campaign",
+      upsell_location: "test-location",
+    });
   });
 });
 
@@ -90,7 +137,7 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
       title: "Test title",
       campaign: "test-campaign",
       location: "test-location",
-      buttonLink: "https://test-store.metabase.com",
+      url: "https://test-store.metabase.com",
       children: "Banner content",
     });
 
@@ -106,7 +153,7 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
       campaign: campaignName,
       title: "Test title",
       buttonText: "Test button text",
-      buttonLink: "https://test-store.metabase.com",
+      url: "https://test-store.metabase.com",
       location: "test-location",
       children: "Banner content",
     });
@@ -147,7 +194,7 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
             location="test-location"
             title="Fresh title"
             buttonText="Test button text"
-            buttonLink="https://test-store.metabase.com"
+            url="https://test-store.metabase.com"
           >
             Banner content
           </UpsellBanner>
@@ -178,7 +225,7 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
         dismissible: true,
         title: "Test title 1",
         buttonText: "Test button text 1",
-        buttonLink: "https://test-store.metabase.com",
+        url: "https://test-store.metabase.com",
         children: "Banner content 1",
       },
       {
@@ -192,7 +239,7 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
         dismissible: true,
         title: "Test title 2",
         buttonText: "Test button text 2",
-        buttonLink: "https://test-store.metabase.com",
+        url: "https://test-store.metabase.com",
         children: "Banner content 2",
       },
       {

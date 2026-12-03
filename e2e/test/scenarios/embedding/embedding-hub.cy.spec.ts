@@ -341,16 +341,19 @@ describe("scenarios > embedding > embedding hub > security", () => {
         cy.findByText(
           "Upgrade to Metabase Pro to access the SDK for React and more advanced options.",
         ).should("be.visible");
-        // OSS leaves PLUGIN_ADMIN_SETTINGS.useUpsellFlow without a trigger, so
-        // UpsellCta renders the store link; paid builds get a button that
-        // opens the in-app flow instead.
+        // The OSS PLUGIN_ADMIN_SETTINGS.useUpsellFlow returns a link on self-hosted,
+        // so UpsellCta renders it; EE builds get a button that opens the Store
+        // tab instead.
         cy.findByRole("link", { name: "Try Metabase Pro" })
           .should("be.visible")
-          .and(
-            "have.attr",
-            "href",
-            "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-hub&utm_content=embedding-hub-security&source_plan=oss&utm_users=10",
-          );
+          .and(($link) => {
+            const href = new URL($link.attr("href") ?? "");
+            expect(href.pathname).to.eq("/upgrade");
+            expect(href.search).to.match(
+              /^\?utm_source=product&utm_medium=upsell&utm_campaign=embedding-hub&utm_content=embedding-hub-security&source_plan=oss&utm_users=10&email=/,
+            );
+            expect(href.searchParams.has("next")).to.eq(false);
+          });
 
         cy.findByText("Cross-Origin Resource Sharing (CORS)").should("exist");
       });

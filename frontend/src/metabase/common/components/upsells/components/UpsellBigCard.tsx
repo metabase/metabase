@@ -4,9 +4,6 @@ import { useMount } from "react-use";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Box, Flex, Image, Stack, Text, Title } from "metabase/ui";
 
-import { UPGRADE_URL } from "../constants";
-
-import { useUpgradeAction } from "./UpgradeModal";
 import S from "./UpsellBigCard.module.css";
 import StylesUpsellCtaLink from "./UpsellCta.module.css";
 import { UpsellGem } from "./UpsellGem";
@@ -17,38 +14,24 @@ export type UpsellBigCardProps = React.PropsWithChildren<{
   title: string;
   buttonText: string;
   campaign: string;
-  source: string;
+  location: string;
   illustrationSrc?: string;
   style?: React.CSSProperties;
-}> &
-  (
-    | {
-        buttonLink: string;
-        onClick?: never;
-      }
-    | {
-        buttonLink?: string;
-        onClick: () => void;
-      }
-  );
+  url?: string;
+  onClick?: () => void;
+}>;
 
 export const UpsellBigCardInner: React.FC<UpsellBigCardProps> = ({
   title,
   buttonText,
-  buttonLink,
+  url,
   campaign,
   illustrationSrc,
   onClick,
-  source: location,
+  location,
   children,
   ...props
 }: UpsellBigCardProps) => {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: buttonLink ?? UPGRADE_URL,
-    campaign,
-    location,
-  });
-
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
@@ -58,16 +41,13 @@ export const UpsellBigCardInner: React.FC<UpsellBigCardProps> = ({
     StylesUpsellCtaLink.Large,
   );
 
-  // Use onClick if provided, otherwise use upgrade action
-  const handleClick = onClick ?? upgradeOnClick;
-
   const renderCta = () => {
-    if (handleClick) {
+    if (onClick) {
       return (
         <Box
           component="button"
           className={ctaClassnames}
-          onClick={handleClick}
+          onClick={onClick}
           onClickCapture={() => trackUpsellClicked({ location, campaign })}
         >
           {buttonText}
@@ -78,7 +58,7 @@ export const UpsellBigCardInner: React.FC<UpsellBigCardProps> = ({
     return (
       <ExternalLink
         className={ctaClassnames}
-        href={upgradeUrl}
+        href={url}
         onClickCapture={() => trackUpsellClicked({ location, campaign })}
       >
         {buttonText}

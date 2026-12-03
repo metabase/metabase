@@ -4,11 +4,10 @@ import { t } from "ttag";
 import remoteSyncUpsellImage from "assets/img/data-studio-remote-sync-upsell.svg";
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
-import { useUpgradeAction } from "metabase/common/components/upsells/components/UpgradeModal";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
-import { DATA_STUDIO_UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Stack } from "metabase/ui";
@@ -18,10 +17,10 @@ const LOCATION = "data-studio-remote-sync";
 
 export function RemoteSyncUpsellPage() {
   const applicationName = useSelector(getApplicationName);
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: DATA_STUDIO_UPGRADE_URL,
+  const { onClick: upgradeOnClick, url: upgradeUrl } = useDefaultUpsellFlow({
     campaign: CAMPAIGN,
     location: LOCATION,
+    feature: "remote_sync",
   });
 
   return (

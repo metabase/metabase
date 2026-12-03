@@ -12,9 +12,6 @@ import {
   UnstyledButton,
 } from "metabase/ui";
 
-import { UPGRADE_URL } from "../constants";
-
-import { useUpgradeAction } from "./UpgradeModal";
 import S from "./UpsellBanner.module.css";
 import {
   type DismissibleProps,
@@ -27,12 +24,12 @@ import { trackUpsellClicked, trackUpsellViewed } from "./analytics";
 
 type CardLinkProps =
   | {
-      buttonLink: string;
+      url?: string;
       internalLink?: never;
     }
   | {
       internalLink: string;
-      buttonLink?: never;
+      url?: never;
     };
 
 type UpsellBannerPropsBase = {
@@ -53,7 +50,7 @@ export type UpsellBannerProps =
 export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
   title,
   buttonText,
-  buttonLink,
+  url,
   internalLink,
   campaign,
   location,
@@ -62,12 +59,6 @@ export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
   onClick,
   ...props
 }: UpsellBannerProps) => {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: buttonLink ?? UPGRADE_URL,
-    campaign,
-    location,
-  });
-
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
@@ -80,9 +71,6 @@ export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
   // Without body text there is only the single title line, so top-aligning the
   // row would leave the gem and the button sitting above it.
   const hasBody = Boolean(children);
-
-  // Use onClick if provided, otherwise use upgrade action
-  const handleClick = onClick ?? upgradeOnClick;
 
   return (
     <Box
@@ -108,8 +96,8 @@ export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
 
       <Flex align="center" gap="lg">
         <UpsellCta
-          onClick={handleClick}
-          url={upgradeUrl}
+          onClick={onClick}
+          url={url}
           internalLink={internalLink}
           buttonText={buttonText}
           onClickCapture={() => trackUpsellClicked({ location, campaign })}

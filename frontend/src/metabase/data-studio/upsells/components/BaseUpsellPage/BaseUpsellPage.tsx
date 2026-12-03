@@ -1,17 +1,18 @@
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
-import { useUpgradeAction } from "metabase/common/components/upsells/components/UpgradeModal";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
-import { DATA_STUDIO_UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
 import { Stack } from "metabase/ui";
+import type { TokenFeature } from "metabase-types/api";
 
 import S from "./BaseUpsellPage.module.css";
 
 export type BaseUpsellPageProps = {
   campaign: string;
   location: string;
+  feature?: TokenFeature;
   header: string;
   title: string;
   description: string;
@@ -23,6 +24,7 @@ export type BaseUpsellPageProps = {
 export function BaseUpsellPage({
   campaign,
   location,
+  feature,
   header,
   title,
   description,
@@ -30,10 +32,10 @@ export function BaseUpsellPage({
   image,
   variant,
 }: BaseUpsellPageProps) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: DATA_STUDIO_UPGRADE_URL,
+  const { onClick: upgradeOnClick, url: upgradeUrl } = useDefaultUpsellFlow({
     campaign,
     location,
+    feature,
   });
 
   return (

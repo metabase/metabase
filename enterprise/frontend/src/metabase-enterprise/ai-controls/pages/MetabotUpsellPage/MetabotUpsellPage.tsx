@@ -1,8 +1,7 @@
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
-import { useUpgradeAction } from "metabase/common/components/upsells/components/UpgradeModal";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
+import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Stack } from "metabase/ui";
 
 export function MetabotUpsellPage({
@@ -18,11 +17,12 @@ export function MetabotUpsellPage({
   description: string;
   image: string;
 }) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: UPGRADE_URL,
-    campaign,
-    location,
-  });
+  const { onClick: upgradeOnClick, url: upgradeUrl } =
+    PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+      campaign,
+      location,
+      feature: "ai_controls",
+    });
 
   return (
     <DottedBackground p="4rem">

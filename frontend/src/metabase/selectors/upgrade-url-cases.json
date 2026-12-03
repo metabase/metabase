@@ -1,0 +1,845 @@
+{
+  "comment": "Mirrored byte-for-byte in metabase/metabase frontend/src/metabase/selectors/upgrade-url-cases.json and metabase/mb-store packages/checkout/src/utils/checkout-query-params/upgrade-cases.json",
+  "cases": [
+    {
+      "name": "data studio data apps",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "data-studio-data-apps",
+        "location": "data-studio-data-apps-page",
+        "feature": "data-apps"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=data-studio-data-apps&utm_content=data-studio-data-apps-page&source_plan=oss&utm_users=7&feature=data-apps",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/data-studio?utm_source=product&utm_medium=upsell&utm_campaign=data-studio-data-apps&utm_content=data-studio-data-apps-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "data studio dependencies",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "data-studio-dependencies",
+        "location": "data-studio-dependencies-page",
+        "feature": "dependencies"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=data-studio-dependencies&utm_content=data-studio-dependencies-page&source_plan=oss&utm_users=7&feature=dependencies",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/data-studio?utm_source=product&utm_medium=upsell&utm_campaign=data-studio-dependencies&utm_content=data-studio-dependencies-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "data studio library",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "data-studio-library",
+        "location": "data-studio-library-page",
+        "feature": "library"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=data-studio-library&utm_content=data-studio-library-page&source_plan=oss&utm_users=7&feature=library",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/data-studio?utm_source=product&utm_medium=upsell&utm_campaign=data-studio-library&utm_content=data-studio-library-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "data studio schema viewer",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "data-studio-schema-viewer",
+        "location": "data-studio-schema-viewer-page",
+        "feature": "schema-viewer"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=data-studio-schema-viewer&utm_content=data-studio-schema-viewer-page&source_plan=oss&utm_users=7&feature=schema-viewer",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/data-studio?utm_source=product&utm_medium=upsell&utm_campaign=data-studio-schema-viewer&utm_content=data-studio-schema-viewer-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "data studio remote sync",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "remote-sync",
+        "location": "data-studio-remote-sync",
+        "feature": "remote_sync"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=remote-sync&utm_content=data-studio-remote-sync&source_plan=oss&utm_users=7&feature=remote_sync",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/data-studio?utm_source=product&utm_medium=upsell&utm_campaign=remote-sync&utm_content=data-studio-remote-sync&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "dependency diagnostics",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "data-studio-dependency-diagnostics",
+        "location": "data-studio-dependency-diagnostics-page"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=data-studio-dependency-diagnostics&utm_content=data-studio-dependency-diagnostics-page&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=data-studio-dependency-diagnostics&utm_content=data-studio-dependency-diagnostics-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "monitor api key usage",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "monitor-api-key-usage",
+        "location": "monitor-api-key-usage-page"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=monitor-api-key-usage&utm_content=monitor-api-key-usage-page&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=monitor-api-key-usage&utm_content=monitor-api-key-usage-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "monitor content diagnostics",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "monitor-content-diagnostics",
+        "location": "monitor-content-diagnostics-page",
+        "feature": "content_diagnostics"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=monitor-content-diagnostics&utm_content=monitor-content-diagnostics-page&source_plan=oss&utm_users=7&feature=content_diagnostics",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=monitor-content-diagnostics&utm_content=monitor-content-diagnostics-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "monitor session management",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "session-management",
+        "location": "monitor-session-management-page",
+        "feature": "session-management"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=session-management&utm_content=monitor-session-management-page&source_plan=oss&utm_users=7&feature=session-management",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=session-management&utm_content=monitor-session-management-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "monitor tools",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "audit-tools",
+        "location": "settings-tools",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=audit-tools&utm_content=settings-tools&source_plan=oss&utm_users=7&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=audit-tools&utm_content=settings-tools&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "semantic search",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "semantic-search",
+        "location": "settings-general",
+        "feature": "semantic_search"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=semantic-search&utm_content=settings-general&source_plan=oss&utm_users=7&feature=semantic_search",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=semantic-search&utm_content=settings-general&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "admin remote sync",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "remote-sync",
+        "location": "settings-git-sync",
+        "feature": "remote_sync"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=remote-sync&utm_content=settings-git-sync&source_plan=oss&utm_users=7&feature=remote_sync",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=remote-sync&utm_content=settings-git-sync&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "uploads",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "manage-uploads",
+        "location": "settings-uploads",
+        "feature": "upload_management"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=manage-uploads&utm_content=settings-uploads&source_plan=oss&utm_users=7&feature=upload_management",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=manage-uploads&utm_content=settings-uploads&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "sso authentication sidebar",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "sso",
+        "location": "authentication-sidebar"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=sso&utm_content=authentication-sidebar&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=sso&utm_content=authentication-sidebar&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "sso people groups",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "sso",
+        "location": "people-groups-settings"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=sso&utm_content=people-groups-settings&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=sso&utm_content=people-groups-settings&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "permissions",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "advanced-permissions",
+        "location": "settings-permissions",
+        "feature": "advanced_permissions"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=advanced-permissions&utm_content=settings-permissions&source_plan=oss&utm_users=7&feature=advanced_permissions",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=advanced-permissions&utm_content=settings-permissions&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "whitelabel",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "whitelabel",
+        "location": "settings-appearance",
+        "feature": "whitelabel"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=whitelabel&utm_content=settings-appearance&source_plan=oss&utm_users=7&feature=whitelabel",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=whitelabel&utm_content=settings-appearance&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "email whitelabel",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "smtp-whitelabeling",
+        "location": "settings-email",
+        "feature": "cloud_custom_smtp"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=smtp-whitelabeling&utm_content=settings-email&source_plan=oss&utm_users=7&feature=cloud_custom_smtp",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=smtp-whitelabeling&utm_content=settings-email&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "cache config",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "cache-granular-controls",
+        "location": "performance-data_cache",
+        "feature": "cache_granular_controls"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=cache-granular-controls&utm_content=performance-data_cache&source_plan=oss&utm_users=7&feature=cache_granular_controls",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=cache-granular-controls&utm_content=performance-data_cache&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "custom viz",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "custom-viz",
+        "location": "settings-custom-viz",
+        "feature": "custom-viz"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=custom-viz&utm_content=settings-custom-viz&source_plan=oss&utm_users=7&feature=custom-viz",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=custom-viz&utm_content=settings-custom-viz&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "better support",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "better-hosting",
+        "location": "settings-troubleshooting"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=better-hosting&utm_content=settings-troubleshooting&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=better-hosting&utm_content=settings-troubleshooting&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "tenants",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "tenants",
+        "location": "people-tenants",
+        "feature": "tenants"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=tenants&utm_content=people-tenants&source_plan=oss&utm_users=7&feature=tenants",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=tenants&utm_content=people-tenants&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedded metabot",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedded-metabot",
+        "location": "metabot-settings"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedded-metabot&utm_content=metabot-settings&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedded-metabot&utm_content=metabot-settings&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "metabase banner",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "remove-mb-branding",
+        "location": "static-embed-settings-look-and-feel",
+        "feature": "whitelabel"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=remove-mb-branding&utm_content=static-embed-settings-look-and-feel&source_plan=oss&utm_users=7&feature=whitelabel",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=remove-mb-branding&utm_content=static-embed-settings-look-and-feel&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "static embed font",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedding-static-font",
+        "location": "static-embed-settings-look-and-feel"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedding-static-font&utm_content=static-embed-settings-look-and-feel&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-static-font&utm_content=static-embed-settings-look-and-feel&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embed homepage",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "advanced-embeds",
+        "location": "embedding-homepage"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=advanced-embeds&utm_content=embedding-homepage&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=advanced-embeds&utm_content=embedding-homepage&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "usage analytics dashboard",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "usage_analytics",
+        "location": "dashboard-sidesheet",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=dashboard-sidesheet&source_plan=oss&utm_users=7&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=dashboard-sidesheet&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "usage analytics question",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "usage_analytics",
+        "location": "question-sidesheet",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=question-sidesheet&source_plan=oss&utm_users=7&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=question-sidesheet&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "usage analytics model",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "usage_analytics",
+        "location": "model-sidesheet",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=model-sidesheet&source_plan=oss&utm_users=7&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=model-sidesheet&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "usage analytics metric",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "usage_analytics",
+        "location": "metric-sidesheet",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=metric-sidesheet&source_plan=oss&utm_users=7&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=usage_analytics&utm_content=metric-sidesheet&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding hub security",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedding-hub",
+        "location": "embedding-hub-security"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedding-hub&utm_content=embedding-hub-security&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-hub&utm_content=embedding-hub-security&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding hub get started",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedding-hub",
+        "location": "embedding-hub-get-started-page"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedding-hub&utm_content=embedding-hub-get-started-page&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-hub&utm_content=embedding-hub-get-started-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding wizard experience",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedding_experience",
+        "location": "embedded_analytics_js_wizard"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedding_experience&utm_content=embedded_analytics_js_wizard&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding_experience&utm_content=embedded_analytics_js_wizard&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding wizard behavior",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedding_behavior",
+        "location": "embedded_analytics_js_wizard"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedding_behavior&utm_content=embedded_analytics_js_wizard&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding_behavior&utm_content=embedded_analytics_js_wizard&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding hub appearance",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedding-themes",
+        "location": "embedding-hub-appearance"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedding-themes&utm_content=embedding-hub-appearance&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-themes&utm_content=embedding-hub-appearance&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding hub authentication",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "embedding-sso",
+        "location": "embedding-hub-authentication",
+        "feature": "sso_jwt"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=embedding-sso&utm_content=embedding-hub-authentication&source_plan=oss&utm_users=7&feature=sso_jwt",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-sso&utm_content=embedding-hub-authentication&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding hub localization",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "content-translation",
+        "location": "embedding-hub-localization",
+        "feature": "content_translation"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=content-translation&utm_content=embedding-hub-localization&source_plan=oss&utm_users=7&feature=content_translation",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=content-translation&utm_content=embedding-hub-localization&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "embedding hub tenancy",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "tenants",
+        "location": "embedding-hub-tenancy",
+        "feature": "tenants"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=tenants&utm_content=embedding-hub-tenancy&source_plan=oss&utm_users=7&feature=tenants",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=tenants&utm_content=embedding-hub-tenancy&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "ai controls usage auditing",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "ai-controls-usage-auditing",
+        "location": "ai-controls-usage-auditing-page",
+        "feature": "ai_controls"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-usage-auditing&utm_content=ai-controls-usage-auditing-page&source_plan=oss&utm_users=7&feature=ai_controls",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-usage-auditing&utm_content=ai-controls-usage-auditing-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "ai controls usage controls",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "ai-controls-usage-controls",
+        "location": "ai-controls-usage-controls-page",
+        "feature": "ai_controls"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-usage-controls&utm_content=ai-controls-usage-controls-page&source_plan=oss&utm_users=7&feature=ai_controls",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-usage-controls&utm_content=ai-controls-usage-controls-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "ai controls customization",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "ai-controls-customization",
+        "location": "ai-controls-customization-page",
+        "feature": "ai_controls"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-customization&utm_content=ai-controls-customization-page&source_plan=oss&utm_users=7&feature=ai_controls",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-customization&utm_content=ai-controls-customization-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "ai controls system prompts",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "ai-controls-system-prompts",
+        "location": "ai-controls-system-prompts-page",
+        "feature": "ai_controls"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-system-prompts&utm_content=ai-controls-system-prompts-page&source_plan=oss&utm_users=7&feature=ai_controls",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=ai-controls-system-prompts&utm_content=ai-controls-system-prompts-page&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "license",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "location": "license"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_content=license&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_content=license&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "store link",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {},
+      "query": "utm_source=product&utm_medium=upsell&source_plan=oss&utm_users=7",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "monitor tools on starter",
+      "instance": {
+        "plan": "starter",
+        "users": 3,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "audit-tools",
+        "location": "settings-tools",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=audit-tools&utm_content=settings-tools&source_plan=starter&utm_users=3&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=audit-tools&utm_content=settings-tools&source_plan=starter&utm_users=3"
+    },
+    {
+      "name": "data studio library on pro-cloud",
+      "instance": {
+        "plan": "pro-cloud",
+        "users": 120,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "data-studio-library",
+        "location": "data-studio-library-page",
+        "feature": "library"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=data-studio-library&utm_content=data-studio-library-page&source_plan=pro-cloud&utm_users=120&feature=library",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/data-studio?utm_source=product&utm_medium=upsell&utm_campaign=data-studio-library&utm_content=data-studio-library-page&source_plan=pro-cloud&utm_users=120"
+    },
+    {
+      "name": "permissions on pro-self-hosted",
+      "instance": {
+        "plan": "pro-self-hosted",
+        "users": 42,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "advanced-permissions",
+        "location": "settings-permissions",
+        "feature": "advanced_permissions"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=advanced-permissions&utm_content=settings-permissions&source_plan=pro-self-hosted&utm_users=42&feature=advanced_permissions",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=advanced-permissions&utm_content=settings-permissions&source_plan=pro-self-hosted&utm_users=42"
+    },
+    {
+      "name": "monitor tools without user count",
+      "instance": {
+        "plan": "oss",
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "audit-tools",
+        "location": "settings-tools",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=audit-tools&utm_content=settings-tools&source_plan=oss&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=audit-tools&utm_content=settings-tools&source_plan=oss"
+    },
+    {
+      "name": "admin oss self-hosted with contact",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": true,
+        "hosted": false,
+        "user": {
+          "email": "ann+lee@example.com",
+          "first_name": "Ann",
+          "last_name": "Lee"
+        },
+        "site_name": "Acme & Co"
+      },
+      "opts": {
+        "campaign": "sso",
+        "location": "authentication-sidebar"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=sso&utm_content=authentication-sidebar&source_plan=oss&utm_users=7&email=ann%2Blee%40example.com&first_name=Ann&last_name=Lee&company=Acme+%26+Co",
+      "contact": {
+        "email": "ann+lee@example.com",
+        "first_name": "Ann",
+        "last_name": "Lee",
+        "company": "Acme & Co"
+      },
+      "final": "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=sso&utm_content=authentication-sidebar&source_plan=oss&utm_users=7"
+    },
+    {
+      "name": "encoding",
+      "instance": {
+        "plan": "oss",
+        "users": 7,
+        "admin": false,
+        "hosted": false
+      },
+      "opts": {
+        "campaign": "a b&c+d/é~",
+        "location": "settings-tools",
+        "feature": "audit_app"
+      },
+      "query": "utm_source=product&utm_medium=upsell&utm_campaign=a+b%26c%2Bd%2F%C3%A9%7E&utm_content=settings-tools&source_plan=oss&utm_users=7&feature=audit_app",
+      "contact": null,
+      "final": "https://www.metabase.com/upgrade/monitor?utm_source=product&utm_medium=upsell&utm_campaign=a+b%26c%2Bd%2F%C3%A9%7E&utm_content=settings-tools&source_plan=oss&utm_users=7"
+    }
+  ]
+}

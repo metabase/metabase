@@ -10,10 +10,10 @@ import S from "./Upsells.module.css";
 
 const args = {
   children: "Discover the power of Metabase Enterprise.",
-  buttonLink: "https://www.metabase.com",
+  url: "https://www.metabase.com",
   buttonText: "Try for free",
   campaign: "upsell-banner",
-  source: "storybook",
+  location: "storybook",
   title: "Upgrade now",
   large: false,
 };
@@ -22,7 +22,7 @@ const argTypes = {
   children: {
     control: { type: "text" },
   },
-  buttonLink: {
+  url: {
     control: { type: "text" },
   },
   buttonText: {
@@ -31,7 +31,7 @@ const argTypes = {
   campaign: {
     control: { type: "text" },
   },
-  source: {
+  location: {
     control: { type: "text" },
   },
   title: {
