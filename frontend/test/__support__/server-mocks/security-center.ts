@@ -13,10 +13,18 @@ export const setupSecurityAdvisoriesErrorEndpoint = () => {
   fetchMock.get("path:/api/ee/security-center/advisories", { status: 500 });
 };
 
-export const setupHealthChecksEndpoint = (checks: HealthCheck[]) => {
+type HealthChecksEndpointOpts = {
+  refreshing?: boolean;
+};
+
+export const setupHealthChecksEndpoint = (
+  checks: HealthCheck[],
+  { refreshing = false }: HealthChecksEndpointOpts = {},
+) => {
+  fetchMock.removeRoute("health-checks-list");
   fetchMock.get(
     "path:/api/ee/security-center/health-checks",
-    { checks },
+    { checks, refreshing },
     { name: "health-checks-list" },
   );
 };
@@ -25,9 +33,13 @@ export const setupHealthChecksErrorEndpoint = () => {
   fetchMock.get("path:/api/ee/security-center/health-checks", { status: 500 });
 };
 
-export const setupRecheckHealthChecksEndpoint = (checks: HealthCheck[]) => {
+export const setupRecheckHealthChecksEndpoint = (
+  checks: HealthCheck[],
+  { refreshing = false }: HealthChecksEndpointOpts = {},
+) => {
   fetchMock.post("path:/api/ee/security-center/health-checks/recheck", {
     checks,
+    refreshing,
   });
 };
 

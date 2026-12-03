@@ -88,7 +88,7 @@
         (let [col-names            (vec (streaming.common/column-titles ordered-cols viz-settings format-rows?))
               pivot-grouping-index (pivot.postprocess/pivot-grouping-index col-names)]
           (cond
-            (and pivot? pivot-export-options)
+            (and pivot? pivot-export-options pivot-grouping-index)
             (vreset! pivot-data
                      {:settings             viz-settings
                       :data                 {:cols (vec ordered-cols)
@@ -104,7 +104,7 @@
           (vreset! ordered-formatters
                    (mapv #(formatter/create-formatter results_timezone % viz-settings format-rows?) ordered-cols))
           ;; Write the column names for non-pivot tables
-          (when (or (not pivot?) (not enable-pivoted-exports?))
+          (when (or (not pivot?) (not enable-pivoted-exports?) (not pivot-grouping-index))
             (let [header (m/remove-nth (or pivot-grouping-index (inc (count col-names))) col-names)]
               (write-csv writer [header])
               (.flush writer)))))

@@ -1085,7 +1085,7 @@
 (deftest users-are-not-added-in-worktree-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Users can only be added in the default worktree"
                               (mt/with-temp [:model/User _ {}])))))))
 

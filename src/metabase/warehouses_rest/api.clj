@@ -309,7 +309,7 @@
                           (cond->> tables
                             ; filter hidden tables
                             true                        (#(t2/hydrate % :can_read))
-                            true                        (filter (every-pred (complement :visibility_type) mi/can-read?))
+                            true                        (filter (every-pred #(not= :hidden (:data_layer %)) mi/can-read?))
                             true                        (map (fn [table] (update table :schema str)))
                             ; filter hidden fields
                             (= include "tables.fields") (map #(update % :fields filter-sensitive-fields))
@@ -466,7 +466,7 @@
              db
              (update db :tables apply-sandbox-column-filter))]
     (-> db
-        (update :tables (if include-hidden? identity (partial remove :visibility_type)))
+        (update :tables (if include-hidden? identity (partial remove #(= :hidden (:data_layer %)))))
         (update :tables (fn [tables]
                           (let [sensitive-table-ids (schema.table/sensitive-fields-table-ids include-sensitive-fields? tables)]
                             (for [table tables]
@@ -913,7 +913,8 @@
                     {:status-code 400})))
   ;; TODO - ensure that custom schedules and let-user-control-scheduling go in lockstep
   (when (some? write_data_details)
-    (premium-features/assert-has-feature :writable-connection (tru "Writable Connection")))
+    (premium-features/assert-has-any-features [:writable-connection :writable-connection-basic]
+                                              (tru "Writable Connection")))
   (when (some? admin_details)
     (premium-features/assert-has-feature :workspaces (tru "Admin Connection")))
   (when (:write-data-connection details)

@@ -135,7 +135,7 @@
   ^File [^File parent]
   (let [check-dir (fn [^File f]
                     (and (.isDirectory f)
-                         (some v2.ingest/legal-top-level-paths (.list f))))]
+                         (some serialization/legal-top-level-paths (.list f))))]
     (if (check-dir parent)
       parent
       (->> (.listFiles parent)
@@ -246,9 +246,7 @@
        [:continue_on_error {:default false} (mu/with ms/BooleanValue {:description "Do not break execution on errors"})]
        [:full_stacktrace   {:default false} (mu/with ms/BooleanValue {:description "Show full stacktraces in the logs"})]]]
   (api/check-superuser)
-  (let [opts               {:targets                  (mapv #(vector :model/Collection
-                                                                     (cond-> % (string? %) (str/replace #"^eid:" "")))
-                                                            collection)
+  (let [opts               {:targets                  (extract/make-targets-of-type :model/Collection collection)
                             :no-collections           (and (empty? collection)
                                                            (not all-collections?))
                             :no-data-model            (not data-model?)

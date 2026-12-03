@@ -1,14 +1,22 @@
 (ns metabase-enterprise.dependencies.task.util-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.dependencies.task.analysis-finding]
+   [metabase-enterprise.dependencies.task.dependency]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase-enterprise.dependencies.task.util :as task.util]
+   [metabase.app-db.core :as mdb]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.util :as u])
   (:import
    (java.util Date)
    (java.util.concurrent.locks ReentrantLock)
+   (metabase_enterprise.dependencies.task.backfill BackfillDependencies)
+   (metabase_enterprise.dependencies.task.entity_check DependencyEntityCheck)
+   (metabase_enterprise.dependencies.task.result_metadata UpdateResultMetadata)
    (org.quartz Scheduler TriggerKey)))
 
 (set! *warn-on-reflection* true)
@@ -127,3 +135,14 @@
       (is (not= ::timed-out (deref drain 10000 ::timed-out)))
       (is (not= ::timed-out (deref scheduled 10000 ::timed-out)))
       (is (= [:drain :scheduled :drain :drain] @events)))))
+
+(deftest ^:synchronized jobs-run-in-every-worktree-test
+  (worktree.tu/with-worktree [worktree-id]
+    (doseq [job [(BackfillDependencies.) (DependencyEntityCheck.) (UpdateResultMetadata.)]]
+      (testing (.getName (class job))
+        (let [scopes (atom #{})]
+          (mt/with-dynamic-fn-redefs [task.util/run-and-reschedule! (fn [& _] (swap! scopes conj (mdb/worktree-id)))]
+            (mdb/with-worktree-scope worktree-id
+              (task.tu/execute-job! job)))
+          (is (contains? @scopes mdb/default-worktree-id))
+          (is (contains? @scopes worktree-id)))))))

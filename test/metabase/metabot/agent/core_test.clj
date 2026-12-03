@@ -12,9 +12,11 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-metadata :as meta]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.links :as links]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
@@ -48,6 +50,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -329,7 +332,12 @@
             (testing "a conversation someone else started"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered someone)))))
           (testing "no conversation does none of them"
-            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil)))))))))
+            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil))))
+          (testing "the dashboard card runner is offered only where run_query is"
+            (is (= [true false false false]
+                   (for [conversation-id [own thread someone nil]]
+                     (contains? (:tools (init-agent-as-admin conversation-id [] (internal-metabot) :internal))
+                                "run_dashboard_card"))))))))))
 
 (deftest run-query-not-offered-to-embedded-metabot-test
   ;; The request names the profile, so an embedded Metabot can ask for one that offers run_query.
@@ -714,6 +722,52 @@
               (is (= :terminal-error (:finish-reason (last parts))))
               (is (some #(= "Something went wrong." (:text %)) parts)))))))))
 
+(deftest replayed-failures-end-no-turn-and-send-no-event-test
+  (testing (str "failures that history replays with their class and code end no later turn and are not reported "
+                "again, even in a profile that requires a tool call")
+    (let [requests (atom [])
+          history  [{:role :user :content "Which snippets can I use?"}
+                    {:role :assistant :tool_calls [{:id "old-1" :name "list_snippets" :arguments "{}"}]}
+                    {:role :tool :tool_call_id "old-1" :content "This call failed with an unexpected error."
+                     :is_error true :error {:class :unrecoverable :code :internal}}
+                    {:role :assistant :tool_calls [{:id "old-2" :name "list_snippets" :arguments "{}"}]}
+                    {:role :tool :tool_call_id "old-2" :content "The change may have been saved."
+                     :is_error true :error {:class :unrecoverable :code :unconfirmed-write}}
+                    {:role :user :content "And now?"}]]
+      (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                         llm-metabot-provider test-provider]
+        (mt/with-dynamic-fn-redefs [openrouter/openrouter
+                                    (fn [request]
+                                      (mut/mock-llm-response
+                                       (if (= 1 (count (swap! requests conj request)))
+                                         [{:type :start :id "msg-1"}
+                                          {:type :tool-input :id "new-1" :function "list_snippets" :arguments {}}]
+                                         [{:type :start :id "msg-2"}
+                                          {:type :text :text "There are no snippets."}])))]
+          (mt/with-current-user (mt/user->id :rasta)
+            (snowplow-test/with-fake-snowplow-collector
+              (let [parts       (mt/as-admin
+                                  (into [] (run-agent-loop {:messages      history
+                                                            :state         {}
+                                                            :context       {}
+                                                            :profile-id    :sql
+                                                            :tracking-opts {:session-id
+                                                                            "00000000-0000-0000-0000-000000000001"}})))
+                    tool-events (filter #(= "agent_used_tool" (get-in % [:data "event"]))
+                                        (snowplow-test/pop-event-data-and-user-id!))]
+                (testing "the history reaches the model with the class and the code of both failures"
+                  (is (=? [{:result {:error {:class :unrecoverable :code :internal}}}
+                           {:result {:error {:class :unrecoverable :code :unconfirmed-write}}}]
+                          (filter #(= :tool-output (:type %)) (:input (first @requests))))))
+                (testing "the turn makes its new call and answers"
+                  (is (= 2 (count @requests)))
+                  (is (not= :terminal-error (:finish-reason (last parts)))))
+                (testing "only the new call is reported"
+                  (is (=? [{:data {"event"         "agent_used_tool"
+                                   "result"        "success"
+                                   "event_details" {"tool_name" "list_snippets"}}}]
+                          tool-events)))))))))))
+
 (deftest a-jvm-error-or-an-interrupt-ends-the-turn-at-once-test
   (mt/with-current-user (mt/user->id :crowberto)
     (doseq [throwable [(StackOverflowError.) (InterruptedException.)]]
@@ -827,6 +881,39 @@
               (is (nil? (:structured-output blank-result)))
               (is (= "SELECT 3" (metabot.u/extract-sql-content (get-in final-state [:queries "q1"]))))
               (is (= (if (= profile :sql) :terminal-tool :stop) (:finish-reason (last replaced)))))))))))
+
+(deftest created-sql-query-state-test
+  (testing "create_sql_query stores an MBQL 5 native query, which the frontend can open after a JSON round trip"
+    ;; A real user, not `mt/as-admin`: the SQL tools refuse a caller without a user id.
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [sql             "SELECT * FROM VENUES WHERE NAME = {{name}}"
+            {:keys [parts]} (run-turn! :internal "Query that database"
+                                       [[{:type      :tool-input
+                                          :id        "create"
+                                          :function  "create_sql_query"
+                                          :arguments {:database_id (mt/id) :sql_query sql :title "Results"}}]]
+                                       :context {:capabilities ["permission:write_sql_queries"]})
+            created         (some #(when (and (= :tool-output (:type %)) (= "create" (:id %)))
+                                     (:result %))
+                                  parts)
+            query-id        (get-in created [:structured-output :query-id])
+            state           (some #(when (= "state" (:data-type %)) (:data %)) parts)
+            stored          (get-in state [:queries query-id])
+            shape           {:lib/type :mbql/query
+                             :database (mt/id)
+                             :stages   [{:lib/type      :mbql.stage/native
+                                         :native        sql
+                                         :template-tags [{:type :text :name "name"}]}]}]
+        (is (nil? (:error created)) (:output created))
+        (testing "the state holds the query as MBQL 5, native-only, with its SQL and its template tag"
+          (is (=? shape stored))
+          (is (lib/native-only-query? stored)))
+        (testing "the query read back from JSON goes to the frontend as a valid MBQL 5 native query"
+          (let [frontend-query (links/->frontend-query (json/decode+kw (json/encode stored)))]
+            (is (=? shape frontend-query))
+            (is (lib/native-only-query? frontend-query))
+            (is (not (contains? frontend-query :lib/metadata)))
+            (is (mr/validate ::lib.schema/query frontend-query))))))))
 
 (defn- edit-viewed-sql!
   "Run an agent turn in which the mocked LLM edits the query on screen with `edit_sql_query`.
@@ -2655,6 +2742,19 @@
                                       "tag"                  "agent"
                                       "session_id"           "00000000-0000-0000-0000-000000000001"}}]
                           token-events)))))))))))
+
+(deftest turn-memory-holds-the-assistant-message-id-test
+  (testing "memory holds the pk of the turn's assistant message, for the query runs of its tools (BOT-2381)"
+    (is (= 42
+           (-> (#'agent/init-agent {:profile-id :internal, :tracking-opts {:message-id 42}})
+               :memory-atom
+               deref
+               :message-id))))
+  (testing "a turn with no assistant message holds none"
+    (is (nil? (-> (#'agent/init-agent {:profile-id :internal})
+                  :memory-atom
+                  deref
+                  :message-id)))))
 
 (deftest chart-configs-loaded-into-charts-test
   (let [query (lib/native-query (mt/metadata-provider) "select 1")

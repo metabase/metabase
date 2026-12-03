@@ -41,9 +41,10 @@
   (:require
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.db :as sync.db]
    [metabase.sync.fetch-metadata :as fetch-metadata]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.sync-metadata.fields.our-metadata :as fields.our-metadata]
    [metabase.sync.sync-metadata.fields.sync-instances :as sync-instances]
    [metabase.sync.sync-metadata.fields.sync-metadata :as sync-metadata]
@@ -52,6 +53,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [toucan2.util :as t2.util]))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
@@ -62,21 +64,21 @@
   "Log that `table`'s warehouse schema has more fields than sync-max-fields-per-table (`limit`), so only the first
   `limit` (by name) are synced as :model/Field rows and the rest are skipped -- keeps document databases with very
   large/dynamic schemas (e.g. MongoDB) from creating an unbounded number of Fields."
-  [table :- i/TableInstance
+  [table :- ::warehouse-schema.schema/table
    limit :- ms/PositiveInt]
   (log/warnf (str "Table %s has more than sync-max-fields-per-table (%d) fields; syncing the first %d (by name) and "
                   "skipping the rest. Raise MB_SYNC_MAX_FIELDS_PER_TABLE to sync more.")
              (sync-util/name-for-logging table) limit limit))
 
-(mu/defn- limit-fields-to-sync :- [:set i/TableMetadataField]
+(mu/defn- limit-fields-to-sync :- [:set ::sync.schema/table-metadata-field]
   "Cap `db-metadata` to at most [[driver.settings/sync-max-fields-per-table]] fields, keeping the first by name so the
   selection is stable across syncs, and warning when fields are dropped.
 
   Drivers hard-cap their metadata at exactly `limit` fields per table (they read `sync-max-fields-per-table`), so a
   table that comes back with `limit` fields is assumed to have hit the cap -- warn. We only need to truncate when a
   driver returned strictly more than `limit` (i.e. one that doesn't honor the cap)."
-  [table       :- i/TableInstance
-   db-metadata :- [:set i/TableMetadataField]]
+  [table       :- ::warehouse-schema.schema/table
+   db-metadata :- [:set ::sync.schema/table-metadata-field]]
   (let [limit (driver.settings/sync-max-fields-per-table)
         n     (count db-metadata)]
     (when (>= n limit)
@@ -88,9 +90,9 @@
 (mu/defn- sync-and-update-limited! :- ms/IntGreaterThanOrEqualToZero
   "Sync the Field instances of a Table and update their metadata from `db-metadata`, already limited by
   [[limit-fields-to-sync]], returning the number of Fields synced."
-  [database    :- i/DatabaseInstance
-   table       :- i/TableInstance
-   db-metadata :- [:set i/TableMetadataField]]
+  [database    :- ::lib.schema.metadata/database
+   table       :- ::warehouse-schema.schema/table
+   db-metadata :- [:set ::sync.schema/table-metadata-field]]
   (+ (sync-instances/sync-instances! table db-metadata (fields.our-metadata/our-metadata table))
      ;; Now that tables are synced and fields created as needed make sure field properties are in sync.
      ;; Re-fetch our metadata because there might be some things that have changed after calling
@@ -102,9 +104,9 @@
   properties (e.g. base type and comment/remark) as needed. Returns number of Fields synced. Only the first
   [[driver.settings/sync-max-fields-per-table]] fields are synced; any beyond that are skipped (see
   [[limit-fields-to-sync]])."
-  [database    :- i/DatabaseInstance
-   table       :- i/TableInstance
-   db-metadata :- [:set i/TableMetadataField]]
+  [database    :- ::lib.schema.metadata/database
+   table       :- ::warehouse-schema.schema/table
+   db-metadata :- [:set ::sync.schema/table-metadata-field]]
   (sync-and-update-limited! database table (limit-fields-to-sync table db-metadata)))
 
 (defn- select-best-matching-name
@@ -261,7 +263,7 @@
   churning set of tables (e.g. BigQuery with thousands of ephemeral tables) would otherwise materialize every column at
   once and OOM. The Tables of a chunk are read and written together (see [[sync-chunk!]]), while the failure of one is
   still logged on its own and leaves the others synced."
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (sync-util/with-error-handling (format "Error syncing Fields for Database ''%s''" (sync-util/name-for-logging database))
     (let [driver      (driver.u/database->driver database)
           schemas?    (driver.u/supports? driver :schemas database)
@@ -290,15 +292,15 @@
 (mu/defn sync-fields-for-table!
   "Sync the Fields of `table` into the application database, reading them from the warehouse location that
   `remap-table` gives, by default the [[fetch-metadata/table-remapper]] of `database`."
-  ([table :- i/TableInstance]
+  ([table :- ::warehouse-schema.schema/table]
    (sync-fields-for-table! (driver.u/lib-database (:db_id table)) table))
 
-  ([database :- i/DatabaseInstance
-    table    :- i/TableInstance]
+  ([database :- ::lib.schema.metadata/database
+    table    :- ::warehouse-schema.schema/table]
    (sync-fields-for-table! database table (fetch-metadata/table-remapper database)))
 
-  ([database    :- i/DatabaseInstance
-    table       :- i/TableInstance
+  ([database    :- ::lib.schema.metadata/database
+    table       :- ::warehouse-schema.schema/table
     remap-table :- ifn?]
    (sync-util/with-error-handling (format "Error syncing Fields for Table ''%s''" (sync-util/name-for-logging table))
      (let [db-metadata (fetch-metadata/table-fields-metadata database table remap-table)

@@ -50,6 +50,7 @@ import {
   PEOPLE_ID,
   PRODUCTS_ID,
   REVIEWS_ID,
+  createOrdersTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -2116,6 +2117,24 @@ describe("Notebook Editor > Join Step", () => {
       expect(
         screen.queryByLabelText("Remove condition"),
       ).not.toBeInTheDocument();
+    });
+
+    it("shouldn't open join data picker without joined table (metabase#76815)", () => {
+      const missingTableProvider = createMetadataProvider({
+        metadata: createMockMetadata({
+          databases: [createSampleDatabase({ tables: [createOrdersTable()] })],
+        }),
+      });
+      const query = Lib.fromJsQuery(
+        missingTableProvider,
+        Lib.toJsQuery(getJoinedQuery()),
+      );
+      setup({
+        step: createMockNotebookStep({ query }),
+        readOnly: true,
+      });
+
+      expect(screen.queryByTestId("mini-picker")).not.toBeInTheDocument();
     });
   });
 

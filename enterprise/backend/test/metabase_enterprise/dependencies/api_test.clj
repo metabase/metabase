@@ -12,7 +12,7 @@
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as action]
    [metabase.collections.models.collection :as collection]
-   [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.collections.test-utils :as collections.tu :refer [personal-collection-id]]
    [metabase.config.core :as config]
    [metabase.core.core :as mbc]
    [metabase.events.core :as events]
@@ -177,6 +177,27 @@
                     (-> response
                         (update :edges set)
                         (update :nodes #(sort-by (juxt :type :id) %)))))))))))
+
+(deftest graph-collection-type-test
+  (testing "GET /api/ee/dependencies/graph returns type of node collection"
+    (mt/with-premium-features #{:dependencies :library}
+      (mt/with-model-cleanup [:model/Card :model/Dependency :model/DependencyStatus]
+        (collections.tu/with-library [{:keys [metrics]}]
+          (let [mp        (mt/metadata-provider)
+                query     (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :orders))) (lib/count))
+                {card-id :id} (first (card/create-cards! [{:name                   "Library metric"
+                                                           :type                   :metric
+                                                           :display                :scalar
+                                                           :database_id            (mt/id)
+                                                           :query_type             :query
+                                                           :dataset_query          query
+                                                           :visualization_settings {}
+                                                           :collection_id          (:id metrics)
+                                                           :creator_id             (mt/user->id :crowberto)}]))
+                response  (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph" :id card-id :type "card")
+                node      (m/find-first #(and (= "card" (:type %)) (= card-id (:id %))) (:nodes response))]
+            (is (=? {:id (:id metrics) :type "library-metrics"}
+                    (get-in node [:data :collection])))))))))
 
 (deftest graph-transform-hydrates-creator-test
   (testing "GET /api/ee/dependencies/graph hydrates creator for transforms"
@@ -1548,7 +1569,7 @@
                                                          :display_name "Hidden Unreferenced Table - archivedtest"
                                                          :db_id (mt/id)
                                                          :active true
-                                                         :visibility_type "hidden"}]
+                                                         :data_layer :hidden}]
         (deps.test/synchronously-run-dependency-job!)
         (let [response (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/unreferenced?types=table&query=archivedtest")
               table-ids (set (map :id (:data response)))]

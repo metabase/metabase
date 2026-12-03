@@ -22,11 +22,11 @@
 (defn- policy-reads
   "How many times `thunk` reads whether a Database has impersonation policies."
   [thunk]
-  (let [reads (atom 0)
-        read  (mt/original-fn #'impersonation.db/impersonation-exists-for-database?)]
+  (let [reads    (atom 0)
+        original (mt/original-fn #'impersonation.db/impersonation-exists-for-database?)]
     (mt/with-dynamic-fn-redefs [impersonation.db/impersonation-exists-for-database? (fn [database-id]
                                                                                       (swap! reads inc)
-                                                                                      (read database-id))]
+                                                                                      (original database-id))]
       (thunk))
     @reads))
 

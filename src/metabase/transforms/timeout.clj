@@ -28,7 +28,7 @@
   "Timeout long-running tasks that have been lost by a worker."
   {:saved-class "metabase.transforms.timeout.TimeoutTransforms"
    :concurrent? false
-   :worktree-scope :each}
+   :worktree-scope :main}
   [ctx]
   (timeout-transform-runs! ctx))
 
