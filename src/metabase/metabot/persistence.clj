@@ -113,7 +113,8 @@
                (keep (fn [part]
                        (case (:type part)
                          :start {:type "step-start"}
-                         :text {:type "text" :text (:text part) :state "done"}
+                         :text (cond-> {:type "text" :text (:text part) :state "done"}
+                                 (:origin part) (assoc :origin (name (:origin part))))
                          :tool-input
                          (let [output (get outputs (:id part))
                                ;; From the result, not the part: a failed call carries its `:error`
@@ -426,7 +427,8 @@
   `parts` should be the post-[[streaming/combine-text-parts-xf]] parts vector. Stream metadata
   (`:usage`/`:finish`/`:error`) is filtered out and the rest is converted to
   the v2 at-rest format (see [[parts->storable-content]]) before storage, where each
-  `:start` becomes a `step-start` part that history replay splits steps at; usage is
+  `:start` becomes a `step-start` part that history replay splits steps at. A
+  text part that the agent loop added records `:origin \"agent-loop\"`. Usage is
   accumulated separately into the `usage` column; the error part body, if any,
   is captured into the `error` column via the `:error` kwarg; why the turn
   stopped early, if it did, is derived from those same parts into the
@@ -639,36 +641,23 @@
     (concat (remove result? messages)
             (filter result? messages))))
 
-(defn- agent-text-after-results?
-  "Whether the assistant `row` can hold text that the agent added after the results of its last step, `last-step`.
-
-  [[metabase.metabot.agent.core/ended-loop-state]] adds such text in two cases. For a terminal error it adds the error
-  message, and `last-step` holds a failed call. At the step limit, a profile that requires a tool call can add a
-  notice, and the row stores the finish reason `tool-calls`, unless the last call was cut short.
-
-  The test is true for more rows than these two cases. A failed call can also be a recoverable one, in a step that a
-  successful terminal tool ended. Every profile stores `tool-calls` at the step limit, and a profile that does not
-  require a tool call adds no notice there. In these rows, the text after the results can be the model's own."
-  [row last-step]
-  (boolean (or (= "tool-calls" (:finish_reason row))
-               (some #(= "output-error" (:state %)) last-step))))
-
 (defn- last-step->llm-messages
-  "The LLM history messages for `parts`, the last step of the assistant `row`.
+  "The LLM history messages for `parts`, the last step of an assistant row.
 
-  The step replays as [[step->llm-messages]] replays it. When [[agent-text-after-results?]] is true, the last text part
-  that follows the last tool part replays after the results instead. Usually this part is the text that the agent
-  added. No request of the turn sent that text, so the move keeps the prefix that the turn sent.
+  The step replays as [[step->llm-messages]] replays it, with one exception. When the last text part follows the last
+  tool part and has the origin `\"agent-loop\"`, it replays after the results. That is the text that
+  [[metabase.metabot.agent.core/ended-loop-state]] adds after the results when the loop ends, such as a terminal
+  error or the step-limit notice. No request of the turn sent that text, so the move keeps the prefix that the turn
+  sent.
 
-  The part can also be text that the model wrote after a call, before it saw the results (see
-  [[agent-text-after-results?]]). No request of the turn sent that step, so the prefix still holds. Only the order that
-  the model reads in the next turn changes: its own text comes after results that it had not seen. The stored row has
-  no mark that tells the two kinds of text apart. A later change adds that mark; it is tracked in Linear."
-  [row parts]
+  Text with no origin keeps step order: the text of an LLM response, and all text of a row stored before the origin
+  existed."
+  [parts]
   (let [index-of   (fn [pred] (last (keep-indexed #(when (pred %2) %1) parts)))
         text-index (index-of schema.v2/text-part?)
         tool-index (index-of schema.v2/tool-part?)]
-    (if (and text-index tool-index (< tool-index text-index) (agent-text-after-results? row parts))
+    (if (and text-index tool-index (< tool-index text-index)
+             (= "agent-loop" (:origin (nth parts text-index))))
       (concat (step->llm-messages (concat (take text-index parts) (drop (inc text-index) parts)))
               (part->llm-messages (nth parts text-index)))
       (step->llm-messages parts))))
@@ -678,12 +667,12 @@
 
   Each step before the last replays as [[step->llm-messages]] replays it, and the last as [[last-step->llm-messages]]
   replays it."
-  [{:keys [data] :as row}]
+  [{:keys [data]}]
   (let [steps (row-steps data)]
     (into []
           cat
           [(mapcat step->llm-messages (butlast steps))
-           (last-step->llm-messages row (vec (last steps)))])))
+           (last-step->llm-messages (vec (last steps)))])))
 
 (defn- rows->turns
   [rows]
