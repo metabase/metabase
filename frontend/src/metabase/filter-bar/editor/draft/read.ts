@@ -70,20 +70,6 @@ const readPart = (
   return isEdited ? edited : null;
 };
 
-const getFieldValues = (
-  fields: Pick<DraftState, "texts" | "operator" | "step">,
-) => {
-  const texts = fields.texts.map((text) => text.trim());
-  const isEmpty = texts.every((text) => text === "");
-  if (fields.step !== "value" || isEmpty) {
-    return [];
-  }
-  return match(fields.operator?.operator.valueKind)
-    .with("single", () => texts.slice(0, 1))
-    .with("range", () => texts.slice(0, 2))
-    .otherwise(() => []);
-};
-
 export const readDraft = (draft: DraftPos): DraftState => {
   const { children } = draft.node;
   const inputIndex = children.findIndex(isDraftInputNode);
@@ -108,6 +94,20 @@ export const readDraft = (draft: DraftPos): DraftState => {
       ? fields.valuesPart.parts.values
       : getFieldValues(fields),
   };
+};
+
+const getFieldValues = (
+  info: Pick<DraftState, "texts" | "operator" | "step">,
+) => {
+  const texts = info.texts.map((text) => text.trim());
+  const isEmpty = texts.every((text) => text === "");
+  if (info.step !== "value" || isEmpty) {
+    return [];
+  }
+  return match(info.operator?.operator.valueKind)
+    .with("single", () => texts.slice(0, 1))
+    .with("range", () => texts.slice(0, 2))
+    .otherwise(() => []);
 };
 
 export const getDraftRange = (draft: DraftPos) => ({
