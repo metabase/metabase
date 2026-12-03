@@ -33,26 +33,35 @@ export type MemoryTestRouterHolder = { current: MemoryTestRouter | null };
  * `withChunkFallback` then shows the same thing in a single page's place once a
  * navigation has waited long enough. The router cannot build one itself, so the
  * app passes it in.
+ *
+ * `notFoundFallback` is what shows for an address that no route matches.
+ * A catch-all route does not match a path with a line break in it, so such an address matches nothing even in a tree that has one.
  */
 function withAppShell(
   routes: RouteObject[],
   loadingFallback?: ReactNode,
   chunkErrorFallback?: ChunkErrorFallback,
+  notFoundFallback?: ReactNode,
 ): RouteObject[] {
   // Every router this module builds gets an `AppShell`, and every `AppShell`
   // registers a `navigate`. That is what lets the navigator hold a navigation
   // made before the registration, knowing one is coming.
   setRouterExpected(true);
-  return [
-    {
-      element: <AppShell />,
-      hydrateFallbackElement: loadingFallback,
-      children: withChunkFallback(routes, {
-        fallback: loadingFallback,
-        recovery: chunkErrorFallback && chunkErrorRecovery(chunkErrorFallback),
-      }),
-    },
-  ];
+  const shellRoute: RouteObject = {
+    element: <AppShell />,
+    hydrateFallbackElement: loadingFallback,
+    children: withChunkFallback(routes, {
+      fallback: loadingFallback,
+      recovery: chunkErrorFallback && chunkErrorRecovery(chunkErrorFallback),
+    }),
+  };
+  if (notFoundFallback === undefined) {
+    return [shellRoute];
+  }
+  // The router reports an unmatched address as an error of the first pathless route.
+  // A route of its own, which no address matches, takes that error and leaves every other error where it is handled today.
+  const noMatchRoute: RouteObject = { errorElement: notFoundFallback };
+  return [noMatchRoute, shellRoute];
 }
 
 /**
@@ -69,10 +78,16 @@ export function createAppRouter(
   basename?: string,
   loadingFallback?: ReactNode,
   chunkErrorFallback?: ChunkErrorFallback,
+  notFoundFallback?: ReactNode,
 ): DataRouter {
   return register(
     createBrowserRouter(
-      withAppShell(routes, loadingFallback, chunkErrorFallback),
+      withAppShell(
+        routes,
+        loadingFallback,
+        chunkErrorFallback,
+        notFoundFallback,
+      ),
       { basename },
     ),
   );
@@ -84,13 +99,19 @@ export function createMemoryAppRouter(
   basename?: string,
   loadingFallback?: ReactNode,
   chunkErrorFallback?: ChunkErrorFallback,
+  notFoundFallback?: ReactNode,
 ): DataRouter {
   const entry = initialRoute.startsWith("/")
     ? initialRoute
     : `/${initialRoute}`;
   return register(
     createMemoryRouter(
-      withAppShell(routes, loadingFallback, chunkErrorFallback),
+      withAppShell(
+        routes,
+        loadingFallback,
+        chunkErrorFallback,
+        notFoundFallback,
+      ),
       {
         basename,
         initialEntries: [entry],
