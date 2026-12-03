@@ -322,6 +322,10 @@
    (prometheus/counter :metabase-query-processor/query
                        {:description "Did a query run by a specific driver succeed or fail"
                         :labels [:driver :status]})
+   (prometheus/histogram :metabase-api/app-db-statements
+                         {:description "App DB statements made by an API request, by route (method and the first four path segments, IDs as :id). A lower bound: statements outside Toucan 2 are not counted."
+                          :labels      [:route]
+                          :buckets     [1 5 10 25 50 100 250 500 1000 2500 5000]})
    (prometheus/counter :metabase-query-processor/cache-lookups
                        {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled) and cache strategy."
                         :labels [:outcome :strategy]})

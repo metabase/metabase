@@ -157,3 +157,12 @@
                  identity
                  identity)
         (is (= 42 (deref logged-user-id 1000 :timed-out)))))))
+
+(deftest ^:parallel route-label-test
+  (testing "route labels for the app DB statements metric replace IDs with :id and keep four path segments"
+    (are [request expected] (= expected (#'mw.log/route-label request))
+      {:request-method :post :uri "/api/dashboard/1/dashcard/2/card/3/query"}             "POST /api/dashboard/:id/dashcard"
+      {:request-method :get :uri "/api/dashboard/22185"}                                  "GET /api/dashboard/:id"
+      {:request-method :get :uri "/api/embed/dashboard/aaa.bbb.ccc/dashcard/1/card/2"}    "GET /api/embed/dashboard/:id"
+      {:request-method :get :uri "/api/public/card/3fa85f64-5717-4562-b3fc-2c963f66afa6"} "GET /api/public/card/:id"
+      {:request-method :get :uri "/api/user/current"}                                     "GET /api/user/current")))

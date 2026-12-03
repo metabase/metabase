@@ -4,6 +4,7 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.api-keys.usage :as api-keys.usage]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -136,8 +137,29 @@
     :log-fn         #(log/debug %)
     :include-stats? true}])
 
+(defn- route-label
+  "A bounded label for the route of `request`: the method and the first four path segments, with IDs, UUIDs and tokens
+  replaced by `:id`, e.g. `POST /api/dashboard/:id/dashcard`."
+  [{:keys [request-method ^String uri]}]
+  (let [segments (->> (str/split (or uri "") #"/")
+                      (remove str/blank?)
+                      (take 4)
+                      (map #(if (re-matches #"\d+|[0-9a-fA-F-]{32,36}|[^.]+\.[^.]+\.[^.]+" %) ":id" %)))]
+    (str (u/upper-case-en (name (or request-method :unknown))) " /" (str/join "/" segments))))
+
+(defn- record-app-db-statements!
+  "Record how many app DB statements the request made, by route. 404s are skipped so that requests to made-up paths
+  can't add label values."
+  [{:keys [request response call-count-fn]}]
+  (when (and call-count-fn (not= 404 (:status response)))
+    (try
+      (analytics/observe! :metabase-api/app-db-statements {:route (route-label request)} (call-count-fn))
+      (catch Throwable e
+        (log/debugf "Error recording app DB statements for API request: %s" (ex-message e))))))
+
 (defn- log-info
   [{{:keys [status] :or {status -1}} :response, :as info}]
+  (record-app-db-statements! info)
   (try
     (let [{:keys [color log-fn]
            :or {color  :default-color
