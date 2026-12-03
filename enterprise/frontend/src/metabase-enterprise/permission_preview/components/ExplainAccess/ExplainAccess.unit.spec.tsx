@@ -322,7 +322,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("opens a question's download to each table it reads, marking the one that sets the limit", async () => {
+  it("opens a question's download to each table it reads, marking the one that sets the limit, though its run is undecided", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -336,7 +336,7 @@ describe("ExplainAccess", () => {
         "card/query": withTables({ tables: [createTable(), people] }),
         "card/download-data": withDownload(
           { kind: "query-builder", value: "ten-thousand-rows" },
-          { decision: "limited" },
+          { decision: "undecided" },
         ),
       },
     });
