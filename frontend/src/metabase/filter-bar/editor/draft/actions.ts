@@ -13,17 +13,20 @@ import {
   insertDraftWithColumn,
   insertPillDraft,
   placeDraftInput,
-  setDraftValues,
 } from "./layout";
 import {
   findDraftAt,
   findDraftStartingAt,
-  getCaretInput,
   getDraftRange,
-  getInputRange,
   readDraft,
 } from "./read";
-import type { ColumnPart, DraftPick, DraftPos, DraftStep } from "./types";
+import type {
+  ColumnPart,
+  DraftPick,
+  DraftPos,
+  DraftState,
+  DraftStep,
+} from "./types";
 
 const splitList = (text: string) =>
   text
@@ -52,21 +55,15 @@ const commitFilter = <F>(
   return true;
 };
 
-const getValueStep = (draft: DraftPos) => {
-  const {
-    column: columnPart,
-    operator: operatorPart,
-    step,
-    text,
-    values,
-  } = readDraft(draft);
-  if (!columnPart || !operatorPart || step !== "value") {
+export const getValueStep = (draft: DraftState) => {
+  const { column, operator: operatorPart, step, text, values } = draft;
+  if (!column || !operatorPart || step !== "value") {
     return null;
   }
   const { operator } = operatorPart;
   return {
-    column: columnPart.column,
-    targetStage: columnPart.targetStage,
+    column: column.column,
+    targetStage: column.targetStage,
     operator,
     values:
       operator.valueKind === "multi" ? addListValues(values, text) : values,
@@ -78,7 +75,8 @@ export const commitDraft = <F>(
   editor: Editor,
   draft: DraftPos,
 ) => {
-  const step = getValueStep(draft);
+  const { getAdapter } = context;
+  const step = getValueStep(readDraft(draft));
   if (!step) {
     return false;
   }
@@ -90,13 +88,9 @@ export const commitDraft = <F>(
       () => values.length === 2 && values.every((value) => value !== ""),
     )
     .otherwise(() => values.length > 0);
-  if (!hasValues) {
-    return true;
-  }
-  const filter = context
-    .getAdapter()
-    .stage(targetStage)
-    .toFilter({ column, operator, values });
+  const filter = hasValues
+    ? getAdapter().stage(targetStage).toFilter({ column, operator, values })
+    : null;
   if (filter === null) {
     return true;
   }
@@ -107,50 +101,6 @@ export const commitDraft = <F>(
     filter,
     targetStage,
   );
-};
-
-const moveToNextInput = (editor: Editor) => {
-  const caret = getCaretInput(editor);
-  const next = caret ? caret.inputs[caret.index + 1] : undefined;
-  return next ? editor.commands.setTextSelection(next.to) : false;
-};
-
-export const advanceValues = <F>(
-  context: ExtensionContext<F>,
-  editor: Editor,
-  key: "," | "Tab",
-) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  const step = draft ? getValueStep(draft) : null;
-  if (!draft || !step) {
-    return false;
-  }
-  const commit = () => commitDraft(context, editor, draft);
-  const isTab = key === "Tab";
-  const hasText = readDraft(draft).text.trim() !== "";
-  return match(step.operator.valueKind)
-    .with("multi", () =>
-      isTab && !hasText ? commit() : setDraftValues(editor, draft, step.values),
-    )
-    .with("range", () => moveToNextInput(editor) || commit())
-    .otherwise(() => isTab && commit());
-};
-
-export const removeLastValue = (editor: Editor) => {
-  const { selection } = editor.state;
-  const draft = findDraftAt(selection.$from);
-  const { valuesPart, step, text, values } = draft
-    ? readDraft(draft)
-    : { valuesPart: null, step: null, text: "", values: [] };
-  const isAtInputStart =
-    draft && selection.empty && selection.from === getInputRange(draft).from;
-  if (!draft || !isAtInputStart || step !== "value" || !valuesPart) {
-    return false;
-  }
-  if (text !== "") {
-    return true;
-  }
-  return setDraftValues(editor, draft, values.slice(0, -1));
 };
 
 const pickColumn = <F>(
