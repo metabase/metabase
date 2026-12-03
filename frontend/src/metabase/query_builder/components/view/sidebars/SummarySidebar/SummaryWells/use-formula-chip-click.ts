@@ -32,17 +32,11 @@ export function useFormulaChipClick(onEditFormula: (() => void) | undefined) {
       return;
     }
 
-    if (clickTimer.current !== undefined) {
-      // a double-click renames instead
-      window.clearTimeout(clickTimer.current);
-      clickTimer.current = undefined;
-      return;
+    window.clearTimeout(clickTimer.current);
+    // a double-click renames instead
+    if (event.detail === 1) {
+      clickTimer.current = window.setTimeout(onEditFormula, DOUBLE_CLICK_MS);
     }
-
-    clickTimer.current = window.setTimeout(() => {
-      clickTimer.current = undefined;
-      onEditFormula();
-    }, DOUBLE_CLICK_MS);
   };
 
   return onEditFormula ? handleClick : undefined;

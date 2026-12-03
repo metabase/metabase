@@ -14,6 +14,8 @@ import { useFormulaChipClick } from "./use-formula-chip-click";
 
 export type WellChipRename = {
   name: string;
+  /** Called before the name field opens. Return false to keep it closed. */
+  onStart: () => boolean;
   onRename: (name: string) => void;
 };
 
@@ -47,11 +49,17 @@ export function WellChip({
   });
   const handleFormulaClick = useFormulaChipClick(onEditFormula);
 
+  const startRename = () => {
+    if (rename?.onStart()) {
+      setIsRenaming(true);
+    }
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const isChipFocused = event.target === event.currentTarget;
     if (rename && event.key === "F2") {
       event.preventDefault();
-      setIsRenaming(true);
+      startRename();
     } else if (
       onEditFormula &&
       isChipFocused &&
@@ -96,7 +104,7 @@ export function WellChip({
       tabIndex={onEditFormula ? 0 : undefined}
       aria-keyshortcuts={renameShortcut}
       onClick={handleFormulaClick}
-      onDoubleClick={rename ? () => setIsRenaming(true) : undefined}
+      onDoubleClick={rename ? startRename : undefined}
       onKeyDown={rename || onEditFormula ? handleKeyDown : undefined}
     >
       {rename && isRenaming ? (

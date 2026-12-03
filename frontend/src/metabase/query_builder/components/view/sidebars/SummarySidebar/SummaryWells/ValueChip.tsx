@@ -80,8 +80,12 @@ export function ValueChip({
     <WellChip
       drag={{ kind: "value", item }}
       rename={
-        isFormula && !isEditing
-          ? { name: item.label, onRename: handleRename }
+        isFormula
+          ? {
+              name: item.label,
+              onStart: () => formulaInput?.closeUnchanged(item.clause) ?? true,
+              onRename: handleRename,
+            }
           : undefined
       }
       isSelected={isEditing}

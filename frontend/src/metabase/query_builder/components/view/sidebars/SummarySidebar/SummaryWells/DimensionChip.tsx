@@ -55,6 +55,7 @@ export function DimensionChip({
     const { displayName } = Lib.displayInfo(query, stageIndex, expression);
     return {
       name: displayName,
+      onStart: () => formulaInput?.closeUnchanged(expression) ?? true,
       onRename: (name) => {
         const nextName = getUniqueExpressionName(query, stageIndex, name);
         trackSummaryItemRenamed(wellId);
@@ -102,9 +103,7 @@ export function DimensionChip({
   return (
     <WellChip
       drag={{ kind: "dimension", item, wellId }}
-      rename={
-        expression && !isEditing ? getFormulaRename(expression) : undefined
-      }
+      rename={expression ? getFormulaRename(expression) : undefined}
       isSelected={isEditing}
       onEditFormula={handleEditFormula}
       onRemove={onRemove}

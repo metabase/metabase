@@ -71,6 +71,8 @@ export function useEditorSource() {
     }
   };
 
+  const getSource = () => viewRef.current?.state.doc.toString();
+
   const focus = () => viewRef.current?.focus();
 
   return {
@@ -80,6 +82,7 @@ export function useEditorSource() {
     isNewPending,
     updateNew,
     showEditedSource,
+    getSource,
     focus,
   };
 }
