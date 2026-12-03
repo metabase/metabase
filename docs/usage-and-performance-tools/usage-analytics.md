@@ -12,7 +12,7 @@ redirect-from:
 
 The **Usage analytics** collection is a special collection that contains view-only questions, dashboards, and models that help you understand how people are using your Metabase.
 
-![Usage analytics collection](./images/metabase-analytics.png)
+![Usage analytics collection](https://cdn.metabase.com/docs/82212d2d1edae80b71582a8aa63e426612e8791ceee61e9285426ca4852b63e0/metabase-analytics.png)
 
 You can find the **Usage analytics** collection under **collections** in the left navigation sidebar. You can also create custom reports.
 

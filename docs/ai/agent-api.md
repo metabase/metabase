@@ -21,7 +21,7 @@ You can also point your AI to the [Agent API reference](https://github.com/metab
 
 ## Example application
 
-![Metabase Agent chat answering a product rating question](./images/agent-api-demo.png)
+![Metabase Agent chat answering a product rating question](https://cdn.metabase.com/docs/2995bb924b701490fa55614bdeb7f53b79b25e2857ecba78b0dde8cf9167551e/agent-api-demo.png)
 
 Check out the [Metabase Agent API demo](https://github.com/metabase/metabase-agent-api-demo) for a working example of an agentic BI app built on the Agent API.
 

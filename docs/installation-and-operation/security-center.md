@@ -11,7 +11,7 @@ _Admin > Security_
 
 The Security Center is the main way we (Metabase the company) let people who are self-hosting Metabase know about important security patches. You can configure Metabase to send notifications to specific email addresses or a Slack channel whenever a new security advisory is published.
 
-![Security center](./images/security-center.png)
+![Security center](https://cdn.metabase.com/docs/93f3d113408fe1928e47d0fafbd2db6f3c0742de990c03be71a24657145e5759/security-center.png)
 
 Security center is available for (and relevant to) self-hosted Metabases on Pro/Enterprise plans. Metabase Cloud instances are automatically patched as soon as issues are discovered and resolved. Air-gapped Metabases will not get the security center (regardless of the plan) because security center needs to check Metabase's security registry for updates, which would violate air-gapping.
 
@@ -21,7 +21,7 @@ Security center in **Admin > Security** will display _all_ security advisories p
 
 You can opt in to get email or Slack notifications when new issues affect your instance.
 
-![Security center](./images/security-center.png)
+![Security center](https://cdn.metabase.com/docs/93f3d113408fe1928e47d0fafbd2db6f3c0742de990c03be71a24657145e5759/security-center.png)
 
 To check whether your instance is affected by a security issue, Metabase analyzes the instance's configuration: version, settings, databases connected, features used, etc. For example, if an advisory involving impersonation on PostgreSQL is posted, Metabase will check whether your instance has a PostgreSQL database connected, and whether it has impersonation enabled. If Metabase finds an issue that impacts your Metabase, it will highlight the issue in the security center and send you a notification (if you've set up notifications, which you should do).
 
@@ -52,7 +52,7 @@ Once you set up a notification channel for your Metabase:
    - **Email**: you can choose whether to send emails to all admins of your Metabase, and add any additional emails, including non-Metabase users. For example, you can add people from the security team at your org.
    - **Slack**: pick a channel or a user to send notifications to.
 
-   ![Security notification](./images/security-notify.png)
+   ![Security notification](https://cdn.metabase.com/docs/4ff3add489fffd89324007b24c222d38cd0d375cd98882bb027283cf76165262/security-notify.png)
 
 4. (Optional, but you should do this) Click **Send the test notification** to make sure the messages actually arrive.
 5. Save.

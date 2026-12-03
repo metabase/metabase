@@ -31,13 +31,13 @@ If your data includes the current period, a time series can end in a misleading 
 
 ## Bar charts
 
-![Bar chart](../images/bar.png)
+![Bar chart](https://cdn.metabase.com/docs/77d69ed763b97a37d4c9cee6c8795a7919167746ffacde962a976a988e60139a/bar.png)
 
 {% include youtube.html id='dp2oeGbBRuA' %}
 
 If you're trying to group a number by a column that has a lot of possible values, like a Vendor or Product Title field, try visualizing it as a **row chart**. Metabase will show you the bars in descending order of size, with a final bar at the bottom for items that didn't fit.
 
-![Row chart](../images/row.png)
+![Row chart](https://cdn.metabase.com/docs/6abe810b3520c0e95f2bebfa1f4dd71de4d0c85b27a73236c61fd07b72626d1a/row.png)
 
 ### Histograms
 
@@ -47,13 +47,13 @@ To change the number of bins, see [summarizing and grouping](../query-builder/su
 
 Metabase sets the x-axis scale to **Histogram** automatically, so the bars sit flush against each other to show a continuous range.
 
-![Histogram](../images/histogram.png)
+![Histogram](https://cdn.metabase.com/docs/47263a46303685db6b76e6d4ab01ce87629a60819d3c815fd9b2839328bbba24/histogram.png)
 
 ## Area charts
 
 **Area charts** are line charts with the area under each line filled in. [Stack them](#stacking) to compare how much each series contributes to a total.
 
-![Four series stacked in an area chart](../images/area.png)
+![Four series stacked in an area chart](https://cdn.metabase.com/docs/68285fc86a09537a72d8c24bb5edfc16ca49639a99c2f4651be66ebcd374e031/area.png)
 
 ## Combo charts
 
@@ -61,17 +61,17 @@ Combo charts let you combine bars and lines (or areas) on the same chart. Use a 
 
 By default, Metabase displays one series as a line and another as a bar. To set the display type for each series, or set the colors for each series, see [Change the display type for a series](#change-the-display-type-for-a-series).
 
-![A combo chart with a bar series and a line series](../images/combo-chart.png)
+![A combo chart with a bar series and a line series](https://cdn.metabase.com/docs/2961f1c52bc3f1f3ffe6f5940f6b90251767e3b88d8eebc65565fb30bc579853/combo-chart.png)
 
 To use a combo chart, your question must have either:
 
 - Two or more metrics in the **Summarize** section, with one or two groupings.
 
-  ![Two metrics with one grouping](../images/combo-chart-data-1.png)
+  ![Two metrics with one grouping](https://cdn.metabase.com/docs/d9e27d9c12fbe26d7313a7c126908742b99c743cbf7bbbc4e0d41e9f07556e9e/combo-chart-data-1.png)
 
 - One metric with two groupings.
 
-  ![One metric with two groupings](../images/combo-chart-data-2.png)
+  ![One metric with two groupings](https://cdn.metabase.com/docs/33feba1078619bced7ec49aabf82435c5169f978165f4420fa4b2d74b1e65f51/combo-chart-data-2.png)
 
 ## Change the display type for a series
 
@@ -79,7 +79,7 @@ You can set the display type for each series independently of the chart type. Fo
 
 In the **Data** tab, click the three-dot menu (**...**) next to a series, then select a **Display type**.
 
-![Setting the display type for a series](../images/series-display-type.png)
+![Setting the display type for a series](https://cdn.metabase.com/docs/187c2082be92c1c1f7d188889c842551105c4dbb0ad3a8eca0c36a1f0775d11c/series-display-type.png)
 
 ## Settings for line, bar, and area charts
 
@@ -101,7 +101,7 @@ In the **Data** tab, you can:
 
 To set options for a series, click the three-dot menu (**...**) next to the series in the **Data** tab.
 
-![Line chart options](../images/line-options.png)
+![Line chart options](https://cdn.metabase.com/docs/a24047f62fd0994ac7fe61c7a3db27667da3c3c4b50fdfbdcd260dc15bb5b389/line-options.png)
 
 For each series, you can set:
 
@@ -139,9 +139,9 @@ On bar and area charts, you can stack series on top of each other within a singl
 - **Stack**: Show the total across series.
 - **Stack - 100%**: Show each series' share of the total.
 
-![A stacked bar chart](../images/stacked-bar-chart.png)
+![A stacked bar chart](https://cdn.metabase.com/docs/2e9d73c5ba0f9964409a87b5bf7b7f213f7abdd30fbd5d59cfc813eda02f9934/stacked-bar-chart.png)
 
-![A bar chart stacked to 100%](../images/stacked-100.png)
+![A bar chart stacked to 100%](https://cdn.metabase.com/docs/b22be6b67ad486446c29eb143de00828b5e663d7aeb6c47506cac62b6123cc59/stacked-100.png)
 
 ### Stack series
 
@@ -152,17 +152,17 @@ To use Stack series, your question must have either:
 - **Multiple breakouts**: at least two entries in the grouping block in the query builder or `GROUP BY` clause in SQL.
 - **Multiple metrics**: at least two entries in the summarize block, or two aggregation functions in the `SELECT` statement.
 
-![Each series in its own panel](../images/stacked-series.png)
+![Each series in its own panel](https://cdn.metabase.com/docs/f8637d9ec3b982232d720138ed919a74c15fc8d55040ba3200af1afa06708f27/stacked-series.png)
 
 You can mix bar, line, and area types across panels. See [Change the display type for a series](#change-the-display-type-for-a-series).
 
-![Panels with mixed display types](../images/stacked-series-mix.png)
+![Panels with mixed display types](https://cdn.metabase.com/docs/8b4d50234d7156f21b7a48a25d4a365cc43804b2e29e4a7d23f59af003119e37/stacked-series-mix.png)
 
 When you enable **Stack series**, the **Stacking** options are hidden.
 
 ### Goal lines
 
-![Goal line on chart](../images/goal-line.png)
+![Goal line on chart](https://cdn.metabase.com/docs/4e5914ee3b8b3e25d996eb4be6723831fd9507c1d13e068e63dd4b5b7acae054/goal-line.png)
 
 To see the goal's label and value, hover over the target icon on the goal line. In charts sent by email or Slack, like [dashboard subscriptions](../../dashboards/subscriptions.md), the goal label appears next to the line instead.
 
@@ -178,7 +178,7 @@ You can also turn the trend line on or off for individual series. In the **Data*
 
 Trend lines work with multiple metrics, but they don't work if your question has more than one grouping.
 
-![Trend lines](../images/trend-lines.png)
+![Trend lines](https://cdn.metabase.com/docs/bc5c081fb8e13790ee9b500ba06917f4557ff60d1b1c093fc107e97248e71c68/trend-lines.png)
 
 ### Values on data points
 
@@ -215,7 +215,7 @@ Here you'll find additional settings for configuring your x and y axes (as in ax
 
 For charts with multiple series or breakouts, the chart legend displays the label and color of each series.
 
-![Legend](../images/legend.png)
+![Legend](https://cdn.metabase.com/docs/01798260ea778dc0f009e08fbe281d4547cec92620a00312957ef04769d31aa6/legend.png)
 
 You can change the color and label for each series and reorder them in [data settings](#data-settings).
 

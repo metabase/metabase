@@ -7,7 +7,7 @@ redirect_from:
 
 # Modular embedding
 
-![Modular embedding wizard](./images/modular-embedding-wizard.png)
+![Modular embedding wizard](https://cdn.metabase.com/docs/77124f19db5b2e80dc65c87c9e4e899066637d7eb072c9087ed4841f2478dfa4/modular-embedding-wizard.png)
 
 Modular embedding lets you embed and customize Metabase [components](./components.md) (like dashboards, the query builder, AI chat, and more) into your own application. You don't need to write embedding code on your own - just use the wizard to create a code snippet and paste it into your app.
 
@@ -43,7 +43,7 @@ In your Metabase:
 2. Click the **Share** icon.
 3. Select **Embed**.
 
-![Share button to embed dashboard](./images/sharing-embed.png)
+![Share button to embed dashboard](https://cdn.metabase.com/docs/85a27cf3d18132bbab9845f661a287d1047badf575dd4040c247e633a92f9ee4/sharing-embed.png)
 
 You can also open a command palette with Ctrl/Cmd+K, type "New embed". You'll get a wizard to help you set up your embed.
 
@@ -61,7 +61,7 @@ This page covers the [SSO setup for your Metabase](./authentication.md). If you 
 
 The exact customization options you see will depend on what type of entity you're embedding and which [Metabase plan](https://www.metabase.com/pricing) you're on. You'll see a live preview of the embed with your customizations.
 
-![Embed flow options for AI chat](./images/embed-flow-options.png)
+![Embed flow options for AI chat](https://cdn.metabase.com/docs/ef4565cb4b9974152f26344f10adfa714081f517e08651a3c75962415cad05df/embed-flow-options.png)
 
 If you're on Metabase OSS/Starter plans, you can select light or dark themes for your components.
 

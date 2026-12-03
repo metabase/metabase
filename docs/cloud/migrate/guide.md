@@ -38,7 +38,7 @@ You'll kick off the migration process in your self-hosted Metabase, and finish u
 3. Metabase will prompt you with a modal to let you know that your Metabase will be read-only while it automates the migration. Click **Migrate now**.   
 4. Metabase will take a snapshot of your application database (all your questions, models, dashboards, etc.). While it's snapshotting, it'll display a banner to let people know that they won't be able to create anything new. People will still be able to view questions and dashboards during this time.
 
-  ![Read-only banner](../images/read-only-banner.png)
+  ![Read-only banner](https://cdn.metabase.com/docs/1d689a3c1f18923e3103c6f19a8c44709b33c87db6e871af4964a124306a5ea9/read-only-banner.png)
 
   Once the snapshot upload completes:
 
