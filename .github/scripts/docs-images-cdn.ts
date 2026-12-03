@@ -11,7 +11,7 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 export const cdnKey = (bytes: Uint8Array, repoPath: string) =>
-  `metabase-docs/${createHash("sha256").update(bytes).digest("hex")}/${path.posix
+  `docs/${createHash("sha256").update(bytes).digest("hex")}/${path.posix
     .basename(repoPath)
     .replace(/[^A-Za-z0-9._-]/g, "-")}`;
 

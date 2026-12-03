@@ -42,7 +42,7 @@ You'll kick off the migration process in your self-hosted Metabase, and finish u
 
   Once the snapshot upload completes:
 
-  ![Snapshot uploaded](https://cdn.metabase.com/metabase-docs/a2496b298d4e7ceae6a1a8b89c00c1195053547b15fca77355a738127a09f249/snapshot-uploaded.png)
+  ![Snapshot uploaded](https://cdn.metabase.com/docs/a2496b298d4e7ceae6a1a8b89c00c1195053547b15fca77355a738127a09f249/snapshot-uploaded.png)
 
 ### Set up your account and choose your plan and deployment
 
@@ -56,11 +56,11 @@ Enter your payment information.
 
 And that's it! We'll provision your cloud instance and load all of your application data.
 
-![Provisioning your migrated Metabase](https://cdn.metabase.com/metabase-docs/d371c10c16caf5a48584b4df6402b27114c166fd6c2bb2caa849b588d2b95455/provisioning.png)
+![Provisioning your migrated Metabase](https://cdn.metabase.com/docs/d371c10c16caf5a48584b4df6402b27114c166fd6c2bb2caa849b588d2b95455/provisioning.png)
 
 Your new Metabase should be ready in just a few minutes:
 
-![Migration complete](https://cdn.metabase.com/metabase-docs/6e3067826b8887009f2b9d08a0f11168cb0b00fa9f74309c04773339e151e46d/migration-complete.png)
+![Migration complete](https://cdn.metabase.com/docs/6e3067826b8887009f2b9d08a0f11168cb0b00fa9f74309c04773339e151e46d/migration-complete.png)
 
 Welcome to Metabase Cloud!
 

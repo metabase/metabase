@@ -39,7 +39,7 @@ for arg in "$@"; do
   esac
 done
 
-cdn_url='https://cdn\.metabase\.com/metabase-docs/[^][:space:]"'"'"'`<>()\\|]*'
+cdn_url='https://cdn\.metabase\.com/docs/[^][:space:]"'"'"'`<>()\\|]*'
 
 # Full metabase.com/docs/latest URLs would be skipped offline, and the live /docs/latest is the last release,
 # which lacks pages added on master since. So map each one back to its markdown file under docs/. --include
