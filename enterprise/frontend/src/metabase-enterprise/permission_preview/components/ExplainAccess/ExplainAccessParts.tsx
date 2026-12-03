@@ -8,6 +8,7 @@ import {
   Ellipsified,
   Flex,
   Icon,
+  List,
   Text,
   type TextProps,
   Tooltip,
@@ -152,8 +153,13 @@ function RowName({ name, database }: RowNameProps) {
 export function Status({ status }: { status: ValueStatus }) {
   return (
     <Flex align="center" gap="xs" wrap="nowrap" flex="none">
-      <Icon name={status.icon} c={status.color} />
-      <BodyText data-testid="status-label">{status.label}</BodyText>
+      {status.icon && <Icon name={status.icon} c={status.color} />}
+      <BodyText
+        c={status.icon ? "text-primary" : "text-secondary"}
+        data-testid="status-label"
+      >
+        {status.label}
+      </BodyText>
     </Flex>
   );
 }
@@ -209,6 +215,7 @@ const VERDICT_ICONS: Record<
   success: { name: "check", color: "feedback-positive" },
   filtered: { name: "permissions_limited", color: "core-brand" },
   warning: { name: "warning", color: "feedback-warning" },
+  unknown: { name: "question", color: "text-secondary" },
 };
 
 export function VerdictView({ verdict }: { verdict: Verdict }) {
@@ -223,8 +230,53 @@ export function VerdictView({ verdict }: { verdict: Verdict }) {
   return (
     <Flex gap="sm" align="flex-start" wrap="nowrap">
       <Icon name={icon.name} c={icon.color} mt="xs" flex="none" />
-      <BodyText fw="bold">{verdict.text}</BodyText>
+      <Box miw={0}>
+        <BodyText fw="bold">
+          {verdict.text}
+          {verdict.kind === "unknown" && (
+            <UnknownExamples intro={verdict.examplesIntro} />
+          )}
+        </BodyText>
+        {verdict.kind === "unknown" && (
+          <BodyText c="text-secondary" mt="xs">
+            {t`Check the preview to see what they get.`}
+          </BodyText>
+        )}
+      </Box>
     </Flex>
+  );
+}
+
+/** The ⓘ after an unknown verdict: some of what the settings can't answer */
+function UnknownExamples({ intro }: { intro: string }) {
+  return (
+    <Tooltip
+      multiline
+      w="20rem"
+      position="bottom"
+      label={
+        <>
+          {intro}
+          {/* List items set their own color, which is unreadable on the tooltip */}
+          <List size="sm" mt="sm" styles={{ item: { color: "inherit" } }}>
+            <List.Item>{t`uses another saved question, model, or metric`}</List.Item>
+            <List.Item>{t`reads a table that uses a saved SQL question as its row and column security rule`}</List.Item>
+            <List.Item>{t`includes data from Usage analytics`}</List.Item>
+            <List.Item>{t`reads, or could read, a table that's been removed from the database`}</List.Item>
+          </List>
+        </>
+      }
+    >
+      <UnstyledButton
+        display="inline-flex"
+        ml="xs"
+        c="text-secondary"
+        aria-label={t`About unknown results`}
+        style={{ verticalAlign: "text-bottom" }}
+      >
+        <Icon name="info" />
+      </UnstyledButton>
+    </Tooltip>
   );
 }
 

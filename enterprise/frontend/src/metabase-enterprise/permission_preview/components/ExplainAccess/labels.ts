@@ -7,8 +7,9 @@ import type { TableStatus } from "./explain";
 
 export type ValueStatus = {
   label: string;
-  icon: IconName;
-  color: ColorName;
+  /** A status without an icon says nothing either way, and is dimmed */
+  icon?: IconName;
+  color?: ColorName;
 };
 
 export function getCollectionStatus(value: string): ValueStatus {
@@ -71,11 +72,7 @@ export function getDownloadStatus(value: string): ValueStatus {
         color: "feedback-warning",
       };
     case "undecided":
-      return {
-        label: t`Can't be decided yet`,
-        icon: "warning",
-        color: "feedback-warning",
-      };
+      return { label: t`Unknown` };
     default:
       return {
         label: t`No downloads`,

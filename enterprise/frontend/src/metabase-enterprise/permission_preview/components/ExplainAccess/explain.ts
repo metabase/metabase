@@ -12,10 +12,9 @@ import type { PreviewTarget } from "../types";
 
 export type TableStatus = "blocked" | "filtered" | "full-access";
 
-export type Verdict = {
-  kind: "success" | "filtered" | "warning" | "error";
-  text: string;
-};
+export type Verdict =
+  | { kind: "success" | "filtered" | "warning" | "error"; text: string }
+  | { kind: "unknown"; text: string; examplesIntro: string };
 
 /** The checks of one question: opening it and seeing its results */
 export type QuestionAnswers = {
@@ -36,7 +35,11 @@ export function getVerdict(
     return { kind: "warning", text: sentences.cannotSeeResults };
   }
   if (query.decision === "undecided") {
-    return { kind: "warning", text: getUndecidedText() };
+    return {
+      kind: "unknown",
+      text: sentences.cannotTell,
+      examplesIntro: t`Permission settings don't always give the answer, such as when a question:`,
+    };
   }
   // The segment is empty when the query couldn't be prepared, so the tables' rules count too
   const isFiltered =
@@ -48,10 +51,6 @@ export function getVerdict(
   };
 }
 
-export function getUndecidedText() {
-  return t`Can't be decided yet. The result may be incorrect.`;
-}
-
 // Whole sentences per kind: a translator can't fit a name phrase into a shared one
 function getVerdictSentences(target: PreviewTarget) {
   if (target.kind === "group") {
@@ -60,6 +59,7 @@ function getVerdictSentences(target: PreviewTarget) {
       cannotOpen: t`A member of ${group} can't open this question.`,
       cannotSeeResults: t`A member of ${group} can open this question but can't see its results.`,
       canSee: t`A member of ${group} can see this question.`,
+      cannotTell: t`Can't tell if a member of ${group} can see this question.`,
     };
   }
   const userName = target.user.common_name;
@@ -67,6 +67,7 @@ function getVerdictSentences(target: PreviewTarget) {
     cannotOpen: t`${userName} can't open this question.`,
     cannotSeeResults: t`${userName} can open this question but can't see its results.`,
     canSee: t`${userName} can see this question.`,
+    cannotTell: t`Can't tell if ${userName} can see this question.`,
   };
 }
 

@@ -32,7 +32,6 @@ import {
   getImpersonations,
   getSourceText,
   getTablesWithStatus,
-  getUndecidedText,
   getVerdict,
   shouldWarnAboutSql,
 } from "./explain";
@@ -377,7 +376,7 @@ function DownloadCard({ tables, download }: DownloadCardProps) {
     allow: t`They can download the full result.`,
     limited: t`Their downloads are capped below the full result.`,
     denied: t`They can't download these results.`,
-    undecided: getUndecidedText(),
+    undecided: t`Download access depends on whether they can see the results.`,
   };
 
   return (
