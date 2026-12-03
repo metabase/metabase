@@ -93,7 +93,7 @@ export const FIELD_OVERRIDES: Record<string, EngineFieldOverride> = {
     },
     description: <DatabaseSshDescription />,
   },
-  "tunnel-require-mlkem1024": {
+  "tunnel-require-mlkem-aes256": {
     type: (props) => <FormCheckbox {...props} />,
   },
   "use-jvm-timezone": {

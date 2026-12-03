@@ -451,11 +451,11 @@
                (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db)))
             "Same db produced different hashes due to secrets")))))
 
-(deftest ssh-key-exchange-pool-hash-test
+(deftest ssh-encryption-pool-hash-test
   (let [database (driver.u/ensure-lib-database (mt/db))
         tunnel   (assoc-in database [:details :tunnel-enabled] true)
-        strict   (assoc-in tunnel [:details :tunnel-require-mlkem1024] true)
-        off      (assoc-in tunnel [:details :tunnel-require-mlkem1024] false)]
+        strict   (assoc-in tunnel [:details :tunnel-require-mlkem-aes256] true)
+        off      (assoc-in tunnel [:details :tunnel-require-mlkem-aes256] false)]
     (is (= (#'sql-jdbc.conn/jdbc-spec (:engine tunnel) (:details tunnel))
            (#'sql-jdbc.conn/jdbc-spec (:engine strict) (:details strict)))
         "The SSH setting stays out of the vendor's JDBC properties")

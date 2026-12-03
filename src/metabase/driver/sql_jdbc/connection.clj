@@ -65,9 +65,9 @@
   [:connection-uri :subname :subprotocol :classname :datasource :datasource-class])
 
 (defn- jdbc-spec
-  "Build the vendor's connection spec after removing the SSH key exchange setting."
+  "Build the vendor's connection spec without the SSH tunnel encryption setting."
   [driver details]
-  (connection-details->spec driver (dissoc details :tunnel-require-mlkem1024)))
+  (connection-details->spec driver (dissoc details :tunnel-require-mlkem-aes256)))
 
 (defn- spec-to-inspect
   "The connection spec `details` would produce, or nil when they do not make one. Used to read where a connection would
@@ -515,8 +515,8 @@
   (let [details (driver.conn/effective-details database)]
     ;; The tunnel is established outside JDBC. Include its requirement even when the driver's spec is identical.
     (hash (cond-> (jdbc-spec driver details)
-            (and (:tunnel-enabled details) (:tunnel-require-mlkem1024 details))
-            (assoc ::require-ssh-mlkem1024 true)))))
+            (and (:tunnel-enabled details) (:tunnel-require-mlkem-aes256 details))
+            (assoc ::require-ssh-mlkem-aes256 true)))))
 
 (defn- set-canonical-pool!
   "Atomically update the canonical connection pool for a database and connection type.

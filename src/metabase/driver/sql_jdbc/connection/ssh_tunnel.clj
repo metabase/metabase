@@ -17,6 +17,7 @@
    (org.apache.sshd.client.session ClientSession)
    (org.apache.sshd.client.session.forward PortForwardingTracker)
    (org.apache.sshd.common SshConstants SshException)
+   (org.apache.sshd.common.cipher CipherFactory)
    (org.apache.sshd.common.config.keys FilePasswordProvider FilePasswordProvider$Decoder FilePasswordProvider$ResourceDecodeResult)
    (org.apache.sshd.common.future CancelOption)
    (org.apache.sshd.common.kex KexProposalOption KeyExchangeFactory)
@@ -35,7 +36,12 @@
 
 (def ^:private ^Long default-ssh-timeout 30000)
 
-(def ^:private mlkem-1024 "mlkem1024nistp384-sha384")
+(def ^:private mlkem-key-exchanges
+  ;; SSH hybrid key exchanges specified in RFC 10042.
+  #{"mlkem768x25519-sha256" "mlkem768nistp256-sha256" "mlkem1024nistp384-sha384"})
+
+(defn- mlkem-key-exchange? [^KeyExchangeFactory factory]
+  (contains? mlkem-key-exchanges (.getName factory)))
 
 (defn- known-hosts-verifier [^String known-hosts-content]
   (let [tmp-file (doto (java.io.File/createTempFile "metabase-known-hosts_" ".txt")
@@ -46,18 +52,21 @@
     (spit tmp-file known-hosts-content :encoding "UTF-8")
     (KnownHostsServerKeyVerifier. RejectAllServerKeyVerifier/INSTANCE (.toPath tmp-file))))
 
-(defn- start-client ^SshClient [known-hosts require-mlkem1024?]
-  (let [client    (SshClient/setUpDefaultClient)
-        enabled   (.getKeyExchangeFactories client)
-        factories (if require-mlkem1024?
-                    (filterv #(= mlkem-1024 (.getName ^KeyExchangeFactory %)) enabled)
-                    (sort-by #(not (str/starts-with? (.getName ^KeyExchangeFactory %) "mlkem")) enabled))]
-    (when (and require-mlkem1024? (perf/empty? factories))
-      (throw (ex-info (tru "This Metabase installation does not support ML-KEM-1024 for SSH key exchange.") {})))
+(defn- start-client ^SshClient [known-hosts require-mlkem-aes256?]
+  (let [client        (SshClient/setUpDefaultClient)
+        enabled       (.getKeyExchangeFactories client)
+        key-exchanges (if require-mlkem-aes256?
+                        (filterv mlkem-key-exchange? enabled)
+                        (sort-by (complement mlkem-key-exchange?) enabled))]
+    (when require-mlkem-aes256?
+      (let [ciphers (filterv #(= "aes256-gcm@openssh.com" (.getName ^CipherFactory %)) (.getCipherFactories client))]
+        (when (or (perf/empty? key-exchanges) (perf/empty? ciphers))
+          (throw (ex-info (tru "This Metabase installation cannot use ML-KEM and AES-256-GCM for SSH tunnels.") {})))
+        (.setCipherFactories client ciphers)))
     (when known-hosts
       (.setServerKeyVerifier client (known-hosts-verifier known-hosts)))
     (doto client
-      (.setKeyExchangeFactories factories)
+      (.setKeyExchangeFactories key-exchanges)
       (.setForwardingFilter AcceptAllForwardingFilter/INSTANCE)
       (.start))))
 
@@ -108,24 +117,27 @@
         input-port                 (.. tracker getBoundAddress getPort)]
     (log/trace (u/format-color 'cyan "creating ssh tunnel (heartbeating every %d seconds) %s:%s -L %s:%s:%s"
                                hb-sec tunnel-host tunnel-port input-port host port))
-    (log/debugf "SSH tunnel to %s:%d negotiated %s" tunnel-host tunnel-port
-                (.getNegotiatedKexParameter session KexProposalOption/ALGORITHMS))
+    (log/debugf "SSH tunnel to %s:%d negotiated %s with %s to the server and %s to the client" tunnel-host tunnel-port
+                (.getNegotiatedKexParameter session KexProposalOption/ALGORITHMS)
+                (.getNegotiatedKexParameter session KexProposalOption/C2SENC)
+                (.getNegotiatedKexParameter session KexProposalOption/S2CENC))
     [session tracker]))
 
 (defn- start-ssh-tunnel!
   "Open a tunnel, verifying the server key when known_hosts is supplied. Close it with [[close-tunnel!]]."
-  [{:keys [tunnel-known-hosts tunnel-require-mlkem1024] :as details}]
-  (let [dedicated-client (when (or tunnel-known-hosts tunnel-require-mlkem1024)
-                           (start-client tunnel-known-hosts tunnel-require-mlkem1024))]
+  [{:keys [tunnel-known-hosts tunnel-require-mlkem-aes256] :as details}]
+  (let [dedicated-client (when (or tunnel-known-hosts tunnel-require-mlkem-aes256)
+                           (start-client tunnel-known-hosts tunnel-require-mlkem-aes256))]
     (try
       (conj (open-tunnel (or dedicated-client default-client) details) dedicated-client)
       (catch Throwable e
         (when dedicated-client
           (.stop dedicated-client))
-        (if (and tunnel-require-mlkem1024
+        (if (and tunnel-require-mlkem-aes256
                  (instance? SshException e)
                  (= SshConstants/SSH2_DISCONNECT_KEY_EXCHANGE_FAILED (.getDisconnectCode ^SshException e)))
-          (throw (ex-info (tru "SSH key exchange failed. This tunnel requires {0}. {1}" mlkem-1024 (ex-message e)) {} e))
+          (throw (ex-info (tru "This SSH tunnel requires AES-256-GCM with ML-KEM-768 or ML-KEM-1024. {0}" (ex-message e))
+                          {} e))
           (throw e))))))
 
 (defn use-ssh-tunnel?

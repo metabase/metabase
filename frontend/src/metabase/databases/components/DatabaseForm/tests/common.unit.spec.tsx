@@ -66,8 +66,10 @@ describe("DatabaseForm", () => {
     expect(screen.queryByText("Destination database")).not.toBeInTheDocument();
   });
 
-  it("can require ML-KEM-1024 when an SSH tunnel is enabled", async () => {
-    const label = "Require ML-KEM-1024 for SSH key exchange";
+  it("can require ML-KEM and AES-256-GCM when an SSH tunnel is enabled", async () => {
+    const label = "Require ML-KEM and AES-256-GCM";
+    const description =
+      "The SSH server must support ML-KEM-768 or ML-KEM-1024 for key exchange and AES-256-GCM for encryption.";
     const { onSubmit } = await setup({
       engines: {
         postgres: {
@@ -75,8 +77,9 @@ describe("DatabaseForm", () => {
           "details-fields": [
             { name: "tunnel-enabled", type: "boolean", default: false },
             {
-              name: "tunnel-require-mlkem1024",
+              name: "tunnel-require-mlkem-aes256",
               "display-name": label,
+              description,
               type: "boolean",
               default: false,
               "visible-if": { "tunnel-enabled": true },
@@ -96,13 +99,14 @@ describe("DatabaseForm", () => {
     await userEvent.click(useTunnel);
     const checkbox = screen.getByRole("checkbox", { name: label });
     expect(checkbox).not.toBeChecked();
+    expect(screen.getByText(description)).toBeVisible();
     await userEvent.click(checkbox);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
           details: expect.objectContaining({
-            "tunnel-require-mlkem1024": true,
+            "tunnel-require-mlkem-aes256": true,
           }),
         }),
       ),

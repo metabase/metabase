@@ -10,6 +10,7 @@
    (java.net InetSocketAddress ServerSocket Socket)
    (java.security KeyPair PublicKey)
    (org.apache.sshd.client.session ClientSession)
+   (org.apache.sshd.common.cipher BuiltinCiphers)
    (org.apache.sshd.common.config.keys PublicKeyEntry)
    (org.apache.sshd.common.kex BuiltinDHFactories KexProposalOption)
    (org.apache.sshd.common.keyprovider KeyPairProvider)
@@ -244,11 +245,13 @@
   ^SshServer [port]
   (some (fn [^SshServer s] (when (= (.getPort s) port) s)) @servers*))
 
-(defn- negotiated-key-exchange [details]
+(defn- negotiated-algorithms [details]
   (ssh/with-ssh-tunnel [tunnel details]
-    (.getNegotiatedKexParameter ^ClientSession (:tunnel-session tunnel) KexProposalOption/ALGORITHMS)))
+    (let [^ClientSession session (:tunnel-session tunnel)]
+      (mapv #(.getNegotiatedKexParameter session %)
+            [KexProposalOption/ALGORITHMS KexProposalOption/C2SENC KexProposalOption/S2CENC]))))
 
-(deftest ssh-key-exchange-test
+(deftest ssh-tunnel-encryption-test
   (with-open [server (start-ssh-mock-server-with-password! 0)]
     (let [port       (.getPort server)
           details    {:tunnel-enabled true
@@ -258,34 +261,47 @@
                       :tunnel-pass    ssh-password
                       :host           "127.0.0.1"
                       :port           1234}
-          strict     (assoc details :tunnel-require-mlkem1024 true)
+          strict     (assoc details :tunnel-require-mlkem-aes256 true)
           known-host (server-known-hosts-line server "127.0.0.1" port)
           auth-calls (atom 0)
           auth       (.getPasswordAuthenticator server)
-          offer      (fn [& factories]
-                       (.setKeyExchangeFactories server (mapv #(.apply ServerBuilder/DH2KEX %) factories)))]
+          offer      (fn [key-exchanges ciphers]
+                       (.setKeyExchangeFactories server (mapv #(.apply ServerBuilder/DH2KEX %) key-exchanges))
+                       (.setCipherFactories server ciphers))]
       (.setPasswordAuthenticator server (reify PasswordAuthenticator
                                           (authenticate [_ user password session]
                                             (swap! auth-calls inc)
                                             (.authenticate auth user password session))))
-      (testing "The client prefers ML-KEM even when the server lists it last"
-        (offer BuiltinDHFactories/curve25519 BuiltinDHFactories/sntrup761x25519 BuiltinDHFactories/mlkem768x25519)
-        (is (= "mlkem768x25519-sha256" (negotiated-key-exchange details))))
-      (testing "Requiring 1024 refuses both classical-only and ML-KEM-768-only servers"
-        (doseq [factory [BuiltinDHFactories/curve25519 BuiltinDHFactories/mlkem768x25519]]
-          (offer factory)
+      (testing "The default prefers ML-KEM even when the server lists it last"
+        (offer [BuiltinDHFactories/curve25519 BuiltinDHFactories/sntrup761x25519 BuiltinDHFactories/mlkem768x25519]
+               [BuiltinCiphers/aes128gcm])
+        (is (= ["mlkem768x25519-sha256" "aes128-gcm@openssh.com" "aes128-gcm@openssh.com"]
+               (negotiated-algorithms details))))
+      (testing "The checkbox accepts all three ML-KEM hybrids and requires AES-256-GCM in both directions"
+        (doseq [^BuiltinDHFactories kex [BuiltinDHFactories/mlkem768x25519
+                                         BuiltinDHFactories/mlkem768nistp256
+                                         BuiltinDHFactories/mlkem1024nistp384]]
+          (offer [kex] [BuiltinCiphers/aes128gcm BuiltinCiphers/aes256gcm])
+          (is (= [(.getName kex) "aes256-gcm@openssh.com" "aes256-gcm@openssh.com"]
+                 (negotiated-algorithms strict)))))
+      (testing "Servers offering other algorithms can connect only when the checkbox is off"
+        (doseq [[^BuiltinDHFactories kex ^BuiltinCiphers cipher]
+                [[BuiltinDHFactories/curve25519        BuiltinCiphers/aes256gcm]
+                 [BuiltinDHFactories/sntrup761x25519   BuiltinCiphers/aes256gcm]
+                 [BuiltinDHFactories/mlkem768x25519    BuiltinCiphers/aes128gcm]
+                 [BuiltinDHFactories/mlkem1024nistp384 BuiltinCiphers/aes256ctr]]]
+          (offer [kex] [cipher])
           (let [before @auth-calls]
-            (is (thrown-with-msg? Exception #"This tunnel requires mlkem1024nistp384-sha384" (negotiated-key-exchange strict)))
+            (is (thrown-with-msg? Exception #"This SSH tunnel requires AES-256-GCM with ML-KEM-768 or ML-KEM-1024"
+                                  (negotiated-algorithms strict)))
             (is (= before @auth-calls) "The client must disconnect before sending credentials"))
-          (is (= (.getName ^BuiltinDHFactories factory) (negotiated-key-exchange details)))))
-      (testing "Required mode negotiates 1024 with or without a known_hosts entry"
-        (offer BuiltinDHFactories/mlkem768x25519 BuiltinDHFactories/mlkem1024nistp384)
-        (is (= "mlkem1024nistp384-sha384" (negotiated-key-exchange strict)))
-        (is (= "mlkem1024nistp384-sha384" (negotiated-key-exchange (assoc strict :tunnel-known-hosts known-host)))))
-      (testing "Requiring ML-KEM still verifies the server key"
+          (is (= [(.getName kex) (.getName cipher) (.getName cipher)] (negotiated-algorithms details)))))
+      (testing "The checkbox preserves known_hosts verification"
+        (offer [BuiltinDHFactories/mlkem768x25519] [BuiltinCiphers/aes256gcm])
+        (is (= "mlkem768x25519-sha256" (first (negotiated-algorithms (assoc strict :tunnel-known-hosts known-host)))))
         (let [wrong-host-key (format "[127.0.0.1]:%d %s" port (slurp ssh-publickey))]
           (is (thrown-with-msg? Exception #"(?i)(server key|key.*verif)"
-                                (negotiated-key-exchange (assoc strict :tunnel-known-hosts wrong-host-key)))))))))
+                                (negotiated-algorithms (assoc strict :tunnel-known-hosts wrong-host-key)))))))))
 
 (deftest connects-with-correct-known-hosts
   (testing "SSH tunnel connects when known_hosts matches the server's host key"
