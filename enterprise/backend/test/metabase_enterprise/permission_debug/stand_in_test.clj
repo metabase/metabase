@@ -2,21 +2,28 @@
   (:require
    [buddy.sign.jwt :as jwt]
    [clojure.test :refer :all]
+   [metabase-enterprise.audit-app.audit :as audit-app]
    [metabase-enterprise.sso.test-setup :as sso.test-setup]
+   [metabase.audit-app.core :as audit]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.collections.models.collection :as collection]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.query-processor :as qp]
    [metabase.session.core :as session]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :once (fn [thunk]
-                      (mt/with-premium-features #{:advanced-permissions :sandboxes :tenants :audit-app}
-                        (thunk))))
+(use-fixtures :once
+  (fixtures/initialize :db)
+  (fn [thunk]
+    (mt/with-premium-features #{:advanced-permissions :sandboxes :tenants :audit-app}
+      (thunk))))
 
 (defn- admin-session-key
   "Insert a login session of the admin and return its key."
@@ -143,6 +150,27 @@
         (is (= 0 (->> (mt/user-http-request :crowberto :get 200 "permissions/group")
                       (some #(when (= group-id (:id %)) %))
                       :member_count)))))))
+
+(defn- model-user-ids
+  "The user ids in the rows of the Usage analytics model named `model-name`."
+  [model-name]
+  (let [{:keys [dataset_query]} (t2/select-one :model/Card :database_id audit/audit-db-id :name model-name :type :model)
+        result                  (mt/with-test-user :crowberto (qp/process-query dataset_query))
+        index                   (u/index-of #(= "user_id" (u/lower-case-en (:name %))) (mt/cols result))]
+    (into #{} (map #(nth % index)) (mt/rows result))))
+
+(deftest stand-in-stays-out-of-usage-analytics-test
+  (audit-app/ensure-audit-db-installed!)
+  ;; no `with-temp`: the models query on their own connection, which can't see an open transaction's rows
+  (mt/with-model-cleanup [:model/User :model/PermissionsGroup]
+    (let [group-id    (t2/insert-returning-pk! :model/PermissionsGroup {:name (mt/random-name)})
+          stand-in-id (:id (stand-in-of (:id (start-group-preview! (admin-session-key) group-id nil))))]
+      (doseq [model-name ["People" "Group Members"]]
+        (testing (str "the " model-name " model shows real and anonymous users, not the group's stand-in")
+          (let [user-ids (model-user-ids model-name)]
+            (is (contains? user-ids (mt/user->id :rasta)))
+            (is (contains? user-ids 0))
+            (is (not (contains? user-ids stand-in-id)))))))))
 
 (deftest stand-in-has-no-personal-collection-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
