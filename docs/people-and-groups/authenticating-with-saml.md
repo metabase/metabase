@@ -103,7 +103,7 @@ Metabase will now need to know some things about your IdP. Here's a breakdown of
 
 ### SAML identity provider URL
 
-Metabase will redirect login requests to the Identity Provider URL, where people will go to log in with SSO.
+Metabase will redirect login requests to the Identity Provider URL, where people will go to log in with SSO. The URL must be an absolute URL that starts with `http://` or `https://`.
 
 Different IdPs use different names for the Identity Provider URL. Here are some common examples:
 
