@@ -95,22 +95,17 @@
     (let [driver (driver.u/database->driver database)]
       (driver/describe-database driver database))))
 
-(defn- json-field?
-  "Whether `field`, a Field's metadata from the warehouse, is a JSON column whose keys can be unfolded."
-  [field]
-  (isa? (:base-type field) :type/JSON))
-
 (defn searches-nested-fields?
   "Whether [[include-nested-fields-for-table]] searches a table of `database` whose columns are `fields` for nested
-  field columns. Only a table with a JSON column can have them. Callers that count the searches use this, so that the
-  count and the searches agree."
+  field columns. Callers that count the searches use this, so that the count and the searches agree."
   [database fields]
-  (and (some json-field? fields)
+  (and (some sql-jdbc.sync/nested-field-source? fields)
        (driver.u/supports? (driver.u/database->driver database) :nested-field-columns database)))
 
 (defn include-nested-fields-for-table
-  "`fields` with the nested field columns of `table`, read from the warehouse location that `remap-table` gives. Only a
-  table with a JSON column among `fields` can have them, so for other tables this does not query the warehouse."
+  "`fields` with the nested field columns of `table`, read from the warehouse location that `remap-table` gives. When
+  no field in `fields` has a `:type/JSON` base type, or the driver does not support `:nested-field-columns`, returns
+  `fields` without querying the warehouse."
   [fields database table remap-table]
   (let [driver (driver.u/database->driver database)]
     (if-not (searches-nested-fields? database fields)
