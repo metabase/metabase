@@ -11,6 +11,10 @@ title: API changelog
 
 ## Metabase 0.64.0
 
+- `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`
+  from the corresponding successful unsubscribe response. Send that token within five minutes. The email
+  link's `hash` can still be used to unsubscribe.
+
 - `POST /api/slack/bug-report` now requires bug reporting to be enabled (`MB_BUG_REPORTING_ENABLED`).
   `diagnosticInfo.reporter` is now a boolean: `true` attributes the report to the authenticated user, `false` (or
   omitting it) submits the report anonymously. The previous `{ "name": ..., "email": ... }` object is still accepted
