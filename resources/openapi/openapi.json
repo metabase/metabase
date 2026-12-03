@@ -46938,7 +46938,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -47181,7 +47181,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duplicate_count", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duplicate_count", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -47307,7 +47307,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -47511,7 +47511,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "content_count", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "content_count", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -47696,7 +47696,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -47925,7 +47925,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duration_ms", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duration_ms", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -48044,7 +48044,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -48247,7 +48247,7 @@
                             } ]
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "last_active_at", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "last_active_at", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
