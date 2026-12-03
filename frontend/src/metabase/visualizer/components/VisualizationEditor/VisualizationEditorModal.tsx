@@ -239,7 +239,9 @@ function EditorPanel({
   const selectedSettingsTab = settingsTabs.find(
     (settingsTab) => settingsTab.value === selectedTab,
   );
-  const isSeriesTabSelected = hasSeriesTab && selectedTab === SERIES_TAB;
+  // "Data" opens first, also for a card with one series
+  const isSeriesTabSelected =
+    hasSeriesTab && (selectedTab ?? SERIES_TAB) === SERIES_TAB;
   const settingsTab = isSeriesTabSelected
     ? undefined
     : (selectedSettingsTab ?? settingsTabs[0]);
@@ -261,13 +263,12 @@ function EditorPanel({
           }}
         >
           <Tabs.List>
+            {hasSeriesTab && <Tabs.Tab value={SERIES_TAB}>{t`Data`}</Tabs.Tab>}
             {settingsTabs.map(({ value, label }) => (
               <Tabs.Tab key={value} value={value}>
                 {label}
               </Tabs.Tab>
             ))}
-            {/* "Display" is the first tab and "Data" the last */}
-            {hasSeriesTab && <Tabs.Tab value={SERIES_TAB}>{t`Data`}</Tabs.Tab>}
           </Tabs.List>
         </Tabs>
       )}

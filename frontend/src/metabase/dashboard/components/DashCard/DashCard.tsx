@@ -482,7 +482,10 @@ function DashCardInner({
     isEditing &&
     question != null &&
     isQuestionDashCard(dashcard) &&
-    (isAdhocCard(dashcard.card) || question.type() === "question") &&
+    // a metric opens as a new series that uses it (see restoreCardDraft)
+    (isAdhocCard(dashcard.card) ||
+      question.type() === "question" ||
+      question.type() === "metric") &&
     canEditQuery(question.query());
   // In "Style", a bar, line or combo chart shows its essential style choices
   // on hover, in place of the card's own buttons, which belong to "Build"

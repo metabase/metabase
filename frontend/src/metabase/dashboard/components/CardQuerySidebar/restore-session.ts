@@ -13,6 +13,7 @@ import {
   DEFAULT_VIEW,
   type SeriesDraft,
   type TimeUnit,
+  findMetricValue,
   isTimeUnit,
 } from "./card-draft";
 import {
@@ -224,7 +225,17 @@ export function restoreCardDraft(
       sourceTable == null
         ? card.name
         : Lib.displayInfo(base.query, base.stageIndex, sourceTable).displayName;
-    const values = definition.values.length > 0 ? definition.values : [null];
+    // A saved metric becomes a new series that uses it, as when it is picked
+    // in "Add series". Its card gets a new id, so a save makes a question
+    // and doesn't change the metric.
+    const isMetric = card.type === "metric";
+    const metricValue = isMetric ? findMetricValue(base, card.name) : null;
+    const values =
+      metricValue != null
+        ? [metricValue]
+        : definition.values.length > 0
+          ? definition.values
+          : [null];
     const columns = [...definition.rows, ...definition.columns].map(
       (dimension) => ("column" in dimension ? dimension.column : null),
     );
@@ -246,7 +257,7 @@ export function restoreCardDraft(
         kind: "built",
         id: seriesId,
         // a question that measures several things is split: the first keeps the question
-        cardId: valueIndex === 0 ? card.id : generateAdhocCardId(),
+        cardId: valueIndex === 0 && !isMetric ? card.id : generateAdhocCardId(),
         sourceQuestion,
         base,
         sourceName,

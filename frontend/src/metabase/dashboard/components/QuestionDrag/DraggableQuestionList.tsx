@@ -209,14 +209,6 @@ export function DraggableQuestionList({
           }
         }}
       />
-      {/* when no question fits, the tooltip of each one says why */}
-      {editor.isOpen && !editor.blockedReason && (
-        <Text className={S.editorNote} size="sm" c="text-secondary">
-          {editor.title
-            ? t`Click a question to add it to “${editor.title}”.`
-            : t`Click a question to add it to the selected chart.`}
-        </Text>
-      )}
       <Box className={S.listScroll}>
         {isFetching && !data ? (
           <Center className={S.listLoader}>

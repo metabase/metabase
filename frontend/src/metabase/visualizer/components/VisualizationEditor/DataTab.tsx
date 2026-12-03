@@ -226,7 +226,9 @@ export function DataTab({
         <InspectorSection>
           <Flex className={S.SectionHeader}>
             <Text className={S.SectionTitle}>{t`Series`}</Text>
-            {axis && (
+            {/* a number card takes a question that shares a dimension with
+                it, through the "Add questions" sidebar only */}
+            {(axis || (isUngroupedNumber && onAddSeries)) && (
               <Button
                 variant="subtle"
                 size="compact-md"
