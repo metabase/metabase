@@ -196,6 +196,17 @@
                      {:description "Number of rows in the semantic gate table"})
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
+   (prometheus/histogram :metabase-search/stage-duration-ms
+                         {:description (str "Search stage latency in milliseconds, including failures. "
+                                            "Rank includes engine execution; page includes model-set when requested.")
+                          :labels      [:engine :stage :outcome]
+                          :buckets     [1 5 10 25 50 100 250 500 1000 2500 5000 10000]})
+   (prometheus/histogram :metabase-search/stage-rows
+                         {:description (str "Rows returned by a successful search stage. "
+                                            "Request and page count returned rows; rank counts retained candidates; "
+                                            "query counts fetched rows.")
+                          :labels      [:engine :stage]
+                          :buckets     [0 1 2 5 10 25 50 100 250 500 1000]})
    (prometheus/counter :metabase-search/response-ok
                        {:description "Number of successful search requests."})
    (prometheus/counter :metabase-search/response-error
