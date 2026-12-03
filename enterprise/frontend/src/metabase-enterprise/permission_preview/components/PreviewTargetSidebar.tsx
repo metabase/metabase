@@ -148,9 +148,9 @@ function UserList({ search, selectedUserId, onSelect }: UserListProps) {
   );
 }
 
-/** Admins and deactivated users, and tenant users who can't sign in (their tenant is deactivated, or tenants are off), can't be previewed. */
+/** Admins, and tenant users who can't sign in (their tenant is deactivated, or tenants are off), can't be previewed. */
 function isPreviewable(user: User, tenantNames: Map<number, string>) {
-  if (user.is_superuser || !user.is_active) {
+  if (user.is_superuser) {
     return false;
   }
   return !user.tenant_id || tenantNames.has(user.tenant_id);
