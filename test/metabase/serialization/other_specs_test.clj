@@ -67,11 +67,11 @@
         (import-changed! 1)
         (is (= (import-changed! 4) (import-changed! 12)))))))
 
-(deftest database-is-audit-is-not-serialized-test
+(deftest database-is-audit-is-exported-but-not-imported-test
   (mt/with-temp [:model/Database {marked-id :id}   {:engine :postgres :details {} :is_audit true}
                  :model/Database {unmarked-id :id} {:engine :postgres :details {}}]
-    (testing "an export leaves out is_audit"
-      (is (not (contains? (extract-one :model/Database (t2/select-one :model/Database :id marked-id)) :is_audit))))
+    (testing "an export keeps is_audit"
+      (is (true? (:is_audit (extract-one :model/Database (t2/select-one :model/Database :id marked-id))))))
     (testing "an import with is_audit leaves an existing Database unmarked"
       (let [exported (extract-one :model/Database (t2/select-one :model/Database :id unmarked-id))]
         (serialization/load :model/Database [(assoc exported :is_audit true)])

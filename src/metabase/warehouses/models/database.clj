@@ -1071,7 +1071,7 @@
                    :cache_field_values_schedule serialization/import-only-transform
                    :metadata_sync_schedule      serialization/import-only-transform
                    :initial_sync_status         {:import warehouses.serialization/import-complete}
-                   :is_audit                    {:import warehouses.serialization/import-false}
+                   :is_audit                    {:export serialization/export-unchanged :import warehouses.serialization/import-false}
                    :is_sample                   {:import warehouses.serialization/import-false}
                    :is_stub                     {:import warehouses.serialization/import-false}
                    :creator_id                  serialization/user-transform
@@ -1079,6 +1079,7 @@
                    :settings                    warehouses.serialization/settings-transform}
    :defaults      {:auto_run_queries true
                    :is_attached_dwh  false
+                   :is_audit         false
                    :is_full_sync     true
                    :is_on_demand     false
                    :uploads_enabled  false}
