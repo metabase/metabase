@@ -23,7 +23,9 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent Semaphore TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -313,27 +315,42 @@
               (map :search-result)))))))
 
 (def ^:private max-concurrent-searches
-  "Most searches one call runs at once."
+  "Most Metabot searches that run at once, across every call."
   5)
 
+(def ^:private search-wait-seconds
+  "How long a search waits for a turn before it fails. It matches the app-DB pool's checkout timeout."
+  30)
+
+(def ^:private ^Semaphore search-permits
+  "Turns for running a search. Each search holds an app-DB connection, so one limit shared by every call keeps
+  concurrent Metabot searches from taking the whole pool. Fair, so a call with many queries can't starve the others."
+  (Semaphore. max-concurrent-searches true))
+
+(defn- with-search-permit
+  "Call `thunk` while holding one of [[search-permits]], or throw if none frees up within [[search-wait-seconds]]."
+  [thunk]
+  (if (.tryAcquire search-permits search-wait-seconds TimeUnit/SECONDS)
+    (try
+      (thunk)
+      (finally
+        (.release search-permits)))
+    (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503}))))
+
 (defn- run-searches
-  "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time.
-  Returns one `{:ranked results}` per query, in order, or `{:error e}` for a query whose search threw, so one failed
-  query doesn't discard the others' results."
+  "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
+  Returns one `{:ranked results}` per query, in order, or `{:error e}` for a query whose search threw or never got a
+  turn, so one failed query doesn't discard the others' results."
   [search-fn search-engine all-queries]
   (let [attempt (fn [query]
                   (try
-                    {:ranked (search-fn query search-engine)}
+                    {:ranked (with-search-permit #(search-fn query search-engine))}
                     (catch Exception e
                       {:error e})))]
     ;; Zero queries case is handled nicely by the >1 branch
     (if (= 1 (count all-queries))
       [(attempt (first all-queries))]
-      ;; Each search holds an app-DB connection, so a call with many queries runs them in batches rather than
-      ;; taking most of the pool at once.
-      (into []
-            (mapcat (fn [batch] (mapv deref (mapv #(future (attempt %)) batch))))
-            (partition-all max-concurrent-searches all-queries)))))
+      (mapv deref (mapv #(future (attempt %)) all-queries)))))
 
 (defn- confined-collection-id
   "The collection that a search for `metabot` must stay inside, or nil. A confined metabot (embedded, or

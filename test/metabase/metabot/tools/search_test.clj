@@ -373,25 +373,37 @@
       (is (= 99 (:id (first result)))))))
 
 (deftest search-concurrency-test
-  (testing "a search with many queries runs at most five at once, and still searches every one"
+  (testing "searches run at most five at once across concurrent calls, and every query is still searched"
     (let [running  (atom 0)
           peak     (atom 0)
+          entered  (atom 0)
+          five-in  (promise)
+          release  (promise)
           searched (atom #{})
-          terms    (mapv #(str "term " %) (range 8))
-          phrases  (mapv #(str "phrase " %) (range 4))]
+          queries  (fn [call] (mapv #(str "call " call " term " %) (range 6)))
+          search!  (fn [call]
+                     (future
+                       (search/search {:term-queries (queries call) :entity-types ["question"] :limit 10})))]
       (mt/with-test-user :rasta
-        ;; No semantic engine, so all twelve queries go to appdb together.
+        ;; No semantic engine, so each call sends all its queries to appdb.
         (do-with-search-stub!
          [:search.engine/appdb]
          (fn [query]
            (swap! peak max (swap! running inc))
            (swap! searched conj query)
-           (deref (promise) 50 nil)
+           (when (= 5 (swap! entered inc))
+             (deliver five-in true))
+           ;; Hold every search until five are inside, so the overlap doesn't depend on thread scheduling.
+           (deref release 10000 nil)
            (swap! running dec)
            [{:id 1 :model "card" :name query}])
-         #(search/search {:term-queries terms :semantic-queries phrases :entity-types ["question"] :limit 10})))
-      (is (<= 2 @peak 5))
-      (is (= (set (concat terms phrases)) @searched)))))
+         (fn []
+           (let [calls [(search! 1) (search! 2)]]
+             (is (true? (deref five-in 10000 false)))
+             (deliver release true)
+             (run! deref calls)))))
+      (is (= 5 @peak))
+      (is (= (set (concat (queries 1) (queries 2))) @searched)))))
 
 (deftest multi-query-total-is-deduped-not-summed-test
   (testing "under multi-query fusion, :total is the size of the deduped fused set, not the sum of
