@@ -345,22 +345,21 @@
             {}))))
 
 (defn runnable-database-ids
-  "Those of `db-ids` where the current user may see what native SQL returns and their connection is not impersonated:
-  a run sends a test's SQL on a connection of its own, which no impersonation role confines."
+  "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated: a run sends a
+  test's SQL on a connection of its own, which no impersonation role confines."
   [db-ids]
-  (let [viewable (query-perms/native-results-database-ids db-ids)]
+  (let [native (query-perms/native-query-database-ids db-ids)]
     ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
-    (cond->> viewable
-      (and (seq viewable) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
+    (cond->> native
+      (and (seq native) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
 
 (mu/defn- check-runnable :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
-  impersonated, and a 403 unless [[runnable-database-ids]] holds it; do nothing when `db-id` is nil."
+  impersonated, and a 403 unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
   [db-id :- [:maybe ::lib.schema.id/database]]
   (check-not-impersonated db-id)
-  (when db-id
-    (api/check-403 (contains? (runnable-database-ids [db-id]) db-id))
-    nil))
+  (api/check-403 (and db-id (contains? (runnable-database-ids [db-id]) db-id)))
+  nil)
 
 (mu/defn- subject-plan :- ::data-testing.subject/subject-plan
   "The [[data-testing.subject/subject-plan]] of `subject` for a test with `definition`, compiled with its `now` standing

@@ -33,13 +33,14 @@
                                [:not= :collection_id nil]]}))
 
 (mu/defn published-table-collection-ids
-  "The distinct `:collection_id`s of the published, unarchived Tables."
+  "The distinct `:collection_id`s of the published, active, unarchived Tables."
   []
   (t2/query {:select-distinct [:s.collection_id]
              :from            [[(t2/table-name :model/TableUserSettings) :s]]
              :join            [[(t2/table-name :model/Table) :t] [:= :t.id :s.table_id]]
              :where           [:and
                                [:= :s.is_published true]
+                               [:= :t.active true]
                                [:= :t.archived_at nil]]}))
 
 (mu/defn top-level-cards-in-collection

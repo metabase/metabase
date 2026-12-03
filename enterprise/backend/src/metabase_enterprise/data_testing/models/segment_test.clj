@@ -40,7 +40,8 @@
   :model/Segment)
 
 (t2/deftransforms :model/SegmentTest
-  {:inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
+  {:now          data-testing.models/now-column
+   :inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
    :expectations (data-testing.util/json-column ::data-testing.schema/expectations)})
 
 (methodical/defmethod t2/batched-hydrate [:model/SegmentTest :last_run]
@@ -68,18 +69,20 @@
         segment-tests k
         {:subject-key   :segment_id
          :subjects      (data-testing.db/segments-by-ids
-                         (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))
+                         (into [] (comp (keep :segment_id) (distinct)) segment-tests))
          :subject-k     :can_write
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/SegmentTest :can_query]
-  "Add whether the current user may run each segment test, as [[data-testing.models/assoc-can-query]] answers for its
-  segment and the Database of the segment's query, loading the segments at once."
+  "Add whether the current user may run each segment test, as [[data-testing.models/assoc-can-query]] answers it for the
+  Database of its segment's definition, loading the segments at once."
   [_model k segment-tests]
   (vec (data-testing.models/assoc-can-query
-        segment-tests k :segment_id
-        (data-testing.db/segments-by-ids (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))
-        segment-database-id)))
+        segment-tests k
+        {:subject-key    :segment_id
+         :subjects       (data-testing.db/segments-by-ids
+                          (into [] (comp (keep :segment_id) (distinct)) segment-tests))
+         :subject->db-id segment-database-id})))
 
 (defmethod mi/can-create? :model/SegmentTest
   [_model instance]
@@ -88,10 +91,10 @@
 (defmethod mi/can-update? :model/SegmentTest
   [instance changes]
   (data-testing.models/can-update-test? instance changes
-                                        {:subject-key  :segment_id
-                                         :load-subject data-testing.db/segment
-                                         :db-id        segment-database-id
-                                         :writable?    (mi/can-write? instance)}))
+                                        {:subject-key    :segment_id
+                                         :load-subject   data-testing.db/segment
+                                         :subject->db-id segment-database-id
+                                         :writable?      (mi/can-write? instance)}))
 
 ;;; -------------------------------------------------- Validation --------------------------------------------------
 
@@ -103,8 +106,8 @@
     (data-testing.subject.segment/check-testable)))
 
 (mu/defn validate-test :- :nil
-  "Throws the typed refusal of a test of the Segment `segment-id` with the inputs and expectations of `definition`
-  that could not run."
+  "Throws the typed refusal of a test of the Segment `segment-id` with the inputs, expectations and `now` of
+  `definition` that could not run."
   [segment-id :- ::lib.schema.id/segment
    definition :- ::data-testing.runner/definition]
   (data-testing.runner/validate-test :segment (testable-segment segment-id) definition))
@@ -161,7 +164,7 @@
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 
 (def ^:private revision-columns
-  [:segment_id :name :description :inputs :expectations])
+  [:segment_id :name :description :now :inputs :expectations])
 
 (defn- revert-segment-test!
   [id _user-id snapshot]
@@ -171,11 +174,9 @@
   "Returns `snapshot`, after refusing it as an edit to the same state would be refused."
   [id _user-id snapshot]
   (data-testing.models/check-revert-available)
-  (let [current (data-testing.db/segment-test id)]
-    (data-testing.models/check-revert-permission current snapshot)
-    (data-testing.errors/refusing
-     "segment-test"
-     #(check-edit snapshot (data-testing.models/reverted-keys current snapshot))))
+  (data-testing.errors/refusing
+   "segment-test"
+   #(check-edit snapshot (data-testing.models/reverted-keys (data-testing.db/segment-test id) snapshot)))
   snapshot)
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
@@ -190,7 +191,8 @@
    :delete!             delete-segment-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:segment_id (serialization/fk-transform :model/Segment)
-                         :creator_id serialization/user-transform}
+                         :creator_id serialization/user-transform
+                         :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/segment-test-storage-paths
    :import-dependencies data-testing.serialization/segment-test-import-dependencies})
 
@@ -208,6 +210,6 @@
    :revert!       revert-segment-test!})
 
 (defmethod audit/spec :model/SegmentTest [_model]
-  {:track          [:segment_id :name :description]
+  {:track          [:segment_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})

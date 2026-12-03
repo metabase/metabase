@@ -80,7 +80,9 @@
 
   A test of an archived card is refused.
 
-  A test of a card with no query is refused as one whose query cannot be compiled."
+  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the
+  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for
+  every user, admins included: no one has native query access to the audit database."
   [_route-params
    _query-params
    {:keys [card_id] :as body} :- ::create-request]
@@ -114,9 +116,8 @@
   nil)
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
-  "Run a card test. Needs read access to the test, permission to run its card's query, and unrestricted view-data
-  permission on every table of the database of that query, with no row and column security or connection
-  impersonation there.
+  "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the
+  database of that query, with no connection impersonation there.
 
   A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.
@@ -129,8 +130,10 @@
   `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is
   impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.
 
-  A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose
-  query cannot be compiled."
+  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every
+  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of
+  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native
+  query access to the audit database."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]

@@ -105,6 +105,13 @@
             :token_exchange     false}
            (req.util/device-info (update @mock-request :headers assoc "x-metabase-client" "embedding-simple"))))))
 
+(deftest device-info-without-user-agent-test
+  (mt/with-log-messages-for-level [messages [metabase.request.util :warn]]
+    (is (= "unknown"
+           (:device_description (req.util/device-info (update @mock-request :headers dissoc "user-agent")))))
+    (is (= []
+           (messages)))))
+
 (deftest ^:parallel describe-user-agent-test
   (are [user-agent expected] (= expected (request.user-agent/describe-user-agent user-agent))
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML  like Gecko) Chrome/89.0.4389.86 Safari/537.36"
