@@ -26,6 +26,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [methodical.core :as methodical]
+   [toucan2.core :as t2]
    [toucan2.realize :as t2.realize])
   (:import
    (java.time OffsetDateTime)))
@@ -79,14 +80,20 @@
 
 (defn- query-index
   [table {:keys [search-string] :as search-ctx}]
-  (let [weights     (search.config/weights search-ctx)
-        percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
-        scorers     (search.scoring/scorers search-ctx percentiles)]
-    (->> (search.instrumentation/with-stage search-ctx :query
-           #(into []
-                  (comp (take search.config/*db-max-results*) (map t2.realize/realize))
-                  (search.db/scored-search-rows table search-ctx search-string scorers)))
-         (map (partial rehydrate weights (keys scorers))))))
+  (let [query (fn []
+                (let [weights     (search.config/weights search-ctx)
+                      percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
+                      scorers     (search.scoring/scorers search-ctx percentiles)]
+                  (->> (search.instrumentation/with-stage search-ctx :query
+                         #(into []
+                                (comp (take search.config/*db-max-results*) (map t2.realize/realize))
+                                (search.db/scored-search-rows table search-ctx search-string scorers)))
+                       (map (partial rehydrate weights (keys scorers))))))]
+    ;; A missing index must not abort the caller's PostgreSQL transaction before the retry.
+    (if (and (= :postgres (mdb/db-type)) (mdb/in-transaction?))
+      (t2/with-transaction [_conn]
+        (query))
+      (query))))
 
 (defn- results
   [{:keys [search-string] :as search-ctx}]
