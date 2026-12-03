@@ -83,8 +83,9 @@
   `REPLACE INTO`: the test cannot find the tables that such a statement names.
 
   The test's tables have the columns that the test's inputs give, and none of the keys, constraints, defaults or
-  triggers of the tables they stand for. A run can therefore differ from the action: an upsert finds no key to conflict on, an id that the database
-  generates is not filled in, and a write that breaks a constraint is not refused."
+  triggers of the tables they stand for. A run can therefore differ from the action: an upsert finds no key to
+  conflict on, an id that the database generates is not filled in, and a write that breaks a constraint is not
+  refused."
   [_route-params
    _query-params
    {:keys [action_id] :as body} :- ::create-request]
