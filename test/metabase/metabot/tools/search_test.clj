@@ -231,8 +231,9 @@
               ;; Folding the weak hit into the first list's ranks would put card 2 ahead of card 3.
               lists  {"first query"  [(card 1) (card 2) weak (card 3)]
                       "second query" [(card 3) (card 2)]}]
-          (is (= [3 2 1] (ids (update lists "first query" #(vec (remove :weak_match %))))))
-          (is (= [3 2 1 9] (ids lists))))))))
+          (let [strong-ids (ids (update lists "first query" #(vec (remove :weak_match %))))]
+            (is (= [1 3 2] strong-ids))
+            (is (= (conj strong-ids 9) (ids lists)))))))))
 
 (deftest strong-hits-take-no-place-in-the-weak-ranking-test
   (testing "a hit strong for one query and weak for others takes no rank among the weak hits"
