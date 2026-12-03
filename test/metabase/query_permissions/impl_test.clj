@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-permissions.impl-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -1222,3 +1223,10 @@
                 (is (= (alone (make (mt/metadata-provider)))
                        (f (make (mt/metadata-provider))))))
               (is (<= (count! f) (count! alone))))))))))
+
+(deftest native-query-database-ids-audit-database-test
+  (mt/with-test-user :crowberto
+    (testing "superuser gets every Database asked about"
+      (is (= #{(mt/id) Integer/MAX_VALUE} (query-perms/native-query-database-ids [(mt/id) Integer/MAX_VALUE]))))
+    (testing "but audit one, as query processor runs no native query on it"
+      (is (= #{(mt/id)} (query-perms/native-query-database-ids [(mt/id) audit/audit-db-id]))))))

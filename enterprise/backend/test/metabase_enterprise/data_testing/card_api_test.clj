@@ -167,19 +167,14 @@
             inputs [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
         (mt/with-temp [:model/Card     {card-id :id} {:name "Audit users" :dataset_query query}
                        :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
-          (let [runs #(t2/count :model/DataTestRun :test_type "card" :test_id test-id)]
-            (try
-              (testing "premise: card's query is on audit database"
-                (is (= audit/audit-db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
-              (testing "admin may not create test of it"
-                (mt/user-http-request :crowberto :post 403 "ee/card-test"
-                                      {:card_id card-id :name "My test" :inputs inputs :expectations expectations}))
-              (testing "admin may not run test of it, and refused run is not recorded"
-                (let [before (runs)]
-                  (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))
-                  (is (= before (runs)))))
-              (finally
-                (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)))))))))
+          (testing "premise: card's query is on audit database"
+            (is (= audit/audit-db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
+          (testing "admin may not create test of it"
+            (mt/user-http-request :crowberto :post 403 "ee/card-test"
+                                  {:card_id card-id :name "My test" :inputs inputs :expectations expectations}))
+          (testing "admin may not run test of it, and refused run is not recorded"
+            (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))
+            (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id)))))))))
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/with-premium-features #{:transforms-testing}
