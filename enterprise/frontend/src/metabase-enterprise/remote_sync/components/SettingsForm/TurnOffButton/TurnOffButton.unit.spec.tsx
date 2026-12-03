@@ -10,9 +10,15 @@ const { trackSimpleEvent } = jest.requireMock<{
   trackSimpleEvent: jest.Mock;
 }>("metabase/analytics");
 
-function setup() {
+type SetupOpts = {
+  hasNonDefaultWorktrees?: boolean;
+};
+
+function setup({ hasNonDefaultWorktrees = false }: SetupOpts = {}) {
   setupRemoteSyncEndpoints();
-  renderWithProviders(<TurnOffButton />);
+  renderWithProviders(
+    <TurnOffButton hasNonDefaultWorktrees={hasNonDefaultWorktrees} />,
+  );
 }
 
 describe("TurnOffButton", () => {
@@ -47,4 +53,23 @@ describe("TurnOffButton", () => {
       }),
     );
   });
+
+  it.each([
+    { hasNonDefaultWorktrees: true, isWorktreeWarningShown: true },
+    { hasNonDefaultWorktrees: false, isWorktreeWarningShown: false },
+  ])(
+    "warns about deleting worktrees only when they exist: $hasNonDefaultWorktrees",
+    async ({ hasNonDefaultWorktrees, isWorktreeWarningShown }) => {
+      setup({ hasNonDefaultWorktrees });
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Turn off git integration" }),
+      );
+
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Worktrees are deleted with their changes/) != null,
+      ).toBe(isWorktreeWarningShown);
+    },
+  );
 });

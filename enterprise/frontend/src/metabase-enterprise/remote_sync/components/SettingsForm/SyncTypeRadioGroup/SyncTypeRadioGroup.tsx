@@ -7,11 +7,13 @@ import { Radio, Stack } from "metabase/ui";
 
 type SyncTypeRadioGroupProps = {
   label?: string;
+  hasNonDefaultWorktrees: boolean;
   hasUnpushedChanges: boolean;
 };
 
 export function SyncTypeRadioGroup({
   label,
+  hasNonDefaultWorktrees,
   hasUnpushedChanges,
 }: SyncTypeRadioGroupProps) {
   const applicationName = useSelector(getApplicationName);
@@ -24,9 +26,10 @@ export function SyncTypeRadioGroup({
           label={t`Publish from Git`}
           description={getReadOnlyDescription(
             applicationName,
+            hasNonDefaultWorktrees,
             hasUnpushedChanges,
           )}
-          disabled={hasUnpushedChanges}
+          disabled={hasNonDefaultWorktrees || hasUnpushedChanges}
         />
         <Radio
           value="read-write"
@@ -40,8 +43,12 @@ export function SyncTypeRadioGroup({
 
 function getReadOnlyDescription(
   applicationName: string,
+  hasNonDefaultWorktrees: boolean,
   hasUnpushedChanges: boolean,
 ): string {
+  if (hasNonDefaultWorktrees) {
+    return t`Delete the worktrees first: only git-backed version control can work in worktrees.`;
+  }
   if (hasUnpushedChanges) {
     return t`Push your changes first: publishing from git discards changes that aren't pushed yet.`;
   }

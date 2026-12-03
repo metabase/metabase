@@ -21,6 +21,7 @@ import type {
   RemoteSyncTaskId,
   RemoteSyncType,
   RemoteSyncUnsyncedDependenciesErrorData,
+  RemoteSyncWorktree,
 } from "metabase-types/api";
 import {
   createMockCollection,
@@ -30,6 +31,7 @@ import {
   createMockRemoteSyncDirtyItem,
   createMockRemoteSyncItem,
   createMockRemoteSyncUnsyncedDependenciesErrorData,
+  createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
   createMockUpdateRemoteSyncSettingsResponse,
@@ -105,6 +107,7 @@ type SetupOpts = {
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
   settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
+  worktrees?: RemoteSyncWorktree[];
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -125,6 +128,7 @@ function setup({
   tenantCollections,
   settingsTaskId,
   settingsError,
+  worktrees = [],
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
@@ -161,7 +165,7 @@ function setup({
     });
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
-  setupRemoteSyncEndpoints({ dirty });
+  setupRemoteSyncEndpoints({ dirty, worktrees });
   if (isDirtyError) {
     fetchMock.modifyRoute("remote-sync-is-dirty", { response: 500 });
   }
@@ -335,6 +339,28 @@ describe("SettingsForm", () => {
       "remote-sync-auto-import": true,
       collections: null,
     });
+  });
+
+  it("allows publishing from git while git integration is off, whatever worktrees exist", async () => {
+    setup({ worktrees: [createMockRemoteSyncWorktree()] });
+
+    expect(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    ).toBeEnabled();
+  });
+
+  it("blocks publishing from git while worktrees exist", async () => {
+    setup({
+      isEnabled: true,
+      worktrees: [createMockRemoteSyncWorktree()],
+    });
+
+    expect(
+      await screen.findByText(/Delete the worktrees first/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /Publish from Git/ }),
+    ).toBeDisabled();
   });
 
   it("blocks publishing from git while changes aren't pushed", async () => {
