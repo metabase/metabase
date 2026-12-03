@@ -474,6 +474,35 @@ describe("PreviewAccessPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("starts the explanation over from its cards when another person is picked", async () => {
+    setupCardEndpoints(createMockCard({ id: 13, name: "Orders by region" }));
+    setupPermissionDebugEndpoints({
+      "card/read": createAnswer(),
+      "card/query": createAnswer({ reasons: { tables: [createTable()] } }),
+      "card/download-data": createAnswer(),
+    });
+    setup();
+    await userEvent.click(await screen.findByText("Sandy Sales"));
+    const frame = await getFrame("Sandy Sales");
+    sendMessage(createLocationMessage("question/13"), frame.contentWindow);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Explain access" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Orders: Query builder only" }),
+    );
+    expect(screen.getByRole("button", { name: /Back$/ })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Tina Tenant"));
+
+    expect(
+      await screen.findByText("Tina Tenant can see this question."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Back$/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it.each([
     { item: "question/13", action: "card/query" },
     { item: "dashboard/3", action: "dashboard/query" },

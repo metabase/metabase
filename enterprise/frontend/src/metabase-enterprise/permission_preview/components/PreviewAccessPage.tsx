@@ -293,6 +293,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
       </Flex>
       {!refusal && isExplainOpen && (
         <ExplainAccess
+          // Another person or group starts the panel over: no open reason, every fold closed
+          key={`${targetKind}:${targetId}`}
           target={target}
           // A group's stand-in asks again after each start, which may write other attribute values
           userId={target.kind === "user" ? target.user.id : session?.user_id}
