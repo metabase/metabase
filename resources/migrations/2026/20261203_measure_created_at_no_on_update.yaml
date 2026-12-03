@@ -1,0 +1,17 @@
+## measure.created_at was created without a default. On MariaDB before 10.10, where explicit_defaults_for_timestamp is
+## off, that gives the first timestamp column of the table an implicit ON UPDATE current_timestamp, so every update of
+## a measure reset its creation time. Give it an explicit default, as v65.m2xncr did for timeline_event.timestamp.
+
+databaseChangeLog:
+  - changeSet:
+      id: fhiu2o
+      author: metabase-agents
+      comment: Remove ON UPDATE from measure.created_at on mysql, mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - dbms:
+            type: mysql,mariadb
+      changes:
+        - sql:
+            sql: ALTER TABLE `measure` MODIFY `created_at` timestamp(6) NOT NULL DEFAULT current_timestamp(6) COMMENT 'Timestamp when this measure was created';
+      rollback: []
