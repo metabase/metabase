@@ -78,7 +78,10 @@ function setup({
     createMockDashboard({ id: 3, name: "Sales dashboard" }),
   );
   setupCollectionByIdEndpoint({
-    collections: [createMockCollection({ id: 5, name: "Sales reports" })],
+    collections: [
+      createMockCollection({ id: 5, name: "Sales reports" }),
+      createMockCollection({ id: "root", name: "Our analytics" }),
+    ],
   });
 
   function renderItem(item: string) {
@@ -612,7 +615,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Another question")).toBeInTheDocument();
 
-    showItem("collection/root");
+    showItem("collection/all");
 
     expect(
       screen.getByText(
@@ -741,6 +744,40 @@ describe("ExplainAccess", () => {
       ).toBeInTheDocument();
     },
   );
+
+  it("explains the access to Our analytics, and opens each group's value", async () => {
+    setup({
+      item: "collection/root",
+      answers: {
+        "collection/read": createAnswer({
+          reasons: {
+            collection: createCollection({
+              "collection-id": null,
+              name: "Our analytics",
+            }),
+          },
+        }),
+      },
+    });
+
+    expect(
+      await screen.findByText("Sandy Sales can curate this collection."),
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory
+        .calls("path:/api/ee/permission_debug")
+        .map((call) => new URL(call.url).searchParams.get("model_id")),
+    ).toEqual(["root"]);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Our analytics: Curate" }),
+    );
+
+    expect(screen.getByText("Groups")).toBeInTheDocument();
+    expect(
+      screen.getByText("The most permissive group applies."),
+    ).toBeInTheDocument();
+  });
 
   it("doesn't credit the groups for access given by rule, though every group has none", async () => {
     setup({

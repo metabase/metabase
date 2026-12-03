@@ -35,7 +35,7 @@
   - Check if user can query a card: `GET /api/ee/permission_debug?user_id=123&model_id=456&action_type=card/query`
   - Check if user can download data: `GET /api/ee/permission_debug?user_id=123&model_id=456&action_type=card/download-data`
   - Dashboards and collections: `action_type=dashboard/read`, `dashboard/query` (its `data` counts the cards and the
-    blocked ones) or `collection/read`
+    blocked ones) or `collection/read`, which also takes `model_id=root` for the root collection
 
   Example responses:
   - Allowed access:
@@ -78,9 +78,10 @@
    {:keys [user_id model_id action_type]
     :or {}} :- [:map {:closed true}
                 [:user_id pos-int?]
-                [:model_id ms/PositiveInt]
+                [:model_id [:or ms/PositiveInt [:= "root"]]]
                 [:action_type permission-debug.impl/ActionType]]
    _body]
+  (api/check-400 (or (not= model_id "root") (= action_type :collection/read)))
   (permission-debug.impl/debug-permissions
    {:user-id user_id
     :model-id model_id

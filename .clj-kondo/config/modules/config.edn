@@ -4706,6 +4706,7 @@
    :uses #{api
            app-db
            audit-app
+           collections
            lib
            lib.schema
            models

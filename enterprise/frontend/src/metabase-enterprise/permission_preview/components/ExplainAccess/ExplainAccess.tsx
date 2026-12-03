@@ -161,7 +161,7 @@ function ExplainAccessContent({
   if (parsed?.type === "dashboard") {
     return <ExplainedDashboard {...props} id={parsed.id} />;
   }
-  if (parsed?.type === "collection" && typeof parsed.id === "number") {
+  if (parsed?.type === "collection" && parsed.id !== "all") {
     return <ExplainedCollection {...props} id={parsed.id} />;
   }
   return (
@@ -176,9 +176,13 @@ function ExplainAccessContent({
 type ExplainedItemProps = Pick<ExplainAccessProps, "target" | "userId"> &
   DetailProps & { id: number };
 
+type ExplainedCollectionProps = Omit<ExplainedItemProps, "id"> & {
+  id: number | "root";
+};
+
 function getRequest(
   userId: UserId | undefined,
-  id: number,
+  id: number | "root",
   actionType: PermissionDebugAction,
 ) {
   return userId === undefined
@@ -326,7 +330,7 @@ function ExplainedCollection({
   id,
   detail,
   onOpenDetail,
-}: ExplainedItemProps) {
+}: ExplainedCollectionProps) {
   const collection = useGetCollectionQuery({ id });
   const read = useGetPermissionDebugQuery(
     getRequest(userId, id, "collection/read"),

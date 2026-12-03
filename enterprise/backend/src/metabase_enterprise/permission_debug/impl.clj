@@ -21,6 +21,7 @@
    [metabase-enterprise.permission-debug.db :as permission-debug.db]
    [metabase-enterprise.permission-debug.reasons :as permission-debug.reasons]
    [metabase.audit-app.core :as audit]
+   [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -68,7 +69,7 @@
   "Arguments for the Debugger function. The model type being operated on is inferred by the requested action type"
   [:map
    [:user-id pos-int?]
-   [:model-id pos-int?]
+   [:model-id [:or pos-int? [:= "root"]]]
    [:action-type ActionType]])
 
 (defmulti debug-permissions
@@ -199,10 +200,13 @@
 
 (mu/defmethod debug-permissions :collection/read :- DebuggerSchema
   [{:keys [user-id model-id] :as _debug-info} :- DebuggerArguments]
-  (let [collection (permission-debug.db/collection model-id)
-        can-read?  (user-can-read? user-id collection)]
+  (let [collection-id (when (not= model-id "root") model-id)
+        collection    (if collection-id
+                        (permission-debug.db/collection collection-id)
+                        collection.root/root-collection)
+        can-read?     (user-can-read? user-id collection)]
     (read-answer "collection" model-id can-read?
-                 (if collection (collection-id-reasons user-id model-id) {})
+                 (if collection (collection-id-reasons user-id collection-id) {})
                  (if can-read?
                    (tru "User has permission to read this collection")
                    (tru "User does not have permission to read this collection")))))
