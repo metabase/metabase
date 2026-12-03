@@ -6,7 +6,7 @@ This module forms the basis for the new rich-text filters experience.
 
 Queries go through _multiple_ data transformations to be displayed in the rich-text editor:
 
-```Lib.Query -> FilterTree -> Token -> Node```
+`Lib.Query -> FilterTree -> Token -> Node`
 
 A simplified explanation:
 
