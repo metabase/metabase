@@ -24,7 +24,7 @@ jobs:
       matrix:
         edition: ${{ fromJSON(inputs.editions) }}
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: actions/checkout@v7
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       # Needed for shadow-cljs.

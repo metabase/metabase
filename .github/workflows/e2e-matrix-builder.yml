@@ -33,7 +33,7 @@ jobs:
       hasTests: ${{ steps.matrix.outputs.hasTests }}
       test-plan-artifact-id: ${{ steps.selection.outputs.paths-file && inputs.test-plan-artifact-id || '' }}
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             .github
