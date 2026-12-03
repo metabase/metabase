@@ -1,17 +1,27 @@
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
+import { createMockUser } from "metabase-types/api/mocks";
 
 import { SettingsLicense } from "./SettingsLicense";
 
 const setup = () => {
-  renderWithProviders(<SettingsLicense />);
+  renderWithProviders(<SettingsLicense />, {
+    storeInitialState: createMockState({
+      currentUser: createMockUser({ is_superuser: true }),
+    }),
+  });
 };
 
 describe("SettingsLicense", () => {
-  it("should add utm_media to the upgrade link", () => {
+  it("links to the store upgrade entry point with the license location", () => {
     setup();
 
-    expect(
-      screen.getByRole("link", { name: "Explore our paid plans" }),
-    ).toHaveAttribute("href", expect.stringContaining("license"));
+    const url = new URL(
+      screen
+        .getByRole("link", { name: "Explore our paid plans" })
+        .getAttribute("href") ?? "",
+    );
+    expect(url.pathname).toBe("/upgrade");
+    expect(url.searchParams.get("utm_content")).toBe("license");
   });
 });

@@ -1,8 +1,9 @@
 import { createSelector } from "@reduxjs/toolkit";
 
+import { getUser } from "metabase/current-user";
 import type { State } from "metabase/redux/store";
 import { getPlan, getSetting } from "metabase/settings";
-import type { TokenStatus, Version } from "metabase-types/api";
+import type { TokenFeature, TokenStatus, Version } from "metabase-types/api";
 
 export const isSsoEnabled = (state: State) =>
   getSetting(state, "ldap-enabled") ||
@@ -23,6 +24,8 @@ export type StorePaths =
   | "account/storage"
   /** EE, self-hosted upsell that communicates back with the instance */
   | "checkout/upgrade/self-hosted"
+  /** upsell entry point, the store redirects to the www upgrade page */
+  | "upgrade"
   /** transforms add-ons management page */
   | "account/transforms";
 
@@ -34,7 +37,7 @@ export function getStoreUrl(state: State, path: StorePaths = "") {
     const url = new URL(path, storeUrl);
     return url.toString();
   } catch {
-    return DEFAULT_STORE_URL;
+    return new URL(path, DEFAULT_STORE_URL).toString();
   }
 }
 
@@ -148,36 +151,77 @@ export const getDocsUrlForVersion = (
   return `https://www.metabase.com/docs/${tag}/${page}${anchor}`;
 };
 
-interface UpgradeUrlOpts {
-  utm_campaign?: string;
-  utm_content: string;
+interface UpsellUrlOpts {
+  campaign?: string;
+  location?: string;
 }
 
-export const getUpgradeUrl = createSelector(
-  (state: State) => getPlan(getSetting(state, "token-features")),
-  (state: State) => getSetting(state, "active-users-count"),
-  (_state: State, utmTags: UpgradeUrlOpts) => utmTags,
-  (plan, count, utmTags) => {
-    const url = new URL("https://www.metabase.com/upgrade");
-    const searchParams = {
+export type UrlModifier = (state: State, url: string) => string;
+
+export const withUtmParams =
+  ({ campaign, location }: UpsellUrlOpts): UrlModifier =>
+  (state, url) => {
+    const _url = new URL(url);
+    const count = getSetting(state, "active-users-count");
+    Object.entries({
       utm_source: "product",
       utm_medium: "upsell",
-      utm_campaign: utmTags.utm_campaign,
-      utm_content: utmTags.utm_content,
-      source_plan: plan,
-    };
-    for (const [key, utmValue] of Object.entries(searchParams)) {
-      if (utmValue) {
-        url.searchParams.append(key, utmValue);
+      utm_campaign: campaign,
+      utm_content: location,
+      source_plan: getPlan(getSetting(state, "token-features")),
+      utm_users: count != null ? String(count) : undefined,
+    }).forEach(([key, value]) => {
+      if (value) {
+        _url.searchParams.set(key, value);
       }
-    }
-    if (count != null) {
-      url.searchParams.append("utm_users", String(count));
-    }
+    });
+    return _url.toString();
+  };
 
-    return url.toString();
-  },
-);
+export const withUserDetails: UrlModifier = (state, url) => {
+  const _url = new URL(url);
+  const user = getUser(state);
+  const siteName = getSetting(state, "site-name");
+  Object.entries({
+    email: user?.email,
+    first_name: user?.first_name,
+    last_name: user?.last_name,
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- "Metabase" is the default site-name, not the admin's company
+    company: siteName !== "Metabase" ? siteName : null,
+  }).forEach(([key, value]) => {
+    if (value) {
+      _url.searchParams.set(key, value);
+    }
+  });
+  return _url.toString();
+};
+
+export interface UpgradeUrlOpts {
+  campaign?: string;
+  location?: string;
+  feature?: TokenFeature;
+}
+
+export const getUpgradeUrl = (
+  state: State,
+  { campaign, location, feature }: UpgradeUrlOpts = {},
+) => {
+  const url = new URL(
+    withUtmParams({ campaign, location })(state, getStoreUrl(state, "upgrade")),
+  );
+  if (feature) {
+    url.searchParams.set("feature", feature);
+  }
+
+  const user = getUser(state);
+  const isSuperuser = Boolean(user?.is_superuser);
+  const isOss = getPlan(getSetting(state, "token-features")) === "oss";
+  const isHosted = getSetting(state, "is-hosted?");
+  const withPrefilledUserData = isSuperuser && isOss && !isHosted;
+  return withPrefilledUserData
+    ? withUserDetails(state, url.toString())
+    : url.toString();
+};
 
 /**
  * ! The tokenStatus is only visible to admins

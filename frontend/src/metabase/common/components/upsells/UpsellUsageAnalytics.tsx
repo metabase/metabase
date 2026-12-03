@@ -8,20 +8,20 @@ import { getDocsUrl } from "metabase/selectors/settings";
 import { Box, type BoxProps, Text } from "metabase/ui";
 
 import { UpsellCard, type UpsellCardProps } from "./UpsellCard";
-import { UPGRADE_URL } from "./constants";
 
 export const UpsellUsageAnalytics = (
   props: BoxProps &
     Omit<
       UpsellCardProps,
-      "children" | "title" | "buttonText" | "buttonLink" | "campaign"
+      "children" | "title" | "buttonText" | "url" | "campaign"
     >,
 ) => {
   const campaign = "usage_analytics";
   const { location } = props;
-  const { triggerUpsellFlow } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
+    feature: "audit_app",
   });
   const usageAnalyticsUrl = useSelector((state) =>
     // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Upsell component only visible to admins
@@ -35,11 +35,11 @@ export const UpsellUsageAnalytics = (
       large
       title={t`See who’s doing what, when`}
       buttonText={t`Try for free`}
-      buttonLink={UPGRADE_URL}
+      url={cta.url}
       campaign={campaign}
       illustrationSrc={usageAnalyticsIllustrationSource}
       lh="1.5rem"
-      onClick={triggerUpsellFlow}
+      onClick={cta.onClick}
       buttonStyle={{
         marginInlineStart: "var(--mantine-spacing-xxl)",
         width: "10rem",

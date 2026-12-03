@@ -11,6 +11,7 @@ export const MonitorUpsell = () => {
     <BaseUpsellPage
       campaign="audit-tools"
       location="settings-tools"
+      feature="audit_app"
       header={t`Erroring questions`}
       title={t`Troubleshoot faster`}
       description={t`Find and fix issues fast, with an overview of all errors and model caching logs.`}

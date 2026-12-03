@@ -1,20 +1,20 @@
 import { c, t } from "ttag";
 
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getPlan, getSetting } from "metabase/settings";
 
 export const UpsellUploads = ({ location }: { location: string }) => {
   const campaign = "manage-uploads";
-  const { triggerUpsellFlow } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
-    campaign,
-    location,
-  });
   const plan = useSelector((state) =>
     getPlan(getSetting(state, "token-features")),
   );
+  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+    feature: "upload_management",
+  });
 
   const showUpsell = plan === "oss" || plan === "starter";
 
@@ -30,12 +30,9 @@ export const UpsellUploads = ({ location }: { location: string }) => {
 
   return (
     <UpsellCard
+      {...cta}
       title={t`Manage your uploads`}
-      campaign={campaign}
       buttonText={t`Try for free`}
-      buttonLink={UPGRADE_URL}
-      location={location}
-      onClick={triggerUpsellFlow}
     >
       {c("{0} is the string 'Upgrade to Metabase Pro'").jt`${upgrade}
        to manage your uploaded files and available storage space.`}

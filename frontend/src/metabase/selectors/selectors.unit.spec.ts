@@ -2,6 +2,7 @@ import { createMockSettingsState, createMockState } from "__support__/state";
 import {
   createMockTokenFeatures,
   createMockTokenStatus,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import {
@@ -9,48 +10,182 @@ import {
   getIsPaidPlan,
   getStoreUrl,
   getUpgradeUrl,
+  withUserDetails,
+  withUtmParams,
 } from "./settings";
 
-describe("getUpgradeUrl", () => {
-  it.each([
-    {
-      content: "license",
-      users: 1,
-      features: { hosting: false, sso_jwt: false },
-      params:
-        "?utm_source=product&utm_medium=upsell&utm_content=license&source_plan=oss&utm_users=1",
-    },
-    {
-      content: "permissions_top",
-      users: 2,
-      features: { hosting: true, sso_jwt: false },
-      params:
-        "?utm_source=product&utm_medium=upsell&utm_content=permissions_top&source_plan=starter&utm_users=2",
-    },
-    {
-      content: "license",
-      users: 3,
-      features: { hosting: false, sso_jwt: true },
-      params:
-        "?utm_source=product&utm_medium=upsell&utm_content=license&source_plan=pro-self-hosted&utm_users=3",
-    },
-    {
-      content: "license",
-      users: undefined,
-      features: { hosting: true, sso_jwt: true },
-      params:
-        "?utm_source=product&utm_medium=upsell&utm_content=license&source_plan=pro-cloud",
-    },
-  ])("should set utm_source", ({ content, features, users, params }) => {
-    const state = createMockState({
+describe("getUpgradeUrl user details", () => {
+  const setup = ({
+    isAdmin = true,
+    isHosted = false,
+    features = {},
+    siteName = "Acme & Co",
+    storeUrl,
+  }: {
+    isAdmin?: boolean;
+    isHosted?: boolean;
+    features?: Parameters<typeof createMockTokenFeatures>[0];
+    siteName?: string;
+    storeUrl?: string;
+  } = {}) =>
+    createMockState({
+      currentUser: createMockUser({
+        email: "jane+test@example.com",
+        first_name: "Jane",
+        last_name: "Doe Smith",
+        is_superuser: isAdmin,
+      }),
       settings: createMockSettingsState({
         "token-features": createMockTokenFeatures(features),
-        "active-users-count": users,
+        "is-hosted?": isHosted,
+        "site-name": siteName,
+        ...(storeUrl && { "store-url": storeUrl }),
       }),
     });
 
-    const url = new URL(getUpgradeUrl(state, { utm_content: content }));
-    expect(url.search).toEqual(params);
+  it.each([
+    { siteName: "Acme & Co", company: { company: "Acme & Co" } },
+    { siteName: "Metabase", company: {} },
+  ])(
+    "sends OSS admins' details to the store (site name $siteName)",
+    ({ siteName, company }) => {
+      const url = new URL(
+        getUpgradeUrl(setup({ siteName }), {
+          campaign: "sso",
+          location: "license",
+        }),
+      );
+      expect(url.origin + url.pathname).toBe(
+        "https://store.staging.metabase.com/upgrade",
+      );
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        utm_source: "product",
+        utm_medium: "upsell",
+        utm_campaign: "sso",
+        utm_content: "license",
+        source_plan: "oss",
+        email: "jane+test@example.com",
+        first_name: "Jane",
+        last_name: "Doe Smith",
+        ...company,
+      });
+    },
+  );
+
+  it.each([
+    { name: "for non-admins", state: () => setup({ isAdmin: false }) },
+    {
+      name: "on paid plans",
+      state: () => setup({ features: { hosting: true } }),
+    },
+    { name: "on hosted instances", state: () => setup({ isHosted: true }) },
+  ])("sends no user details $name", ({ state }) => {
+    const url = new URL(getUpgradeUrl(state(), { location: "license" }));
+    expect(url.pathname).toBe("/upgrade");
+    expect(url.searchParams.has("email")).toBe(false);
+  });
+
+  it("uses the default store when the store URL is invalid", () => {
+    const url = new URL(
+      getUpgradeUrl(setup({ storeUrl: "false" }), { location: "license" }),
+    );
+    expect(url.origin + url.pathname).toBe(
+      "https://store.metabase.com/upgrade",
+    );
+  });
+});
+
+describe("withUtmParams", () => {
+  it("adds upsell params to any URL, keeping its own", () => {
+    const state = createMockState({
+      settings: createMockSettingsState({
+        "token-features": createMockTokenFeatures({ hosting: true }),
+        "active-users-count": 5,
+      }),
+    });
+
+    expect(
+      withUtmParams({ campaign: "storage", location: "settings" })(
+        state,
+        "https://store.metabase.com/account/storage?foo=bar",
+      ),
+    ).toBe(
+      "https://store.metabase.com/account/storage?foo=bar&utm_source=product&utm_medium=upsell&utm_campaign=storage&utm_content=settings&source_plan=starter&utm_users=5",
+    );
+  });
+
+  it.each([
+    { features: { hosting: true, sso_jwt: true }, plan: "pro-cloud" },
+    { features: { hosting: false, sso_jwt: true }, plan: "pro-self-hosted" },
+  ])("sets source_plan to $plan on that paid plan", ({ features, plan }) => {
+    const state = createMockState({
+      settings: createMockSettingsState({
+        "token-features": createMockTokenFeatures(features),
+      }),
+    });
+
+    const url = new URL(
+      withUtmParams({ campaign: "storage", location: "settings" })(
+        state,
+        "https://www.metabase.com",
+      ),
+    );
+    expect(url.searchParams.get("source_plan")).toBe(plan);
+  });
+});
+
+describe("withUserDetails", () => {
+  const setup = ({
+    siteName,
+    hasUser = true,
+  }: {
+    siteName: string;
+    hasUser?: boolean;
+  }) =>
+    createMockState({
+      currentUser: hasUser
+        ? createMockUser({
+            email: "jane+test@example.com",
+            first_name: "Jane",
+            last_name: null,
+          })
+        : null,
+      settings: createMockSettingsState({ "site-name": siteName }),
+    });
+
+  it.each([
+    { siteName: "Acme & Co", company: { company: "Acme & Co" } },
+    { siteName: "Metabase", company: {} },
+    { siteName: "", company: {} },
+  ])(
+    "adds the user's details to any URL, keeping its own (site name '$siteName')",
+    ({ siteName, company }) => {
+      const url = new URL(
+        withUserDetails(
+          setup({ siteName }),
+          "https://store.metabase.com/checkout?foo=bar",
+        ),
+      );
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        foo: "bar",
+        email: "jane+test@example.com",
+        first_name: "Jane",
+        ...company,
+      });
+    },
+  );
+
+  it("adds only the company when there is no current user", () => {
+    const url = new URL(
+      withUserDetails(
+        setup({ siteName: "Acme & Co", hasUser: false }),
+        "https://store.metabase.com/checkout?foo=bar",
+      ),
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      foo: "bar",
+      company: "Acme & Co",
+    });
   });
 });
 
@@ -190,6 +325,9 @@ describe("getStoreUrlFromState", () => {
     expect(getStoreUrl(stateUndefined)).toBe("https://store.metabase.com/");
     expect(getStoreUrl(stateCorruptedString)).toBe(
       "https://store.metabase.com/",
+    );
+    expect(getStoreUrl(stateCorruptedString, "account/storage")).toBe(
+      "https://store.metabase.com/account/storage",
     );
   });
 });

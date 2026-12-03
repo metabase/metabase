@@ -3,7 +3,6 @@ import { useMount } from "react-use";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { UnstyledButton } from "metabase/ui";
 
-import { useUpgradeAction } from "./UpgradeModal";
 import { UpsellGem } from "./UpsellGem";
 import S from "./UpsellPill.module.css";
 import { UpsellWrapper } from "./UpsellWrapper";
@@ -11,34 +10,25 @@ import { trackUpsellClicked, trackUpsellViewed } from "./analytics";
 
 export function UpsellPillInner({
   children,
-  link,
+  url,
   campaign,
-  source: location,
+  location,
   onClick,
 }: {
   children: React.ReactNode;
-  link: string;
+  url?: string;
   campaign: string;
-  source: string;
+  location: string;
   onClick?: () => void;
 }) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: link,
-    campaign,
-    location,
-  });
-
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
 
-  // Use onClick if provided, otherwise use upgrade action
-  const handleClick = onClick ?? upgradeOnClick;
-
-  if (handleClick) {
+  if (onClick) {
     return (
       <UnstyledButton
-        onClick={handleClick}
+        onClick={onClick}
         onClickCapture={() => trackUpsellClicked({ location, campaign })}
         className={S.UpsellPillComponent}
         data-testid="upsell-pill"
@@ -51,7 +41,7 @@ export function UpsellPillInner({
 
   return (
     <ExternalLink
-      href={upgradeUrl}
+      href={url}
       onClickCapture={() => trackUpsellClicked({ location, campaign })}
       data-testid="upsell-pill"
       className={S.UpsellPillComponent}

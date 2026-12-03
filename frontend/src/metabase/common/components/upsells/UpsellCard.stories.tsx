@@ -8,9 +8,9 @@ import { UpsellCardInner, type UpsellCardProps } from "./UpsellCard";
 const args = {
   title: "Ice Cream",
   buttonText: "Get Some",
-  buttonLink: "https://www.metabase.com",
+  url: "https://www.metabase.com",
   campaign: "ice-cream",
-  source: "ice-cream-page-footer",
+  location: "ice-cream-page-footer",
   illustrationSrc: "https://i.imgur.com/789Q56R.png",
   children: "You wouldn't believe how great this stuff is.",
 };
@@ -22,7 +22,7 @@ const argTypes = {
   buttonText: {
     control: { type: "text" },
   },
-  buttonLink: {
+  url: {
     control: { type: "text" },
   },
   illustrationSrc: {
@@ -31,7 +31,7 @@ const argTypes = {
   campaign: {
     control: { type: "text" },
   },
-  source: {
+  location: {
     control: { type: "text" },
   },
   large: {

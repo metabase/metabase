@@ -15,6 +15,7 @@ export function TenancyUpsellPage() {
     <BaseUpsellPage
       campaign="tenants"
       location="embedding-hub-tenancy"
+      feature="tenants"
       header={t`Tenancy`}
       title={t`Use a multi-tenant user strategy`}
       description={t`Securely share data with external users and allow them to create content. Reuse the same dashboards and permissions across all tenants, instead of recreating them for each customer.`}
