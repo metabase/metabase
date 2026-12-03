@@ -18,6 +18,12 @@
    :table-name "\"t_out\""
    :expected   "INSERT INTO [t_out] SELECT id FROM a"}
 
+  {:name       "control: a comment before the semicolon that ends the query is kept"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a /* kept */ ;"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a /* kept */"}
+
   {:name       "control: a comment after the query, with no semicolon, is kept"
    :dialect    "tsql"
    :sql        "SELECT id FROM a -- trailing comment"
@@ -73,6 +79,18 @@
    :sql        "SELECT id FROM a; -- done"
    :table-name "\"t_out\""
    :expected   "INSERT INTO [t_out] SELECT id FROM a"}
+
+  {:name       "a comment before a leading semicolon is skipped"
+   :dialect    "tsql"
+   :sql        "-- note\n;WITH c AS (SELECT 1 AS x) SELECT x FROM c"
+   :table-name "\"t_out\""
+   :expected   "WITH c AS (SELECT 1 AS x) INSERT INTO [t_out] SELECT x FROM c"}
+
+  {:name       "a comment on the line after a leading semicolon is kept"
+   :dialect    "tsql"
+   :sql        ";\n-- note\nSELECT id FROM a"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] /* note */ SELECT id FROM a"}
 
   ;; Two real statements are refused; the second is never dropped.
   {:name       "a second statement fails"
