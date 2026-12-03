@@ -96,3 +96,17 @@
     opacity: 1;
   }
 }
+
+/* PROTOTYPE: in "Card builder", a card built on the dashboard can be clicked
+   to edit its query */
+.canBuildQuery {
+  cursor: pointer;
+}
+
+/* PROTOTYPE: in "Card builder", the card whose query the side panel is
+   showing has a blue outline */
+.isBuildingQuery,
+.isBuildingQuery:hover {
+  border-color: var(--mb-color-core-brand);
+  box-shadow: 0 0 0 1px var(--mb-color-core-brand);
+}

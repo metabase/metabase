@@ -77,6 +77,8 @@ import type {
 } from "metabase-types/api";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
+import { hasUnsavedQuery } from "../components/CardQuerySidebar/adhoc-card";
+
 import { dashboardLayoutFetched } from "./core";
 
 export const FETCH_DASHBOARD_CARD_DATA =
@@ -373,7 +375,18 @@ export const fetchCardDataAction = createAsyncThunk<
     const question = buildQuestion(card);
     const runQuery = makePivotAwareQueryRunner(dispatch, controller.signal);
 
-    if (dashboardType === "public") {
+    if (hasUnsavedQuery(card)) {
+      // PROTOTYPE: a card built or edited on the dashboard shows a query that isn't saved yet
+      // `fetchDataOrError` resolves to the dataset or to `{ error }`, but is typed as `object`
+      result = (await fetchDataOrError(
+        runAdhocDatasetQuery(
+          dispatch,
+          question,
+          { ...datasetQuery, ignore_cache: ignoreCache },
+          controller.signal,
+        ),
+      )) as Dataset | { error: unknown };
+    } else if (dashboardType === "public") {
       // Unjustified type cast. FIXME
       result = (await fetchDataOrError(
         runQuery(publicApi.endpoints.getPublicDashcardQuery, question, {

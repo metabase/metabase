@@ -1,0 +1,51 @@
+/*
+ * PROTOTYPE: the bar of essential style choices above a chart, in "Style".
+ * Figma: "Replace the visualizer", nodes 98:17415, 98:17451 and 98:17323.
+ */
+
+/* An invisible line along the top edge of the card; the bar opens above its middle */
+.Anchor {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* The bar: dark, like a tooltip; `gap` is the space between its controls */
+.Bar {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border: none;
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-tooltip-background);
+  color: var(--mb-color-tooltip-text);
+}
+
+/* A control of the bar that opens a menu: an icon or a text, with a small arrow */
+.Control {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-sm);
+  color: inherit;
+  white-space: nowrap;
+}
+
+/* Hovered, or with its menu open */
+.Control:hover,
+.Control[aria-expanded="true"] {
+  background-color: var(--mb-color-tooltip-background-focused);
+}
+
+/* The color of a series, as a round button */
+.Color {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--mantine-spacing-xs);
+}

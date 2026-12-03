@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import DashboardS from "metabase/css/dashboard.module.css";
 import { DashboardHeader } from "metabase/dashboard/components/DashboardHeader";
@@ -22,6 +22,12 @@ import {
   ExportAsPdfButton,
   FullscreenToggle,
 } from "../DashboardHeader/buttons";
+import {
+  EditToolbar,
+  setDashboardMode,
+  useDashboardMode,
+  useIsCardBuilder,
+} from "../DashboardMode";
 import { DashboardParameterPanel } from "../DashboardParameterPanel";
 import { DashboardSidebars } from "../DashboardSidebars";
 import { DashboardTabs } from "../DashboardTabs";
@@ -48,6 +54,17 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
 
   useDashboardChartPaste();
   useDashboardTimelines();
+
+  // PROTOTYPE: the "Card builder" variant edits a dashboard in Build, Style
+  // and Preview modes. Editing always starts in "Build".
+  const isCardBuilder = useIsCardBuilder();
+  const mode = useDashboardMode();
+  const isPreview = isCardBuilder && isEditing && mode === "preview";
+  useEffect(() => {
+    if (!isEditing) {
+      setDashboardMode("build");
+    }
+  }, [isEditing]);
 
   const isHeaderVisible = useSelector(getIsHeaderVisible);
 
@@ -123,24 +140,30 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
             [S.isEmbeddingSdk]: isEmbeddingSdk(),
           })}
         >
-          <Box
-            className={cx(S.ParametersAndCardsContainer, {
-              [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
-                !isFullscreen && (isEditing || hasDockedSidebar),
-              [S.notEmpty]: !isEmpty,
-            })}
-            id={DASHBOARD_PDF_EXPORT_ROOT_ID}
-            data-element-id="dashboard-parameters-and-cards"
-            data-testid="dashboard-parameters-and-cards"
-          >
-            <DashboardParameterPanel />
-            <FullWidthContainer
-              className={S.CardsContainer}
-              data-element-id="dashboard-cards-container"
+          {/* PROTOTYPE: the cards, with the "Card builder" toolbar centered
+              at their bottom */}
+          <Flex className={S.CardsArea}>
+            <Box
+              className={cx(S.ParametersAndCardsContainer, {
+                [S.isPreview]: isPreview,
+                [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
+                  !isFullscreen && (isEditing || hasDockedSidebar),
+                [S.notEmpty]: !isEmpty,
+              })}
+              id={DASHBOARD_PDF_EXPORT_ROOT_ID}
+              data-element-id="dashboard-parameters-and-cards"
+              data-testid="dashboard-parameters-and-cards"
             >
-              <Dashboard.Grid />
-            </FullWidthContainer>
-          </Box>
+              <DashboardParameterPanel />
+              <FullWidthContainer
+                className={S.CardsContainer}
+                data-element-id="dashboard-cards-container"
+              >
+                <Dashboard.Grid />
+              </FullWidthContainer>
+            </Box>
+            {isCardBuilder && isEditing && mode === "build" && <EditToolbar />}
+          </Flex>
 
           {/* PROTOTYPE: where the "Sidebar" version of the visualization
               editor docks, to the left of the "Add questions" sidebar */}
@@ -148,7 +171,7 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
             id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
             className={S.VisualizationEditorSidebarSlot}
           />
-          <DashboardSidebars />
+          {!isPreview && <DashboardSidebars />}
         </Flex>
       </QuestionDndProvider>
 

@@ -49,6 +49,7 @@ import {
   extendCardWithDashcardSettings,
   getVisualizationRaw,
 } from "metabase/viz-core";
+import * as Lib from "metabase-lib";
 import type {
   Card,
   DashCardId,
@@ -62,6 +63,13 @@ import {
   isVisualizerDashboardCard,
 } from "metabase-types/guards/dashboard";
 
+import {
+  CardStyleBar,
+  editCardQuery,
+  hasStyleBar,
+  isAdhocCard,
+} from "../CardQuerySidebar";
+import { useDashboardMode, useIsCardBuilder } from "../DashboardMode";
 import {
   DashCardDropOverlay,
   useDashCardQuestionDrop,
@@ -78,6 +86,11 @@ import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
 
 /** PROTOTYPE: a press and release closer than this is a click, not a drag */
 const CLICK_MAX_DISTANCE_PX = 4;
+
+function canEditQuery(query: Lib.Query) {
+  const { isNative, isEditable } = Lib.queryDisplayInfo(query);
+  return !isNative && isEditable;
+}
 
 function preventDragging(event: React.SyntheticEvent) {
   event.stopPropagation();
@@ -144,6 +157,7 @@ function DashCardInner({
     navigateToNewCardFromDashboard,
     reportAutoScrolledToDashcard,
     isGuestEmbed,
+    sidebar,
   } = useDashboardContext();
 
   const dashcardData = useSelector((state) =>
@@ -457,6 +471,44 @@ function DashCardInner({
       isQuestionCard(dashcard.card) ? dashcard.card : undefined,
     ) ?? null;
 
+  // PROTOTYPE: "Card builder". In edit mode, a click on a question card opens
+  // the side panel on its query. Not for SQL questions, models or metrics. A
+  // card that the visualizer combined opens too: the panel reads its questions
+  // as its series.
+  const isCardBuilder = useIsCardBuilder();
+  const mode = useDashboardMode();
+  const canBuildQuery =
+    isCardBuilder &&
+    isEditing &&
+    question != null &&
+    isQuestionDashCard(dashcard) &&
+    (isAdhocCard(dashcard.card) || question.type() === "question") &&
+    canEditQuery(question.query());
+  // In "Style", a bar, line or combo chart shows its essential style choices
+  // on hover, in place of the card's own buttons, which belong to "Build"
+  const showsStyleBar =
+    isCardBuilder &&
+    isEditing &&
+    mode === "style" &&
+    isQuestionDashCard(dashcard) &&
+    !isVisualizerDashboardCard(dashcard) &&
+    hasStyleBar(dashcard.card.display);
+  // The preview shows the dashboard as it will look, without the outline
+  const isBuildingQuery =
+    isCardBuilder &&
+    mode !== "preview" &&
+    sidebar.name === "cardQuery" &&
+    sidebar.props.dashcardId === dashcard.id;
+  const handleBuilderClick = (event: MouseEvent) => {
+    // the card's own buttons (remove, replace…) keep doing only their job
+    const isButtonClick =
+      event.target instanceof Element &&
+      event.target.closest("button, a") != null;
+    if (canBuildQuery && !isButtonClick) {
+      dispatch(editCardQuery(dashcard.id));
+    }
+  };
+
   return (
     <ErrorBoundary>
       <GoalSourcesScopeProvider scope={goalSourcesScope}>
@@ -478,6 +530,8 @@ function DashCardInner({
               [S.shouldForceHiddenBackground]: shouldForceHiddenBackground,
               [S.isEmbeddingSdk]: isEmbeddingSdk(),
               [S.isAction]: isAction,
+              [S.canBuildQuery]: canBuildQuery,
+              [S.isBuildingQuery]: isBuildingQuery,
             },
             className,
           )}
@@ -491,9 +545,18 @@ function DashCardInner({
           onMouseDown={
             isEditingDashboardLayout ? handleCardMouseDown : undefined
           }
-          onClick={isEditingDashboardLayout ? handleCardClick : undefined}
+          onClick={
+            isCardBuilder
+              ? handleBuilderClick
+              : isEditingDashboardLayout
+                ? handleCardClick
+                : undefined
+          }
         >
-          {isEditingDashboardLayout && (
+          {showsStyleBar && (
+            <CardStyleBar dashcard={dashcard} cardRef={cardRootRef} />
+          )}
+          {isEditingDashboardLayout && !showsStyleBar && (
             <DashCardActionsPanel
               className={S.DashCardActionsPanel}
               onMouseDown={preventDragging}

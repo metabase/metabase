@@ -124,3 +124,23 @@
 .VisualizationEditorSidebarSlot:not(:empty) + aside {
   border-left: none;
 }
+
+/* PROTOTYPE: the cards with everything left of the side panel. The "Card
+   builder" toolbar is centered against this area, so it stays in the middle
+   of the cards when a side panel is open */
+.CardsArea {
+  position: relative;
+  flex: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* PROTOTYPE: in the "Card builder" preview the cards can't be moved, resized
+   or edited */
+.isPreview .CardsContainer {
+  pointer-events: none;
+}
+
+.isPreview :global(.react-resizable-handle) {
+  display: none;
+}

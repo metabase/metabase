@@ -31,6 +31,7 @@ import { Box, Flex } from "metabase/ui";
 import type { Collection, Dashboard as IDashboard } from "metabase-types/api";
 
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
+import { DashboardModeSwitch, useIsCardBuilder } from "../DashboardMode";
 import { DashboardTabs } from "../DashboardTabs";
 import { DashboardTitle } from "../DashboardTitle";
 
@@ -59,6 +60,7 @@ export function DashboardHeaderView({
   const { titled } = useDashboardContext();
 
   const isEditing = useSelector(getIsEditing);
+  const isCardBuilder = useIsCardBuilder();
 
   const [showSubHeader, setShowSubHeader] = useState(true);
   const header = useRef<HTMLDivElement>(null);
@@ -128,7 +130,9 @@ export function DashboardHeaderView({
             ref={header}
           >
             <FixedWidthContainer
-              className={S.HeaderFixedWidthContainer}
+              className={cx(S.HeaderFixedWidthContainer, {
+                [S.hasModeSwitch]: isCardBuilder && isEditing,
+              })}
               data-testid="fixed-width-dashboard-header"
               isFixedWidth={dashboard?.width === "fixed"}
             >
@@ -175,7 +179,16 @@ export function DashboardHeaderView({
                 </Box>
               )}
 
-              <Flex className={S.HeaderButtonsContainer}>{_headerButtons}</Flex>
+              {/* PROTOTYPE: while editing, the "Card builder" header holds the
+                  Build / Style / Preview switch; the buttons that add things
+                  are in the floating toolbar */}
+              {isCardBuilder && isEditing ? (
+                <DashboardModeSwitch />
+              ) : (
+                <Flex className={S.HeaderButtonsContainer}>
+                  {_headerButtons}
+                </Flex>
+              )}
             </FixedWidthContainer>
           </FullWidthContainer>
         )}
