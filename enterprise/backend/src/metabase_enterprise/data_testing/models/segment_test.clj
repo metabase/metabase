@@ -75,7 +75,8 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/SegmentTest :can_query]
   "Add whether the current user may run each segment test: they may run its segment, as its `:can_query` says, and
-  native SQL against the Database of its query, loading the segments at once."
+  native SQL against the Database of the segment's definition, which no one may when the definition is empty, loading
+  the segments at once."
   [_model k segment-tests]
   (let [segments   (data-testing.db/segments-by-ids
                     (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))

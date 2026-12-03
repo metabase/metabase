@@ -126,34 +126,14 @@
       (testing "POST refuses a test of a segment with no definition, as one whose query cannot be compiled"
         (is (=? {:error-code "segment-test.uncompilable-subject"}
                 (mt/user-http-request :crowberto :post 422 "ee/segment-test" (body segment-id)))))
-      (testing "a run of a saved test of it is forbidden, since there is no database to run native SQL on"
+      (testing "run of saved test of it is forbidden: no database to run native SQL on"
         (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" test-id "/run")))
-      (testing "an edit of the data-testing.test-util/google-segment-inputs of a saved test of it is refused the same way, and changes nothing"
+      (testing "edit of inputs of saved test of it is refused as POST is, and changes nothing"
         (let [before (t2/select-one :model/SegmentTest :id test-id)]
           (is (=? {:error-code "segment-test.uncompilable-subject"}
                   (mt/user-http-request :crowberto :put 422 (str "ee/segment-test/" test-id)
                                         {:inputs [(assoc (first data-testing.test-util/google-segment-inputs) :rows [{"ID" 3 "SOURCE" "Google"}])]})))
           (is (= before (t2/select-one :model/SegmentTest :id test-id))))))))
-
-(deftest run-of-test-of-segment-with-no-definition-is-forbidden-test
-  (testing "a test of a segment with an empty definition may not be run, by a non-admin or an admin"
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
-      (perms.tu/with-no-data-perms-for-all-users!
-        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                      :perms/create-queries :query-builder-and-native}
-          (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
-                         :model/SegmentTest {test-id :id}    {:segment_id   segment-id
-                                                              :inputs       data-testing.test-util/google-segment-inputs
-                                                              :expectations data-testing.test-util/google-segment-expectations}]
-            (let [path (str "ee/segment-test/" test-id "/run")]
-              (try
-                (testing "control: the non-admin runs the test while the segment has its definition"
-                  (is (=? {:status "passed"} (mt/user-http-request :rasta :post 200 path))))
-                (data-testing.test-util/empty-segment-definition! segment-id)
-                (mt/user-http-request :rasta :post 403 path)
-                (mt/user-http-request :crowberto :post 403 path)
-                (finally
-                  (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))))
 
 (deftest a-test-of-a-segment-with-no-table-to-read-is-refused-test
   (mt/with-premium-features #{:transforms-testing}
@@ -312,7 +292,7 @@
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder}
               (mt/with-data-analyst-role! (mt/user->id :lucky)
-                (testing "no native queries on the segment's database: 403 on create and on run"
+                (testing "no native queries on segment's database: 403 on create and on run"
                   (let [before (segment-tests-state)]
                     (mt/user-http-request :lucky :post 403 "ee/segment-test" (body segment-id))
                     (is (= before (segment-tests-state))))

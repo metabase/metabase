@@ -110,8 +110,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query
-  access to the segment's database. These are checked before any refusal of the test; only an admin has them for a
-  segment whose definition is empty.
+  access to the segment's database. These are checked before any refusal of the test. No user has them for a segment
+  whose definition is empty or cannot be read, since it names no database: the run returns 403.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
@@ -120,9 +120,8 @@
   `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
   carries none.
 
-  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition is empty,
-  cannot be read, names no table, or names a table that no longer exists is refused as one whose query cannot be
-  compiled."
+  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,
+  or names a table that no longer exists, is refused as one whose query cannot be compiled."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [segment-test (api/read-check :model/SegmentTest id)]

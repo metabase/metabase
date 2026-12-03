@@ -136,8 +136,8 @@
 (defn can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
-  Database of its new subject, which `db-id` gives, and a change of subject needs that they may run the new one and,
-  on a read-only instance, edit it."
+  Database of its subject, which `db-id` gives, and a change of subject needs that they may create a test of the new
+  one."
   [test changes {:keys [subject-key load-subject db-id writable?]}]
   (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
         new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
@@ -146,8 +146,7 @@
           (or (not-any? changes? native-columns)
               (subject-native? db-id @new-subject))
           (or (not (changes? subject-key))
-              (and (subject-can-query? @new-subject)
-                   (subject-writable-where-read-only? @new-subject)))))))
+              (can-create-test? @new-subject db-id))))))
 
 (defn assoc-subject-answers
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the subject its `subject-key` names among
@@ -188,7 +187,8 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTest :can_query]
   "Add whether the current user may run each transform test: they may run its transform, as its `:can_query` says, and
-  native SQL against its source Database, loading the transforms at once."
+  native SQL against the transform's source Database, which no one may when it has none, loading the transforms at
+  once."
   [_model k transform-tests]
   (let [transforms (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))
         native-ids (query-perms/native-query-database-ids (into [] (keep transforms-base.i/source-db-id) transforms))]

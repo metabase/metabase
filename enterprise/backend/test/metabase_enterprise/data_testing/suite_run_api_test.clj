@@ -187,6 +187,37 @@
                      (second (:members (mt/user-http-request :lucky :post 200 (run-path suite-id))))))
               (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id))))))))))
 
+(deftest run-suite-member-without-native-queries-is-forbidden-test
+  (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                      (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
+                                        (lib.metadata/field mp (mt/id :people :name))]))]
+        (mt/with-temp [:model/Collection {coll-id :id}             {}
+                       :model/Card       {card-id :id}             {:collection_id coll-id :dataset_query query}
+                       :model/CardTest   {test-id :id eid :entity_id} {:card_id card-id :name "MBQL" :inputs inputs
+                                                                    :expectations passing}
+                       :model/TestSuite  {suite-id :id}            {}]
+          (data-testing.test-util/add-members! suite-id [[:card eid]])
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (try
+              (testing "control: with native queries on card's database, member runs"
+                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                              :perms/create-queries :query-builder-and-native}
+                  (is (=? {:members [{:status "passed"}]}
+                          (mt/user-http-request :lucky :post 200 (run-path suite-id))))))
+              (testing "without native queries on card's database, member is forbidden and not run"
+                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                              :perms/create-queries :query-builder}
+                  (let [runs-before (t2/count :model/DataTestRun :test_type "card" :test_id test-id)]
+                    (is (=? {:members [{:status "forbidden"}]}
+                            (mt/user-http-request :lucky :post 200 (run-path suite-id))))
+                    (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id test-id))))))
+              (finally
+                (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)))))))))
+
 (def ^:private failing-sql
   "SQL that fails on the warehouse; the failure message quotes it, marker included."
   "SELECT ID, NAME, 'SECRET_MARKER' AS S FROM PUBLIC.PEOPLE WHERE NOPE_COLUMN = 1")

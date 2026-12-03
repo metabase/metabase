@@ -74,7 +74,8 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/CardTest :can_query]
   "Add whether the current user may run each card test: they may run its card, as its `:can_query` says, and native
-  SQL against the Database of its query, loading the cards at once."
+  SQL against the Database of the card's query, which no one may when the card has no query, loading the cards at
+  once."
   [_model k card-tests]
   (let [cards      (data-testing.db/cards-by-ids (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))
         native-ids (query-perms/native-query-database-ids (into [] (keep card-database-id) cards))]

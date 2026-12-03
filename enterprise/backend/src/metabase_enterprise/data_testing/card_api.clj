@@ -124,8 +124,8 @@
   `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
   carries none.
 
-  A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose
-  query cannot be compiled."
+  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every
+  user: the card has no database to hold native query access on."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]
