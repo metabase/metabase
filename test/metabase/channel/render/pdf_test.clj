@@ -1079,7 +1079,7 @@
           data        {:cols [{:name "x"} {:name "y"}]
                        :rows [["a" 1]]}
           goal-values {"card" {"42" {:status "completed"
-                                     :data   {:cols [{:name "target" :base_type :type/Integer}]
+                                     :data   {:cols [{:name "target"}]
                                               :rows [[80]]}}}}
           captured    (atom nil)]
       (binding [js.svg/*javascript-visualization* (fn [cards-with-data viz]
