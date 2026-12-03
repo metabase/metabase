@@ -17,13 +17,13 @@ import {
 
 const BUILD_GUIDE_ID = "data-apps-build-guide";
 
-export const getDataAppsIntroTitle = () => t`Apps built on your semantic layer`;
+const getDataAppsIntroTitle = () => t`Apps built on your semantic layer`;
 
-export const getDataAppsIntroDescription = () =>
+const getDataAppsIntroDescription = () =>
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- Data Studio is only for admins.
   t`Data apps are highly customizable applications built on top of your vetted metrics and data. Create a data app with your AI agent of choice and the Metabase CLI, then sync it with git, and choose which groups can open and use it.`;
 
-export function DataAppBuildDocsLink() {
+function DataAppBuildDocsLink() {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Data Studio is only for admins.
   const { url } = useDocsUrl("data-apps/build");
 
