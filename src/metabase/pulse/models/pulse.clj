@@ -95,6 +95,7 @@
 
 (t2/define-before-insert :model/Pulse
   [pulse]
+  (mdb/check-default-worktree (tru "Subscriptions and alerts can only be created in the default worktree."))
   (cond-> (new-pulse pulse)
     (:dashboard_id pulse) (assoc :collection_id (pulse.db/dashboard-collection-clause (:dashboard_id pulse)))))
 

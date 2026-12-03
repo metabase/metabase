@@ -361,7 +361,8 @@
    :uses #{util}}
 
   api.eid-translation
-  {:team "UX West"
+  {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.eid-translation"
    :api #{metabase.eid-translation.api
           metabase.eid-translation.core
@@ -617,7 +618,8 @@
            tiles
            timeline
            util
-           util.config}
+           util.config
+           visualization-settings}
    :model-exports #{:model/Channel :model/ChannelTemplate}
    :model-imports #{:model/Dashboard
                     :model/DashboardCard
@@ -900,6 +902,7 @@
            timeline
            util
            util.config
+           visualization-settings
            xrays}
    :model-exports #{:model/Dashboard
                     :model/DashboardCard
@@ -966,6 +969,7 @@
 
   data-studio
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.data-studio.api}
    :uses #{api
            app-db
@@ -991,6 +995,7 @@
 
   dependencies
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.dependencies.core}
    :uses #{lib
            lib.schema
@@ -1035,7 +1040,8 @@
            serialization
            settings
            staleness
-           util}
+           util
+           visualization-settings}
    :model-exports #{:model/Document}
    :model-imports #{:model/Card
                     :model/Collection
@@ -1095,8 +1101,28 @@
            workspaces}
    :model-imports #{:model/Database :model/Field :model/Table}}
 
+  dynamic-goals
+  {:team "Gadget"
+   :api  #{metabase.dynamic-goals.api
+           metabase.dynamic-goals.core}
+   :uses #{api
+           api-scope
+           app-db
+           dashboards
+           data-apps
+           lib
+           lib.be
+           queries
+           query-processor
+           request
+           server
+           util
+           visualization-settings}
+   :model-imports #{:model/Card :model/Measure}}
+
   embedding
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase.embedding.init
            metabase.embedding.jwt
            metabase.embedding.sdk-react-18
@@ -1120,6 +1146,7 @@
 
   embedding-hub
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase.embedding-hub.api}
    :uses #{api
            appearance
@@ -1143,12 +1170,14 @@
 
   embedding.rest
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.embedding-rest"
    :api  #{metabase.embedding-rest.api}
    :uses #{api
            api.eid-translation
            dashboards
            database-routing
+           dynamic-goals
            embedding
            events
            lib.schema
@@ -1254,7 +1283,8 @@
            lib.schema
            lib.types
            query-processor
-           util}}
+           util
+           visualization-settings}}
 
   frontend-errors
   {:team "UX West"
@@ -1507,6 +1537,7 @@
 
   lib.source-swap
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.source-swap"
    :api  #{metabase.source-swap.core
            metabase.source-swap.schema
@@ -1874,6 +1905,7 @@
               api
               app-db
               channel
+              dynamic-goals
               formatter
               lib
               lib.schema
@@ -2037,6 +2069,7 @@
            channel
            dashboards
            driver
+           dynamic-goals
            embedding
            events
            funnysql
@@ -2060,7 +2093,8 @@
            users
            users.schema
            util
-           util.config}
+           util.config
+           visualization-settings}
    :model-exports #{:model/Notification :model/NotificationCard :model/NotificationHandler}
    :model-imports #{:model/Card
                     :model/Channel
@@ -2240,7 +2274,8 @@
                     :model/User}}
 
   public-sharing
-  {:team "UX West"
+  {:team "Embedding"
+   :codeowners true
    :api  #{metabase.public-sharing.core
            metabase.public-sharing.init
            metabase.public-sharing.validation}
@@ -2258,7 +2293,8 @@
                     :model/Document}}
 
   public-sharing.rest
-  {:team "UX West"
+  {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.public-sharing-rest"
    :api  #{metabase.public-sharing-rest.api}
    :uses #{actions
@@ -2269,6 +2305,7 @@
            dashboards.rest
            database-routing
            documents
+           dynamic-goals
            events
            lib
            lib.metadata
@@ -2398,6 +2435,7 @@
            util
            util.config
            util.graph
+           visualization-settings
            warehouses
            warehouses.schema
            xrays}
@@ -2419,6 +2457,7 @@
                     :model/Exploration
                     :model/Field
                     :model/ImplicitAction
+                    :model/Measure
                     :model/ModerationReview
                     :model/NativeQuerySnippet
                     :model/Notification
@@ -2623,6 +2662,7 @@
 
   replacement
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.replacement.core metabase.replacement.spec metabase.replacement.walk}
    :uses #{lib lib.schema lib.source-swap parameters.schema util}}
 
@@ -2859,6 +2899,7 @@
 
   serialization
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase.serialization.core metabase.serialization.protocol.mp metabase.serialization.resolve}
    :uses #{app-db
            lib
@@ -2867,7 +2908,8 @@
            lib.schema
            parameters.schema
            util
-           util.config}
+           util.config
+           visualization-settings}
    :model-imports #{:model/Card
                     :model/Channel
                     :model/Collection
@@ -3125,7 +3167,6 @@
    :module-exports #{sync.analyze}
    :api  #{metabase.sync.api
            metabase.sync.core
-           metabase.sync.field-values
            metabase.sync.init
            metabase.sync.schedules
            metabase.sync.task.sync-databases-trigger
@@ -3186,6 +3227,7 @@
    :api  #{metabase.task.core}
    :uses #{app-db
            global-system
+           remote-sync
            tracing
            util
            util.classloader}}
@@ -3558,6 +3600,7 @@
            notification
            permissions
            premium-features
+           remote-sync
            serialization
            settings
            setup
@@ -3612,6 +3655,7 @@
 
   users.tenants
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase.tenants"
    :api #{metabase.tenants.core}
    :uses #{premium-features util}}
@@ -3638,9 +3682,16 @@
 
   util.graph
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase.graph"
    :api #{metabase.graph.core}
    :uses #{util}}
+
+  visualization-settings
+  {:team "UX West"
+   :api  #{metabase.visualization-settings.dynamic-goals metabase.visualization-settings.ui-logic}
+   :uses #{util}
+   :model-imports #{:model/Card :model/Measure}}
 
   warehouses
   {:team "UX West"
@@ -3977,6 +4028,7 @@
            driver
            funnysql
            lib
+           lib.be
            lib.metadata
            lib.schema
            models
@@ -4042,6 +4094,7 @@
            cache
            lib.schema
            premium-features
+           queries
            query-processor
            query-processor.cache-backend
            task
@@ -4244,6 +4297,7 @@
 
   enterprise/data-studio
   {:team "Data Apps"
+   :codeowners true
    :api  #{metabase-enterprise.data-studio.api}
    :uses #{api
            app-db
@@ -4387,6 +4441,7 @@
 
   enterprise/dependencies.replacement
   {:team "Data Apps"
+   :codeowners true
    :ns-prefix "metabase-enterprise.replacement"
    :api #{metabase-enterprise.replacement.api metabase-enterprise.replacement.init}
    :uses #{analytics
@@ -4427,6 +4482,7 @@
 
   enterprise/embedding
   {:team "Embedding"
+   :codeowners true
    :ns-prefix "metabase-enterprise.embedding-hub"
    :api #{}
    :uses #{premium-features enterprise/sso}}
@@ -4726,6 +4782,7 @@
    :codeowners true
    :api  #{metabase-enterprise.remote-sync.api metabase-enterprise.remote-sync.init}
    :uses #{actions
+           analytics
            api
            app-db
            collections
@@ -4862,7 +4919,6 @@
            app-db
            channel
            core.initialization-status
-           database-routing
            driver
            events
            lib.schema
@@ -4878,10 +4934,7 @@
            util
            util.config}
    :model-exports #{:model/SecurityAdvisory}
-   :model-imports #{:model/ConnectionImpersonation
-                    :model/DataPermissions
-                    :model/Database
-                    :model/User}}
+   :model-imports #{:model/DataPermissions :model/Database :model/User}}
 
   enterprise/serialization
   {:team       "Data Apps"
@@ -5009,6 +5062,7 @@
 
   enterprise/tenants
   {:team "Embedding"
+   :codeowners true
    :api  #{metabase-enterprise.tenants.api metabase-enterprise.tenants.init}
    :uses #{api
            app-db

@@ -42,3 +42,11 @@ export function setupPasswordResetTokenEndpoint(
     name: "session-password-reset-token",
   });
 }
+
+export function setupSsoDiscoveryEndpointError() {
+  fetchMock.get(
+    "path:/auth/sso",
+    { status: 400, body: { status: "error-sso-disabled" } },
+    { name: "auth-sso" },
+  );
+}

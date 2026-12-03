@@ -466,13 +466,14 @@
   (let [wsds (ws.db/workspace-databases workspace-id)
         now  (t/offset-date-time)]
     (assert-workspace-not-busy workspace-id)
-    (reduce (fn [marked wsd]
-              (when-not (pos? (workspace-database/transition-workspace-database-at! (:id wsd) (:status wsd) :deprovisioning now))
-                (run! restore-workspace-database-status! marked)
-                (throw (workspace-busy-exception workspace-id)))
-              (conj marked wsd))
-            []
-            (remove #(= :never_started (:status %)) wsds))
+    (u/reduce! (fn [marked wsd]
+                 (when-not (pos? (workspace-database/transition-workspace-database-at!
+                                  (:id wsd) (:status wsd) :deprovisioning now))
+                   (run! restore-workspace-database-status! marked)
+                   (throw (workspace-busy-exception workspace-id)))
+                 (conj marked wsd))
+               []
+               (remove #(= :never_started (:status %)) wsds))
     wsds))
 
 (defn- teardown-workspace-databases!

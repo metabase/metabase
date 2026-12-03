@@ -25,6 +25,7 @@
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -117,6 +118,7 @@
 
 (t2/define-before-insert :model/Notification
   [instance]
+  (mdb/check-default-worktree (tru "Notifications can only be created in the default worktree."))
   (validate-notification instance)
   instance)
 

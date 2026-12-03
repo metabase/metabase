@@ -450,7 +450,7 @@ describe("scenarios > visualizations > pie chart", () => {
 
   it("should apply correct filter when drilling through an 'empty' slice (VIZ-210)", () => {
     cy.signInAsAdmin();
-    cy.request("PUT", `/api/table/${ACCOUNTS_ID}`, { visibility_type: null });
+    cy.request("PUT", `/api/table/${ACCOUNTS_ID}`, { data_layer: "internal" });
     cy.signInAsNormalUser();
 
     H.visitQuestionAdhoc({
@@ -712,7 +712,7 @@ describe("scenarios > visualizations > pie chart", () => {
     cy.findByAltText("pie chart example illustration").should("be.visible");
     cy.findByLabelText("Open summarize sidebar").click();
 
-    cy.findByLabelText("Rating").click();
+    H.clickSummaryField("Rating");
     H.echartsContainer().findByText("200").should("be.visible");
     H.echartsContainer().findByText("Total").should("be.visible");
   });

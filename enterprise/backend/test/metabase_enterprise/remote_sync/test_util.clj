@@ -78,14 +78,17 @@
        ~@body)))
 
 (defn wait-for-task!
-  "Waits until the RemoteSyncTask with `task-id` ends, returning it as the API shows it."
-  [task-id]
-  (loop [attempts 300]
-    (let [task (mt/user-http-request :crowberto :get 200 "ee/remote-sync/current-task")]
-      (cond
-        (or (not= task-id (:id task)) (not= "running" (:status task))) task
-        (pos? attempts) (do (Thread/sleep 100) (recur (dec attempts)))
-        :else (throw (ex-info "The remote sync task did not end" {:task task}))))))
+  "Waits until the RemoteSyncTask with `task-id` ends, returning it as the API shows it to requests with
+  `request-options`, those of [[metabase.test/user-http-request]]."
+  ([task-id]
+   (wait-for-task! task-id {:request-options {}}))
+  ([task-id request-options]
+   (loop [attempts 300]
+     (let [task (mt/user-http-request :crowberto :get 200 "ee/remote-sync/current-task" request-options)]
+       (cond
+         (or (not= task-id (:id task)) (not= "running" (:status task))) task
+         (pos? attempts) (do (Thread/sleep 100) (recur (dec attempts)))
+         :else (throw (ex-info "The remote sync task did not end" {:task task})))))))
 
 (defn push!
   "Pushes the synced content to `main` of the repository of `url`, since `base-version`."

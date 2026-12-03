@@ -465,7 +465,7 @@
 (defmulti describe-database
   "Return a map containing information that describes all of the tables in a `database`, an instance of the `Database`
   model. It is expected that this function will be performant and avoid draining meaningful resources of the database.
-  Results should match the [[metabase.sync.interface/DatabaseMetadata]] schema.
+  Results should match the `:metabase.sync.schema/database-metadata` schema.
   Multimethod for backwards compatibility, but should not be extended directly, should instead implement [[describe-database*]].
   Default impl invokes [[describe-database*]] wrapped in [[do-with-resilient-connection]]"
   {:added "0.32.0" :arglists '([driver database])}
@@ -481,7 +481,7 @@
   "Return a map containing a single field `:fields` that describes the fields in a `table`. `database` will be an
   instance of the `Database` model; and `table`, an instance of the `Table` model. It is expected that this function
   will be performant and avoid draining meaningful resources of the database. The value of `:fields` should be a set of
-  values matching the [[metabase.sync.interface/TableMetadataField]] schema."
+  values matching the `:metabase.sync.schema/table-metadata-field` schema."
   {:added "0.32.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -493,7 +493,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldMetadataEntry]].
+  Results match `:metabase.sync.schema/field-metadata-entry`.
   Results are optionally filtered by `schema-names` and `table-names` provided.
   Results are ordered by `table-schema`, `table-name`, and `database-position` in ascending order."
   {:added    "0.49.1"
@@ -504,7 +504,7 @@
 (defmulti describe-table-indexes
   "Returns a set of map containing information about the indexes of a table.
   Currently we only sync single column indexes or the first column of a composite index.
-  Results should match the [[metabase.sync.interface/TableIndexMetadata]] schema."
+  Results should match the `:metabase.sync.schema/table-index-metadata` schema."
   {:added "0.49.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -517,7 +517,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldIndexMetadata]].
+  Results match `:metabase.sync.schema/field-index-metadata`.
   Results are optionally filtered by `schema-names` and `table-names` provided."
   {:added "0.51.4" :arglists '([driver database & {:keys [schema-names table-names]}])}
   dispatch-on-initialized-driver
@@ -584,7 +584,7 @@
   ascending order."
   [:maybe
    [:or
-    [:sequential [:ref :metabase.sync.interface/FKMetadataEntry]]
+    [:sequential [:ref :metabase.sync.schema/fk-metadata-entry]]
     ;; reducible sequence of FK metadata entries
     (lib.schema.common/instance-of-class clojure.lang.IReduceInit)]])
 
@@ -1431,7 +1431,7 @@
 
 (defmulti table-rows-seq
   "Return a sequence of *all* the rows in a given `table`, which is guaranteed to have at least `:name` and `:schema`
-  keys. (It is guaranteed to satisfy the `DatabaseMetadataTable` schema in `metabase.sync.interface`.) Currently, this
+  keys. (It is guaranteed to satisfy the `:metabase.sync.schema/database-metadata-table` schema.) Currently, this
   is only used for iterating over the values in a `_metabase_metadata` table. As such, the results are not expected to
   be returned lazily. There is no expectation that the results be returned in any given order.
 

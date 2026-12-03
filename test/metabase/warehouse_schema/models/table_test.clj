@@ -139,6 +139,21 @@
                       :perms/manage-database       :no}}}
                    (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id))))))))))
 
+(deftest permissions-graph-after-blocked-table-becomes-inactive-test
+  (testing "Database view-data is not granular once the only table with a different value is inactive (#83913)"
+    (mt/with-full-data-perms-for-all-users!
+      (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
+                     :model/Database         {db-id :id}      {}
+                     :model/Table            _                {:db_id db-id :schema "inventory"}
+                     :model/Table            {hr-id :id}      {:db_id db-id :schema "hr"}]
+        (data-perms/set-table-permission! group-id hr-id :perms/view-data :blocked)
+        (is (map? (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
+                          [group-id db-id :perms/view-data])))
+        (t2/update! :model/Table :id hr-id {:active false})
+        (is (= :unrestricted
+               (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
+                       [group-id db-id :perms/view-data])))))))
+
 (deftest cleanup-permissions-after-delete-table-test
   (mt/with-temp
     [:model/Database {db-id :id}      {}
@@ -757,6 +772,38 @@
               (is (= (keyword expected)
                      (t2/select-one-fn :data_layer :model/Table :id table-id))))))))))
 
+(deftest hidden-table-serdes-import-over-unhidden-table-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                 :model/Table {table-id :id} {:db_id db-id :data_layer :hidden}]
+    (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))
+          unhide!   #(t2/update! :model/Table :id table-id {:data_layer :internal})
+          layer     #(t2/select-one-fn :data_layer :model/Table :id table-id)]
+      (testing "export carries data_layer and no visibility_type"
+        (is (=? {:data_layer :hidden} extracted))
+        (is (not (contains? extracted :visibility_type))))
+      (testing "import hides unhidden table"
+        (unhide!)
+        (serialization/load :model/Table [extracted])
+        (is (= :hidden (layer)))))))
+
+(deftest legacy-cruft-table-serdes-import-stays-hidden-test
+  (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                 :model/Table {table-id :id} {:db_id db-id :data_layer :hidden}
+                 :model/Table {visible-id :id} {:db_id db-id}]
+    (let [export-of #(first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id %)]))
+          legacy    (assoc (export-of table-id) :data_layer "internal" :visibility_type "cruft")
+          layer     #(t2/select-one-fn :data_layer :model/Table :id %)]
+      (testing "export with visibility_type and internal data_layer keeps hidden table hidden"
+        (serialization/load :model/Table [legacy])
+        (is (= :hidden (layer table-id))))
+      (testing "same export hides table that was un-hidden on target"
+        (t2/update! :model/Table :id table-id {:data_layer :internal})
+        (serialization/load :model/Table [legacy])
+        (is (= :hidden (layer table-id))))
+      (testing "export with null visibility_type keeps its data_layer"
+        (serialization/load :model/Table [(assoc (export-of visible-id) :visibility_type nil)])
+        (is (= :internal (layer visible-id)))))))
+
 (deftest curation-column-defaults-test
   (testing "a new table gets consistent non-null data_layer and data_authority defaults"
     (testing "via the model before-insert (the path sync uses)"
@@ -771,8 +818,8 @@
                        :values      [{:name       "raw-insert-probe"
                                       :db_id      db-id
                                       :active     true
-                                      :created_at :%now
-                                      :updated_at :%now}]})
+                                      :created_at [:now]
+                                      :updated_at [:now]}]})
         (is (=? {:data_layer :internal :data_authority :unconfigured}
                 (t2/select-one [:model/Table :data_layer :data_authority]
                                :name "raw-insert-probe" :db_id db-id)))))))

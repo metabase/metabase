@@ -447,12 +447,12 @@
                       (testing "Correct number fo tables updated by set-initial-table-sync-complete-for-db! in batches"
                         (is (= 2 @tables-updated)))))
                   (sync-fields-and-fks!))
-                (let [continent-id-field (t2/select-one :model/Field :%lower.name "id" :table_id (mt/id :continent))]
+                (let [continent-id-field (t2/select-one :model/Field :table_id (mt/id :continent) {:where [:= [:lower :name] "id"]})]
                   (is (= [{:name "continent_id", :semantic_type :type/FK, :fk_target_field_id (u/the-id continent-id-field)}
                           {:name "id",           :semantic_type :type/PK, :fk_target_field_id nil}
                           {:name "name",         :semantic_type nil,      :fk_target_field_id nil}]
                          (->> (t2/select [:model/Field
-                                          [:%lower.name :name]
+                                          [[:lower :name] :name]
                                           :semantic_type
                                           :fk_target_field_id]
                                          :table_id [:in (map :id tables)])
@@ -581,7 +581,7 @@
               (let [table-id       #(t2/select-one-pk :model/Table :db_id (u/the-id database) :name %)
                     active-by-name #(t2/select-fn->fn :name :active :model/Field :table_id (table-id %))]
                 (is (= expected (active-by-name visible)))
-                (mt/user-http-request :crowberto :put 200 (format "table/%d" (table-id hidden)) {:visibility_type "hidden"})
+                (mt/user-http-request :crowberto :put 200 (format "table/%d" (table-id hidden)) {:data_layer "hidden"})
                 (sync-metadata/sync-db-metadata! (:id database))
                 (is (= expected (active-by-name visible)))))))))))
 
@@ -849,6 +849,26 @@
           (is (= (:fields small) (:fields large)))
           (testing "and retires that column in every Table"
             (is (= [4 16] [(:check small) (:check large)]))))))))
+
+(deftest sync-fields-retire-failure-logs-once-test
+  (mt/test-driver :h2
+    (testing "when retiring dropped columns fails, one error is logged for the Table, not one per Field"
+      (do-with-h2-warehouse!
+       "sync_fields_retire_failure" 1
+       (fn [db-id spec]
+         (sync-tables! db-id spec)
+         (sync-fields/sync-fields! (driver.u/lib-database db-id))
+         (doseq [column ["A" "B" "C"]]
+           (jdbc/execute! spec [(format "ALTER TABLE T0 DROP COLUMN %s" column)]))
+         (let [update-fields! (mt/original-fn #'sync.updates/update-fields!)]
+           (mt/with-dynamic-fn-redefs [sync.updates/update-fields! (fn [rows & more]
+                                                                     (if (some #(false? (:active %)) rows)
+                                                                       (throw (java.sql.SQLException. "connection is closed"))
+                                                                       (apply update-fields! rows more)))]
+             (mt/with-log-messages-for-level [messages [metabase.sync.util :warn]]
+               (sync-fields/sync-fields! (driver.u/lib-database db-id))
+               (is (= 1 (count (filter #(re-find #"Error retiring" (:message %)) (messages)))))
+               (is (some #(re-find #"Error retiring 3 Fields" (:message %)) (messages)))))))))))
 
 (deftest sync-reactivated-tables-statement-count-test
   (mt/test-driver :h2

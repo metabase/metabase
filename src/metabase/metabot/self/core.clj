@@ -111,7 +111,7 @@
    [:data-parts        {:optional true} [:sequential DataPart]]
    [:non-terminal?     {:optional true} :boolean]
    [:error             {:optional true} [:map {:closed true}
-                                         [:class        [:enum :validation :recoverable :unrecoverable]]
+                                         [:class        ::tools.error/error-class]
                                          [:code         :keyword]
                                          [:user-message {:optional true} :string]]]])
 

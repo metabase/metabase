@@ -48,7 +48,7 @@
    [:user_id                     {:optional true} [:maybe :int]]
    [:model                       {:optional true} [:maybe [:or :keyword :string]]]
    [:model_id                    {:optional true} [:maybe :int]]
-   [:timestamp                   {:optional true} [:maybe [:or (ms/InstanceOfClass java.time.temporal.Temporal) :keyword]]]
+   [:timestamp                   {:optional true} [:maybe [:or (ms/InstanceOfClass java.time.temporal.Temporal) [:= [:now]]]]]
    [:metadata                    {:optional true} [:maybe [:map {:closed true}]]]
    [:has_access                  {:optional true} [:maybe :boolean]]
    [:hash                        {:optional true} [:maybe [:or bytes? :string]]]
@@ -135,8 +135,7 @@
   ;; this wrapper is so we can use Vars which Grouper normally doesn't allow.
   (let [f*      (fn [items]
                   (doseq [[scope scoped-items] (group-by ::scope (remove #{flush-sentinel} items))]
-                    (mdb/with-worktree-scope scope
-                      (f (mapv ::object scoped-items)))))
+                    (mdb/do-with-worktree-scope scope #(f (mapv ::object scoped-items)))))
         grouper (apply grouper/start! f* options)]
     {:f f, :grouper grouper}))
 

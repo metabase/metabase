@@ -388,14 +388,14 @@
     (mt/with-temporary-setting-values [security-center-health-check-results nil]
       (let [calls      (atom 0)
             background (fake-health-check
-                        :id      :read-only-connections
+                        :id      :supported-version
                         :refresh (fn []
                                    (swap! calls inc)
                                    {:message "The connection user can write"})
-                        :run     #(if-let [{:keys [message]} (health-checks/stored-result :read-only-connections)]
+                        :run     #(if-let [{:keys [message]} (health-checks/stored-result :supported-version)]
                                     [{:status :fail, :message message}]
                                     [{:status :unknown, :message "Not checked yet"}]))]
-        (with-redefs [health-checks/checks {:read-only-connections background}]
+        (with-redefs [health-checks/checks {:supported-version background}]
           (testing "GET reads the stored result and does not refresh"
             (is (=? {:checks [{:status "unknown", :items [{:message "Not checked yet"}]}]}
                     (mt/user-http-request :crowberto :get 200 "ee/security-center/health-checks")))

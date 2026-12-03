@@ -11,6 +11,8 @@ import type {
   SettingDefinition,
 } from "metabase-types/api";
 
+import { setupPropertiesEndpoints } from "./session";
+
 export function setupSettingsEndpoints(settings: SettingDefinition[]) {
   fetchMock.get("path:/api/setting", settings, { name: "settings-list" });
 }
@@ -117,4 +119,20 @@ export function setupGenerateRandomTokenEndpoint(token: string) {
 
 export function setupTimezonesEndpoint(timezones: string[]) {
   fetchMock.get("path:/api/setting/available-timezones", timezones);
+}
+
+/**
+ * PUT /api/setting/transforms-enabled. As the backend does, enabling
+ * transforms also completes the transforms setup, and later
+ * GET /api/session/properties requests return both settings as `true`.
+ */
+export function setupEnableTransformsEndpoint(settings: EnterpriseSettings) {
+  fetchMock.put("path:/api/setting/transforms-enabled", () => {
+    setupPropertiesEndpoints({
+      ...settings,
+      "transforms-enabled": true,
+      "transforms-setup-complete": true,
+    });
+    return 204;
+  });
 }

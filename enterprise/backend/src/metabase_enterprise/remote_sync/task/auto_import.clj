@@ -30,7 +30,8 @@
 
 (task/defjob AutoImport
   "Pulls the remote branch into a read-only instance."
-  {:saved-class "metabase_enterprise.remote_sync.task.import.AutoImport"}
+  {:saved-class "metabase_enterprise.remote_sync.task.import.AutoImport"
+   :worktree-scope :main}
   [_]
   (auto-import!))
 

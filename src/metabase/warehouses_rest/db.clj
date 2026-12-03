@@ -19,9 +19,9 @@
   (mdb/select-batched #(t2/select :model/Table
                                   :active          true
                                   :db_id           [:in %]
-                                  :visibility_type nil
-                                  {:order-by [[:%lower.schema :asc]
-                                              [:%lower.display_name :asc]]})
+                                  :data_layer [:not= :hidden]
+                                  {:order-by [[[:lower :schema] :asc]
+                                              [[:lower :display_name] :asc]]})
                       database-ids))
 
 (mu/defn active-visible-schemas-for-databases
@@ -30,7 +30,7 @@
   (mdb/select-batched #(t2/select [:model/Table :db_id :schema]
                                   :db_id           [:in %]
                                   :active          true
-                                  :visibility_type nil)
+                                  :data_layer [:not= :hidden])
                       database-ids))
 
 (mu/defn databases-where
@@ -62,7 +62,7 @@
                        (perms/visible-databases-filter-clause :id user-info {:perms/manage-database :yes})
                        (perms/visible-databases-filter-clause :id user-info {:perms/manage-table-metadata :yes})]]
                      base-where)]
-    (t2/select :model/Database {:order-by [:%lower.name :%lower.engine]
+    (t2/select :model/Database {:order-by [[[:lower :name]] [[:lower :engine]]]
                                 :where where})))
 
 (mu/defn database-exists?
@@ -90,9 +90,9 @@
   (t2/select [:model/Table :id :db_id :schema :name]
              {:where    [:and [:= :db_id database-id]
                          [:= :active true]
-                         [:like :%lower.name like-pattern]
-                         [:= :visibility_type nil]]
-              :order-by [[:%lower.name :asc]]
+                         [:like [:lower :name] like-pattern]
+                         [:not= :data_layer "hidden"]]
+              :order-by [[[:lower :name] :asc]]
               :limit    limit}))
 
 (defn- autocomplete-cards-search-clause
@@ -208,15 +208,14 @@
   (t2/select :model/Table :db_id database-id :active true))
 
 (mu/defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. When
-  `include-hidden?` is false, restricted to Tables with no `visibility_type` (a non-nil value means the Table is
-  hidden -- see [[metabase.warehouse-schema.models.table/visibility-types]])."
+  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
+  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
   [database-id     :- ::lib.schema.id/database
    include-hidden? :- :boolean]
   (let [clauses (cond-> []
-                  (not include-hidden?) (conj [:= :visibility_type nil]))]
+                  (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
     (t2/select-fn-set :schema :model/Table :db_id database-id :active true
-                      (merge {:order-by [[:%lower.schema :asc]]}
+                      (merge {:order-by [[[:lower :schema] :asc]]}
                              (when clauses
                                {:where (into [:and] clauses)})))))
 
@@ -238,12 +237,12 @@
              :db_id database-id
              :schema schema
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:order-by [[:display_name :asc]]}))
 
 (defn- card-usage-count-subquery
   [database-id model type-str]
-  ^:allow-subquery {:select [[:%count.* model]]
+  ^:allow-subquery {:select [[[:count :*] model]]
                     :from   [(t2/table-name :model/Card)]
                     :where  [:and
                              [:= :database_id database-id]
@@ -258,13 +257,13 @@
     :from   [[(card-usage-count-subquery database-id :question "question") :question]
              [(card-usage-count-subquery database-id :dataset "model") :dataset]
              [(card-usage-count-subquery database-id :metric "metric") :metric]
-             [^:allow-subquery {:select [[:%count.* :segment]]
+             [^:allow-subquery {:select [[[:count :*] :segment]]
                                 :from   [(t2/table-name :model/Segment)]
                                 :where  [:in :table_id ^:allow-subquery {:select [:id]
                                                                          :from   [(t2/table-name :model/Table)]
                                                                          :where  [:= :db_id database-id]}]}
               :segment]
-             [^:allow-subquery {:select [[:%count.* :transform]]
+             [^:allow-subquery {:select [[[:count :*] :transform]]
                                 :from   [(t2/table-name :model/Transform)]
                                 :where  [:or
                                          [:= :source_database_id database-id]

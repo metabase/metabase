@@ -107,6 +107,32 @@
             (is (= "Renamed remotely" (t2/select-one-fn :name :model/Card :id (:id card))))
             (is (not (t2/exists? :model/Card :id (:id gone))))))))))
 
+(deftest forced-pull-without-changes-reports-no-changes-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-only]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       _      {:name "First card" :collection_id (:id synced)}
+                     :model/Card       _      {:name "Second card" :collection_id (:id synced)}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)]
+          (testing "a forced pull of a branch that changed nothing reports no pulled changes, not the number of items"
+            (is (=? {:status :success :version v1 :outcome {:kind "pull-skipped"}}
+                    (remote-sync.tu/pull! url v1 {:force? true})))))))))
+
+(deftest pinned-positions-survive-push-and-pull-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced    {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card       card      {:name "Pinned card" :collection_id (:id synced) :collection_position 1}
+                     :model/Card       model     {:name "Pinned model" :type :model :collection_id (:id synced) :collection_position 2}
+                     :model/Dashboard  dashboard {:name "Pinned dashboard" :collection_id (:id synced) :collection_position 3}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)]
+          (t2/update! :model/Card :id [:in [(:id card) (:id model)]] {:collection_position nil})
+          (t2/update! :model/Dashboard :id (:id dashboard) {:collection_position nil})
+          (testing "a forced pull pins again what a push had pinned"
+            (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
+            (is (= [1 2] (mapv #(t2/select-one-fn :collection_position :model/Card :id (:id %)) [card model])))
+            (is (= 3 (t2/select-one-fn :collection_position :model/Dashboard :id (:id dashboard))))))))))
+
 (deftest pull-keeps-local-changes-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -190,3 +216,35 @@
             (t2/update! :model/Card :id (:id card) {:name "Renamed card"})
             (testing "a new entity is created and a changed one updated"
               (is (= #{["create" "New card"] ["update" "Renamed card"]} (changes))))))))))
+
+(deftest push-refuses-unsynced-goal-sources-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Collection unsynced {:name "Unsynced" :location "/"}
+                     :model/Card       source   {:name "Unsynced goal source" :collection_id (:id unsynced)}
+                     :model/Card       _        {:name                   "Synced chart"
+                                                 :collection_id          (:id synced)
+                                                 :display                :line
+                                                 :visualization_settings {:graph.show_goal  true
+                                                                          :graph.goal_value {:id     (:id source)
+                                                                                             :type   "card"
+                                                                                             :column "total"}}}]
+        (testing "a push fails, naming the goal source, when a synced chart's goal reads unsynced content"
+          (is (=? {:status :error :message #"Synced chart uses Card .+, which isn't synced\..*"}
+                  (remote-sync.tu/push! url nil))))))))
+
+(deftest push-refuses-unsynced-measure-goal-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced  {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Measure    measure {:name "Unsynced measure"}
+                     :model/Card       _       {:name                   "Synced chart"
+                                                :collection_id          (:id synced)
+                                                :display                :progress
+                                                :visualization_settings {:progress.goal {:id     (:id measure)
+                                                                                         :type   "measure"
+                                                                                         :column "count"}}}]
+        (testing "a push names a goal's measure that isn't synced"
+          (is (=? {:status :error :message #"Synced chart uses Measure .+, which isn't synced\..*"}
+                  (remote-sync.tu/push! url nil))))))))

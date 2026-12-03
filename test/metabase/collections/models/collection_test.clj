@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.audit-app.impl :as audit]
    [metabase.collections.db :as collections.db]
    [metabase.collections.models.collection :as collection]
@@ -19,6 +20,8 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -551,7 +554,7 @@
          (t2/delete! :model/Collection :name name#)))))
 
 (defn- nonexistent-collection-id []
-  (inc (or (:max (t2/select-one [:model/Collection [:%max.id :max]]))
+  (inc (or (:max (t2/select-one [:model/Collection [[:max :id] :max]]))
            0)))
 
 (deftest crud-validate-path-test
@@ -1587,6 +1590,18 @@
                "/collection/C/"}
              (group->perms [a b c] group))))))
 
+(deftest move-from-personal-to-impersonal-deeply-nested-test
+  (testing "Collections three levels below a Collection moved out of a Personal Collection get the new parent's perms"
+    (with-personal-and-impersonal-collections [group {[a b c d] :personal, [e] :root}]
+      (perms/grant-collection-readwrite-permissions! group e)
+      (collection/update-collections! [{:id (u/the-id a) :location (collection/children-location e)}] nil)
+      (is (= #{"/collection/A/"
+               "/collection/B/"
+               "/collection/C/"
+               "/collection/D/"
+               "/collection/E/"}
+             (group->perms [a b c d e] group))))))
+
 ;;; --------------------------------------------- Impersonal -> Personal ---------------------------------------------
 
 (deftest move-from-impersonal-to-personal-test
@@ -2460,3 +2475,18 @@
                                      (#'collection/root-collection-permission-at-least? root :read-and-write)])
                          roots)
                    (:values (hydrate 6))))))))))
+
+(deftest worktree-has-no-personal-collections-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (is (nil? (collection/user->personal-collection (mt/user->id :rasta))))
+        (is (not (t2/exists? :model/Collection :personal_owner_id (mt/user->id :rasta))))))))
+
+(deftest worktree-collections-get-no-permissions-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (remote-sync/ensure-built-ins!)
+        (let [[{collection-id :id}] (collection/create-collections! [{:name "Test Collection"}])]
+          (is (not (t2/exists? :model/Permissions :collection_id collection-id))))))))

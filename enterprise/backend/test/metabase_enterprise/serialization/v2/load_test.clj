@@ -1827,6 +1827,37 @@
             (serdes.load/load-metabase! ingestion)
             (is (true? (t2/select-one-fn :is_stub :model/Database :name "absent-db")))))))))
 
+(deftest import-card-on-missing-database-remaps-viz-settings-fields-test
+  (mt/with-empty-h2-app-db!
+    (ts/create! :model/User :first_name "Test" :last_name "User" :email "user@example.com")
+    (let [eid       "0123456789abcdef_0123"
+          field-ref ["bad-db" nil "CUSTOMERS" "STATE"]]
+      (serdes.load/load-metabase!
+       (ts/ingestion-in-memory
+        [{:serdes/meta   [{:model "Card" :id eid}]
+          :created_at    (t/instant)
+          :creator_id    "user@example.com"
+          :dataset_query {:lib/type :mbql/query :database "bad-db"
+                          :stages [{:lib/type :mbql.stage/mbql :source-table ["bad-db" nil "CUSTOMERS"]}]}
+          :display       :table
+          :entity_id     eid
+          :type          :question
+          :card_schema   24
+          :name          "Some card"
+          :visualization_settings
+          {:table.columns   [{:name "STATE" :fieldRef ["field" field-ref nil] :enabled true}]
+           :column_settings {(json/encode ["ref" ["field" field-ref nil]]) {:column_title "State"}}}}]))
+      (let [stub-db  (t2/select-one :model/Database :name "bad-db")
+            table    (t2/select-one :model/Table :db_id (:id stub-db) :name "CUSTOMERS")
+            field-id (t2/select-one-fn :id :model/Field :table_id (:id table) :name "STATE")
+            settings (t2/select-one-fn :visualization_settings :model/Card :entity_id eid)]
+        (testing "column order refers to the stub database field"
+          (is (=? [{:name "STATE" :fieldRef [:field field-id nil]}]
+                  (:table.columns settings))))
+        (testing "column settings key refers to the stub database field"
+          (is (= {(json/encode ["ref" ["field" field-id nil]]) {:column_title "State"}}
+                 (:column_settings settings))))))))
+
 (deftest card-with-snippet-test
   (let [db1s      (atom nil)
         table1s   (atom nil)
@@ -3183,6 +3214,46 @@
             (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
             (is (= 1 (t2/count :model/Metabot :entity_id @metabot-eid)))))))))
 
+(deftest metabot-prompt-reimport-with-another-model-test
+  (testing "reimporting a prompt whose exported model differs from the one the import derived keeps the derived one"
+    (let [serialized (atom nil)]
+      (ts/with-dbs [source-db dest-db]
+        (ts/with-db source-db
+          (let [db      (ts/create! :model/Database :name "my-db")
+                table   (ts/create! :model/Table :name "orders" :db_id (:id db))
+                _       (ts/create! :model/Field :name "id" :table_id (:id table))
+                user    (ts/create! :model/User :first_name "Tom" :last_name "Scholz" :email "tom@bost.on")
+                card    (ts/create! :model/Card
+                                    :collection_id nil
+                                    :creator_id    (:id user)
+                                    :name          "Orders Metric"
+                                    :type          :metric
+                                    :dataset_query (mbql5-query (:id db) (:id table))
+                                    :display       :scalar)
+                metabot (ts/create! :model/Metabot :name "Test Bot" :use_verified_content false)]
+            (ts/create! :model/MetabotPrompt
+                        :metabot_id (:id metabot)
+                        :card_id    (:id card)
+                        :model      :metric
+                        :prompt     "How many orders?")
+            ;; An export whose prompt model no longer matches its Card, as a stale prompt on the source gives. Prompts
+            ;; export nested under their Metabot.
+            (reset! serialized (mapv (fn [entity]
+                                       (cond-> entity
+                                         (= "Metabot" (-> entity :serdes/meta last :model))
+                                         (update :prompts (partial mapv #(assoc % :model "model")))))
+                                     (serdes.extract/extract {:include-h2? true, :include-metabot true})))
+            (is (=? [{:prompts [{:model "model"}]}]
+                    (filter #(= "Test Bot" (:name %)) @serialized)))))
+        (ts/with-db dest-db
+          (ts/create! :model/User :first_name "Tom" :last_name "Scholz" :email "tom@bost.on")
+          (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
+          (is (= :metric (t2/select-one-fn :model :model/MetabotPrompt :prompt "How many orders?")))
+          (testing "loading again succeeds"
+            (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
+            (is (=? [{:model :metric}]
+                    (t2/select :model/MetabotPrompt :prompt "How many orders?")))))))))
+
 (deftest channel-minimal-required-properties-test
   (testing "Channel deserialized with only: name, type, details"
     (let [serialized (atom nil)]
@@ -3485,6 +3556,110 @@
                     (is (= (:id data-dest) (:id data-after))))
                   (testing "permissions are unchanged after import"
                     (is (= perms-before perms-after))))))))))))
+
+(deftest dynamic-goals-round-trip-test
+  (testing "a card goal referencing another card round-trips onto the destination card's id"
+    (let [serialized (atom nil)
+          source1s   (atom nil)
+          card1s     (atom nil)]
+      (ts/with-dbs [source-db dest-db]
+        (ts/with-db source-db
+          (let [coll (ts/create! :model/Collection :name "Goals")]
+            (reset! source1s (ts/create! :model/Card :name "Target Revenue" :collection_id (:id coll)))
+            (reset! card1s   (ts/create! :model/Card
+                                         :name "Revenue"
+                                         :collection_id (:id coll)
+                                         :visualization_settings
+                                         {:graph.goal_value {:id (:id @source1s) :type "card" :column "total"}})))
+          (reset! serialized (into [] (serdes.extract/extract {:include-h2? true :no-settings true}))))
+        (let [exported-card (first (filter #(= "Revenue" (:name %)) (by-model @serialized "Card")))]
+          (testing "the exported goal carries the referenced card's entity id"
+            (is (= {:id (:entity_id @source1s) :type "card" :column "total"}
+                   (-> exported-card :visualization_settings :graph.goal_value))))
+          (testing "the referenced card is declared as a dependency"
+            (is (contains? (first (serialization/import-dependencies :model/Card [exported-card]))
+                           [:model/Card (:entity_id @source1s)]))))
+        (testing "loading remaps the goal onto the destination card's id"
+          (ts/with-db dest-db
+            ;; one filler per source card pushes every loaded card's id past the source's, so a goal id left raw
+            ;; can't land on the right card by coincidence
+            (dotimes [_ 2] (ts/create! :model/Card :name "Filler"))
+            (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
+            (let [source1d (t2/select-one :model/Card :name "Target Revenue")
+                  card1d   (t2/select-one :model/Card :name "Revenue")]
+              (is (not= (:id @source1s) (:id source1d)))
+              (is (= {:id (:id source1d) :type "card" :column "total"}
+                     (:graph.goal_value (:visualization_settings card1d)))))))))))
+
+(deftest card-dynamic-goal-round-trip-test
+  ;; root-collection cards: a card-targeted export doesn't carry the card's collection
+  (testing "exporting a card brings along the card its goal reads from"
+    (let [serialized (atom nil)]
+      (ts/with-dbs [source-db dest-db]
+        (ts/with-db source-db
+          (let [source (ts/create! :model/Card :name "Target Revenue")
+                card   (ts/create! :model/Card
+                                   :name "Revenue"
+                                   :visualization_settings
+                                   {:graph.goal_value {:id (:id source) :type "card" :column "total"}})]
+            (reset! serialized (into [] (serdes.extract/extract {:targets       [[:model/Card (:id card)]]
+                                                                 :include-h2?   true
+                                                                 :no-settings   true
+                                                                 :no-data-model true
+                                                                 :no-transforms true})))))
+        (testing "loading remaps the goal onto the imported source card's id"
+          (ts/with-db dest-db
+            ;; push loaded ids past the source's so a goal id left raw can't land on the right card by coincidence
+            (dotimes [_ 2] (ts/create! :model/Card :name "Filler"))
+            (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
+            (let [source-d (t2/select-one :model/Card :name "Target Revenue")]
+              (is (pos-int? (:id source-d)))
+              (is (= {:id (:id source-d) :type "card" :column "total"}
+                     (:graph.goal_value (:visualization_settings
+                                         (t2/select-one :model/Card :name "Revenue"))))))))))))
+
+(deftest visualizer-dashcard-dynamic-goals-round-trip-test
+  (testing "a goal nested in a visualizer dashcard round-trips onto the destination card's id"
+    (let [serialized (atom nil)
+          source1s   (atom nil)
+          goal       (fn [card] {:id (:id card) :type "card" :column "total"})
+          nested     (fn [dashcard] (get-in dashcard [:visualization_settings :visualization :settings]))]
+      (ts/with-dbs [source-db dest-db]
+        (ts/with-db source-db
+          (let [coll  (ts/create! :model/Collection :name "Goals")
+                card1 (ts/create! :model/Card :name "Revenue" :collection_id (:id coll))
+                dash1 (ts/create! :model/Dashboard :name "Viz goal" :collection_id (:id coll))]
+            (reset! source1s (ts/create! :model/Card :name "Target Revenue" :collection_id (:id coll)))
+            (ts/create! :model/DashboardCard
+                        :dashboard_id (:id dash1)
+                        :card_id      (:id card1)
+                        :visualization_settings
+                        {:visualization {:display             "line"
+                                         :columnValuesMapping {:COLUMN_1 [{:sourceId     (str "card:" (:id card1))
+                                                                           :originalName "TOTAL"
+                                                                           :name         "COLUMN_1"}]}
+                                         :settings            {:graph.show_goal  true
+                                                               :graph.goal_value (goal @source1s)}}}))
+          (reset! serialized (into [] (serdes.extract/extract {:include-h2? true :no-settings true}))))
+        (let [exported-dash (first (filter #(= "Viz goal" (:name %)) (by-model @serialized "Dashboard")))]
+          (testing "the exported goal carries the referenced card's entity id"
+            (is (= {:id (:entity_id @source1s) :type "card" :column "total"}
+                   (-> exported-dash :dashcards first nested :graph.goal_value))))
+          (testing "the referenced card is declared as a dependency"
+            (is (contains? (first (serialization/import-dependencies :model/Dashboard [exported-dash]))
+                           [:model/Card (:entity_id @source1s)]))))
+        (testing "loading remaps the goal onto the destination card's id"
+          (ts/with-db dest-db
+            ;; one filler per source card pushes every loaded card's id past the source's, so a goal id left raw
+            ;; can't land on the right card by coincidence
+            (dotimes [_ 2] (ts/create! :model/Card :name "Filler"))
+            (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
+            (let [source1d (t2/select-one :model/Card :name "Target Revenue")
+                  dash1d   (t2/select-one :model/Dashboard :name "Viz goal")]
+              (is (not= (:id @source1s) (:id source1d)))
+              (is (= (goal source1d)
+                     (:graph.goal_value (nested (t2/select-one :model/DashboardCard
+                                                               :dashboard_id (:id dash1d)))))))))))))
 
 (deftest glossary-round-trip-test
   (let [serialized (atom nil)

@@ -3,6 +3,8 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
@@ -12,6 +14,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -2551,3 +2554,19 @@
                                                           :direction "downstream")))
                                #(t2/update! (t2/table-name :model/Transform) {:table_dependencies nil}))]
                (is (= few many))))))))))
+
+(deftest run-transform-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:transforms-basic}
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Transform {transform-id :id} {}]
+                (let [opts (worktree.tu/worktree-request-options worktree-id)]
+                  (testing "worktree transform is read and cannot be run"
+                    (is (=? {:id transform-id :can_execute false}
+                            (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
+                  (testing "run in worktree is refused and starts nothing"
+                    (mt/user-http-request :crowberto :post 403 (format "transform/%d/run" transform-id) opts)
+                    (is (not (t2/exists? :model/TransformRun :transform_id transform-id)))))))))))))

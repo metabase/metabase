@@ -5,14 +5,17 @@ import { setupJestCanvasMock } from "jest-canvas-mock";
 import _ from "underscore";
 
 import {
+  setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
   setupCollectionItemsEndpoint,
   setupFieldValuesEndpoint,
   setupLastDownloadFormatEndpoints,
+  setupMostRecentlyViewedDashboard,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
 import {
+  type TestRouter,
   act,
   renderHook,
   screen,
@@ -37,8 +40,10 @@ import {
   createMockCard,
   createMockCardQueryMetadata,
   createMockCollection,
+  createMockCollectionItem,
   createMockCollectionItemFromCollection,
   createMockColumn,
+  createMockDashboard,
   createMockDataset,
   createMockDatasetData,
   createMockUnsavedCard,
@@ -51,8 +56,10 @@ import {
   PRODUCTS_ID,
   PRODUCT_CATEGORY_VALUES,
   PRODUCT_VENDOR_VALUES,
+  SAMPLE_DB_ID,
   createOrdersCreatedAtDatasetColumn,
   createOrdersIdDatasetColumn,
+  createOrdersTableDatasetColumns,
   createPeopleStateDatasetColumn,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
@@ -71,8 +78,11 @@ import {
   TEST_TIME_SERIES_WITH_CUSTOM_DATE_BREAKOUT_CARD,
   TEST_TIME_SERIES_WITH_DATE_BREAKOUT_CARD,
   TEST_UNSAVED_STRUCTURED_CARD,
+  saveQuestion,
   setup,
+  triggerNotebookQueryChange,
   waitForFaviconReady,
+  waitForQueryToFinish,
   waitForSaveToBeEnabled,
 } from "./test-utils";
 
@@ -115,6 +125,142 @@ describe("QueryBuilder", () => {
         });
 
         expect(screen.getByDisplayValue(TEST_CARD.name)).toBeInTheDocument();
+      });
+
+      describe("visualizing a just-saved question from the notebook (metabase#13470)", () => {
+        mockGetBoundingClientRect();
+
+        const ORDERS_DATASET = createMockDataset({
+          data: createMockDatasetData({
+            cols: [
+              createOrdersIdDatasetColumn(),
+              createOrdersCreatedAtDatasetColumn(),
+            ],
+            rows: [
+              [1, "2027-11-17T10:00:00Z"],
+              [2, "2027-11-18T10:00:00Z"],
+            ],
+          }),
+          row_count: 2,
+        });
+
+        /**
+         * Saves a new question through the save modal, as the user would,
+         * then opens its notebook.
+         */
+        async function saveAndOpenNotebook() {
+          const { router, store } = await setup({
+            card: TEST_UNSAVED_STRUCTURED_CARD,
+            dataset: ORDERS_DATASET,
+          });
+          const savedCard = createMockCard({
+            id: 1,
+            name: "Orders",
+            dataset_query: TEST_UNSAVED_STRUCTURED_CARD.dataset_query,
+          });
+          setupCardsEndpoints([savedCard]);
+          setupCardQueryMetadataEndpoint(
+            savedCard,
+            createMockCardQueryMetadata({
+              databases: [createSampleDatabase()],
+            }),
+          );
+          setupCardQueryEndpoints(savedCard, ORDERS_DATASET);
+
+          await saveQuestion();
+          expect(
+            fetchMock.callHistory.called("card-create", { method: "POST" }),
+          ).toBe(true);
+          await waitFor(() =>
+            expect(router.location.pathname).toMatch(/^\/question\/1-/),
+          );
+
+          await userEvent.click(screen.getByTestId("notebook-button"));
+          await waitFor(() =>
+            expect(router.location.pathname).toContain("/notebook"),
+          );
+          return { router, store };
+        }
+
+        async function visualize(
+          store: Parameters<typeof waitForQueryToFinish>[0],
+        ) {
+          await userEvent.click(
+            await screen.findByRole("button", { name: "Visualize" }),
+          );
+          expect(await screen.findByTestId("table-root")).toBeInTheDocument();
+          await waitForQueryToFinish(store);
+        }
+
+        it("does not offer to save the question when nothing changed", async () => {
+          const { router, store } = await saveAndOpenNotebook();
+
+          await visualize(store);
+
+          expect(router.location.pathname).not.toContain("/notebook");
+          expect(
+            within(screen.getByTestId("qb-header")).queryByRole("button", {
+              name: "Save",
+            }),
+          ).not.toBeInTheDocument();
+        });
+
+        it("offers to save the question after a change", async () => {
+          const { router, store } = await saveAndOpenNotebook();
+
+          await triggerNotebookQueryChange();
+          await visualize(store);
+
+          expect(router.location.pathname).not.toContain("/notebook");
+          expect(
+            within(screen.getByTestId("qb-header")).getByRole("button", {
+              name: "Save",
+            }),
+          ).toBeInTheDocument();
+        });
+      });
+
+      describe("data step", () => {
+        mockGetBoundingClientRect({ width: 3000, height: 1000 });
+
+        it("shows the source table of a saved question in the data step", async () => {
+          const card = createMockCard({
+            id: 2,
+            name: "Orders, Count",
+            type: "question",
+            dataset_query: Lib.toJsQuery(
+              Lib.createTestQuery(SAMPLE_PROVIDER, {
+                stages: [
+                  {
+                    source: { type: "table", id: ORDERS_ID },
+                    aggregations: [
+                      { type: "operator", operator: "count", args: [] },
+                    ],
+                  },
+                ],
+              }),
+            ),
+          });
+          await setup({
+            card,
+            initialRoute: `/question/${card.id}/notebook`,
+          });
+
+          const dataStep = await screen.findByTestId("data-step-cell");
+          expect(dataStep).toHaveTextContent(/^Orders$/);
+          await userEvent.click(within(dataStep).getByText("Orders"));
+
+          const miniPicker = await screen.findByTestId("mini-picker");
+          expect(
+            await within(miniPicker).findByTestId("mini-picker-header"),
+          ).toHaveTextContent("Sample Database");
+          expect(
+            await within(miniPicker).findByText("Orders"),
+          ).toBeInTheDocument();
+          expect(
+            await within(miniPicker).findByText("Products"),
+          ).toBeInTheDocument();
+        });
       });
 
       it("renders the notebook of a question whose custom column references a missing field (metabase#28221)", async () => {
@@ -306,6 +452,36 @@ describe("QueryBuilder", () => {
 
       response.resolve(new Response(JSON.stringify({}), { status: 500 }));
       await waitFor(() => expect(document.title).toBe("Question · Metabase"));
+    });
+
+    describe("opening a saved source at its URL", () => {
+      it.each([
+        {
+          title: "a saved question",
+          card: createMockCard({
+            id: 2,
+            name: "Orders, Count",
+            type: "question",
+            dataset_query: TEST_CARD.dataset_query,
+          }),
+          route: "/question/2-orders-count",
+        },
+        {
+          title: "a native question",
+          card: { ...TEST_NATIVE_CARD, id: 3, name: "Native source" },
+          route: "/question/3-native-source",
+        },
+      ])("opens $title without unsaved changes", async ({ card, route }) => {
+        await setup({
+          card,
+          dataset: createMockDataset({ running_time: 123 }),
+          initialRoute: route,
+        });
+
+        expect(await screen.findByDisplayValue(card.name)).toBeInTheDocument();
+        expect(await screen.findByTestId("execution-time")).toBeInTheDocument();
+        expect(screen.queryByTestId("qb-save-button")).not.toBeInTheDocument();
+      });
     });
 
     describe("query execution time", () => {
@@ -511,6 +687,175 @@ describe("QueryBuilder", () => {
       });
       expect(await screen.findByDisplayValue("Custom")).toBeInTheDocument();
     });
+
+    const ORDERS_DATASET = createMockDataset({
+      database_id: SAMPLE_DB_ID,
+      status: "completed",
+      row_count: 1,
+      data: createMockDatasetData({
+        cols: createOrdersTableDatasetColumns(),
+        rows: [
+          [2, 1871, 123, 110.93, 6.1, 117.03, null, "2025-01-02T00:00:00Z", 3],
+        ],
+      }),
+    });
+
+    /**
+     * Saves a new question to "Our analytics" and opens the "add to a
+     * dashboard" modal from the toast, with a dashboard picked in it.
+     */
+    const saveAndPickDashboard = async () => {
+      const rootCollection = createMockCollection({
+        id: "root",
+        name: "Our analytics",
+        can_write: true,
+      });
+      const dashboardId = 10;
+      const dashboard = createMockDashboard({
+        id: dashboardId,
+        name: "Orders in a dashboard",
+      });
+      const { router } = await setup({
+        card: TEST_UNSAVED_STRUCTURED_CARD,
+        collections: [rootCollection, TEST_COLLECTION],
+        dataset: ORDERS_DATASET,
+        withUndos: true,
+      });
+      setupCollectionItemsEndpoint({
+        collection: { id: "root" },
+        collectionItems: [
+          createMockCollectionItemFromCollection({
+            ...TEST_COLLECTION,
+            can_write: true,
+            here: ["collection"],
+          }),
+          createMockCollectionItem({
+            id: dashboardId,
+            name: dashboard.name,
+            model: "dashboard",
+            can_write: true,
+          }),
+        ],
+      });
+      setupCollectionItemsEndpoint({
+        collection: TEST_COLLECTION,
+        collectionItems: [],
+      });
+      fetchMock.get(`path:/api/dashboard/${dashboard.id}`, dashboard);
+      setupMostRecentlyViewedDashboard();
+      const savedCard = createMockCard({
+        id: 1,
+        name: "Orders",
+        collection_id: null,
+        dataset_query: TEST_UNSAVED_STRUCTURED_CARD.dataset_query,
+      });
+      setupCardsEndpoints([savedCard]);
+      setupCardQueryMetadataEndpoint(
+        savedCard,
+        createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
+      );
+
+      await waitForSaveToBeEnabled();
+      await userEvent.click(screen.getByText("Save"));
+      const saveModal = await screen.findByTestId("save-question-modal");
+      await userEvent.click(
+        within(saveModal).getByLabelText(/Where do you want to save this/),
+      );
+      const collectionPicker = await screen.findByTestId("entity-picker-modal");
+      await userEvent.click(
+        await within(collectionPicker).findByText("Our analytics"),
+      );
+      await userEvent.click(
+        within(collectionPicker).getByRole("button", {
+          name: "Select this collection",
+        }),
+      );
+      await userEvent.click(
+        within(saveModal).getByRole("button", { name: "Save" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("save-question-modal"),
+        ).not.toBeInTheDocument(),
+      );
+      const createCall = checkNotNull(
+        fetchMock.callHistory.lastCall("card-create"),
+      );
+      expect(JSON.parse(String(createCall.options.body))).toMatchObject({
+        name: "Orders",
+        collection_id: null,
+      });
+
+      const toast = await screen.findByTestId("toast-undo");
+      expect(within(toast).getByText("Saved")).toBeInTheDocument();
+      await userEvent.click(
+        within(toast).getByRole("button", { name: /Add this to a dashboard/ }),
+      );
+      const dashboardPicker = await screen.findByTestId("entity-picker-modal");
+      await userEvent.click(
+        await within(dashboardPicker).findByText("Our analytics"),
+      );
+      await userEvent.click(
+        await within(dashboardPicker).findByText("Orders in a dashboard"),
+      );
+      return { router, dashboardPicker };
+    };
+
+    /** Leaves the query builder, then opens the Orders table in it again */
+    const navigateAwayAndBack = async (router: TestRouter) => {
+      act(() => router.navigate("/redirect"));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("query-builder-root"),
+        ).not.toBeInTheDocument(),
+      );
+      act(() =>
+        router.navigate(
+          `/question#${serializeCardForUrl(TEST_UNSAVED_STRUCTURED_CARD)}`,
+        ),
+      );
+      expect(
+        await screen.findByTestId("query-visualization-root"),
+      ).toBeInTheDocument();
+      // a new question, not the saved one
+      expect(screen.getByTestId("qb-save-button")).toBeInTheDocument();
+      // let the run of the reopened question end, then look at its table
+      await act(() => fetchMock.callHistory.flush(true));
+      const table = await screen.findByTestId("table-root");
+      expect(table).toBeVisible();
+      expect(
+        within(table).getByRole("columnheader", { name: "User ID" }),
+      ).toBeInTheDocument();
+      expect(within(table).getByText("1871")).toBeInTheDocument();
+    };
+
+    it("should not show the 'add to a dashboard' modal again after it was canceled and the user navigated away", async () => {
+      const { router, dashboardPicker } = await saveAndPickDashboard();
+      await userEvent.click(
+        within(dashboardPicker).getByRole("button", { name: "Cancel" }),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("entity-picker-modal"),
+        ).not.toBeInTheDocument(),
+      );
+
+      await navigateAwayAndBack(router);
+      expect(
+        screen.queryByTestId("entity-picker-modal"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("should close the 'add to a dashboard' modal when the user navigates away while it is open", async () => {
+      const { router } = await saveAndPickDashboard();
+
+      await navigateAwayAndBack(router);
+      expect(
+        screen.queryByTestId("entity-picker-modal"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
   });
 
   describe("archived question", () => {
@@ -576,7 +921,7 @@ describe("QueryBuilder", () => {
     // But native queries won't run the query on first load, we need to manually
     // click the run button, but our mock `NativeQueryEditor` doesn't have a run
     // button wired up, and it's quite hard to do so (I've tried).
-    // So I test that case in Cypress in `28834-modified-native-question.cy.spec.js` instead.
+    // So that case is tested in Cypress by "issue 10803" in `downloads.cy.spec.ts` instead.
 
     it("should allow downloading results for a native query", async () => {
       fetchMock.post(`path:/api/card/${TEST_NATIVE_CARD.id}/query/csv`, {});
@@ -609,48 +954,58 @@ describe("QueryBuilder", () => {
       ).toHaveLength(1);
     });
 
-    it("should allow downloading results for a native query using the current result even the query has changed but not rerun (metabase#28834)", async () => {
-      fetchMock.post("path:/api/dataset/csv", {});
-      await setup({
-        card: TEST_NATIVE_CARD,
-        dataset: TEST_NATIVE_CARD_DATASET,
-      });
+    it.each(["csv", "xlsx"])(
+      "should allow downloading %s results for a native query using the current result even the query has changed but not rerun (metabase#28834)",
+      async (format) => {
+        fetchMock.post(`path:/api/dataset/${format}`, {});
+        await setup({
+          card: TEST_NATIVE_CARD,
+          dataset: TEST_NATIVE_CARD_DATASET,
+        });
 
-      const container = screen.getByTestId("test-container");
+        const container = screen.getByTestId("test-container");
 
-      await waitForFaviconReady(container);
+        await waitForFaviconReady(container);
 
-      const inputArea = within(
-        screen.getByTestId("mock-native-query-editor"),
-      ).getByRole("textbox");
+        const inputArea = within(
+          screen.getByTestId("mock-native-query-editor"),
+        ).getByRole("textbox");
 
-      await userEvent.click(inputArea);
-      await userEvent.type(inputArea, " union SELECT 2");
+        await userEvent.click(inputArea);
+        await userEvent.type(inputArea, " union SELECT 2");
 
-      await userEvent.tab();
+        await userEvent.tab();
 
-      expect(inputArea).toHaveValue("SELECT 1 union SELECT 2");
+        expect(inputArea).toHaveValue("SELECT 1 union SELECT 2");
 
-      await userEvent.click(
-        screen.getByTestId("question-results-download-button"),
-      );
-      await userEvent.click(await screen.findByLabelText(".csv"));
-      await userEvent.click(
-        await screen.findByTestId("download-results-button"),
-      );
+        await userEvent.click(
+          screen.getByTestId("question-results-download-button"),
+        );
+        await userEvent.click(await screen.findByLabelText(`.${format}`));
+        await userEvent.click(
+          await screen.findByTestId("download-results-button"),
+        );
 
-      const calls = fetchMock.callHistory.calls("path:/api/dataset/csv");
-      const lastCall = calls[calls.length - 1];
-      const body = await Promise.resolve(lastCall.options?.body);
-      // Unjustified type cast. FIXME
-      const urlSearchParams = new URLSearchParams(body as string);
-      expect(lastCall.url).toEqual(expect.stringContaining("/api/dataset/csv"));
-      const query =
-        urlSearchParams instanceof URLSearchParams
-          ? JSON.parse(urlSearchParams.get("query") ?? "{}")
-          : {};
-      expect(query).toMatchObject({ stages: [{ native: "SELECT 1" }] });
-    });
+        await waitFor(() =>
+          expect(
+            fetchMock.callHistory.calls(`path:/api/dataset/${format}`),
+          ).toHaveLength(1),
+        );
+        const [lastCall] = fetchMock.callHistory.calls(
+          `path:/api/dataset/${format}`,
+        );
+        const body = await Promise.resolve(lastCall.options?.body);
+        const urlSearchParams = new URLSearchParams(String(body));
+        expect(lastCall.url).toEqual(
+          expect.stringContaining(`/api/dataset/${format}`),
+        );
+        const query =
+          urlSearchParams instanceof URLSearchParams
+            ? JSON.parse(urlSearchParams.get("query") ?? "{}")
+            : {};
+        expect(query).toMatchObject({ stages: [{ native: "SELECT 1" }] });
+      },
+    );
   });
 
   describe("column header drills", () => {
@@ -792,6 +1147,119 @@ describe("QueryBuilder", () => {
         ],
       });
     });
+  });
+
+  describe("filter pills and the filter picker", () => {
+    it("should show the values and the operators of a between filter when its pill is clicked (metabase#14726)", async () => {
+      const card = createMockUnsavedCard({
+        display: "table",
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [
+              {
+                source: { type: "table", id: ORDERS_ID },
+                filters: [
+                  {
+                    type: "operator",
+                    operator: "between",
+                    args: [
+                      { type: "column", name: "ID" },
+                      { type: "literal", value: 96 },
+                      { type: "literal", value: 97 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        ),
+      });
+      await setup({ card });
+
+      const filtersPanel = await screen.findByTestId("qb-filters-panel");
+      await userEvent.click(
+        within(filtersPanel).getByText("ID is between 96 and 97"),
+      );
+      const popover = await screen.findByRole("dialog");
+      expect(within(popover).getByDisplayValue("96")).toBeInTheDocument();
+      expect(within(popover).getByDisplayValue("97")).toBeInTheDocument();
+
+      await userEvent.click(within(popover).getByText("Between"));
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).getByText("Is not")).toBeInTheDocument();
+      expect(within(menu).getByText("Greater than")).toBeInTheDocument();
+      expect(within(menu).getByText("Less than")).toBeInTheDocument();
+    });
+
+    it.each([
+      {
+        issue: "metabase#21973",
+        tableId: PEOPLE_ID,
+        operator: "max" as const,
+        columnName: "NAME",
+        breakoutName: "SOURCE",
+        aggregationName: "Max of Name",
+        filterOperator: "Starts with",
+      },
+      {
+        issue: "metabase#22154",
+        tableId: PRODUCTS_ID,
+        operator: "min" as const,
+        columnName: "VENDOR",
+        breakoutName: "CATEGORY",
+        aggregationName: "Min of Vendor",
+        filterOperator: "Ends with",
+      },
+    ])(
+      "should filter $aggregationName as text ($issue)",
+      async ({
+        tableId,
+        operator,
+        columnName,
+        breakoutName,
+        aggregationName,
+        filterOperator,
+      }) => {
+        const card = createMockUnsavedCard({
+          display: "table",
+          dataset_query: Lib.toJsQuery(
+            Lib.createTestQuery(SAMPLE_PROVIDER, {
+              stages: [
+                {
+                  source: { type: "table", id: tableId },
+                  aggregations: [
+                    {
+                      type: "operator",
+                      operator,
+                      args: [{ type: "column", name: columnName }],
+                    },
+                  ],
+                  breakouts: [{ type: "column", name: breakoutName }],
+                },
+              ],
+            }),
+          ),
+        });
+        await setup({ card });
+
+        await userEvent.click(
+          await screen.findByTestId("question-filter-header"),
+        );
+        const popover = await screen.findByRole("dialog");
+        await userEvent.click(within(popover).getByText("Summaries"));
+        await userEvent.click(within(popover).getByText(aggregationName));
+        await userEvent.click(
+          await within(popover).findByLabelText("Filter operator"),
+        );
+        await userEvent.click(
+          within(await screen.findByRole("menu")).getByText(filterOperator),
+        );
+
+        expect(
+          await within(popover).findByPlaceholderText("Enter some text"),
+        ).toBeInTheDocument();
+      },
+    );
   });
 
   describe("filtering from the header and going back", () => {
@@ -1019,260 +1487,6 @@ describe("QueryBuilder", () => {
       expect(
         screen.queryByRole("columnheader", { name: /Count/ }),
       ).not.toBeInTheDocument();
-    });
-  });
-
-  describe("new column shortcuts in the data view", () => {
-    const SERIES_COLOR = "#F2A86F";
-    const LINE_CARD = createMockCard({
-      id: 3,
-      name: "Orders by month",
-      display: "line",
-      dataset_query: Lib.toJsQuery(
-        Lib.createTestQuery(SAMPLE_PROVIDER, {
-          stages: [
-            {
-              source: { type: "table", id: ORDERS_ID },
-              aggregations: [{ type: "operator", operator: "count", args: [] }],
-              breakouts: [
-                { type: "column", name: "CREATED_AT", unit: "month" },
-              ],
-            },
-          ],
-        }),
-      ),
-      visualization_settings: {
-        "graph.metrics": ["count"],
-        "graph.dimensions": ["CREATED_AT"],
-        // a setting that differs from the default, so that the chart shows
-        // whether the saved settings were kept
-        series_settings: { count: { color: SERIES_COLOR } },
-      },
-    });
-
-    const CREATED_AT_MONTH_COLUMN = createOrdersCreatedAtDatasetColumn({
-      display_name: "Created At: Month",
-      source: "breakout",
-      unit: "month",
-      field_ref: ["field", ORDERS.CREATED_AT, { "temporal-unit": "month" }],
-    });
-
-    const COUNT_COLUMN = createMockColumn({
-      name: "count",
-      display_name: "Count",
-      base_type: "type/BigInteger",
-      effective_type: "type/BigInteger",
-      semantic_type: "type/Quantity",
-      source: "aggregation",
-      field_ref: ["aggregation", 0],
-    });
-
-    const createExpressionColumn = (name: string, baseType: string) =>
-      createMockColumn({
-        id: undefined,
-        table_id: undefined,
-        name,
-        display_name: name,
-        base_type: baseType,
-        effective_type: baseType,
-        source: "fields",
-        field_ref: ["expression", name],
-      });
-
-    const ROWS = [
-      ["2026-01-01T00:00:00Z", 10],
-      ["2026-02-01T00:00:00Z", 20],
-      ["2026-03-01T00:00:00Z", 30],
-    ];
-
-    const LINE_DATASET = createMockDataset({
-      data: createMockDatasetData({
-        cols: [CREATED_AT_MONTH_COLUMN, COUNT_COLUMN],
-        rows: ROWS,
-      }),
-      row_count: ROWS.length,
-    });
-
-    // the shortcuts add a stage, and the query processor returns the columns
-    // of the first stage as fields of the second one
-    const createSecondStageDataset = (
-      expressionColumns: ReturnType<typeof createExpressionColumn>[],
-      expressionValues: (rowIndex: number) => (string | number)[],
-    ) =>
-      createMockDataset({
-        data: createMockDatasetData({
-          cols: [
-            {
-              ...CREATED_AT_MONTH_COLUMN,
-              source: "fields",
-              field_ref: [
-                "field",
-                "CREATED_AT",
-                { "base-type": "type/DateTime", "temporal-unit": "month" },
-              ],
-            },
-            {
-              ...COUNT_COLUMN,
-              source: "fields",
-              field_ref: ["field", "count", { "base-type": "type/BigInteger" }],
-            },
-            ...expressionColumns,
-          ],
-          rows: ROWS.map((row, index) => [...row, ...expressionValues(index)]),
-        }),
-        row_count: ROWS.length,
-      });
-
-    const getRunBodies = () =>
-      fetchMock.callHistory
-        .calls("path:/api/dataset", { method: "POST" })
-        .map((call) => JSON.parse(String(call.options.body)));
-
-    const isExtractRun = (body: string) =>
-      body.includes('"get-year"') && !body.includes('"concat"');
-    const isCombineRun = (body: string) =>
-      body.includes('"get-year"') && body.includes('"concat"');
-
-    mockGetBoundingClientRect({ width: 1000, height: 800 });
-
-    let documentHiddenSpy: jest.SpyInstance | undefined;
-
-    beforeEach(() => {
-      // A finished run resets the favicon 3 seconds later, unless the page is
-      // hidden. The steps here take longer than that, and the reset would
-      // update the page outside of act().
-      documentHiddenSpy = jest
-        .spyOn(document, "hidden", "get")
-        .mockReturnValue(true);
-    });
-
-    afterEach(() => {
-      documentHiddenSpy?.mockRestore();
-    });
-
-    it("should keep the chart settings after adding columns from the data view (metabase#43294)", async () => {
-      await setup({ card: LINE_CARD, dataset: LINE_DATASET });
-      const yearColumn = createExpressionColumn("Year", "type/Integer");
-      const combinedColumn = createExpressionColumn(
-        "Combined Created At: Month, Count",
-        "type/Text",
-      );
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call: CallLog) => {
-          const body = String(call.options.body);
-          if (isCombineRun(body)) {
-            return createSecondStageDataset(
-              [yearColumn, combinedColumn],
-              (index) => [2026, `${ROWS[index][0]} ${ROWS[index][1]}`],
-            );
-          }
-          if (isExtractRun(body)) {
-            return createSecondStageDataset([yearColumn], () => [2026]);
-          }
-          return { status: 400, body: { message: "unexpected query" } };
-        },
-      });
-
-      await userEvent.click(screen.getByLabelText("Switch to data"));
-
-      await userEvent.click(
-        await screen.findByRole("button", { name: "Add column" }),
-      );
-      await userEvent.click(await screen.findByText("Extract part of column"));
-      const extractPopover = await screen.findByRole("dialog");
-      await userEvent.click(
-        await within(extractPopover).findByText("Created At: Month"),
-      );
-      await userEvent.click(await within(extractPopover).findByText("Year"));
-
-      expect(
-        await screen.findByRole("columnheader", { name: "Year" }),
-      ).toBeInTheDocument();
-      expect(getRunBodies()).toHaveLength(1);
-      expect(getRunBodies()[0]).toMatchObject({
-        stages: [
-          {
-            "source-table": ORDERS_ID,
-            aggregation: [["count", expect.anything()]],
-            breakout: [
-              [
-                "field",
-                expect.objectContaining({ "temporal-unit": "month" }),
-                ORDERS.CREATED_AT,
-              ],
-            ],
-          },
-          {
-            expressions: [
-              [
-                "get-year",
-                { "lib/expression-name": "Year" },
-                [
-                  "field",
-                  expect.objectContaining({
-                    "inherited-temporal-unit": "month",
-                  }),
-                  "CREATED_AT",
-                ],
-              ],
-            ],
-          },
-        ],
-      });
-
-      await userEvent.click(screen.getByRole("button", { name: "Add column" }));
-      await userEvent.click(await screen.findByText("Combine columns"));
-      await userEvent.click(
-        within(await screen.findByRole("dialog")).getByRole("button", {
-          name: "Done",
-        }),
-      );
-
-      expect(
-        await screen.findByRole("columnheader", {
-          name: "Combined Created At: Month, Count",
-        }),
-      ).toBeInTheDocument();
-      expect(getRunBodies()).toHaveLength(2);
-      expect(getRunBodies()[1]).toMatchObject({
-        stages: [
-          { "source-table": ORDERS_ID },
-          {
-            expressions: [
-              [
-                "get-year",
-                { "lib/expression-name": "Year" },
-                expect.anything(),
-              ],
-              [
-                "concat",
-                {
-                  "lib/expression-name": "Combined Created At: Month, Count",
-                },
-                ["field", expect.anything(), "CREATED_AT"],
-                " ",
-                ["field", expect.anything(), "count"],
-              ],
-            ],
-          },
-        ],
-      });
-
-      await userEvent.click(screen.getByLabelText("Switch to visualization"));
-      await waitFor(() =>
-        expect(screen.getByDisplayValue("visualization")).toBeChecked(),
-      );
-      const chart = await screen.findByTestId("chart-container");
-      await waitFor(() =>
-        expect(within(chart).getByText("Count")).toBeInTheDocument(),
-      );
-      expect(within(chart).getByText("Created At: Month")).toBeInTheDocument();
-      const seriesStrokes = Array.from(
-        // eslint-disable-next-line testing-library/no-node-access -- ECharts draws the series line as SVG paths, with no role or label
-        chart.querySelectorAll("path"),
-        (path) => path.getAttribute("stroke"),
-      );
-      expect(seriesStrokes).toContain(SERIES_COLOR);
     });
   });
 

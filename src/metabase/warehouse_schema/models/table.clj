@@ -42,13 +42,6 @@
 
 ;;; -------------------------------------------------- Model setup ---------------------------------------------------
 
-(def visibility-types
-  "Valid values for `Table.visibility_type` (field may also be `nil`).
-   (Basically any non-nil value is a reason for hiding the table.)
-
-  Deprecated and will eventually be replaced by data-layer"
-  #{:hidden :technical :cruft})
-
 (def data-sources
   "Valid values for data source"
   #{:unknown :ingested :metabase-transform :transform :source-data :upload})
@@ -63,23 +56,6 @@
   :internal  - acceptable quality, visible, synced
   :hidden    - low quality, hidden, not synced"
   #{:final :internal :hidden})
-
-(defn visibility-type->data-layer
-  "Convert legacy visibility_type to data_layer.
-  Used when updating via the legacy field."
-  [visibility-type]
-  (if (contains? #{:hidden :retired :sensitive :technical :cruft} visibility-type)
-    :hidden
-    :internal))
-
-(defn data-layer->visibility-type
-  "Convert data_layer back to legacy visibility_type.
-  Used for rollback compatibility to v56."
-  [data-layer]
-  (case data-layer
-    :hidden :hidden
-    ;; internal,final all map to visible (nil)
-    nil))
 
 (def field-orderings
   "Valid values for `Table.field_order`.
@@ -150,7 +126,6 @@
   {:entity_type             mi/transform-keyword
    :event_settings          mi/transform-json
    :show_in_getting_started mi/transform-boolean
-   :visibility_type         mi/transform-keyword
    :data_layer              (mi/transform-validator-with-fixes
                              mi/transform-keyword
                              (partial mi/assert-optional-enum data-layers)
@@ -181,24 +156,7 @@
   (when (and (contains? changes :data_source)
              (= (some-> (:data_source original) keyword) :metabase-transform)
              (not= (some-> (:data_source changes) keyword) :metabase-transform))
-    (throw (ex-info (tru "Cannot change data_source from metabase-transform") {:status-code 400})))
-  (when (and (contains? changes :visibility_type)
-             (contains? changes :data_layer)
-             (not= (keyword (:visibility_type changes)) (keyword (:visibility_type original)))
-             (not= (keyword (:data_layer changes)) (keyword (:data_layer original))))
-    (throw (ex-info (tru "Cannot update both visibility_type and data_layer") {:status-code 400}))))
-
-(defn- visibility-changes
-  "The other half of the `visibility_type`/`data_layer` pair, derived from the half `changes` changes in `original`."
-  [{:keys [visibility_type data_layer] :as changes} original]
-  (cond
-    (and (contains? changes :visibility_type)
-         (not= (keyword visibility_type) (keyword (:visibility_type original))))
-    {:data_layer (visibility-type->data-layer (keyword visibility_type))}
-
-    (and (contains? changes :data_layer)
-         (not= (keyword data_layer) (keyword (:data_layer original))))
-    {:visibility_type (data-layer->visibility-type (keyword data_layer))}))
+    (throw (ex-info (tru "Cannot change data_source from metabase-transform") {:status-code 400}))))
 
 (defn- activity-changes
   "The `deactivated_at` and `archived_at` that a change of `active` in `changes` from `original` sets."
@@ -224,7 +182,7 @@
   (let [changes  (t2/changes table)
         original (t2/original table)]
     (check-changes changes original)
-    (merge table (visibility-changes changes original) (activity-changes changes original))))
+    (merge table (activity-changes changes original))))
 
 (defn- group-perm-defaults
   "Build the list of {:group-id G :perm-type PT :default-value V} triples for a new table."
@@ -658,16 +616,25 @@
    :transform warehouse-schema.app-db-copy/transform-table})
 
 (defmethod change-log/spec :model/Table [_model]
-  {:track [:name :description :entity_type :active :db_id :display_name :visibility_type :schema :points_of_interest
-           :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :estimated_row_count
-           :deactivated_at :archived_at :is_writable :data_authority :data_source :data_layer :owner_email
-           :owner_user_id :transform_target :event_settings]
-   :skip  [:initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
+  {:track [:name :description :entity_type :active :db_id :display_name :schema :points_of_interest
+           :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :deactivated_at
+           :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
+           :transform_target :event_settings]
+   :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
+
+(defn- loaded-entities
+  "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
+  `visibility_type`, the only place such an export says that a cruft Table is hidden."
+  [entities]
+  (mapv (fn [entity]
+          (cond-> (dissoc entity :visibility_type)
+            (some? (:visibility_type entity)) (assoc :data_layer "hidden")))
+        entities))
 
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
    :identity            [:db_id :schema :name]
-   :copy                [:name :description :entity_type :active :display_name :visibility_type :schema
+   :copy                [:name :description :entity_type :active :display_name :schema
                          :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
                          :database_require_filter :is_writable :data_authority :data_source :data_layer
                          :owner_email :event_settings]
@@ -680,6 +647,7 @@
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
    :storage-paths       storage-paths
+   :loaded-entities     loaded-entities
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)
    :delete!             delete-tables!
@@ -691,8 +659,7 @@
                     :database_require_filter :deactivated_at :description :display_name :entity_type
                     :estimated_row_count :event_settings :field_order :initial_sync_status :is_defective_duplicate
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
-                    :show_in_getting_started :transform_target :unique_table_helper
-                    :visibility_type]
+                    :show_in_getting_started :transform_target :unique_table_helper]
    :skip           [:view_count]
    :topics         {}})
 
@@ -733,7 +700,7 @@
                                                  :else nil]]}
     :where        [:and
                    :this.active
-                   [:= :this.visibility_type nil]
+                   [:not= :this.data_layer "hidden"]
                    [:= :db.router_database_id nil]
                    [:not= :this.db_id [:inline audit/audit-db-id]]]
     :joins        {:db         [:model/Database   [:= :db.id :this.db_id]]
@@ -744,7 +711,7 @@
   {:type  :table
    :items warehouse-schema.db/dependency-table-items
 
-   :output-columns #{:name :schema :display_name :active :visibility_type}})
+   :output-columns #{:name :schema :display_name :active :data_layer}})
 
 (defmethod replacement/spec :model/Table [_model]
   {:source-database-id :db_id})

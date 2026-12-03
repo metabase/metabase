@@ -3,10 +3,12 @@
   (:require
    [clojure.test :refer :all]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.mysql :as mysql]
    [metabase.driver.util :as driver.u]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -42,7 +44,7 @@
                                                 :id (mt/id :users))
                                  {:description             nil
                                   :entity_type             "entity/UserTable"
-                                  :visibility_type         nil
+                                  :data_layer              "internal"
                                   :db                      (db-details)
                                   :schema                  "PUBLIC"
                                   :name                    "USERS"
@@ -1080,3 +1082,37 @@
         (is (= {:status "success"}
                (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" fid))))
         (is (not (t2/exists? :model/FieldValues :id fv)))))))
+
+(deftest update-field-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id}
+                       :model/Field    {field-id :id} {:table_id table-id :display_name "Main name" :semantic_type :type/Category}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)
+                path (str "field/" field-id)]
+            (testing "worktree edit is what worktree reads"
+              (is (=? {:display_name "Worktree name" :semantic_type "type/Name"}
+                      (mt/user-http-request :crowberto :put 200 path opts
+                                            {:display_name "Worktree name" :semantic_type "type/Name"})))
+              (is (=? {:display_name "Worktree name" :semantic_type "type/Name"}
+                      (mt/user-http-request :crowberto :get 200 path opts))))
+            (testing "main app keeps its Field as it was"
+              (is (=? {:display_name "Main name" :semantic_type "type/Category"}
+                      (mt/user-http-request :crowberto :get 200 path)))
+              (is (= "Main name" (t2/select-one-fn :display_name :model/Field :id field-id))))))))))
+
+(deftest display-values-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id}
+                       :model/Field    {field-id :id} {:table_id table-id :base_type :type/Integer :has_field_values :list}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)]
+            (testing "display values are refused in worktree"
+              (is (= "Display values can only be changed in the default worktree."
+                     (mt/user-http-request :crowberto :post 400 (format "field/%d/values" field-id) opts
+                                           {:values [[1 "one"] [2 "two"]]})))
+              (is (not (t2/exists? :model/FieldValues :field_id field-id :type :full))))))))))
