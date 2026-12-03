@@ -943,7 +943,7 @@
    (prometheus/histogram :metabase-sync/step-query-duration-ms
                          {:description "Duration in milliseconds of each warehouse query of a sync step, to the end of its rows."
                           :labels [:driver :step]
-                          :buckets [100 1000 5000 30000 60000 300000]})
+                          :buckets [1000 30000 300000]})
    (prometheus/counter :metabase-sync/catalog-reads
                        {:description "Number of catalog reads (tables, fields, indexes, nested fields) that sync made."
                         :labels [:driver :read]})
