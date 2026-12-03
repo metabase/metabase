@@ -45,9 +45,7 @@ export function getInitialValues(
     autoImport: settings["remote-sync-enabled"]
       ? Boolean(settings["remote-sync-auto-import"])
       : true,
-    protectMainBranch: settings["remote-sync-enabled"]
-      ? Boolean(settings["remote-sync-branch-read-only"])
-      : true,
+    protectMainBranch: Boolean(settings["remote-sync-branch-read-only"]),
     collections: Object.fromEntries(
       collections.map((collection) => [
         collection.id,

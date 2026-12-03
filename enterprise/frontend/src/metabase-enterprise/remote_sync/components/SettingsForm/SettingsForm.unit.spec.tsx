@@ -224,9 +224,9 @@ describe("SettingsForm", () => {
       REPOSITORY_URL,
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    await userEvent.click(
+    expect(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    );
+    ).not.toBeChecked();
     await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
     );
@@ -251,7 +251,7 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("protects main branch of new setups", async () => {
+  it("protects main branch of new setups when asked", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
@@ -259,9 +259,9 @@ describe("SettingsForm", () => {
       REPOSITORY_URL,
     );
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(
+    await userEvent.click(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    ).toBeChecked();
+    );
     expect(
       screen.queryByRole("switch", { name: /Pull changes automatically/ }),
     ).not.toBeInTheDocument();
@@ -345,7 +345,7 @@ describe("SettingsForm", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(await getSettingsRequestBody()).toMatchObject({
       "remote-sync-type": "read-write",
-      "remote-sync-branch-read-only": true,
+      "remote-sync-branch-read-only": false,
     });
   });
 
