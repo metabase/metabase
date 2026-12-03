@@ -70,3 +70,35 @@ export function setNewMetricVariant(variant: NewMetricVariant) {
 export function useNewMetricVariant(): NewMetricVariant {
   return useSyncExternalStore(subscribe, readNewMetricVariant);
 }
+
+/**
+ * Dimensions-tab-only prototypes, picked next to the definition ones in the
+ * Dimensions tab's bar. "none" shows whatever the definition variant shows.
+ */
+export const DIMENSION_VARIANTS = [
+  { value: "v3-side-by-side", label: "V3 side by side" },
+  { value: "v4-side-by-side", label: "V4 side by side" },
+  { value: "v4-alien-spaceship", label: "V4 alien spaceship" },
+] as const;
+
+export type DimensionVariant =
+  | (typeof DIMENSION_VARIANTS)[number]["value"]
+  | "none";
+
+const DIMENSION_STORAGE_KEY = "metabase.prototypes.metric-dimension-variant";
+
+function readDimensionVariant(): DimensionVariant {
+  const stored = window.localStorage.getItem(DIMENSION_STORAGE_KEY);
+  return (
+    DIMENSION_VARIANTS.find(({ value }) => value === stored)?.value ?? "none"
+  );
+}
+
+export function setDimensionVariant(variant: DimensionVariant) {
+  window.localStorage.setItem(DIMENSION_STORAGE_KEY, variant);
+  notify();
+}
+
+export function useDimensionVariant(): DimensionVariant {
+  return useSyncExternalStore(subscribe, readDimensionVariant);
+}

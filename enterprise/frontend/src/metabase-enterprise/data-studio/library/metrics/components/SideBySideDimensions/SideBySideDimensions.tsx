@@ -1,0 +1,51 @@
+import type { DimensionVariant } from "metabase/common/metrics/definition-prototype";
+import type { MetricPageParams } from "metabase/common/metrics/types";
+import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
+import { MetricPageShell } from "metabase/metrics/components/MetricPageShell";
+import { useChosenExample } from "metabase/prototypes/metrics/definition_variants/exampleChoice";
+import { V3SideBySide } from "metabase/prototypes/metrics/dimension_side_by_side/V3SideBySide";
+import { V4AlienSpaceship } from "metabase/prototypes/metrics/dimension_side_by_side/V4AlienSpaceship";
+import { V4SideBySide } from "metabase/prototypes/metrics/dimension_side_by_side/V4SideBySide";
+import { sideBySideExample } from "metabase/prototypes/metrics/dimension_side_by_side/data";
+import { useParams } from "metabase/router";
+import { Stack } from "metabase/ui";
+
+import { dataStudioMetricUrls } from "../../urls";
+import { DataStudioMetricBreadcrumbs } from "../DataStudioMetricBreadcrumbs";
+
+const BODIES = {
+  "v3-side-by-side": V3SideBySide,
+  "v4-side-by-side": V4SideBySide,
+  "v4-alien-spaceship": V4AlienSpaceship,
+};
+
+/** The Dimensions tab as a side-by-side mapping prototype. Nothing is saved. */
+export function SideBySideDimensions({
+  variant,
+}: {
+  variant: Exclude<DimensionVariant, "none">;
+}) {
+  const { cardId } = useParams<MetricPageParams>();
+  const [exampleId] = useChosenExample(variant, cardId ?? "");
+  const example = sideBySideExample(exampleId);
+  const Body = BODIES[variant];
+
+  return (
+    <MetricPageCard cardId={cardId}>
+      {(card) => (
+        <Stack h="100%" gap={0}>
+          <MetricPageShell
+            card={card}
+            urls={dataStudioMetricUrls}
+            renderBreadcrumbs={(metric) => (
+              <DataStudioMetricBreadcrumbs card={metric} />
+            )}
+            showAppSwitcher
+            showDataStudioLink={false}
+          />
+          <Body key={example.id} example={example} />
+        </Stack>
+      )}
+    </MetricPageCard>
+  );
+}

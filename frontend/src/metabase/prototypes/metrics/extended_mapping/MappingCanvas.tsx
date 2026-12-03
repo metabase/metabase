@@ -9,9 +9,9 @@ import {
   Icon,
   Stack,
   Text,
-  Title,
   Tooltip,
 } from "metabase/ui";
+import type { IconName } from "metabase-types/api";
 
 import type { Dimension } from "../explorer_v3/dimensions";
 
@@ -39,7 +39,10 @@ export function MappingCanvas({
   components,
   matching,
   onChange,
+  iconOf = () => "metric",
 }: {
+  /** Measure or metric; all metrics unless given. */
+  iconOf?: (component: Component) => IconName;
   components: Component[];
   matching: Matching;
   onChange: (matching: Matching, endpoint: Endpoint) => void;
@@ -217,9 +220,21 @@ export function MappingCanvas({
               style={{ width: columnWidth }}
             >
               <div className={S.header}>
-                <Group gap="sm">
-                  <Icon name="metric" c="text-brand" />
-                  <Title order={4}>{component.name}</Title>
+                <Group gap="sm" wrap="nowrap" align="flex-start">
+                  <Icon
+                    name={iconOf(component)}
+                    c="text-brand"
+                    flex="none"
+                    mt={3}
+                  />
+                  <Text
+                    fw="bold"
+                    lh="1.25rem"
+                    lineClamp={2}
+                    title={component.name}
+                  >
+                    {component.name}
+                  </Text>
                   {definitionHrefOf(pathname, component.id) && (
                     <Tooltip label="Open its definition">
                       <ActionIcon

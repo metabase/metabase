@@ -6,7 +6,10 @@ import {
   type PillTab,
   PillTabNavigation,
 } from "metabase/common/components/PillTabNavigation";
-import { useDefinitionVariant } from "metabase/common/metrics/definition-prototype";
+import {
+  useDefinitionVariant,
+  useDimensionVariant,
+} from "metabase/common/metrics/definition-prototype";
 import type { MetricUrls } from "metabase/common/metrics/types";
 import {
   getUserIsAdmin,
@@ -33,8 +36,10 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
     (state) => getUserIsAdmin(state) || getUserIsEntitledAnalyst(state),
   );
   // The Extended mapping prototype matches dimensions inside the Definition.
+  const dimensionVariant = useDimensionVariant();
   const showDimensions =
     useDefinitionVariant() !== "extended-mapping" ||
+    dimensionVariant !== "none" ||
     !urls.hasDefinitionPrototypes;
   const query = useMemo(
     () => Lib.fromJsQuery(metadataProvider, card.dataset_query),

@@ -1,17 +1,24 @@
-import { useDefinitionVariant } from "metabase/common/metrics/definition-prototype";
+import {
+  useDefinitionVariant,
+  useDimensionVariant,
+} from "metabase/common/metrics/definition-prototype";
 import { MetricDimensionsPage } from "metabase/metrics/pages/MetricDimensionsPage";
 import { DefinitionVariantBar } from "metabase/prototypes/metrics/definition_variants/DefinitionVariantBar";
 
 import { DataStudioMetricBreadcrumbs } from "../../components/DataStudioMetricBreadcrumbs";
 import { PrototypeMetricDefinition } from "../../components/PrototypeMetricDefinition";
+import { SideBySideDimensions } from "../../components/SideBySideDimensions";
 import { dataStudioMetricUrls } from "../../urls";
 
 export function DataStudioMetricDimensionsPage() {
   const variant = useDefinitionVariant();
+  const dimensionVariant = useDimensionVariant();
 
   return (
     <>
-      {variant === "filters-in-pill" ? (
+      {dimensionVariant !== "none" ? (
+        <SideBySideDimensions variant={dimensionVariant} />
+      ) : variant === "filters-in-pill" ? (
         <PrototypeMetricDefinition variant={variant} tab="Dimensions" />
       ) : (
         <MetricDimensionsPage
@@ -23,7 +30,7 @@ export function DataStudioMetricDimensionsPage() {
           )}
         />
       )}
-      <DefinitionVariantBar />
+      <DefinitionVariantBar withDimensionVariants />
     </>
   );
 }

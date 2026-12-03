@@ -2,9 +2,12 @@ import cx from "classnames";
 
 import {
   DEFINITION_VARIANTS,
+  DIMENSION_VARIANTS,
   type DefinitionVariant,
   setDefinitionVariant,
+  setDimensionVariant,
   useDefinitionVariant,
+  useDimensionVariant,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { useParams } from "metabase/router";
@@ -18,7 +21,11 @@ import {
 } from "metabase/ui";
 
 import S from "./DefinitionVariantBar.module.css";
-import { EXAMPLES_BY_VARIANT, useChosenExample } from "./exampleChoice";
+import {
+  EXAMPLES_BY_VARIANT,
+  type PrototypeVariant,
+  useChosenExample,
+} from "./exampleChoice";
 
 /**
  * Floating controls at the bottom: which example a prototype starts the
@@ -30,7 +37,10 @@ export function DefinitionVariantBar({
   onChange = setDefinitionVariant,
   exampleScope,
   emptyLabel = "This metric",
+  withDimensionVariants = false,
 }: {
+  /** Also offer the Dimensions-tab-only prototypes. */
+  withDimensionVariants?: boolean;
   options?: ReadonlyArray<{ value: DefinitionVariant; label: string }>;
   /** Defaults to the metric tabs' shared choice. */
   value?: DefinitionVariant;
@@ -41,7 +51,30 @@ export function DefinitionVariantBar({
   emptyLabel?: string;
 }) {
   const sharedVariant = useDefinitionVariant();
-  const variant = value ?? sharedVariant;
+  const dimensionVariant = useDimensionVariant();
+  const isDimensionVariant =
+    withDimensionVariants && dimensionVariant !== "none";
+  const definitionVariant = value ?? sharedVariant;
+  const variant: PrototypeVariant = isDimensionVariant
+    ? dimensionVariant
+    : definitionVariant;
+  const allOptions: ReadonlyArray<{
+    value: PrototypeVariant;
+    label: string;
+    onSelect: () => void;
+  }> = [
+    ...options.map((option) => ({
+      ...option,
+      onSelect: () => {
+        setDimensionVariant("none");
+        onChange(option.value);
+      },
+    })),
+    ...(withDimensionVariants ? DIMENSION_VARIANTS : []).map((option) => ({
+      ...option,
+      onSelect: () => setDimensionVariant(option.value),
+    })),
+  ];
   const { cardId } = useParams<MetricPageParams>();
   const scope = exampleScope ?? cardId;
 
@@ -56,14 +89,14 @@ export function DefinitionVariantBar({
         />
       )}
       <Group className={S.bar} gap={2} p={3} wrap="nowrap">
-        {options.map(({ value, label }) => (
+        {allOptions.map(({ value, label, onSelect }) => (
           <UnstyledButton
             key={value}
             className={cx(S.option, { [S.selected]: value === variant })}
             px="md"
             py={6}
             aria-pressed={value === variant}
-            onClick={() => onChange(value)}
+            onClick={onSelect}
           >
             <Text size="sm" c="inherit" fw={value === variant ? 700 : 400}>
               {label}
@@ -80,7 +113,7 @@ function ExamplePicker({
   cardId,
   emptyLabel,
 }: {
-  variant: DefinitionVariant;
+  variant: PrototypeVariant;
   cardId: string;
   emptyLabel: string;
 }) {
