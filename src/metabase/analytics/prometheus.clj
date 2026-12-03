@@ -10,6 +10,7 @@
    [iapetos.collector :as collector]
    [iapetos.collector.ring :as collector.ring]
    [iapetos.core :as prometheus]
+   [iapetos.registry :as registry]
    [iapetos.registry.collectors :as collectors]
    [jvm-alloc-rate-meter.core :as alloc-rate-meter]
    [jvm-hiccup-meter.core :as hiccup-meter]
@@ -22,13 +23,16 @@
    [ring.adapter.jetty :as ring-jetty])
   (:import
    (com.mchange.v2.c3p0 C3P0Registry PoolBackedDataSource WrapperConnectionPoolDataSource)
-   (io.prometheus.client Collector GaugeMetricFamily SimpleCollector)
+   (io.prometheus.client Collector Collector$MetricFamilySamples Collector$MetricFamilySamples$Sample CollectorRegistry
+                         GaugeMetricFamily SimpleCollector)
+   (io.prometheus.client.exporter.common TextFormat)
    (io.prometheus.client.hotspot
     GarbageCollectorExports
     MemoryPoolsExports
     StandardExports
     ThreadExports)
-   (java.util ArrayList List)
+   (java.io StringWriter)
+   (java.util ArrayList Collections List)
    (org.eclipse.jetty.server Server)))
 
 (set! *warn-on-reflection* true)
@@ -1044,6 +1048,39 @@
              #(some-> (:registry system) (prometheus/observe :metabase_application/jvm_allocation_rate %))))
     registry))
 
+(defn- without-created-sample
+  "`family` without its `<name>_created` sample. The Prometheus client adds one to each counter, histogram and summary
+  series, holding the time the series started; we don't use it, and it would add one stored series for each of them."
+  ^Collector$MetricFamilySamples [^Collector$MetricFamilySamples family]
+  (let [created (str (.name family) "_created")]
+    (Collector$MetricFamilySamples. (.name family)
+                                    (.unit family)
+                                    (.type family)
+                                    (.help family)
+                                    ^List (into [] (remove #(= created (.name ^Collector$MetricFamilySamples$Sample %)))
+                                                (.samples family)))))
+
+(defn- metrics-text
+  "The metrics of `registry` in the Prometheus text format (version 0.0.4), without `_created` samples."
+  ^String [registry]
+  (let [families (->> (.metricFamilySamples ^CollectorRegistry (registry/raw registry))
+                      enumeration-seq
+                      (mapv without-created-sample))]
+    (with-open [out (StringWriter.)]
+      (TextFormat/write004 out (Collections/enumeration families))
+      (str out))))
+
+(defn- wrap-metrics-endpoint
+  "Serve the metrics of `registry` at `/metrics`, and pass other requests to `handler`."
+  [handler registry]
+  (fn [{:keys [uri request-method] :as request}]
+    (cond
+      (not= uri "/metrics")       (handler request)
+      (not= request-method :get) {:status 405}
+      :else                      {:status  200
+                                  :headers {"Content-Type" TextFormat/CONTENT_TYPE_004}
+                                  :body    (metrics-text registry)})))
+
 (defn- start-web-server!
   "Start the prometheus web-server. If [[prometheus-server-port]] is not set it will throw."
   [port registry]
@@ -1052,7 +1089,8 @@
     (throw (ex-info (trs "Attempting to set up prometheus metrics web-server with no web-server port provided")
                     {})))
   (ring-jetty/run-jetty (-> (constantly {:status 200})
-                            (collector.ring/wrap-metrics registry {:path "/metrics"}))
+                            (collector.ring/wrap-instrumentation registry)
+                            (wrap-metrics-endpoint registry))
                         {:join?       false
                          :port        port
                          :max-threads 8}))
