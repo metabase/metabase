@@ -86,17 +86,13 @@
   #{"claude" "codex" "cursor" "zed"})
 
 (def ^:private copilot-studio-client-names
-  "Lowercased `clientInfo.name`s that Copilot Studio initializes with: \"mcs\" for classic agents, the other two for
-  agents from its newer builder."
+  "Lowercased `clientInfo.name`s observed from Copilot Studio's classic and newer builders."
   ;; Matched whole, since they are not distinctive enough to match as words of a longer name.
-  ;; Classic agents ask the user for every required argument they can't fill. Copilot Studio truncates any agent's
-  ;; input schema at a type array, such as the `["object", "null"]` the strict schemas give `execute_query`'s `query`,
-  ;; according to its MCP known issues.
+  ;; Keep optional arguments optional across Copilot Studio's builders.
   #{"mcs" "mcptoolslistclient" "agenticloop"})
 
 (defn- standard-input-schema-client?
-  "True when `client-name`, from the `initialize` handshake, names a client that should get the standard input schemas:
-  one known to read them, or a Copilot Studio agent, which breaks on the strict ones.
+  "True when `client-name`, from the `initialize` handshake, selects the standard MCP input schemas.
   Every other client gets the OpenAI strict ones."
   [client-name]
   (boolean (when (string? client-name)
