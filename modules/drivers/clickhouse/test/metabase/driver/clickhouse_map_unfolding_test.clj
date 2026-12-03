@@ -239,6 +239,33 @@
                    "scores → s"      [:type/Float :normal]}
                   (fields table)))))))))
 
+(deftest ^:synchronized map-key-position-test
+  (mt/test-driver :clickhouse
+    (testing "the fields of the keys of a map have the position of the map, so they are next to it and not first"
+      (do-with-events-table!
+       "events_position" true
+       (fn [table]
+         (let [positions #(t2/select-fn->fn :name :database_position :model/Field :table_id (:id table) :active true)
+               expected  {"id"              0
+                          "attrs"           1
+                          "attrs → plan"    1
+                          "attrs → os"      1
+                          "attrs → it's"    1
+                          "attrs → a\\'b"   1
+                          "counts"          2
+                          "counts → clicks" 2
+                          "counts → views"  2
+                          "tags"            3
+                          "labels"          4
+                          "labels → env"    4
+                          "scores"          5
+                          "scores → s"      5}]
+           (is (= expected (positions)))
+           (testing "and sync moves the fields of the keys that an earlier sync put at position 0"
+             (t2/update! :model/Field {:table_id (:id table) :name [:like "% → %"]} {:database_position 0 :position 0})
+             (sync/sync-table! table)
+             (is (= expected (positions))))))))))
+
 (deftest ^:synchronized sensitive-map-resync-test
   (mt/test-driver :clickhouse
     (testing "a map that a user sets to \"Do not include\" stays sensitive after sync"

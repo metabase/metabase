@@ -276,7 +276,8 @@
   [conn table]
   (when-let [columns (seq (filter #(clickhouse-introspection/unfolded-map-value-type (:database-type %))
                                   (jdbc/query {:connection conn}
-                                              [(str "SELECT name, type AS `database-type` FROM system.columns"
+                                              [(str "SELECT name, type AS `database-type`, toInt32(position - 1) AS `database-position`"
+                                                    " FROM system.columns"
                                                     " WHERE database = ? AND table = ? AND startsWith(type, 'Map(')")
                                                (:schema table)
                                                (:name table)]
@@ -297,13 +298,14 @@
     (map :k (jdbc/query {:connection conn} (sql.qp/format-honeysql driver query)))))
 
 (defn- map-key-field
-  "The nested field column of the key `map-key` of the `Map` column `column`."
-  [driver column database-type map-key]
+  "The nested field column of the key `map-key` of the `Map` column `column`. It has the position of the map, as the
+  elements of a `Tuple` have the position of the tuple, so it is next to the map and not before all other columns."
+  [driver {column :name, :keys [database-type database-position]} map-key]
   (let [value-type (clickhouse-introspection/unfolded-map-value-type database-type)]
     {:name              (str column " → " map-key)
      :database-type     value-type
      :base-type         (sql-jdbc.sync/database-type->base-type driver value-type)
-     :database-position 0
+     :database-position database-position
      :json-unfolding    false
      :visibility-type   :normal
      :nfc-path          [column map-key]}))
@@ -320,9 +322,9 @@
              pk-identifiers   (perf/mapv #(h2x/identifier :field %)
                                          (sql-jdbc.describe-table/get-table-pks driver conn nil table))]
          (into #{}
-               (comp (mapcat (fn [{column :name, database-type :database-type}]
-                               (map #(map-key-field driver column database-type %)
-                                    (sampled-map-keys driver conn table-identifier pk-identifiers column))))
+               (comp (mapcat (fn [column]
+                               (map #(map-key-field driver column %)
+                                    (sampled-map-keys driver conn table-identifier pk-identifiers (:name column)))))
                      (take sql-jdbc.describe-table/max-nested-field-columns))
                map-columns))))))
 
