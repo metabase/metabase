@@ -125,6 +125,12 @@
     :type         :secret
     :secret-kind  :binary-blob
     :placeholder  (deferred-tru "Paste known_hosts content or upload file")
+    :visible-if   {"tunnel-enabled" true}}
+   {:name         "tunnel-require-mlkem1024"
+    :display-name (deferred-tru "Require ML-KEM-1024 for SSH key exchange")
+    :description  (deferred-tru "The SSH server must support mlkem1024nistp384-sha384 to connect.")
+    :type         :boolean
+    :default      false
     :visible-if   {"tunnel-enabled" true}}])
 
 (def destination-database-option

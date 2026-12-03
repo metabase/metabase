@@ -66,6 +66,49 @@ describe("DatabaseForm", () => {
     expect(screen.queryByText("Destination database")).not.toBeInTheDocument();
   });
 
+  it("can require ML-KEM-1024 when an SSH tunnel is enabled", async () => {
+    const label = "Require ML-KEM-1024 for SSH key exchange";
+    const { onSubmit } = await setup({
+      engines: {
+        postgres: {
+          ...TEST_ENGINES.postgres,
+          "details-fields": [
+            { name: "tunnel-enabled", type: "boolean", default: false },
+            {
+              name: "tunnel-require-mlkem1024",
+              "display-name": label,
+              type: "boolean",
+              default: false,
+              "visible-if": { "tunnel-enabled": true },
+            },
+          ],
+        },
+      },
+      initialValues: { engine: "postgres", name: "Warehouse" },
+    });
+
+    const useTunnel = await screen.findByRole("switch", {
+      name: /SSH.tunnel/i,
+    });
+    expect(
+      screen.queryByRole("checkbox", { name: label }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(useTunnel);
+    const checkbox = screen.getByRole("checkbox", { name: label });
+    expect(checkbox).not.toBeChecked();
+    await userEvent.click(checkbox);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          details: expect.objectContaining({
+            "tunnel-require-mlkem1024": true,
+          }),
+        }),
+      ),
+    );
+  });
+
   it("should allow hidden fields to prevent other fields from being visible", async () => {
     const mockEngines: Record<string, Engine> = {
       ...TEST_ENGINES,

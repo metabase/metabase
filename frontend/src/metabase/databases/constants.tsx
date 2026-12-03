@@ -19,6 +19,7 @@ import sqliteLogo from "assets/img/drivers/sqlite.svg?url";
 import sqlserverLogo from "assets/img/drivers/sqlserver.svg?url";
 import starburstLogo from "assets/img/drivers/starburst.svg?url";
 import verticaLogo from "assets/img/drivers/vertica.svg?url";
+import { FormCheckbox } from "metabase/forms";
 
 import DatabaseAuthCodeDescription from "./components/DatabaseAuthCodeDescription";
 import DatabaseAuthProviderSectionField from "./components/DatabaseAuthProviderSectionField";
@@ -91,6 +92,9 @@ export const FIELD_OVERRIDES: Record<string, EngineFieldOverride> = {
       return t`Use an SSH-tunnel`;
     },
     description: <DatabaseSshDescription />,
+  },
+  "tunnel-require-mlkem1024": {
+    type: (props) => <FormCheckbox {...props} />,
   },
   "use-jvm-timezone": {
     get title() {
