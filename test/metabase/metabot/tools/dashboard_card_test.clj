@@ -5,6 +5,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.dashboard-card :as dashboard-card]
@@ -83,6 +84,45 @@
   "The count in the one-cell table of a run's `output`."
   [output]
   (some->> output (re-find #"\| (\d+) \|") second parse-long))
+
+(deftest ^:parallel variable-defaults-note-test
+  (doseq [tag [{:type :text, :default "Birds"}
+               {:type :number, :default 0}
+               {:type :date, :default "2026-12-03"}
+               {:type :boolean, :default false}
+               {:type        :dimension
+                :field-id    (meta/id :venues :price)
+                :widget-type :category
+                :default     [4]}
+               {:type :temporal-unit, :default "month"}]
+          :let [query (lib/native-query meta/metadata-provider "SELECT {{value}}")
+                tags  (mapv #(merge % tag) (lib/template-tags query))]]
+    (testing (str "a default on a " (:type tag) " variable gets a note")
+      (is (str/starts-with?
+           (#'dashboard-card/variable-defaults-note [{:dataset_query (lib/with-template-tags query tags)}])
+           "This card reads a native query whose variables have default values."))))
+  (testing "a variable with no default gets no note"
+    (is (nil? (#'dashboard-card/variable-defaults-note
+               [{:dataset_query (lib/native-query meta/metadata-provider "SELECT {{value}}")}])))
+    (is (nil? (#'dashboard-card/variable-defaults-note [])))))
+
+(deftest ^:parallel reference-tag-defaults-get-no-note-test
+  (doseq [tag [{:type :card, :card-id 1}
+               {:type :table, :table-id (meta/id :venues)}]
+          :let [query (lib/native-query meta/metadata-provider "SELECT * FROM {{source}}")
+                tags  (mapv #(merge % tag {:default "unused"}) (lib/template-tags query))]]
+    (testing (str "a " (:type tag) " reference does not use its default")
+      (is (nil? (#'dashboard-card/variable-defaults-note
+                 [{:dataset_query (lib/with-template-tags query tags)}]))))))
+
+(deftest ^:parallel joined-native-variable-defaults-note-test
+  (let [native-query (lib/native-query meta/metadata-provider "SELECT * FROM categories WHERE name = {{category}}")
+        native-query (lib/with-template-tags native-query
+                       (mapv #(assoc % :default "Birds") (lib/template-tags native-query)))
+        query        (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                         (lib/join (-> (lib/join-clause native-query [(lib/= 1 1)])
+                                       (lib/with-join-alias "categories"))))]
+    (is (some? (#'dashboard-card/variable-defaults-note [{:dataset_query query}])))))
 
 (deftest runs-with-filter-values-on-screen-test
   (do-with-venues-dashboard

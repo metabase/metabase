@@ -186,15 +186,18 @@
                          " not listed here.")]))))))
 
 (defn- variable-defaults-note
-  "The line saying that the SQL of `questions`, the card and the saved questions it reads, can use the default
-   values of its variables, or nil when no variable of theirs has one."
+  "A note about variable defaults in `questions`, the card and the saved questions it reads,
+   or nil when none has one."
   [questions]
   ;; The query processor applies a variable's default when no filter value targets it, which is always so for a
   ;; question the card reads, and also when a cleared filter targets a required variable. A cleared filter on an
   ;; optional variable turns it off instead.
-  (when (some #(some? (:default %)) (mapcat #(some-> (:dataset_query %) not-empty lib/template-tags) questions))
-    (str "This card reads SQL whose variables have default values. A variable that gets no value from a dashboard"
-         " filter can use its default, so these rows can be filtered by it even where no filter value is listed.")))
+  (when (some (fn [{tag-type :type, :keys [default]}]
+                (and (#{:text :number :date :boolean :dimension :temporal-unit} tag-type)
+                     (some? default)))
+              (mapcat #(some-> (:dataset_query %) not-empty lib/all-template-tags) questions))
+    (str "This card reads a native query whose variables have default values."
+         " A variable without a dashboard filter value can use its default, so it can filter these rows.")))
 
 (defn- combined-note
   "The line saying that only `card` ran, when `dashcard` shows more than one question on the user's screen, or nil.
