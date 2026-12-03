@@ -15,7 +15,7 @@
 
 (defn- fixture-select [row]
   {:select (into (mapv (fn [[k v]] [[:lift (if (#{:model_created_at :model_updated_at} k) (t/offset-date-time v) v)] k])
-                       (sort-by key (dissoc row :native-content)))
+                       (sort-by key (assoc (dissoc row :native-content) :root_collection_type nil)))
                  [[[:to_tsvector [:lift (:name row)]] :text_search_vector]
                   [[:to_tsvector [:lift (str (:name row) " " (:native-content row))]]
                    :text_search_with_native_query_vector]])})

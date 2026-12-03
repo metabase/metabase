@@ -102,6 +102,7 @@
                                          :object    {}}))
           (mt/with-verified! {:card [first-id]}
             (mt/with-premium-features #{:content-verification}
+              (search/reindex! {:async? false, :in-place? true})
               (let [cases {:archived       {:options {:archived? true}, :expected #{archived-id}}
                            :native-query   {:options  {:search-native-query true, :search-string query-term}
                                             :expected #{first-id}}
