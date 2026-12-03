@@ -784,6 +784,16 @@ it("should format escaped regex characters (metabase#56596)", async () => {
   ]);
 });
 
+it("should keep the discrete option of Median and Percentile through compile and format", async () => {
+  const { assertFormatted } = setup(Infinity, "aggregation");
+  await assertFormatted([
+    "Median([Total])",
+    'Median([Total], "discrete")',
+    "Percentile([Total], 0.9)",
+    'Percentile([Total], 0.9, "discrete")',
+  ]);
+});
+
 describe("compile → format round-trip of column references", () => {
   async function compileAndFormat({
     source,
