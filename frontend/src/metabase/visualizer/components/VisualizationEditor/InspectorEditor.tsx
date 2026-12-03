@@ -7,7 +7,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { Box, Text } from "metabase/ui";
+import { Box } from "metabase/ui";
 import type { DashCardId } from "metabase-types/api";
 
 import S from "./InspectorEditor.module.css";
@@ -54,13 +54,11 @@ function getInitialPosition(card: HTMLElement | null): Point {
  */
 export function InspectorEditor({
   dashcardId,
-  title,
   chart,
   panel,
   header,
 }: {
   dashcardId: DashCardId;
-  title: string | undefined;
   chart: ReactNode;
   panel: ReactNode;
   header: ReactNode;
@@ -122,11 +120,6 @@ export function InspectorEditor({
       {card &&
         createPortal(
           <Box className={S.Preview} data-testid="inspector-editor-preview">
-            {title && (
-              <Text className={S.PreviewTitle} fw="bold" truncate>
-                {title}
-              </Text>
-            )}
             <Box className={S.PreviewBody}>{chart}</Box>
           </Box>,
           card,

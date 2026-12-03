@@ -34,16 +34,13 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  padding: var(--mantine-spacing-md);
+  /* No padding: as on the dashboard, the chart gives its own padding. */
+  overflow: hidden;
+  /* The same border as the dashboard card, so the chart gets the same size. */
+  border: 1px solid var(--mb-color-border-neutral);
   border-radius: 0.75rem;
   background-color: var(--mb-color-background_surface-primary);
   outline: 2px solid var(--mb-color-core-brand);
-}
-
-/* The card's title above the chart */
-.PreviewTitle {
-  flex-shrink: 0;
-  padding-bottom: var(--mantine-spacing-sm);
 }
 
 /* The chart itself; it fills the rest of the card */

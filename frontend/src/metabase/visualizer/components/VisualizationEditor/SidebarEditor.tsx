@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { Box, Text } from "metabase/ui";
+import { Box } from "metabase/ui";
 import type { DashCardId } from "metabase-types/api";
 
 import S from "./SidebarEditor.module.css";
@@ -27,13 +27,11 @@ function getDashcardElement(dashcardId: DashCardId) {
  */
 export function SidebarEditor({
   dashcardId,
-  title,
   chart,
   panel,
   header,
 }: {
   dashcardId: DashCardId;
-  title: string | undefined;
   chart: ReactNode;
   panel: ReactNode;
   header: ReactNode;
@@ -56,11 +54,6 @@ export function SidebarEditor({
       {card &&
         createPortal(
           <Box className={S.Preview} data-testid="sidebar-editor-preview">
-            {title && (
-              <Text className={S.PreviewTitle} fw="bold" truncate>
-                {title}
-              </Text>
-            )}
             <Box className={S.PreviewBody}>{chart}</Box>
           </Box>,
           card,

@@ -266,8 +266,8 @@ export function VisualizationEditorModal({
       {layout === "inspector" && (
         <InspectorEditor
           dashcardId={dashcardId}
-          title={title ?? mainSourceName}
-          chart={<EditorChart />}
+          // The chart shows its title as on the dashboard.
+          chart={<EditorChart showTitle />}
           header={
             <EditorHeader
               subView={subView}
@@ -299,8 +299,8 @@ export function VisualizationEditorModal({
       {isSidebar && (
         <SidebarEditor
           dashcardId={dashcardId}
-          title={title ?? mainSourceName}
-          chart={<EditorChart />}
+          // The chart shows its title as on the dashboard.
+          chart={<EditorChart showTitle />}
           header={
             <EditorHeader
               subView={subView}
