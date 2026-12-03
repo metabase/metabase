@@ -8,7 +8,7 @@ export const UpsellSemanticSearchPill = ({
 }: {
   location: string;
 }) => {
-  const { url, onClick } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign: "semantic-search",
     location,
     feature: "semantic_search",
@@ -16,8 +16,7 @@ export const UpsellSemanticSearchPill = ({
   return (
     <UpsellPill
       campaign="semantic-search"
-      url={url}
-      onClick={onClick}
+      upsellAction={upsellAction}
       location={location}
     >
       {t`Get this with Pro. Try for free.`}

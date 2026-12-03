@@ -7,14 +7,16 @@ import { UpsellCard } from "./UpsellCard";
 export function UpsellMetabaseBanner() {
   const campaign = "remove-mb-branding";
   const location = "static-embed-settings-look-and-feel";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "whitelabel",
   });
   return (
     <UpsellCard
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       title={t`Removing the banner`}
       buttonText={t`Upgrade plan`}
       fullWidth

@@ -12,12 +12,11 @@ export function MetabotAnalyticsUpsellPage() {
   const campaign = "ai-controls-usage-auditing";
   const location = "ai-controls-usage-auditing-page";
 
-  const { onClick: upgradeOnClick, url: upgradeUrl } =
-    PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
-      campaign,
-      location,
-      feature: "ai_controls",
-    });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+    feature: "ai_controls",
+  });
 
   return (
     <MonitorMain p={0}>
@@ -30,8 +29,7 @@ export function MetabotAnalyticsUpsellPage() {
               title={t`See how your team is using AI`}
               // eslint-disable-next-line metabase/no-literal-metabase-strings -- This string only shows for admins.
               description={t`Track trends of token use, conversations, and messages, and understand what your team is doing with AI in Metabase.`}
-              upgradeOnClick={upgradeOnClick}
-              upgradeUrl={upgradeUrl}
+              upsellAction={upsellAction}
               image={upsellAiUsageAuditingImage}
             />
           </LineDecorator>

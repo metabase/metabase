@@ -36,22 +36,23 @@ const argTypes = {
   },
 };
 
-const DefaultTemplate = (args: Omit<UpsellBigCardProps, "onClick">) => (
+const EXTERNAL_LINK_ACTION = {
+  kind: "externalLink",
+  url: "https://www.metabase.com",
+} as const;
+
+const DefaultTemplate = (args: UpsellBigCardProps) => (
   <ReduxProvider>
     <Box>
-      <UpsellBigCardInner {...args} url="https://www.metabase.com" />
+      <UpsellBigCardInner {...args} upsellAction={EXTERNAL_LINK_ACTION} />
     </Box>
   </ReduxProvider>
 );
 
-const SecondaryTemplate = ({
-  children,
-  url,
-  ...args
-}: Omit<UpsellBigCardProps, "onClick">) => (
+const SecondaryTemplate = ({ children, ...args }: UpsellBigCardProps) => (
   <ReduxProvider>
     <Box>
-      <UpsellBigCardInner {...args} url="https://www.metabase.com">
+      <UpsellBigCardInner {...args} upsellAction={EXTERNAL_LINK_ACTION}>
         {children}
         <ExternalLink
           className={S.SecondaryCTALink}
@@ -64,10 +65,7 @@ const SecondaryTemplate = ({
   </ReduxProvider>
 );
 
-const ModalTemplate = ({
-  children,
-  ...args
-}: Omit<UpsellBigCardProps, "url">) => {
+const ModalTemplate = ({ children, ...args }: UpsellBigCardProps) => {
   const [opened, setOpened] = useState(false);
   return (
     <ReduxProvider>
@@ -79,7 +77,10 @@ const ModalTemplate = ({
         I am just a basic Mantine modal.
       </Modal>
       <Box>
-        <UpsellBigCardInner {...args} onClick={() => setOpened(true)}>
+        <UpsellBigCardInner
+          {...args}
+          upsellAction={{ kind: "callback", onClick: () => setOpened(true) }}
+        >
           {children}
           <ExternalLink
             className={S.SecondaryCTALink}

@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import { t } from "ttag";
 
+import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
 import { useStoreUrl, useToast } from "metabase/common/hooks";
 import {
-  type UpsellFlow,
   type UpsellFlowOpts,
   useDefaultUpsellFlow,
 } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
@@ -31,12 +31,20 @@ const METABASE_INSTANCE_WINDOW_NAME = "metabase-instance";
  * Everyone else gets the default call to action. Upsells the Pro self-hosted
  * checkout doesn't sell call `useDefaultUpsellFlow` directly.
  */
-export function useUpsellFlow(opts: UpsellFlowOpts): UpsellFlow {
-  const { campaign, location } = opts;
+export function useUpsellFlow(opts: UpsellFlowOpts): UpsellAction {
   const defaultFlow = useDefaultUpsellFlow(opts);
-  const isHosted = useSetting("is-hosted?");
+  const storeTabFlow = useStoreTabUpsellFlow(opts);
   const plan = getPlan(useSetting("token-features"));
   const isAdmin = useSelector(getUserIsAdmin);
+  // Only admins can save the token the Store sends back; hosted is never "oss"
+  const canActivateLicense = isAdmin && plan === "oss";
+  return canActivateLicense ? storeTabFlow : defaultFlow;
+}
+
+function useStoreTabUpsellFlow({
+  campaign,
+  location,
+}: UpsellFlowOpts): UpsellAction {
   const [sendToast] = useToast();
   const [updateSetting] = useUpdateSettingMutation();
   const storeUrl = useStoreUrl(
@@ -99,13 +107,7 @@ export function useUpsellFlow(opts: UpsellFlowOpts): UpsellFlow {
     });
   }
 
-  // Only admins can save the token the Store sends back
-  const canActivateLicense = isAdmin && !isHosted && plan === "oss";
-  if (!canActivateLicense) {
-    return defaultFlow;
-  }
-
-  return { url: undefined, onClick: openStoreTab, campaign, location };
+  return { kind: "callback", onClick: openStoreTab };
 }
 
 interface StoreListener {

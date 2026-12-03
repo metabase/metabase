@@ -17,12 +17,11 @@ export function MetabotUpsellPage({
   description: string;
   image: string;
 }) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } =
-    PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
-      campaign,
-      location,
-      feature: "ai_controls",
-    });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+    feature: "ai_controls",
+  });
 
   return (
     <DottedBackground p="4rem">
@@ -33,8 +32,7 @@ export function MetabotUpsellPage({
             location={location}
             title={title}
             description={description}
-            upgradeOnClick={upgradeOnClick}
-            upgradeUrl={upgradeUrl}
+            upsellAction={upsellAction}
             image={image}
           />
         </LineDecorator>

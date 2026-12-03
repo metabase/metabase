@@ -25,7 +25,7 @@ export function UpsellDevInstances({ location }: { location: LOCATION }) {
       title={t`Get a development instance`}
       campaign={campaign}
       buttonText={t`Set up`}
-      url={url}
+      upsellAction={{ kind: "externalLink", url }}
       location={location}
       dismissible
     >

@@ -10,7 +10,7 @@ export const UpsellUploads = ({ location }: { location: string }) => {
   const plan = useSelector((state) =>
     getPlan(getSetting(state, "token-features")),
   );
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "upload_management",
@@ -30,7 +30,9 @@ export const UpsellUploads = ({ location }: { location: string }) => {
 
   return (
     <UpsellCard
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       title={t`Manage your uploads`}
       buttonText={t`Try for free`}
     >

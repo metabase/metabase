@@ -17,20 +17,10 @@ import {
   type DismissibleProps,
   UpsellWrapperDismissible,
 } from "./UpsellBannerDismissible";
-import { UpsellCta } from "./UpsellCta";
+import { type UpsellAction, UpsellCta } from "./UpsellCta";
 import { UpsellGem } from "./UpsellGem";
 import { UpsellWrapper } from "./UpsellWrapper";
 import { trackUpsellClicked, trackUpsellViewed } from "./analytics";
-
-type CardLinkProps =
-  | {
-      url?: string;
-      internalLink?: never;
-    }
-  | {
-      internalLink: string;
-      url?: never;
-    };
 
 type UpsellBannerPropsBase = {
   title: string;
@@ -40,23 +30,21 @@ type UpsellBannerPropsBase = {
   large?: boolean;
   children?: React.ReactNode;
   style?: React.CSSProperties;
-  onClick?: () => void;
+  upsellAction: UpsellAction;
 };
 
 export type UpsellBannerProps =
-  | (UpsellBannerPropsBase & CardLinkProps)
-  | (UpsellBannerPropsBase & CardLinkProps & DismissibleProps);
+  | UpsellBannerPropsBase
+  | (UpsellBannerPropsBase & DismissibleProps);
 
 export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
   title,
   buttonText,
-  url,
-  internalLink,
+  upsellAction,
   campaign,
   location,
   large,
   children,
-  onClick,
   ...props
 }: UpsellBannerProps) => {
   useMount(() => {
@@ -96,9 +84,7 @@ export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
 
       <Flex align="center" gap="lg">
         <UpsellCta
-          onClick={onClick}
-          url={url}
-          internalLink={internalLink}
+          upsellAction={upsellAction}
           buttonText={buttonText}
           onClickCapture={() => trackUpsellClicked({ location, campaign })}
           size={large ? "large" : undefined}

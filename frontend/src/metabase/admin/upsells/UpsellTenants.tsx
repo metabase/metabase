@@ -16,12 +16,11 @@ export const UpsellTenants = ({
 }) => {
   const hasTenants = useHasTokenFeature("tenants");
   const campaign = "tenants";
-  const { onClick: upgradeOnClick, url: upgradeUrl } =
-    PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
-      campaign,
-      location,
-      feature: "tenants",
-    });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+    feature: "tenants",
+  });
 
   if (hasTenants) {
     return null;
@@ -38,8 +37,7 @@ export const UpsellTenants = ({
             location={location}
             title={t`Use a multi-tenant user strategy`}
             description={t`Securely share data with external users and allow them to create content. Reuse the same dashboards and permissions across all tenants, instead of recreating them for each customer.`}
-            upgradeOnClick={upgradeOnClick}
-            upgradeUrl={upgradeUrl}
+            upsellAction={upsellAction}
             image="app/assets/img/upsell-embedding-tenants.svg"
           />
         </LineDecorator>
