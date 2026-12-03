@@ -85,17 +85,35 @@
       (into #{} (take limit (sort-by :name db-metadata)))
       db-metadata)))
 
+(defn- our-metadata-to-sync
+  "The [[fields.our-metadata/our-metadata]] of `table` to sync with `db-metadata`. For a driver without the
+  `:nested-fields` feature, a Field that has no nested Fields in `db-metadata` has none here either: the driver does not
+  describe them, so sync keeps them as they are and does not retire them. Older versions synced nested Fields for some
+  of these drivers, e.g. the struct columns of Athena, and questions use them."
+  [database table db-metadata]
+  (let [our-metadata (fields.our-metadata/our-metadata table)]
+    (if (driver.u/supports? (driver.u/database->driver database) :nested-fields database)
+      our-metadata
+      (let [described? (into #{}
+                             (keep #(when (seq (:nested-fields %))
+                                      (t2.util/lower-case-en (:name %))))
+                             db-metadata)]
+        (into #{}
+              (map #(cond-> %
+                      (not (described? (t2.util/lower-case-en (:name %)))) (dissoc :nested-fields)))
+              our-metadata)))))
+
 (mu/defn- sync-and-update-limited! :- ms/IntGreaterThanOrEqualToZero
   "Sync the Field instances of a Table and update their metadata from `db-metadata`, already limited by
   [[limit-fields-to-sync]], returning the number of Fields synced."
   [database    :- i/DatabaseInstance
    table       :- i/TableInstance
    db-metadata :- [:set i/TableMetadataField]]
-  (+ (sync-instances/sync-instances! table db-metadata (fields.our-metadata/our-metadata table))
+  (+ (sync-instances/sync-instances! table db-metadata (our-metadata-to-sync database table db-metadata))
      ;; Now that tables are synced and fields created as needed make sure field properties are in sync.
      ;; Re-fetch our metadata because there might be some things that have changed after calling
      ;; `sync-instances`
-     (sync-metadata/update-metadata! database table db-metadata (fields.our-metadata/our-metadata table))))
+     (sync-metadata/update-metadata! database table db-metadata (our-metadata-to-sync database table db-metadata))))
 
 (mu/defn- sync-and-update! :- ms/IntGreaterThanOrEqualToZero
   "Sync Field instances (i.e., rows in the Field table in the Metabase application DB) for a Table, and update metadata
@@ -218,7 +236,8 @@
                                       (when-let [table (resolve-table table-name table-schema)]
                                         (table-entry database remap-table table table-metadata)))))
                             chunk)
-        ;; a Table whose nested Fields the warehouse no longer has goes the nested way too, so they are retired
+        ;; a Table with nested Fields that the warehouse no longer has goes the nested way too, so that they are retired
+        ;; when the driver has the `:nested-fields` feature (see [[our-metadata-to-sync]])
         had-nested    (when (seq entries)
                         (sync.db/table-ids-with-nested-fields (mapv (comp u/the-id :table) entries)))
         nested-entry? (fn [{:keys [table db-metadata]}]
