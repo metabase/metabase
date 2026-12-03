@@ -514,6 +514,6 @@
                 (mt/user-http-request :crowberto :post 403 "ee/segment-test"
                                       {:segment_id audit-segment :name "Audit" :inputs inputs :expectations expectations})
                 (is (= before (test-ids))))
-              (testing "an admin may not run a test of a segment on an audit Database table, and the refused run is not recorded"
+              (testing "an admin may not run a test of an audit Database segment, and the refused run is not recorded"
                 (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" audit-test-id "/run"))
                 (is (not (t2/exists? :model/DataTestRun :test_type "segment" :test_id audit-test-id)))))))))))
