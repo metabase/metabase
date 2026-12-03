@@ -533,7 +533,7 @@
 
 (def ^:private StatusModel
   "A job's status model."
-  [:enum :model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus :model/SerializedEntity])
+  [:enum :model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus :model/RemoteSyncObject])
 
 (def ^:private one-more-write
   "The `stale` count of a status after one more write changed what its job reads, as Honey SQL."
@@ -1000,13 +1000,13 @@
    entity-ids  :- [:sequential ms/PositiveInt]]
   (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/AnalysisFindingError :analyzed_entity_type entity-type :analyzed_entity_id [:in %]) entity-ids))
 
-;;; ------------------------------------------- Serialized entity job -------------------------------------------
+;;; ------------------------------------------- Remote sync object job -------------------------------------------
 
-(defn- upsert-serialized-entities-stale-query
-  "The statement that inserts a SerializedEntity counting one write for each of the `entity-ids` of `model`, or counts
+(defn- upsert-remote-sync-objects-stale-query
+  "The statement that inserts a RemoteSyncObject counting one write for each of the `entity-ids` of `model`, or counts
   one more write, with fresh attempts, in the one it has, on the app DB `db-type`."
   [db-type model entity-ids]
-  (let [table  (t2/table-name :model/SerializedEntity)
+  (let [table  (t2/table-name :model/RemoteSyncObject)
         fresh  {:fail_count [:inline 0] :terminal false}]
     (case db-type
       :postgres
@@ -1035,19 +1035,19 @@
        :when-not-matched-insert [[:entity_type :entity_id :stale]
                                  [:s.entity_type :s.entity_id [:inline 1]]]})))
 
-(mu/defn- upsert-serialized-entities-stale!
-  "Count one more write, with fresh attempts, in the SerializedEntities of the rows of `model` with `entity-ids`,
+(mu/defn- upsert-remote-sync-objects-stale!
+  "Count one more write, with fresh attempts, in the RemoteSyncObjects of the rows of `model` with `entity-ids`,
   inserting those missing, so a write the job's first export of a row misses still counts, with one statement for each
   `mdb/create-partition-size` of them."
   [model      :- :keyword
    entity-ids :- [:set ms/PositiveInt]]
   (doseq [batch (partition-all mdb/create-partition-size (sort entity-ids))]
-    (t2/query (upsert-serialized-entities-stale-query (mdb/db-type) model batch))))
+    (t2/query (upsert-remote-sync-objects-stale-query (mdb/db-type) model batch))))
 
-(mu/defn take-pending-serialized-entities! :- [:sequential ::dependencies.schema/pending-status]
+(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
   "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose
-  SerializedEntity is missing, counts a write, or was exported by another version than `current-version`, those
-  exported by `current-version` first, after inserting each missing SerializedEntity with one write counted."
+  RemoteSyncObject is missing, counts a write, or was exported by another version than `current-version`, those
+  exported by `current-version` first, after inserting each missing RemoteSyncObject with one write counted."
   [model           :- :keyword
    batch-size      :- ms/PositiveInt
    current-version :- :string]
@@ -1057,7 +1057,7 @@
                        (t2/query
                         {:select    [[pk :entity_id] [:se.stale :stale]]
                          :from      [[(t2/table-name model) :entity]]
-                         :left-join [[(t2/table-name :model/SerializedEntity) :se] [:and
+                         :left-join [[(t2/table-name :model/RemoteSyncObject) :se] [:and
                                                                                     [:= :se.entity_type (name model)]
                                                                                     [:= :se.entity_id pk]]]
                          :where     [:and
@@ -1068,35 +1068,35 @@
                          :limit     batch-size}))
         missing  (into #{} (comp (remove :stale) (map :entity_id)) statuses)]
     (when (seq missing)
-      (upsert-serialized-entities-stale! model missing))
+      (upsert-remote-sync-objects-stale! model missing))
     (mapv #(update % :stale (fnil identity 1)) statuses)))
 
-(def ^:private store-partition-size
+(def ^:private remote-sync-object-store-partition-size
   "How many exported entities one update stores at most, few since one YAML can take megabytes."
   20)
 
-(def ^:private store-partition-chars
+(def ^:private remote-sync-object-store-partition-chars
   "How many characters of YAML and resources one update stores at most, unless one entity alone has more, since
   resources such as data app bundles can take megabytes and MySQL and MariaDB refuse a statement over their
   `max_allowed_packet`."
   2000000)
 
-(defn- store-batches
-  "The `ids` of `id->update` in batches of at most [[store-partition-size]] ids and [[store-partition-chars]]
+(defn- remote-sync-object-store-batches
+  "The `ids` of `id->update` in batches of at most [[remote-sync-object-store-partition-size]] ids and [[remote-sync-object-store-partition-chars]]
   characters, or one id when its entity alone has more."
   [ids id->update]
   (lazy-seq
    (when (seq ids)
      (let [size  (fn [id] (let [{:keys [yaml resources]} (id->update id)] (+ (count yaml) (count resources))))
-           sizes (reductions + (map size (take store-partition-size ids)))
-           n     (max 1 (count (take-while #(<= % store-partition-chars) sizes)))]
-       (cons (take n ids) (store-batches (drop n ids) id->update))))))
+           sizes (reductions + (map size (take remote-sync-object-store-partition-size ids)))
+           n     (max 1 (count (take-while #(<= % remote-sync-object-store-partition-chars) sizes)))]
+       (cons (take n ids) (remote-sync-object-store-batches (drop n ids) id->update))))))
 
-(mu/defn store-serialized-entities!
+(mu/defn store-remote-sync-objects!
   "Store what the job exported, `id->update`, a map from the id of a row of `model` to the YAML, the JSON of the
   resources and of their blob ids, and the blob id of the YAML it stores, as exported by `current-version`, clearing the
   `stale` count `id->stale` gives each unless a write raised it, with one update for each distinct count and batch of
-  [[store-batches]]."
+  [[remote-sync-object-store-batches]]."
   [model           :- :keyword
    id->update      :- [:map-of ms/PositiveInt [:map {:closed true}
                                                [:yaml              :string]
@@ -1106,9 +1106,9 @@
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
    current-version :- :string]
   (doseq [[stale ids] (u/group-by #(id->stale (key %)) key conj [] id->update)
-          batch       (store-batches ids id->update)
+          batch       (remote-sync-object-store-batches ids id->update)
           :let        [column (fn [k] (into [:case] (mapcat (fn [id] [[:= :entity_id id] (get-in id->update [id k])])) batch))]]
-    (t2/update! :model/SerializedEntity :entity_type (name model) :entity_id [:in (vec batch)] :stale stale
+    (t2/update! :model/RemoteSyncObject :entity_type (name model) :entity_id [:in (vec batch)] :stale stale
                 {:yaml              (column :yaml)
                  :resources         (column :resources)
                  :resource_blob_ids (column :resource_blob_ids)
@@ -1117,7 +1117,7 @@
                  :stale             0
                  :fail_count        0})))
 
-(mu/defn serialized-rows :- [:map-of ms/PositiveInt :map]
+(mu/defn remote-sync-object-export-rows :- [:map-of ms/PositiveInt :map]
   "The rows of `model` with the primary keys `ids`, with the columns its export takes, by primary key."
   [model :- :keyword
    ids   :- [:sequential ms/PositiveInt]]
@@ -1126,21 +1126,21 @@
           (map (juxt #(get % pk) identity))
           (mdb/select-batched #(t2/select (into [model] (serialization/columns model)) pk [:in %]) ids))))
 
-(mu/defn record-serialized-entity-failure! :- :boolean
+(mu/defn record-remote-sync-object-failure! :- :boolean
   "Record that the job failed to export the row of `model` with `entity-id`, giving up on it until a write changes it
   once it failed `max-failures` times in a row, returning whether it gave up."
   [model        :- :keyword
    entity-id    :- ms/PositiveInt
    max-failures :- ms/PositiveInt]
-  (record-failure! :model/SerializedEntity (name model) entity-id max-failures))
+  (record-failure! :model/RemoteSyncObject (name model) entity-id max-failures))
 
-(mu/defn unsynced-serialized-entity-ids :- [:sequential ms/PositiveInt]
-  "Up to `batch-size` ids of rows of `model` that have a SerializedEntity but are deleted or no longer synced."
+(mu/defn unsynced-remote-sync-object-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` ids of rows of `model` that have a RemoteSyncObject but are deleted or no longer synced."
   [model      :- :keyword
    batch-size :- ms/PositiveInt]
-  (let [table (t2/table-name :model/SerializedEntity)
+  (let [table (t2/table-name :model/RemoteSyncObject)
         pk    (u/qualified-key :entity (first (t2/primary-keys model)))]
-    (vec (t2/select-fn-vec :entity_id [:model/SerializedEntity :entity_id]
+    (vec (t2/select-fn-vec :entity_id [:model/RemoteSyncObject :entity_id]
                            :entity_type (name model)
                            {:where [:not [:exists ^:allow-subquery
                                           {:select [1]
@@ -1150,15 +1150,15 @@
                                                     (remote-sync/synced-filter-clause model :entity nil)]}]]
                             :limit batch-size}))))
 
-(mu/defn delete-serialized-entities!
-  "Delete the SerializedEntities of the rows of `model` with `entity-ids`, returning the number deleted."
+(mu/defn delete-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of `model` with `entity-ids`, returning the number deleted."
   [model      :- :keyword
    entity-ids :- [:sequential ms/PositiveInt]]
   (mdb/sum-batched mdb/delete-partition-size
-                   #(t2/delete! :model/SerializedEntity :entity_type (name model) :entity_id [:in %])
+                   #(t2/delete! :model/RemoteSyncObject :entity_type (name model) :entity_id [:in %])
                    entity-ids))
 
-(mu/defn referencing-ids :- [:sequential ms/PositiveInt]
+(mu/defn remote-sync-object-referencing-ids :- [:sequential ms/PositiveInt]
   "The ids of the rows of `model` whose `column` holds one of `ids`."
   [model  :- :keyword
    column :- :keyword
@@ -1166,7 +1166,7 @@
   (let [pk (first (t2/primary-keys model))]
     (mdb/select-batched #(t2/select-fn-vec pk [model pk] column [:in %]) ids)))
 
-(mu/defn- synced-ids :- [:set ms/PositiveInt]
+(mu/defn- synced-remote-sync-object-ids :- [:set ms/PositiveInt]
   "Those of `ids` whose rows of `model` remote sync syncs."
   [model :- :keyword
    ids   :- [:set ms/PositiveInt]]
@@ -1176,26 +1176,26 @@
                                                       :where [:and [:in pk %] (remote-sync/synced-filter-clause model :entity nil)]})
                                   ids))))
 
-(mu/defn mark-serialized-entities-stale!
-  "Count one more write in the SerializedEntities of those of the rows `model->ids` that remote sync syncs, with fresh
+(mu/defn mark-remote-sync-objects-stale!
+  "Count one more write in the RemoteSyncObjects of those of the rows `model->ids` that remote sync syncs, with fresh
   attempts, inserting those missing."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
   (doseq [[model ids] model->ids
-          :let        [synced (synced-ids model ids)]
+          :let        [synced (synced-remote-sync-object-ids model ids)]
           :when       (seq synced)]
-    (upsert-serialized-entities-stale! model synced)))
+    (upsert-remote-sync-objects-stale! model synced)))
 
-(mu/defn mark-all-serialized-entities-stale!
-  "Count one more write in every SerializedEntity of every worktree, with fresh attempts, since the rows whose names
+(mu/defn mark-all-remote-sync-objects-stale!
+  "Count one more write in every RemoteSyncObject of every worktree, with fresh attempts, since the rows whose names
   exports refer to are shared by all worktrees."
   []
   (mdb/with-all-worktrees-scope
-    (t2/update! :model/SerializedEntity :id [:> 0] (assoc fresh-attempts :stale one-more-write)))
+    (t2/update! :model/RemoteSyncObject :id [:> 0] (assoc fresh-attempts :stale one-more-write)))
   nil)
 
-(mu/defn synced-serialized-entities :- [:sequential :map]
+(mu/defn synced-remote-sync-objects :- [:sequential :map]
   "Each row of `model` that remote sync syncs, in primary key order, with its primary key and `columns`, and the
-  `:serialized_blob_id` and `:serialized_resource_blob_ids` of its SerializedEntity when that was exported by
+  `:serialized_blob_id` and `:serialized_resource_blob_ids` of its RemoteSyncObject when that was exported by
   `current-version` and counts no write since, nil otherwise."
   [model           :- :keyword
    columns         :- [:sequential :keyword]
@@ -1205,7 +1205,7 @@
                    (into (map #(u/qualified-key :entity %)) (distinct (cons pk columns)))
                    (conj [:se.blob_id :serialized_blob_id] [:se.resource_blob_ids :serialized_resource_blob_ids]))
                {:from      [[(t2/table-name model) :entity]]
-                :left-join [[(t2/table-name :model/SerializedEntity) :se] [:and
+                :left-join [[(t2/table-name :model/RemoteSyncObject) :se] [:and
                                                                            [:= :se.entity_type (name model)]
                                                                            [:= :se.entity_id (u/qualified-key :entity pk)]
                                                                            [:= :se.stale 0]
@@ -1213,22 +1213,22 @@
                 :where     (remote-sync/synced-filter-clause model :entity nil)
                 :order-by  [[(u/qualified-key :entity pk) :asc]]})))
 
-(mu/defn serialized-entity-contents :- [:sequential [:map {:closed true}
-                                                     [:entity_id    ms/PositiveInt]
-                                                     [:yaml         [:maybe :string]]
-                                                     [:resources    [:maybe :string]]
-                                                     [:resource_blob_ids [:maybe :string]]
-                                                     [:blob_id      [:maybe :string]]]]
-  "The YAML and resources of the SerializedEntities of the rows of `model` with `ids`, with the blob ids they have."
+(mu/defn remote-sync-object-contents :- [:sequential [:map {:closed true}
+                                                      [:entity_id    ms/PositiveInt]
+                                                      [:yaml         [:maybe :string]]
+                                                      [:resources    [:maybe :string]]
+                                                      [:resource_blob_ids [:maybe :string]]
+                                                      [:blob_id      [:maybe :string]]]]
+  "The YAML and resources of the RemoteSyncObjects of the rows of `model` with `ids`, with the blob ids they have."
   [model :- :keyword
    ids   :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/query {:select [:entity_id :yaml :resources :resource_blob_ids :blob_id]
-                                  :from   [(t2/table-name :model/SerializedEntity)]
+                                  :from   [(t2/table-name :model/RemoteSyncObject)]
                                   :where  [:and [:= :entity_type (name model)] [:in :entity_id %]]})
                       ids))
 
-(mu/defn delete-unexported-serialized-entities!
-  "Delete the SerializedEntities of the rows of the models that are not among `models`."
+(mu/defn delete-unexported-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of the models that are not among `models`."
   [models :- [:sequential :keyword]]
-  (t2/delete! :model/SerializedEntity :entity_type [:not-in (mapv name models)])
+  (t2/delete! :model/RemoteSyncObject :entity_type [:not-in (mapv name models)])
   nil)

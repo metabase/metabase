@@ -169,6 +169,7 @@
    :model/QueryField
    :model/QueryTable
    :model/RecentViews
+   :model/RemoteSyncObject
    :model/ReplacementRun
    :model/RemoteSyncTask
    :model/RemoteSyncWorktree
@@ -180,7 +181,6 @@
    :model/Secret
    :model/SecurityAdvisory
    :model/SemanticSearchTokenTracking
-   :model/SerializedEntity
    :model/Session
    :model/SourceDimensionDaily
    :model/SourceDimensionProfileDaily

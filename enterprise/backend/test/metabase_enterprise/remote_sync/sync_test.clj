@@ -2,7 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
+   [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.sync :as sync]
@@ -251,7 +251,7 @@
         (let [{v1 :version} (remote-sync.tu/push! url nil)
               push!         (fn [write!]
                               (with-open [repo (remote-sync.tu/repository! url)]
-                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (serialized-entities/drain!))})
+                                (sync/push! (instrumented-repository! repo {:before-file-ids #(do (write!) (task.remote-sync-object/drain!))})
                                             "main" v1 {:message "Push" :force? true})))]
           (card/update-cards! [{:id (:id changed) :name "Changed locally"}])
           (testing "row exported again between reading blob ids and content"

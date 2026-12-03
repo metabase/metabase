@@ -3,7 +3,7 @@
   of the tip of the branch (theirs), a push committing what their merge keeps and a pull loading it into the app DB."
   (:require
    [clojure.string :as str]
-   [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
+   [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
@@ -116,7 +116,7 @@
    (try
      (f)
      (catch clojure.lang.ExceptionInfo e
-       (if (and (pos? retries) (serialized-entities/changed-exception? e))
+       (if (and (pos? retries) (deps.remote-sync-object/changed-exception? e))
          (retry-when-changed f (dec retries))
          (throw e))))))
 

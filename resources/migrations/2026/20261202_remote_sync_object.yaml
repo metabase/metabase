@@ -6,10 +6,10 @@ databaseChangeLog:
   - changeSet:
       id: ieqgfs
       author: ranquild
-      comment: Create serialized_entity
+      comment: Create remote_sync_object
       changes:
         - createTable:
-            tableName: serialized_entity
+            tableName: remote_sync_object
             remarks: The serialized YAML of each entity, re-exported by a job once a write marks it stale
             columns:
               - column:
@@ -83,21 +83,21 @@ databaseChangeLog:
   - changeSet:
       id: 8g1ebo
       author: ranquild
-      comment: One serialized_entity per entity and worktree
+      comment: One remote_sync_object per entity and worktree
       changes:
         - addUniqueConstraint:
-            tableName: serialized_entity
+            tableName: remote_sync_object
             columnNames: entity_type, entity_id, worktree_id
-            constraintName: uq_serialized_entity_entity_worktree
+            constraintName: uq_remote_sync_object_entity_worktree
 
   - changeSet:
       id: 23ocbf
       author: ranquild
-      comment: Index the rows of each worktree in serialized_entity, which deleting a worktree deletes
+      comment: Index the rows of each worktree in remote_sync_object, which deleting a worktree deletes
       changes:
         - createIndex:
-            tableName: serialized_entity
-            indexName: idx_serialized_entity_worktree_id
+            tableName: remote_sync_object
+            indexName: idx_remote_sync_object_worktree_id
             columns:
               - column:
                   name: worktree_id
@@ -105,12 +105,12 @@ databaseChangeLog:
   - changeSet:
       id: a0ag0d
       author: ranquild
-      comment: Delete the serialized_entity rows of a worktree with it
+      comment: Delete the remote_sync_object rows of a worktree with it
       changes:
         - addForeignKeyConstraint:
-            baseTableName: serialized_entity
+            baseTableName: remote_sync_object
             baseColumnNames: worktree_id
             referencedTableName: remote_sync_worktree
             referencedColumnNames: id
-            constraintName: fk_serialized_entity_worktree_id
+            constraintName: fk_remote_sync_object_worktree_id
             onDelete: CASCADE

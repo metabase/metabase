@@ -4393,7 +4393,8 @@
            metabase-enterprise.dependencies.findings
            metabase-enterprise.dependencies.init
            metabase-enterprise.dependencies.models.dependency
-           metabase-enterprise.dependencies.serialized-entities}
+           metabase-enterprise.dependencies.remote-sync-object
+           metabase-enterprise.dependencies.task.remote-sync-object}
    :uses #{actions
            api
            app-db

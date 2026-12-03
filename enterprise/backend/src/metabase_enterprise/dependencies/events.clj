@@ -8,13 +8,13 @@
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.models.dependency-status :as models.dependency-status]
    [metabase-enterprise.dependencies.models.result-metadata-status :as models.result-metadata-status]
+   [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.dependencies.result-metadata :as deps.result-metadata]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
-   [metabase-enterprise.dependencies.serialization :as deps.serialization]
    [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
-   [metabase-enterprise.dependencies.task.serialization :as task.serialization]
    [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.dependencies.core :as dependencies]
@@ -30,11 +30,11 @@
 
 (def ^:private job-triggers
   "The functions that trigger the jobs: the dependency job, the analysis finding job, the result metadata job, and the
-  serialized entity job."
+  remote sync object job."
   [#'task.dependency/trigger-dependency-job!
    #'task.analysis-finding/trigger-analysis-finding-job!
    #'task.result-metadata/trigger-result-metadata-job!
-   #'task.serialization/trigger-serialization-job!])
+   #'task.remote-sync-object/trigger-remote-sync-object-job!])
 
 (mu/defn- trigger-jobs-now!
   "Trigger every job, logging rather than throwing a failure."
@@ -385,16 +385,16 @@
   (when-let [events (not-empty (filterv jobs-read? (u.events/row-events topic event)))]
     (mark-events! events)))
 
-;;; ------------------------------------------- Serialized entities -------------------------------------------
+;;; ------------------------------------------- Remote sync objects -------------------------------------------
 
-(events/derive! :metabase/lifecycle-event ::serialized-entities)
+(events/derive! :metabase/lifecycle-event ::remote-sync-objects)
 
-(methodical/defmethod events/publish-event! ::serialized-entities
+(methodical/defmethod events/publish-event! ::remote-sync-objects
   "Mark what the writes change of the YAML of the rows remote sync syncs, whether or not remote sync is on, so the
   YAML is current whenever it is turned on again."
   [topic event]
-  (when-let [events (not-empty (deps.serialization/marked-events (u.events/row-events topic event)))]
-    (run! deps.serialization/mark-events! (partition-all mdb/delete-partition-size events))
+  (when-let [events (not-empty (deps.remote-sync-object/marked-events (u.events/row-events topic event)))]
+    (run! deps.remote-sync-object/mark-events! (partition-all mdb/delete-partition-size events))
     (when (premium-features/has-feature? :remote-sync)
       (trigger-jobs!))))
 
