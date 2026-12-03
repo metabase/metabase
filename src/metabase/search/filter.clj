@@ -10,6 +10,7 @@
    [metabase.search.spec :as search.spec]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2])
   (:import
    (java.time LocalDate)))
@@ -75,8 +76,9 @@
        (filter #(-> % :attrs :collection-id false?))
        (map :name)))
 
-(defn- date-range-filter-clause
-  [dt-col dt-val]
+(mu/defn date-range-filter-clause :- [:sequential :any]
+  "Build a date filter for `dt-col` from a search date string. An open-ended start is exclusive."
+  [dt-col :- :keyword dt-val :- :string]
   (let [date-range (try
                      (qp.parameters.dates/date-string->range dt-val {:inclusive-end? false})
                      (catch Exception _e
@@ -94,7 +96,7 @@
       [:< dt-col end]
 
       (nil? end)
-      [:>= dt-col start]
+      [:> dt-col start]
 
       :else
       [:and [:>= dt-col start] [:< dt-col end]])))

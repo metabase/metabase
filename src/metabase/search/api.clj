@@ -311,13 +311,14 @@
   - `last_edited_at`: search for items last edited at a specific timestamp
   - `last_edited_by`: search for items last edited by a specific user
   - `search_native_query`: set to true to search the content of native queries
-  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search, default),
+  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search),
     `brute-force` (exact filter-first search), or `hnsw-iterative-relaxed` / `hnsw-iterative-strict`
-    (index-backed iterative scans with inline filters); ignored by other engines
+    (index-backed iterative scans with inline filters). Defaults to the `semantic-search-vector-strategy` setting;
+    ignored by other engines (admin only)
   - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)
   - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)
   - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)
-  - `verified`: set to true to search for verified items only (requires Content Management or Official Collections premium feature)
+  - `verified`: set to true to search for verified items only (requires the Content Management premium feature)
   - `ids`: search for items with those ids, works iff single value passed to `models`
   - `display_type`: search for cards/models with specific display types
 
@@ -334,9 +335,7 @@
   (api/check-valid-page-params (request/limit) (request/offset))
   ;; tuning/diagnostic knobs are admin-only: explain re-executes the vector scan and counts the whole index
   ;; table per request, and the scan-budget knobs let a request inflate its own cost
-  (when (or (:vector_search_ef_search query-params)
-            (:vector_search_max_scan_tuples query-params)
-            (some? (:vector_search_explain query-params)))
+  (when (some #(str/starts-with? (name %) "vector_search_") (keys query-params))
     (api/check-superuser))
   (try
     (u/prog1 (search/search (params->search-context query-params))

@@ -14,6 +14,7 @@
    [metabase.search.filter :as search.filter]
    [metabase.search.in-place.filter :as search.in-place.filter]
    [metabase.search.in-place.scoring :as scoring]
+   [metabase.search.permissions :as search.permissions]
    [metabase.tracing.core :as tracing]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
@@ -31,9 +32,8 @@
 
 (defmulti ^:private check-permissions-for-model
   "Whether the current user (per `search-ctx`) may see `search-result`, applying the per-model post-query
-  permission rules. The query already filters most rows out in SQL; this catches the archived-write check and the
-  table / indexed-entity special cases. Used in the [[search]] pipeline and, via [[check-result-permissions]], by
-  the search debug API."
+  permission rules, including model-specific write restrictions for archived items and table / indexed-entity checks.
+  Used in the [[search]] pipeline and, via [[check-result-permissions]], by the search debug API."
   {:arglists '([search-ctx search-result])}
   (fn [_search-ctx search-result] ((comp keyword :model) search-result)))
 
@@ -56,14 +56,14 @@
 
 (defmethod check-permissions-for-model :default
   [search-ctx instance]
-  (if (:archived? search-ctx)
+  (if (= :write (search.permissions/permission-level search-ctx))
     (can-write? search-ctx instance)
     ;; We filter what we can (i.e., everything in a collection) out already when querying
     true))
 
 (defmethod check-permissions-for-model :document
   [search-ctx instance]
-  (if (:archived? search-ctx)
+  (if (= :write (search.permissions/permission-level search-ctx))
     (can-write? search-ctx instance)
     true))
 
@@ -84,25 +84,25 @@
 
 (defmethod check-permissions-for-model :metric
   [search-ctx instance]
-  (if (:archived? search-ctx)
+  (if (= :write (search.permissions/permission-level search-ctx))
     (can-write? search-ctx instance)
     (can-read? search-ctx instance)))
 
 (defmethod check-permissions-for-model :segment
   [search-ctx instance]
-  (if (:archived? search-ctx)
+  (if (= :write (search.permissions/permission-level search-ctx))
     (can-write? search-ctx instance)
     (can-read? search-ctx instance)))
 
 (defmethod check-permissions-for-model :measure
   [search-ctx instance]
-  (if (:archived? search-ctx)
+  (if (= :write (search.permissions/permission-level search-ctx))
     (can-write? search-ctx instance)
     (can-read? search-ctx instance)))
 
 (defmethod check-permissions-for-model :database
   [search-ctx instance]
-  (if (:archived? search-ctx)
+  (if (= :write (search.permissions/permission-level search-ctx))
     (can-write? search-ctx instance)
     (mi/can-read? instance)))
 
@@ -288,6 +288,7 @@
    [:vector-search-max-scan-tuples       {:optional true} [:maybe ms/PositiveInt]]
    [:vector-search-explain?              {:optional true} [:maybe boolean?]]
    [:vector-search-force-index?          {:optional true} [:maybe boolean?]]
+   [:vector-search-allow-missing-index?  {:optional true} [:maybe boolean?]]
    [:search-native-query                 {:optional true} [:maybe boolean?]]
    [:model-ancestors?                    {:optional true} [:maybe boolean?]]
    [:verified                            {:optional true} [:maybe true?]]
@@ -330,6 +331,7 @@
            vector-search-max-scan-tuples
            vector-search-explain?
            vector-search-force-index?
+           vector-search-allow-missing-index?
            search-native-query
            search-string
            table-db-id
@@ -339,9 +341,9 @@
   ;; for prod where Malli is disabled
   {:pre [(pos-int? current-user-id)]}
   (when (some? verified)
-    (premium-features/assert-has-any-features
-     [:content-verification :official-collections]
-     (deferred-tru "Content Management or Official Collections")))
+    (premium-features/assert-has-feature
+     :content-verification
+     (deferred-tru "Content Management")))
   (let [context (some-> context search.config/normalized-context)
         models (if (seq models) models search.config/all-models)
         engine (parse-engine search-engine)
@@ -377,7 +379,9 @@
                  (some? vector-search-max-scan-tuples)       (assoc :vector-search-max-scan-tuples vector-search-max-scan-tuples)
                  (some? vector-search-explain?)              (assoc :vector-search-explain? vector-search-explain?)
                  (some? vector-search-force-index?)          (assoc :vector-search-force-index? vector-search-force-index?)
-                 (some? search-native-query)                 (assoc :search-native-query search-native-query)
+                 (some? vector-search-allow-missing-index?)
+                 (assoc :vector-search-allow-missing-index? vector-search-allow-missing-index?)
+                 (true? search-native-query)                 (assoc :search-native-query true)
                  (some? verified)                            (assoc :verified verified)
                  (some? curated)                             (assoc :curated? curated)
                  (some? include-dashboard-questions?)        (assoc :include-dashboard-questions? include-dashboard-questions?)

@@ -8,6 +8,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
    [metabase.collections.models.collection :as collection]
@@ -473,9 +474,10 @@
 
 (deftest vector-search-knobs-test
   (testing "the vector-search tuning/diagnostic knobs are admin-only"
-    (doseq [[param value] {:vector_search_ef_search       100
+    (doseq [[param value] {:vector_search_strategy        "brute-force"
+                           :vector_search_ef_search       100
                            :vector_search_max_scan_tuples 50000
-                           :vector_search_explain         true}]
+                           :vector_search_explain         false}]
       (testing param
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :get 403 "search" :q "x" param value))))))
@@ -1696,7 +1698,7 @@
             (testing "error if doesn't have premium-features"
               (mt/with-premium-features #{}
                 (mt/assert-has-premium-feature-error
-                 "Content Management or Official Collections"
+                 "Content Management"
                  (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
 
 (deftest created-at-api-test
@@ -2910,3 +2912,96 @@
                   (search (mt/user->id :rasta))))
           (is (= []
                  (search (mt/user->id :crowberto)))))))))
+
+(defn- keyword-engines []
+  (filter search.engine/supported-engine? [:search.engine/in-place :search.engine/appdb]))
+
+(deftest native-query-false-preserves-models-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Card {card-id :id} {:name search-term}
+                   :model/Dashboard {dashboard-id :id} {:name search-term}
+                   :model/Collection {collection-id :id} {:name search-term}]
+      (doseq [engine (keyword-engines)]
+        (testing (name engine)
+          (let [search! (fn [& params]
+                          (->> (apply mt/user-http-request :crowberto :get 200 "search"
+                                      :q search-term :search_engine (name engine) params)
+                               :data
+                               (map (juxt :model :id))
+                               set))]
+            (is (= #{["card" card-id] ["dashboard" dashboard-id] ["collection" collection-id]}
+                   (search!)
+                   (search! :search_native_query false)))))))))
+
+(deftest verified-feature-consistency-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Card {verified-id :id} {:name search-term}
+                   :model/Card _ {:name search-term}]
+      (mt/with-verified! {:card [verified-id]}
+        (doseq [engine (keyword-engines)]
+          (testing (name engine)
+            (mt/with-premium-features #{:content-verification}
+              (is (= #{verified-id}
+                     (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                                :search_engine (name engine) :verified true)
+                          :data (map :id) set))))
+            (doseq [features [#{} #{:official-collections}]]
+              (mt/with-premium-features features
+                (mt/assert-has-premium-feature-error
+                 "Content Management"
+                 (mt/user-http-request :crowberto :get 402 "search" :q search-term
+                                       :search_engine (name engine) :verified true))))))))))
+
+(deftest archived-available-models-requires-write-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Collection {read-only-id :id} {}
+                   :model/Collection {writable-id :id} {}
+                   :model/Dashboard {dashboard-id :id} {:name search-term, :collection_id read-only-id}
+                   :model/Card {card-id :id} {:name search-term, :collection_id writable-id}]
+      (perms/revoke-collection-permissions! (perms/all-users-group) read-only-id)
+      (perms/grant-collection-read-permissions! (perms/all-users-group) read-only-id)
+      (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
+      (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
+      (doseq [engine (keyword-engines)]
+        (testing (name engine)
+          (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
+                                               :search_engine (name engine) :archived true
+                                               :calculate_available_models true)]
+            (is (= #{card-id} (set (map :id (:data response)))))
+            (is (= #{"card"} (set (:available_models response))))))))))
+
+(deftest after-date-boundary-test
+  (let [search-term (mt/random-name)
+        boundary #t "2023-05-04T10:30Z[UTC]"]
+    (mt/with-temp [:model/Card {on-boundary-id :id} {:name search-term, :created_at boundary}
+                   :model/Card {after-id :id} {:name search-term, :created_at (t/plus boundary (t/days 1))}]
+      (doseq [[card-id timestamp] [[on-boundary-id boundary] [after-id (t/plus boundary (t/days 1))]]]
+        (t2/insert! :model/Revision {:model     "Card"
+                                     :model_id  card-id
+                                     :user_id   (mt/user->id :crowberto)
+                                     :timestamp timestamp
+                                     :object    {}}))
+      (doseq [engine (keyword-engines)
+              param [:created_at :last_edited_at]
+              date-range ["2023-05-04~" "2023-05-04T10:30:00~"]]
+        (testing (str (name engine) " " param " " date-range)
+          (is (= #{after-id}
+                 (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                            :search_engine (name engine) param date-range)
+                      :data (map :id) set))))))))
+
+(deftest archived-writable-collections-test
+  (mt/with-temp [:model/Collection {shared-id :id} {}]
+    (let [personal-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
+      (doseq [[location collection-id] [[:root nil] [:personal personal-id] [:shared shared-id]]]
+        (testing (name location)
+          (let [search-term (mt/random-name)]
+            (mt/with-temp [:model/Card {card-id :id} {:name search-term, :collection_id collection-id}]
+              (mt/user-http-request :rasta :put 200 (str "card/" card-id) {:archived true})
+              (doseq [engine (keyword-engines)]
+                (testing (name engine)
+                  (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term
+                                                       :search_engine (name engine) :archived true
+                                                       :calculate_available_models true)]
+                    (is (= #{card-id} (set (map :id (:data response)))))
+                    (is (= #{"card"} (set (:available_models response))))))))))))))

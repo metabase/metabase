@@ -26,20 +26,28 @@
      [:= :collection.namespace nil]
      [:not= :collection.namespace "analytics"]]))
 
+(mu/defn permission-level :- [:enum :read :write]
+  "Permission required to return an item: write access for archived searches, read access otherwise."
+  [{:keys [archived?]} :- SearchContext]
+  (if archived? :write :read))
+
 (mu/defn permitted-collections-clause
   "Build the WHERE clause corresponding to which collections the given user has access to.
   `model-expr` is the HoneySQL expression for each row's search model; outside broad search, it drops the audit app's
   analytics cards (see [[search.config/analytics-card-contexts]])."
-  [{:keys [archived context current-user-id is-superuser? is-data-analyst?]} :- SearchContext
+  [{:keys [context current-user-id is-superuser? is-data-analyst?] :as search-ctx} :- SearchContext
    collection-id-col :- :keyword
    model-expr        :- [:or :keyword vector?]]
   [:and
-   (perms/visible-collections-filter-clause collection-id-col {:user-id          current-user-id
-                                                               :is-superuser?    (boolean is-superuser?)
-                                                               :is-data-analyst? (boolean is-data-analyst?)} {:include-archived-items    :all
-                                                                                                              :include-trash-collection? true
-                                                                                                              :permission-level          (if archived :write :read)
-                                                                                                              :root-namespace            nil})
+   (perms/visible-collections-filter-clause
+    collection-id-col
+    {:user-id          current-user-id
+     :is-superuser?    (boolean is-superuser?)
+     :is-data-analyst? (boolean is-data-analyst?)}
+    {:include-archived-items    :all
+     :include-trash-collection? true
+     :permission-level          (permission-level search-ctx)
+     :root-namespace            nil})
    ;; This is to allow the set of namespaces indexed by the search spec for appdb-based search to also apply to
    ;; legacy search so it performs the same on MySQL
    ;; TODO(edpaget 2025-12-04): this should be a default value of the search context and then search can be restricted

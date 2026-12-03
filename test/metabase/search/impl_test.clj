@@ -53,7 +53,7 @@
                                          :models                nil
                                          :search-string         "x"})]
     (is (not-any? ctx [:vector-search-strategy :vector-search-ef-search :vector-search-max-scan-tuples
-                       :vector-search-explain? :vector-search-force-index?]))))
+                       :vector-search-explain? :vector-search-force-index? :vector-search-allow-missing-index?]))))
 
 (deftest ^:parallel order-clause-test
   (testing "it includes all columns and normalizes the query"
@@ -441,3 +441,37 @@
                             (map :id)
                             (filter #{main-card-id card-id})
                             set)))))))))))
+
+(deftest vector-search-missing-index-override-test
+  (doseq [allow-missing? [false true]]
+    (let [ctx (search.impl/search-context {:current-user-id                    1
+                                           :is-superuser?                      true
+                                           :is-impersonated-user?               false
+                                           :is-sandboxed-user?                  false
+                                           :is-routed-user?                     false
+                                           :models                             nil
+                                           :search-string                      "x"
+                                           :vector-search-allow-missing-index? allow-missing?})]
+      (is (= allow-missing? (:vector-search-allow-missing-index? ctx))))))
+
+(deftest search-option-context-consistency-test
+  (mt/with-dynamic-fn-redefs [search.impl/parse-engine #(keyword "search.engine" %)]
+    (doseq [engine ["appdb" "in-place" "semantic"]]
+      (testing engine
+        (let [params {:current-user-id       1
+                      :is-superuser?         true
+                      :is-impersonated-user? false
+                      :is-sandboxed-user?    false
+                      :is-routed-user?       false
+                      :models                #{"card" "dashboard" "collection" "table"}
+                      :search-string         "x"
+                      :search-engine         engine}]
+          (is (= (search.impl/search-context params)
+                 (search.impl/search-context (assoc params :search-native-query false))))
+          (mt/with-premium-features #{:content-verification}
+            (is (= #{"card" "dashboard"}
+                   (:models (search.impl/search-context (assoc params :verified true))))))
+          (doseq [features [#{} #{:official-collections}]]
+            (mt/with-premium-features features
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Content Management is a paid feature"
+                                    (search.impl/search-context (assoc params :verified true)))))))))))
