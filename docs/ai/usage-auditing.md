@@ -62,14 +62,15 @@ The Conversations admin page only shows **Profile**. Source is visible in the **
 
 Each conversation is tagged with a source (where in Metabase the conversation took place). The **By source** chart in [Usage stats](#usage-stats) groups conversations by a human-readable `source_name`, and the [AI Usage Log](#building-custom-reports) model exposes both `source_name` and a raw `source` ID (like `metabot_agent`, `oss-sql-gen`, `document_generate_content`) for custom reports. Conversations Metabase couldn't classify show up as `(empty)` on the chart.
 
-| Source name         | Where it comes from                                                                                                     |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `Metabot`           | The Metabot chat sidebar inside Metabase.                                                                               |
-| `Documents`         | Content generation inside [Documents](../documents/start.md).                                                           |
-| `Suggested Prompts` | Background generation of suggested prompts.                                                                             |
-| `Slackbot`          | Conversations that started in [Slack](./metabot-slack.md).                                                              |
-| `SQL`               | [Inline SQL editing](./metabot.md#inline-sql-editing) in the native editor.                                             |
-| `Unknown`           | A conversation Metabase couldn't classify (distinct from no-source conversations, which appear as `(empty)` on charts). |
+| Source name          | Where it comes from                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `Metabot`            | The Metabot chat sidebar inside Metabase.                                                                               |
+| `Documents`          | Content generation inside [Documents](../documents/start.md).                                                           |
+| `Custom Expressions` | [Formula generation](./metabot.md#generate-formulas-in-the-summarize-sidebar) in the summarize sidebar.                 |
+| `Suggested Prompts`  | Background generation of suggested prompts.                                                                             |
+| `Slackbot`           | Conversations that started in [Slack](./metabot-slack.md).                                                              |
+| `SQL`                | [Inline SQL editing](./metabot.md#inline-sql-editing) in the native editor.                                             |
+| `Unknown`            | A conversation Metabase couldn't classify (distinct from no-source conversations, which appear as `(empty)` on charts). |
 
 ### Profiles
 

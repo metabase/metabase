@@ -22,7 +22,7 @@ _Admin > AI > Usage controls > AI feature access_
 The AI feature access table lets you toggle Metabot on or off per group, and pick what Metabot can do for each group. Rows are your [internal groups](../people-and-groups/managing.md) and [tenant groups](../embedding/tenants.md); columns are Metabot capabilities.
 
 - **AI features** — the master toggle for the group. When off, people in that group won't see the Metabot icon, keyboard shortcuts, or any inline AI affordances.
-- **Chat and NLQ** — access to the Metabot [chat sidebar](./metabot.md#the-metabot-chat-sidebar) and [natural language querying](./metabot.md#how-metabot-uses-the-query-builder).
+- **Chat and NLQ** — access to the Metabot [chat sidebar](./metabot.md#the-metabot-chat-sidebar), [natural language querying](./metabot.md#how-metabot-uses-the-query-builder), and [formula generation in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar).
 - **SQL generation** — permission to have Metabot write or edit SQL ([from the sidebar](./metabot.md#metabot-in-the-native-editor) or [inline](./metabot.md#inline-sql-editing)).
 - **Other tools** — other AI tools like error-fixing and chart analysis.
 
@@ -95,7 +95,7 @@ These limits let you cap how much Metabot traffic Metabase allows — either acr
 
 - **How do you want to limit AI usage?** Choose between:
   - **By token usage** in millions of tokens, so `2` would be 2 million tokens. Tokens that the AI provider reads from its prompt cache don't count toward the limit. Tokens written to the cache do count.
-  - **By message count**. Each message someone sends to Metabot counts as one message (not a conversation, but a single message).
+  - **By message count**. Each message someone sends to Metabot counts as one message (not a conversation, but a single message). Each [formula generated in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar) counts as one message too.
 - **When should usage limits reset?** The counter resets automatically; the limit values stay put. Pick from:
   - **Daily** (resets at midnight).
   - **Weekly** (resets on Monday).
