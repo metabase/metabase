@@ -180,7 +180,8 @@ describe("scenarios > admin > permissions > preview access", () => {
       cy.log(
         "Preparing the query fails with no value, and the rules still show",
       );
-      cy.findByText(
+      // The sentence's last character sits in a span with the info icon
+      cy.contains(
         "Can't tell if a member of collection can see this question.",
       ).should("be.visible");
       cy.findByText("Row and column security").should("be.visible");
