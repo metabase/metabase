@@ -160,10 +160,11 @@
      (and channel-name (contains? channel-names channel-name)))))
 
 (defn auth-test
-  "Calls Slack API `auth.test` with the saved token, and returns nil when no token is saved. When Slack rejects the
-  token, marks it invalid and emails the admins, as every Slack call does, then throws."
+  "Calls Slack API `auth.test` with the saved token, and returns nil when no token is saved. Throws when Slack rejects
+  the token, without marking it invalid or emailing the admins."
   []
-  (GET "auth.test"))
+  (binding [*send-token-error-emails?* false]
+    (GET "auth.test")))
 
 (mu/defn valid-token?
   "Check whether a Slack token is valid by checking if the `conversations.list` Slack api accepts it."
