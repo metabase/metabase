@@ -90,6 +90,7 @@ export {
 } from "./oss/library";
 export {
   PLUGIN_METABOT,
+  PLUGIN_METABOT_DOCTOR,
   type MetabaseAIProviderSetupProps,
 } from "./oss/metabot";
 export { PLUGIN_MODEL_PERSISTENCE } from "./oss/model-persistence";
