@@ -34,11 +34,6 @@ export const findDraftAt = ($pos: ResolvedPos): DraftPos | undefined => {
     : undefined;
 };
 
-export const findDrafts = (doc: PmNode): DraftPos[] =>
-  findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
-    isDraftNode(node) ? [{ node, pos }] : [],
-  );
-
 export const findDraftStartingAt = (doc: PmNode, pos: number) => {
   const node = doc.nodeAt(pos);
   return isDraftNode(node) ? { node, pos } : null;

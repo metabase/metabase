@@ -1,4 +1,10 @@
-import { type Editor, Extension, InputRule, type Range } from "@tiptap/core";
+import {
+  type Editor,
+  Extension,
+  InputRule,
+  type Range,
+  findChildren,
+} from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 
@@ -6,9 +12,10 @@ import { PAREN_TEXT } from "../../../model";
 import { insertBoolOp } from "../../commands";
 import { getStageAt } from "../../document";
 import { getEditedPill, pillContent } from "../../nodes/nodes";
-import type { DraftNode } from "../../nodes/types";
+import { type DraftNode, isDraftNode } from "../../nodes/types";
 import { draftContent, insertDraft } from "../layout";
-import { findDraftAt, findDrafts, getDraftRange, hasParts } from "../read";
+import { findDraftAt, getDraftRange, hasParts } from "../read";
+import type { DraftPos } from "../types";
 
 export const removeDraft = (
   transaction: Transaction,
@@ -65,9 +72,14 @@ const createTyping = (editor: Editor) =>
 const isEmptyDraft = (draft: DraftNode) =>
   !hasParts(draft) && draft.textContent === "";
 
+const getAllDrafts = (doc: PmNode): DraftPos[] =>
+  findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
+    isDraftNode(node) ? [{ node, pos }] : [],
+  );
+
 const removeLeftoverDrafts = (transaction: Transaction) => {
   const caretDraft = findDraftAt(transaction.selection.$from);
-  const drafts = findDrafts(transaction.doc).filter(
+  const drafts = getAllDrafts(transaction.doc).filter(
     ({ node, pos }) => pos !== caretDraft?.pos || isEmptyDraft(node),
   );
   drafts.reverse().forEach((draft) => {
