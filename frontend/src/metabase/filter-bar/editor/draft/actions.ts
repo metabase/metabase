@@ -26,7 +26,7 @@ import {
   readDraft,
   readValues,
 } from "./read";
-import type { ColumnPart, Draft, DraftPick, DraftStep } from "./types";
+import type { ColumnPart, DraftPick, DraftPos, DraftStep } from "./types";
 
 const splitList = (text: string) =>
   text
@@ -57,7 +57,7 @@ const draftActions = (() => {
     return true;
   };
 
-  const getValueStep = (draft: Draft) => {
+  const getValueStep = (draft: DraftPos) => {
     const {
       column: columnPart,
       operator: operatorPart,
@@ -81,7 +81,7 @@ const draftActions = (() => {
   const commitDraft = <F>(
     context: ExtensionContext<F>,
     editor: Editor,
-    draft: Draft,
+    draft: DraftPos,
   ) => {
     const step = getValueStep(draft);
     if (!step) {
@@ -159,7 +159,7 @@ const draftActions = (() => {
     { getAdapter, openExternalEditor }: ExtensionContext<F>,
     editor: Editor,
     range: Range,
-    draft: Draft | null,
+    draft: DraftPos | null,
     column: FilterColumn,
     targetStage: number,
   ) => {
@@ -194,7 +194,7 @@ const draftActions = (() => {
   const pickOperator = <F>(
     context: ExtensionContext<F>,
     editor: Editor,
-    draft: Draft,
+    draft: DraftPos,
     operator: FilterOperator,
   ) => {
     const { column, operator: operatorPart } = readDraft(draft);

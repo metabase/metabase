@@ -13,11 +13,11 @@ import {
   readDraft,
   readParts,
 } from "../read";
-import type { Draft, DraftState, DraftStep } from "../types";
+import type { DraftPos, DraftState, DraftStep } from "../types";
 
 import { removeDraft } from "./lifecycle";
 
-const finishPartEdit = (editor: Editor, draft: Draft) =>
+const finishPartEdit = (editor: Editor, draft: DraftPos) =>
   readDraft(draft).edited !== null &&
   placeDraftInput(editor, draft, readParts(draft), "value");
 
@@ -58,7 +58,7 @@ const tabToPart = (editor: Editor, isBackward: boolean) => {
   return placeDraftInput(editor, caret.draft, readParts(caret.draft), step);
 };
 
-const removeEditedPart = (editor: Editor, draft: Draft) => {
+const removeEditedPart = (editor: Editor, draft: DraftPos) => {
   const { step, edited, column, text } = readDraft(draft);
   if (!edited) {
     return false;

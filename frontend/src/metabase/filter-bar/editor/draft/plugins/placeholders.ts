@@ -5,9 +5,9 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { findDraftAt, getInputs, getValueKind, readDraft } from "../read";
-import type { Draft } from "../types";
+import type { DraftPos } from "../types";
 
-const getPlaceholders = (draft: Draft): (string | null)[] => {
+const getPlaceholders = (draft: DraftPos): (string | null)[] => {
   const { step, edited, valuesPart } = readDraft(draft);
   if (edited?.type === "column") {
     return [edited.column.label];

@@ -16,9 +16,9 @@ import {
 } from "../nodes/types";
 
 import type {
-  Draft,
   DraftPart,
   DraftParts,
+  DraftPos,
   DraftState,
   DraftStep,
   OperatorPart,
@@ -36,14 +36,14 @@ const asValuesPart = (part: DraftPart | null) =>
 export const findValueKind = (operator: OperatorPart | null) =>
   operator?.operator.valueKind ?? null;
 
-export const findDraftAt = ($pos: ResolvedPos): Draft | undefined => {
+export const findDraftAt = ($pos: ResolvedPos): DraftPos | undefined => {
   const found = findParentNodeClosestToPos($pos, isDraftNode);
   return found && isDraftNode(found.node)
     ? { node: found.node, pos: found.pos }
     : undefined;
 };
 
-export const findDrafts = (doc: PmNode): Draft[] =>
+export const findDrafts = (doc: PmNode): DraftPos[] =>
   findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
     isDraftNode(node) ? [{ node, pos }] : [],
   );
@@ -53,13 +53,13 @@ export const findDraftStartingAt = (doc: PmNode, pos: number) => {
   return isDraftNode(node) ? { node, pos } : null;
 };
 
-export const getInputs = (draft: Draft) =>
+export const getInputs = (draft: DraftPos) =>
   findChildren(draft.node, isDraftInputNode).map(({ node, pos }) => {
     const from = draft.pos + 2 + pos;
     return { node, from, to: from + node.content.size };
   });
 
-export const getInputRange = (draft: Draft) => {
+export const getInputRange = (draft: DraftPos) => {
   const [input] = getInputs(draft);
   return input ?? { from: draft.pos + 1, to: draft.pos + 1 };
 };
@@ -87,7 +87,7 @@ const readPart = (
   return isEdited ? edited : null;
 };
 
-export const readDraft = (draft: Draft): DraftState => {
+export const readDraft = (draft: DraftPos): DraftState => {
   const children = Array.from({ length: draft.node.childCount }, (_, index) =>
     draft.node.child(index),
   );
@@ -109,7 +109,7 @@ export const readDraft = (draft: Draft): DraftState => {
   };
 };
 
-export const getValueKind = (draft: Draft) =>
+export const getValueKind = (draft: DraftPos) =>
   findValueKind(readDraft(draft).operator);
 
 const getFieldValues = (info: DraftState) => {
@@ -127,9 +127,9 @@ const getFieldValues = (info: DraftState) => {
 const getValues = (info: DraftState): readonly unknown[] =>
   info.valuesPart ? info.valuesPart.parts.values : getFieldValues(info);
 
-export const readValues = (draft: Draft) => getValues(readDraft(draft));
+export const readValues = (draft: DraftPos) => getValues(readDraft(draft));
 
-export const readParts = (draft: Draft): DraftParts => {
+export const readParts = (draft: DraftPos): DraftParts => {
   const info = readDraft(draft);
   return {
     column: info.column,
@@ -139,7 +139,7 @@ export const readParts = (draft: Draft): DraftParts => {
   };
 };
 
-export const getDraftRange = (draft: Draft) => ({
+export const getDraftRange = (draft: DraftPos) => ({
   from: draft.pos,
   to: draft.pos + draft.node.nodeSize,
 });

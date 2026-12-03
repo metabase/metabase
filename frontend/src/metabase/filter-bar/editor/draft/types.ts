@@ -9,7 +9,7 @@ import type {
 } from "../../types";
 import type { DraftNode } from "../nodes/types";
 
-export type Draft = { node: DraftNode; pos: number };
+export type DraftPos = { node: DraftNode; pos: number };
 
 export type ExternalEditorRequest<F> = (
   | { type: "edit"; filter: F; pos: number }

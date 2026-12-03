@@ -27,10 +27,10 @@ import {
 } from "./read";
 import type {
   ColumnPart,
-  Draft,
   DraftLayout,
   DraftPart,
   DraftParts,
+  DraftPos,
   DraftStep,
   ValuesPart,
 } from "./types";
@@ -76,7 +76,7 @@ const getCaretOffset = (nodes: readonly PmNode[], caretIndex: number) => {
 
 const setDraftContent = (
   editor: Editor,
-  draft: Draft,
+  draft: DraftPos,
   { content, caretIndex }: DraftLayout,
 ) => {
   const { state } = editor;
@@ -162,7 +162,7 @@ export const insertDraft = (
 
 export const placeDraftInput = (
   editor: Editor,
-  draft: Draft,
+  draft: DraftPos,
   parts: DraftParts,
   step: DraftStep,
 ) => setDraftContent(editor, draft, layoutDraft(parts, step));
@@ -194,7 +194,7 @@ export const insertPillDraft = <F>(
 
 export const setDraftValues = (
   editor: Editor,
-  draft: Draft,
+  draft: DraftPos,
   values: readonly unknown[],
 ) =>
   placeDraftInput(
