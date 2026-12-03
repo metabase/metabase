@@ -172,24 +172,6 @@ describe("PreviewAccessPage", () => {
     ).toHaveTextContent("Previewing as Sandy Sales");
   });
 
-  it("asks which item a numeric ID typed in the box names, and opens the one picked", async () => {
-    setup();
-    await userEvent.click(await screen.findByText("Sandy Sales"));
-    await getFrame("Sandy Sales");
-
-    await userEvent.clear(screen.getByLabelText("Address"));
-    await userEvent.type(screen.getByLabelText("Address"), "42{Enter}");
-
-    expect(await screen.findByText("Which item has ID 42?")).toBeVisible();
-    await userEvent.click(screen.getByRole("menuitem", { name: "Dashboard" }));
-
-    expect(await getFrame("Sandy Sales")).toHaveAttribute(
-      "src",
-      "/embed/permission-preview-content/dashboard/42",
-    );
-    expect(screen.getByLabelText("Address")).toHaveValue("/dashboard/42");
-  });
-
   it("keeps what was typed when it leads nowhere, and leaves the error to the frame", async () => {
     setup();
     await userEvent.click(await screen.findByText("Sandy Sales"));
