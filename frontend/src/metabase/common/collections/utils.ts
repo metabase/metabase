@@ -137,6 +137,12 @@ export function isDataAppCollection(
   return collection.namespace === "data-apps";
 }
 
+export function isTransformsCollection(
+  collection: Pick<Collection, "namespace">,
+): boolean {
+  return collection.namespace === "transforms";
+}
+
 export function isSyncedCollection(collection: Partial<Collection>): boolean {
   return PLUGIN_COLLECTIONS.isSyncedCollection(collection);
 }
@@ -197,6 +203,16 @@ export function isRootCollection(
   collection: Pick<Collection, "id"> | null | undefined,
 ): boolean {
   return canonicalCollectionId(collection?.id) === null;
+}
+
+export function canMoveCollection(collection: Collection): boolean {
+  return (
+    !isRootCollection(collection) &&
+    !isRootPersonalCollection(collection) &&
+    !isDedicatedTenantCollectionRoot(collection) &&
+    collection.can_write &&
+    !isInstanceAnalyticsCustomCollection(collection)
+  );
 }
 
 export function normalizedCollection<

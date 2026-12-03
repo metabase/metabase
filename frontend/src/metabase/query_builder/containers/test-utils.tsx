@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import type { ComponentPropsWithoutRef } from "react";
 
+import { TestAppBarLayout } from "__support__/app-bar";
+import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupAdhocQueryMetadataEndpoint,
   setupAlertsEndpoints,
@@ -27,6 +29,7 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -36,9 +39,25 @@ import {
 import { LOAD_COMPLETE_FAVICON } from "metabase/common/hooks/constants";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
+import type { State } from "metabase/redux/store";
 import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
-import type { Card, Dataset, Timeline, UnsavedCard } from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import type {
+  Bookmark,
+  Card,
+  CardQueryMetadata,
+  Collection,
+  Database,
+  Dataset,
+  EnterpriseSettings,
+  Settings,
+  Timeline,
+  TokenFeatures,
+  UnsavedCard,
+  User,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -47,11 +66,8 @@ import {
   createMockDataset,
   createMockFieldValues,
   createMockModelIndex,
-  createMockNativeDatasetQuery,
-  createMockNativeQuery,
   createMockSettings,
-  createMockStructuredDatasetQuery,
-  createMockStructuredQuery,
+  createMockTokenFeatures,
   createMockUnsavedCard,
   createMockUser,
   createMockUserPermissions,
@@ -63,6 +79,8 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { getIsRunning } from "../store/selectors";
+
 import { QueryBuilder } from "./QueryBuilder";
 
 export const TEST_DB = createSampleDatabase();
@@ -71,59 +89,64 @@ export const TEST_CARD = createMockCard({
   id: 1,
   name: "Test card",
   type: "model",
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+  ),
 });
 
 export const TEST_TIME_SERIES_WITH_DATE_BREAKOUT_CARD = createMockCard({
   ...TEST_CARD,
   type: "question",
-  dataset_query: {
-    database: SAMPLE_DB_ID,
-    type: "query",
-    query: {
-      "source-table": ORDERS_ID,
-      aggregation: [["count"]],
-      breakout: [["field", ORDERS.CREATED_AT, null]],
-    },
-  },
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [{ type: "column", name: "CREATED_AT" }],
+        },
+      ],
+    }),
+  ),
 });
 
 export const TEST_TIME_SERIES_WITH_CUSTOM_DATE_BREAKOUT_CARD = createMockCard({
   ...TEST_CARD,
   type: "question",
-  dataset_query: {
-    database: SAMPLE_DB_ID,
-    type: "query",
-    query: {
-      "source-table": ORDERS_ID,
-      aggregation: [["count"]],
-      breakout: [["expression", "Custom Created At"]],
-      expressions: {
-        "Custom Created At": ["field", ORDERS.CREATED_AT, null],
-      },
-    },
-  },
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Custom Created At",
+              value: { type: "column", name: "CREATED_AT" },
+            },
+          ],
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [{ type: "column", name: "Custom Created At" }],
+        },
+      ],
+    }),
+  ),
 });
 
 export const TEST_CARD_VISUALIZATION = createMockCard({
   ...TEST_CARD,
-  dataset_query: {
-    database: SAMPLE_DB_ID,
-    type: "query",
-    query: {
-      "source-table": ORDERS_ID,
-    },
-  },
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID } }],
+    }),
+  ),
 });
 
 export const TEST_MODEL_CARD = createMockCard({
-  dataset_query: {
-    database: SAMPLE_DB_ID,
-    type: "query",
-    query: {
-      "source-table": ORDERS_ID,
-      limit: 1,
-    },
-  },
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID }, limit: 1 }],
+    }),
+  ),
   type: "model",
   display: "table",
   description: "Test description",
@@ -134,23 +157,17 @@ export const TEST_MODEL_CARD_SLUG = [
   TEST_MODEL_CARD.name.toLowerCase(),
 ].join("-");
 
+const TEST_NATIVE_QUERY = Lib.createTestNativeQuery(SAMPLE_PROVIDER, {
+  query: "SELECT 1",
+});
+
 export const TEST_NATIVE_CARD = createMockCard({
-  dataset_query: createMockNativeDatasetQuery({
-    database: SAMPLE_DB_ID,
-    native: createMockNativeQuery({
-      query: "SELECT 1",
-    }),
-  }),
+  query_type: "native",
+  dataset_query: Lib.toJsQuery(TEST_NATIVE_QUERY),
 });
 
 export const TEST_NATIVE_CARD_DATASET = createMockDataset({
-  json_query: {
-    database: SAMPLE_DB_ID,
-    type: "native",
-    native: {
-      query: "SELECT 1",
-    },
-  },
+  json_query: Lib.toJsQuery(TEST_NATIVE_QUERY),
   database_id: SAMPLE_DB_ID,
   status: "completed",
   row_count: 1,
@@ -158,29 +175,24 @@ export const TEST_NATIVE_CARD_DATASET = createMockDataset({
 });
 
 export const TEST_UNSAVED_NATIVE_CARD = createMockUnsavedCard({
-  dataset_query: createMockNativeDatasetQuery({
-    database: SAMPLE_DB_ID,
-  }),
+  dataset_query: Lib.toJsQuery(TEST_NATIVE_QUERY),
 });
 
 export const TEST_STRUCTURED_CARD = createMockCard({
   name: "Orders question",
-  dataset_query: createMockStructuredDatasetQuery({
-    database: SAMPLE_DB_ID,
-    query: createMockStructuredQuery({
-      "source-table": ORDERS_ID,
-      limit: 1,
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID }, limit: 1 }],
     }),
-  }),
+  ),
 });
 
 export const TEST_UNSAVED_STRUCTURED_CARD = createMockUnsavedCard({
-  dataset_query: createMockStructuredDatasetQuery({
-    database: SAMPLE_DB_ID,
-    query: createMockStructuredQuery({
-      "source-table": ORDERS_ID,
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID } }],
     }),
-  }),
+  ),
 });
 
 export const TEST_MODEL_DATASET_COLUMN = createMockColumn({
@@ -226,15 +238,49 @@ const isSavedCard = (card: Card | UnsavedCard | null): card is Card => {
 
 interface SetupOpts {
   card: Card | UnsavedCard | null;
+  bookmarks?: Bookmark[];
   dataset?: Dataset;
+  database?: Database;
+  echoQueryParameters?: boolean;
   initialRoute?: string;
+  metadata?: CardQueryMetadata;
   timelines?: Timeline[];
   timelinesResponse?: () => Promise<Timeline[]>;
+  withUndos?: boolean;
+  currentUser?: User;
+  /**
+   * Overrides of the instance settings, in the store and in
+   * GET /api/session/properties.
+   */
+  settings?: Partial<Settings | EnterpriseSettings>;
+  /**
+   * Set to false to look at the page while the question is still loading.
+   */
+  waitForLoad?: boolean;
+  hasAcknowledgedModelModal?: boolean;
+  collections?: Collection[];
+  tokenFeatures?: Partial<TokenFeatures>;
+  /**
+   * The query builder reads `window.location` to decide whether a URL update
+   * adds a history entry, as it does in a browser. The memory test router
+   * leaves `window.location` alone, so back and forward land on duplicate
+   * entries. This keeps `window.location` in step with the router. Reset it in
+   * `afterEach` with `window.history.replaceState(null, "", "/")`.
+   */
+  syncWindowLocation?: boolean;
+  hasEnterprisePlugins?: boolean;
+  /**
+   * Renders the app bar above the query builder, as the app does.
+   */
+  withAppBar?: boolean;
 }
 
 export const setup = async ({
   card,
+  bookmarks = [],
   dataset = createMockDataset(),
+  database = TEST_DB,
+  echoQueryParameters = false,
   initialRoute = `/question${
     card == null
       ? ""
@@ -242,18 +288,45 @@ export const setup = async ({
         ? `/${card.id}`
         : `#${serializeCardForUrl(card)}`
   }`,
+  metadata = createMockCardQueryMetadata({ databases: [database] }),
   timelines = [],
   timelinesResponse,
+  withUndos = false,
+  currentUser = createMockUser({
+    permissions: createMockUserPermissions({
+      can_create_queries: true,
+      can_create_native_queries: true,
+    }),
+  }),
+  settings = {},
+  waitForLoad = true,
+  hasAcknowledgedModelModal = false,
+  collections = [TEST_COLLECTION],
+  tokenFeatures,
+  syncWindowLocation = false,
+  hasEnterprisePlugins = false,
+  withAppBar = false,
 }: SetupOpts) => {
+  const instanceSettings = mockSettings({
+    "site-url": "http://localhost:3000",
+    ...(tokenFeatures && {
+      "token-features": createMockTokenFeatures(tokenFeatures),
+    }),
+    ...settings,
+  });
+  if (hasEnterprisePlugins) {
+    setupEnterprisePlugins();
+  }
+
   setupUserMetabotPermissionsEndpoint();
-  setupDatabasesEndpoints([TEST_DB]);
+  setupDatabasesEndpoints([database]);
   setupCardDataset({ dataset });
   setupSearchEndpoints([]);
-  setupPropertiesEndpoints(createMockSettings());
+  setupPropertiesEndpoints(createMockSettings(settings));
   setupCollectionsEndpoints({ collections: [] });
-  setupBookmarksEndpoints([]);
+  setupBookmarksEndpoints(bookmarks);
   setupTimelinesEndpoints(timelinesResponse ?? timelines);
-  setupCollectionByIdEndpoint({ collections: [TEST_COLLECTION] });
+  setupCollectionByIdEndpoint({ collections });
   setupFieldValuesEndpoint(
     createMockFieldValues({ field_id: Number(ORDERS.QUANTITY) }),
   );
@@ -262,16 +335,17 @@ export const setup = async ({
   setupGetUserKeyValueEndpoint({
     namespace: "user_acknowledgement",
     key: "turn_into_model_modal",
-    value: false,
+    value: hasAcknowledgedModelModal,
   });
 
-  const metadata = createMockCardQueryMetadata({ databases: [TEST_DB] });
   setupAdhocQueryMetadataEndpoint(metadata);
 
   if (isSavedCard(card)) {
     setupCardsEndpoints([card]);
     setupCardQueryMetadataEndpoint(card, metadata);
-    setupCardQueryEndpoints(card, dataset);
+    setupCardQueryEndpoints(card, dataset, {
+      echoParameters: echoQueryParameters,
+    });
     setupAlertsEndpoints(card, []);
     setupModelIndexEndpoints(card.id, []);
   }
@@ -282,9 +356,13 @@ export const setup = async ({
 
   const mockEventListener = jest.spyOn(window, "addEventListener");
 
+  if (syncWindowLocation) {
+    window.history.replaceState(null, "", initialRoute);
+  }
+
   const { container, router, store } = renderWithProviders(
     <>
-      <Route>
+      <Route element={withAppBar ? <TestAppBarLayout /> : undefined}>
         <Route path="/" element={<TestHome />} />
         <Route path="/model">
           <Route path="query" element={<TestQueryBuilder />} />
@@ -296,6 +374,7 @@ export const setup = async ({
           <Route path=":slug/columns" element={<TestQueryBuilder />} />
           <Route path=":slug/metadata" element={<TestQueryBuilder />} />
           <Route path=":slug/notebook" element={<TestQueryBuilder />} />
+          <Route path=":slug/:objectId" element={<TestQueryBuilder />} />
         </Route>
         <Route path="/question">
           <Route index element={<TestQueryBuilder />} />
@@ -308,27 +387,98 @@ export const setup = async ({
     </>,
     {
       withRouter: true,
+      withUndos,
+      withKBar: withAppBar,
       initialRoute,
       storeInitialState: createMockState({
-        currentUser: createMockUser({
-          permissions: createMockUserPermissions({
-            can_create_queries: true,
-            can_create_native_queries: true,
-          }),
-        }),
-        settings: mockSettings({ "site-url": "http://localhost:3000" }),
+        currentUser,
+        settings: instanceSettings,
       }),
     },
   );
 
-  await waitForLoaderToBeRemoved();
+  if (syncWindowLocation) {
+    checkNotNull(router).onLocationChange(({ pathname, search, hash }) => {
+      window.history.replaceState(null, "", `${pathname}${search}${hash}`);
+    });
+  }
 
-  return {
+  const result = {
     container,
     router: checkNotNull(router),
     mockEventListener,
     store,
   };
+
+  if (!waitForLoad) {
+    return result;
+  }
+
+  await waitForLoaderToBeRemoved();
+  const opensSavedQuestion =
+    isSavedCard(card) &&
+    /^\/(question|model)\//.test(initialRoute) &&
+    !initialRoute.includes("/notebook");
+  if (opensSavedQuestion) {
+    await waitForQueryToFinish(store);
+  } else {
+    await waitForQueryToStart();
+  }
+
+  return result;
+};
+
+/**
+ * True when `actual` has every key of `expected`, recursively. Arrays must have
+ * the same length, so an extra clause in the request does not match.
+ */
+export function matchesShape(actual: unknown, expected: unknown): boolean {
+  if (Array.isArray(expected)) {
+    return (
+      Array.isArray(actual) &&
+      actual.length === expected.length &&
+      expected.every((item, index) => matchesShape(actual[index], item))
+    );
+  }
+  if (typeof expected === "object" && expected !== null) {
+    if (typeof actual !== "object" || actual === null) {
+      return false;
+    }
+    return Object.entries(expected).every(([key, value]) =>
+      matchesShape(Object.getOwnPropertyDescriptor(actual, key)?.value, value),
+    );
+  }
+  return actual === expected;
+}
+
+/**
+ * QueryBuilder starts running a question from a timer, after its loader is gone.
+ * The timer fires here inside act(), so the start of the run cannot update the
+ * page after the test.
+ */
+export const waitForQueryToStart = async () => {
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+};
+
+const QUERY_RUN_PATH =
+  /^\/api\/(card\/(pivot\/)?\d+\/query|dataset(\/pivot)?)$/;
+
+/**
+ * A saved question runs its query as it opens. The loader can be gone before
+ * the question is even loaded, so this waits for the run's request and then for
+ * the run to end, and the result cannot update the page after the test.
+ */
+export const waitForQueryToFinish = async (store: {
+  getState: () => State;
+}) => {
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory
+        .calls()
+        .some((call) => QUERY_RUN_PATH.test(new URL(call.url).pathname)),
+    ).toBe(true),
+  );
+  await waitFor(() => expect(getIsRunning(store.getState())).toBe(false));
 };
 
 export const triggerNativeQueryChange = async () => {
@@ -431,3 +581,60 @@ export const waitForFaviconReady = async (container: HTMLElement) => {
     expect(faviconLink).toHaveAttribute("href", LOAD_COMPLETE_FAVICON);
   });
 };
+
+/** Closes the open drill popover, as a user does before the next click */
+export async function closeDrillPopover() {
+  if (screen.queryByTestId("click-actions-view")) {
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("click-actions-view"),
+      ).not.toBeInTheDocument(),
+    );
+  }
+}
+
+/**
+ * Clicks the cell with the text. With `rowId` and `column`, clicks the cell of
+ * that column, by header name, in the row whose first cell is `rowId`.
+ */
+export async function clickCell(
+  text: string,
+  { rowId, column }: { rowId?: string; column?: string } = {},
+) {
+  await closeDrillPopover();
+  await screen.findAllByTestId("cell-data");
+  const rows = screen
+    .getAllByRole("row")
+    .map((row) => within(row).queryAllByRole("gridcell"))
+    .filter((cells) => cells.length > 0);
+  // the row index column has a header but no grid cells
+  const headers = screen
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent)
+    .filter((name) => name !== "");
+  const cell =
+    rowId !== undefined && column !== undefined
+      ? rows.find((cells) => cells[0].textContent === rowId)?.[
+          headers.indexOf(column)
+        ]
+      : rows.flat().find((cell) => cell.textContent === text);
+  expect(cell).toBeDefined();
+  expect(cell?.textContent).toBe(text);
+  await userEvent.click(checkNotNull(cell));
+  return screen.findByTestId("click-actions-view");
+}
+
+export function expectTexts(container: HTMLElement, texts: string[]) {
+  texts.forEach((text) => {
+    expect(within(container).getByText(text)).toBeInTheDocument();
+  });
+}
+
+export function expectHeaderIcons(container: HTMLElement) {
+  ["arrow_down", "arrow_up", "gear"].forEach((icon) => {
+    expect(
+      within(container).getByLabelText(`${icon} icon`),
+    ).toBeInTheDocument();
+  });
+}

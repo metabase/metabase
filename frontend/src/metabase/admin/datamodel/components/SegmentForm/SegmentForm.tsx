@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import type { FieldInputProps } from "formik";
 import { useFormik } from "formik";
 import { type JSX, useEffect } from "react";
@@ -67,7 +68,9 @@ export const SegmentForm = ({
   // Treat a table that has not loaded as published, so the form stays
   // read-only until the answer is known.
   const isReadOnly =
-    isRemoteSyncReadOnly && tableId != null && (table?.is_published ?? true);
+    isRemoteSyncReadOnly &&
+    tableId != null &&
+    (table == null || table.collection != null);
 
   useEffect(() => {
     onIsDirtyChange(dirty);
@@ -82,7 +85,7 @@ export const SegmentForm = ({
             color="warning"
             display="inline-flex"
             mb="lg"
-            title={t`This segment can't be edited because this table is published and Remote Sync is in read-only mode.`}
+            title={t`This segment can't be edited because its table is published and this instance publishes from Git.`}
             w="auto"
           />
         )}
@@ -221,7 +224,7 @@ function getSegmentEditorProps(
       tableIdProps.onChange({
         target: {
           name: tableIdProps.name,
-          value: Lib.sourceTableOrCardId(query),
+          value: Lib.primarySourceTableId(query),
         },
       });
     },

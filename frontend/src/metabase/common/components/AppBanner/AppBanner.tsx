@@ -68,7 +68,6 @@ export const AppBanner = () => {
     );
 
     const showBanner = shouldShowTrialBanner({
-      tokenExpiryTimestamp,
       daysRemaining,
       lastDismissed,
       isWithinIframe: isWithinIframe(),

@@ -7,14 +7,14 @@
 
   CSSBox JavaDoc is here: http://cssbox.sourceforge.net/api/index.html"
   (:require
-   [clojure.walk :as walk]
    [hiccup.core :refer [html]]
    [metabase.channel.render.body :as body]
    [metabase.channel.render.style :as style]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu])
+   [metabase.util.malli :as mu]
+   [metabase.util.match :as match])
   (:import
    (cz.vutbr.web.css CSSFactory MediaSpec NetworkProcessor)
    (java.awt Font GraphicsEnvironment Graphics2D RenderingHints)
@@ -170,23 +170,21 @@
   [^Font font s]
   (neg? (.canDisplayUpTo font s)))
 
-(def ^:private get-lato
-  (letfn [(get-lato* []
-            (let [lato-names #{"Lato Regular" "Lato-Regular" "lato" "lato-regular"}
-                  env        (GraphicsEnvironment/getLocalGraphicsEnvironment)
-                  fonts      (.getAllFonts env)
-                  font       ^Font (some #(when (lato-names (.getName ^Font %)) %) fonts)]
-              font))]
-    (memoize get-lato*)))
+(def ^:private get-lato-faces
+  (letfn [(get-lato-faces* []
+            (let [lato-names #{"Lato Regular" "Lato-Regular" "lato" "lato-regular" "Lato Bold" "Lato Black"}
+                  env        (GraphicsEnvironment/getLocalGraphicsEnvironment)]
+              (filterv #(lato-names (.getName ^Font %)) (.getAllFonts env))))]
+    (memoize get-lato-faces*)))
 
 (defn- lato-can-render?
   [s]
-  (let [lato (get-lato)]
-    (when lato
-      (font-can-fully-render? lato s))))
+  (let [faces (get-lato-faces)]
+    (and (seq faces)
+         (every? #(font-can-fully-render? % s) faces))))
 
 (defn- wrap-non-lato-chars
-  "Wrap characters not supported by the installed Lato font in a span so that we can explicitly set the font to sans-serif.
+  "Wrap characters not supported by every installed Lato face in a span so that we can explicitly set the font to sans-serif.
   We do this to work around unexpected font-fallback behaviours in CSSBox.
 
   Lato is properly loaded/registered in `metabase.channel.render.style/regiter-fonts!`, which means the
@@ -197,21 +195,13 @@
   If a given string, inside a `transformable-element` contains any character that isn't Lato-compatible, replace the entire string.
   This is done to make the string as consistent as possible (no mixing fonts in a single string)."
   [content]
-  (let [transformable-els #{:div :span :td :th :tr :table :p :tbody :thead}
-        string-wrapper    (fn [part]
-                            (if (and (string? part)
-                                     (not (lato-can-render? part)))
-                              [:span {:style (style/style {:font-family "sans-serif"})} part]
-                              part))]
-    (walk/postwalk
-     (fn [form]
-       (if (and
-            (not (map-entry? form))
-            (vector? form)
-            (transformable-els (first form)))
-         (mapv string-wrapper form)
-         form))
-     content)))
+  (let [string-wrapper (fn [part]
+                         (if (and (string? part)
+                                  (not (lato-can-render? part)))
+                           [:span {:style (style/style {:font-family "sans-serif"})} part]
+                           part))]
+    (match/replace-all content
+      [#{:div :span :td :th :tr :table :p :tbody :thead} & _] (mapv string-wrapper &match))))
 
 (mu/defn render-html-to-png :- bytes?
   "Render the Hiccup HTML `content` of a Pulse to a PNG image, returning a byte array."

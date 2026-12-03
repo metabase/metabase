@@ -14,12 +14,12 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.model-persistence.core :as model-persistence]
-   [metabase.models.interface :as mi]
-   [metabase.models.visualization-settings :as mb.viz]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.custom-values :as custom-values]
    [metabase.parameters.field :as parameters.field]
@@ -35,7 +35,6 @@
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.setup :as qp.setup]
    [metabase.query-processor.streaming :as qp.streaming]
-   [metabase.server.core :as server]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -44,6 +43,7 @@
    ;; defendpoint param schemas (ms/PositiveInt etc.); lib.schema has no API-param coercion schemas
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.util.malli.schema :as ms]
    [metabase.util.performance :refer [get-in select-keys]]
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
    [steffan-westcott.clj-otel.api.trace.span :as span]))
 
 ;;; -------------------------------------------- Running a Query Normally --------------------------------------------
@@ -59,15 +59,22 @@
     (api/read-check :model/Card source-card-id)
     source-card-id))
 
+(def ^:private metabot-link-keys
+  "The `:info` keys that name the Metabot reply a query run belongs to. Server middleware checks them and puts them
+  on the request under `:metabot/query-run-link` (see `metabase.metabot.query-run-link`); this module cannot require
+  that one."
+  [:metabot-conversation-id :metabot-message-id :metabot-rerun?])
+
 (mu/defn- run-streaming-query :- (ms/InstanceOfClass metabase.server.streaming_response.StreamingResponse)
   [query :- [:or ::lib.schema/query ::lib-be.schema/internal-query]
-   & {:keys [context export-format was-pivot]
+   & {:keys [context export-format was-pivot metabot-link]
       :or   {context       :ad-hoc
              export-format :api}}
    :- [:maybe [:map {:closed true}
                [:context       {:optional true} ::lib.schema.info/context]
                [:export-format {:optional true} ::qp.schema/export-format]
-               [:was-pivot     {:optional true} [:maybe :boolean]]]]]
+               [:was-pivot     {:optional true} [:maybe :boolean]]
+               [:metabot-link  {:optional true} [:maybe :map]]]]]
   (span/with-span!
     {:name "run-query-async"}
     ;; store table id trivially iff we get a query with simple source-table
@@ -81,9 +88,10 @@
                            (query->source-card-id query))
           source-card    (when source-card-id
                            (queries/card-query-info source-card-id))
-          info           (cond-> {:executed-by api/*current-user-id*
-                                  :context     context
-                                  :card-id     source-card-id}
+          info           (cond-> (merge (select-keys metabot-link metabot-link-keys)
+                                        {:executed-by api/*current-user-id*
+                                         :context     context
+                                         :card-id     source-card-id})
                            (= (:type source-card) :model)
                            (assoc :metadata/model-metadata (:result_metadata source-card)))]
       (qp.streaming/streaming-response [rff export-format]
@@ -102,19 +110,20 @@
           (qp/process-query (assoc query :info info) rff))))))
 
 (api.macros/defendpoint :post "/"
-  :- (server/streaming-response-schema ::qp.schema/query-result)
+  :- ::qp.streaming/query-result-response
   "Execute a query and retrieve the results in the usual format. The query will not use the cache."
   {:scope api-scope/data-app}
   [_route-params
    _query-params
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-query query))
+  (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
   (run-streaming-query
    (-> query
        (dissoc :cache-strategy)
        (update-in [:middleware :js-int-to-string?] (fnil identity true))
-       qp/userland-query-with-default-constraints)))
+       qp/userland-query-with-default-constraints)
+   :metabot-link (:metabot/query-run-link request)))
 
 ;;; ----------------------------------- Downloading Query Results in Other Formats -----------------------------------
 
@@ -137,7 +146,7 @@
     (keyword json-key)))
 
 (api.macros/defendpoint :post ["/:export-format", :export-format qp.schema/export-formats-regex]
-  :- (server/streaming-response-schema ::qp.schema/query-result)
+  :- ::qp.streaming/export-response
   "Execute a query and download the result data as a file in the specified format."
   {:scope api-scope/data-app}
   [{:keys [export-format]} :- [:map {:closed true}
@@ -147,7 +156,8 @@
     format-rows                   :format_rows
     pivot-results                 :pivot_results
     csv-include-bom               :csv_include_bom
-    visualization-settings        :visualization_settings}
+    visualization-settings        :visualization_settings
+    display                       :display}
    ;; Support JSON-encoded query and viz settings for backwards compatibility for when downloads used to be triggered by
    ;; `<form>` submissions... see https://metaboat.slack.com/archives/C010L1Z4F9S/p1738003606875659
    :- [:map {:closed true}
@@ -156,18 +166,25 @@
                                                 (cond-> x
                                                   (string? x) json/decode))}
                                  ::lib-be.schema/maybe-legacy-or-internal-query]]
-       [:visualization_settings {:default {}} (mu/with ms/VisualizationSettings
-                                                       {:decode/api (fn [x]
-                                                                      (cond-> x
-                                                                        (string? x) (json/decode viz-setting-key-fn)))})]
+       [:visualization_settings {:default {}} [:schema
+                                               {:decode/api (fn [x]
+                                                              (lib.schema.common/remove-internal-keys
+                                                               (cond-> x
+                                                                 (string? x) (json/decode viz-setting-key-fn))))}
+                                               ::lib.schema.visualization/visualization-settings]]
+       ;; the browser form-encodes downloads and JSON-encodes every value, so a display arrives as "\"table\""
+       [:display                {:optional true} [:maybe (mu/with ms/KeywordOrString
+                                                                  {:decode/api (fn [x]
+                                                                                 (cond-> x
+                                                                                   (and (string? x) (= (first x) \"))
+                                                                                   json/decode))})]]
        [:format_rows            {:default false} ms/BooleanValue]
        [:pivot_results          {:default false} ms/BooleanValue]
        [:csv_include_bom         {:default false} ms/BooleanValue]]
    request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-query query))
-  (let [viz-settings                  (-> visualization-settings
-                                          mi/normalize-visualization-settings
-                                          mb.viz/norm->db)
+  (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
+  (let [viz-settings                  (lib/normalize ::lib.schema.visualization/visualization-settings
+                                                     visualization-settings)
         query                         (-> query
                                           (dissoc :constraints :cache-strategy)
                                           (assoc :viz-settings viz-settings)
@@ -176,6 +193,7 @@
                                                                    (assoc :format-rows?           (or format-rows false)
                                                                           :pivot?                 (or pivot-results false)
                                                                           :csv-include-bom?       (if (some? csv-include-bom) csv-include-bom false)
+                                                                          :display                (some-> display keyword)
                                                                           :process-viz-settings?  true
                                                                           :skip-results-metadata? true))))]
     (run-streaming-query
@@ -201,9 +219,7 @@
   {:scope api-scope/data-app}
   [_route-params
    _query-params
-   query :- ::lib-be.schema/maybe-legacy-query
-   request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-query query))
+   query :- ::lib-be.schema/maybe-legacy-query]
   (queries/batch-fetch-query-metadata
    [query]
    (when-some [include-sensitive-fields (get-in query [:settings :include-sensitive-fields])]
@@ -214,50 +230,55 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/native"
-  "Fetch a native version of an MBQL query."
+  "Fetch a native version of an MBQL query.
+
+  Display path: workspace remapping is suppressed via
+  [[ws.table-remapping/with-display-context]] so the user sees canonical-schema SQL
+  in the 'Show me the SQL' panel. The query still executes against the workspace
+  isolation schema at warehouse time (separate code path); this endpoint only
+  affects what the user reads."
   {:scope api-scope/data-app}
   [_route-params
    _query-params
    {:keys [database pretty] :as query} :- [:map {:closed true}
                                            [:pretty {:default true} [:maybe :boolean]]
-                                           [::mc/default ::lib-be.schema/maybe-legacy-query]]
-   request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-query (dissoc query :pretty)))
-  (model-persistence/with-persisted-substituion-disabled
-    (let [query (-> (lib-be/normalize-query (dissoc query :pretty))
-                    (dissoc :constraints :middleware)
-                    lib/disable-default-limit)]
-      (qp.perms/check-current-user-has-adhoc-native-query-perms query)
-      (qp.setup/with-qp-setup [query query]
-        (binding [driver/*compile-with-inline-parameters* true]
-          ;; Preprocess once, then run the same permission checks the run path (execute chain) runs, so both
-          ;; endpoints agree on which referenced cards and tables the caller may use. Preprocessing resolves
-          ;; `card__N` source tables and card/snippet template tags, so the referenced entities are known by
-          ;; the time we check.
-          (let [preprocessed (qp.preprocess/preprocess query)]
-            (try
-              (qp.perms/check-query-permissions* preprocessed)
-              (catch clojure.lang.ExceptionInfo e
-                (throw (if (:permissions-error? (ex-data e))
-                         (ex-info (ex-message e) (assoc (ex-data e) :status-code 403) e)
-                         e))))
-            (let [compiled (qp.compile/compile-preprocessed preprocessed)
-                  driver (driver.u/database->driver database)]
-              ;; Return only the compiled query and its params, not the internal keys the compiler carries
-              ;; through (e.g. :lib/type, :query-permissions/referenced-card-ids). `:collection` is kept so
-              ;; the frontend can pre-select the source table when converting a MongoDB question to native.
-              (-> (select-keys compiled [:query :params :collection])
-                  (cond-> pretty (update :query #(driver/prettify-native-form driver %)))))))))))
+                                           [::mc/default ::lib-be.schema/maybe-legacy-query]]]
+  (ws.table-remapping/with-display-context
+    (model-persistence/with-persisted-substituion-disabled
+      (let [query (-> (lib-be/normalize-query (dissoc query :pretty))
+                      (dissoc :constraints :middleware)
+                      lib/disable-default-limit)]
+        (qp.perms/check-current-user-has-adhoc-native-query-perms query)
+        (qp.setup/with-qp-setup [query query]
+          (binding [driver/*compile-with-inline-parameters* true]
+            ;; Preprocess once, then run the same permission checks the run path (execute chain) runs, so both
+            ;; endpoints agree on which referenced cards and tables the caller may use. Preprocessing resolves
+            ;; `card__N` source tables and card/snippet template tags, so the referenced entities are known by
+            ;; the time we check.
+            (let [preprocessed (qp.preprocess/preprocess query)]
+              (try
+                (qp.perms/check-query-permissions* preprocessed)
+                (catch clojure.lang.ExceptionInfo e
+                  (throw (if (:permissions-error? (ex-data e))
+                           (ex-info (ex-message e) (assoc (ex-data e) :status-code 403) e)
+                           e))))
+              (let [compiled (qp.compile/compile-preprocessed preprocessed)
+                    driver (driver.u/database->driver database)]
+                ;; Return only the compiled query and its params, not the internal keys the compiler carries
+                ;; through (e.g. :lib/type, :query-permissions/referenced-card-ids). `:collection` is kept so
+                ;; the frontend can pre-select the source table when converting a MongoDB question to native.
+                (-> (select-keys compiled [:query :params :collection])
+                    (cond-> pretty (update :query #(driver/prettify-native-form driver %))))))))))))
 
 (api.macros/defendpoint :post "/pivot"
-  :- (server/streaming-response-schema ::qp.schema/query-result)
+  :- ::qp.streaming/query-result-response
   "Generate a pivoted dataset for an ad-hoc query"
   {:scope api-scope/data-app}
   [_route-params
    _query-params
    {:keys [database] :as query} :- ::lib-be.schema/maybe-legacy-query
    request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-query query))
+  (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
   (api/read-check :model/Database database)
   (let [info {:executed-by api/*current-user-id*
               :context     :ad-hoc}]
@@ -299,15 +320,12 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/parameter/values"
   "Return parameter values for cards or dashboards that are being edited."
-  {:scope api-scope/data-app}
   [_route-params
    _query-params
    {:keys     [parameter]
     field-ids :field_ids} :- [:map {:closed true}
                               [:parameter ::parameters.schema/parameter]
-                              [:field_ids {:optional true} [:maybe [:sequential ::lib.schema.id/field]]]]
-   request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-parameter parameter field-ids))
+                              [:field_ids {:optional true} [:maybe [:sequential ::lib.schema.id/field]]]]]
   (parameter-values parameter field-ids nil))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -316,16 +334,13 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/parameter/search/:query"
   "Return parameter values for cards or dashboards that are being edited. Expects a query string at `?query=foo`."
-  {:scope api-scope/data-app}
   [{:keys [query]} :- [:map {:closed true}
                        [:query ms/NonBlankString]]
    _query-params
    {:keys     [parameter]
     field-ids :field_ids} :- [:map {:closed true}
                               [:parameter ::parameters.schema/parameter]
-                              [:field_ids {:optional true} [:maybe [:sequential ::lib.schema.id/field]]]]
-   request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-parameter parameter field-ids))
+                              [:field_ids {:optional true} [:maybe [:sequential ::lib.schema.id/field]]]]]
   (parameter-values parameter field-ids query))
 
 (defn param-remapped-value
@@ -348,13 +363,10 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/parameter/remapping"
   "Return the remapped parameter values for cards or dashboards that are being edited."
-  {:scope api-scope/data-app}
   [_route-params
    _query-params
    {:keys [parameter value field_ids]} :- [:map {:closed true}
                                            [:parameter ::parameters.schema/parameter]
                                            [:value [:ref ::lib.schema.parameter/parameter.value]]
-                                           [:field_ids {:optional true} [:maybe [:sequential ::lib.schema.id/field]]]]
-   request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-parameter parameter field_ids))
+                                           [:field_ids {:optional true} [:maybe [:sequential ::lib.schema.id/field]]]]]
   (param-remapped-value field_ids parameter value))

@@ -80,7 +80,7 @@
              (mt/user-http-request :crowberto :get 200 "channel" {:include_inactive true}))))))
 
 (deftest list-channels-permissions-test
-  (mt/with-temp [:model/Channel {chn-1 :id} (assoc default-test-channel :type :channel/http)]
+  (mt/with-temp [:model/Channel {chn-1 :id} default-test-channel]
     (let [get-channel  (fn [user status]
                          (mt/user-http-request user :get status (format "channel/%s" chn-1)))
           get-channels (fn [user]
@@ -238,7 +238,13 @@
                      (mt/latest-audit-log-entry :channel-create))))
             (testing "PUT /api/channel/:id"
               (mt/user-http-request :crowberto :put 200 (str "channel/" id) (assoc default-test-channel :name "Updated Name"))
-              (is (= {:details  {:new {:name "Updated Name"} :previous {:name "Test channel"}}
+              (is (= {:details  {:description "Test channel description"
+                                 :id          id
+                                 :name        "Updated Name"
+                                 :type        notification.tu/test-channel-type
+                                 :active      true
+                                 :new         {:name "Updated Name"}
+                                 :previous    {:name "Test channel"}}
                       :model    "Channel"
                       :model_id id
                       :topic    :channel-update

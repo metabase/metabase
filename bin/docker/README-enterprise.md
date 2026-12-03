@@ -1,3 +1,5 @@
+[Metabase](https://www.metabase.com/) is the easy, open-source way for everyone in your company to ask questions and learn from data.
+
 # Quick Reference
 - **Maintained by:** [Metabase](https://www.metabase.com/)
 - **Where to get help:** [Metabase Documentation](https://www.metabase.com/help) | [Enterprise Support](https://www.metabase.com/product/enterprise)
@@ -17,4 +19,4 @@ To get started, check out our docs:
 - [Pro or Enterprise quick start with Docker](https://www.metabase.com/docs/latest/installation-and-operation/running-metabase-on-docker#pro-or-enterprise-quick-start).
 - [Running Metabase in production](https://www.metabase.com/docs/latest/installation-and-operation/running-metabase-on-docker#production-installation).
 
-If you’d prefer Metabase host your instance and application database for you, check out [Metabase Cloud](https://www.metabase.com/pricing/).
+If you’d prefer Metabase host your instance and application database for you, check out [Metabase Cloud](https://www.metabase.com/pricing).

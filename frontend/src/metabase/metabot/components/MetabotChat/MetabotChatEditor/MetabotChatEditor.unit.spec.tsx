@@ -57,13 +57,9 @@ const setup = (
 ) => {
   setupEnterprisePlugins();
   setupCardEndpoints(createMockCard({ id: 123, name: "Test Model" }));
-  setupDatabasesEndpoints(
-    [createMockDatabase({ id: 1, name: "DB 1" })],
-    {},
-    {
-      "can-query": true,
-    },
-  );
+  setupDatabasesEndpoints([createMockDatabase({ id: 1, name: "DB 1" })], {
+    "can-query": true,
+  });
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
@@ -274,6 +270,18 @@ describe("MetabotChatEditor", () => {
     expect(
       screen.queryByText("[Test Model](metabase://model/123)"),
     ).not.toBeInTheDocument();
+  });
+
+  it("should move focus to the input when the stop button hides after a response ends", async () => {
+    const { rerender } = setup({ isResponding: true });
+    const stopButton = await screen.findByRole("button", {
+      name: "Stop generating",
+    });
+    stopButton.focus();
+
+    rerender(<MetabotChatEditor {...defaultProps} isResponding={false} />);
+
+    await waitFor(async () => expect(await input()).toHaveFocus());
   });
 
   it("should clear editor after submit", async () => {
