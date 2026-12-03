@@ -2921,6 +2921,7 @@
     (mt/with-temp [:model/Card {card-id :id} {:name search-term}
                    :model/Dashboard {dashboard-id :id} {:name search-term}
                    :model/Collection {collection-id :id} {:name search-term}]
+      (search/reindex! {:async? false, :in-place? true})
       (doseq [engine (keyword-engines)]
         (testing (name engine)
           (let [search! (fn [& params]
@@ -2960,6 +2961,7 @@
                    :model/Card {card-id :id} {:name search-term, :collection_id writable-id}]
       (perms/revoke-collection-permissions! (perms/all-users-group) read-only-id)
       (perms/grant-collection-read-permissions! (perms/all-users-group) read-only-id)
+      (perms/grant-collection-readwrite-permissions! (perms/all-users-group) writable-id)
       (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
       (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
       (doseq [engine (keyword-engines)]
@@ -2981,6 +2983,7 @@
                                      :user_id   (mt/user->id :crowberto)
                                      :timestamp timestamp
                                      :object    {}}))
+      (search/reindex! {:async? false, :in-place? true})
       (doseq [engine (keyword-engines)
               param [:created_at :last_edited_at]
               date-range ["2023-05-04~" "2023-05-04T10:30:00~"]]
@@ -2992,6 +2995,7 @@
 
 (deftest archived-writable-collections-test
   (mt/with-temp [:model/Collection {shared-id :id} {}]
+    (perms/grant-collection-readwrite-permissions! (perms/all-users-group) shared-id)
     (let [personal-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))]
       (doseq [[location collection-id] [[:root nil] [:personal personal-id] [:shared shared-id]]]
         (testing (name location)
