@@ -219,3 +219,62 @@
                  :op       :>
                  :value    100}]
                "src")))))))
+
+(driver/register! ::field-sql-with-args, :parent :h2)
+
+;; a driver that compiles every Field to SQL with a parameter of its own, as ClickHouse compiles the key of a `Map`
+(defmethod sql.qp/->honeysql [::field-sql-with-args :field]
+  [driver clause]
+  [:coalesce ((get-method sql.qp/->honeysql [:h2 :field]) driver clause) "field-arg"])
+
+(defn- placeholder-count [sql]
+  (count (re-seq #"\?" sql)))
+
+(deftest ^:parallel field-filter-alias-drops-field-sql-args-test
+  (mt/with-metadata-provider meta/metadata-provider
+    (driver/with-driver ::field-sql-with-args
+      (letfn [(snippet-info [field-id param alias]
+                (sql.params.substitution/->replacement-snippet-info
+                 ::field-sql-with-args
+                 (cond-> (lib/parsed-field-filter-param (lib.metadata/field (qp.store/metadata-provider) field-id) param)
+                   alias (assoc :alias alias))))]
+        (testing "category"
+          (testing "without an alias, the Field's SQL keeps its arg"
+            (is (= {:replacement-snippet     "COALESCE(\"PUBLIC\".\"VENUES\".\"NAME\", ?) IN (?, ?)"
+                    :prepared-statement-args ["field-arg" "A" "B"]}
+                   (snippet-info (meta/id :venues :name) {:type :category, :value ["A" "B"]} nil))))
+          (testing "with an alias, the alias replaces the Field's SQL and its arg"
+            (is (= {:replacement-snippet     "t.x IN (?, ?)"
+                    :prepared-statement-args ["A" "B"]}
+                   (snippet-info (meta/id :venues :name) {:type :category, :value ["A" "B"]} "t.x")))))
+        (testing "single date on a Date Field"
+          (testing "without an alias, the Field's SQL keeps its arg"
+            (is (= {:replacement-snippet     "COALESCE(\"PUBLIC\".\"CHECKINS\".\"DATE\", ?) = ?"
+                    :prepared-statement-args ["field-arg" (t/local-date 2018 7 1)]}
+                   (snippet-info (meta/id :checkins :date) {:type :date/single, :value "2018-07-01"} nil))))
+          (testing "with an alias, the alias replaces the Field's SQL and its arg"
+            (is (= {:replacement-snippet     "t.x = ?"
+                    :prepared-statement-args [(t/local-date 2018 7 1)]}
+                   (snippet-info (meta/id :checkins :date) {:type :date/single, :value "2018-07-01"} "t.x")))))
+        (testing "date range on a DateTime Field"
+          (let [start (t/zoned-date-time 2018 7 1 0 0 0 0 (t/zone-id "UTC"))
+                end   (t/zoned-date-time 2018 7 6 0 0 0 0 (t/zone-id "UTC"))]
+            (testing "without an alias, the Field's SQL and its arg come before each bound"
+              (let [{:keys [replacement-snippet prepared-statement-args]}
+                    (snippet-info (meta/id :orders :created-at) {:type :date/range, :value "2018-07-01~2018-07-05"} nil)]
+                (is (= (str "COALESCE(\"PUBLIC\".\"ORDERS\".\"CREATED_AT\", ?) >= ?"
+                            " AND COALESCE(\"PUBLIC\".\"ORDERS\".\"CREATED_AT\", ?) < ?")
+                       replacement-snippet))
+                (is (= ["field-arg" start "field-arg" end]
+                       prepared-statement-args))
+                (is (= (placeholder-count replacement-snippet)
+                       (count prepared-statement-args)))))
+            (testing "with an alias, the alias replaces the Field's SQL and its arg"
+              (let [{:keys [replacement-snippet prepared-statement-args]}
+                    (snippet-info (meta/id :orders :created-at) {:type :date/range, :value "2018-07-01~2018-07-05"} "t.x")]
+                (is (= "t.x >= ? AND t.x < ?"
+                       replacement-snippet))
+                (is (= [start end]
+                       prepared-statement-args))
+                (is (= (placeholder-count replacement-snippet)
+                       (count prepared-statement-args)))))))))))

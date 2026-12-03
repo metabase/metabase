@@ -29,3 +29,10 @@
                     :table_id table-id
                     :base_type :type/JSON
                     :json_unfolding false))
+
+(mu/defn sensitive-field-names
+  "The names of the Fields of the Table with `table-id` that are sensitive (\"Do not include\")."
+  [table-id :- ::lib.schema.id/table]
+  (t2/select-fn-set :name [:model/Field :name]
+                    :table_id table-id
+                    :visibility_type :sensitive))
