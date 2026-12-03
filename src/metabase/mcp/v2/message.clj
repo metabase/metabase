@@ -103,8 +103,9 @@
   :metabase.util.malli/value)
 
 (mu/defn json-text :- :string
-  "`x` encoded as JSON text, with every invisible, line-breaking, and unassigned code point written as `\\uXXXX`
-   escapes. Decodes to the same value as plain JSON encoding."
+  "Encode `x` as JSON, escaping invisible, line-breaking, and unassigned code points.
+   The result decodes to the same value as plain JSON encoding.
+   Set `:pretty-json?` in `options` to add JSON whitespace."
   ([x :- ::json-value]
    (json-text x nil))
   ([x :- ::json-value options :- [:maybe :map]]
@@ -162,8 +163,9 @@
        (every? allowed-specifier? (mapcat #(re-seq format-specifier %) lines))))
 
 (defn- unwrap-arg
-  "The value behind message argument `arg`: a raw argument's value, a nested message's rendering, data's boundaried
-   text, or any other argument passed through `plain`."
+  "Return the value to interpolate for `arg`.
+   Render nested messages and data with `options`; pass other values through `plain`.
+   Raw server strings pass through unchanged."
   ([arg plain]
    (unwrap-arg arg plain nil))
   ([arg plain options]

@@ -83,13 +83,16 @@
   "Words in a lowercased `clientInfo.name` that mark a client known to read the standard MCP input schemas."
   ;; VS Code's Copilot is left out: it coerces a `null` argument to `false`, `0` or `""` before sending the call, while
   ;; the strict schemas type that argument with `null`, which it leaves alone.
-  #{"claude" "codex" "cursor" "zed"})
+  #{"claude"
+    "codex"
+    "cursor"
+    "zed"})
 
 (def ^:private copilot-studio-client-names
   "Lowercased `clientInfo.name`s observed from Copilot Studio's classic and newer builders."
   ;; Matched whole, since they are not distinctive enough to match as words of a longer name.
   ;; Keep optional arguments optional across Copilot Studio's builders.
-  #{"mcs" "mcptoolslistclient" "agenticloop"})
+  #{"agenticloop" "mcptoolslistclient" "mcs"})
 
 (defn- copilot-studio-client?
   [client-name]

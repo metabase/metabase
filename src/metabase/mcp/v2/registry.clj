@@ -1,21 +1,8 @@
 (ns metabase.mcp.v2.registry
-  "The v2 MCP tool registry. Tools are in-code registry entries declared with [[deftool]].
-  The v2 surface builds its own manifest and dispatch:
-
-   - `tools/list` ([[list-tools]]) filters by the client extensions the caller advertised (a tool
-     needing MCP Apps UI is hidden from a client that can't render an iframe, rather than failing
-     at call time). It does not filter by token scopes: a client can only attempt, and step up
-     for, a tool it can see;
-   - `tools/call` ([[call-tool]]) checks token scopes and re-checks the extension filter, validates
-     arguments against the tool's Malli schema with teaching errors, dispatches to the handler
-     under the already-bound current user, and logs every outcome through the shared usage path.
-
-  The two call-time checks are not two boundaries. Scopes come from the verified token, but the
-  extension set is reconstructed from the unsigned capability payload the client echoes back in
-  its session id — a client can claim any
-  extension it likes, and never has to `initialize` to do so. Treat `:required-extensions` as a
-  client-declared hint that keeps a tool out of a list where it could not render, and put nothing
-  behind it that the tool's `:scope` does not already protect."
+  "The v2 MCP tool registry.
+  Define tools with [[deftool]], discover them with [[list-tools]], and invoke them with [[call-tool]].
+  Discovery filters tools by group policy and advertised client extensions.
+  Calls enforce group policy, token scopes, client extensions, and the original Malli argument schema."
   (:require
    [clojure.string :as str]
    [malli.error :as me]
@@ -163,6 +150,7 @@
       (when-not (= (handler-sym (:handler existing)) (handler-sym handler))
         (throw (ex-info (format "v2 MCP tool %s is already registered by a different handler" tool-name)
                         {:tool-name tool-name})))))
+  ;; Metadata keeps derived schemas out of the validated option keys when a tool is registered again.
   (swap! tools* assoc tool-name
          (with-meta tool (assoc (meta tool) ::argument-schemas (argument-schemas args))))
   ;; flush cache to allow for repl/test redefinition.
@@ -342,14 +330,12 @@
       (reset! manifest-cache (generate-manifest))))
 
 (defn list-tools
-  "Return the tool definitions for the v2 MCP `tools/list` response, filtered by the current user's
-   per-group policy ([[metabase.mcp.permissions/policy-for-current-user]]) and by the client extensions
-   `options` advertises (`:supports-mcp-ui?` — MCP Apps tools are hidden from clients that can't render
-   an iframe rather than failing at call time). Token scopes don't filter the list; [[call-tool]]
-   enforces them. The 0-arity assumes full extension support.
-   Input schemas are the OpenAI strict form, which lists every argument and makes the optional ones nullable, unless
-   `:standard-input-schemas?` asks for the form that lists only the required arguments.
-   `:json-string-objects?` also encodes free-form object arguments as JSON text for Copilot Studio."
+  "List tools allowed by the current user's group policy and the client extensions in `options`.
+   Token scopes do not filter discovery; [[call-tool]] enforces them.
+   The zero-argument form assumes MCP Apps support.
+   Input schemas use OpenAI's strict form by default.
+   Set `:standard-input-schemas?` for optional arguments that clients can omit.
+   Set `:json-string-objects?` to encode opaque object alternatives as JSON strings for classic Copilot."
   ([]
    ;; Full support because [[tools-hash]] has no session, so the hash must not depend on per-session capabilities.
    (list-tools {:supports-mcp-ui? true}))
@@ -486,6 +472,7 @@
                                                                (:scope tool) token-scopes)
                :insufficient-scope (insufficient-scope-detail tool-name (:scope tool))}}
 
+      ;; Signed capability hints record what the client advertised; token scopes authorize the tool.
       ;; A UI tool the client can't render is a caller error, not a hidden tool: unlike the
       ;; scope case it stays listed for capable clients, so name what's missing.
       (seq missing)
