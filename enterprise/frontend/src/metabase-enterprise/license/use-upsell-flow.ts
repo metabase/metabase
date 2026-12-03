@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { t } from "ttag";
 
 import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
@@ -52,9 +52,6 @@ function useStoreTabUpsellFlow({
     withUserDetails,
     withUtmParams({ campaign, location }),
   );
-  const owner = useRef({}).current;
-
-  useEffect(() => () => stopListeningToStore(owner), [owner]);
 
   // The first mounted CTA strips the hash, so the toast shows once per reload
   useEffect(() => {
@@ -101,7 +98,6 @@ function useStoreTabUpsellFlow({
       return;
     }
     listenToStore({
-      owner,
       storeOrigin: url.origin,
       activate: (token) => void activateToken(token, storeWindow, url.origin),
     });
@@ -111,14 +107,12 @@ function useStoreTabUpsellFlow({
 }
 
 interface StoreListener {
-  owner: object;
   storeOrigin: string;
   activate: (token: string) => void;
 }
 
-// One listener per window however many CTAs were clicked; the latest click wins.
+// One listener per window, kept after the clicked CTA unmounts; the latest click wins.
 let activeStoreListener: StoreListener | null = null;
-const listeningOwners = new Set<object>();
 let originalWindowName = "";
 
 function handleStoreMessage(event: MessageEvent<LicenseTokenMessage>) {
@@ -127,32 +121,29 @@ function handleStoreMessage(event: MessageEvent<LicenseTokenMessage>) {
   }
   const token = handleMessageFromStore(event, activeStoreListener.storeOrigin);
   if (token) {
-    activeStoreListener.activate(token);
+    const { activate } = activeStoreListener;
+    stopListeningToStore();
+    activate(token);
   }
 }
 
 function listenToStore(listener: StoreListener) {
-  if (listeningOwners.size === 0) {
+  if (!activeStoreListener) {
     originalWindowName = window.name;
     // Setting window name allows Store to move the focus back to the named window
     window.name = METABASE_INSTANCE_WINDOW_NAME;
     window.addEventListener("message", handleStoreMessage);
   }
-  listeningOwners.add(listener.owner);
   activeStoreListener = listener;
 }
 
-function stopListeningToStore(owner: object) {
-  if (!listeningOwners.delete(owner)) {
+export function stopListeningToStore() {
+  if (!activeStoreListener) {
     return;
   }
-  if (activeStoreListener?.owner === owner) {
-    activeStoreListener = null;
-  }
-  if (listeningOwners.size === 0) {
-    window.name = originalWindowName;
-    window.removeEventListener("message", handleStoreMessage);
-  }
+  activeStoreListener = null;
+  window.name = originalWindowName;
+  window.removeEventListener("message", handleStoreMessage);
 }
 
 interface LicenseTokenActivationMessage {
