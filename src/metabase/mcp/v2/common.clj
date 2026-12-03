@@ -34,12 +34,24 @@
 (def error-code-internal
   "JSON-RPC -32603: unexpected server-side failure." -32603)
 
+(defn- text-content
+  [text]
+  (with-meta {:content [{:type "text", :text (message/render text)}]}
+             {::message text}))
+
+(defn render-content
+  "Render the text in an MCP result built by [[success-content]] or [[error-content]] with message render `options`."
+  [result options]
+  (if-let [text (::message (meta result))]
+    (assoc-in result [:content 0 :text] (message/render text options))
+    result))
+
 (defn error-content
   "MCP error content whose text is `message`, [[message/render]]ed. The JSON-RPC `code` (default: internal error) is
    carried under the namespaced `::error-code` key for usage logging and stripped from the response before it reaches
    the client (see the registry's call-tool)."
   ([message] (error-content message error-code-internal))
-  ([message code] {:content [{:type "text" :text (message/render message)}] :isError true ::error-code code}))
+  ([message code] (assoc (text-content message) :isError true ::error-code code)))
 
 (defn success-content
   "Assemble the two MCP response channels deliberately. When `structuredContent` is present,
@@ -55,9 +67,9 @@
    is [[message/render]]ed; anything else renders as [[message/data]]."
   ([text] (success-content text nil))
   ([text structured]
-   (cond-> {:content [{:type "text" :text (message/render (if (or (message/message? text) (string? text))
-                                                            text
-                                                            (message/data text)))}]}
+   (cond-> (text-content (if (or (message/message? text) (string? text))
+                           text
+                           (message/data text)))
      (some? structured) (assoc :structuredContent structured))))
 
 (def mcp-apps-meta-key

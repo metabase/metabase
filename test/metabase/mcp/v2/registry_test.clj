@@ -643,3 +643,66 @@
              (get published "search")))
       (is (= [{"type" "oauth2" "scopes" ["agent:sql:run"]}]
              (get published "execute_sql"))))))
+
+(deftest json-string-object-arguments-test
+  (let [query {:stages  [{:aggregation [["count" {}]]
+                          :filters     [["=" {} ["field" {} 5] nil]]}]
+               :literal {:Value ["leave" "alone"]}}
+        calls (atom [])]
+    (v2.tu/do-with-temp-tool!
+     {:name           "json_object_probe"
+      :scope          "agent:query:run"
+      :default-access :allowed
+      :description    "Echo arguments for the Copilot Studio regression."
+      :args           [:map {:closed true}
+                       [:query [:map {:description "A structured query."}]]
+                       [:label {:optional true} [:maybe :string]]
+                       [:options {:optional true} [:maybe [:map {:closed true} [:limit :int]]]]]
+      :handler        (fn [args _]
+                        (swap! calls conj args)
+                        (common/success-content args args))}
+     (fn []
+       (testing "Copilot gets JSON text for free-form objects; typed records stay records"
+         (let [schema (->> (registry/list-tools {:json-string-objects? true})
+                           (some #(when (= "json_object_probe" (:name %)) (:inputSchema %))))]
+           (is (= [:query] (:required schema)))
+           (is (= "string" (get-in schema [:properties :query :type])))
+           (is (str/includes? (get-in schema [:properties :query :description]) "JSON"))
+           (is (= "object" (get-in schema [:properties :options :type])))))
+       (testing "other clients retain their schemas"
+         (doseq [[options expected] [[{} "object"]
+                                     [{:standard-input-schemas? true} "object"]]]
+           (is (= expected (->> (registry/list-tools options)
+                                (some #(when (= "json_object_probe" (:name %))
+                                         (get-in % [:inputSchema :properties :query :type]))))))))
+       (testing "objects and JSON text reach the same handler unchanged"
+         (doseq [value [query (json/encode query)]]
+           (is (= {:query query, :label "{not JSON}"}
+                  (get-in (registry/call-tool #{"agent:query:run"} nil "json_object_probe"
+                                              {:query value, :label "{not JSON}"})
+                          [:result :structuredContent])))))
+       (testing "invalid JSON and non-object JSON are caller errors, never handler inputs"
+         (reset! calls [])
+         (doseq [value ["{" "[]" "42" "null" "\"text\"" "{} {}" "{} trailing"]]
+           (let [outcome (registry/call-tool #{"agent:query:run"} nil "json_object_probe" {:query value})]
+             (is (true? (get-in outcome [:result :isError])))
+             (is (str/includes? (or (get-in outcome [:result :content 0 :text]) "") "query"))))
+         (is (empty? @calls)))
+       (testing "scope checks precede decoding, and typed records do not accept JSON text"
+         (is (= common/error-code-invalid-request
+                (get-in (registry/call-tool #{} nil "json_object_probe" {:query "{"}) [:error :code])))
+         (is (= common/error-code-invalid-params
+                (get-in (registry/call-tool #{"agent:query:run"} nil "json_object_probe"
+                                            {:query query, :options "{\"limit\":1}"})
+                        [:error :code]))))))))
+
+(deftest copilot-numeric-array-results-test
+  (let [payload {:rows [[18760]]}]
+    (mt/with-dynamic-fn-redefs [v2.tu/test-echo (fn [_ _] (common/success-content payload))]
+      (doseq [[options fragment] [[{} "[[18760]]"]
+                                  [{:classic-copilot-studio? true} "[ 18760 ]"]
+                                  [{} "[[18760]]"]]]
+        (let [text (get-in (registry/call-tool #{"agent:content:read"} nil "test_echo" {} options)
+                           [:result :content 0 :text])]
+          (is (str/includes? text fragment))
+          (is (= payload (json/decode+kw (second (re-find #"(?s)<data boundary=\"[^\"]+\">\n(.*?)\n</data" text))))))))))

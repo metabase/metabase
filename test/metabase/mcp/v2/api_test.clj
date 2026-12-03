@@ -15,6 +15,7 @@
    [metabase.mcp.settings :as mcp.settings]
    [metabase.mcp.ui-resource :as mcp.ui-resource]
    [metabase.mcp.v2.api :as v2.api]
+   [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.resources :as v2.resources]
    [metabase.mcp.v2.skills :as skills]
@@ -647,10 +648,13 @@
              (is (=? {:required   ["id"]
                       :properties {:row_limit {:type "integer"}}}
                      (listed-input-schema auth client-name "run_saved_question"))))))
-       (testing "Copilot Studio clients receive an object type for `query`"
-         (doseq [client-name copilot-studio-clients]
+       (testing "only classic Copilot Studio needs JSON-text query arguments"
+         (doseq [[client-name expected] [["mcs" "string"]
+                                         ["MCS" "string"]
+                                         ["McpToolsListClient" "object"]
+                                         ["AgenticLoop" "object"]]]
            (testing client-name
-             (is (=? {:properties {:query {:type "object"}}}
+             (is (=? {:properties {:query {:type expected}}}
                      (listed-input-schema auth client-name "execute_query"))))))
        (testing "every other client is sent the strict schemas"
          ;; VS Code among them, since its Copilot coerces a `null` argument that a standard schema types without `null`
@@ -1748,3 +1752,33 @@
         described   (#'v2.api/step-up-description description)]
     (testing "the note stays inside RFC 6750's error_description characters, or the header writer rewrites it"
       (is (re-matches #"[\x20\x21\x23-\x5B\x5D-\x7E]+" described)))))
+
+(deftest copilot-studio-argument-roundtrip-test
+  (v2.tu/do-with-temp-tool!
+   {:name           "copilot_roundtrip_probe"
+    :scope          "agent:query:run"
+    :default-access :allowed
+    :description    "Echo JSON query arguments and a numeric result row."
+    :args           [:map {:closed true} [:query [:map]]]
+    :handler        (fn [{:keys [query]} _]
+                      (common/success-content {:query query, :rows [[18760]]}))}
+   (fn []
+     (v2.tu/do-with-bearer-token!
+      #{"agent:query:run"}
+      (fn [auth]
+        (doseq [client-name ["mcs" "AgenticLoop"]]
+          (let [classic?   (= "mcs" client-name)
+                session-id (get-in (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name client-name}}))
+                                   [:headers "Mcp-Session-Id"])
+                query      {:stages [{:aggregation [["count" {}]]}]}
+                response   (mcp-request auth
+                                        (jsonrpc-request "tools/call"
+                                                         {:name      "copilot_roundtrip_probe"
+                                                          :arguments {:query (if classic? (json/encode query) query)}})
+                                        {"mcp-session-id" session-id})
+                text       (-> response :body :result :content first :text)]
+            (is (= 200 (:status response)))
+            (is (nil? (get-in response [:body :error])))
+            (is (str/includes? text (if classic? "[ 18760 ]" "[[18760]]")))
+            (is (= {:query query, :rows [[18760]]}
+                   (json/decode+kw (second (re-find #"(?s)<data boundary=\"[^\"]+\">\n(.*?)\n</data" text))))))))))))

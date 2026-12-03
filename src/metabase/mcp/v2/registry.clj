@@ -50,6 +50,28 @@
   "What a tool's `:default-access` may be: whether a group without an entry for the tool may use it."
   #{:allowed :denied})
 
+(defn- json-object-keys
+  [input-schema]
+  (into #{}
+        (keep (fn [[k schema]]
+                (when (and (= "object" (:type schema))
+                           (empty? (:properties schema))
+                           (not (false? (:additionalProperties schema))))
+                  k)))
+        (:properties input-schema)))
+
+(defn- json-string-object-schema
+  [input-schema object-keys]
+  ;; Classic Copilot Studio cannot serialize nested arrays inside object arguments (MBQL clauses).
+  ;; JSON text preserves these values through its Power Fx binding; typed records keep their existing schemas.
+  (reduce (fn [schema k]
+            (assoc-in schema [:properties k]
+                      {:type        "string"
+                       :description (str (get-in schema [:properties k :description])
+                                         " Encode this entire object as a JSON string, preserving nested arrays and objects.")}))
+          input-schema
+          object-keys))
+
 (defn register-tool!
   "Register a v2 tool definition.
 
@@ -105,7 +127,8 @@
       (when-not (= (handler-sym (:handler existing)) (handler-sym handler))
         (throw (ex-info (format "v2 MCP tool %s is already registered by a different handler" tool-name)
                         {:tool-name tool-name})))))
-  (swap! tools* assoc tool-name tool)
+  (let [input-schema (-> args tools-manifest/malli->json-schema tools-manifest/standard-tool-input-schema)]
+    (swap! tools* assoc tool-name (with-meta tool (assoc (meta tool) ::json-object-keys (json-object-keys input-schema)))))
   ;; flush cache to allow for repl/test redefinition.
   (reset! manifest-cache nil)
   tool-name)
@@ -251,13 +274,15 @@
 (defn- tool->manifest-entry
   "The published manifest entry for `tool`; `scope-label` is as for [[with-required-permission]]."
   [{:keys [args annotations output-schema description scope] :as tool} scope-label]
-  (let [input-schema (tools-manifest/malli->json-schema args)]
+  (let [input-schema    (tools-manifest/malli->json-schema args)
+        standard-schema (tools-manifest/standard-tool-input-schema input-schema)]
     (cond-> (assoc tool
-                   :description            (with-required-permission description scope scope-label)
-                   :securitySchemes        (security-schemes scope)
-                   :inputSchema            (tools-manifest/strict-tool-input-schema input-schema)
-                   ::standard-input-schema (tools-manifest/standard-tool-input-schema input-schema)
-                   :annotations            (merge default-annotations annotations))
+                   :description                (with-required-permission description scope scope-label)
+                   :securitySchemes            (security-schemes scope)
+                   :inputSchema                (tools-manifest/strict-tool-input-schema input-schema)
+                   ::standard-input-schema     standard-schema
+                   ::json-string-object-schema (json-string-object-schema standard-schema (::json-object-keys (meta tool)))
+                   :annotations                (merge default-annotations annotations))
       ;; No strict transform on outputs — that rewrite exists to satisfy OpenAI's strict-tool rules
       ;; for arguments the model produces, and outputs aren't constrained by them.
       output-schema (assoc :outputSchema (tools-manifest/malli->json-schema output-schema)))))
@@ -288,7 +313,8 @@
    an iframe rather than failing at call time). Token scopes don't filter the list; [[call-tool]]
    enforces them. The 0-arity assumes full extension support.
    Input schemas are the OpenAI strict form, which lists every argument and makes the optional ones nullable, unless
-   `:standard-input-schemas?` asks for the form that lists only the required arguments."
+   `:standard-input-schemas?` asks for the form that lists only the required arguments.
+   `:json-string-objects?` also encodes free-form object arguments as JSON text for Copilot Studio."
   ([]
    ;; Full support because [[tools-hash]] has no session, so the hash must not depend on per-session capabilities.
    (list-tools {:supports-mcp-ui? true}))
@@ -302,7 +328,9 @@
             (filter #(empty? (mcp.ui-resource/missing-required-extensions % supported)))
             ;; the user's groups allow it
             (filter #(tool-allowed? policy %))
-            (map #(cond-> % standard? (assoc :inputSchema (::standard-input-schema %))))
+            (map #(cond-> %
+                    standard? (assoc :inputSchema (::standard-input-schema %))
+                    (:json-string-objects? options) (assoc :inputSchema (::json-string-object-schema %))))
             (map #(select-keys % [:name :title :description :inputSchema :outputSchema :annotations
                                   :securitySchemes :_meta])))
            (manifest)))))
@@ -380,6 +408,22 @@
   (when-let [denial (tool-denial tool-name subject)]
     (common/throw-teaching-error denial {:status-code 403})))
 
+(defn- decode-object-arguments
+  [tool arguments]
+  ;; Accept both representations regardless of session: clients may discover and call tools under different names.
+  (reduce (fn [args k]
+            (if (string? (get args k))
+              (let [value (try
+                            (json/decode-document+kw (get args k))
+                            (catch Exception _ ::invalid-json))]
+                (when-not (map? value)
+                  (common/throw-teaching-error
+                   (message/msg ["Invalid arguments: %s must be a JSON object encoded as a string."] (name k))))
+                (assoc args k value))
+              args))
+          arguments
+          (::json-object-keys (meta tool))))
+
 (defn- dispatch-tool-call
   [token-scopes session-id tool-name arguments options]
   (let [tool    (get @tools* tool-name)
@@ -417,29 +461,29 @@
       ;; Strict MCP clients (ChatGPT) send every declared property with `null` for the ones they
       ;; don't populate; stripping top-level nils at the boundary lets handlers treat missing and
       ;; null identically. Nested values are left alone.
-      (let [arguments (u/remove-nils (or arguments {}))]
-        (if-let [message (validation-error-message (:args tool) arguments)]
-          {:error {:code common/error-code-invalid-params :message message}}
-          (try
+      (try
+        (let [arguments (decode-object-arguments tool (u/remove-nils (or arguments {})))]
+          (if-let [message (validation-error-message (:args tool) arguments)]
+            {:error {:code common/error-code-invalid-params :message message}}
             {:result ((:handler tool)
                       arguments
                       {:session-id      session-id
                        :token-scopes    token-scopes
                        :client-info     (:client-info options)
-                       :request-context (:request-context options)})}
-            ;; Every failure is sanitized in one place: only deliberately caller-facing errors
-            ;; surface their message; internal ones are logged and returned generically.
-            (catch Exception e
-              (if-let [required-scope (::common/required-scope (ex-data e))]
-                {:error {:code               common/error-code-invalid-request
-                         :message            (common/exception-message e)
-                         :insufficient-scope (insufficient-scope-detail tool-name required-scope)}}
-                {:result (common/->mcp-error-content e)}))))))))
+                       :request-context (:request-context options)})}))
+        ;; Every failure is sanitized in one place: only deliberately caller-facing errors
+        ;; surface their message; internal ones are logged and returned generically.
+        (catch Exception e
+          (if-let [required-scope (::common/required-scope (ex-data e))]
+            {:error {:code               common/error-code-invalid-request
+                     :message            (common/exception-message e)
+                     :insufficient-scope (insufficient-scope-detail tool-name required-scope)}}
+            {:result (common/->mcp-error-content e)}))))))
 
 (defn call-tool
   "Dispatch a v2 MCP `tools/call`. Returns `{:error {:code ... :message ...}}`, with a [[message/msg]] message, when
-   the registry rejects the request before dispatch, or `{:result mcp-content}` after handler execution. Only an
-   executed handler can produce an MCP result carrying `:isError`.
+   the registry rejects the request before dispatch, or `{:result mcp-content}` after handler execution. An
+   argument decoder or handler can produce an MCP result carrying `:isError`.
 
    A scope refusal is always an `:error`, whether the registry's own gate or the handler (by throwing with a
    `::common/required-scope` in its ex-data) refuses, and carries
@@ -466,9 +510,14 @@
                        :user-agent    (get-in options [:request-context :user-agent])
                        :ip-address    (get-in options [:request-context :ip-address])}))]
        (try
-         (let [{:keys [error result] :as outcome}
-               (lib-be/with-metadata-provider-cache
-                 (dispatch-tool-call token-scopes session-id tool-name arguments options))
+         (let [dispatched (lib-be/with-metadata-provider-cache
+                            (dispatch-tool-call token-scopes session-id tool-name arguments options))
+               {:keys [error result] :as outcome}
+               ;; Copilot treats compact single-number arrays like [18760] as citations and removes them.
+               ;; JSON whitespace preserves the value without changing the result's types or shape.
+               (cond-> dispatched
+                 (and (:classic-copilot-studio? options) (:result dispatched))
+                 (update :result common/render-content {:pretty-json? true}))
                result-error-code
                (::common/error-code result)]
            (if error
