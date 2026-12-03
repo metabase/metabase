@@ -162,7 +162,7 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
                 <Dashboard.Grid />
               </FullWidthContainer>
             </Box>
-            {isCardBuilder && isEditing && mode === "build" && <EditToolbar />}
+            {isCardBuilder && isEditing && <EditToolbar />}
           </Flex>
 
           {/* PROTOTYPE: where the "Sidebar" version of the visualization

@@ -20,7 +20,12 @@ const getModeOptions = (): { value: DashboardMode; label: string }[] => [
  * PROTOTYPE: the switch in the header of a dashboard that is being edited. Escape leaves the
  * preview.
  */
-export function DashboardModeSwitch() {
+export function DashboardModeSwitch({
+  isInToolbar = false,
+}: {
+  /** In the floating toolbar, as in the "Notebook" variant */
+  isInToolbar?: boolean;
+}) {
   const mode = useDashboardMode();
 
   useEffect(() => {
@@ -38,7 +43,7 @@ export function DashboardModeSwitch() {
 
   return (
     <SegmentedControl
-      className={S.ModeSwitch}
+      className={isInToolbar ? S.ToolbarModeSwitch : S.ModeSwitch}
       aria-label={t`Editing mode`}
       value={mode}
       data={getModeOptions()}

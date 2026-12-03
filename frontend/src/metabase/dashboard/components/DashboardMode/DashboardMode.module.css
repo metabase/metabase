@@ -10,6 +10,16 @@
   transform: translateX(-50%);
 }
 
+/* The switch in the floating toolbar ("Notebook") */
+.ToolbarModeSwitch {
+  flex: none;
+}
+
+.ToolbarDivider {
+  align-self: stretch;
+  margin: var(--mantine-spacing-xs) var(--mantine-spacing-xs);
+}
+
 /* The floating toolbar: centered at the bottom of the cards area, above the cards */
 .Toolbar {
   position: absolute;

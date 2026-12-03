@@ -31,7 +31,11 @@ import { Box, Flex } from "metabase/ui";
 import type { Collection, Dashboard as IDashboard } from "metabase-types/api";
 
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
-import { DashboardModeSwitch, useIsCardBuilder } from "../DashboardMode";
+import {
+  DashboardModeSwitch,
+  useIsCardBuilder,
+  useIsNotebookCardBuilder,
+} from "../DashboardMode";
 import { DashboardTabs } from "../DashboardTabs";
 import { DashboardTitle } from "../DashboardTitle";
 
@@ -61,6 +65,8 @@ export function DashboardHeaderView({
 
   const isEditing = useSelector(getIsEditing);
   const isCardBuilder = useIsCardBuilder();
+  // the "Notebook" variant has the switch in the floating toolbar instead
+  const isNotebook = useIsNotebookCardBuilder();
 
   const [showSubHeader, setShowSubHeader] = useState(true);
   const header = useRef<HTMLDivElement>(null);
@@ -183,7 +189,7 @@ export function DashboardHeaderView({
                   Build / Style / Preview switch; the buttons that add things
                   are in the floating toolbar */}
               {isCardBuilder && isEditing ? (
-                <DashboardModeSwitch />
+                !isNotebook && <DashboardModeSwitch />
               ) : (
                 <Flex className={S.HeaderButtonsContainer}>
                   {_headerButtons}
