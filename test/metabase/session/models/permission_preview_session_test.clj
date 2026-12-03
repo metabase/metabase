@@ -7,6 +7,7 @@
    [metabase.session.core :as session]
    [metabase.session.models.permission-preview-session :as preview-session]
    [metabase.session.models.session :as models.session]
+   [metabase.session.settings :as session.settings]
    [metabase.session.test-util :as session.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -83,6 +84,24 @@
         (is (some? (session/preview-user-info token)))
         (models.session/end-session-for-key! (session/hash-session-key admin-session-key) "logout" :self)
         (is (nil? (session/preview-user-info token)))))))
+
+(deftest required-multi-factor-voids-a-password-only-admins-preview-test
+  (mt/with-model-cleanup [:model/Session :model/PermissionPreviewSession]
+    (when config/ee-available?
+      (mt/with-temp [:model/User         {admin-id :id}    {:is_superuser true}
+                     :model/AuthIdentity {identity-id :id} {:user_id     admin-id
+                                                            :provider    "password"
+                                                            :credentials {:password_hash "hash", :password_salt "salt"}}]
+        (let [admin-session-key (session.tu/insert-session! admin-id)
+              key-hash          (session/hash-session-key admin-session-key)
+              _                 (t2/update! :core_session {:key_hashed key-hash} {:auth_identity_id identity-id})
+              {:keys [token]}   (session.tu/start-preview! admin-session-key admin-id (mt/user->id :rasta))]
+          (mt/with-dynamic-fn-redefs [session.settings/mfa-required? (constantly true)]
+            (testing "the admin signed in with only a password"
+              (is (nil? (session/preview-user-info token))))
+            (testing "the admin passed a second factor"
+              (t2/update! :core_session {:key_hashed key-hash} {:mfa_auth_identity_id identity-id})
+              (is (some? (session/preview-user-info token))))))))))
 
 (deftest demoted-admin-voids-the-preview-test
   (mt/with-model-cleanup [:model/Session :model/PermissionPreviewSession]

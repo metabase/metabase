@@ -2961,7 +2961,7 @@
            users
            util
            util.config}
-   :model-imports #{:model/ApiKey :model/PermissionsGroupMembership :model/User}}
+   :model-imports #{:model/ApiKey :model/User}}
 
   session
   {:team "Security"
