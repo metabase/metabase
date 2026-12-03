@@ -708,10 +708,9 @@
                          :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
-   :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
    :loaded-entities     loaded-entities
-   :before-load         before-load
+   :before-load         (comp before-load keep-configured-data-authorities)
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)
    :delete!             delete-tables!
