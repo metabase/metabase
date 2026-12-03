@@ -47,14 +47,22 @@ export function useCardDisplay(dashcard: QuestionDashboardCard) {
     if (dataset?.data == null || dataset.error != null) {
       return null;
     }
+    // the card's other series: each is a question of its own, with its own results
+    const otherSeries = (dashcard.series ?? []).flatMap((card) => {
+      const seriesDataset = dashcardData?.[card.id];
+      return seriesDataset?.data == null || seriesDataset.error != null
+        ? []
+        : [{ ...seriesDataset, card }];
+    });
     const rawSeries: RawSeries = [
       {
         ...dataset,
         card: { ...dashcard.card, visualization_settings: storedSettings },
       },
+      ...otherSeries,
     ];
     return getVisualizationTransformed(extractRemappings(rawSeries)).series;
-  }, [dataset, dashcard.card, storedSettings]);
+  }, [dataset, dashcardData, dashcard.card, dashcard.series, storedSettings]);
 
   /** Every setting with its value, defaults included. */
   const settings = useMemo(

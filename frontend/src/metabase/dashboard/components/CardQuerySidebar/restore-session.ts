@@ -20,6 +20,10 @@ import {
 } from "metabase/query_builder/components/view/SummarySidebar/utils";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
+import type { Card, CardId } from "metabase-types/api";
+
+import { generateAdhocCardId } from "./adhoc-card";
+import type { BreakoutDraft, CardDraft, SeriesDraft } from "./card-draft";
 
 const STAGE_INDEX = -1;
 
@@ -172,4 +176,73 @@ export function restoreSummarySession(question: Question): SummarySession {
   );
 
   return { sourceQuestion, base, definition, outputFilters };
+}
+
+const isLinked = (card: Card, linkedCardIds: readonly CardId[]) =>
+  linkedCardIds.includes(card.id);
+
+/**
+ * Reads a card's series and groupings back from the questions on it. Each thing a question
+ * measures becomes a series, and the questions' groupings are lined up by position: the first
+ * grouping of every question is the card's first grouping, and so on.
+ */
+export function restoreCardDraft(
+  cards: Card[],
+  linkedCardIds: readonly CardId[],
+  buildQuestion: (card: Card) => Question,
+): CardDraft {
+  const series: SeriesDraft[] = [];
+  const breakouts: BreakoutDraft[] = [];
+
+  cards.forEach((card) => {
+    if (isLinked(card, linkedCardIds)) {
+      series.push({
+        kind: "linked",
+        id: `card-${card.id}`,
+        cardId: card.id,
+        card,
+      });
+      return;
+    }
+    const question = buildQuestion(card);
+    const session = restoreSummarySession(question);
+    const { base, definition, sourceQuestion } = session;
+    const sourceId = Lib.sourceTableOrCardId(base.query);
+    const sourceTable =
+      sourceId == null ? null : Lib.tableOrCardMetadata(base.query, sourceId);
+    const sourceName =
+      sourceTable == null
+        ? card.name
+        : Lib.displayInfo(base.query, base.stageIndex, sourceTable).displayName;
+    const values = definition.values.length > 0 ? definition.values : [null];
+    const columns = [...definition.rows, ...definition.columns].map(
+      (dimension) => ("column" in dimension ? dimension.column : null),
+    );
+
+    values.forEach((value, valueIndex) => {
+      const seriesId = `card-${card.id}-${valueIndex}`;
+      series.push({
+        kind: "built",
+        id: seriesId,
+        // a question that measures several things is split: the first keeps the question
+        cardId: valueIndex === 0 ? card.id : generateAdhocCardId(),
+        sourceQuestion,
+        base,
+        sourceName,
+        value,
+      });
+      columns.forEach((column, columnIndex) => {
+        const breakout = breakouts[columnIndex] ?? {
+          id: `breakout-${columnIndex}`,
+          columns: {},
+        };
+        breakouts[columnIndex] = {
+          ...breakout,
+          columns: { ...breakout.columns, [seriesId]: column },
+        };
+      });
+    });
+  });
+
+  return { series, breakouts };
 }

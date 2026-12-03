@@ -1,8 +1,6 @@
 /* oxlint-disable boundaries/element-types, metabase/enforce-module-public-api --
    PROTOTYPE: the summarize wells live inside the query builder for now. To ship this, they'd move
    somewhere both the query builder and the dashboard can import from. */
-import { t } from "ttag";
-
 import { cardApi, selectTableQueryMetadata } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import {
@@ -13,15 +11,7 @@ import {
   selectMetadataProvider,
   selectQuestionFromCardBuilder,
 } from "metabase/metadata-store";
-import {
-  type SummarySession,
-  getSummaryQuestion,
-  getSummarySession,
-} from "metabase/query_builder/components/view/SummarySidebar/summary-session";
-import {
-  addMetricValue,
-  getAvailableMetrics,
-} from "metabase/query_builder/components/view/SummarySidebar/utils";
+import { getSummaryBase } from "metabase/query_builder/components/view/SummarySidebar/utils";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import { fetchTableMetadata } from "metabase/redux/tables";
@@ -33,7 +23,6 @@ import { getQuestionIdFromVirtualTableId } from "metabase-lib/v1/metadata/utils/
 import type {
   Card,
   CardDisplayType,
-  CardId,
   DashCardId,
   TableId,
 } from "metabase-types/api";
@@ -50,7 +39,18 @@ import {
 } from "../../selectors";
 
 import { type EditedCard, generateAdhocCardId } from "./adhoc-card";
-import { rememberCardSummarySession } from "./summary-sessions";
+import {
+  type BuiltSeries,
+  type CardDraft,
+  type SeriesDraft,
+  addSeries,
+  createDraftId,
+  findMetricValue,
+  getSeriesLabel,
+  getSeriesQuestion,
+  isBuiltSeries,
+} from "./card-draft";
+import { rememberCardDraft } from "./card-drafts";
 
 /** Opens the side panel on a dashboard card's query. */
 export const editCardQuery = (dashcardId: DashCardId) => (dispatch: Dispatch) =>
@@ -79,180 +79,219 @@ export const addEmptyCard = () => (dispatch: Dispatch, getState: GetState) => {
   dispatch(editCardQuery(dashcardId));
 };
 
-function getCardName(question: Question) {
-  return question.generateQueryDescription() || t`New card`;
-}
-
 /**
  * A chart type picked by hand stays while the card's data changes; otherwise the chart type follows
- * the data. A pivot table is never carried over, and never replaced: only the wells make one.
+ * the data. A pivot table is never carried over.
  */
 function withPickedDisplay(
   question: Question,
-  previousCard: Pick<Card, "display" | "displayIsLocked">,
+  previousCard: Pick<Card, "display" | "displayIsLocked"> | undefined,
 ) {
   const hasPickedDisplay =
-    previousCard.displayIsLocked === true && previousCard.display !== "pivot";
+    previousCard?.displayIsLocked === true && previousCard.display !== "pivot";
   return hasPickedDisplay && question.display() !== "pivot"
     ? question.setDisplay(previousCard.display).lockDisplay()
     : question;
 }
 
-/** Puts `question` on the dashboard card as its unsaved card `cardId`, and runs it. */
-const showQuestionOnCard =
-  ({
-    dashcardId,
-    cardId,
-    question,
-    isNewCard = false,
-  }: {
-    dashcardId: DashCardId;
-    cardId: CardId;
-    question: Question;
-    isNewCard?: boolean;
-  }) =>
+/** The setting, on the dashboard card, that lists which of its questions are linked ones. */
+export const LINKED_CARD_IDS_SETTING = "prototype.linked_card_ids";
+
+function toCard(series: BuiltSeries, question: Question): EditedCard {
+  return {
+    ...question.card(),
+    id: series.cardId,
+    name: getSeriesLabel(series),
+    hasEditedQuery: true,
+  };
+}
+
+/**
+ * The questions a draft puts on its dashboard card, the first one being the card's main question.
+ * A series that can't be on the chart yet is left out. While no series can, the card shows the
+ * rows of its first series' table.
+ */
+function getDraftCards(draft: CardDraft, previousCard: Card | undefined) {
+  const cards = draft.series.flatMap((series): Card[] => {
+    if (series.kind === "linked") {
+      return [series.card];
+    }
+    const question = getSeriesQuestion(series, draft.breakouts);
+    return question == null
+      ? []
+      : [toCard(series, withPickedDisplay(question, previousCard))];
+  });
+  if (cards.length > 0) {
+    return cards;
+  }
+  const firstBuiltSeries = draft.series.find(isBuiltSeries);
+  return firstBuiltSeries == null
+    ? []
+    : [toCard(firstBuiltSeries, firstBuiltSeries.sourceQuestion)];
+}
+
+/** Shows a card's series and groupings on its dashboard card, and runs their queries. */
+export const applyCardDraft =
+  ({ dashcardId, draft }: { dashcardId: DashCardId; draft: CardDraft }) =>
   (dispatch: Dispatch, getState: GetState) => {
-    const previousCard = getDashCardById(getState(), dashcardId)?.card;
-    const shownQuestion =
-      isNewCard || previousCard == null
-        ? question
-        : withPickedDisplay(question, previousCard);
-    const card: EditedCard = {
-      ...shownQuestion.card(),
-      id: cardId,
-      name: getCardName(question),
-      hasEditedQuery: true,
-    };
+    rememberCardDraft(dashcardId, draft);
+    const previous = getDashCardById(getState(), dashcardId);
+    if (previous == null) {
+      return;
+    }
+    const wasQuestionCard = isQuestionDashCard(previous);
+    const [card, ...series] = getDraftCards(
+      draft,
+      wasQuestionCard ? previous.card : undefined,
+    );
+    if (card == null) {
+      return;
+    }
+    const linkedCardIds = draft.series
+      .filter((series) => series.kind === "linked")
+      .map((series) => series.cardId);
     dispatch(
       setDashCardAttributes({
         id: dashcardId,
-        attributes: isNewCard
-          ? {
-              card,
-              card_id: cardId,
-              series: [],
-              parameter_mappings: [],
-              visualization_settings: {},
-            }
-          : { card },
+        attributes: {
+          card,
+          card_id: card.id,
+          series,
+          visualization_settings: {
+            ...(wasQuestionCard ? previous.visualization_settings : {}),
+            [LINKED_CARD_IDS_SETTING]: linkedCardIds,
+          },
+          ...(wasQuestionCard ? {} : { parameter_mappings: [] }),
+        },
       }),
     );
     const dashcard = getDashCardById(getState(), dashcardId);
-    dispatch(fetchCardData(card, dashcard, { reload: true, clearCache: true }));
+    [card, ...series].forEach((seriesCard) =>
+      dispatch(
+        fetchCardData(seriesCard, dashcard, { reload: true, clearCache: true }),
+      ),
+    );
   };
 
+type PickedSource =
+  | { kind: "table"; tableId: TableId }
+  | { kind: "metric"; tableId: TableId; metricName: string }
+  | { kind: "question"; card: Card };
+
 /**
- * When the picked data is a metric: the table it's calculated on, and its name to find it by
- * there. `null` for a table, a model or a question.
+ * What a pick in the series picker is: a table or model to measure something on, a metric with
+ * the table it's calculated on, or a saved question to link.
  */
-async function getMetricSource(
+async function resolveSource(
   sourceId: TableId,
   dispatch: Dispatch,
   getState: GetState,
-) {
+): Promise<PickedSource | null> {
   const cardId = getQuestionIdFromVirtualTableId(sourceId);
   if (cardId == null) {
-    return null;
+    return { kind: "table", tableId: sourceId };
   }
   const card = await runRtkEndpoint(
     { id: cardId },
     dispatch,
     cardApi.endpoints.getCard,
   );
-  if (card.type !== "metric") {
-    return null;
+  if (card.type === "model") {
+    return { kind: "table", tableId: sourceId };
   }
   await dispatch(loadMetadataForCard(card));
+  if (card.type === "question") {
+    return { kind: "question", card };
+  }
   const metricQuestion = selectQuestionFromCardBuilder(getState())(card);
-  return {
-    tableId: Lib.sourceTableOrCardId(metricQuestion.query()),
-    metricName: card.name,
-  };
+  const tableId = Lib.sourceTableOrCardId(metricQuestion.query());
+  return tableId == null
+    ? null
+    : { kind: "metric", tableId, metricName: card.name };
 }
 
-/** A summary that already holds the metric named `metricName`, when the session's table has it. */
-function withMetric(session: SummarySession, metricName: string) {
-  const { base, definition } = session;
-  const metric = getAvailableMetrics(base, "").find(
-    (metric) =>
-      Lib.displayInfo(base.query, base.stageIndex, metric).displayName ===
-      metricName,
+/** A new series on a table, with nothing to measure yet. */
+async function buildTableSeries(
+  tableId: TableId,
+  dispatch: Dispatch,
+  getState: GetState,
+): Promise<BuiltSeries | null> {
+  await dispatch(fetchTableMetadata({ id: tableId }));
+  const state = getState();
+  const { data: tableMetadata } = selectTableQueryMetadata({ id: tableId })(
+    state,
   );
-  return metric == null
-    ? session
-    : { ...session, definition: addMetricValue(base, definition, metric) };
+  const metadataProvider = selectMetadataProvider(
+    state,
+    checkNotNull(tableMetadata).db_id,
+  );
+  const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
+  if (table == null) {
+    return null;
+  }
+  const sourceQuestion = selectQuestionFromCardBuilder(state)({
+    display: "table",
+    visualization_settings: {},
+    dataset_query: Lib.toJsQuery(
+      Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+    ),
+  });
+  return {
+    kind: "built",
+    id: createDraftId("series"),
+    cardId: generateAdhocCardId(),
+    sourceQuestion,
+    base: getSummaryBase(sourceQuestion.query()),
+    sourceName: checkNotNull(tableMetadata).display_name,
+    value: null,
+  };
 }
 
 /**
- * Builds an empty card's first query from the data picked for it: every row of a table, model or
- * question, or a metric on its own. `sourceId` is a table's id, or a `card__` id for the rest.
+ * Adds a series to a card from a pick in the series picker. `sourceId` is a table's id, or a
+ * `card__` id for a metric, a model or a question.
  */
-export const setCardDataSource =
-  ({ dashcardId, sourceId }: { dashcardId: DashCardId; sourceId: TableId }) =>
-  async (dispatch: Dispatch, getState: GetState) => {
-    const metricSource = await getMetricSource(sourceId, dispatch, getState);
-    const tableId = metricSource == null ? sourceId : metricSource.tableId;
-    if (tableId == null) {
-      return;
-    }
-
-    await dispatch(fetchTableMetadata({ id: tableId }));
-    const state = getState();
-    const { data: tableMetadata } = selectTableQueryMetadata({ id: tableId })(
-      state,
-    );
-    const metadataProvider = selectMetadataProvider(
-      state,
-      checkNotNull(tableMetadata).db_id,
-    );
-    const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
-    if (table == null) {
-      return;
-    }
-
-    const tableQuestion = selectQuestionFromCardBuilder(state)({
-      display: "table",
-      visualization_settings: {},
-      dataset_query: Lib.toJsQuery(
-        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
-      ),
-    });
-    const emptySession = getSummarySession(tableQuestion, null);
-    const session =
-      metricSource == null
-        ? emptySession
-        : withMetric(emptySession, metricSource.metricName);
-    rememberCardSummarySession(dashcardId, session);
-
-    dispatch(
-      showQuestionOnCard({
-        dashcardId,
-        cardId: generateAdhocCardId(),
-        question: getSummaryQuestion(session) ?? tableQuestion,
-        isNewCard: true,
-      }),
-    );
-  };
-
-/** Shows the summary built in the wells on its dashboard card. */
-export const setCardSummary =
+export const addCardSeries =
   ({
     dashcardId,
-    session,
+    draft,
+    sourceId,
   }: {
     dashcardId: DashCardId;
-    session: SummarySession;
+    draft: CardDraft;
+    sourceId: TableId;
   }) =>
-  (dispatch: Dispatch, getState: GetState) => {
-    rememberCardSummarySession(dashcardId, session);
-    const dashcard = getDashCardById(getState(), dashcardId);
-    const question = getSummaryQuestion(session);
-    if (question == null || dashcard?.card_id == null) {
+  async (dispatch: Dispatch, getState: GetState) => {
+    const source = await resolveSource(sourceId, dispatch, getState);
+    if (source == null) {
       return;
     }
-    dispatch(
-      showQuestionOnCard({ dashcardId, cardId: dashcard.card_id, question }),
+    if (source.kind === "question") {
+      const series: SeriesDraft = {
+        kind: "linked",
+        id: createDraftId("series"),
+        cardId: source.card.id,
+        card: source.card,
+      };
+      dispatch(applyCardDraft({ dashcardId, draft: addSeries(draft, series) }));
+      return;
+    }
+    const tableSeries = await buildTableSeries(
+      source.tableId,
+      dispatch,
+      getState,
     );
+    if (tableSeries == null) {
+      return;
+    }
+    const series =
+      source.kind === "metric"
+        ? {
+            ...tableSeries,
+            value: findMetricValue(tableSeries.base, source.metricName),
+          }
+        : tableSeries;
+    dispatch(applyCardDraft({ dashcardId, draft: addSeries(draft, series) }));
   };
 
 /**

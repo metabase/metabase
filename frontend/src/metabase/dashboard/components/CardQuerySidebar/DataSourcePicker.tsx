@@ -20,15 +20,18 @@ const MODELS: DataPickerValue["model"][] = [
 ];
 
 type DataSourcePickerProps = {
+  label: string;
   /** A table's id, or a `card__` id for a model, a question or a metric. */
   onChange: (sourceId: TableId) => void;
 };
 
 /**
- * PROTOTYPE: the first step of a new card. A field that lists recent data as soon as it has focus,
- * searches as you type, and opens the full picker from "Browse all".
+ * PROTOTYPE: the one entry point for a new series. A field that lists recent metrics, tables and
+ * questions as soon as it has focus, searches as you type, and opens the full picker from
+ * "Browse all". A metric becomes a series as it is, a table starts a new aggregation, and a
+ * question is linked.
  */
-export function DataSourcePicker({ onChange }: DataSourcePickerProps) {
+export function DataSourcePicker({ label, onChange }: DataSourcePickerProps) {
   const [searchText, setSearchText] = useState("");
   const [isOpened, setIsOpened] = useState(true);
   const [isBrowsing, setIsBrowsing] = useState(false);
@@ -36,12 +39,12 @@ export function DataSourcePicker({ onChange }: DataSourcePickerProps) {
   return (
     <Box className={S.Section}>
       <Text className={S.Label} component="label" htmlFor="card-data-source">
-        {t`Data`}
+        {label}
       </Text>
       <Box pos="relative">
         <TextInput
           id="card-data-source"
-          placeholder={t`Search for tables, metrics and more…`}
+          placeholder={t`Search for metrics, tables and questions…`}
           value={searchText}
           autoFocus
           onChange={(event) => setSearchText(event.currentTarget.value)}
@@ -73,7 +76,7 @@ export function DataSourcePicker({ onChange }: DataSourcePickerProps) {
       </Box>
       {isBrowsing && (
         <DataPickerModal
-          title={t`Pick the card's data`}
+          title={label}
           value={undefined}
           models={MODELS}
           onChange={onChange}

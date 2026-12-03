@@ -1,12 +1,8 @@
-/* oxlint-disable boundaries/element-types, metabase/enforce-module-public-api --
-   PROTOTYPE: the summarize wells live inside the query builder for now. To ship this, they'd move
-   somewhere both the query builder and the dashboard can import from. */
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useQuestionFromCardBuilder } from "metabase/metadata-store";
-import type { SummarySession } from "metabase/query_builder/components/view/SummarySidebar/summary-session";
-import { useDispatch, useSelector } from "metabase/redux";
+import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
   Box,
@@ -17,25 +13,24 @@ import {
   Text,
 } from "metabase/ui";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
-import type { QuestionDashboardCard, TableId } from "metabase-types/api";
+import type { QuestionDashboardCard } from "metabase-types/api";
 
 import { useDashboardContext } from "../../context";
 import { getDashCardById } from "../../selectors";
 
 import S from "./CardQuerySidebar.module.css";
-import { CardSummaryEditor } from "./CardSummaryEditor";
-import { DataSourcePicker } from "./DataSourcePicker";
+import { CardSeriesEditor } from "./CardSeriesEditor";
 import { DisplayTab } from "./DisplayTab";
-import { setCardDataSource, setCardSummary } from "./actions";
-import { restoreSummarySession } from "./restore-session";
-import { getCardSummarySession } from "./summary-sessions";
+import { LINKED_CARD_IDS_SETTING } from "./actions";
+import { EMPTY_DRAFT } from "./card-draft";
+import { useRememberedCardDraft } from "./card-drafts";
+import { restoreCardDraft } from "./restore-session";
 
 /**
- * PROTOTYPE: builds a dashboard card's query without leaving the dashboard. An empty card asks
- * for its data first; from then on the panel shows the summarize wells.
+ * PROTOTYPE: builds a dashboard card without leaving the dashboard. An empty card asks for its
+ * first series; from then on the panel shows the card's series and groupings, and its display.
  */
 export function CardQuerySidebar() {
-  const dispatch = useDispatch();
   const { sidebar, closeSidebar } = useDashboardContext();
   const { dashcardId } = sidebar.props;
   const dashcard = useSelector((state) =>
@@ -45,9 +40,6 @@ export function CardQuerySidebar() {
   if (dashcard == null) {
     return null;
   }
-
-  const handlePickData = (sourceId: TableId) =>
-    dispatch(setCardDataSource({ dashcardId: dashcard.id, sourceId }));
 
   return (
     <Box
@@ -70,31 +62,37 @@ export function CardQuerySidebar() {
       {isQuestionDashCard(dashcard) ? (
         <CardQueryTabs key={dashcard.id} dashcard={dashcard} />
       ) : (
-        <DataSourcePicker key={dashcard.id} onChange={handlePickData} />
+        <CardSeriesEditor
+          key={dashcard.id}
+          dashcardId={dashcard.id}
+          draft={EMPTY_DRAFT}
+        />
       )}
     </Box>
   );
 }
 
 function CardQueryTabs({ dashcard }: { dashcard: QuestionDashboardCard }) {
-  const dispatch = useDispatch();
   const buildQuestion = useQuestionFromCardBuilder();
-  const [editedSession, setEditedSession] = useState(
-    () => getCardSummarySession(dashcard.id) ?? null,
-  );
-  // a card whose wells aren't remembered, e.g. an existing question or after a reload, gets them
-  // read back from its query; again once its table's fields have loaded
-  const restoredSession = useMemo(
-    () => restoreSummarySession(buildQuestion(dashcard.card)),
-    [buildQuestion, dashcard.card],
-  );
-  const session = editedSession ?? restoredSession;
+  const rememberedDraft = useRememberedCardDraft(dashcard.id);
+  // a card whose series aren't remembered, e.g. after a reload, gets them read back from the
+  // questions on it; again once their tables' fields have loaded
+  const restoredDraft = useMemo(() => {
+    const linkedCardIds =
+      dashcard.visualization_settings?.[LINKED_CARD_IDS_SETTING];
+    return restoreCardDraft(
+      [dashcard.card, ...(dashcard.series ?? [])],
+      Array.isArray(linkedCardIds) ? linkedCardIds : [],
+      buildQuestion,
+    );
+  }, [
+    buildQuestion,
+    dashcard.card,
+    dashcard.series,
+    dashcard.visualization_settings,
+  ]);
+  const draft = rememberedDraft ?? restoredDraft;
   const [tab, setTab] = useState<"data" | "display">("data");
-
-  const handleChange = (nextSession: SummarySession) => {
-    setEditedSession(nextSession);
-    dispatch(setCardSummary({ dashcardId: dashcard.id, session: nextSession }));
-  };
 
   return (
     <>
@@ -112,7 +110,7 @@ function CardQueryTabs({ dashcard }: { dashcard: QuestionDashboardCard }) {
       </Box>
       <ScrollArea className={S.TabPanel}>
         {tab === "data" ? (
-          <CardSummaryEditor session={session} onChange={handleChange} />
+          <CardSeriesEditor dashcardId={dashcard.id} draft={draft} />
         ) : (
           <DisplayTab dashcard={dashcard} />
         )}
