@@ -838,8 +838,11 @@
                       "the errored stream is closed with a finish event")
                   (is (re-find #"\"messageMetadata\":\{\"elapsedMs\":\d+\}" response)
                       "that finish event carries the server's elapsed time")
-                  (is (some? (:finished-at @stored-kwargs))
-                      "the time it counts to goes into the row")
+                  (is (= (some->> (re-find #"\"elapsedMs\":(\d+)" response) second parse-long)
+                         (:elapsed-ms @stored-kwargs))
+                      "the same number goes into the row")
+                  (is (some? (:created-at @stored-kwargs))
+                      "with the row's created_at, which it counts from")
                   (is (str/includes? response "data: [DONE]")
                       "the stream terminates with [DONE]"))))))))))
 
