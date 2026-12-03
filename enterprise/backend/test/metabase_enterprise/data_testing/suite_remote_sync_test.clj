@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -88,7 +89,7 @@
             (data-testing.test-util/add-members! (:id suite) [[:card (:entity_id t)]])
             (is (= #{["update" :model/TestSuite "Nightly"]}
                    (into #{}
-                         (map (juxt :status (comp first :key) (comp :name :entity :doc)))
+                         (map (juxt :status (comp first :key) (comp :name content/entity :doc)))
                          (remote-sync.tu/local-changes! url v1))))))))))
 
 (deftest read-only-suite-writes-test

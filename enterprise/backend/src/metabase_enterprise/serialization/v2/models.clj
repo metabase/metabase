@@ -169,6 +169,7 @@
    :model/QueryField
    :model/QueryTable
    :model/RecentViews
+   :model/RemoteSyncObject
    :model/ReplacementRun
    :model/RemoteSyncTask
    :model/RemoteSyncWorktree

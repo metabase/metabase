@@ -2,9 +2,12 @@
   (:require
    [clojure.test :refer :all]
    [metabase.driver]
+   [metabase.driver.postgres]
    [metabase.indexes.reconcile :as reconcile]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]))
+
+(comment metabase.driver.postgres/keep-me)
 
 (def ^:private managed-btree
   {:id 1 :transform_id 7 :index_name "by_cat"
@@ -136,18 +139,26 @@
       (testing "every row is classified into exactly one bucket"
         (is (= 4 (reduce + (map count (vals out)))))))))
 
+(defn- postgres-database
+  "The test Database as Lib metadata, on a driver that declares `:index/fetch`."
+  []
+  (assoc (lib.metadata/database (mt/metadata-provider)) :engine :postgres))
+
 (deftest fetch-warehouse-indexes-test
   (testing "delegates to the driver method"
     (with-redefs [metabase.driver/fetch-table-indexes (fn [_driver _db _schema _table] [wh-btree])]
       (is (= [wh-btree]
-             (reconcile/fetch-warehouse-indexes (lib.metadata/database (mt/metadata-provider)) "public" "t")))))
+             (reconcile/fetch-warehouse-indexes (postgres-database) "public" "t")))))
   (testing "preserves a successful empty warehouse response"
     (with-redefs [metabase.driver/fetch-table-indexes (fn [& _] [])]
-      (is (= [] (reconcile/fetch-warehouse-indexes (lib.metadata/database (mt/metadata-provider)) "public" "t")))))
+      (is (= [] (reconcile/fetch-warehouse-indexes (postgres-database) "public" "t")))))
   (testing "lets driver/connection errors through, so callers can report the reason"
     (with-redefs [metabase.driver/fetch-table-indexes (fn [& _] (throw (ex-info "boom" {})))]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
-                            (reconcile/fetch-warehouse-indexes (lib.metadata/database (mt/metadata-provider)) "public" "t"))))))
+                            (reconcile/fetch-warehouse-indexes (postgres-database) "public" "t")))))
+  (testing "reads nothing on a driver without :index/fetch"
+    (with-redefs [metabase.driver/fetch-table-indexes (fn [& _] (throw (ex-info "boom" {})))]
+      (is (= [] (reconcile/fetch-warehouse-indexes (assoc (postgres-database) :engine :h2) "public" "t"))))))
 
 (deftest ^:parallel driver-error-message-test
   (testing "a driver with no trimming of its own passes the message through"

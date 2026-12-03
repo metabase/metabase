@@ -8,6 +8,7 @@
    [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
+   [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.cloud-migration.core :as cloud-migration]
    [metabase.lib.schema.validate :as lib.schema.validate]
    [metabase.util :as u]
@@ -36,22 +37,15 @@
            {:status-code 503}))
 
 (mu/defn drain-pending! :- :nil
-  "Run the jobs until none has work left. Throws a 503 when Metabase is in read-only mode or a job is disabled."
+  "Run the jobs until none has work left or the drain's time limit passed. Throws a 503 when Metabase is in read-only
+  mode or a job is disabled."
   []
   (when (cloud-migration/read-only-mode)
     (throw (ex-info (tru "The analysis cannot run while Metabase is in read-only mode.")
                     {:status-code 503})))
-  (when-not (every? #(%) jobs-enabled?)
-    (throw (job-disabled-error)))
-  (loop [job 0, idle 0]
-    ;; stop only once every job in a row is idle, so neither work a job leaves for a later one nor a write made
-    ;; meanwhile is left pending
-    (when (< idle (count job-batches))
-      (case ((job-batches job))
-        :worked   (recur job 0)
-        :idle     (recur (rem (inc job) (count job-batches)) (inc idle))
-        ;; a batch size can change mid-drain
-        :disabled (throw (job-disabled-error))))))
+  (when (or (not (every? #(%) jobs-enabled?))
+            (= :disabled (task.util/drain! job-batches)))
+    (throw (job-disabled-error))))
 
 ;;; ------------------------------------------- Reading the findings -------------------------------------------
 
