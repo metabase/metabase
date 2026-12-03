@@ -86790,7 +86790,7 @@
     },
     "/api/search" : {
       "get" : {
-        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `verified`: set to true to search for verified items only (requires the Content Management premium feature)\n  - `ids`: search for items with those ids, works iff single value passed to `models`\n  - `display_type`: search for cards/models with specific display types\n\n  Supported item types vary by filter.",
+        "description" : "Search for items in Metabase.\n  For the list of supported models, check [[metabase.search.config/all-models]].\n\n  `context` identifies the surface issuing the search; it selects the ranking weights and filter defaults.\n  It defaults to `api`, the value for programmatic callers.\n\n  Filters:\n  - `archived`: set to true to search archived items only, default is false\n  - `table_db_id`: search for tables, cards, and models of a certain DB\n  - `models`: only search for items of specific models. If not provided, search for all models\n  - `filter_items_in_personal_collection`: only search for items in personal collections\n  - `created_at`: search for items created at a specific timestamp\n  - `created_by`: search for items created by a specific user\n  - `last_edited_at`: search for items last edited at a specific timestamp\n  - `last_edited_by`: search for items last edited by a specific user\n  - `search_native_query`: set to true to search the content of native queries\n  - `verified`: set to true to search for verified items only (requires the Content Management premium feature)\n\n  Supported item types vary by filter.",
         "operationId" : "get-api-search",
         "parameters" : [ {
           "in" : "query",
@@ -86843,22 +86843,6 @@
               "type" : "null"
             } ],
             "default" : false
-          }
-        }, {
-          "in" : "query",
-          "name" : "ids",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be an integer greater than zero.",
-                "minimum" : 1,
-                "type" : "integer"
-              },
-              "type" : "array"
-            }, {
-              "type" : "null"
-            } ]
           }
         }, {
           "in" : "query",
@@ -86915,22 +86899,6 @@
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "display_type",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be a non-blank string.",
-                "minLength" : 1,
-                "type" : "string"
-              },
-              "type" : "array"
             }, {
               "type" : "null"
             } ]
@@ -87036,6 +87004,17 @@
             } ]
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "additionalProperties" : false,
+                "properties" : { },
+                "type" : "object"
+              }
+            }
+          }
+        },
         "responses" : {
           "2XX" : {
             "description" : "Successful response"
@@ -87117,22 +87096,6 @@
           }
         }, {
           "in" : "query",
-          "name" : "ids",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be an integer greater than zero.",
-                "minimum" : 1,
-                "type" : "integer"
-              },
-              "type" : "array"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
           "name" : "archived",
           "required" : false,
           "schema" : {
@@ -87186,22 +87149,6 @@
           "schema" : {
             "anyOf" : [ {
               "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
-          }
-        }, {
-          "in" : "query",
-          "name" : "display_type",
-          "required" : false,
-          "schema" : {
-            "anyOf" : [ {
-              "items" : {
-                "description" : "value must be a non-blank string.",
-                "minLength" : 1,
-                "type" : "string"
-              },
-              "type" : "array"
             }, {
               "type" : "null"
             } ]
@@ -87329,6 +87276,17 @@
             } ]
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "additionalProperties" : false,
+                "properties" : { },
+                "type" : "object"
+              }
+            }
+          }
+        },
         "responses" : {
           "2XX" : {
             "description" : "Successful response"
