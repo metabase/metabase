@@ -151,60 +151,57 @@ export const getDocsUrlForVersion = (
   return `https://www.metabase.com/docs/${tag}/${page}${anchor}`;
 };
 
-interface UpsellUrlOpts {
-  campaign?: string;
-  location?: string;
+export interface UpgradeUrlOpts {
+  campaign: string;
+  location: string;
+  feature?: TokenFeature;
 }
 
 export type UrlModifier = (state: State, url: string) => string;
 
-export const withUtmParams =
-  ({ campaign, location }: UpsellUrlOpts): UrlModifier =>
-  (state, url) => {
-    const _url = new URL(url);
-    const count = getSetting(state, "active-users-count");
-    Object.entries({
-      utm_source: "product",
-      utm_medium: "upsell",
-      utm_campaign: campaign,
-      utm_content: location,
-      source_plan: getPlan(getSetting(state, "token-features")),
-      utm_users: count != null ? String(count) : undefined,
-    }).forEach(([key, value]) => {
-      if (value) {
-        _url.searchParams.set(key, value);
-      }
-    });
-    return _url.toString();
-  };
-
-export const withUserDetails: UrlModifier = (state, url) => {
+function withSearchParams(
+  url: string,
+  params: Record<string, string | null | undefined>,
+) {
   const _url = new URL(url);
-  const user = getUser(state);
-  const siteName = getSetting(state, "site-name");
-  Object.entries({
-    email: user?.email,
-    first_name: user?.first_name,
-    last_name: user?.last_name,
-    // eslint-disable-next-line metabase/no-literal-metabase-strings -- "Metabase" is the default site-name, not the admin's company
-    company: siteName !== "Metabase" ? siteName : null,
-  }).forEach(([key, value]) => {
+  Object.entries(params).forEach(([key, value]) => {
     if (value) {
       _url.searchParams.set(key, value);
     }
   });
   return _url.toString();
-};
-
-export interface UpgradeUrlOpts {
-  campaign?: string;
-  location?: string;
-  feature?: TokenFeature;
 }
+
+export const withUtmParams =
+  ({ campaign, location }: Partial<UpgradeUrlOpts>): UrlModifier =>
+  (state, url) => {
+    const count = getSetting(state, "active-users-count");
+    return withSearchParams(
+      getUrlWithUtm(state, {
+        url,
+        utm_medium: "upsell",
+        utm_campaign: campaign,
+        utm_content: location,
+      }),
+      { utm_users: count != null ? String(count) : undefined },
+    );
+  };
+
+export const withUserDetails: UrlModifier = (state, url) => {
+  const user = getUser(state);
+  const siteName = getSetting(state, "site-name");
+  return withSearchParams(url, {
+    email: user?.email,
+    first_name: user?.first_name,
+    last_name: user?.last_name,
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- "Metabase" is the default site-name, not the admin's company
+    company: siteName !== "Metabase" ? siteName : null,
+  });
+};
 
 export const getUpgradeUrl = (
   state: State,
-  { campaign, location, feature }: UpgradeUrlOpts = {},
+  { campaign, location, feature }: Partial<UpgradeUrlOpts> = {},
 ) => {
   const url = new URL(
     withUtmParams({ campaign, location })(state, getStoreUrl(state, "upgrade")),
