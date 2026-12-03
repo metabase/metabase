@@ -4,17 +4,20 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useUnmount } from "react-use";
 import { t } from "ttag";
 
+import { ColorSelector } from "metabase/common/components/ColorSelector";
 import { useDispatch, useSelector } from "metabase/redux";
 import {
+  ActionIcon,
   Box,
   Button,
   Flex,
   Icon,
+  Popover,
   Text,
   TextInput,
   TextInputBlurChange,
 } from "metabase/ui";
-import { ColumnItem } from "metabase/visualizations/components/settings/ColumnItem";
+import { getNamedAccentColors } from "metabase/ui/colors/groups";
 import { getVisualizationType } from "metabase/visualizer/selectors";
 import {
   groupSingleQuestion,
@@ -85,10 +88,13 @@ const filterCategories = (categories: AxisCategory[], search: string) => {
 
 export function DataTab({
   dashboardId,
+  onAddSeries,
   view,
   onChangeView,
 }: {
   dashboardId: DashboardId | undefined;
+  /** Opens the questions to add; without it, the tab shows its own picker */
+  onAddSeries?: () => void;
   view: DataTabView;
   onChangeView: (view: DataTabView) => void;
 }) {
@@ -225,11 +231,11 @@ export function DataTab({
                 variant="subtle"
                 size="compact-md"
                 leftSection={<Icon name="add" />}
-                onClick={() => changeView("add-series")}
+                onClick={onAddSeries ?? (() => changeView("add-series"))}
               >{t`Add`}</Button>
             )}
           </Flex>
-          <Box className={S.SeriesList}>
+          <Box className={S.Well}>
             {orderedSources.flatMap((source) => {
               const options = optionsByCard[source.sourceId];
               const isMain = source.id === mainSourceId;
@@ -243,11 +249,10 @@ export function DataTab({
               // of its question, so the question stands for the series.
               if (isUngroupedNumber) {
                 return [
-                  <ColumnItem
-                    key={source.id}
-                    title={source.name}
-                    icon="number"
-                  />,
+                  <Box key={source.id} className={S.Pill}>
+                    <Icon name="number" c="text-secondary" />
+                    <PillText title={source.name} subtitle={t`Number`} />
+                  </Box>,
                 ];
               }
               return (seriesBySource[source.id] ?? []).map((item) => (
@@ -430,9 +435,23 @@ function DimensionRow({
   );
 }
 
+function PillText({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <Box className={S.PillText}>
+      <Text fw="bold" truncate>
+        {title}
+      </Text>
+      <Text size="sm" c="text-secondary" truncate>
+        {subtitle}
+      </Text>
+    </Box>
+  );
+}
+
 /**
- * One series, in the row the question's chart settings use. "…" opens its
- * settings under the row; they start closed.
+ * One series, as a pill like the card builder's: its color, its name and
+ * where it comes from. On hover, its settings (name and display) open in a
+ * popover, and a series of another question can be removed.
  */
 function SeriesRow({
   item,
@@ -447,42 +466,74 @@ function SeriesRow({
 }) {
   const dispatch = useDispatch();
   const updateSeriesSettings = useUpdateSeriesSettings();
-  const [isExpanded, setExpanded] = useState(false);
+  const [isSettingsOpen, setSettingsOpen] = useState(false);
 
   return (
-    <Box>
-      <ColumnItem
-        title={item.name}
-        color={item.color}
-        onColorChange={(color) => updateSeriesSettings(item.key, { color })}
-        onEdit={() => setExpanded((value) => !value)}
-        removeIcon="close"
-        // the chart keeps the question it started from
-        onRemove={
-          isMain ? undefined : () => dispatch(removeDataSource({ source }))
-        }
+    <Box
+      className={S.Pill}
+      data-active={isSettingsOpen || undefined}
+      data-testid="series-pill"
+    >
+      <ColorSelector
+        value={item.color ?? ""}
+        colors={getNamedAccentColors()}
+        pillSize="small"
+        onChange={(color) => updateSeriesSettings(item.key, { color })}
       />
-      {isExpanded && (
-        <Box className={S.SeriesSettings}>
-          <TextInputBlurChange
-            label={t`Name`}
-            placeholder={item.defaultName}
-            value={item.name}
-            onBlurChange={(event) =>
-              updateSeriesSettings(item.key, {
-                title: event.target.value.trim() || undefined,
-              })
-            }
-          />
-          <Text size="sm" c="text-secondary">
-            {isMain
-              ? t`From ${source.name}, the question this card started from.`
-              : t`From ${source.name}.`}
-            {regroupNote && ` ${regroupNote}`}
-          </Text>
-          <SeriesSettings seriesKey={item.key} />
-        </Box>
-      )}
+      <PillText
+        title={item.name}
+        // the question, when the series is named after something else
+        subtitle={item.name === source.name ? t`Question` : source.name}
+      />
+      <Box className={S.PillActions}>
+        <Popover
+          opened={isSettingsOpen}
+          position="bottom-end"
+          width={300}
+          onChange={setSettingsOpen}
+        >
+          <Popover.Target>
+            <ActionIcon
+              variant="subtle"
+              aria-label={t`Settings of ${item.name}`}
+              onClick={() => setSettingsOpen((isOpen) => !isOpen)}
+            >
+              <Icon name="sliders" />
+            </ActionIcon>
+          </Popover.Target>
+          <Popover.Dropdown p="md">
+            <Box className={S.SeriesSettings}>
+              <TextInputBlurChange
+                label={t`Name`}
+                placeholder={item.defaultName}
+                value={item.name}
+                onBlurChange={(event) =>
+                  updateSeriesSettings(item.key, {
+                    title: event.target.value.trim() || undefined,
+                  })
+                }
+              />
+              <Text size="sm" c="text-secondary">
+                {isMain
+                  ? t`From ${source.name}, the question this card started from.`
+                  : t`From ${source.name}.`}
+                {regroupNote && ` ${regroupNote}`}
+              </Text>
+              <SeriesSettings seriesKey={item.key} />
+            </Box>
+          </Popover.Dropdown>
+        </Popover>
+        {/* the chart keeps the question it started from */}
+        {!isMain && (
+          <ActionIcon
+            variant="subtle"
+            aria-label={t`Remove ${item.name}`}
+            onClick={() => dispatch(removeDataSource({ source }))}
+          >
+            <Icon name="close" />
+          </ActionIcon>
+        )}
+      </Box>
     </Box>
   );
 }

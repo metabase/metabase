@@ -27,7 +27,9 @@ import { getQuestionVirtualTableId } from "./adhoc-card";
 import type { CardDraft } from "./card-draft";
 
 const SEARCH_DEBOUNCE_MS = 300;
-const RESULT_LIMIT = 50;
+// Search ranks metrics and questions before tables, so a small limit leaves
+// out most tables. All of them fit in this one.
+const RESULT_LIMIT = 500;
 
 const MODELS = [
   "metric",

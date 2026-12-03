@@ -66,6 +66,8 @@ interface VisualizationEditorModalProps {
    * with its own close button, so it asks first when there are changes.
    */
   closeRequestCount?: number;
+  /** PROTOTYPE: "Add" in the Data tab; without it, the tab shows a picker */
+  onAddSeries?: () => void;
   onSave: (visualization: VisualizerVizDefinition) => void;
   onClose: () => void;
 }
@@ -83,6 +85,7 @@ export function VisualizationEditorModal({
   combineCardId,
   onCombineFailed,
   closeRequestCount = 0,
+  onAddSeries,
   onSave,
   onClose,
 }: VisualizationEditorModalProps) {
@@ -159,6 +162,7 @@ export function VisualizationEditorModal({
   const panel = (
     <EditorPanel
       dashboardId={dashboardId}
+      onAddSeries={onAddSeries}
       dataView={dataView}
       onChangeDataView={setDataView}
     />
@@ -216,10 +220,12 @@ function EditorChart() {
 
 function EditorPanel({
   dashboardId,
+  onAddSeries,
   dataView,
   onChangeDataView,
 }: {
   dashboardId: DashboardId | undefined;
+  onAddSeries: (() => void) | undefined;
   /** PROTOTYPE: the view of the "Data" tab; the others hide the tabs */
   dataView: DataTabView;
   onChangeDataView: (view: DataTabView) => void;
@@ -269,6 +275,7 @@ function EditorPanel({
         {isSeriesTabSelected && (
           <DataTab
             dashboardId={dashboardId}
+            onAddSeries={onAddSeries}
             view={dataView}
             onChangeView={onChangeDataView}
           />

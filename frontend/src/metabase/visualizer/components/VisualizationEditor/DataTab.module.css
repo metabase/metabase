@@ -81,21 +81,61 @@
     var(--mantine-spacing-xl);
 }
 
-/*
- * The list of series. The rows bring 8px of space above and below with them;
- * the negative margin removes it at the two ends of the list.
- */
-.SeriesList {
-  margin: calc(-1 * var(--mantine-spacing-sm)) 0;
-}
-
-/* The settings of a series, under its row */
+/* The settings of a series, in the popover of its pill */
 .SeriesSettings {
   display: flex;
   flex-direction: column;
   gap: var(--mantine-spacing-sm);
-  padding: var(--mantine-spacing-sm) 0 var(--mantine-spacing-md)
-    var(--mantine-spacing-md);
+}
+
+/*
+ * The series, as in the card builder (CardSeriesEditor.module.css): a
+ * rounded box that holds one pill per series. `gap` is the space between
+ * the pills.
+ */
+.Well {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-lg);
+  background-color: var(--mb-color-background_surface-secondary);
+}
+
+/* A series: its color, its two lines of text, and its actions */
+.Pill {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  min-height: 3rem;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-primary);
+  text-align: left;
+}
+
+/* The name and where the series comes from; long names end with "…" */
+.PillText {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The settings and remove buttons: hidden until hover */
+.PillActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  opacity: 0;
+}
+
+/* Shown on hover, with keyboard focus, and while the settings are open */
+.Pill:hover .PillActions,
+.Pill:focus-within .PillActions,
+.Pill[data-active] .PillActions {
+  opacity: 1;
 }
 
 /*

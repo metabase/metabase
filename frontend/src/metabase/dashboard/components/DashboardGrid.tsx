@@ -62,6 +62,7 @@ import {
   showClickBehaviorSidebar,
   trashDashboardQuestion,
 } from "../actions";
+import { SIDEBAR_NAME } from "../constants";
 import { type DashboardContextReturned, useDashboardContext } from "../context";
 import {
   getInitialCardSizes,
@@ -172,6 +173,7 @@ type DashboardGridContext = {
   | "onReplaceAllDashCardVisualizationSettings"
   | "onUpdateDashCardVisualizationSettings"
   | "onChangeLocation"
+  | "setSidebar"
 >;
 
 type DashboardGridForwardedRefProps = Required<DashboardGridProps> &
@@ -639,6 +641,11 @@ class DashboardGridInner extends Component<
         combineCardId={visualizerModalStatus.combineQuestion?.cardId}
         closeRequestCount={this.state.editorCloseRequestCount}
         onCombineFailed={this.onCombineFailed}
+        // PROTOTYPE: "Add" in the Data tab opens the "Add questions" sidebar
+        // next to the editor, as the header's button does
+        onAddSeries={() =>
+          this.props.setSidebar({ name: SIDEBAR_NAME.addQuestion })
+        }
         onSave={this.onVisualizerModalSave}
         onClose={this.onVisualizerModalClose}
       />
@@ -833,6 +840,7 @@ const DashboardGrid = forwardRef<
     onChangeLocation,
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
+    setSidebar,
   } = useDashboardContext();
   const isCardBuilder = useIsCardBuilder();
   const mode = useDashboardMode();
@@ -865,6 +873,7 @@ const DashboardGrid = forwardRef<
       }
       {...restProps}
       forwardedRef={ref}
+      setSidebar={setSidebar}
       isPreview={isCardBuilder && mode === "preview"}
     />
   );
