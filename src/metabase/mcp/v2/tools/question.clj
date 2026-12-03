@@ -169,8 +169,7 @@
                (not (or (mcp.scope/matches? token-scopes metabot.scope/agent-content-read)
                         (mcp.scope/matches? token-scopes metabot.scope/agent-query-run))))
         (common/throw-teaching-error
-         (message/msg [(str "Could not resolve the inline query. Check its column names and types, "
-                            "or call learn(\"query-dialect\") for the query format.")]))
+         (message/msg ["Could not resolve the inline query. Check its column names and types."]))
         (throw e)))))
 
 (defn- resolve-inline-query

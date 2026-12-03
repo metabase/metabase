@@ -299,8 +299,7 @@
             (let [result (call-tool write (str (random-uuid)) "question_write" args)
                   text   (-> result :content first :text)]
               (is (:isError result))
-              (is (str/includes? text "Check its column names and types"))
-              (is (not (str/includes? text "Available column names")))))
+              (is (= "Could not resolve the inline query. Check its column names and types." text))))
           (testing "callers who can read content or run queries get column details"
             (doseq [scope ["agent:content:read" "agent:query:run"]]
               (let [result (call-tool (conj write scope) (str (random-uuid)) "question_write" args)
