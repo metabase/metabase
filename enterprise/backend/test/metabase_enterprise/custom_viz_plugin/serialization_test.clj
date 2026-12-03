@@ -46,12 +46,14 @@
                                         extra)))
 
 (defn- exported-plugins
-  "The exported entities of the plugins a full export takes."
-  []
-  (serialization/export :model/CustomVizPlugin (ee.serialization/select-rows :model/CustomVizPlugin {})))
+  "The exported entities of the plugins with `identifiers` an export takes. Scoped so rows other tests leave behind
+  don't leak in."
+  [identifiers]
+  (let [ids (t2/select-pks-vec :model/CustomVizPlugin :identifier [:in identifiers])]
+    (serialization/export :model/CustomVizPlugin (ee.serialization/select-rows :model/CustomVizPlugin {:ids ids}))))
 
-(defn- export! [dir]
-  (ee.serialization/store! (exported-plugins) (ee.serialization/file-writer dir)))
+(defn- export! [dir identifiers]
+  (ee.serialization/store! (exported-plugins identifiers) (ee.serialization/file-writer dir)))
 
 (defn- import! [dir]
   (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir)))
@@ -90,7 +92,7 @@
             _      (insert-plugin! "Thumbs" (cv.tu/make-tgz-bytes (assoc files "dist/index.js.map" "{}" "README.md" "x"))
                                    :enabled false)
             dir    (io/file dump-dir "custom_viz_plugins" "thumbs")]
-        (export! dump-dir)
+        (export! dump-dir ["Thumbs"])
         (testing "the YAML declares the files, not this instance's `enabled` state"
           (is (= {:serdes/meta [{:model "CustomVizPlugin"}]
                   :identifier  "Thumbs"
@@ -109,12 +111,12 @@
                                             :display_name   "dev-only"
                                             :status         :active
                                             :dev_bundle_url "http://localhost:4000/"})
-        (export! dump-dir)
+        (export! dump-dir ["exported" "dev-only"])
         (is (= ["exported"] (vec (.list (io/file dump-dir "custom_viz_plugins"))))))
       (testing "a bundle whose entry paths can't be unpacked, from before upload refused it, fails the export by name"
         (insert-plugin! "unreadable" (cv.tu/make-tgz-bytes (update-keys (plugin-files "unreadable")
                                                                         #(str/replace % "dist/" "dist//"))))
-        (let [e (is (thrown? clojure.lang.ExceptionInfo (into [] (exported-plugins))))]
+        (let [e (is (thrown? clojure.lang.ExceptionInfo (into [] (exported-plugins ["unreadable"]))))]
           (is (re-find #"The bundle of custom viz plugin \"unreadable\" can't be unpacked"
                        (ex-message (ex-cause e)))))))))
 
@@ -179,7 +181,7 @@
     (ts/with-random-dump-dir [dump-dir "custom-viz-round-trip-"]
       (let [files  (plugin-files "Calendar Heatmap")
             plugin (insert-plugin! "Calendar Heatmap" (cv.tu/make-tgz-bytes files))]
-        (export! dump-dir)
+        (export! dump-dir ["Calendar Heatmap"])
         (t2/delete! :model/CustomVizPlugin :id (:id plugin))
         (import! dump-dir)
         (let [imported (t2/select-one :model/CustomVizPlugin :identifier "Calendar Heatmap")]
@@ -198,7 +200,7 @@
                                                                     "dist/index.js.map" (.getBytes "{}" "UTF-8")
                                                                     ".DS_Store"         (.getBytes "x" "UTF-8")))
               {:keys [id bundle_hash]} (insert-plugin! "thumbs" (:bytes (cache/validate-bundle! upload)))]
-          (export! dump-dir)
+          (export! dump-dir ["thumbs"])
           (import! dump-dir)
           (is (= bundle_hash (t2/select-one-fn :bundle_hash :model/CustomVizPlugin :id id))))))))
 
@@ -208,7 +210,7 @@
       (ts/with-random-dump-dir [dump-dir "custom-viz-upgrade-"]
         (let [staging-files (assoc (plugin-files "thumbs") "dist/index.js" (.getBytes "export default 2;" "UTF-8"))
               staging       (insert-plugin! "thumbs" (cv.tu/make-tgz-bytes staging-files))]
-          (export! dump-dir)
+          (export! dump-dir ["thumbs"])
           (t2/delete! :model/CustomVizPlugin :id (:id staging))
           (let [prod (insert-plugin! "thumbs" (cv.tu/make-tgz-bytes (plugin-files "thumbs")))]
             (import! dump-dir)
@@ -222,7 +224,7 @@
       (ts/with-random-dump-dir [dump-dir "custom-viz-error-"]
         (let [files (plugin-files "Thumbs")]
           (insert-plugin! "Thumbs" (cv.tu/make-tgz-bytes files) :status :error :manifest nil)
-          (export! dump-dir)
+          (export! dump-dir ["Thumbs"])
           (is (= (vec (sort (keys files)))
                  (:files (yaml/from-file (io/file dump-dir "custom_viz_plugins" "thumbs" "custom_viz_plugin.yaml"))))))))))
 
@@ -236,8 +238,8 @@
               plugins (update-vals v1 #(cv.tu/make-tgz-bytes %))
               ids     (into {} (map (fn [[identifier bundle]] [identifier (:id (insert-plugin! identifier bundle))])) plugins)]
           (is (= #{[:model/CustomVizPlugin "thumbs"] [:model/CustomVizPlugin " thumbs"]}
-                 (into #{} (map serialization/key-of) (exported-plugins))))
-          (export! dump-dir)
+                 (into #{} (map serialization/key-of) (exported-plugins (keys ids)))))
+          (export! dump-dir (keys ids))
           (doseq [[identifier id] ids]
             (t2/update! :model/CustomVizPlugin :id id {:bundle (cv.tu/make-tgz-bytes (files identifier "stale();"))}))
           (import! dump-dir)
@@ -253,7 +255,7 @@
           prefix "export/custom_viz_plugins/thumbs/"]
       (insert-plugin! "thumbs" (cv.tu/make-tgz-bytes files))
       (let [writer (storage.tar/tar-writer out "export")]
-        (ee.serialization/store! (exported-plugins) writer)
+        (ee.serialization/store! (exported-plugins ["thumbs"]) writer)
         (protocols/finish! writer))
       (is (= (update-vals files seq)
              (-> (u.compress/untgz-files (.toByteArray out))
