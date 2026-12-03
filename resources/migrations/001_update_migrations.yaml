@@ -3,7 +3,10 @@ databaseChangeLog:
 
   - changeSet:
       id: v00.00-000
-      validCheckSum: 8:a59595109e74e7a2678a1b0dfd25f74a
+      validCheckSum:
+        - 8:a59595109e74e7a2678a1b0dfd25f74a
+        # before the init SQL dropped its `public.` qualifiers (GDGT-3496)
+        - 9:e346841fa1cd9d142e1237b37fdc8a20
       author: qnkhuat
       comment: Initialze metabase
       preConditions:
