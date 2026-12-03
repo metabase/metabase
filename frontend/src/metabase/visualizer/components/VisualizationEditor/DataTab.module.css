@@ -97,3 +97,48 @@
   padding: var(--mantine-spacing-sm) 0 var(--mantine-spacing-md)
     var(--mantine-spacing-md);
 }
+
+/*
+ * The Series section while a question from the "Add questions" sidebar is
+ * dragged: dashed blue when the question can be added, solid when it is over
+ * the section, red when it can't be added and is over the section
+ */
+.SeriesDropOverlay {
+  position: absolute;
+  inset: var(--mantine-spacing-xs);
+  z-index: 3;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  outline: 2px dashed var(--mb-color-core-brand);
+  color: var(--mb-color-core-brand);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-background_surface-primary) 85%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* The question is over the section */
+.SeriesDropOverlay.isOver {
+  outline-style: solid;
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-core-brand) 10%,
+    var(--mb-color-background_surface-primary)
+  );
+}
+
+.SeriesDropOverlay.isBlocked {
+  outline-color: var(--mb-color-feedback-negative-strong);
+  color: var(--mb-color-feedback-negative-strong);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-background_surface-error-subtle) 90%,
+    transparent
+  );
+}

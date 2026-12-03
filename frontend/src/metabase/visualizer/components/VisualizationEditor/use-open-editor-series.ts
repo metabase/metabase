@@ -10,11 +10,18 @@ import {
   getVisualizationType,
 } from "metabase/visualizer/selectors";
 import { canEditorAddSeries } from "metabase/visualizer/utils";
-import { addDataSource } from "metabase/visualizer/visualizer.slice";
+import {
+  addDataSource,
+  groupAndAddQuestion,
+} from "metabase/visualizer/visualizer.slice";
 import type { CardId } from "metabase-types/api";
 
 import { useSeriesData } from "./SeriesManager";
-import { getCardAxis } from "./card-axis";
+import {
+  getCardAxis,
+  getSharedGroupingColumn,
+  isNumberChart,
+} from "./card-axis";
 
 /** If a question can be added to the chart in the open editor, and why not */
 export type EditorSeriesStatus =
@@ -73,12 +80,26 @@ export function useOpenEditorSeries(cardIds: CardId[]) {
       : skipToken,
   );
 
+  // A number chart of one question has no x-axis. A question can join it when
+  // the two share a dimension: the number is grouped by it first.
+  const isNumber = isNumberChart(display) && dataSources.length === 1;
+  const candidateColumns = useGetCardDimensionOptionsQuery(
+    isOpen && isNumber && candidateIds.length > 0
+      ? { card_ids: candidateIds, include_columns: true }
+      : skipToken,
+  );
+  const getSharedColumn = useCallback(
+    (cardId: CardId) =>
+      getSharedGroupingColumn(mainOptions, candidateColumns.data?.[cardId]),
+    [candidateColumns.data, mainOptions],
+  );
+
   // Why no question can be added to the chart, if so
   const blockedReason = !isOpen
     ? undefined
-    : !canTakeSeries
+    : !canTakeSeries && !isNumber
       ? t`This type of chart can't show more than one series.`
-      : !axis && !isLoading && mainOptions != null
+      : !isNumber && !axis && !isLoading && mainOptions != null
         ? unsupportedSources.length > 0
           ? t`This chart can't take another series, because ${unsupportedSources
               .map((source) => source.name)
@@ -93,6 +114,17 @@ export function useOpenEditorSeries(cardIds: CardId[]) {
       }
       if (usedCardIds.includes(cardId)) {
         return { state: "blocked", reason: t`Already in this chart` };
+      }
+      if (isNumber) {
+        if (!candidateColumns.data?.[cardId] || !mainOptions) {
+          return { state: "checking" };
+        }
+        return getSharedColumn(cardId)
+          ? { state: "can-add" }
+          : {
+              state: "blocked",
+              reason: t`No dimension in common with this chart`,
+            };
       }
       const options = candidateOptions.data?.[cardId];
       if (!options) {
@@ -109,11 +141,30 @@ export function useOpenEditorSeries(cardIds: CardId[]) {
       }
       return { state: "can-add" };
     },
-    [blockedReason, candidateOptions.data, usedCardIds],
+    [
+      blockedReason,
+      candidateColumns.data,
+      candidateOptions.data,
+      getSharedColumn,
+      isNumber,
+      mainOptions,
+      usedCardIds,
+    ],
   );
 
   const addSeries = useCallback(
     (cardId: CardId) => {
+      const column = isNumber ? getSharedColumn(cardId) : null;
+      if (isNumber && column && mainSource) {
+        dispatch(
+          groupAndAddQuestion({
+            numberCardId: mainSource.sourceId,
+            column,
+            cardId,
+          }),
+        );
+        return;
+      }
       const options = candidateOptions.data?.[cardId];
       const match = options?.supported ? options.axis : undefined;
       if (!match || match.status === "incompatible") {
@@ -127,7 +178,7 @@ export function useOpenEditorSeries(cardIds: CardId[]) {
         }),
       );
     },
-    [candidateOptions.data, dispatch],
+    [candidateOptions.data, dispatch, getSharedColumn, isNumber, mainSource],
   );
 
   return { isOpen, title, blockedReason, getStatus, addSeries };

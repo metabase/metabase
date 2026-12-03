@@ -4,14 +4,24 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { useGetCardDimensionOptionsQuery } from "metabase/api";
-import { useDispatch } from "metabase/redux";
+import { useDispatch, useSelector } from "metabase/redux";
 import { useStore } from "metabase/redux/hooks";
-import { getCurrentVisualizerState } from "metabase/visualizer/selectors";
-import { addDataSource } from "metabase/visualizer/visualizer.slice";
+import {
+  getCurrentVisualizerState,
+  getVisualizationType,
+} from "metabase/visualizer/selectors";
+import {
+  addDataSource,
+  groupAndAddQuestion,
+} from "metabase/visualizer/visualizer.slice";
 import type { CardId, VisualizerVizDefinition } from "metabase-types/api";
 
 import { useSeriesData } from "./SeriesManager";
-import { getCardAxis } from "./card-axis";
+import {
+  getCardAxis,
+  getSharedGroupingColumn,
+  isNumberChart,
+} from "./card-axis";
 
 /**
  * PROTOTYPE: adds the question with `cardId` to the chart in the visualizer,
@@ -47,7 +57,10 @@ export function QuestionCombiner({
       ? { card_ids: sourceCardIds, include_columns: true }
       : skipToken,
   );
+  // The cards load before the editor's state is set: wait for its display
+  const hasDisplay = useSelector(getVisualizationType) != null;
   const isChartReady =
+    hasDisplay &&
     dataSources.length > 0 &&
     !isLoading &&
     (sourceOptions.isSuccess || sourceOptions.isError);
@@ -72,6 +85,23 @@ export function QuestionCombiner({
       : skipToken,
   );
 
+  // PROTOTYPE: a number chart has no x-axis. It is grouped by a dimension that
+  // it shares with the question, and then the question is added.
+  const display = useSelector(getVisualizationType);
+  const isNumber = isNumberChart(display) && dataSources.length === 1;
+  const questionColumns = useGetCardDimensionOptionsQuery(
+    isChartReady && isNumber && !isAlreadyInChart
+      ? { card_ids: [cardId], include_columns: true }
+      : skipToken,
+  );
+  const getCombined = () =>
+    _.pick(getCurrentVisualizerState(store.getState()), [
+      "display",
+      "columnValuesMapping",
+      "settings",
+      "dimensionOverrides",
+    ]);
+
   useEffect(() => {
     if (hasStarted.current || !isChartReady) {
       return;
@@ -79,6 +109,31 @@ export function QuestionCombiner({
     if (isAlreadyInChart) {
       hasStarted.current = true;
       onFailed(t`This question is already in the card.`);
+      return;
+    }
+    if (isNumber && mainSource) {
+      if (!questionColumns.isSuccess && !questionColumns.isError) {
+        return;
+      }
+      hasStarted.current = true;
+      const column = getSharedGroupingColumn(
+        sourceOptions.data?.[mainSource.sourceId],
+        questionColumns.data?.[cardId],
+      );
+      if (!column) {
+        onFailed(t`It has no dimension in common with this card.`);
+        return;
+      }
+      dispatch(
+        groupAndAddQuestion({
+          numberCardId: mainSource.sourceId,
+          column,
+          cardId,
+        }),
+      )
+        .unwrap()
+        .then(() => onCombined(getCombined()))
+        .catch(() => onFailed(t`The question couldn't be combined.`));
       return;
     }
     if (!axis) {
@@ -118,27 +173,23 @@ export function QuestionCombiner({
       }),
     )
       .unwrap()
-      .then(() =>
-        onCombined(
-          _.pick(getCurrentVisualizerState(store.getState()), [
-            "display",
-            "columnValuesMapping",
-            "settings",
-            "dimensionOverrides",
-          ]),
-        ),
-      )
+      .then(() => onCombined(getCombined()))
       .catch(() => onFailed(t`The question couldn't be loaded.`));
+    // getCombined reads the store when it is called
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     axis,
     cardId,
     dispatch,
     isAlreadyInChart,
     isChartReady,
+    isNumber,
+    mainSource,
     onCombined,
     onFailed,
+    questionColumns,
     questionOptions,
-    store,
+    sourceOptions.data,
     unsupportedSources,
   ]);
 

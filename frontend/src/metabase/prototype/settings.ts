@@ -1,8 +1,4 @@
-import type {
-  BooleanPrototypeSetting,
-  PrototypeSetting,
-  SegmentedPrototypeSetting,
-} from "./types";
+import type { PrototypeSetting, SegmentedPrototypeSetting } from "./types";
 
 export const VISUALIZATION_EDITOR_LAYOUT: SegmentedPrototypeSetting = {
   type: "segmented",
@@ -20,15 +16,6 @@ export const VISUALIZATION_EDITOR_LAYOUT: SegmentedPrototypeSetting = {
   defaultValue: "modal",
 };
 
-export const CLICK_TO_EDIT_CARDS: BooleanPrototypeSetting = {
-  type: "boolean",
-  key: "click-to-edit-cards",
-  label: "Click a card to edit it",
-  description:
-    "On: in dashboard edit mode, a click on a card opens the visualization editor and gives the card a blue border. Cards have no toolbar on hover, the cursor stays the default arrow, and the page has no grid in the background. Off: the current behavior, with the editor opened from the card's toolbar.",
-  defaultValue: true,
-};
-
 /**
  * The settings of the current prototype, in the order the prototype settings
  * submenu shows them. Each prototype branch lists its own settings here and
@@ -36,5 +23,4 @@ export const CLICK_TO_EDIT_CARDS: BooleanPrototypeSetting = {
  */
 export const PROTOTYPE_SETTINGS: readonly PrototypeSetting[] = [
   VISUALIZATION_EDITOR_LAYOUT,
-  CLICK_TO_EDIT_CARDS,
 ];

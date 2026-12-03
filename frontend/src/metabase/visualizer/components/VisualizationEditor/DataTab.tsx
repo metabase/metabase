@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useDroppable } from "@dnd-kit/core";
+import cx from "classnames";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useUnmount } from "react-use";
 import { t } from "ttag";
 
-import { useDispatch } from "metabase/redux";
+import { useDispatch, useSelector } from "metabase/redux";
 import {
   Box,
   Button,
@@ -13,8 +15,13 @@ import {
   TextInputBlurChange,
 } from "metabase/ui";
 import { ColumnItem } from "metabase/visualizations/components/settings/ColumnItem";
-import { removeDataSource } from "metabase/visualizer/visualizer.slice";
+import { getVisualizationType } from "metabase/visualizer/selectors";
+import {
+  groupSingleQuestion,
+  removeDataSource,
+} from "metabase/visualizer/visualizer.slice";
 import type {
+  CardId,
   DashboardId,
   IconName,
   VisualizerDataSource,
@@ -32,7 +39,14 @@ import {
   useAxisActions,
   useSeriesData,
 } from "./SeriesManager";
+import { isNumberChart } from "./card-axis";
+import {
+  EDITOR_SERIES_DROP_ID,
+  getDraggedCardId,
+  setEditorSeriesDropHandler,
+} from "./editor-series-drop";
 import { SeriesSettings, useUpdateSeriesSettings } from "./settings";
+import { useOpenEditorSeries } from "./use-open-editor-series";
 
 /*
  * PROTOTYPE: the "Data" tab of the settings panel in the new design
@@ -92,6 +106,7 @@ export function DataTab({
     axis,
     unsupportedSources,
   } = useSeriesData();
+  const dispatch = useDispatch();
   const { selectCategory, changeUnit, changeColumn } = useAxisActions({
     axis,
     sources: orderedSources,
@@ -102,23 +117,48 @@ export function DataTab({
   // The options of the selected dimension start collapsed.
   const [isDimensionExpanded, setDimensionExpanded] = useState(false);
 
-  const canChangeAxis = axis != null && unsupportedSources.length === 0;
+  // PROTOTYPE: a number chart (a big number, a gauge) of one question has no
+  // x-axis. A pick in "Group by" groups the question by that dimension, and
+  // the chart becomes a line or bar chart.
+  const display = useSelector(getVisualizationType);
+  const isUngroupedNumber =
+    isNumberChart(display) && orderedSources.length === 1;
+  const canChangeAxis =
+    (axis != null && unsupportedSources.length === 0) || isUngroupedNumber;
+  const listedCategories = useMemo(
+    () =>
+      isUngroupedNumber
+        ? categories.filter((category) => category.kind !== "numeric")
+        : categories,
+    [categories, isUngroupedNumber],
+  );
+  const groupNumberBy = (category: AxisCategory) => {
+    const [mainSource] = orderedSources;
+    const columns = category.optionsBySource[mainSource.id] ?? [];
+    const column =
+      columns.find((option) => option.sourceFieldId === null) ?? columns[0];
+    if (column) {
+      dispatch(groupSingleQuestion({ cardId: mainSource.sourceId, column }));
+    }
+  };
+  const pickCategory = (category: AxisCategory) =>
+    isUngroupedNumber ? groupNumberBy(category) : selectCategory(category);
 
   const sharedCategories = useMemo(() => {
-    const matching = filterCategories(categories, search);
+    const matching = filterCategories(listedCategories, search);
     const visible = matching.slice(0, MAX_SHARED_DIMENSIONS);
     // The selected dimension is always in the list, in place of the last one.
     const selected = matching.find((category) => category.key === axis?.key);
     return selected && !visible.includes(selected)
       ? [...visible.slice(0, MAX_SHARED_DIMENSIONS - 1), selected]
       : visible;
-  }, [categories, search, axis?.key]);
+  }, [listedCategories, search, axis?.key]);
 
   const handleSelectCategory = (category: AxisCategory) => {
     if (category.key === axis?.key) {
       setDimensionExpanded((value) => !value);
     } else {
-      selectCategory(category);
+      pickCategory(category);
       setDimensionExpanded(false);
     }
   };
@@ -156,14 +196,14 @@ export function DataTab({
           onChange={(event) => setSearch(event.currentTarget.value)}
         />
         <Box>
-          {filterCategories(categories, search).map((category) => (
+          {filterCategories(listedCategories, search).map((category) => (
             <DimensionRow
               key={category.key}
               category={category}
-              isSelected={category.key === axis.key}
+              isSelected={category.key === axis?.key}
               onClick={() => {
-                if (category.key !== axis.key) {
-                  selectCategory(category);
+                if (category.key !== axis?.key) {
+                  pickCategory(category);
                 }
                 changeView("default");
               }}
@@ -176,6 +216,54 @@ export function DataTab({
 
   return (
     <>
+      <SeriesDropZone>
+        <InspectorSection>
+          <Flex className={S.SectionHeader}>
+            <Text className={S.SectionTitle}>{t`Series`}</Text>
+            {axis && (
+              <Button
+                variant="subtle"
+                size="compact-md"
+                leftSection={<Icon name="add" />}
+                onClick={() => changeView("add-series")}
+              >{t`Add`}</Button>
+            )}
+          </Flex>
+          <Box className={S.SeriesList}>
+            {orderedSources.flatMap((source) => {
+              const options = optionsByCard[source.sourceId];
+              const isMain = source.id === mainSourceId;
+              const regroupNote =
+                dimensionOverrides[source.id] && options?.supported
+                  ? options.current
+                    ? t`Regrouped for this chart. The question is grouped by ${options.current.displayName}.`
+                    : t`Grouped for this chart. It has no grouping of its own.`
+                  : undefined;
+              // A number chart has no series of its own: it shows the number
+              // of its question, so the question stands for the series.
+              if (isUngroupedNumber) {
+                return [
+                  <ColumnItem
+                    key={source.id}
+                    title={source.name}
+                    icon="number"
+                  />,
+                ];
+              }
+              return (seriesBySource[source.id] ?? []).map((item) => (
+                <SeriesRow
+                  key={item.key}
+                  item={item}
+                  source={source}
+                  isMain={isMain}
+                  regroupNote={regroupNote}
+                />
+              ));
+            })}
+          </Box>
+        </InspectorSection>
+      </SeriesDropZone>
+
       <InspectorSection>
         <Flex className={S.SectionHeader}>
           <Text className={S.SectionTitle}>{t`Group by`}</Text>
@@ -196,12 +284,18 @@ export function DataTab({
               onChange={(event) => setSearch(event.currentTarget.value)}
             />
             <Box className={S.Dimensions}>
-              <Text className={S.ListLabel}>{t`Shared dimensions`}</Text>
+              <Text className={S.ListLabel}>
+                {isUngroupedNumber
+                  ? t`Pick a dimension to turn this number into a chart`
+                  : t`Shared dimensions`}
+              </Text>
               <Box>
                 {sharedCategories.map((category) => {
-                  const isSelected = category.key === axis.key;
+                  const isSelected = category.key === axis?.key;
                   const canExpand =
-                    isSelected && hasOptions(category, orderedSources);
+                    axis != null &&
+                    isSelected &&
+                    hasOptions(category, orderedSources);
                   return (
                     <Box key={category.key}>
                       <DimensionRow
@@ -210,7 +304,7 @@ export function DataTab({
                         isExpanded={canExpand ? isDimensionExpanded : undefined}
                         onClick={() => handleSelectCategory(category)}
                       />
-                      {canExpand && isDimensionExpanded && (
+                      {axis && canExpand && isDimensionExpanded && (
                         <Box className={S.DimensionOptions}>
                           <AxisCategoryOptions
                             category={category}
@@ -242,42 +336,68 @@ export function DataTab({
           </Box>
         )}
       </InspectorSection>
-
-      <InspectorSection>
-        <Flex className={S.SectionHeader}>
-          <Text className={S.SectionTitle}>{t`Series`}</Text>
-          {axis && (
-            <Button
-              variant="subtle"
-              size="compact-md"
-              leftSection={<Icon name="add" />}
-              onClick={() => changeView("add-series")}
-            >{t`Add`}</Button>
-          )}
-        </Flex>
-        <Box className={S.SeriesList}>
-          {orderedSources.flatMap((source) => {
-            const options = optionsByCard[source.sourceId];
-            const isMain = source.id === mainSourceId;
-            const regroupNote =
-              dimensionOverrides[source.id] && options?.supported
-                ? options.current
-                  ? t`Regrouped for this chart. The question is grouped by ${options.current.displayName}.`
-                  : t`Grouped for this chart. It has no grouping of its own.`
-                : undefined;
-            return (seriesBySource[source.id] ?? []).map((item) => (
-              <SeriesRow
-                key={item.key}
-                item={item}
-                source={source}
-                isMain={isMain}
-                regroupNote={regroupNote}
-              />
-            ));
-          })}
-        </Box>
-      </InspectorSection>
     </>
+  );
+}
+
+const NO_CARD_IDS: CardId[] = [];
+
+/**
+ * PROTOTYPE: the Series section as a drop target for questions dragged from
+ * the dashboard's "Add questions" sidebar. A question that fits the chart is
+ * added as a series, as with a click on it in the sidebar.
+ */
+function SeriesDropZone({ children }: { children: ReactNode }) {
+  const { setNodeRef, isOver, active } = useDroppable({
+    id: EDITOR_SERIES_DROP_ID,
+  });
+  // Any question dragged now, over this section or not: a question that can
+  // be added shows the drop target during the whole drag
+  const draggedCardId = getDraggedCardId(active?.data.current);
+  const draggedCardIds = useMemo(
+    () => (draggedCardId != null ? [draggedCardId] : NO_CARD_IDS),
+    [draggedCardId],
+  );
+  const target = useOpenEditorSeries(draggedCardIds);
+  const status = draggedCardId != null ? target.getStatus(draggedCardId) : null;
+  const canAdd = status?.state === "can-add";
+  // A question that can't be added shows why only when it is over the section
+  const isShown = status != null && (canAdd || isOver);
+
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  useEffect(() => {
+    setEditorSeriesDropHandler((cardId) => {
+      if (targetRef.current.getStatus(cardId).state === "can-add") {
+        targetRef.current.addSeries(cardId);
+      }
+    });
+    return () => setEditorSeriesDropHandler(null);
+  }, []);
+
+  return (
+    <Box ref={setNodeRef} pos="relative">
+      {children}
+      {status && isShown && (
+        <Flex
+          className={cx(S.SeriesDropOverlay, {
+            [S.isBlocked]: status.state === "blocked",
+            [S.isOver]: isOver,
+          })}
+        >
+          <Icon name={status.state === "blocked" ? "warning" : "add"} />
+          <Text c="inherit" fw="bold" ta="center">
+            {status.state === "blocked"
+              ? status.reason
+              : status.state === "checking"
+                ? t`Checking…`
+                : isOver
+                  ? t`Drop to add as a series`
+                  : t`Drop here to add as a series`}
+          </Text>
+        </Flex>
+      )}
+    </Box>
   );
 }
 

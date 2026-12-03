@@ -33,7 +33,6 @@ import { initializeInteractiveEmbedding } from "metabase/embedding/interactive-e
 import { MetabotProvider } from "metabase/metabot/context";
 import { PLUGIN_APP_INIT_FUNCTIONS } from "metabase/plugins";
 import {
-  CLICK_TO_EDIT_CARDS,
   PrototypePanel,
   VISUALIZATION_EDITOR_LAYOUT,
 } from "metabase/prototype";
@@ -69,7 +68,6 @@ type Store = ReturnType<typeof getStore>;
 
 // PROTOTYPE: the settings the floating panel switches
 const PROTOTYPE_PANEL_SETTINGS = [VISUALIZATION_EDITOR_LAYOUT];
-const PROTOTYPE_PANEL_TOGGLES = [CLICK_TO_EDIT_CARDS];
 
 /**
  * Marks the commit of the app shell. A layout effect runs after React has
@@ -145,10 +143,7 @@ async function _init(
           <AppThemeProvider>
             <GlobalStyles />
             {/* PROTOTYPE: version panel */}
-            <PrototypePanel
-              settings={PROTOTYPE_PANEL_SETTINGS}
-              toggles={PROTOTYPE_PANEL_TOGGLES}
-            />
+            <PrototypePanel settings={PROTOTYPE_PANEL_SETTINGS} />
             {createPortal(<PortalContainer />, document.body)}
             <MetabotProvider>
               <RouterProvider

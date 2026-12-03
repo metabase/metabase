@@ -170,7 +170,10 @@ export function DraggableQuestionList({
     >
       {/* the same top bar as the visualization editor's card */}
       <Flex className={S.listHeader}>
-        <Text className={S.listTitle}>{t`Add questions`}</Text>
+        <Text className={S.listTitle}>
+          {/* with a card selected, a question is added to it as a series */}
+          {editor.isOpen ? t`Add series` : t`Add questions`}
+        </Text>
         <ActionIcon
           className={S.listClose}
           variant="subtle"

@@ -8,6 +8,10 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Box } from "metabase/ui";
 import { GRID_MARGINS, GRID_WIDTH } from "metabase/utils/dashboard_grid";
+import {
+  EDITOR_SERIES_DROP_ID,
+  dropOnEditorSeries,
+} from "metabase/visualizer/components/VisualizationEditor/editor-series-drop";
 import { getRegisteredDefaultSize } from "metabase/viz-core";
 import type { CardDisplayType, DashCardId } from "metabase-types/api";
 
@@ -197,6 +201,10 @@ export function QuestionGridDropZone({
     setGhost(null);
     const question = getDraggedQuestion(event.active.data.current);
     if (!question || !event.over) {
+      return;
+    }
+    if (event.over.id === EDITOR_SERIES_DROP_ID) {
+      dropOnEditorSeries(question.cardId);
       return;
     }
     const target = getDashCardDropData(event.over.data.current);

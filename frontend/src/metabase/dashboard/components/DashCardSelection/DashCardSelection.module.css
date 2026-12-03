@@ -1,8 +1,6 @@
 /*
- * PROTOTYPE: "Click a card to edit it" (dashboard edit mode).
- * Everything that styles this behaviour lives here. Turn it on and off with
- * the switch in the floating prototype panel, or in the main menu >
- * Prototype settings.
+ * PROTOTYPE: in dashboard edit mode, a click on a card selects it and opens
+ * the visualization editor. Everything that styles this behaviour lives here.
  */
 
 /*

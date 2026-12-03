@@ -20,7 +20,6 @@ import { ContentViewportContext } from "metabase/common/context/ContentViewportC
 import DashboardS from "metabase/css/dashboard.module.css";
 import { getVisibleCardIds } from "metabase/dashboard/utils";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
-import { CLICK_TO_EDIT_CARDS, usePrototypeSetting } from "metabase/prototype";
 import { connect } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { addUndo } from "metabase/redux/undo";
@@ -184,10 +183,7 @@ type DashboardGridForwardedRefProps = Required<DashboardGridProps> &
   } & Pick<FlexProps, "className" | "style" | "p">;
 
 type DashboardGridInnerProps = DashboardGridForwardedRefProps &
-  DashboardGridContext & {
-    /** PROTOTYPE: the "Click a card to edit it" setting is on */
-    isClickToEdit: boolean;
-  };
+  DashboardGridContext;
 
 class DashboardGridInner extends Component<
   DashboardGridInnerProps,
@@ -230,6 +226,14 @@ class DashboardGridInner extends Component<
   }
 
   componentDidUpdate(prevProps: DashboardGridInnerProps) {
+    // PROTOTYPE: another tab deselects the card whose editor is open. The
+    // tabs asked about unsaved changes before the tab changed.
+    if (
+      prevProps.selectedTabId !== this.props.selectedTabId &&
+      this.state.visualizerModalStatus
+    ) {
+      this.onVisualizerModalClose();
+    }
     if (prevProps.dashboard.dashcards !== this.props.dashboard.dashcards) {
       this.setState({
         dashcardCountByCardId: this.getDashcardCountByCardId(
@@ -591,12 +595,21 @@ class DashboardGridInner extends Component<
     if (
       this.state.visualizerModalStatus &&
       event.target instanceof Element &&
+      // React passes up clicks in portals too, such as the editor's sidebar.
+      // Only a click on the grid itself counts.
+      event.currentTarget.contains(event.target) &&
       !event.target.closest("[data-dashcard-id]")
     ) {
-      this.setState(({ editorCloseRequestCount }) => ({
-        editorCloseRequestCount: editorCloseRequestCount + 1,
-      }));
+      this.requestEditorClose();
     }
+  };
+
+  // The editor closes as with its own close button: it asks first when there
+  // are changes
+  requestEditorClose = () => {
+    this.setState(({ editorCloseRequestCount }) => ({
+      editorCloseRequestCount: editorCloseRequestCount + 1,
+    }));
   };
 
   onCombineFailed = (reason: string) => {
@@ -704,7 +717,7 @@ class DashboardGridInner extends Component<
       <GridLayout<DashboardCard>
         className={cx({
           [DashboardS.DashEditing]: this.isEditingLayout,
-          [SelectionS.root]: this.props.isClickToEdit && this.isEditingLayout,
+          [SelectionS.root]: this.isEditingLayout,
           [DashboardS.Mobile]:
             !this.isEditingLayout && width < GRID_BREAKPOINTS.mobile,
           // we use this class to hide a dashcard actions
@@ -730,7 +743,6 @@ class DashboardGridInner extends Component<
         // Leaving it removes the empty rows at the bottom, and the scroll bar
         // of the dashboard goes away while the editor is open.
         isEditing={this.isEditingLayout}
-        hasGridBackground={!this.props.isClickToEdit}
         compactType="vertical"
         items={this.getVisibleCards()}
         itemRenderer={this.renderGridItem}
@@ -824,7 +836,6 @@ const DashboardGrid = forwardRef<
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
   } = useDashboardContext();
-  const [isClickToEdit] = usePrototypeSetting(CLICK_TO_EDIT_CARDS);
 
   if (!dashboard) {
     return null;
@@ -854,7 +865,6 @@ const DashboardGrid = forwardRef<
       }
       {...restProps}
       forwardedRef={ref}
-      isClickToEdit={isClickToEdit}
     />
   );
 });

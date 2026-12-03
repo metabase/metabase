@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 
 import { useDndSensors } from "metabase/common/hooks";
 import { Box, Icon } from "metabase/ui";
+import { EDITOR_SERIES_DROP_ID } from "metabase/visualizer/components/VisualizationEditor/editor-series-drop";
 import { getIconForVisualizationType } from "metabase/viz-core";
 
 import S from "./QuestionDrag.module.css";
@@ -17,14 +18,13 @@ import { type DraggedQuestion, getDraggedQuestion } from "./types";
 
 const DRAG_ACTIVATION_DISTANCE_PX = 5;
 
-// A card is inside the grid, so the pointer is over both. The card wins.
-const isCardCollision = ({ id }: { id: string | number }) =>
-  String(id).startsWith("dashcard:");
+// The editor's Series section can lie over the cards (in the floating
+// editors), and a card lies over the grid. The top one wins.
+const getCollisionRank = ({ id }: { id: string | number }) =>
+  id === EDITOR_SERIES_DROP_ID ? 2 : String(id).startsWith("dashcard:") ? 1 : 0;
 
 const collisionDetection: CollisionDetection = (args) =>
-  pointerWithin(args).sort(
-    (a, b) => Number(isCardCollision(b)) - Number(isCardCollision(a)),
-  );
+  pointerWithin(args).sort((a, b) => getCollisionRank(b) - getCollisionRank(a));
 
 /**
  * PROTOTYPE: lets questions from the "Add questions" sidebar be dragged onto

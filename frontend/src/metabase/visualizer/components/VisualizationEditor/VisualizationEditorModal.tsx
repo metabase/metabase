@@ -54,6 +54,7 @@ import { QuestionCombiner } from "./QuestionCombiner";
 import { SeriesManager } from "./SeriesManager";
 import { SidebarEditor } from "./SidebarEditor";
 import S from "./VisualizationEditor.module.css";
+import { isNumberChart } from "./card-axis";
 import {
   SettingsSection,
   type SettingsTab,
@@ -406,7 +407,9 @@ function EditorPanel({
   onChangeDataView: (view: DataTabView) => void;
 }) {
   const display = useSelector(getVisualizationType);
-  const hasSeriesTab = canEditorAddSeries(display);
+  // PROTOTYPE: a number chart gets the Data tab too, to be grouped by a
+  // dimension there
+  const hasSeriesTab = canEditorAddSeries(display) || isNumberChart(display);
   const settingsTabs = useSettingsTabs(hasSeriesTab, hasNewStyle);
   const [selectedTab, setSelectedTab] = useState<string | null>(
     mode === "series" ? SERIES_TAB : null,

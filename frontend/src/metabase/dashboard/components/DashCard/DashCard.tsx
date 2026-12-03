@@ -26,7 +26,6 @@ import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
 import { PLUGIN_COLLECTIONS } from "metabase/plugins";
-import { CLICK_TO_EDIT_CARDS, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
@@ -39,6 +38,7 @@ import {
   getClickedSeries,
 } from "metabase/visualizer/components/VisualizationEditor/DirectEditor";
 import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
+import { isNumberChart } from "metabase/visualizer/components/VisualizationEditor/card-axis";
 import {
   canEditorAddSeries,
   getCardIdsFromColumnValueMappings,
@@ -386,10 +386,9 @@ function DashCardInner({
     ? onEditVisualizationClick
     : undefined;
 
-  // PROTOTYPE: "Click a card to edit it". A click on the card opens the
-  // visualization editor, the same way the toolbar's "Edit visualization"
-  // button does. A press that moves the mouse is a drag of the card, not a click.
-  const [isClickToEdit] = usePrototypeSetting(CLICK_TO_EDIT_CARDS);
+  // PROTOTYPE: in dashboard edit mode, a click on the card selects it and
+  // opens the visualization editor. A press that moves the mouse is a drag of
+  // the card, not a click.
   const pressPointRef = useRef<{ x: number; y: number } | null>(null);
   const visualizationDisplay = isVisualizerDashboardCard(dashcard)
     ? dashcard.visualization_settings.visualization.display
@@ -405,6 +404,13 @@ function DashCardInner({
   const visualizerDefinition = isVisualizerDashboardCard(dashcard)
     ? dashcard.visualization_settings.visualization
     : undefined;
+  const usedCardIds = visualizerDefinition
+    ? getCardIdsFromColumnValueMappings(
+        visualizerDefinition.columnValuesMapping,
+      )
+    : dashcard.card_id != null
+      ? [dashcard.card_id]
+      : [];
   const { setNodeRef: setQuestionDropRef, dropStatus } =
     useDashCardQuestionDrop({
       dashcardId: dashcard.id,
@@ -414,6 +420,7 @@ function DashCardInner({
         !hasError &&
         isQuestionDashCard(dashcard),
       canTakeSeries: canEditorAddSeries(visualizationDisplay),
+      isNumber: isNumberChart(visualizationDisplay) && usedCardIds.length === 1,
       mainCardId: dashcard.card_id ?? null,
       mainOverride:
         dashcard.card_id != null
@@ -421,13 +428,7 @@ function DashCardInner({
               `card:${dashcard.card_id}`
             ]
           : undefined,
-      usedCardIds: visualizerDefinition
-        ? getCardIdsFromColumnValueMappings(
-            visualizerDefinition.columnValuesMapping,
-          )
-        : dashcard.card_id != null
-          ? [dashcard.card_id]
-          : [],
+      usedCardIds,
       getInitialState: getVisualizerInitialState,
     });
   const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
@@ -437,6 +438,15 @@ function DashCardInner({
   };
 
   const handleCardClick = (event: MouseEvent) => {
+    // The hover actions are on the card, and React passes up the clicks in
+    // their menus too, which are portals. Neither selects the card.
+    if (
+      !(event.target instanceof Element) ||
+      !event.currentTarget.contains(event.target) ||
+      event.target.closest('[data-testid="dashboardcard-actions-panel"]')
+    ) {
+      return;
+    }
     const pressPoint = pressPointRef.current;
     const isClick =
       pressPoint != null &&
@@ -451,8 +461,6 @@ function DashCardInner({
       });
     }
   };
-
-  const isClickToEditActive = isClickToEdit && isEditingDashboardLayout;
 
   const question =
     useQuestionFromCard(
@@ -490,10 +498,12 @@ function DashCardInner({
             }
           }}
           ref={rootRef}
-          onMouseDown={isClickToEditActive ? handleCardMouseDown : undefined}
-          onClick={isClickToEditActive ? handleCardClick : undefined}
+          onMouseDown={
+            isEditingDashboardLayout ? handleCardMouseDown : undefined
+          }
+          onClick={isEditingDashboardLayout ? handleCardClick : undefined}
         >
-          {isEditingDashboardLayout && !isClickToEdit && (
+          {isEditingDashboardLayout && (
             <DashCardActionsPanel
               className={S.DashCardActionsPanel}
               onMouseDown={preventDragging}
@@ -515,7 +525,6 @@ function DashCardInner({
               onPreviewToggle={handlePreviewToggle}
               isTrashedOnRemove={isTrashedOnRemove}
               onAddParameter={handleAddParameter}
-              onEditVisualization={handleEditVisualization}
             />
           )}
           <DashCardVisualization

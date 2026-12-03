@@ -7,7 +7,10 @@ import { t } from "ttag";
 import { useGetCardDimensionOptionsQuery } from "metabase/api";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
 import { Box, Icon, Text } from "metabase/ui";
-import { getCardAxis } from "metabase/visualizer/components/VisualizationEditor/card-axis";
+import {
+  getCardAxis,
+  getSharedGroupingColumn,
+} from "metabase/visualizer/components/VisualizationEditor/card-axis";
 import type {
   CardId,
   DashCardId,
@@ -39,7 +42,7 @@ export const canCombineWithDashCard = (dashcardId: DashCardId) =>
 /** What happens when the dragged question is dropped on the card */
 export type DashCardDropStatus =
   | { state: "checking" }
-  | { state: "combine" }
+  | { state: "combine"; detail?: string }
   | { state: "blocked"; title: string; reason?: string };
 
 /**
@@ -51,6 +54,7 @@ export function useDashCardQuestionDrop({
   dashcardId,
   isEnabled,
   canTakeSeries,
+  isNumber,
   mainCardId,
   mainOverride,
   usedCardIds,
@@ -60,6 +64,11 @@ export function useDashCardQuestionDrop({
   isEnabled: boolean;
   /** The chart type of the card can show several series */
   canTakeSeries: boolean;
+  /**
+   * The card shows one number with no x-axis. It can be grouped by a
+   * dimension it shares with the question, to show both.
+   */
+  isNumber: boolean;
   /** The question the card started from */
   mainCardId: CardId | null;
   /** The column the card regroups its main question by */
@@ -88,7 +97,8 @@ export function useDashCardQuestionDrop({
   const isQuestionOver = isEnabled && question != null;
   const isAlreadyInCard =
     question != null && usedCardIds.includes(question.cardId);
-  const shouldCheck = isQuestionOver && canTakeSeries && !isAlreadyInCard;
+  const shouldCheck =
+    isQuestionOver && (canTakeSeries || isNumber) && !isAlreadyInCard;
 
   const mainOptions = useGetCardDimensionOptionsQuery(
     shouldCheck && mainCardId != null
@@ -100,20 +110,53 @@ export function useDashCardQuestionDrop({
       ? getCardAxis(mainOptions.data?.[mainCardId], mainOverride)
       : null;
   const questionOptions = useGetCardDimensionOptionsQuery(
-    shouldCheck && axis && question
+    shouldCheck && !isNumber && axis && question
       ? { card_ids: [question.cardId], axis }
       : skipToken,
   );
+  const questionColumns = useGetCardDimensionOptionsQuery(
+    shouldCheck && isNumber && question
+      ? { card_ids: [question.cardId], include_columns: true }
+      : skipToken,
+  );
+
+  const getNumberStatus = (): DashCardDropStatus => {
+    if (
+      mainOptions.isFetching ||
+      questionColumns.isFetching ||
+      !question ||
+      mainCardId == null
+    ) {
+      return { state: "checking" };
+    }
+    const column = getSharedGroupingColumn(
+      mainOptions.data?.[mainCardId],
+      questionColumns.data?.[question.cardId],
+    );
+    return column
+      ? {
+          state: "combine",
+          detail: t`Both get grouped by ${column.categoryName}`,
+        }
+      : {
+          state: "blocked",
+          title: t`Not compatible with this card`,
+          reason: t`It has no dimension in common with this card.`,
+        };
+  };
 
   const getStatus = (): DashCardDropStatus => {
+    if (isAlreadyInCard) {
+      return { state: "blocked", title: t`This question is already here` };
+    }
+    if (isNumber) {
+      return getNumberStatus();
+    }
     if (!canTakeSeries) {
       return {
         state: "blocked",
         title: t`This chart can't show more than one series`,
       };
-    }
-    if (isAlreadyInCard) {
-      return { state: "blocked", title: t`This question is already here` };
     }
     if (
       mainOptions.isFetching ||
@@ -188,6 +231,11 @@ export function DashCardDropOverlay({
       {status.state === "blocked" && status.reason && (
         <Text c="inherit" size="sm" ta="center">
           {status.reason}
+        </Text>
+      )}
+      {status.state === "combine" && status.detail && (
+        <Text c="inherit" size="sm" ta="center">
+          {status.detail}
         </Text>
       )}
     </Box>

@@ -34,6 +34,7 @@ import type {
   VisualizerDataSource,
   VisualizerDataSourceId,
   VisualizerDimensionAxis,
+  VisualizerDimensionOption,
   VisualizerDimensionOverride,
 } from "metabase-types/api";
 
@@ -447,6 +448,108 @@ export const setSeriesDimension = createAsyncThunk(
   },
 );
 
+/**
+ * PROTOTYPE: turns a chart of one question without an x-axis (a big number,
+ * a gauge, a progress bar) into a chart grouped by `column`: a line chart for
+ * a time column, a bar chart otherwise. The question gets a dimension
+ * override for the column.
+ */
+export const groupSingleQuestion = createAsyncThunk(
+  "visualizer/groupSingleQuestion",
+  async (
+    { cardId, column }: { cardId: CardId; column: VisualizerDimensionOption },
+    { dispatch, getState },
+  ) => {
+    const override: VisualizerDimensionOverride = {
+      fieldId: column.fieldId,
+      sourceFieldId: column.sourceFieldId,
+      temporalUnit: column.temporal ? (column.temporalUnit ?? "month") : null,
+    };
+    const { data: dataset } = await dispatch(
+      cardApi.endpoints.getCardQuery.initiate({
+        cardId,
+        parameters: [],
+        dimension_override: override,
+      }),
+    );
+    const state = getCurrentVisualizerState(getState());
+    const card = state.cards.find((card) => card.id === cardId);
+    if (!card || !dataset) {
+      throw new Error("The question couldn't be grouped");
+    }
+    const display: VisualizationDisplay = column.temporal ? "line" : "bar";
+    const chart = getInitialStateForCardDataSource(
+      { ...card, display },
+      dataset,
+    );
+    dispatch(
+      _groupSingleQuestion({
+        display,
+        columns: chart.columns,
+        columnValuesMapping: chart.columnValuesMapping,
+        // The chart keeps its title. A number chart shows the question name
+        // when it has no title of its own.
+        settings: {
+          ...chart.settings,
+          "card.title": state.settings["card.title"] ?? card.name,
+        },
+        dimensionOverrides: { [`card:${cardId}`]: override },
+        datasets: { [`card:${cardId}`]: dataset },
+      }),
+    );
+  },
+);
+
+/**
+ * PROTOTYPE: groups the question of a number chart by `column` (see
+ * groupSingleQuestion), and then adds the question with `cardId` as a series
+ * of the new chart, regrouped onto its x-axis when needed.
+ */
+export const groupAndAddQuestion = createAsyncThunk(
+  "visualizer/groupAndAddQuestion",
+  async (
+    {
+      numberCardId,
+      column,
+      cardId,
+    }: {
+      numberCardId: CardId;
+      column: VisualizerDimensionOption;
+      cardId: CardId;
+    },
+    { dispatch },
+  ) => {
+    await dispatch(
+      groupSingleQuestion({ cardId: numberCardId, column }),
+    ).unwrap();
+    const axis: VisualizerDimensionAxis = {
+      key: column.categoryKey,
+      temporalUnit: column.temporal ? (column.temporalUnit ?? "month") : null,
+      fieldId: column.fieldId,
+      sourceFieldId: column.sourceFieldId,
+      displayName: column.categoryName,
+    };
+    const { data } = await dispatch(
+      cardApi.endpoints.getCardDimensionOptions.initiate({
+        card_ids: [cardId],
+        axis,
+      }),
+    );
+    const options = data?.[cardId];
+    const match = options?.supported ? options.axis : undefined;
+    if (!match || match.status === "incompatible") {
+      throw new Error("The question can't use the new x-axis");
+    }
+    await dispatch(
+      addDataSource({
+        id: `card:${cardId}`,
+        dimensionOverride:
+          match.status === "regroup" ? match.override : undefined,
+      }),
+    ).unwrap();
+  },
+);
+
 export const addColumn = createAsyncThunk(
   "visualizer/addColumn",
   async (
@@ -809,6 +912,23 @@ const visualizerSlice = createSlice({
       state.settings = settings;
       state.dimensionOverrides = dimensionOverrides;
     },
+    _groupSingleQuestion: (
+      state,
+      action: PayloadAction<
+        Pick<
+          VisualizerVizDefinitionWithColumns,
+          | "display"
+          | "columns"
+          | "columnValuesMapping"
+          | "settings"
+          | "dimensionOverrides"
+        > & { datasets: Record<VisualizerDataSourceId, Dataset> }
+      >,
+    ) => {
+      const { datasets, ...visualization } = action.payload;
+      Object.assign(state.datasets, datasets);
+      Object.assign(state, visualization);
+    },
     setDraggedItem: (state, action: PayloadAction<DraggedItem | null>) => {
       state.draggedItem = action.payload;
     },
@@ -936,6 +1056,7 @@ const {
   _removeColumn,
   _resetVisualizer,
   _rebindDimensions,
+  _groupSingleQuestion,
 } = visualizerSlice.actions;
 
 export const {
@@ -960,6 +1081,7 @@ export const reducer = undoable(visualizerSlice.reducer, {
       removeDataSource.type,
       addDataSource.fulfilled.type,
       _rebindDimensions.type,
+      _groupSingleQuestion.type,
     ]),
     (action, nextState, { present }) => {
       const payload = action.payload;

@@ -16,11 +16,7 @@ import {
   isQuestionDashCard,
   isVirtualDashCard,
 } from "metabase/utils/dashboard";
-import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
-import {
-  canEditorAddSeries,
-  isVisualizationEditorSupported,
-} from "metabase/visualizer/utils";
+import { isVisualizationEditorSupported } from "metabase/visualizer/utils";
 import { getVisualizationRaw } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type {
@@ -65,7 +61,6 @@ interface Props {
   onMouseDown: (event: MouseEvent) => void;
   className?: string;
   onAddParameter: (options: NewParameterOpts) => void;
-  onEditVisualization?: (mode: VisualizationEditorMode) => void;
 }
 
 function DashCardActionsPanelInner({
@@ -87,7 +82,6 @@ function DashCardActionsPanelInner({
   onMouseDown,
   className,
   onAddParameter,
-  onEditVisualization,
 }: Props) {
   const { disableSettingsConfig, supportPreviewing, disableClickBehavior } =
     getVisualizationRaw(series) ?? {};
@@ -182,30 +176,9 @@ function DashCardActionsPanelInner({
   }
 
   if (!isLoading && !hasError) {
-    const visualizationDisplay = isVisualizerDashboardCard(dashcard)
-      ? dashcard.visualization_settings.visualization.display
-      : dashcard?.card.display;
-
-    if (
-      (isVisualizerDashboardCard(dashcard) ||
-        isVisualizationEditorSupported(dashcard?.card.display)) &&
-      onEditVisualization
-    ) {
-      const hasSeries = canEditorAddSeries(visualizationDisplay);
-      buttons.push(
-        <DashCardActionButton
-          key="visualization-editor-button"
-          tooltip={t`Edit visualization`}
-          aria-label={t`Edit visualization`}
-          onClick={() =>
-            onEditVisualization(hasSeries ? "series" : "appearance")
-          }
-        >
-          <DashCardActionButton.Icon name="lineandbar" />
-        </DashCardActionButton>,
-      );
-    }
-
+    // PROTOTYPE: a click on the card opens the visualization editor, so the
+    // card has no "Edit visualization" button. The other cards keep the
+    // chart settings button.
     if (
       !disableSettingsConfig &&
       !isVisualizerDashboardCard(dashcard) &&
