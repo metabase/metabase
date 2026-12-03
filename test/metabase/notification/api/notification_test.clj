@@ -1575,6 +1575,40 @@
                         (mt/user-http-request :crowberto :post 200 "notification/send"
                                               (make-req card-id))))))))))))
 
+(deftest send-unsaved-notification-without-email-test
+  (testing "POST /api/notification/send skips the email handlers while email is not set up"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query products {:aggregation [[:count]]})}]
+        (let [email-handler {:channel_type :channel/email
+                             :recipients   [{:type    :notification-recipient/user
+                                             :user_id (mt/user->id :crowberto)}]}
+              slack-handler {:channel_type :channel/slack
+                             :recipients   [{:type    :notification-recipient/raw-value
+                                             :details {:value "#general"}}]}
+              send!         (fn [handlers]
+                              (let [response (atom nil)
+                                    captured (notification.tu/with-captured-channel-send!
+                                               (mt/with-temporary-setting-values [email-smtp-host nil]
+                                                 (reset! response
+                                                         (mt/user-http-request
+                                                          :crowberto :post 200 "notification/send"
+                                                          {:handlers      handlers
+                                                           :subscriptions [{:type          :notification-subscription/cron
+                                                                            :cron_schedule "0 0 0 * * ?"}]
+                                                           :payload_type  :notification/card
+                                                           :payload       {:card_id        card-id
+                                                                           :send_condition "has_result"}}))))]
+                                [@response captured]))]
+          (notification.tu/with-channel-fixtures [:channel/slack]
+            (testing "with only email handlers, the send is skipped and nothing is sent"
+              (let [[response captured] (send! [email-handler])]
+                (is (= {:status "skipped" :skip_reason "Email is not set up"} response))
+                (is (empty? captured))))
+            (testing "with an email and a Slack handler, only the Slack message is sent"
+              (let [[response captured] (send! [email-handler slack-handler])]
+                (is (= {:status "sent"} response))
+                (is (= #{:channel/slack} (set (keys captured))))))))))))
+
 (deftest send-unsaved-notification-external-unsubscribe-link-test
   (let [email "external@example.com"
         mp (mt/metadata-provider)]
