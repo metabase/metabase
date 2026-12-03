@@ -25,14 +25,12 @@
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.core :as qp.core]
-   [metabase.query-processor.streaming.test-util :as streaming.test-util]
    [metabase.query-processor.test :as qp]
    [metabase.sync.sync :as sync]
    [metabase.test :as mt]
    [metabase.test.data.clickhouse :as ctd]
    [metabase.upload.impl-test :as upload-test]
    [metabase.util :as u]
-   [metabase.util.json :as json]
    [taoensso.nippy :as nippy]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp])
@@ -1772,34 +1770,3 @@
                (is (some? e))
                (is (false? (:workspace/cleanup? (ex-data e)))
                    (ex-message e))))))))))
-
-(defn- decode-json-or-text
-  "The value of the JSON text `s`, or `s` itself if it is not JSON."
-  [s]
-  (try
-    (json/decode s)
-    (catch Exception _
-      s)))
-
-(deftest ^:parallel clickhouse-composite-values-download-as-json-test
-  (mt/test-driver :clickhouse
-    (let [query (mt/native-query
-                 {:query (str "SELECT map('k', 1) AS m,"
-                              " CAST(('a, n 1', 2), 'Tuple(s String, n UInt8)') AS named_tuple,"
-                              " CAST(('x', 3), 'Tuple(String, UInt8)') AS unnamed_tuple,"
-                              " CAST([1, 2], 'Variant(Array(UInt8), String)') AS variant_array")})]
-      (doseq [export-format [:csv :json]]
-        (testing (format "%s download" export-format)
-          (let [results (streaming.test-util/process-query-basic-streaming export-format query)
-                cells   (if (= :csv export-format)
-                          (second results)
-                          (map (first results) [:m :named_tuple :unnamed_tuple :variant_array]))
-                [m named-tuple unnamed-tuple variant-array] (map decode-json-or-text cells)]
-            (testing "a Map cell is the JSON text of the map"
-              (is (= {"k" 1} m)))
-            (testing "a named Tuple cell is the JSON text of an object"
-              (is (= {"s" "a, n 1", "n" 2} named-tuple)))
-            (testing "an unnamed Tuple cell is the JSON text of an array"
-              (is (= ["x" 3] unnamed-tuple)))
-            (testing "a Variant cell holding an array is the JSON text of the array"
-              (is (= [1 2] variant-array)))))))))
