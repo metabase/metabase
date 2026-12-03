@@ -96,7 +96,8 @@
   A nonblank query with raw hits and fewer final results than
   [[semantic.settings/semantic-search-min-results-threshold]] appends results from the fallback engine,
   even if permission checks removed every raw hit.
-  In the `:metabot` context, only blank queries can fall back."
+  In the `:metabot` context, only blank queries can get supplemental results.
+  If semantic search throws, any context can fall back to the keyword engine."
   :feature :semantic-search
   [search-ctx]
   (tracing/with-span :search "search.semantic.execute" {:search/query-length (count (:search-string search-ctx))}
