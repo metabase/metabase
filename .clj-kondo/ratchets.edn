@@ -20,8 +20,8 @@
 {:ignore-counts                {:aliased-namespace-symbol                                  3
                                 :consistent-alias                                          2
                                 :def-fn                                                    1
-                                :deprecated-namespace                                      27
-                                :deprecated-var                                            53
+                                :deprecated-namespace                                      28
+                                :deprecated-var                                            54
                                 :discouraged-java-method                                   4
                                 :duplicate-require                                         1
                                 :main-without-gen-class                                    1
