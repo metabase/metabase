@@ -7,7 +7,7 @@ description: How admins can enable CSV uploads by connecting a database with wri
 
 This page covers how admins can set up data uploads so people can upload CSVs to your Metabase. For _how_ to upload data once this is set up, check out [Uploading data](../exploration-and-organization/uploads.md).
 
-![Upload CSV data to a collection in Metabase](./images/upload-to-collection.png)
+![Upload CSV data to a collection in Metabase](https://cdn.metabase.com/docs/430299c84ca64b9a1e744dd88c035a17173c89e7794244a9f092e8d8bdc32b35/upload-to-collection.png)
 
 Uploading CSV data is best suited for ad hoc analysis of spreadsheet data. If you have a lot of data, or will need to update or add to that data regularly, we recommend setting up a way to load that data into a database directly, then connecting Metabase to that database.
 

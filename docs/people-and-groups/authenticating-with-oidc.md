@@ -85,7 +85,7 @@ OIDC doesn't define a standard groups claim. You'll need to configure your IdP t
 
 Metabase saves each mapping as soon as you add, edit, or remove the mapping. To edit a mapping, hover over the mapping and click the pencil icon.
 
-![OIDC group mapping](images/oidc-group-mapping.png)
+![OIDC group mapping](https://cdn.metabase.com/docs/fd4e98d354260ffd9826bde3c5d06aa2328ae6a13b067002890020136e4a4093/oidc-group-mapping.png)
 
 ### How group mapping works
 

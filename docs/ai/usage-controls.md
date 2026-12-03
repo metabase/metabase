@@ -34,7 +34,7 @@ These controls are granular. If you uncheck SQL generation but leave Chat and NL
 
 _Admin > AI > Usage controls > MCP tools access_
 
-![MCP tools access](./images/mcp-tools-access.png)
+![MCP tools access](https://cdn.metabase.com/docs/972bfc70137586983349d86e1a9284bc70e48d82110aab0ea9210709fad6ef3d/mcp-tools-access.png)
 
 MCP tools access lets you choose which [MCP server](./mcp.md) tools each group's AI clients can use. For example, you can let your analysts run raw SQL from Claude or Cursor, and give everyone else only the tools that read content.
 
@@ -85,7 +85,7 @@ To switch back, click the gear icon, then **Remove group-level access**, then **
 
 _Admin > AI > Usage controls > AI usage limits_
 
-![AI usage limits](./images/ai-usage-limits.png)
+![AI usage limits](https://cdn.metabase.com/docs/984a139faf43c89d58edbb2c0251a27fbcbc2596833c0348ada01fb3676bdccf/ai-usage-limits.png)
 
 By default, AI usage is unlimited.
 
