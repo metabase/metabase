@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.data-testing.revision-test
+(ns metabase-enterprise.data-testing.revision-test
   (:require
    [clojure.test :refer [deftest is testing]]
    [java-time.api :as t]

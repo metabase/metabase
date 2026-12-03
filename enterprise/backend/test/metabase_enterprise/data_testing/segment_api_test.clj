@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase-enterprise.data-testing.segment-api-test
+(ns metabase-enterprise.data-testing.segment-api-test
   "`/api/ee/segment-test`."
   (:require
    [clojure.test :refer :all]
