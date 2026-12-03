@@ -27,6 +27,7 @@ const SETTINGS: Omit<HabitSettings, "drill"> = {
   granularity: "week",
   "habit.active": null,
   "habit.values": "percent",
+  breakout: null,
 };
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import * as ML from "cljs/metabase.lib.js";
+import type { JsBreakoutClause } from "metabase-types/api";
 
 import { removeClause } from "./query";
 import type { BreakoutClause, ColumnMetadata, Query } from "./types";
@@ -43,4 +44,15 @@ export function breakoutColumn(
   breakout: BreakoutClause,
 ): ColumnMetadata | null {
   return ML.breakout_column(query, stageIndex, breakout);
+}
+
+export function toJsBreakoutClause(
+  breakoutClause: BreakoutClause,
+): JsBreakoutClause {
+  return ML.to_js_breakout_clause(breakoutClause);
+}
+
+/** `null` when the value isn't a breakout clause. */
+export function fromJsBreakoutClause(value: unknown): BreakoutClause | null {
+  return ML.from_js_breakout_clause(value);
 }

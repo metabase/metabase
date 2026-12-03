@@ -1,4 +1,9 @@
-import type { ColumnUniqueKey, DatasetQuery, JsFilterClause } from "./query";
+import type {
+  ColumnUniqueKey,
+  DatasetQuery,
+  JsBreakoutClause,
+  JsFilterClause,
+} from "./query";
 
 export const PRODUCT_ANALYTICS_KINDS = ["habit"] as const;
 
@@ -34,6 +39,7 @@ type CommonProductAnalysis = {
   granularity: ProductAnalysisGranularity;
   "columns.person": ColumnUniqueKey;
   "columns.timestamp": ColumnUniqueKey;
+  breakout: JsBreakoutClause | null;
 };
 
 export type HabitAnalysis = CommonProductAnalysis & {

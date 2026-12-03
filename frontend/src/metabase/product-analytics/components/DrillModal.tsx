@@ -32,7 +32,8 @@ const DISPLAY: CardDisplayType = "table";
 const VIZ_SETTINGS: VisualizationSettings = {};
 
 type DrillModalProps = {
-  title: string;
+  /** What the actors have in common. Null when the analysis can't say. */
+  title: string | null;
   drill: DrillBuild;
   onClose: () => void;
 };
@@ -60,7 +61,7 @@ export const DrillModal = ({ title, drill, onClose }: DrillModalProps) => {
         ? [
             {
               card: {
-                name: title,
+                name: title ?? undefined,
                 display: DISPLAY,
                 visualization_settings: VIZ_SETTINGS,
                 dataset_query: datasetQuery,

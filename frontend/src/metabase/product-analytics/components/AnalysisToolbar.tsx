@@ -13,6 +13,7 @@ import type { CommonSettings, CommonSettingsOptions } from "../analyses/types";
 
 import { EventTablePicker } from "./EventTablePicker";
 import { ViewSqlButton } from "./ViewSqlButton";
+import { BreakoutButton } from "./toolbar/BreakoutButton";
 import { CountingMenu } from "./toolbar/CountingMenu";
 import { DateRangeButton } from "./toolbar/DateRangeButton";
 import { FiltersButton } from "./toolbar/FiltersButton";
@@ -92,7 +93,16 @@ export const AnalysisToolbar = ({
           onAdd={onAddFirstFilter}
         />
       </Button.Group>
-      {settings !== undefined && <CountingMenu value={settings.counting} />}
+      {settings !== undefined && (
+        <Button.Group>
+          <CountingMenu value={settings.counting} />
+          <BreakoutButton
+            query={baseQuery}
+            value={settings.breakout}
+            onChange={(breakout) => onChangeSettings({ breakout })}
+          />
+        </Button.Group>
+      )}
       <Button
         variant="default"
         leftSection={<Icon name="sliders" aria-hidden />}

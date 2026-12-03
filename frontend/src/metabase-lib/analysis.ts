@@ -1,7 +1,12 @@
 import * as ML from "cljs/metabase.lib.js";
 import type { ProductAnalysis, RowValue } from "metabase-types/api";
 
-import type { ColumnUniqueKey, FilterClause, Query } from "./query/types";
+import type {
+  BreakoutClause,
+  ColumnUniqueKey,
+  FilterClause,
+  Query,
+} from "./query/types";
 
 /**
  * What the product analytics planner builds an analysis's query from: a saved
@@ -11,10 +16,11 @@ import type { ColumnUniqueKey, FilterClause, Query } from "./query/types";
  */
 export type AnalysisState = Omit<
   ProductAnalysis,
-  "base_query" | "date_range" | "counting" | "habit.active"
+  "base_query" | "date_range" | "counting" | "habit.active" | "breakout"
 > & {
   /** A query on the event table, with the analysis's filters and date range. */
   base_query: Query;
+  breakout: BreakoutClause | null;
   drill: AnalysisDrill | null;
   "habit.active": AnalysisEvent | null;
 };

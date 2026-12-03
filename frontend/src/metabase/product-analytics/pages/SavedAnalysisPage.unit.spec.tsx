@@ -28,6 +28,7 @@ import type { Card } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
+  createMockColumn,
   createMockDatabase,
   createMockDataset,
   createMockField,
@@ -131,6 +132,16 @@ const CARD = createMockCard({
   product_analysis: ANALYSIS,
 });
 
+/** A Habit chart's result. A drill's title reads its columns. */
+const CHART_DATASET = createMockDataset({
+  data: {
+    cols: [
+      createMockColumn({ name: "periods", base_type: "type/Integer" }),
+      createMockColumn({ name: "people", base_type: "type/Integer" }),
+    ],
+  },
+});
+
 type SetupOpts = {
   card?: Card;
   initialRoute?: string;
@@ -142,7 +153,7 @@ const setup = ({
 }: SetupOpts = {}) => {
   setupTablesEndpoints([EVENT_TABLE]);
   setupCardEndpoints(card);
-  setupCardQueryEndpoints(card, createMockDataset());
+  setupCardQueryEndpoints(card, CHART_DATASET);
   setupAdhocQueryEndpoint(createMockDataset());
   // The save modal's collection picker.
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });

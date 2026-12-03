@@ -11,6 +11,8 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import type { DrillValue } from "../drills/drill";
+
 /** The facts analysis settings are computed from. Choices belong in settings. */
 export type AnalysisContext = {
   /** The event table, with its event settings. */
@@ -24,7 +26,7 @@ export type AnalysisContext = {
  */
 export type CommonSettings = Pick<
   ProductAnalysis,
-  "base_query" | "date_range" | "counting" | "granularity"
+  "base_query" | "date_range" | "counting" | "granularity" | "breakout"
 > & {
   /** A clicked cell whose actors show in a modal. */
   drill: Lib.AnalysisDrill | null;
@@ -62,14 +64,12 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   getVizSettings: (
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
-  /** Whether the analysis can describe a drill. */
-  isDrillValid: (drill: Lib.AnalysisDrill) => boolean;
   /**
-   * What a valid drill's actors have in common, e.g. "People active on 6 days".
-   * Throws for a drill that isn't valid.
+   * What a drill's actors have in common, e.g. "People active on 6 days",
+   * from the drill's values by column name. Null when it can't say.
    */
   describeDrill: (
     settings: AnalysisSettingsByKind[K],
-    drill: Lib.AnalysisDrill,
-  ) => string;
+    values: ReadonlyMap<string, DrillValue>,
+  ) => string | null;
 };

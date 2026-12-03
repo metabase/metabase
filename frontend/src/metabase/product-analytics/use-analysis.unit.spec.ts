@@ -312,6 +312,7 @@ describe("useAnalysis", () => {
       drill: null,
       "habit.active": null,
       "habit.values": "count",
+      breakout: null,
     });
     await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
     expect(result.current.rawSeries?.[0].card.name).toBe(
@@ -441,6 +442,7 @@ describe("useAnalysis", () => {
       drill: null,
       "habit.active": null,
       "habit.values": "count",
+      breakout: null,
     });
     expect(result.current.isRunning).toBe(false);
     expect(result.current.error).toMatch(/No person column/);

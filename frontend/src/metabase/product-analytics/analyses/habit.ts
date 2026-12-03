@@ -1,8 +1,10 @@
 import { msgid, ngettext, t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
-import type * as Lib from "metabase-lib";
-import type { HabitAnalysisValues } from "metabase-types/api";
+import type {
+  HabitAnalysisValues,
+  ProductAnalysisGranularity,
+} from "metabase-types/api";
 import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery } from "../base-query";
@@ -22,6 +24,7 @@ import { withWidgetProps } from "./with-widget-props";
 /** The planner's result columns. */
 const PERIODS_COLUMN = "periods";
 const PEOPLE_COLUMN = "people";
+const BREAKOUT_COLUMN = "breakout";
 
 const HABIT_VALUES: readonly HabitAnalysisValues[] = ["count", "percent"];
 
@@ -35,19 +38,26 @@ const HABIT_OPTIONS: CommonSettingsOptions = {
   granularity: ["day", "week"],
 };
 
-/** A Habit chart's only dimension is the number of periods. */
-const getDrillPeriods = ({
-  dimensions: [periods, ...otherDimensions],
-}: Lib.AnalysisDrill) =>
-  otherDimensions.length === 0 ? periods?.value : undefined;
-
-const isHabitDrillValid = (drill: Lib.AnalysisDrill) =>
-  typeof getDrillPeriods(drill) === "number";
+const describePeriods = (
+  granularity: ProductAnalysisGranularity,
+  periods: number,
+) =>
+  granularity === "week"
+    ? ngettext(
+        msgid`People active in ${periods} week`,
+        `People active in ${periods} weeks`,
+        periods,
+      )
+    : ngettext(
+        msgid`People active on ${periods} day`,
+        `People active on ${periods} days`,
+        periods,
+      );
 
 export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
   options: HABIT_OPTIONS,
   settings: {
-    ...getCommonSettings(HABIT_OPTIONS, isHabitDrillValid),
+    ...getCommonSettings(HABIT_OPTIONS),
     "habit.active": withWidgetProps("habit.active", {
       getTitle: () => t`What event counts as showing up?`,
       widget: EventDefinitionWidget,
@@ -77,7 +87,10 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
   getVizSettings: (settings) => {
     const isPercent = settings["habit.values"] === "percent";
     return {
-      "graph.dimensions": [PERIODS_COLUMN],
+      "graph.dimensions":
+        settings.breakout !== null
+          ? [PERIODS_COLUMN, BREAKOUT_COLUMN]
+          : [PERIODS_COLUMN],
       "graph.metrics": [PEOPLE_COLUMN],
       ...getSeriesSettings(PEOPLE_COLUMN, t`People`),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
@@ -87,22 +100,13 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       }),
     };
   },
-  isDrillValid: isHabitDrillValid,
-  describeDrill: ({ granularity }, drill) => {
-    const periods = getDrillPeriods(drill);
+  describeDrill: ({ granularity }, values) => {
+    const periods = values.get(PERIODS_COLUMN)?.value;
     if (typeof periods !== "number") {
-      throw new Error("A Habit drill needs a number of periods");
+      return null;
     }
-    return granularity === "week"
-      ? ngettext(
-          msgid`People active in ${periods} week`,
-          `People active in ${periods} weeks`,
-          periods,
-        )
-      : ngettext(
-          msgid`People active on ${periods} day`,
-          `People active on ${periods} days`,
-          periods,
-        );
+    const people = describePeriods(granularity, periods);
+    const group = values.get(BREAKOUT_COLUMN)?.displayValue;
+    return group !== undefined ? `${people} · ${group}` : people;
   },
 };

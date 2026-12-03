@@ -20,5 +20,6 @@ export const createMockProductAnalysis = (
   "columns.timestamp": MOCK_TIMESTAMP_KEY,
   "habit.active": null,
   "habit.values": "count",
+  breakout: null,
   ...opts,
 });

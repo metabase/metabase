@@ -13,6 +13,7 @@ import {
   ORDERS_EVENT_TABLE,
   getHabitDrill,
   getHabitQuery,
+  getJsBreakout,
 } from "../test-utils";
 
 import { computeAnalysisSettings } from "./config";
@@ -55,7 +56,10 @@ const HABIT_DEFAULTS = {
   drill: null,
   "habit.active": null,
   "habit.values": "count",
+  breakout: null,
 };
+
+const BREAKOUT = getJsBreakout(TABLE_QUERY, "Product → Category");
 
 const DRILL = getHabitDrill(
   getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER),
@@ -79,6 +83,7 @@ describe("computeAnalysisSettings", () => {
         drill: DRILL,
         "habit.active": EVENT,
         "habit.values": "percent",
+        breakout: BREAKOUT,
       }),
     ).toEqual({
       base_query: Lib.toJsQuery(FILTERED_QUERY),
@@ -88,6 +93,7 @@ describe("computeAnalysisSettings", () => {
       drill: DRILL,
       "habit.active": EVENT,
       "habit.values": "percent",
+      breakout: BREAKOUT,
     });
   });
 
@@ -174,17 +180,10 @@ describe("computeAnalysisSettings", () => {
     ],
     ["an active event that isn't an object", { "habit.active": "signup" }],
     ["values Habit doesn't offer", { "habit.values": "ratio" }],
+    ["a breakout that's a column name", { breakout: "CATEGORY" }],
+    ["a breakout that's a filter", { breakout: EVENT.conditions[0] }],
     ["a drill without dimensions", { drill: { ...DRILL, dimensions: [] } }],
     ["a drill of an unknown type", { drill: { ...DRILL, type: "segment" } }],
-    [
-      "a drill Habit can't describe",
-      {
-        drill: {
-          ...DRILL,
-          dimensions: [{ ...DRILL.dimensions[0], value: "6" }],
-        },
-      },
-    ],
   ])("falls back to the default for %s", (_description, stored) => {
     expect(computeAnalysisSettings("habit", CONTEXT, stored)).toEqual(
       HABIT_DEFAULTS,

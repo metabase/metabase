@@ -5,24 +5,25 @@ import type { RowValue } from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "../base-query";
-import {
-  ORDERS_EVENT_TABLE,
-  getColumnUniqueKey,
-  getHabitDrill,
-  getHabitQuery,
-} from "../test-utils";
+import type { DrillValue } from "../drills/drill";
+import { getJsBreakout } from "../test-utils";
 
 import { HABIT_CONFIG } from "./habit";
 import type { HabitSettings } from "./types";
 
+const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
+const BY_CATEGORY = getJsBreakout(TABLE_QUERY, "Product → Category");
+const BY_MONTH = getJsBreakout(TABLE_QUERY, "Created At", "month");
+
 const SETTINGS: HabitSettings = {
-  base_query: Lib.toJsQuery(getTableQuery(SAMPLE_PROVIDER, ORDERS_ID)),
+  base_query: Lib.toJsQuery(TABLE_QUERY),
   date_range: "past90days",
   counting: "person",
   granularity: "day",
   drill: null,
   "habit.active": null,
   "habit.values": "count",
+  breakout: null,
 };
 
 const PEOPLE_KEY = getColumnKey({ name: "people" });
@@ -46,33 +47,23 @@ describe("HABIT_CONFIG.getVizSettings", () => {
       number_style: "percent",
     });
   });
-});
 
-const HABIT_QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
-
-const getPeriodsDrill = (value: RowValue) => getHabitDrill(HABIT_QUERY, value);
-
-const TWO_DIMENSION_DRILL: Lib.AnalysisDrill = {
-  type: "actors",
-  dimensions: [
-    ...getPeriodsDrill(6).dimensions,
-    { column: getColumnUniqueKey(HABIT_QUERY, "people"), value: 120 },
-  ],
-};
-
-describe("HABIT_CONFIG.isDrillValid", () => {
-  it("accepts a drill to a number of periods", () => {
-    expect(HABIT_CONFIG.isDrillValid(getPeriodsDrill(6))).toBe(true);
-  });
-
-  it.each([
-    ["no number of periods", getPeriodsDrill(null)],
-    ["periods that aren't a number", getPeriodsDrill("6")],
-    ["more than the number of periods", TWO_DIMENSION_DRILL],
-  ])("rejects a drill with %s", (_description, drill) => {
-    expect(HABIT_CONFIG.isDrillValid(drill)).toBe(false);
+  it("shows a series per group of a breakout", () => {
+    expect(HABIT_CONFIG.getVizSettings(SETTINGS)["graph.dimensions"]).toEqual([
+      "periods",
+    ]);
+    expect(
+      HABIT_CONFIG.getVizSettings({ ...SETTINGS, breakout: BY_CATEGORY })[
+        "graph.dimensions"
+      ],
+    ).toEqual(["periods", "breakout"]);
   });
 });
+
+const getPeriodsValue = (periods: RowValue): [string, DrillValue] => [
+  "periods",
+  { value: periods, displayValue: String(periods) },
+];
 
 describe("HABIT_CONFIG.describeDrill", () => {
   it.each([
@@ -86,18 +77,33 @@ describe("HABIT_CONFIG.describeDrill", () => {
       expect(
         HABIT_CONFIG.describeDrill(
           { ...SETTINGS, granularity },
-          getPeriodsDrill(periods),
+          new Map([getPeriodsValue(periods)]),
         ),
       ).toBe(label);
     },
   );
 
-  it("throws for a drill that isn't valid", () => {
-    expect(() =>
-      HABIT_CONFIG.describeDrill(SETTINGS, getPeriodsDrill(null)),
-    ).toThrow();
-    expect(() =>
-      HABIT_CONFIG.describeDrill(SETTINGS, TWO_DIMENSION_DRILL),
-    ).toThrow();
+  it("describes people active in a group, as the chart shows it", () => {
+    const values = new Map([
+      getPeriodsValue(6),
+      [
+        "breakout",
+        {
+          value: "2026-10-01",
+          displayValue: "October 2026",
+        },
+      ],
+    ]);
+
+    expect(
+      HABIT_CONFIG.describeDrill({ ...SETTINGS, breakout: BY_MONTH }, values),
+    ).toBe("People active on 6 days · October 2026");
+  });
+
+  it.each([
+    ["no number of periods", new Map<string, DrillValue>()],
+    ["periods that aren't a number", new Map([getPeriodsValue("6")])],
+  ])("can't describe a drill with %s", (_description, values) => {
+    expect(HABIT_CONFIG.describeDrill(SETTINGS, values)).toBeNull();
   });
 });
