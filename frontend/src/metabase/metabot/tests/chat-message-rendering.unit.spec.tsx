@@ -215,6 +215,42 @@ describe("AgentMessage", () => {
       expect(queryDuration()).toHaveTextContent("Worked for 9 seconds");
     });
 
+    it("shows the duration after the steps of a reply that errored after text and steps", () => {
+      setup({
+        parts: [text(), toolBlock()],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      const steps = screen.getByTestId("metabot-chain-of-thought");
+      const duration = screen.getByTestId("metabot-reply-duration");
+      expect(duration).toHaveTextContent("Worked for 9 seconds");
+      expect(
+        steps.compareDocumentPosition(duration) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("keeps the duration under the text of a reply that errored after text and only hidden steps", () => {
+      setup({
+        parts: [
+          text(),
+          createMockMetabotChainOfThoughtPart({
+            steps: [
+              { kind: "tool", id: "t1", name: "load_skill", status: "ended" },
+            ],
+          }),
+        ],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      const [textMessage] = screen.getAllByTestId("metabot-chat-message");
+      expect(
+        within(textMessage).getByTestId("metabot-reply-duration"),
+      ).toHaveTextContent("Worked for 9 seconds");
+    });
+
     it("shows no duration on a reply that errored before it showed anything", () => {
       setup({
         status: { type: "errored", error: { message: "boom" } },

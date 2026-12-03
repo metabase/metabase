@@ -470,7 +470,15 @@ export const AgentMessage = ({
   const duration = shownElapsedMs != null && (
     <MetabotReplyDuration elapsedMs={shownElapsedMs} />
   );
-  const durationIndex = showDuration ? lastContentIndex : -1;
+  // the duration belongs under the last part that renders: a settled chain of
+  // thought with only hidden steps renders nothing
+  const lastShownIndex = visibleParts.findLastIndex(
+    (part) =>
+      !isChainOfThoughtMessage(part) ||
+      isChainOfThoughtShown(part, supportsReasoning),
+  );
+  const endsWithContent = lastShownIndex === lastContentIndex;
+  const durationIndex = showDuration && endsWithContent ? lastContentIndex : -1;
 
   const actions = (
     <MessageActions
@@ -499,15 +507,11 @@ export const AgentMessage = ({
     message.status.type !== "done" &&
     message.status.type !== "streaming" &&
     !(message.status.type === "in_progress" && visibleParts.length > 0);
-  // a reply with no text or data part still gets its duration, unless none of
-  // its work shows, as when the turn failed before its first step or after
-  // only hidden steps
-  const showsWork = visibleParts.some(
-    (part) =>
-      !isChainOfThoughtMessage(part) ||
-      isChainOfThoughtShown(part, supportsReasoning),
-  );
-  const showLoneDuration = showDuration && durationIndex === -1 && showsWork;
+  // a reply that ends with a chain of thought gets its duration after it; a
+  // reply that shows none of its work gets none, as when the turn failed
+  // before its first step or after only hidden steps
+  const showLoneDuration =
+    showDuration && lastShownIndex !== -1 && !endsWithContent;
   const showActionsInStatusRow =
     needsStatusRow && !isStreaming && !hideActions && actionsIndex === -1;
 
