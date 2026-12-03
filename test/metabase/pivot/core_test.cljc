@@ -170,14 +170,6 @@
            ;; Dissoc :columns beacuse this is the same as the result of `columns-without-pivot-group-test`, tested above
            (dissoc (pivot/split-pivot-data pivot-test-data) :columns)))))
 
-(deftest split-pivot-data-without-pivot-grouping-test
-  (testing "split-pivot-data keeps every row as a primary row when the result has no pivot-grouping column"
-    (is (= {:pivot-data       {[] [[12] [7]]}
-            :primary-rows-key []}
-           (dissoc (pivot/split-pivot-data {:cols [{:name "count" :source "aggregation"}]
-                                            :rows [[12] [7]]})
-                   :columns)))))
-
 (deftest get-subtotal-values-test
   (testing "Extracts subtotal values from pivot data"
     (let [pivot-data {[0 1 2] [[1 "A" "Y" 10]
