@@ -125,10 +125,15 @@
   (concat (goal-values viz-settings)
           (goal-values (get-in viz-settings visualizer-settings-path))))
 
+(defn- references-in
+  "The `[type id column]` of each entity column that `goal-values` reference."
+  [goal-values]
+  (into #{} (comp (keep goal-source) (map (juxt :type :id :column))) goal-values))
+
 (defn goal-references
   "The `[type id column]` of each entity column the goals in `viz-settings` reference, from [[dashcard-goal-values]]."
   [viz-settings]
-  (into #{} (comp (keep goal-source) (map (juxt :type :id :column))) (dashcard-goal-values viz-settings)))
+  (references-in (dashcard-goal-values viz-settings)))
 
 (defn goal-dependencies
   "The entities the dynamic goals in `viz-settings` read, visualizer goals included, as `{entity-type #{entity-id}}`."
@@ -199,6 +204,17 @@
       :else
       {:display            (:display card)
        :effective-settings (merge (:visualization_settings card) dash-viz)})))
+
+(defn shown-goal-references
+  "The `[type id column]` of each entity column that the goals `card` draws reference, on `dashcard`, or on its own
+  when `dashcard` is nil: the goals [[goal-scope]] and [[shown-goal-values]] select. Empty for a nil `card`, a series
+  card and a dashcard without a card."
+  [card dashcard]
+  (or (when-let [{:keys [display effective-settings]} (and card
+                                                           (or (nil? dashcard) (pos-int? (:card_id dashcard)))
+                                                           (goal-scope card dashcard))]
+        (references-in (shown-goal-values display effective-settings)))
+      #{}))
 
 (defn describe-goal-source
   "`card 1, column total` for a goal referencing another entity's column (`entity-type` set), `column total` for one

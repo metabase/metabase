@@ -373,10 +373,11 @@
                            (set card-ids)))))))
 
 (defn- check-dashcards
-  "Throw unless the current user may save `new-dashcards` as the dashcards of `dashboard`, hydrated with its current
-  `:dashcards`, the cards they newly expose, their parameter mappings and the cards they name having to be allowed
-  and the new dashcards addable, and return the `new-dashcards` with the changes that the model reads of JSON."
-  [dashboard new-dashcards]
+  "Throw unless the current user may save `new-dashcards` and `new-tabs` as the dashcards and tabs of `dashboard`,
+  hydrated with its current `:dashcards` and `:tabs`, the cards they newly expose, their parameter mappings and the
+  cards they name having to be allowed and the new dashcards addable, and return the `new-dashcards` with the changes
+  that the model reads of JSON."
+  [dashboard new-tabs new-dashcards]
   (let [current-ids (into #{} (map :id) (:dashcards dashboard))
         existing?   #(contains? current-ids (:id %))
         to-create   (remove existing? new-dashcards)
@@ -386,7 +387,9 @@
     (queries/check-newly-exposed-dashcards-timeline-permissions!
      dashboard (:dashcards dashboard) new-dashcards)
     (queries/check-newly-exposed-dashcards-goal-permissions!
-     dashboard (:dashcards dashboard) new-dashcards)
+     dashboard (:dashcards dashboard) new-dashcards
+     ;; the save deletes the tabs that `new-tabs` lack, with their dashcards
+     (remove (into #{} (keep :id) new-tabs) (map :id (:tabs dashboard))))
     (dashboard-card/check-new-goal-references (:dashcards dashboard) new-dashcards)
     ;; Check both created and updated dashcards: a "Replace" keeps the dashcard id and only swaps
     ;; card_id, so it lands in `to-update`, not `to-create` (UXW-4731). Card ids the dashboard already
@@ -509,7 +512,7 @@
                                 {:status-code 400})))
               (dashboard-card/check-unarchive-internal-dashboard-questions (:id current-dash) dashcards)
               (dashboard-card/unarchive-internal-dashboard-questions! (:id current-dash) dashcards)
-              (let [dashcards (check-dashcards hydrated-current-dash dashcards)]
+              (let [dashcards (check-dashcards hydrated-current-dash new-tabs dashcards)]
                 (vreset! parts {:tabs (vec new-tabs) :dashcards dashcards})
                 (vreset! tracked [current-dashcards current-tabs dashcards new-tabs]))))
           (let [old-param-field-ids (when @parts (dashboard-id->param-field-ids id))]

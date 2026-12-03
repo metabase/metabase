@@ -21,6 +21,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.visualization-settings.dynamic-goals :as viz.dynamic-goals]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -710,6 +711,39 @@
           (testing "and none when the dashcard overrides it with nil or a number"
             (is (= [] (sources-on {setting nil})))
             (is (= [] (sources-on {setting (goal 50)})))))))))
+
+(deftest shown-goal-references-match-chart-goal-sources-test
+  (testing "the goals the save check counts as shown are the goals the chart runs"
+    (let [triples  (fn [sources] (into #{} (for [{:keys [type id columns]} sources, column columns] [type id column])))
+          goal     (fn [id column] {:id id :type "card" :column column})
+          line     {:id 1 :display :line :visualization_settings {:graph.show_goal true :graph.goal_value (goal 7 "a")}}
+          gauge    {:id                     2
+                    :display                :gauge
+                    :visualization_settings {:gauge.segments [{:min (goal 7 "b") :max (goal 8 "c")}]}}
+          progress {:id 3 :display :progress :visualization_settings {:progress.goal (goal 9 "d")}}
+          scalar   {:id 4 :display :scalar :visualization_settings {:progress.goal   (goal 9 "d")
+                                                                    :scalar.segments [{:min (goal 10 "e")}]}}
+          cases    [[line nil]
+                    [(assoc-in line [:visualization_settings :graph.show_goal] false) nil]
+                    [line {:card_id 1 :visualization_settings {:graph.show_goal false}}]
+                    [(assoc-in line [:visualization_settings :graph.show_goal] false)
+                     {:card_id 1 :visualization_settings {:graph.show_goal true}}]
+                    [gauge nil]
+                    [progress nil]
+                    [scalar nil]
+                    [scalar {:card_id 4 :visualization_settings {:progress.goal (goal 11 "f")}}]
+                    [line {:card_id 99 :visualization_settings {}}]
+                    [line {:card_id                1
+                           :visualization_settings {:visualization {:display  "progress"
+                                                                    :settings {:progress.goal (goal 12 "g")}}}}]]]
+      (doseq [[card dashcard] cases]
+        (testing (pr-str [card dashcard])
+          (is (= (triples (dynamic-goals/chart-goal-sources card dashcard))
+                 (viz.dynamic-goals/shown-goal-references card dashcard)))))))
+  (testing "a dashcard without a card and a missing card show nothing"
+    (let [visualizer {:visualization {:display "progress" :settings {:progress.goal {:id 1 :type "card" :column "a"}}}}]
+      (is (= #{} (viz.dynamic-goals/shown-goal-references {:id 1 :display :line} {:visualization_settings visualizer})))
+      (is (= #{} (viz.dynamic-goals/shown-goal-references nil {:card_id 1 :visualization_settings visualizer}))))))
 
 (deftest chart-goal-values-test
   (testing "a saved chart's goals run from its viz settings, its dashcard's included"
