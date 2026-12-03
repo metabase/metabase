@@ -1227,12 +1227,14 @@
    (defn deadline-in
      "Return a deadline `ms` milliseconds from now, for [[deadline-passed?]].
      Treat the deadline as an opaque object, the implementation may change.
-     Throws on a nil `ms`.
+     Throws if `ms` is nil or NaN.
      A zero or negative `ms` has already passed.
-     An `ms` beyond about 292 years, `Long/MAX_VALUE` included, is capped there, so it never passes in practice."
+     A span beyond about 292 years, including positive infinity, is capped there and never passes in practice."
      [ms]
      (when (nil? ms)
        (throw (ex-info "deadline-in needs a number of milliseconds, not nil" {:ms ms})))
+     (when (NaN? ms)
+       (throw (ex-info "deadline-in needs a number of milliseconds, not NaN" {:ms ms})))
      ;; A `System/nanoTime` reading can overflow, so the deadline and the check below use unchecked arithmetic and
      ;; compare differences, as the `System/nanoTime` docs prescribe; that is exact for any span below 2^63 nanoseconds.
      (let [nanos (cond
