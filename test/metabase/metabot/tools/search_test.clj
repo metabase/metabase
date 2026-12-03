@@ -117,25 +117,28 @@
 
 (deftest sql-search-non-admin-database-access-test
   (search.tu/with-legacy-search
-    (let [args {:database_id (mt/id) :query "orders" :entity_types ["table"]}
-          search-as-rasta (fn []
-                            (mt/with-test-user :rasta
-                              (is (false? api/*is-superuser?*))
-                              (is (= (mt/user->id :rasta) api/*current-user-id*))
-                              (invoke-search [(keyword-tool :sql)] args)))]
-      (testing "a non-admin with database access can search"
-        (let [result (search-as-rasta)]
-          (is (nil? (:error result)))
-          (is (= :search (get-in result [:structured-output :result-type])))
-          (is (some #(= (mt/id :orders) (:id %)) (get-in result [:structured-output :data])))))
-      (testing "the same non-admin is refused without database access"
-        (mt/with-no-data-perms-for-all-users!
+    (mt/with-no-data-perms-for-all-users!
+      (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+      (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :query-builder-and-native)
+      (let [args {:database_id (mt/id) :query "orders" :entity_types ["table"]}
+            search-as-rasta (fn []
+                              (mt/with-test-user :rasta
+                                (is (false? api/*is-superuser?*))
+                                (is (= (mt/user->id :rasta) api/*current-user-id*))
+                                (invoke-search [(keyword-tool :sql)] args)))]
+        (testing "a non-admin with database access can search"
           (let [result (search-as-rasta)]
-            (is (= {:class :recoverable :code ::search/unavailable-database} (:error result)))
-            (is (= (str "Database " (mt/id)
-                        " was not found. It may not exist, or you may not have access to it.\n"
-                        "In the SQL editor, use the database currently selected there. Elsewhere, leave out `database_id`.")
-                   (:output result)))))))))
+            (is (nil? (:error result)))
+            (is (= :search (get-in result [:structured-output :result-type])))
+            (is (some #(= (mt/id :orders) (:id %)) (get-in result [:structured-output :data])))))
+        (testing "the same non-admin is refused without database access"
+          (mt/with-no-data-perms-for-all-users!
+            (let [result (search-as-rasta)]
+              (is (= {:class :recoverable :code ::search/unavailable-database} (:error result)))
+              (is (= (str "Database " (mt/id)
+                          " was not found. It may not exist, or you may not have access to it.\n"
+                          "In the SQL editor, use the database currently selected there. Elsewhere, leave out `database_id`.")
+                     (:output result))))))))))
 
 (deftest ^:parallel sql-search-database-recovery-follows-profile-test
   (mt/with-dynamic-fn-redefs [search/search-by-query (constantly [])]
@@ -336,17 +339,15 @@
                   :official_collection false
                   :verified false
                   :official false
-                  :data_authority nil
                   :updated_at "2024-01-01"
                   :created_at "2024-01-01"}]
     (is (= expected (#'search/postprocess-search-result result)))))
 
 (deftest ^:parallel postprocess-search-result-curation-signals-test
-  (testing "non-null curation signals (curated, official collection, table data_authority + data_layer) carried through"
+  (testing "curation, official collection, and data_layer signals survive processing"
     (is (=? {:type           "table"
              :curated        true
              :official       true
-             :data_authority "authoritative"
              :data_layer     "final"}
             (#'search/postprocess-search-result
              {:model               "table"
@@ -362,8 +363,7 @@
               :collection                 {:id 3 :name "Official" :authority_level "official"}})))))
 
 (deftest ^:parallel search-result-xml-renders-curation-signals-test
-  (testing "the XML the LLM actually sees carries curated/data_layer/data_authority for a table result —
-            the render path that was a no-op until these reached search results (BOT-1570)"
+  (testing "the XML carries current curation signals and omits data_authority"
     (let [result (#'search/postprocess-search-result
                   {:model               "table"
                    :id                  9
@@ -380,7 +380,7 @@
       (is (str/includes? xml "is_curated=\"true\""))
       (is (str/includes? xml "is_official=\"true\""))
       (is (str/includes? xml "data_layer=\"final\""))
-      (is (str/includes? xml "data_authority=\"authoritative\"")))))
+      (is (not (str/includes? xml "data_authority="))))))
 
 (deftest ^:parallel postprocess-search-result-model-test
   (let [result   {:model "dataset"
@@ -586,10 +586,9 @@
 
 (deftest tool-default-entity-types-test
   (testing "tool variants restrict default entity types to their allowed set"
-    (mt/with-test-user :rasta
-      (with-redefs [perms/impersonated-user? (fn [] false)
-                    perms/sandboxed-user? (fn [] false)
-                    api/*current-user-id* 1]
+    (mt/with-test-user :crowberto
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user? (fn [] false)
+                                  perms/sandboxed-user? (fn [] false)]
         (testing "NLQ search with no entity_types searches table/model/metric/measure/segment/question/collection"
           (let [captured (atom nil)]
             (mt/with-dynamic-fn-redefs [search-core/search (fn [context]
@@ -632,10 +631,9 @@
 
 (deftest tool-scope-args-test
   (testing "the general search tools surface database_id/collection_id scope args to the search context"
-    (mt/with-test-user :rasta
-      (with-redefs [perms/impersonated-user? (fn [] false)
-                    perms/sandboxed-user? (fn [] false)
-                    api/*current-user-id* 1]
+    (mt/with-test-user :crowberto
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user? (fn [] false)
+                                  perms/sandboxed-user? (fn [] false)]
         (testing "database_id is forwarded as :table-db-id"
           (let [captured (atom nil)]
             (mt/with-dynamic-fn-redefs [search-core/search (fn [context]
