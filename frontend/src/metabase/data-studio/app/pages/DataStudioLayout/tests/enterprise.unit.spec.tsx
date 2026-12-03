@@ -27,11 +27,11 @@ describe("DataStudioLayout", () => {
       setup(DEFAULT_EE_SETTINGS);
 
       await userEvent.click(
-        await screen.findByRole("button", { name: "Set up remote sync" }),
+        await screen.findByRole("button", { name: "Set up git integration" }),
       );
 
       expect(
-        await screen.findByText("Set up remote sync for your Library"),
+        await screen.findByText("Set up git integration for your Library"),
       ).toBeInTheDocument();
     });
 
@@ -42,7 +42,7 @@ describe("DataStudioLayout", () => {
         await screen.findByTestId("git-sync-controls"),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Set up remote sync" }),
+        screen.queryByRole("button", { name: "Set up git integration" }),
       ).not.toBeInTheDocument();
     });
 

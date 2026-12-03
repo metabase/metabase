@@ -30,7 +30,7 @@
 (defn- check-configured
   "Throws a 400 when remote sync is not configured."
   []
-  (api/check-400 (remote-sync.settings/remote-sync-enabled) (tru "Remote sync isn''t set up.")))
+  (api/check-400 (remote-sync.settings/remote-sync-enabled) (tru "Git integration isn''t set up.")))
 
 (defn- check-branch
   "Throws a 409 when `branch`, the branch the client believes is synced, is not the synced branch."

@@ -1990,7 +1990,7 @@
                                                         :is_remote_synced true}]
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
-             #"A Collection placed in a remote-synced Collection must also be remote-synced"
+             #"A collection placed in a synced collection must also be synced"
              (collection/create-collections! [{:name "Remote Synced Collection"
                                                :is_remote_synced false
                                                :location (format "/%d/" parent-id)}])))
@@ -2022,7 +2022,7 @@
         (mt/with-temp [:model/Collection parent-collection {}]
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
-               #"A remote-synced Collection can only be placed in another remote-synced Collection or the root Collection"
+               #"A synced collection can only be placed in another synced collection or the root collection"
                (collection/create-collections! [{:name "Child Remote Synced Collection"
                                                  :is_remote_synced true
                                                  :location (format "/%d/" (:id parent-collection))}]))))))))

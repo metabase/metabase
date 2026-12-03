@@ -176,8 +176,8 @@ describe("Remote Sync", () => {
         .should("be.visible")
         .clear()
         .type(LOCAL_GIT_URL);
-      cy.findByTestId("admin-layout-content").findByText("Read-write").click();
-      cy.button("Set up remote sync").click();
+      cy.findByLabelText("Use git-backed version control").click();
+      cy.button("Set up git integration").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
       assertLibrarySynced();
 
@@ -224,13 +224,13 @@ describe("Remote Sync", () => {
 
     it("sets up git sync from Data Studio modal, creating Library and syncing it with transforms", () => {
       H.DataModel.visitDataStudio();
-      cy.findByRole("button", { name: "Set up remote sync" }).click();
+      cy.findByRole("button", { name: "Set up git integration" }).click();
       H.modal().within(() => {
         cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL, {
           scrollBehavior: "center",
         });
-        cy.findByText("Read-write").click();
-        cy.button("Set up remote sync").click();
+        cy.findByLabelText("Use git-backed version control").click();
+        cy.button("Set up git integration").click();
       });
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
       H.modal().should("not.exist");
@@ -249,8 +249,8 @@ describe("Remote Sync", () => {
       cy.intercept("PUT", "/api/ee/remote-sync/settings").as("saveSettings");
       H.visitRemoteSyncSettings();
       cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL);
-      cy.findByTestId("admin-layout-content").findByText("Read-only").click();
-      cy.button("Set up remote sync").click();
+      cy.findByLabelText("Publish from Git").click();
+      cy.button("Set up git integration").click();
       cy.wait("@saveSettings");
       H.pollForTask({ taskName: "import" });
 
@@ -262,6 +262,7 @@ describe("Remote Sync", () => {
       H.updateRemoteQuestion((doc) => ({ ...doc, name: "Test branch name" }));
 
       H.visitRemoteSyncSettings();
+      cy.button("Advanced").click();
       cy.findByLabelText("Branch").clear().type("test");
       cy.button("Save changes").click();
       cy.wait("@saveSettings");
@@ -285,12 +286,16 @@ describe("Remote Sync", () => {
         ({ body: tenantCollection }) => {
           H.visitRemoteSyncSettings();
           cy.findByTestId("admin-layout-content").within(() => {
+            cy.button("Advanced").click();
             cy.findByRole("switch", {
               name: "Syncable Tenant Collection",
             }).click({ force: true });
             cy.button("Save changes").click();
           });
-          H.undoToast().should("contain.text", "Remote sync settings saved");
+          H.undoToast().should(
+            "contain.text",
+            "Git integration settings saved",
+          );
 
           H.createQuestion({
             name: "Tenant Question",
