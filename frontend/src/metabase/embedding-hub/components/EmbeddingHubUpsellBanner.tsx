@@ -10,11 +10,16 @@ type Props = {
 };
 
 export function EmbeddingHubUpsellBanner({ title, campaign, location }: Props) {
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({ campaign, location });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+  });
 
   return (
     <UpsellBanner
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       title={title}
       buttonText={t`Try Metabase Pro`}
       large

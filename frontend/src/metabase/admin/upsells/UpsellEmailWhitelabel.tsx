@@ -12,7 +12,7 @@ export const UpsellEmailWhitelabelPill = ({
 }) => {
   const isHosted = useSetting("is-hosted?");
   const hasCloudSMTPFeature = useHasTokenFeature("cloud_custom_smtp");
-  const { url, onClick } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign: "smtp-whitelabeling",
     location,
     feature: "cloud_custom_smtp",
@@ -25,8 +25,7 @@ export const UpsellEmailWhitelabelPill = ({
   return (
     <UpsellPill
       campaign="smtp-whitelabeling"
-      url={url}
-      onClick={onClick}
+      upsellAction={upsellAction}
       location={location}
     >
       {t`Whitelabel email notifications`}

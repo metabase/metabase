@@ -7,7 +7,7 @@ import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 export const UpsellCustomViz = ({ location }: { location: string }) => {
   const hasCustomViz = useHasTokenFeature("custom-viz");
   const campaign = "custom-viz";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "custom-viz",
@@ -19,7 +19,9 @@ export const UpsellCustomViz = ({ location }: { location: string }) => {
 
   return (
     <UpsellBanner
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       title={t`Build your own visualizations`}
       buttonText={t`Try for free`}
     >

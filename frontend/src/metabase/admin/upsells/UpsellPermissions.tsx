@@ -6,7 +6,7 @@ import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 
 export const UpsellPermissions = ({ location }: { location: string }) => {
   const campaign = "advanced-permissions";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "advanced_permissions",
@@ -20,7 +20,9 @@ export const UpsellPermissions = ({ location }: { location: string }) => {
 
   return (
     <UpsellBanner
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       buttonText={t`Try for free`}
       title={t`Get advanced permissions`}
     >

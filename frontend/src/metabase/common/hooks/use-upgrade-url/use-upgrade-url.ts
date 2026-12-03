@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 
+import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setOpenModal } from "metabase/redux/ui";
 import {
@@ -19,30 +20,24 @@ export interface UpsellFlowOpts {
   feature?: TokenFeature;
 }
 
-export interface UpsellFlow {
-  url: string | undefined;
-  onClick: (() => void) | undefined;
-  campaign: string;
-  location: string;
-}
-
 /**
  * OSS default of `PLUGIN_ADMIN_SETTINGS.useUpsellFlow`: hosted instances open
  * the upgrade modal, self-hosted ones link to the upgrade page.
  */
-export function useDefaultUpsellFlow({
-  campaign,
-  location,
-  feature,
-}: UpsellFlowOpts): UpsellFlow {
+export function useDefaultUpsellFlow(opts: UpsellFlowOpts): UpsellAction {
+  const modalFlow = useModalUpsellFlow();
+  const linkFlow = useLinkUpsellFlow(opts);
+  return useSetting("is-hosted?") ? modalFlow : linkFlow;
+}
+
+function useModalUpsellFlow(): UpsellAction {
   const dispatch = useDispatch();
-  const isHosted = useSetting("is-hosted?");
-  const url = useUpgradeUrl({ campaign, location, feature });
-  const openModal = useCallback(() => {
+  const onClick = useCallback(() => {
     dispatch(setOpenModal("upgrade"));
   }, [dispatch]);
+  return { kind: "callback", onClick };
+}
 
-  return isHosted
-    ? { url: undefined, onClick: openModal, campaign, location }
-    : { url, onClick: undefined, campaign, location };
+function useLinkUpsellFlow(opts: UpsellFlowOpts): UpsellAction {
+  return { kind: "externalLink", url: useUpgradeUrl(opts) };
 }

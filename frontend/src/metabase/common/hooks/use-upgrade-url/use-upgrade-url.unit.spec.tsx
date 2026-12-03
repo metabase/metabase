@@ -1,5 +1,6 @@
 import { createMockSettingsState, createMockState } from "__support__/state";
 import { act, renderHookWithProviders } from "__support__/ui";
+import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
 import { createMockUser } from "metabase-types/api/mocks";
 
 import { useDefaultUpsellFlow } from "./use-upgrade-url";
@@ -27,14 +28,32 @@ const setup = ({ isHosted, isAdmin = true }: SetupOpts) =>
     },
   );
 
+function getCallbackOnClick(upsellAction: UpsellAction) {
+  if (upsellAction.kind !== "callback") {
+    throw new Error(
+      `Expected a callback upsell action, got "${upsellAction.kind}"`,
+    );
+  }
+  return upsellAction.onClick;
+}
+
+function getExternalUrl(upsellAction: UpsellAction) {
+  if (upsellAction.kind !== "externalLink") {
+    throw new Error(
+      `Expected an externalLink upsell action, got "${upsellAction.kind}"`,
+    );
+  }
+  return new URL(upsellAction.url);
+}
+
 describe("useDefaultUpsellFlow", () => {
   it("opens the upgrade modal on hosted instances", () => {
     const { result, store } = setup({ isHosted: true });
 
-    expect(result.current.url).toBeUndefined();
+    const onClick = getCallbackOnClick(result.current);
     expect(store.getState().modal.id).toBeNull();
 
-    act(() => result.current.onClick?.());
+    act(() => onClick());
 
     expect(store.getState().modal.id).toBe("upgrade");
   });
@@ -42,8 +61,7 @@ describe("useDefaultUpsellFlow", () => {
   it("links self-hosted OSS admins to the store with their details", () => {
     const { result } = setup({ isHosted: false });
 
-    expect(result.current.onClick).toBeUndefined();
-    const url = new URL(result.current.url ?? "");
+    const url = getExternalUrl(result.current);
     expect(url.origin + url.pathname).toBe(
       "https://store.staging.metabase.com/upgrade",
     );
@@ -56,8 +74,7 @@ describe("useDefaultUpsellFlow", () => {
   it("links self-hosted OSS non-admins to the store without their details", () => {
     const { result } = setup({ isHosted: false, isAdmin: false });
 
-    expect(result.current.onClick).toBeUndefined();
-    const url = new URL(result.current.url ?? "");
+    const url = getExternalUrl(result.current);
     expect(url.origin + url.pathname).toBe(
       "https://store.staging.metabase.com/upgrade",
     );

@@ -1,11 +1,9 @@
-import cx from "classnames";
 import { useMount } from "react-use";
 
-import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Box, Flex, Image, Stack, Text, Title } from "metabase/ui";
 
 import S from "./UpsellBigCard.module.css";
-import StylesUpsellCtaLink from "./UpsellCta.module.css";
+import { type UpsellAction, UpsellCta } from "./UpsellCta";
 import { UpsellGem } from "./UpsellGem";
 import { UpsellWrapper } from "./UpsellWrapper";
 import { trackUpsellClicked, trackUpsellViewed } from "./analytics";
@@ -17,17 +15,15 @@ export type UpsellBigCardProps = React.PropsWithChildren<{
   location: string;
   illustrationSrc?: string;
   style?: React.CSSProperties;
-  url?: string;
-  onClick?: () => void;
+  upsellAction: UpsellAction;
 }>;
 
 export const UpsellBigCardInner: React.FC<UpsellBigCardProps> = ({
   title,
   buttonText,
-  url,
+  upsellAction,
   campaign,
   illustrationSrc,
-  onClick,
   location,
   children,
   ...props
@@ -35,36 +31,6 @@ export const UpsellBigCardInner: React.FC<UpsellBigCardProps> = ({
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
-
-  const ctaClassnames = cx(
-    StylesUpsellCtaLink.UpsellCTALink,
-    StylesUpsellCtaLink.Large,
-  );
-
-  const renderCta = () => {
-    if (onClick) {
-      return (
-        <Box
-          component="button"
-          className={ctaClassnames}
-          onClick={onClick}
-          onClickCapture={() => trackUpsellClicked({ location, campaign })}
-        >
-          {buttonText}
-        </Box>
-      );
-    }
-
-    return (
-      <ExternalLink
-        className={ctaClassnames}
-        href={url}
-        onClickCapture={() => trackUpsellClicked({ location, campaign })}
-      >
-        {buttonText}
-      </ExternalLink>
-    );
-  };
 
   return (
     <Box
@@ -82,7 +48,12 @@ export const UpsellBigCardInner: React.FC<UpsellBigCardProps> = ({
           <Text lh="xl" mb="xl">
             {children}
           </Text>
-          {renderCta()}
+          <UpsellCta
+            upsellAction={upsellAction}
+            buttonText={buttonText}
+            onClickCapture={() => trackUpsellClicked({ location, campaign })}
+            size="large"
+          />
         </Stack>
       </Flex>
       {illustrationSrc && (

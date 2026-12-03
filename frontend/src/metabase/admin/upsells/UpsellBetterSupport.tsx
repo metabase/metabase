@@ -8,7 +8,10 @@ import { Text } from "metabase/ui";
 
 export const UpsellBetterSupport = ({ location }: { location: string }) => {
   const campaign = "better-hosting";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({ campaign, location });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+  });
 
   const plan = useSelector((state) =>
     getPlan(getSetting(state, "token-features")),
@@ -20,7 +23,9 @@ export const UpsellBetterSupport = ({ location }: { location: string }) => {
 
   return (
     <UpsellBanner
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       title={t`Get expert help`}
       buttonText={t`Try for free`}
     >

@@ -17,7 +17,7 @@ const LOCATION = "data-studio-remote-sync";
 
 export function RemoteSyncUpsellPage() {
   const applicationName = useSelector(getApplicationName);
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useDefaultUpsellFlow({
+  const upsellAction = useDefaultUpsellFlow({
     campaign: CAMPAIGN,
     location: LOCATION,
     feature: "remote_sync",
@@ -38,8 +38,7 @@ export function RemoteSyncUpsellPage() {
             title={t`Manage your ${applicationName} content in Git`}
             description={t`Keep your most important datasets, metrics, and SQL logic under version control. Sync content to a Git repository to review changes, collaborate, and maintain a production-ready source of truth.`}
             image={remoteSyncUpsellImage}
-            upgradeOnClick={upgradeOnClick}
-            upgradeUrl={upgradeUrl}
+            upsellAction={upsellAction}
             variant="image-full-height"
           />
         </LineDecorator>

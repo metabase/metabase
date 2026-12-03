@@ -11,7 +11,10 @@ export const UpsellSSO = ({ location }: { location: string }) => {
   const tokenFeatures = useSelector((state) =>
     getSetting(state, "token-features"),
   );
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({ campaign, location });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+  });
 
   const hasSso = hasAnySsoFeature(tokenFeatures);
   const hasScim = tokenFeatures["scim"];
@@ -22,7 +25,9 @@ export const UpsellSSO = ({ location }: { location: string }) => {
 
   return (
     <UpsellCard
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       title={t`Tired of manually managing people and groups?`}
       buttonText={t`Try Metabase Pro`}
       style={{ maxWidth: 242 }}

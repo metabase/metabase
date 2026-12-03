@@ -52,9 +52,9 @@ function setup(
 }
 
 describe("UpsellsBanner > Upsell Banner", () => {
-  it("should render a link with internalLink provided", async () => {
+  it("should render an in-app link for an internalLink upsellAction", async () => {
     setup({
-      internalLink: "/internal-link",
+      upsellAction: { kind: "internalLink", to: "/internal-link" },
       buttonText: "Test link text",
       title: "Test title",
       campaign: "test-campaign",
@@ -68,7 +68,7 @@ describe("UpsellsBanner > Upsell Banner", () => {
     });
   });
 
-  it("should call onClick when it is provided", async () => {
+  it("should call onClick for an action upsellAction", async () => {
     const onClick = jest.fn();
     setup({
       buttonText: "Test button text",
@@ -76,8 +76,7 @@ describe("UpsellsBanner > Upsell Banner", () => {
       campaign: "test-campaign",
       location: "test-location",
       children: "Banner content",
-      url: "https://test-store.metabase.com",
-      onClick,
+      upsellAction: { kind: "callback", onClick },
     });
 
     await userEvent.click(
@@ -87,13 +86,16 @@ describe("UpsellsBanner > Upsell Banner", () => {
     expect(onClick).toHaveBeenCalled();
   });
 
-  it("should render a link to url when it is provided", () => {
+  it("should render a link to the url for an externalLink upsellAction", () => {
     setup({
       buttonText: "Test link text",
       title: "Test title",
       campaign: "test-campaign",
       location: "test-location",
-      url: "https://www.metabase.com/upgrade",
+      upsellAction: {
+        kind: "externalLink",
+        url: "https://www.metabase.com/upgrade",
+      },
     });
 
     expect(
@@ -108,7 +110,7 @@ describe("UpsellsBanner > Upsell Banner", () => {
       title: "Test title",
       campaign: "test-campaign",
       location: "test-location",
-      onClick: jest.fn(),
+      upsellAction: { kind: "callback", onClick: jest.fn() },
     });
 
     expect(mockTrackSchemaEvent).toHaveBeenCalledTimes(1);
@@ -137,7 +139,10 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
       title: "Test title",
       campaign: "test-campaign",
       location: "test-location",
-      url: "https://test-store.metabase.com",
+      upsellAction: {
+        kind: "externalLink",
+        url: "https://test-store.metabase.com",
+      },
       children: "Banner content",
     });
 
@@ -153,7 +158,10 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
       campaign: campaignName,
       title: "Test title",
       buttonText: "Test button text",
-      url: "https://test-store.metabase.com",
+      upsellAction: {
+        kind: "externalLink",
+        url: "https://test-store.metabase.com",
+      },
       location: "test-location",
       children: "Banner content",
     });
@@ -194,7 +202,10 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
             location="test-location"
             title="Fresh title"
             buttonText="Test button text"
-            url="https://test-store.metabase.com"
+            upsellAction={{
+              kind: "externalLink",
+              url: "https://test-store.metabase.com",
+            }}
           >
             Banner content
           </UpsellBanner>
@@ -225,7 +236,10 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
         dismissible: true,
         title: "Test title 1",
         buttonText: "Test button text 1",
-        url: "https://test-store.metabase.com",
+        upsellAction: {
+          kind: "externalLink",
+          url: "https://test-store.metabase.com",
+        },
         children: "Banner content 1",
       },
       {
@@ -239,7 +253,10 @@ describe("UpsellsBanner > Upsell Wrapper Dismissible", () => {
         dismissible: true,
         title: "Test title 2",
         buttonText: "Test button text 2",
-        url: "https://test-store.metabase.com",
+        upsellAction: {
+          kind: "externalLink",
+          url: "https://test-store.metabase.com",
+        },
         children: "Banner content 2",
       },
       {

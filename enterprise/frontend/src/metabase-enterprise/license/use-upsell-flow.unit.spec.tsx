@@ -19,15 +19,19 @@ const STORE_ORIGIN = "https://test-store.metabase.com";
 const ORIGINAL_WINDOW_OPEN = window.open;
 
 const TestCta = ({ label = "Upgrade" }: { label?: string }) => {
-  const { url, onClick } = useUpsellFlow({
+  const upsellAction = useUpsellFlow({
     campaign: "branding",
     location: "branding-upsell-admin-screen",
   });
 
   return (
     <div>
-      {url && <a href={url}>{label} link</a>}
-      {onClick && <button onClick={onClick}>{label}</button>}
+      {upsellAction.kind === "externalLink" && (
+        <a href={upsellAction.url}>{label} link</a>
+      )}
+      {upsellAction.kind === "callback" && (
+        <button onClick={upsellAction.onClick}>{label}</button>
+      )}
     </div>
   );
 };

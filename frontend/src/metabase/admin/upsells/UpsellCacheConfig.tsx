@@ -7,7 +7,7 @@ import { Box } from "metabase/ui";
 
 export const UpsellCacheConfig = ({ location }: { location: string }) => {
   const campaign = "cache-granular-controls";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "cache_granular_controls",
@@ -21,7 +21,9 @@ export const UpsellCacheConfig = ({ location }: { location: string }) => {
   return (
     <Box>
       <UpsellCard
-        {...cta}
+        upsellAction={upsellAction}
+        campaign={campaign}
+        location={location}
         title={t`Control your caching`}
         buttonText={t`Try Metabase Pro`}
       >

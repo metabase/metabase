@@ -33,12 +33,11 @@ export function BaseUpsellPage({
   image,
   variant,
 }: BaseUpsellPageProps) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } =
-    PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
-      campaign,
-      location,
-      feature,
-    });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+    feature,
+  });
 
   return (
     <DottedBackground px="3.5rem" pt="1.5rem" pb="2rem">
@@ -56,8 +55,7 @@ export function BaseUpsellPage({
               description={description}
               bulletPoints={bulletPoints}
               image={image}
-              upgradeOnClick={upgradeOnClick}
-              upgradeUrl={upgradeUrl}
+              upsellAction={upsellAction}
               variant={variant}
             />
           </LineDecorator>
