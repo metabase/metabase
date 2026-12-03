@@ -1,21 +1,15 @@
 (ns metabase-enterprise.remote-sync.protocol
-  "Where remote sync reads trees of files from, each tree named by its version, and the git repository that also
-  names versions by branch and writes new ones.
-
-  A [[Source]] is all that reading content needs (see [[metabase-enterprise.remote-sync.content/tree-documents]]). A
-  [[Repository]] is what only git has: a remote, its branches, and commits. The git repository is both.")
-
-(defprotocol Source
-  "Trees of files, each named by its version."
-  (has-version? [source version]
-    "Whether the tree of `version` is known, which for a git repository it no longer is once a force push dropped it.")
-  (list-files [source version]
-    "The paths of the files of the tree of `version`.")
-  (read-file [source version path]
-    "The content of the file at `path` in the tree of `version`, or nil when it has none."))
+  "The git repository remote sync reads trees of files from, each named by its version, and writes new ones to.")
 
 (defprotocol Repository
   "A git repository with a remote it fetches from and pushes to."
+  (has-version? [repo version]
+    "Whether the tree of `version` is known, which it no longer is once a force push dropped it.")
+  (file-ids [repo version]
+    "The id of the content of each file of the tree of `version`, by path in tree order, the same id for the same
+    content.")
+  (read-blobs [repo ids]
+    "The content of the file that each of `ids`, ids that [[file-ids]] gives, names, by id.")
   (fetch! [repo]
     "Fetches the branches of the remote, dropping those it no longer has.")
   (branches [repo]
