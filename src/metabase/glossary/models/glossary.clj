@@ -33,8 +33,8 @@
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
 (defn- glossary-writable?
-  "Whether the current user can write glossary entries: a superuser or an entitled data analyst, on an instance that is
-  not remote-sync read-only."
+  "Whether the current user can write glossary entries: a superuser or an entitled data analyst, unless synced
+  content is read-only here."
   []
   (boolean (and (api/entitled-data-analyst?) (not (remote-sync/current-worktree-read-only?)))))
 

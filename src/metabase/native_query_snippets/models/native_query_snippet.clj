@@ -136,7 +136,7 @@
         (vary-meta snippet assoc :can_read (contains? readable (:id snippet)))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/NativeQuerySnippet :can_write]
-  "Whether the current user can write each of `snippets`, none on an instance remote sync keeps read-only, answered
+  "Whether the current user can write each of `snippets`, none where synced content is read-only, answered
   together."
   [_model _k snippets]
   (run! #(when % (check-permission-keys %)) snippets)
@@ -165,8 +165,8 @@
   true)
 
 (defn- unsynced-change?
-  "Whether `changes` touch no synced column of `snippet`, which a read-only instance still accepts from a user the
-  other rules of the update allow."
+  "Whether `changes` touch no synced column of `snippet`, which is still accepted where synced content is read-only
+  from a user the other rules of the update allow."
   [snippet changes]
   (not (remote-sync/synced-changes? :model/NativeQuerySnippet snippet changes)))
 

@@ -28,7 +28,10 @@
     (is (= {:type :all} (run-middleware (mt/user->id :crowberto) true nil)))
     (is (= {:type :all} (run-middleware (mt/user->id :rasta) false nil))))
   (testing "request without user runs in default worktree"
-    (is (= mdb/default-worktree-scope (run-middleware nil false nil)))))
+    (is (= mdb/default-worktree-scope (run-middleware nil false nil))))
+  (testing "header naming default worktree by id works while worktrees are not enabled"
+    (is (= mdb/default-worktree-scope (run-middleware (mt/user->id :crowberto) true (str mdb/default-worktree-id))))
+    (is (= 400 (run-middleware (mt/user->id :crowberto) true (str (inc mdb/default-worktree-id)))))))
 
 (deftest request-scope-with-worktree-test
   (when config/ee-available?

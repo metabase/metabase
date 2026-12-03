@@ -1,6 +1,6 @@
 (ns metabase-enterprise.data-testing.suite-api
-  "`/api/ee/test-suite`: named lists of saved data tests. Every endpoint needs Data Studio access, and on an instance
-  where remote sync keeps synced content read-only, no suite can be created, changed, or deleted."
+  "`/api/ee/test-suite`: named lists of saved data tests. Every endpoint needs Data Studio access, and where synced
+  content is read-only, no suite can be created, changed, or deleted."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]

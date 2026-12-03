@@ -109,8 +109,8 @@
                                                  (contains? readable (:id app))))))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :can_write]
-  "Whether the current user can write each of `apps`, one answer for all of them: a superuser on an instance that is not
-  read-only."
+  "Whether the current user can write each of `apps`, one answer for all of them: a superuser unless synced content is
+  read-only here."
   [_model k apps]
   (let [writable? (boolean (and api/*is-superuser?* (not (remote-sync/current-worktree-read-only?))))]
     (for [app apps]
@@ -118,8 +118,8 @@
         (assoc app k writable?)))))
 
 (defn- enabled-change-writable?
-  "Whether the current user can apply `changes` that only enable or disable an app, which a read-only instance still
-  accepts as `enabled` is not synced."
+  "Whether the current user can apply `changes` that only enable or disable an app, which is still accepted where
+  synced content is read-only as `enabled` is not synced."
   [changes]
   (boolean (and api/*is-superuser?*
                 (every? #{:enabled} (keys changes)))))

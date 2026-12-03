@@ -4,7 +4,6 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import { useSelector } from "metabase/redux";
-import { useSetting } from "metabase/settings";
 import {
   useImportChangesMutation,
   useLazyGetRemoteSyncIsDirtyQuery,
@@ -12,8 +11,8 @@ import {
 
 import { trackPullChanges } from "../../analytics";
 import {
-  getCurrentWorktree,
-  getIsCurrentWorktreeReadOnly,
+  getCanPush,
+  getCurrentBranch,
   getIsSyncUiVisible,
 } from "../../selectors";
 import { SyncTaskModal } from "../SyncTaskModal";
@@ -30,10 +29,7 @@ type ControlsModal =
 
 export function AppBarControls() {
   const isVisible = useSelector(getIsSyncUiVisible);
-  const worktree = useSelector(getCurrentWorktree);
-  const settingBranch = useSetting("remote-sync-branch");
-  const isDefaultWorktree = worktree?.is_default ?? true;
-  const branch = isDefaultWorktree ? settingBranch : worktree?.branch;
+  const branch = useSelector(getCurrentBranch);
 
   if (!isVisible || !branch) {
     return null;
@@ -47,7 +43,7 @@ type ControlsProps = {
 };
 
 function Controls({ branch }: ControlsProps) {
-  const isReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
+  const canPush = useSelector(getCanPush);
   const [modal, setModal] = useState<ControlsModal | null>(null);
   const [checkIsDirty] = useLazyGetRemoteSyncIsDirtyQuery();
   const [importChanges, { isLoading: isPulling }] = useImportChangesMutation();
@@ -102,7 +98,7 @@ function Controls({ branch }: ControlsProps) {
     <>
       <SyncMenu
         branch={branch}
-        canPush={!isReadOnly}
+        canPush={canPush}
         onPull={handlePull}
         onPush={() => setModal({ type: "push" })}
       />

@@ -128,7 +128,7 @@ export function EditSnippetPage() {
             title={
               snippet?.archived
                 ? t`This snippet is archived and cannot be edited. Unarchive it to edit.`
-                : t`This snippet is not editable because this instance publishes from Git.`
+                : t`This snippet is not editable because synced content is read-only here.`
             }
             w="auto"
           />

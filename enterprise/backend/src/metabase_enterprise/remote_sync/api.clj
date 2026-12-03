@@ -42,8 +42,8 @@
                        :response/keys   #{:branch_mismatch :current_branch}})))))
 
 (defn- check-writable
-  "Throws a 400 unless the current request can push, which it can't on a read-only instance, nor to the synced branch
-  when that branch is read-only."
+  "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor when its
+  branch is the synced branch and that branch is read-only."
   []
   (api/check-400 (= :read-write (remote-sync.settings/remote-sync-type))
                  (tru "You can only push when using git-backed version control."))
@@ -154,7 +154,7 @@
 (api.macros/defendpoint :post "/import" :- ::remote-sync.schema/import-response
   "Pull the synced content of the remote branch, or of `branch` to switch to it, into the worktree the request works in
   or the main app, keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some
-  otherwise."
+  otherwise; the main app of a read-write instance whose synced branch is read-only can't switch."
   [_route
    _query
    {:keys [branch force merge expected_branch]}
@@ -168,7 +168,9 @@
   (let [branch (or branch (remote-sync.settings/branch))
         user   api/*current-user-id*]
     (some-> expected_branch check-branch)
-    (api/check-400 (not (and (remote-sync.settings/current-worktree-read-only?) (not= branch (remote-sync.settings/remote-sync-branch))))
+    (api/check-400 (not (and (= :read-write (remote-sync.settings/remote-sync-type))
+                             (remote-sync.settings/current-worktree-read-only?)
+                             (not= branch (remote-sync.settings/remote-sync-branch))))
                    (tru "Change the synced branch in the git settings."))
     (when-not (or force merge)
       (when (dirty?)
@@ -317,8 +319,9 @@
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
   (let [source (pull-source)]
     (try
-      (remote-sync.settings/save! (dissoc settings :collections))
-      (remote-sync.settings/set-synced-collections! collections)
+      (t2/with-transaction [_conn]
+        (remote-sync.settings/save! (dissoc settings :collections))
+        (remote-sync.settings/set-synced-collections! collections))
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e)
                         (if-let [dependencies (:unsynced-dependencies (ex-data e))]
@@ -331,7 +334,8 @@
     (events/publish-event! :event/remote-sync-settings-update
                            {:details {:remote-sync-type (:remote-sync-type settings)}
                             :user-id api/*current-user-id*})
-    (if (and (remote-sync.settings/current-worktree-read-only?) (or (nil? (tasks/base-version)) (not= source (pull-source))))
+    (if (and (remote-sync.settings/current-worktree-read-only?)
+             (or (nil? (tasks/base-version)) (not= source (pull-source))))
       (let [branch (remote-sync.settings/remote-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]
@@ -436,9 +440,10 @@
     (when-not default?
       (check-worktrees-enabled))
     (remote-sync-worktree/check-out-worktree! api/*current-user-id* worktree_id)
-    (analytics/track-event! :snowplow/simple_event (if default?
-                                                     {:event "remote_sync_worktree_checked_out" :event_detail "main"}
-                                                     {:event "remote_sync_worktree_checked_out" :target_id worktree_id})))
+    (analytics/track-event! :snowplow/simple_event
+                            (if default?
+                              {:event "remote_sync_worktree_checked_out" :event_detail "main"}
+                              {:event "remote_sync_worktree_checked_out" :target_id worktree_id})))
   api/generic-204-no-content)
 
 (api.macros/defendpoint :post "/create-branch" :- [:map {:closed true}

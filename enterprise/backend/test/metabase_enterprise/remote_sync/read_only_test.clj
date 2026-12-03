@@ -35,8 +35,9 @@
               (is (false? (remote-sync/current-worktree-read-only?))))))))
     (testing "read-only instance works in no worktree, whatever its synced branch"
       (remote-sync.tu/with-remote-sync [url :read-only]
-        (mt/with-temporary-setting-values [remote-sync-branch-read-only false]
-          (is (false? (remote-sync/worktrees-enabled?))))))
+        (doseq [branch-read-only? [false true]]
+          (mt/with-temporary-setting-values [remote-sync-branch-read-only branch-read-only?]
+            (is (false? (remote-sync/worktrees-enabled?)))))))
     (testing "type other than read-write from environment variable reads as read-only"
       (remote-sync.tu/with-remote-sync [url :read-write]
         (mt/with-temp-env-var-value! [mb-remote-sync-type "production"]

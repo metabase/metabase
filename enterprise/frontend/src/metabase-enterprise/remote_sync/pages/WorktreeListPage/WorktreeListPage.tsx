@@ -12,7 +12,7 @@ import { Button, Icon, Stack, TreeTableSkeleton } from "metabase/ui";
 import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
 
-import { getIsSyncUiVisible } from "../../selectors";
+import { getIsDefaultWorktree, getIsSyncUiVisible } from "../../selectors";
 
 import { CreateWorktreeModal } from "./CreateWorktreeModal";
 import { DeleteWorktreeModal } from "./DeleteWorktreeModal";
@@ -41,6 +41,7 @@ function WorktreeList() {
   );
   const { currentWorktree, checkout, leave, checkoutModal } =
     useWorktreeCheckout();
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
 
   const handleCreate = async (worktree: RemoteSyncWorktree) => {
     setIsCreateModalOpened(false);
@@ -68,7 +69,7 @@ function WorktreeList() {
       ) : (
         <Stack gap="xl">
           <MainBranchSection
-            isCheckedOut={currentWorktree?.is_default ?? true}
+            isCheckedOut={isDefaultWorktree}
             onCheckout={leave}
           />
           <TitleSection

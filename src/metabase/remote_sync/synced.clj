@@ -1,6 +1,6 @@
 (ns metabase.remote-sync.synced
   "Which models remote sync syncs, how it names their rows, and whether those rows can be written, which synced rows
-  can't on a read-only instance."
+  can't in a worktree that keeps synced content read-only."
   (:require
    [metabase.premium-features.defenterprise :refer [defenterprise]]
    [metabase.remote-sync.spec :as remote-sync.spec]
@@ -26,7 +26,7 @@
   ((:name (remote-sync.spec/spec model) :name) entity))
 
 (defenterprise current-worktree-read-only?
-  "Whether remote sync keeps the rows it syncs read-only in the worktree the current request works in, which it never
+  "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in, which it never
   does without remote sync."
   metabase-enterprise.remote-sync.settings
   []

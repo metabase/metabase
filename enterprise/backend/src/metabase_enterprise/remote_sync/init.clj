@@ -18,7 +18,7 @@
 
 (defn- remote-sync-init!
   "Ends the tasks that stopped sending heartbeats, stops syncing every collection but the Library when remote sync is
-  off, and pulls the synced branch into a read-only instance."
+  off, and pulls the synced branch into the main app when it keeps synced content read-only."
   []
   (remote-sync.task/supersede-stale-tasks!)
   (cond

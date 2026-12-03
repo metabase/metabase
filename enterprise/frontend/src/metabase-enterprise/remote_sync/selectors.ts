@@ -7,15 +7,38 @@ export function getCurrentWorktree(state: State): RemoteSyncWorktree | null {
   return getUser(state)?.worktree ?? null;
 }
 
+export function getIsDefaultWorktree(state: State): boolean {
+  return getCurrentWorktree(state)?.is_default ?? true;
+}
+
+export function getCurrentBranch(state: State): string | null {
+  return getIsDefaultWorktree(state)
+    ? (getSetting(state, "remote-sync-branch") ?? null)
+    : (getCurrentWorktree(state)?.branch ?? null);
+}
+
 export function getIsCurrentWorktreeReadOnly(state: State): boolean {
   const isEnabled = Boolean(getSetting(state, "remote-sync-enabled"));
   const isReadOnly = getSetting(state, "remote-sync-type") !== "read-write";
   const isBranchReadOnly = Boolean(
     getSetting(state, "remote-sync-branch-read-only"),
   );
-  const isDefaultWorktree = getCurrentWorktree(state)?.is_default ?? true;
 
-  return isEnabled && (isReadOnly || (isBranchReadOnly && isDefaultWorktree));
+  return (
+    isEnabled &&
+    (isReadOnly || (isBranchReadOnly && getIsDefaultWorktree(state)))
+  );
+}
+
+export function getCanPush(state: State): boolean {
+  const isReadWrite = getSetting(state, "remote-sync-type") === "read-write";
+  const isBranchReadOnly = Boolean(
+    getSetting(state, "remote-sync-branch-read-only"),
+  );
+  const isSyncedBranch =
+    getCurrentBranch(state) === getSetting(state, "remote-sync-branch");
+
+  return isReadWrite && !(isBranchReadOnly && isSyncedBranch);
 }
 
 function getIsRemoteSyncConfigured(state: State): boolean {

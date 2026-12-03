@@ -125,7 +125,7 @@
   :default 60)
 
 (defenterprise current-worktree-read-only?
-  "Whether remote sync keeps the rows it syncs read-only in the worktree the current request works in: every worktree of
+  "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in: every worktree of
   a read-only instance, and the default worktree of one whose synced branch is read-only. Without the `:remote-sync`
   feature it is false: synced content can be edited, and the next force pull once the feature returns overwrites those
   edits."
@@ -204,14 +204,14 @@
     (throw (ex-info (tru "Delete the worktrees before publishing from Git.") {:status-code 400}))))
 
 (defn save!
-  "Saves the remote sync `settings`, except those set by environment variables, checking the repository first when they
-  change it, refusing a switch to read-only while there are worktrees, turning remote sync off and deleting the
-  worktrees for a blank URL and syncing the default branch when they name none."
+  "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
+  the repository first when they change it, refusing a switch to read-only while there are worktrees, turning remote
+  sync off and deleting the worktrees for a blank URL and syncing the default branch when they name none."
   [settings]
+  (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
     (if (and (contains? settings :remote-sync-url) (str/blank? (:remote-sync-url settings)))
-      (do (mdb/check-default-worktree (tru "Git integration can only be turned off in the default worktree."))
-          (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
+      (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
           (run! #(setting/set! % nil) [:remote-sync-url :remote-sync-token :remote-sync-branch
                                        :remote-sync-branch-read-only])
           (collections/clear-remote-synced-collection!))
@@ -235,7 +235,7 @@
   [collections]
   (when (seq collections)
     (when (current-worktree-read-only?)
-      (throw (ex-info (tru "You can''t change which collections sync while this instance publishes from Git.") {:status-code 400})))
+      (throw (ex-info (tru "You can''t change which collections sync while synced content is read-only here.") {:status-code 400})))
     (t2/with-transaction [_conn]
       (let [id->collection (m/index-by :id (remote-sync.db/collections (vec (keys collections))))]
         (doseq [[id synced?] collections

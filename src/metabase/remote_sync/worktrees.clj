@@ -16,8 +16,13 @@
   false)
 
 (def ^:private default-worktree
-  "The default worktree, the only one without the enterprise code."
-  {:id mdb/default-worktree-id :branch "" :is_default true :creator_id nil})
+  "The default worktree, the only one without the enterprise code, which keeps no times for it."
+  {:id         mdb/default-worktree-id
+   :branch     ""
+   :is_default true
+   :creator_id nil
+   :created_at java.time.Instant/EPOCH
+   :updated_at java.time.Instant/EPOCH})
 
 (defenterprise worktrees
   "Every worktree, the default one first, which is the only one without the enterprise code."

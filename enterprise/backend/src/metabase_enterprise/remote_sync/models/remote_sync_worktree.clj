@@ -109,10 +109,10 @@
   (remote-sync.db/delete-checkouts! user-ids))
 
 (mu/defn create-remote-sync-worktree! :- ::remote-sync.schema/worktree
-  "Inserts `worktree` and returns it, after creating in it the built-in rows that the main app's migrations create and
-  the remote sync specs ensure."
-  [worktree :- ::remote-sync.schema/worktree.update]
-  (let [created (remote-sync.db/insert-worktree! worktree)]
+  "Inserts `new-worktree` and returns it, after creating in it the built-in rows that the main app's migrations create
+  and the remote sync specs ensure."
+  [new-worktree :- ::remote-sync.schema/worktree.update]
+  (let [created (remote-sync.db/insert-worktree! new-worktree)]
     (mdb/with-worktree-scope (:id created)
       (remote-sync/ensure-built-ins!))
     created))

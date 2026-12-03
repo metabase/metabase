@@ -373,9 +373,7 @@ function SyncSection({
         .with("read-write", () => (
           <>
             <ProtectMainBranchSwitch hasUnpushedChanges={hasUnpushedChanges} />
-            {values.protectMainBranch ? (
-              <AutoImportSwitch />
-            ) : (
+            {!values.protectMainBranch && (
               <CollectionsSection
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}

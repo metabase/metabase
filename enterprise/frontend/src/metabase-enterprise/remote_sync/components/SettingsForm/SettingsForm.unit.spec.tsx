@@ -251,7 +251,7 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("protects main branch of new setups, which then pull it automatically", async () => {
+  it("protects main branch of new setups", async () => {
     const { onSaved } = setup();
 
     await userEvent.type(
@@ -263,8 +263,8 @@ describe("SettingsForm", () => {
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
     ).toBeChecked();
     expect(
-      screen.getByRole("switch", { name: /Pull changes automatically/ }),
-    ).toBeChecked();
+      screen.queryByRole("switch", { name: /Pull changes automatically/ }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("switch", { name: "Marketing" }),
     ).not.toBeInTheDocument();

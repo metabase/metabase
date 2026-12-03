@@ -486,7 +486,7 @@
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
         (testing "admin working in worktree can't turn git integration off"
           (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
-          (is (= "Git integration can only be turned off in the default worktree."
+          (is (= "Git integration settings can only be changed in the default worktree."
                  (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:remote-sync-url nil})))
           (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
           (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))
@@ -779,9 +779,23 @@
              (fn [worktree-id wt-card]
                (let [opts      (worktree.tu/worktree-request-options worktree-id)
                      protected "The branch main is read-only. Changes reach it only through a reviewed pull request."]
+                 (testing "worktree cannot change git settings"
+                   (is (= "Git integration settings can only be changed in the default worktree."
+                          (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" opts
+                                                {:remote-sync-branch-read-only true})))
+                   (is (false? (:remote-sync-branch-read-only
+                                (mt/user-http-request :crowberto :get 200 "session/properties")))))
+                 (testing "refused settings save stores nothing"
+                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                         {:remote-sync-branch-read-only true
+                                          :collections                  {(:id unsynced) true}})
+                   (is (false? (:remote-sync-branch-read-only
+                                (mt/user-http-request :crowberto :get 200 "session/properties"))))
+                   (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id unsynced)))))
                  (testing "read-only synced branch is pulled into main app"
                    (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                                                  {:remote-sync-branch-read-only true})]
+                     (is (pos-int? task_id))
                      (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id)))))
                  (testing "main app keeps synced content read-only and cannot push"
                    (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"})

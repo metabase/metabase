@@ -17,7 +17,9 @@
   "Pulls the synced branch into a read-only instance with auto-import on, when it moved on since the last sync."
   []
   (let [branch (remote-sync.settings/remote-sync-branch)]
-    (when (and (remote-sync.settings/current-worktree-read-only?) (remote-sync.settings/remote-sync-auto-import))
+    (when (and (remote-sync.settings/remote-sync-enabled)
+               (= :read-only (remote-sync.settings/remote-sync-type))
+               (remote-sync.settings/remote-sync-auto-import))
       (if (= (with-open [repo (remote-sync.settings/repository)]
                (protocol/fetch! repo)
                (protocol/version repo branch))
