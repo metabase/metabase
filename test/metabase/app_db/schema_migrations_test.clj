@@ -5786,3 +5786,14 @@
       (testing "worktree view shows data_layer of table"
         (is (= "final"
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
+  (impl/test-migrations ["l9dowg" "qk7d1w"] [migrate!]
+    (t2/query [(if (= (mdb/db-type) :mysql)
+                 "ALTER TABLE remote_sync_worktree AUTO_INCREMENT = 5"
+                 "ALTER TABLE remote_sync_worktree ALTER COLUMN id RESTART WITH 5")])
+    (migrate!)
+    (testing "default worktree has id every worktree_id column defaults to"
+      (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
+    (testing "next worktree gets new id"
+      (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
