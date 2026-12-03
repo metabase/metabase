@@ -197,11 +197,12 @@
                  :model/CardTest card-test     {:card_id card-id}]
     (testing "premise: the card has no query"
       (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id))))
-    (testing "admin may save but not run it: no database to run native SQL on"
+    (testing "admin may write but not run or create it: its query names no database"
       (mt/with-current-user (mt/user->id :crowberto)
-        (is (= {:run false :write true}
-               {:run   (boolean (mi/can-query? (t2/hydrate card-test :can_query)))
-                :write (boolean (mi/can-write? (t2/hydrate card-test :can_write)))}))))
+        (is (= {:run false :create false :write true}
+               {:run    (boolean (mi/can-query? (t2/hydrate card-test :can_query)))
+                :create (boolean (mi/can-create? :model/CardTest {:card_id card-id}))
+                :write  (boolean (mi/can-write? (t2/hydrate card-test :can_write)))}))))
     (testing "another user who reads and edits it may save but not run its test"
       (mt/with-current-user (mt/user->id :rasta)
         (is (= {:run false :write true}

@@ -78,8 +78,9 @@
 
   A test of an archived segment is refused.
 
-  A test of a segment whose definition is empty, cannot be read, names no table, or names a table that no longer
-  exists is refused as one whose query cannot be compiled."
+  A test of a segment whose definition is empty or cannot be read returns 403 for every user, admins included: such a
+  definition names no database to check native query access on. A test of a segment whose definition names no table,
+  or a table that no longer exists, is refused as one whose query cannot be compiled."
   [_route-params
    _query-params
    {:keys [segment_id inputs expectations] :as body} :- ::create-request]
@@ -110,8 +111,8 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query
-  access to the segment's database. These are checked before any refusal of the test. No user has them for a segment
-  whose definition is empty or cannot be read, since it names no database: the run returns 403.
+  access to the database of that definition. These are checked before any refusal of the test. A definition that is
+  empty or cannot be read names no database, so a run of a test of it returns 403 for every user, admins included.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.

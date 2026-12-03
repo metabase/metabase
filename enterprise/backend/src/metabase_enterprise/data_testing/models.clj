@@ -105,18 +105,14 @@
   native queries there."
   [:inputs :expectations])
 
-(defn- subject-native?
-  "Whether the current user, unless a superuser, may run native SQL against the Database that `db-id` gives for
-  `subject`, false when there is no subject."
-  [db-id subject]
-  (boolean (and subject
-                (or (mi/superuser?)
-                    (some-> (db-id subject) can-run-native-query?)))))
-
-(defn- subject-can-query?
-  "Whether the current user may run `subject`, as its `:can_query` says, false when there is no subject."
-  [subject]
-  (boolean (some-> subject (t2/hydrate :can_query) mi/can-query?)))
+(defn- run-check
+  "A predicate on any of `subjects`, hydrated with `:can_query`: whether the current user may run a test of it. They
+  must be able to run the subject and to run native SQL against its Database, which `db-id` gives. No one may, admins
+  included, when `db-id` gives nil."
+  [subjects db-id]
+  (let [native-ids (query-perms/native-query-database-ids (into [] (keep db-id) subjects))]
+    #(and (mi/can-query? %)
+          (contains? native-ids (db-id %)))))
 
 (defn- subject-writable-where-read-only?
   "Whether `subject` may take tests on an instance where remote sync keeps synced content read-only, which then needs
@@ -126,12 +122,12 @@
                (some-> subject (t2/hydrate :can_write) mi/can-write?))))
 
 (defn can-create-test?
-  "Whether the current user may create a test of `subject`: they may run native SQL against its Database, which
-  `db-id` gives, run the subject, and edit it on a read-only instance."
+  "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
+  with `db-id` giving its Database, and may edit it on a read-only instance."
   [subject db-id]
-  (and (subject-native? db-id subject)
-       (subject-can-query? subject)
-       (subject-writable-where-read-only? subject)))
+  (boolean (and subject
+                ((run-check [subject] db-id) (t2/hydrate subject :can_query))
+                (subject-writable-where-read-only? subject))))
 
 (defn can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
@@ -145,7 +141,7 @@
      (and writable?
           (cond
             (changes? subject-key)         (can-create-test? @new-subject db-id)
-            (some changes? native-columns) (subject-native? db-id @new-subject)
+            (some changes? native-columns) (some-> @new-subject db-id can-run-native-query?)
             :else                          true)))))
 
 (defn assoc-subject-answers
@@ -158,17 +154,15 @@
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
 (defn assoc-can-query
-  "Each of the saved `tests` with under `k` whether the current user may run it: they may run its subject, as the
-  subject's `:can_query` says, and native SQL against the subject's Database, whose id `subject->database-id` gives,
-  false for every user when that id is nil."
+  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it. They must be able
+  to run its subject, as the subject's `:can_query` says, and to run native SQL against the subject's Database, whose
+  id `subject->database-id` gives. No one may, admins included, when that id is nil."
   [tests k {:keys [subject-key subjects subject->database-id]}]
-  (let [native-ids (query-perms/native-query-database-ids (into [] (keep subject->database-id) subjects))]
-    (assoc-subject-answers tests k
-                           {:subject-key   subject-key
-                            :subjects      subjects
-                            :subject-k     :can_query
-                            :subject-check #(and (mi/can-query? %)
-                                                 (contains? native-ids (subject->database-id %)))})))
+  (assoc-subject-answers tests k
+                         {:subject-key   subject-key
+                          :subjects      subjects
+                          :subject-k     :can_query
+                          :subject-check (run-check subjects subject->database-id)}))
 
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the

@@ -116,24 +116,25 @@
                (:error-code (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" test-id) {:inputs []}))))
         (is (= 1 (count (:inputs (t2/select-one :model/SegmentTest :id test-id)))))))))
 
-(deftest a-test-of-a-segment-with-no-definition-is-refused-test
+(deftest segment-test-of-segment-with-no-definition-is-forbidden-test
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                    :model/SegmentTest {test-id :id}    {:segment_id   segment-id
                                                         :inputs       data-testing.test-util/google-segment-inputs
                                                         :expectations data-testing.test-util/google-segment-expectations}]
       (data-testing.test-util/empty-segment-definition! segment-id)
-      (testing "POST refuses a test of a segment with no definition, as one whose query cannot be compiled"
-        (is (=? {:error-code "segment-test.uncompilable-subject"}
-                (mt/user-http-request :crowberto :post 422 "ee/segment-test" (body segment-id)))))
-      (testing "run of saved test of it is forbidden: no database to run native SQL on"
-        (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" test-id "/run")))
-      (testing "edit of inputs of saved test of it is refused as POST is, and changes nothing"
-        (let [before (t2/select-one :model/SegmentTest :id test-id)]
-          (is (=? {:error-code "segment-test.uncompilable-subject"}
-                  (mt/user-http-request :crowberto :put 422 (str "ee/segment-test/" test-id)
-                                        {:inputs [(assoc (first data-testing.test-util/google-segment-inputs) :rows [{"ID" 3 "SOURCE" "Google"}])]})))
-          (is (= before (t2/select-one :model/SegmentTest :id test-id))))))))
+      (let [tests  #(t2/select :model/SegmentTest :segment_id segment-id)
+            runs   #(t2/count :model/DataTestRun :test_type "segment" :test_id test-id)
+            before (tests)]
+        (testing "admin may not create, run or edit inputs of test of it: its definition names no database"
+          (mt/user-http-request :crowberto :post 403 "ee/segment-test" (body segment-id))
+          (let [runs-before (runs)]
+            (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" test-id "/run"))
+            (is (= runs-before (runs))))
+          (mt/user-http-request :crowberto :put 403 (str "ee/segment-test/" test-id)
+                                {:inputs [(assoc (first data-testing.test-util/google-segment-inputs) :rows [{"ID" 3 "SOURCE" "Google"}])]})
+          (testing "and refused requests created and changed no test"
+            (is (= before (tests)))))))))
 
 (deftest a-test-of-a-segment-with-no-table-to-read-is-refused-test
   (mt/with-premium-features #{:transforms-testing}
@@ -296,7 +297,10 @@
                   (let [before (segment-tests-state)]
                     (mt/user-http-request :lucky :post 403 "ee/segment-test" (body segment-id))
                     (is (= before (segment-tests-state))))
-                  (mt/user-http-request :lucky :post 403 (str path "/run"))
+                  (let [runs #(t2/count :model/DataTestRun :test_type "segment" :test_id test-id)
+                        before (runs)]
+                    (mt/user-http-request :lucky :post 403 (str path "/run"))
+                    (is (= before (runs))))
                   (is (= test-id (:id (mt/user-http-request :lucky :get 200 path)))))))
             (finally
               (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
