@@ -23,9 +23,6 @@
                                                            commons-io/commons-io
                                                            slingshot/slingshot]}
   clojure.java-time/clojure.java-time       {:mvn/version "1.4.3"}              ; java.time utilities
-  clojurewerkz/quartzite                    {:mvn/version "2.2.0"               ; scheduling library
-                                             :exclusions  [com.mchange.c3p0/c3p0
-                                                           com.zaxxer/HikariCP-java7]}
   colorize/colorize                         {:mvn/version "0.1.1"               ; string output with ANSI color codes (for logging)
                                              :exclusions  [org.clojure/clojure]}
   com.clojure-goes-fast/jvm-alloc-rate-meter {:mvn/version "0.1.4"}              ; Monitor heap allocation rate.
@@ -89,6 +86,7 @@
                                              :git/sha "ffc4edc482c057cd9412c62f018a41e9140c618b"
                                              :git/url "https://github.com/eerohele/pp"}
   io.github.metabase/macaw                  {:mvn/version "0.2.36"}             ; Parse native SQL queries
+  io.github.vincentjames501/quartzite       {:mvn/version "2.3.0"}              ; scheduling library
   ;; OpenTelemetry: every artifact pinned to ONE version. clj-otel 0.2.10 pulls 1.54.1, while drivers pull
   ;; newer SDKs (Snowflake via google-cloud-storage), and a mixed SDK/exporter set fails with
   ;; NoClassDefFoundError when tracing starts. Bump these together; see metabase.tracing.otlp-export-test.
