@@ -188,14 +188,14 @@
    :identity          [:identifier]
    :copy              [:identifier]
    :skip              [;; derived from the bundle at import time, exactly as on upload
-                       :display_name :icon :manifest :metabase_version :bundle_hash :status :error_message
+                       :display_name :icon :metabase_version :bundle_hash :status :error_message
                        ;; admin-owned state of this instance
                        :enabled
                        ;; dev-only plugins are never served from another instance
                        :dev_bundle_url]
-   :transform         {:bundle custom-viz-plugin.serialization/bundle-transform}
-   :after-export      custom-viz-plugin.serialization/after-export
-   :after-export-keys [:files]
+   :transform         {:bundle   custom-viz-plugin.serialization/bundle-transform
+                       ;; exported only, as the list of the bundle's files; the manifest is derived from the bundle
+                       :manifest custom-viz-plugin.serialization/files-transform}
    :storage-paths     custom-viz-plugin.serialization/storage-paths
    :resource-paths    custom-viz-plugin.serialization/resource-paths
    :entity-ref        custom-viz-plugin.serialization/entity-ref

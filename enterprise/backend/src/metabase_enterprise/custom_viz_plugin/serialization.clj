@@ -49,7 +49,7 @@
                     [path text])))
           (served-paths read-text))))
 
-(defn- export-bundle
+(defn- exported-files
   "The files of `plugin`'s stored `bundle` exported beside its YAML, or nil for a dev-only plugin, which has none. A
   bundle that can't be unpacked fails the export: exported without its files, the plugin would get an empty bundle on
   the next import."
@@ -72,14 +72,19 @@
 (def bundle-transform
   "The transform of the `bundle` of CustomVizPlugins, exported as the files beside their YAML."
   {:as     :serdes/resources
-   :export (fn [_store plugins bundles _opts] (mapv export-bundle plugins bundles))
+   :export (fn [_store plugins bundles _opts] (mapv exported-files plugins bundles))
    :import (fn [_store _entities files _opts] (mapv import-bundle files))})
 
-(defn after-export
-  "The exported `entity` listing the files beside it, so an import knows which to read without opening the manifest."
-  [entity]
-  (cond-> entity
-    (:serdes/resources entity) (assoc :files (vec (sort (keys (:serdes/resources entity)))))))
+(def files-transform
+  "The export-only transform of the `manifest` of CustomVizPlugins, listing under `:files` the files exported beside
+  their YAML, so an import knows which to read without opening the manifest. It reads them from the bundle, not the
+  `manifest` column, which an `:error` row leaves nil while its bundle still lists an icon. The manifest itself is
+  derived from the bundle on import."
+  {:as     :files
+   :export (fn [_store plugins _manifests _opts]
+             (mapv (fn [{:keys [bundle] :as plugin}]
+                     (some->> (exported-files plugin bundle) keys sort vec))
+                   plugins))})
 
 (defn storage-paths
   "The storage path of each of the CustomVizPlugin `entities`, slugified and deduplicated by identifier like a
@@ -148,25 +153,18 @@
            (some->> columns (concat [:id :identifier]) distinct vec)))
     {}))
 
-(defn- check-registration!
-  "Throws unless the imported plugin `row`, loaded over its `local` row or as new when nil, may hold its identifier."
-  [{:keys [identifier]} local]
-  ;; a `:` identifier never gets here: the spec's `:schema` refuses it, aborting the import
-  ;; the unique index would refuse the write anyway, but with an error that doesn't say what to do
-  (cache/check-identifier-free! identifier (:id local)
-                                (format "A custom viz plugin \"%s\" already exists on this instance." identifier)))
-
 (defn- dev-only?
   "Whether the plugin `local` holds no bundle and is served from a dev URL."
   [local]
   (and (nil? (:bundle_hash local)) (some? (:dev_bundle_url local))))
 
 (defn before-load
-  "The CustomVizPlugin load `items`, refusing ones that can't be registered, without the bundles their local rows
+  "The CustomVizPlugin load `items`, refusing oversized bundles, without the bundles their local rows
   already hold, the others with the columns their bundles derive."
   [items]
+  ;; no identifier check here: `rows-by-refs` matched each row to the local plugin with its identifier ignoring case,
+  ;; and entities whose identifiers differ only in case share a key, so an import holds only one of them
   (mapv (fn [{:keys [row local] :as item}]
-          (check-registration! row local)
           (check-bundle-size! row)
           (if (and local (some-> ^bytes (:bundle row) cache/bytes-hash (= (:bundle_hash local))))
             (update item :row dissoc :bundle)

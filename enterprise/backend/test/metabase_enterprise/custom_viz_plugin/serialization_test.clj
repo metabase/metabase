@@ -216,6 +216,16 @@
               (is (= [(:id prod)] (t2/select-pks-vec :model/CustomVizPlugin :identifier "thumbs")))
               (is (= (update-vals staging-files seq) (stored-files "thumbs"))))))))))
 
+(deftest export-of-an-error-plugin-lists-its-bundled-icon-test
+  (testing "`files` comes from the bundle, not the manifest column an :error row leaves nil"
+    (mt/with-model-cleanup [:model/CustomVizPlugin]
+      (ts/with-random-dump-dir [dump-dir "custom-viz-error-"]
+        (let [files (plugin-files "Thumbs")]
+          (insert-plugin! "Thumbs" (cv.tu/make-tgz-bytes files) :status :error :manifest nil)
+          (export! dump-dir)
+          (is (= (vec (sort (keys files)))
+                 (:files (yaml/from-file (io/file dump-dir "custom_viz_plugins" "thumbs" "custom_viz_plugin.yaml"))))))))))
+
 (deftest identifiers-differing-in-surrounding-whitespace-round-trip-test
   (testing "plugins whose identifiers differ only in surrounding whitespace stay two plugins"
     (mt/with-model-cleanup [:model/CustomVizPlugin]
