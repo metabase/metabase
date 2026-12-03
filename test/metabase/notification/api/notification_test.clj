@@ -1,6 +1,7 @@
 (ns metabase.notification.api.notification-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.notification.api.notification-test]}}}}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
@@ -8,6 +9,8 @@
    [metabase.channel.email.messages :as messages]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
@@ -1463,3 +1466,35 @@
           (is (=? {:channel/email [{:recipients ["crowberto@metabase.com"]}]}
                   (notification.tu/with-captured-channel-send!
                     (mt/user-http-request :crowberto :post 204 "notification/send" echoed)))))))))
+
+(deftest send-unsaved-notification-external-unsubscribe-link-test
+  (let [email "external@example.com"
+        mp (mt/metadata-provider)]
+    (notification.tu/with-card-notification
+      [saved-alert {:handlers [{:channel_type :channel/email
+                                :recipients   [{:type    :notification-recipient/raw-value
+                                                :details {:value email}}]}]}]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :products)))}]
+        (let [handler-id (-> saved-alert :handlers first :id)]
+          (notification.tu/with-channel-fixtures [:channel/email]
+            (testing "A draft cannot sign an unsubscribe link for another user's alert"
+              (let [messages (notification.tu/with-captured-channel-send!
+                               (mt/user-http-request :rasta :post 204 "notification/send"
+                                                     {:payload_type :notification/card
+                                                      :payload      {:card_id card-id :send_condition :has_result}
+                                                      :handlers     [{:id           handler-id
+                                                                      :channel_type :channel/email
+                                                                      :recipients   [{:type    :notification-recipient/raw-value
+                                                                                      :details {:value email}
+                                                                                      :notification_handler_id handler-id}]}]}))
+                    [message] (:channel/email messages)]
+                (is (= [email] (:recipients message)))
+                (is (not (str/includes? (-> message :message first :content) "Unsubscribe")))))
+            (testing "Sending the saved alert still includes its unsubscribe link"
+              (let [messages (notification.tu/with-captured-channel-send!
+                               (mt/user-http-request :crowberto :post 204
+                                                     (format "notification/%d/send" (:id saved-alert))))
+                    [message] (:channel/email messages)]
+                (is (= [email] (:recipients message)))
+                (is (str/includes? (-> message :message first :content)
+                                   (str "notification-handler-id=" handler-id)))))))))))
