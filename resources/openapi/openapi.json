@@ -3330,7 +3330,7 @@
       },
       "metabase-enterprise.data-testing.schema..expectation.empty" : {
         "additionalProperties" : false,
-        "description" : "A check that a SQL query returns no rows. The query runs after the query under test. It may read the output of the\n  query under test, when there is one, and the tables the test has inputs for, as the query under test left them.",
+        "description" : "A check that a SQL query over the output of the query under test returns no rows.",
         "properties" : {
           "name" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
@@ -3821,7 +3821,7 @@
         }, {
           "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..expectation.empty"
         } ],
-        "description" : "A check made after the query under test has run: on its output, when there is one, or on the tables the test has\n  inputs for, as the query under test left them."
+        "description" : "A check on the output of the query under test."
       },
       "metabase-enterprise.data-testing.schema.expectation-result" : {
         "anyOf" : [ {
@@ -3832,7 +3832,7 @@
         "description" : "What one expectation found. Each type owns the schema of its own result, registered under the key\n  named here."
       },
       "metabase-enterprise.data-testing.schema.expectations" : {
-        "description" : "The checks made after the query under test has run, on its output, when there is one, and on the tables the test\n  has inputs for, as the query under test left them. Names must be unique within a test, case-sensitively.",
+        "description" : "The checks run against the output of the query under test. Names must be unique within a test,\n  case-sensitively.",
         "items" : {
           "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.expectation"
         },
@@ -3885,7 +3885,7 @@
         "description" : "An input table of the query under test, replaced with test data."
       },
       "metabase-enterprise.data-testing.schema.inputs" : {
-        "description" : "Test data for the tables the query under test reads or modifies. Every such table needs one, and an input for\n  any other table is refused.",
+        "description" : "Test data for the tables the query under test reads. Every table it reads needs one, and an input for\n  a table it does not read is refused.",
         "items" : {
           "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.input"
         },
@@ -48692,7 +48692,7 @@
         "tags" : [ "/api/ee/card-test" ]
       },
       "post" : {
-        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the card's SQL, or the SQL of an input or of an expectation, is or holds a statement that\n  the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such a\n  statement names.",
+        "description" : "Create a card test. Its expectations read the result of the card's query without remapped columns and without the\n  default row limit. Expectation SQL names that result `{{output}}`, spaces inside the braces allowed; any other\n  `{{...}}` is refused.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  An input that gives rows must declare every column that the card's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.",
         "operationId" : "post-api-ee-card-test",
         "parameters" : [ ],
         "requestBody" : {
@@ -48841,7 +48841,7 @@
     },
     "/api/ee/card-test/{id}/run" : {
       "post" : {
-        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and unrestricted view-data\n  permission on every table of the database of that query, with no row and column security or connection\n  impersonation there.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose\n  query cannot be compiled.",
+        "description" : "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the\n  database of that query.\n\n  A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.\n  A run is refused when the card's result has two columns of one name, since the run stores the result in a table.\n  On a database that ignores case in column names, two names that differ only in case are one name.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)\n  carries none.",
         "operationId" : "post-api-ee-card-test-id-run",
         "parameters" : [ {
           "description" : "value must be an integer greater than zero.",
@@ -57421,7 +57421,7 @@
         "tags" : [ "/api/ee/segment-test" ]
       },
       "post" : {
-        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps\n  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.",
+        "description" : "Create a segment test. Its expectations read the output: the rows of the segment's table that match the segment's\n  filter. Expectation SQL names the output `{{output}}`, spaces inside the braces allowed; any other `{{...}}` is\n  refused. The test needs an input for the segment's table, and one for each table that the filter reads through a\n  foreign key.\n\n  The output has the columns of the segment's table that its input declares. When that input is SQL, the output has\n  every column of the table.\n\n  An input that gives rows must declare every column that the segment's query reads from the input's table: for the\n  segment's table, the output's columns and the filter's; for a table read through a foreign key, every column. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.",
         "operationId" : "post-api-ee-segment-test",
         "parameters" : [ ],
         "requestBody" : {
@@ -57570,7 +57570,7 @@
     },
     "/api/ee/segment-test/{id}/run" : {
       "post" : {
-        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and unrestricted\n  view-data permission on every table of the segment's database, with no row and column security or connection\n  impersonation there.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.\n\n  A run of a test whose segment is archived is refused. A run of a test of a segment whose definition is empty,\n  cannot be read, names no table, or names a table that no longer exists is refused as one whose query cannot be\n  compiled.",
+        "description" : "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query\n  access to the segment's database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,\n  including one that could not be evaluated, which comes back as that expectation's own `:error`.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)\n  carries none.",
         "operationId" : "post-api-ee-segment-test-id-run",
         "parameters" : [ {
           "description" : "value must be an integer greater than zero.",
@@ -58614,7 +58614,7 @@
         "tags" : [ "/api/ee/transform-test" ]
       },
       "post" : {
-        "description" : "Create a transform test.\n\n  An input that gives rows must declare every column that the transform's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.\n\n  A test is refused when the transform's SQL, or the SQL of an input or of an expectation, is or holds a statement\n  that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such\n  a statement names.",
+        "description" : "Create a transform test.\n\n  An input that gives rows must declare every column that the transform's query reads from the input's table. A test\n  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that\n  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or\n  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a\n  declared name that differs from the table's only in case does not match it.",
         "operationId" : "post-api-ee-transform-test",
         "parameters" : [ ],
         "requestBody" : {
@@ -58763,7 +58763,7 @@
     },
     "/api/ee/transform-test/{id}/run" : {
       "post" : {
-        "description" : "Run a transform test. Needs read access to the test and its transform, and unrestricted view-data permission on\n  every table of the transform's source database, with no row and column security or connection impersonation\n  there: a test's inputs and expectations are SQL run on that database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the\n  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is\n  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none.",
+        "description" : "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's\n  source database: a test's inputs and expectations are SQL run on that database.\n\n  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation\n  reports what it found — including one that could not be evaluated, which comes back as that\n  expectation's own `:error` rather than discarding the answers of the others.\n\n  Any other status means the run was refused and nothing meaningful ran; the body then carries the `:error-code`\n  naming which refusal it was, as [[refusing]] describes.",
         "operationId" : "post-api-ee-transform-test-id-run",
         "parameters" : [ {
           "description" : "value must be an integer greater than zero.",
