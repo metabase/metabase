@@ -25,6 +25,9 @@
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
+   [metabase.util.malli.humanize :as mu.humanize]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.match :as match]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -143,6 +146,38 @@
      metabot.scope/agent-sql-run))
   (v2.queries/check-execute-sql-enabled! (message/raw "Saving a native (SQL) query")))
 
+(defn- resolve-inline-query
+  "Resolve and validate an inline query before it becomes a card's dataset_query."
+  [query]
+  (let [query    (ensure-pmbql-type query)
+        ;; Queries read from saved cards already carry types on by-name refs. Only run agent repairs
+        ;; on the shorthand, so a saved definition can round-trip without those rewrites.
+        resolved (if (and (not (:type query))
+                          (not (query-guards/native-query? query))
+                          (match/match-one (:stages query)
+                            [(_tag :guard #{:field "field"})
+                             (opts :guard (and (map? opts)
+                                               (not (or (contains? opts :base-type)
+                                                        (contains? opts "base-type")))))
+                             #'string?] true))
+                   (let [resolved (get-in (v2.queries/execute-representations-query query) [:structured-output :query])]
+                     (when-not (= (:database query) (:database resolved))
+                       (common/throw-teaching-error
+                        (message/msg ["The inline query's database must match the first stage's source."])))
+                     resolved)
+                   (try
+                     (lib-be/normalize-query nil query {:strict? true})
+                     (catch clojure.lang.ExceptionInfo e
+                       (common/throw-teaching-error
+                        (if-let [text (common/exception-message e)]
+                          (message/msg ["Invalid inline query — see learn(\"query-dialect\"). %s"] text)
+                          (message/msg ["Invalid inline query — see learn(\"query-dialect\")."]))))))]
+    (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
+      (common/throw-teaching-error
+       (message/msg ["Invalid inline query. See learn(\"query-dialect\"). %s"]
+                    (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))))
+    resolved))
+
 (defn- resolve-query-source
   "Resolve exactly one query source to a `dataset_query` map. `query_handle` re-runs the
    save-path guards (native allowed); `query` is inline MBQL 5; `native` is built from raw SQL
@@ -172,13 +207,7 @@
         resolved)
 
       query
-      (let [resolved (try
-                       (lib-be/normalize-query nil (ensure-pmbql-type query) {:strict? true})
-                       (catch clojure.lang.ExceptionInfo e
-                         (common/throw-teaching-error
-                          (if-let [text (common/exception-message e)]
-                            (message/msg ["Invalid inline query — see learn(\"query-dialect\"). %s"] text)
-                            (message/msg ["Invalid inline query — see learn(\"query-dialect\")."])))))]
+      (let [resolved (resolve-inline-query query)]
         ;; `native` on the source arg is not the same thing as native in the resolved query: an inline
         ;; `query` can carry a native stage (`ensure-pmbql-type` stamps `:mbql.stage/native` on any stage
         ;; with `:native`), and that stored card is raw SQL a later run_saved_question executes. Gate on

@@ -14,7 +14,7 @@ description: The query dialect execute_query and question_write's `query` accept
 
 Everything — tables, columns, saved questions, models, metrics, measures, segments — is named by **numeric id**, copied from `browse_data` (`list_tables`, `get_fields`), `search`, or `get_content`; never invented. A wrong name errors loudly; a wrong id that exists resolves to the wrong column *silently*. `get_content`'s `definition` include returns this same shape, so a read definition can be edited and sent back.
 
-Loop: author → `execute_query` `validate_only: true` (shape + ids, mints a `query_handle`, runs nothing) → execute → `question_write` with that `query_handle` (saves exactly what ran).
+Call `execute_query` with `validate_only: true` to check the query and get a `query_handle` without running it. Pass the handle to `question_write` to save the query, or pass it to `execute_query` first to see the results.
 
 ## Shape
 
@@ -104,7 +104,7 @@ Ambiguous FK → add `{"source-field": <FK field id on the source table>}` to th
 
 ## Multi-stage
 
-Filter on an aggregation's result in the next stage, by output name:
+Filter on an aggregation's result in the next stage, by output name. Both `execute_query` and inline `question_write` resolve the name against the previous stage's output and fill in the field type from metadata.
 
 ```json
 "stages": [

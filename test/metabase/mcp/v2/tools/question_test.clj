@@ -20,6 +20,7 @@
    [metabase.queries.core :as queries]
    [metabase.test :as mt]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -256,6 +257,41 @@
           (is (int? card-id))
           (is (= "Agent Q" (t2/select-one-fn :name :model/Card :id card-id)))
           (is (= :question (t2/select-one-fn :type :model/Card :id card-id))))))))
+
+(deftest write-inline-query-with-previous-stage-column-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mu/disable-enforcement
+        (let [scopes #{"agent:content:write"}
+              sid    (str (random-uuid))
+              query  {:database (mt/id)
+                      :stages   [{:source-table (mt/id :orders)
+                                  :aggregation  [["count" {"name" "orders"}]]
+                                  :breakout     [["field" {} (mt/id :orders :product_id)]]}
+                                 {:aggregation [["sum" {} ["field" {} "orders"]]]}]}
+              create {:method "create", :name "Sum of order counts", :query query}
+              result (call-tool scopes sid "question_write" create)]
+          (is (not (:isError result)) (-> result :content first :text))
+          (when-not (:isError result)
+            (let [card-id    (:id (payload result))
+                  saved      #(t2/select-one-fn :dataset_query :model/Card :id card-id)
+                  bad-query  (assoc-in query [:stages 1 :aggregation 0 2 2] "unknown_count")]
+              (testing "the saved query is runnable and uses a typed reference"
+                (is (lib/can-run (saved) :question))
+                (is (=? [:field {:base-type :type/Integer} "orders"]
+                        (get-in (saved) [:stages 1 :aggregation 0 2])))
+                (let [run-result (call-tool v2.tu/all-scopes sid "run_saved_question" {:id card-id})]
+                  (is (not (:isError run-result)) (-> run-result :content first :text))))
+              (testing "an unresolved reference is a teaching error on create and update"
+                (let [bad-name "Unknown order count"
+                      update   {:method "update", :id card-id, :query bad-query}
+                      before   (lib/prepare-for-serialization (saved))]
+                  (doseq [args [(assoc create :name bad-name :query bad-query) update]]
+                    (let [bad (call-tool scopes sid "question_write" args)]
+                      (is (:isError bad))
+                      (is (str/includes? (-> bad :content first :text) "unknown_count"))))
+                  (is (zero? (t2/count :model/Card :name bad-name)))
+                  (is (= before (lib/prepare-for-serialization (saved)))))))))))))
 
 (deftest write-result-is-text-only-test
   (testing "GHY-4554: a successful question_write result has no structuredContent, and its text block opens
