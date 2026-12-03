@@ -1,6 +1,5 @@
 (ns metabase.lib.convert
-  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.lib.convert/->legacy-MBQL {:namespaces [metabase.lib.convert]}}}}}}
-  (:refer-clojure :exclude [mapv some select-keys not-empty #?(:clj doseq) #?(:clj for)])
+  (:refer-clojure :exclude [mapv some select-keys not-empty #?(:clj doseq)])
   (:require
    #?@(:cljs [[clojure.data :as data]])
    [clojure.set :as set]
@@ -11,7 +10,6 @@
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.normalize :as mbql.normalize]
    ;; the converter validates against the legacy schema it converts from
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
-   [metabase.lib.convert.metadata-to-legacy :as lib.convert.metadata-to-legacy]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.normalize :as lib.normalize]
@@ -27,7 +25,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [mapv some select-keys not-empty #?(:clj doseq) #?(:clj for)]])
+   [metabase.util.performance :refer [mapv some select-keys not-empty #?(:clj doseq)]])
   #?@(:cljs [(:require-macros [metabase.lib.convert :refer [with-aggregation-list]])]))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
@@ -178,13 +176,13 @@
   [query]
   query)
 
-(def legacy-default-join-alias
+(def ^:private legacy-default-join-alias
   "In legacy MBQL, join `:alias` was optional, and if unspecified, this was the default alias used. In reality all joins
   normally had an explicit `:alias` since the QB would generate one and you generally need one to do useful things
   with the join anyway.
 
   Since the new MBQL 5 schema makes `:alias` required, we'll explicitly add the implicit default when we encounter a
-  join without an alias, and remove it so we can round-trip without changes."
+  join without an alias."
   "__join")
 
 (defn- deduplicate-join-aliases
@@ -471,27 +469,6 @@
            {:query inner-query
             :type  :query})))
 
-(defmulti ->legacy-MBQL
-  "Coerce something to legacy MBQL (the version of MBQL understood by the query processor and Metabase Lib v1) if it's
-  not already legacy MBQL.
-
-  DEPRECATED: conversion of entire queries to legacy MBQL is no longer supported and will be removed in the immediate
-  future. Update your code to use only MBQL 5.
-
-  If you are instead converting a column ref (which we will begrudgingly support for the foreseeable future) update
-  your code to use [[->legacy-MBQL-ref]] instead."
-  {:arglists '([x]), :deprecated "0.64.0"}
-  lib.dispatch/dispatch-value
-  :hierarchy lib.hierarchy/hierarchy)
-
-(mu/defn ->legacy-MBQL-ref :- ::mbql.s/Reference
-  "Convert an MBQL `:field`/`:expression`/`:aggregation` ref to Legacy MBQL. Note that `:aggregation` refs need to
-  UUID => index mapping and thus cannot be converted outside of a [[with-aggregation-list]] context."
-  ;; TODO (Cam 2026-11-16) we should add a schema for this trio of ref types, see my note on
-  ;; `:metabase.lib.schema.ref/ref`.
-  [a-ref :- [:or :mbql.clause/field :mbql.clause/expression :mbql.clause/aggregation]]
-  (->legacy-MBQL a-ref))
-
 (defn- metabase-lib-keyword?
   "Does keyword `k` have a`:lib/`, `:lib.columns/` or a `:metabase.lib.*/` namespace?"
   [k]
@@ -530,272 +507,88 @@
                                   (keys-to-remove k))))))
        not-empty))
 
-(defmulti ^:private aggregation->legacy-MBQL
-  {:arglists '([aggregation-clause])}
-  lib.dispatch/dispatch-value
-  :hierarchy lib.hierarchy/hierarchy)
+(defmulti ^:private ->legacy-MBQL-ref-method
+  "Implementation of [[->legacy-MBQL-ref]] for each type of ref."
+  {:arglists '([a-ref])}
+  lib.dispatch/dispatch-value)
 
-(defmethod aggregation->legacy-MBQL :default
-  [[tag options & args]]
-  (let [inner (into [tag] (map ->legacy-MBQL) args)
-        ;; the default value of the :case or :if expression is in the options
-        ;; in legacy MBQL
-        inner (if (and (#{:case :if} tag) (next args))
-                (conj (pop inner) {:default (peek inner)})
-                inner)]
-    (if-let [aggregation-opts (not-empty (options->legacy-MBQL options))]
-      [:aggregation-options inner aggregation-opts]
-      inner)))
-
-(defmethod aggregation->legacy-MBQL :aggregation
-  [clause]
-  (->legacy-MBQL clause))
-
-(defmethod aggregation->legacy-MBQL :offset
-  [clause]
-  (->legacy-MBQL clause))
-
-(defn- clause-with-options->legacy-MBQL
-  [[tag & args :as clause]]
-  (if-not ((some-fn nil? map?) (first args))
-    ;; probably something like `:dimension` which is not a 'real' MBQL clause
-    clause
-    (let [[options & args] args
-          args             (map ->legacy-MBQL args)]
-      (loop [style (mbql.s/options-style tag), options options]
-        (case style
-          ::mbql.s/options-style.none                   (into [tag] args)
-          ::mbql.s/options-style.mbql5                  (into [tag (or options {})] args)
-          ::mbql.s/options-style.last-always            (-> (into [tag] args)
-                                                            (conj (not-empty (options->legacy-MBQL options))))
-          ::mbql.s/options-style.last-always.snake_case (recur ::mbql.s/options-style.last-always
-                                                               (into (empty options)
-                                                                     (map (fn [[k v]]
-                                                                            [(cond-> k
-                                                                               (simple-keyword? k) u/->snake_case_en)
-                                                                             v]))
-                                                                     (options->legacy-MBQL options)))
-          ::mbql.s/options-style.last-unless-empty      (let [options (options->legacy-MBQL options)]
-                                                          (cond-> (into [tag] args)
-                                                            (seq options)
-                                                            (conj options)))
-          ::mbql.s/options-style.𝕨𝕚𝕝𝕕                   (if (> (count args) 2)
-                                                              (recur ::mbql.s/options-style.mbql5 (options->legacy-MBQL options))
-                                                              (recur ::mbql.s/options-style.last-unless-empty options)))))))
-
-(defmethod ->legacy-MBQL :default
-  [x]
-  (cond
-    (and (vector? x)
-         (keyword? (first x))) (clause-with-options->legacy-MBQL x)
-    (map? x)                   (-> x
-                                   disqualify
-                                   (update-vals ->legacy-MBQL))
-    :else x))
-
-(doseq [tag [::aggregation ::expression]]
-  (lib.hierarchy/derive tag ::aggregation-or-expression))
-
-(doseq [tag [:count :avg :count-where :distinct :distinct-where
-             :max :median :min :percentile
-             :share :stddev :sum :sum-where
-             :cum-sum :cum-count]]
-  (lib.hierarchy/derive tag ::aggregation))
-
-(doseq [tag [:+ :- :* :/
-             :case :if :coalesce
-             :abs :log :exp :sqrt :ceil :floor :round :power :interval
-             :relative-datetime :time :absolute-datetime :now :convert-timezone
-             :get-week :get-year :get-month :get-day :get-hour
-             :get-minute :get-second :get-quarter
-             :datetime-add :datetime-subtract :date
-             :concat :substring :replace :regex-match-first :split-part :collate
-             :length :trim :ltrim :rtrim :upper :lower :text :integer :today]]
-  (lib.hierarchy/derive tag ::expression))
-
-;; TODO: aggregation->legacy-MBQL can wrap things in :aggregation-options which only makes sense for aggregations, so
-;; why should expression go through that as well?
-(defmethod ->legacy-MBQL ::aggregation-or-expression
-  [input]
-  (aggregation->legacy-MBQL input))
-
-;;; TODO (Cam 7/29/25) -- consider moving into [[lib.convert.metadata-to-legacy]]
-(defn- stage-metadata->legacy-metadata [stage-metadata]
-  (mapv lib.convert.metadata-to-legacy/lib-metadata-column->legacy-metadata-column
-        (:columns stage-metadata)))
-
-(mu/defn- chain-stages
-  ([stages :- [:sequential ::lib.util/query-like]]
-   (chain-stages stages nil))
-
-  ([stages                                                 :- [:sequential ::lib.util/query-like]
-    {:keys [top-level?], :or {top-level? true}, :as _opts} :- [:maybe
-                                                               [:map {:closed true}
-                                                                [:top-level? [:maybe :boolean]]]]]
-   ;; :source-metadata aka :lib/stage-metadata is handled differently in the two formats.
-   ;; In legacy, an inner query might have both :source-query, and :source-metadata giving the metadata for that nested
-   ;; :source-query.
-   ;; In MBQL 5, the :lib/stage-metadata is attached to the same stage it applies to.
-   ;; So when chaining MBQL 5 stages back into legacy form, if stage n has :lib/stage-metadata, stage n+1 needs
-   ;; :source-metadata attached.
-   (let [inner-query (first (reduce (fn [[inner stage-metadata] stage]
-                                      [(cond-> (->legacy-MBQL stage)
-                                         inner          (assoc :source-query inner)
-                                         stage-metadata (assoc :source-metadata (stage-metadata->legacy-metadata stage-metadata)))
-                                       ;; Get the :lib/stage-metadata off the original MBQL 5 stage, not the converted one.
-                                       (:lib/stage-metadata stage)])
-                                    nil
-                                    stages))]
-     (cond-> inner-query
-       ;; If this is a native query, inner query will be used like:
-       ;;
-       ;;    {:type :native :native #_inner-query {:query ...}}
-       ;;
-       ;; only applies to the top level!
-       (and top-level? (:native inner-query)) (set/rename-keys {:native :query})))))
-
-(defmethod ->legacy-MBQL :dispatch-type/map [m]
-  (if (and (:database m)
-           (#{:query :native} (:type m)))
-    ;; already a legacy query
-    m
-    (into {}
-          (comp (disqualify)
-                (map (fn [[k v]]
-                       [k (->legacy-MBQL v)])))
-          m)))
-
-(defmethod ->legacy-MBQL :aggregation [[_ opts agg-uuid :as ag]]
-  (if (map? opts)
-    (try
-      (let [opts     (options->legacy-MBQL opts)
-            base-agg [:aggregation (get-or-throw! *mbql5-uuid->legacy-index* agg-uuid)]]
-        (if (seq opts)
-          (conj base-agg opts)
-          base-agg))
-      (catch #?(:clj Throwable :cljs :default) e
-        (throw (ex-info (lib.util/format "Error converting aggregation reference to MBQL 5: %s" (ex-message e))
-                        {:ref ag}
-                        e))))
-    ;; Our conversion is a bit too aggressive and we're hitting legacy refs like [:aggregation 0] inside
-    ;; source_metadata that are only used for legacy and thus can be ignored
-    ag))
-
-(defmethod ->legacy-MBQL :dispatch-type/sequential [xs]
-  (mapv ->legacy-MBQL xs))
-
-(defmethod ->legacy-MBQL :field [[_ opts id]]
+(defmethod ->legacy-MBQL-ref-method :field
+  [[_tag opts id-or-name]]
   ;; Fields are not like the normal clauses - they need that options field even if it's null.
   ;; TODO: Sometimes the given field is in the legacy order - that seems wrong.
-  (let [[opts id]        (if ((some-fn nil? map?) opts)
-                           [opts id]
-                           [id opts])
-        ensure-base-type (fn [[tag field-name legacy-opts, :as _legacy-ref]]
-                           [tag field-name (merge (select-keys opts [:base-type]) legacy-opts)])
-        legacy-ref       (clause-with-options->legacy-MBQL [:field opts id])]
-    (cond-> legacy-ref
-      (string? id) ensure-base-type)))
+  (let [[opts id-or-name] (if ((some-fn nil? map?) opts)
+                            [opts id-or-name]
+                            [id-or-name opts])
+        legacy-opts       (options->legacy-MBQL opts)]
+    [:field id-or-name (if (string? id-or-name)
+                         ;; a ref that uses a column name keeps its `:base-type`, even
+                         ;; when [[options->legacy-MBQL]] removed it.
+                         (merge (select-keys opts [:base-type]) legacy-opts)
+                         legacy-opts)]))
 
-(defn- update-list->legacy-boolean-expression
-  [m mbql5-key legacy-key]
-  (cond-> m
-    (= (count (get m mbql5-key)) 1) (m/update-existing mbql5-key (comp ->legacy-MBQL first))
-    (> (count (get m mbql5-key)) 1) (m/update-existing mbql5-key #(into [:and] (map ->legacy-MBQL) %))
-    :always (set/rename-keys {mbql5-key legacy-key})))
+(defmethod ->legacy-MBQL-ref-method :expression
+  [[_tag opts expression-name :as a-ref]]
+  (if-not ((some-fn nil? map?) opts)
+    ;; already a legacy ref like `[:expression "name"]`
+    a-ref
+    (let [legacy-opts (options->legacy-MBQL opts)]
+      (cond-> [:expression expression-name]
+        legacy-opts (conj legacy-opts)))))
 
-(defmethod ->legacy-MBQL :mbql/join [join]
-  (let [base     (cond-> (disqualify join)
-                   (and *clean-query*
-                        (:alias join)
-                        (str/starts-with? (:alias join) legacy-default-join-alias)
-                        ;; added by [[metabase.query-processor.middleware.resolve-joins]]
-                        (not (:qp/keep-default-join-alias join)))
-                   (dissoc :alias))
-        metadata (:lib/stage-metadata (last (:stages join)))]
-    (merge (-> base
-               (dissoc :stages :conditions)
-               (update-vals ->legacy-MBQL))
-           (-> base
-               (select-keys [:conditions])
-               (update-list->legacy-boolean-expression :conditions :condition))
-           (when (seq (:columns metadata))
-             {:source-metadata (stage-metadata->legacy-metadata metadata)})
-           (let [inner-query (chain-stages
-                              (:stages base)
-                              {:top-level? false})]
-             ;; if [[chain-stages]] returns any additional keys like `:filter` at the top-level then we need to wrap
-             ;; it all in `:source-query` (QUE-1566, QUE-1603)
-             (if (seq (set/difference (set (keys inner-query)) #{:source-table :source-query :source-metadata}))
-               {:source-query inner-query}
-               inner-query)))))
+(defmethod ->legacy-MBQL-ref-method :aggregation
+  [[_tag opts ag-uuid :as a-ref]]
+  (if-not (map? opts)
+    ;; already a legacy ref like `[:aggregation 0]`
+    a-ref
+    (try
+      (let [legacy-opts (options->legacy-MBQL opts)]
+        (cond-> [:aggregation (get-or-throw! *mbql5-uuid->legacy-index* ag-uuid)]
+          legacy-opts (conj legacy-opts)))
+      (catch #?(:clj Throwable :cljs :default) e
+        (throw (ex-info (lib.util/format "Error converting aggregation reference to legacy MBQL: %s" (ex-message e))
+                        {:ref a-ref}
+                        e))))))
 
-(defn- source-card->legacy-source-table
-  "If a MBQL 5 query stage has `:source-card` convert it to legacy-style `:source-table \"card__<id>\"`."
-  [stage]
-  (if-let [source-card-id (:source-card stage)]
-    (-> stage
-        (dissoc :source-card)
-        (assoc :source-table (str "card__" source-card-id)))
-    stage))
+(mu/defn ->legacy-MBQL-ref :- ::mbql.s/Reference
+  "Convert an MBQL `:field`/`:expression`/`:aggregation` ref to Legacy MBQL. Note that `:aggregation` refs need to
+  UUID => index mapping and thus cannot be converted outside of a [[with-aggregation-list]] context."
+  ;; TODO (Cam 2026-11-16) we should add a schema for this trio of ref types, see my note on
+  ;; `:metabase.lib.schema.ref/ref`.
+  [a-ref :- [:or :mbql.clause/field :mbql.clause/expression :mbql.clause/aggregation]]
+  (->legacy-MBQL-ref-method a-ref))
 
-(defn- stage-expressions->legacy-MBQL [expressions]
-  (into {}
-        (for [expression expressions
-              :let [legacy-clause (->legacy-MBQL expression)]]
-          [(lib.util/expression-name expression)
-           ;; there's no way to add an options map to arbitrary clauses like `[:abs ...]` in legacy in `:expressions`
-           ;; -- in `:aggregation` we can wrap it in `:aggregation-options` but this is not allowed here. We'll just
-           ;; have to toss the extra info.
-           (if (#{:aggregation-options} (first legacy-clause))
-             (second legacy-clause)
-             legacy-clause)])))
+(mr/def ::legacy-native-query
+  "A native query in the legacy MBQL shape, as returned by [[->legacy-native-query]]. Not closed: it keeps the other
+  keys of the MBQL 5 query and of its native stage."
+  [:map
+   [:type   [:= :native]]
+   [:native [:map
+             [:query {:optional true} ::lib.schema/driver-native-query]]]])
 
-(defmethod ->legacy-MBQL :mbql.stage/mbql
-  [stage]
-  (metabase.lib.convert/with-aggregation-list (:aggregation stage)
-    (reduce #(m/update-existing %1 %2 ->legacy-MBQL)
-            (-> stage
-                disqualify
-                source-card->legacy-source-table
-                (m/update-existing :aggregation #(mapv aggregation->legacy-MBQL %))
-                (m/update-existing :breakout #(mapv ->legacy-MBQL %))
-                (m/update-existing :expressions stage-expressions->legacy-MBQL)
-                (update-list->legacy-boolean-expression :filters :filter))
-            (disj stage-keys :aggregation :breakout :filters :expressions))))
+(mu/defn ->legacy-native-query :- ::legacy-native-query
+  "Convert a native-only MBQL 5 `query` to the legacy MBQL native query shape, so a driver that does not yet support
+  `:mbql-5-native-query-execution` can execute it:
 
-(defmethod ->legacy-MBQL :mbql.stage/native [stage]
-  (-> stage
-      disqualify
-      (update-vals ->legacy-MBQL)
-      ;; a native stage becomes
-      ;;
-      ;;    {:native "SELECT ..."}
-      ;;
-      ;; IF it is used as a source query. If it's a top-level inner query it's
-      ;;
-      ;;    {:database 1, :type :native, :native {:query "SELECT ..."}}
-      (set/rename-keys {:query :native})))
+    {:lib/type :mbql/query
+     :database 1
+     :stages   [{:lib/type :mbql.stage/native, :native \"SELECT * FROM table WHERE id = ?\", :params [1]}]}
+    =>
+    {:database 1
+     :type     :native
+     :native   {:query \"SELECT * FROM table WHERE id = ?\", :params [1]}}
 
-(defmethod ->legacy-MBQL :mbql/query [query]
-  (try
-    (let [base        (merge (disqualify (dissoc query :info))
-                             (select-keys query [:info]))
-          parameters  (:parameters base)
-          inner-query (chain-stages (:stages base))
-          query-type  (if (-> query :stages last :lib/type (= :mbql.stage/native))
-                        :native
-                        :query)]
-      (lib.normalize/normalize ::mbql.s/Query
-                               (merge (dissoc base :stages :parameters :lib.convert/converted?)
-                                      (cond-> {:type query-type}
-                                        (seq inner-query) (assoc query-type inner-query)
-                                        (seq parameters)  (assoc :parameters parameters)))
-                               ;; MBQL 5 has no raw-int Field IDs, so any raw int here is a literal
-                               {:legacy-int-field-ids? false}))
-    (catch #?(:clj Throwable :cljs :default) e
-      (throw (ex-info (lib.util/format "Error converting MBQL 5 query to legacy MBQL query: %s" (ex-message e))
-                      {:query query}
-                      e)))))
+  Only the shape changes. `:lib/` keys are dropped, and every other key of the query and of its stage is kept as it
+  is, so nothing inside them is converted to legacy MBQL.
+
+  DEPRECATED: this exists only so the Query Processor can execute queries with those drivers. It will be removed once
+  every driver is required to execute MBQL 5 native queries directly. Do not use it for anything else."
+  {:deprecated "0.66.0"}
+  [query :- ::lib.schema/native-only-query]
+  (let [[stage] (:stages query)]
+    (-> (disqualify query)
+        (dissoc :stages :lib.convert/converted?)
+        (assoc :type   :native
+               :native (set/rename-keys (disqualify stage) {:native :query})))))
 
 ;; TODO: Look into whether this function can be refactored away - it's called from several places but I (Braden) think
 ;; legacy refs shouldn't make it out of `lib.js`.

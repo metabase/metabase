@@ -7,11 +7,13 @@ import {
   setupRemoteSyncEndpoints,
   setupRemoteSyncSettingsEndpoint,
   setupRemoteSyncSettingsEndpointError,
+  setupRootCollectionItemsEndpoint,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { useGetSettingsQuery } from "metabase/settings";
 import type {
   CollectionItem,
   RemoteSyncTaskId,
@@ -27,6 +29,7 @@ import {
   createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockSettingDefinition,
   createMockSettings,
+  createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -47,6 +50,18 @@ const SALES = createMockCollectionItem({
   id: 30,
   name: "Sales",
   model: "collection",
+});
+const SECOND_TENANT_COLLECTION = createMockCollectionItem({
+  id: 40,
+  name: "Second Tenant Collection",
+  model: "collection",
+  namespace: "shared-tenant-collection",
+});
+const SYNCABLE_TENANT_COLLECTION = createMockCollectionItem({
+  id: 50,
+  name: "Syncable Tenant Collection",
+  model: "collection",
+  namespace: "shared-tenant-collection",
 });
 const UNSYNCED_DEPENDENCIES_ERROR =
   createMockRemoteSyncUnsyncedDependenciesErrorData({
@@ -79,27 +94,38 @@ type SetupOpts = {
   url?: string;
   syncType?: RemoteSyncType;
   collections?: CollectionItem[];
+  tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
-  settingsError?: RemoteSyncUnsyncedDependenciesErrorData;
+  settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
 };
+
+// The app subscribes to the session properties at its root, so they refetch
+// once a mutation invalidates them.
+function SessionPropertiesSubscription() {
+  useGetSettingsQuery();
+  return null;
+}
 
 function setup({
   isEnabled = false,
   url = "",
   syncType = "read-write",
   collections = [LIBRARY, MARKETING],
+  tenantCollections,
   settingsTaskId,
   settingsError,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
+    "use-tenants": tenantCollections != null,
     "remote-sync-enabled": isEnabled,
     "remote-sync-url": url,
     "remote-sync-type": syncType,
     "remote-sync-branch": isEnabled ? "main" : null,
   });
   const onSaved = jest.fn<void, []>();
+  let serverSettings = settings;
 
-  setupPropertiesEndpoints(settings);
+  setupPropertiesEndpoints(() => serverSettings);
   setupSettingsEndpoints(
     (
       [
@@ -111,19 +137,37 @@ function setup({
       ] as const
     ).map((key) => createMockSettingDefinition({ key, value: settings[key] })),
   );
-  setupCollectionItemsEndpoint({
-    collection: { id: "root" },
-    collectionItems: collections,
-  });
-  setupRemoteSyncEndpoints({ settingsTaskId });
+  if (tenantCollections != null) {
+    setupRootCollectionItemsEndpoint({
+      rootCollectionItems: collections,
+      tenantRootItems: tenantCollections,
+    });
+  } else {
+    setupCollectionItemsEndpoint({
+      collection: { id: "root" },
+      collectionItems: collections,
+    });
+  }
+  setupRemoteSyncEndpoints();
   if (settingsError != null) {
     setupRemoteSyncSettingsEndpointError(settingsError);
+  } else {
+    setupRemoteSyncSettingsEndpoint(() => {
+      serverSettings = { ...serverSettings, "remote-sync-enabled": true };
+      return createMockUpdateRemoteSyncSettingsResponse(
+        settingsTaskId != null ? { task_id: settingsTaskId } : {},
+      );
+    });
   }
 
   renderWithProviders(
-    <SettingsForm triggeredFrom="admin-settings" onSaved={onSaved} />,
+    <>
+      <SessionPropertiesSubscription />
+      <SettingsForm triggeredFrom="admin-settings" onSaved={onSaved} />
+    </>,
     {
       withRouter: true,
+      withUndos: true,
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: true }),
         settings: mockSettings(settings),
@@ -161,6 +205,12 @@ describe("SettingsForm", () => {
     );
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText("Remote sync settings saved"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Save changes" }),
+    ).toBeInTheDocument();
     expect(await getSettingsRequestBody()).toEqual({
       "remote-sync-url": "https://github.com/acme/metabase.git",
       "remote-sync-type": "read-write",
@@ -168,6 +218,69 @@ describe("SettingsForm", () => {
       "remote-sync-auto-import": false,
       collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
+  });
+
+  it("sets up read-write sync after switching back from read-only", async () => {
+    const { onSaved } = setup();
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      "https://github.com/acme/metabase.git",
+    );
+    await userEvent.click(screen.getByLabelText("Read-only"));
+    await userEvent.click(screen.getByLabelText("Read-write"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up remote sync" }),
+    );
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "remote-sync-type": "read-write",
+    });
+  });
+
+  it("disables setup until a repository URL is given (metabase#65653)", async () => {
+    setup();
+
+    const setUpButton = await screen.findByRole("button", {
+      name: "Set up remote sync",
+    });
+    expect(setUpButton).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText("Branch"), "develop");
+    expect(setUpButton).toBeDisabled();
+
+    await userEvent.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/acme/metabase.git",
+    );
+    expect(setUpButton).toBeEnabled();
+  });
+
+  it("shows the error when the repository can't be reached", async () => {
+    const { onSaved } = setup({
+      settingsError: "Couldn't reach the repository",
+    });
+
+    await userEvent.type(
+      await screen.findByLabelText("Repository URL"),
+      "file:///tmp/no-such-repository/.git",
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Set up remote sync" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't reach the repository",
+    );
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "remote-sync-url": "file:///tmp/no-such-repository/.git",
+    });
+    expect(
+      screen.queryByText("Remote sync settings saved"),
+    ).not.toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it("pulls read-only instances once saved and shows pull progress", async () => {
@@ -195,6 +308,32 @@ describe("SettingsForm", () => {
     expect(await getSettingsRequestBody()).toMatchObject({
       "remote-sync-type": "read-only",
       collections: null,
+    });
+  });
+
+  it("lists shared tenant collections and syncs the chosen ones", async () => {
+    const { onSaved } = setup({
+      isEnabled: true,
+      url: "https://github.com/acme/metabase.git",
+      collections: [{ ...LIBRARY, is_remote_synced: true }, MARKETING],
+      tenantCollections: [SECOND_TENANT_COLLECTION, SYNCABLE_TENANT_COLLECTION],
+    });
+
+    expect(
+      await screen.findByText("Shared tenant collections to sync"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "Second Tenant Collection" }),
+    ).not.toBeChecked();
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Syncable Tenant Collection" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const body = await getSettingsRequestBody();
+    expect(body.collections).toEqual({
+      [SYNCABLE_TENANT_COLLECTION.id]: true,
     });
   });
 

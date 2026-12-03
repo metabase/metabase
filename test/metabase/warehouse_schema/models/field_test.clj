@@ -469,11 +469,11 @@
   (testing "settings another writer inserts between the read and the insert are updated, not duplicated"
     (mt/with-temp [:model/Field {field-id :id :as field} {}]
       (t2/insert! :model/FieldUserSettings {:field_id field-id :description "Other Writer"})
-      (let [reads (atom 0)
-            read  (mt/original-fn #'warehouse-schema.db/field-user-settings)]
+      (let [reads    (atom 0)
+            original (mt/original-fn #'warehouse-schema.db/field-user-settings)]
         (mt/with-dynamic-fn-redefs [warehouse-schema.db/field-user-settings (fn [id]
                                                                               (when (> (swap! reads inc) 1)
-                                                                                (read id)))]
+                                                                                (original id)))]
           (field-user-settings/upsert-field-user-settings! field {:display_name "User Name"})))
       (is (=? [{:description "Other Writer" :display_name "User Name"}]
               (t2/select :model/FieldUserSettings :field_id field-id)))

@@ -7,6 +7,7 @@
    [metabase.metabot.models.metabot-tool-call :as metabot-tool-call]
    [metabase.metabot.persistence :as metabot.persistence]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.tracing.core :as tracing]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -28,8 +29,8 @@
     (and (string? s) (> (count s) limit)) (subs 0 limit)))
 
 (defenterprise record-llm-call-start!
-  "Record the start of attempt number `attempt` of the LLM call that `tracking-opts` describes. Returns the id of the
-  MetabotLlmCall, or nil when the insert failed."
+  "Record the start of attempt number `attempt` of the LLM call that `tracking-opts` describes, with the trace of the
+  calling thread. Returns the id of the MetabotLlmCall, or nil when the insert failed."
   :feature :none
   [{:keys [message-id session-id request-id source tag profile-id provider model iteration]} attempt]
   (logging-failure "record the start of an LLM call"
@@ -45,7 +46,8 @@
                                   :iteration       iteration
                                   :attempt         attempt
                                   :started_at      (t/offset-date-time)
-                                  :status          "running"}])))))
+                                  :status          "running"
+                                  :trace_id        (tracing/current-trace-id)}])))))
 
 (defenterprise record-llm-call-end!
   "Record the end of the MetabotLlmCall with `llm-call-id`."
@@ -82,7 +84,7 @@
   "Record the end of the MetabotToolCall with `tool-call-record-id`. A call that returned stores its output trimmed as
   the tool part in `metabot_message.data`, and a failed one the error text of that part."
   :feature :none
-  [tool-call-record-id {:keys [status started-at result error-class]}]
+  [tool-call-record-id {:keys [status started-at result error-class trace-id]}]
   (when tool-call-record-id
     (logging-failure "record the end of a tool call"
                      (let [error  (when (map? result) (:error result))
@@ -92,6 +94,7 @@
                                   :finished_at (t/offset-date-time)
                                   :status      status}
                            started-at     (assoc :started_at started-at)
+                           trace-id       (assoc :trace_id trace-id)
                            error-class    (assoc :error_class (limited error-class 255))
                            (:class error) (assoc :error_class (name (:class error)))
                            (= "ok" status) (assoc :output (metabot.persistence/tool-result->storable-output result))
