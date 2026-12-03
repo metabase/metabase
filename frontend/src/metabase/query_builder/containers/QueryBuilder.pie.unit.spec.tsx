@@ -848,6 +848,12 @@ describe("QueryBuilder > pie chart", () => {
     await changeRowLimit(2, 4);
     await expectLegendTitles(["Doohickey", "Katget", "Gizmo", "Woooget"]);
     getSectorWithFill(await getChart(), "#509EE3");
+    expect(
+      within(within(getLegend()).getByTestId("legend-item-Woooget")).getByRole(
+        "button",
+        { name: "Hide series" },
+      ),
+    ).toHaveStyle({ "--legend-dot-color": "#509EE3" });
   });
 
   it("should allow the user to edit rings", async () => {
@@ -1051,7 +1057,7 @@ describe("QueryBuilder > pie chart", () => {
     await openSettingsSidebar();
 
     expect(
-      within(getSettingsSidebar()).getByTestId("draggable-item-January 2028"),
+      within(getSettingsSidebar()).getByText("January 2028"),
     ).toBeInTheDocument();
     expect(
       within(getSettingsSidebar()).queryByText(/2028-01-01/),
@@ -1134,7 +1140,7 @@ describe("QueryBuilder > pie chart", () => {
 
       await openSettingsSidebar();
       expect(
-        within(getSettingsSidebar()).getByTestId("draggable-item-Gizmo"),
+        within(getSettingsSidebar()).getByText("Gizmo"),
       ).toBeInTheDocument();
     });
   });
