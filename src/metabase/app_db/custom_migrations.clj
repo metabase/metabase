@@ -2351,3 +2351,16 @@
     (t2/query {:update :dashboardcard_series
                :set    {:position position}
                :where  [:= :id id]})))
+
+(defn- postgres-init-sql-outside-public
+  "The Postgres init SQL of `v00.00-000` with its `public` schema qualifiers removed, so it creates everything in
+  the current schema."
+  ^String []
+  (-> (slurp (io/resource "migrations/initialization/metabase_postgres.sql"))
+      (str/replace "CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;" "CREATE EXTENSION IF NOT EXISTS citext;")
+      (str/replace #"(?<![A-Za-z0-9_])public\." "")))
+
+(define-migration InitializePostgresOutsidePublic
+  (t2/with-connection [^java.sql.Connection conn]
+    (with-open [stmt (.createStatement conn)]
+      (.execute stmt (postgres-init-sql-outside-public)))))

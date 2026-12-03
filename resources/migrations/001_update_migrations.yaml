@@ -1,12 +1,28 @@
 databaseChangeLog:
   - objectQuotingStrategy: QUOTE_ALL_OBJECTS
 
+  # Ahead of v00.00-000, whose init SQL names `public`: once this creates core_user, v00.00-000 is marked ran.
+  - changeSet:
+      id: ul4pl3
+      author: bronsa
+      comment: Initialize a fresh Postgres app DB in a schema other than public (GDGT-3496)
+      dbms: postgresql
+      preConditions:
+        - onFail: MARK_RAN
+        - not:
+          - tableExists:
+              tableName: core_user
+        - sqlCheck:
+            expectedResult: 1
+            sql: SELECT count(*) FROM (SELECT current_schema() AS s) t WHERE s <> 'public'
+      changes:
+        - customChange:
+            class: "metabase.app_db.custom_migrations.InitializePostgresOutsidePublic"
+      rollback: # nothing to undo, like v00.00-000
+
   - changeSet:
       id: v00.00-000
-      validCheckSum:
-        - 8:a59595109e74e7a2678a1b0dfd25f74a
-        # before the init SQL dropped its `public.` qualifiers (GDGT-3496)
-        - 9:e346841fa1cd9d142e1237b37fdc8a20
+      validCheckSum: 8:a59595109e74e7a2678a1b0dfd25f74a
       author: qnkhuat
       comment: Initialze metabase
       preConditions:
