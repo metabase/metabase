@@ -19,16 +19,13 @@ const getNodeNextToCaret = (editor: Editor, isBackward: boolean) => {
   return selection.empty && node && !node.isText ? node : null;
 };
 
-const jumpOverThen = (editor: Editor, isBackward: boolean) =>
-  moveCaretPast(editor, editor.state.selection.from, isBackward);
-
 const deleteNextToCaret = (editor: Editor, isBackward: boolean) => {
   const node = getNodeNextToCaret(editor, isBackward);
   if (!node) {
     return false;
   }
   if (isThenNode(node)) {
-    return jumpOverThen(editor, isBackward);
+    return moveCaretPast(editor, editor.state.selection.from, isBackward);
   }
   const { doc, selection } = editor.state;
   const from = isBackward ? selection.from - node.nodeSize : selection.from;

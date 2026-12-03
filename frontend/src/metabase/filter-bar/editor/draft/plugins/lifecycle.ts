@@ -65,7 +65,7 @@ const createTyping = (editor: Editor) =>
 const isEmptyDraft = (draft: DraftNode) =>
   !hasParts(draft) && draft.textContent === "";
 
-const removeLeftDrafts = (transaction: Transaction) => {
+const removeLeftoverDrafts = (transaction: Transaction) => {
   const caretDraft = findDraftAt(transaction.selection.$from);
   const drafts = findDrafts(transaction.doc).filter(
     ({ node, pos }) => pos !== caretDraft?.pos || isEmptyDraft(node),
@@ -98,7 +98,7 @@ export const createDraftLifecycle = () =>
             const isChanged = transactions.some(
               ({ docChanged, selectionSet }) => docChanged || selectionSet,
             );
-            return isChanged ? removeLeftDrafts(state.tr) : null;
+            return isChanged ? removeLeftoverDrafts(state.tr) : null;
           },
         }),
       ];

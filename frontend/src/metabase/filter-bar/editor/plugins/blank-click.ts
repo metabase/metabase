@@ -25,17 +25,16 @@ const placeCaretFromBlank = (view: EditorView, event: MouseEvent) => {
   return true;
 };
 
-const createBlankClickPlugin = () =>
-  new Plugin({
-    props: {
-      handleDOMEvents: {
-        mousedown: placeCaretFromBlank,
-      },
-    },
-  });
-
 export const createBlankClick = () =>
   Extension.create({
     name: "blankClick",
-    addProseMirrorPlugins: () => [createBlankClickPlugin()],
+    addProseMirrorPlugins: () => [
+      new Plugin({
+        props: {
+          handleDOMEvents: {
+            mousedown: placeCaretFromBlank,
+          },
+        },
+      }),
+    ],
   });
