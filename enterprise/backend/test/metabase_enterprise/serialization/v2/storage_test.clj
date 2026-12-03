@@ -142,6 +142,21 @@
                        (update :visibility_type keyword)
                        (update :base_type       keyword))))))))))
 
+(deftest windows-reserved-name-test
+  (testing "Exported names are valid on Windows: no reserved device names, like CON or AUX, and no trailing dots"
+    (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+      (mt/with-empty-h2-app-db!
+        (ts/with-temp-dpc [:model/Collection _ {:name "Aux"}
+                           :model/Collection _ {:name "con.backup"}
+                           :model/Collection _ {:name "Inc."}
+                           :model/Collection _ {:name "Regular"}]
+          (storage/store! (into [] (extract/extract {})) (storage.files/file-writer dump-dir))
+          (is (= #{["main" "aux_.yaml"]
+                   ["main" "con_.backup.yaml"]
+                   ["main" "inc_.yaml"]
+                   ["main" "regular.yaml"]}
+                 (file-set (io/file dump-dir "collections")))))))))
+
 (deftest field-data-sensitivity-yaml-test
   (ts/with-random-dump-dir [dump-dir "serdesv2-"]
     (mt/with-empty-h2-app-db!
