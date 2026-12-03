@@ -85,14 +85,23 @@
   ;; the strict schemas type that argument with `null`, which it leaves alone.
   #{"claude" "codex" "cursor" "zed"})
 
+(def ^:private copilot-studio-client-names
+  "Lowercased `clientInfo.name`s that Copilot Studio initializes with: \"mcs\" for classic agents, the other two for
+  agents from its newer builder."
+  ;; Matched whole, since they are not distinctive enough to match as words of a longer name.
+  ;; Classic agents ask the user for every required argument they can't fill. Copilot Studio truncates any agent's
+  ;; input schema at a type array, such as the `["object", "null"]` the strict schemas give `execute_query`'s `query`,
+  ;; according to its MCP known issues.
+  #{"mcs" "mcptoolslistclient" "agenticloop"})
+
 (defn- standard-input-schema-client?
-  "True when `client-name`, from the `initialize` handshake, names a client known to read the standard input schemas.
+  "True when `client-name`, from the `initialize` handshake, names a client that should get the standard input schemas:
+  one known to read them, or a Copilot Studio agent, which breaks on the strict ones.
   Every other client gets the OpenAI strict ones."
   [client-name]
-  ;; Copilot Studio initializes as "mcs" and asks the user for every required argument it can't fill.
   (boolean (when (string? client-name)
              (let [client-name (u/lower-case-en client-name)]
-               (or (= "mcs" client-name)
+               (or (copilot-studio-client-names client-name)
                    ;; whole words only, so `zed` doesn't match inside "standardized"
                    (some standard-input-schema-client-names (str/split client-name #"[^a-z0-9]+")))))))
 
