@@ -12,7 +12,7 @@ import { getDocsUrl } from "metabase/selectors/settings";
 export const UpsellWhitelabel = ({ location }: { location: string }) => {
   const isWhitelabeled = useHasTokenFeature("whitelabel");
   const campaign = "whitelabel";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "whitelabel",
@@ -40,10 +40,9 @@ export const UpsellWhitelabel = ({ location }: { location: string }) => {
       title={t`Make Metabase look like you`}
       campaign={campaign}
       buttonText={t`Try for free`}
-      url={cta.url}
+      upsellAction={upsellAction}
       location={location}
       illustrationSrc={upsellWhitelabelImage}
-      onClick={cta.onClick}
     >
       {t`Customize your internal or customer-facing analytics with your brand name, logo, colors, font and more, and hide giveaway Metabase elements.`}
       <ExternalLink className={S.SecondaryCTALink} href={url}>

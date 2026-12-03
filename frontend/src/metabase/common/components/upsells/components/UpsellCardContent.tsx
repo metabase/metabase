@@ -2,7 +2,10 @@ import { useEffect } from "react";
 import { t } from "ttag";
 
 import { useCheckTrialAvailableQuery } from "metabase/api/cloud-proxy";
-import { UpsellCta } from "metabase/common/components/upsells/components/UpsellCta";
+import {
+  type UpsellAction,
+  UpsellCta,
+} from "metabase/common/components/upsells/components/UpsellCta";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import {
   trackUpsellClicked,
@@ -40,8 +43,7 @@ export const UpsellCardContent = ({
   description,
   bulletPoints,
   image,
-  upgradeOnClick,
-  upgradeUrl,
+  upsellAction,
   variant = "image-card",
 }: UpsellCardContentProps) => {
   const isHosted = useSetting("is-hosted?");
@@ -70,8 +72,7 @@ export const UpsellCardContent = ({
                 title={title}
                 description={description}
                 bulletPoints={bulletPoints}
-                upgradeOnClick={upgradeOnClick}
-                upgradeUrl={upgradeUrl}
+                upsellAction={upsellAction}
                 isTrialAvailable={isTrialAvailable}
               />
             </Flex>
@@ -95,8 +96,7 @@ export const UpsellCardContent = ({
             title={title}
             description={description}
             bulletPoints={bulletPoints}
-            upgradeOnClick={upgradeOnClick}
-            upgradeUrl={upgradeUrl}
+            upsellAction={upsellAction}
             isTrialAvailable={isTrialAvailable}
           />
         </Box>
@@ -125,8 +125,7 @@ type UpsellCardLeftColumnContentProps = {
   title: string;
   description: string;
   bulletPoints?: string[];
-  upgradeOnClick?: () => void;
-  upgradeUrl?: string;
+  upsellAction: UpsellAction;
 };
 
 const UpsellCardLeftColumnContent = ({
@@ -135,8 +134,7 @@ const UpsellCardLeftColumnContent = ({
   title,
   description,
   bulletPoints,
-  upgradeOnClick,
-  upgradeUrl,
+  upsellAction,
   isTrialAvailable,
 }: UpsellCardLeftColumnContentProps & {
   isTrialAvailable: boolean;
@@ -187,9 +185,7 @@ const UpsellCardLeftColumnContent = ({
       {!shouldShowContactAdmin && (
         <Stack align="flex-start">
           <UpsellCta
-            onClick={upgradeOnClick}
-            url={upgradeUrl}
-            internalLink={undefined}
+            upsellAction={upsellAction}
             buttonText={isTrialAvailable ? t`Try for free` : t`Upgrade to Pro`}
             onClickCapture={() => trackUpsellClicked({ location, campaign })}
             className={S.UpsellCta}

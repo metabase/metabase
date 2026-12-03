@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "__support__/ui";
 import { createMockUser } from "metabase-types/api/mocks";
 
+import type { UpsellAction } from "./UpsellCta";
 import { UpsellPill } from "./UpsellPill";
 
 // `metabase/analytics` is auto-mocked for every test (see `__support__/mocks`).
@@ -11,17 +12,15 @@ const { trackSchemaEvent: mockTrackSchemaEvent } = jest.requireMock<{
 }>("metabase/analytics");
 
 type SetupOpts = {
-  url?: string;
-  onClick?: () => void;
+  upsellAction: UpsellAction;
 };
 
-const setup = ({ url, onClick }: SetupOpts) =>
+const setup = ({ upsellAction }: SetupOpts) =>
   renderWithProviders(
     <UpsellPill
       campaign="test-campaign"
       location="test-location"
-      url={url}
-      onClick={onClick}
+      upsellAction={upsellAction}
     >
       Upgrade
     </UpsellPill>,
@@ -38,7 +37,12 @@ describe("UpsellPill", () => {
   });
 
   it("links to the given url", () => {
-    setup({ url: "https://www.metabase.com/upgrade" });
+    setup({
+      upsellAction: {
+        kind: "externalLink",
+        url: "https://www.metabase.com/upgrade",
+      },
+    });
 
     expect(screen.getByRole("link", { name: /Upgrade/ })).toHaveAttribute(
       "href",
@@ -51,7 +55,7 @@ describe("UpsellPill", () => {
 
   it("calls onClick from a button", async () => {
     const onClick = jest.fn();
-    setup({ onClick });
+    setup({ upsellAction: { kind: "callback", onClick } });
 
     expect(
       screen.queryByRole("link", { name: /Upgrade/ }),
@@ -61,7 +65,7 @@ describe("UpsellPill", () => {
   });
 
   it("tracks views and clicks", async () => {
-    setup({ onClick: jest.fn() });
+    setup({ upsellAction: { kind: "callback", onClick: jest.fn() } });
 
     expect(mockTrackSchemaEvent).toHaveBeenCalledTimes(1);
     expect(mockTrackSchemaEvent).toHaveBeenCalledWith("upsell", {

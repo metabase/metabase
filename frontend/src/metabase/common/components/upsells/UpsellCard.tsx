@@ -1,7 +1,10 @@
 import cx from "classnames";
 import { useMount } from "react-use";
 
-import { UpsellCta } from "metabase/common/components/upsells/components/UpsellCta";
+import {
+  type UpsellAction,
+  UpsellCta,
+} from "metabase/common/components/upsells/components/UpsellCta";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import { UpsellWrapper } from "metabase/common/components/upsells/components/UpsellWrapper";
 import {
@@ -26,16 +29,6 @@ type CardWidthProps =
       fullWidth?: boolean;
     };
 
-type CardLinkProps =
-  | {
-      url?: string;
-      internalLink?: never;
-    }
-  | {
-      internalLink: string;
-      url?: never;
-    };
-
 export type UpsellCardProps = {
   title: string;
   buttonText: string;
@@ -45,24 +38,21 @@ export type UpsellCardProps = {
   children: React.ReactNode;
   large?: boolean;
   style?: React.CSSProperties;
-  onClick?: () => void;
+  upsellAction: UpsellAction;
   buttonStyle?: React.CSSProperties;
-} & CardWidthProps &
-  CardLinkProps;
+} & CardWidthProps;
 
 export const UpsellCardInner: React.FC<UpsellCardProps> = ({
   title,
   buttonText,
-  url,
+  upsellAction,
   campaign,
   location,
   illustrationSrc,
-  internalLink,
   children,
   fullWidth,
   maxWidth,
   large = false,
-  onClick,
   buttonStyle,
   ...props
 }: UpsellCardProps) => {
@@ -103,9 +93,7 @@ export const UpsellCardInner: React.FC<UpsellCardProps> = ({
           <Box mx="lg">
             <UpsellCta
               style={buttonStyle}
-              onClick={onClick}
-              url={url}
-              internalLink={internalLink}
+              upsellAction={upsellAction}
               buttonText={buttonText}
               onClickCapture={() => trackUpsellClicked({ location, campaign })}
             />

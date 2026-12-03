@@ -10,7 +10,10 @@ import S from "./Upsells.module.css";
 
 const args = {
   children: "Discover the power of Metabase Enterprise.",
-  url: "https://www.metabase.com",
+  upsellAction: {
+    kind: "externalLink",
+    url: "https://www.metabase.com",
+  } as const,
   buttonText: "Try for free",
   campaign: "upsell-banner",
   location: "storybook",
@@ -20,9 +23,6 @@ const args = {
 
 const argTypes = {
   children: {
-    control: { type: "text" },
-  },
-  url: {
     control: { type: "text" },
   },
   buttonText: {
@@ -87,7 +87,7 @@ export const WithInternalLink = {
   render: DefaultTemplate,
   args: {
     ...args,
-    internalLink: "/internal-link",
+    upsellAction: { kind: "internalLink", to: "/internal-link" },
     buttonText: "Internal link text",
   },
 };
@@ -96,7 +96,10 @@ export const WithOnClick = {
   render: (args: UpsellBannerProps) => (
     <ReduxProvider>
       <Box>
-        <UpsellBannerInner {...args} onClick={action("clicked")} />
+        <UpsellBannerInner
+          {...args}
+          upsellAction={{ kind: "callback", onClick: action("clicked") }}
+        />
       </Box>
     </ReduxProvider>
   ),

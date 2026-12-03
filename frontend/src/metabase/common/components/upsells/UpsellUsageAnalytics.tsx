@@ -13,12 +13,12 @@ export const UpsellUsageAnalytics = (
   props: BoxProps &
     Omit<
       UpsellCardProps,
-      "children" | "title" | "buttonText" | "url" | "campaign"
+      "children" | "title" | "buttonText" | "upsellAction" | "campaign"
     >,
 ) => {
   const campaign = "usage_analytics";
   const { location } = props;
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "audit_app",
@@ -35,11 +35,10 @@ export const UpsellUsageAnalytics = (
       large
       title={t`See who’s doing what, when`}
       buttonText={t`Try for free`}
-      url={cta.url}
+      upsellAction={upsellAction}
       campaign={campaign}
       illustrationSrc={usageAnalyticsIllustrationSource}
       lh="1.5rem"
-      onClick={cta.onClick}
       buttonStyle={{
         marginInlineStart: "var(--mantine-spacing-xxl)",
         width: "10rem",

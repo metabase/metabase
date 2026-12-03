@@ -32,7 +32,7 @@ export function BaseUpsellPage({
   image,
   variant,
 }: BaseUpsellPageProps) {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useDefaultUpsellFlow({
+  const upsellAction = useDefaultUpsellFlow({
     campaign,
     location,
     feature,
@@ -50,8 +50,7 @@ export function BaseUpsellPage({
             description={description}
             bulletPoints={bulletPoints}
             image={image}
-            upgradeOnClick={upgradeOnClick}
-            upgradeUrl={upgradeUrl}
+            upsellAction={upsellAction}
             variant={variant}
           />
         </LineDecorator>

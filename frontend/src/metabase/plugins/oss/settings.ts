@@ -1,10 +1,6 @@
 import type { ComponentType } from "react";
 
-import {
-  type UpsellFlow,
-  type UpsellFlowOpts,
-  useDefaultUpsellFlow,
-} from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
+import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
 
 import { definePluginSlot } from "../slot";
@@ -20,5 +16,5 @@ const getDefaultPluginAdminSettings = () => ({
 export const PLUGIN_ADMIN_SETTINGS: {
   InteractiveEmbeddingAuthorizedOriginsWidget: ComponentType | null;
   LicenseAndBillingSettings: ComponentType;
-  useUpsellFlow: (opts: UpsellFlowOpts) => UpsellFlow;
+  useUpsellFlow: typeof useDefaultUpsellFlow;
 } = definePluginSlot(getDefaultPluginAdminSettings);

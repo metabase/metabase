@@ -8,11 +8,16 @@ import { Text } from "metabase/ui";
 export function EmbeddedMetabotUpsell() {
   const campaign = "embedded-metabot";
   const location = "metabot-settings";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({ campaign, location });
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+    campaign,
+    location,
+  });
 
   return (
     <UpsellCard
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={location}
       title={t`Embed AI chat in your product`}
       buttonText={t`Upgrade to Metabase Pro`}
       fullWidth

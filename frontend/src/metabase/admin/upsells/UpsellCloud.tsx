@@ -25,7 +25,7 @@ export const UpsellCloud = ({
       campaign="cloud"
       buttonText={t`Try for free`}
       location={location}
-      onClick={onOpenModal}
+      upsellAction={{ kind: "callback", onClick: onOpenModal }}
       illustrationSrc={upsellCloudImage}
     >
       {c("'restores' and 'upgrades' are nouns in plural in this context")

@@ -16,7 +16,7 @@ export const UpsellRemoteSync = ({ location }: { location: string }) => {
   const applicationName = useSelector(getApplicationName);
   const isPro = isProPlan(getPlan(tokenFeatures));
   const campaign = "remote-sync";
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
     feature: "remote_sync",
@@ -34,9 +34,8 @@ export const UpsellRemoteSync = ({ location }: { location: string }) => {
       title={t`Manage your ${applicationName} content in Git`}
       campaign={campaign}
       buttonText={t`Try for free`}
-      url={cta.url}
+      upsellAction={upsellAction}
       location={location}
-      onClick={cta.onClick}
       illustrationSrc={upsellRemoteSyncImage}
     >
       {t`Keep your most important datasets, metrics, and SQL logic under version control. Sync content to a Git repository to review changes, collaborate, and maintain a production-ready source of truth.`}

@@ -11,7 +11,7 @@ type Props = {
 
 export const EmbeddingUpsell = ({ campaign }: Props) => {
   const { isSimpleEmbedFeatureAvailable } = useSdkIframeEmbedSetupContext();
-  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const upsellAction = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location: UTM_LOCATION,
   });
@@ -22,7 +22,9 @@ export const EmbeddingUpsell = ({ campaign }: Props) => {
 
   return (
     <UpsellCard
-      {...cta}
+      upsellAction={upsellAction}
+      campaign={campaign}
+      location={UTM_LOCATION}
       title={t`Get more powerful embedding`}
       /* eslint-disable-next-line metabase/no-literal-metabase-strings -- Button text */
       buttonText={t`Upgrade to Metabase Pro`}
