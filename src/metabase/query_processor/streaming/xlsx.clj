@@ -734,12 +734,12 @@
                    :or   {format-rows? true
                           pivot?       false}} :data}
                viz-settings]
-        (let [pivot-spec       (when (and pivot? pivot-export-options (qp.settings/enable-pivoted-exports))
+        (vreset! pivot-grouping-index (pivot.postprocess/pivot-grouping-index (mapv :display_name ordered-cols)))
+        (let [pivot-spec       (when (and pivot? pivot-export-options @pivot-grouping-index (qp.settings/enable-pivoted-exports))
                                  (pivot-opts->pivot-spec (merge {:pivot-cols []
                                                                  :pivot-rows []}
                                                                 (m/filter-vals some? pivot-export-options)) ordered-cols))
               non-pivot-cols (pivot/columns-without-pivot-group ordered-cols)]
-          (vreset! pivot-grouping-index (pivot.postprocess/pivot-grouping-index (mapv :display_name ordered-cols)))
           (if pivot-spec
             ;; If we're generating a pivot table, just initialize the `pivot-data` volatile but not the workbook, yet
             (vreset! pivot-data
