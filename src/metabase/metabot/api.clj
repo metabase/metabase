@@ -371,7 +371,8 @@
                         (:content message))
           title-job (conversation-title/ensure-title!
                      conversation_id
-                     (metabot.usage/valid-usage-profile-id profile-id)
+                     {:audience   (metabot.config/metabot-audience metabot)
+                      :profile-id (some-> (metabot.usage/valid-usage-profile-id profile-id) keyword)}
                      first-msg)]
       (log/info "Using native Clojure agent" {:profile-id profile-id :debug? debug?})
       (native-agent-streaming-request

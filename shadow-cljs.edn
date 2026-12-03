@@ -14,10 +14,25 @@
    :output-dir "target/cljs_release/"
    :dev        {:output-dir "target/cljs_dev/"
                 :compiler-options {:reader-features #{:cljs-dev}}}
-   ;; Emit keyword constants without the full name and hash, see
-   ;; metabase.shadow.hooks/define-shadow-keyword-helpers.
-   :release    {:compiler-options {:shadow-keywords true}}
-   :build-hooks [(metabase.shadow.hooks/define-shadow-keyword-helpers)]
+   :release    {:compiler-options {;; Emit keyword constants without the full name and hash, see
+                                   ;; metabase.shadow.hooks/define-shadow-keyword-helpers.
+                                   :shadow-keywords true
+                                   ;; Emit vector literals as `PersistentVector.fromArray([...], true)`,
+                                   ;; see metabase.shadow.hooks/compact-vector-literals.
+                                   :metabase/compact-vector-literals true
+                                   ;; Emit only these keys in the metadata of `#'foo` Vars, see
+                                   ;; metabase.shadow.hooks/trim-var-meta.
+                                   :metabase/var-meta-keys #{:ns :name}
+                                   ;; Build these very common literals only once, see metabase.shadow.hooks/share-literals.
+                                   :metabase/shared-literals [{:optional true}
+                                                              {:closed true}
+                                                              [:maybe :string]
+                                                              [:maybe :boolean]]
+                                   }}
+   :build-hooks [(metabase.shadow.hooks/define-shadow-keyword-helpers)
+                 (metabase.shadow.hooks/compact-vector-literals)
+                 (metabase.shadow.hooks/trim-var-meta)
+                 (metabase.shadow.hooks/share-literals)]
    :compiler-options {:reader-features #{:cljs-release}
                       :source-map      true
                       :warnings        {:fn-deprecated false}}

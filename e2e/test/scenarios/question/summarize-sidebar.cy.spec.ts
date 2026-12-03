@@ -489,9 +489,7 @@ function formulaEditor() {
 }
 
 function formulaChip(name: string) {
-  return H.summarySidebar().findByRole("button", {
-    name: `Edit the formula of ${name}`,
-  });
+  return H.summarySidebar().findByRole("group", { name });
 }
 
 function getResult(body: {

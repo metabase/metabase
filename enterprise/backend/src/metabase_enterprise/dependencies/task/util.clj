@@ -142,6 +142,25 @@
       :idle)
     :disabled))
 
+(def ^:private drain-millis
+  "How long [[drain!]] runs the jobs at most, an hour, so writes made all the while can't hold its caller forever."
+  (* 60 60 1000))
+
+(mu/defn drain! :- [:enum :drained :disabled :limited]
+  "Run batches of the jobs in place, a batch of each of `run-batches`, their `run-batch-in-place!` fns, in turn, until
+  each in a row finds nothing to do, so neither work one leaves for a later one nor a write made meanwhile is left
+  pending, until one is disabled, or until [[drain-millis]] passed."
+  [run-batches :- [:sequential [:fn {:error/message "a function"} ifn?]]]
+  (let [deadline (+ (System/currentTimeMillis) drain-millis)]
+    (loop [job 0, idle 0]
+      (cond
+        (= idle (count run-batches))            :drained
+        (> (System/currentTimeMillis) deadline) :limited
+        :else (case ((nth run-batches job))
+                :worked   (recur job 0)
+                :idle     (recur (rem (inc job) (count run-batches)) (inc idle))
+                :disabled :disabled)))))
+
 (mu/defn trigger-run! :- :any
   "Schedule a run of `job` a second from now, unless a batch size that isn't positive disables it."
   [{:keys [batch-size] :as job} :- Job]

@@ -108,11 +108,9 @@
   (cond-> (dissoc (u/remove-nils result) :database_id :table_id :last_editor_id :last_edited_at
                   :creator_common_name :creator_id
                   ;; Metabot curation signals now ride in search results: curated on every model, and
-                  ;; table data_authority/data_layer (DB-specific defaults, e.g. data_authority
-                  ;; "unconfigured" on H2/Postgres vs NULL on MySQL; data_layer nil on H2 vs "internal" on
-                  ;; MySQL/MariaDB) — all incidental to these assertions.
+                  ;; table data_layer (a DB-specific default: nil on H2 vs "internal" on MySQL/MariaDB) —
+                  ;; both incidental to these assertions.
                   :curated
-                  :data_authority
                   :data_layer
                   ;; false for new search segments... not sure why
                   :created_at)
@@ -612,7 +610,7 @@
         (is (= #{"dashboard" "table" "dataset" "segment" "measure" "collection" "database" "action" "metric" "card"}
                (get-available-models :q search-term))))
       (testing "return a subset of model for created-by filter"
-        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure"}
+        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure" "segment"}
                (get-available-models :q search-term :created_by (mt/user->id :rasta)))))
       (testing "return a subset of model for verified filter"
         (mt/with-model-cleanup [:model/Card]
@@ -2897,3 +2895,18 @@
             (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
           (testing "search in main app finds its content and not worktree's"
             (is (= #{main-id} (found :q search-term :models "card")))))))))
+
+(deftest ^:synchronized segment-created-by-filter-test
+  (testing "Segments are filtered by their creator"
+    (let [segment-name "Creator Filter Segment Probe"
+          search       (fn [user-id]
+                         (search-request-data :crowberto :q segment-name :models "segment" :created_by user-id))]
+      (search.tu/with-appdb-search-and-legacy-search
+        (mt/with-model-cleanup [:model/Segment]
+          (segment/create-segments! [(assoc (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
+                                            :name       segment-name
+                                            :creator_id (mt/user->id :rasta))])
+          (is (=? [{:model "segment" :name segment-name}]
+                  (search (mt/user->id :rasta))))
+          (is (= []
+                 (search (mt/user->id :crowberto)))))))))

@@ -1198,7 +1198,7 @@
                                      :cache_hit    false
                                      :running_time 950}]
         (is (= 50 (-> card (t2/hydrate :average_query_time) :average_query_time int)))
-        (is (= (.withNano yesterday 0)
+        (is (= (.withNano ^java.time.OffsetDateTime yesterday 0)
                (-> (-> card (t2/hydrate :last_query_start) :last_query_start)
                    t/offset-date-time
                    (.withNano 0))))))))
@@ -1448,12 +1448,14 @@
                                                                                                                                                                                                                                                                                                                   :dashboard_id dash-id
                                                                                                                                                                                                                                                                                                                   :collection_id nil))])))))
         (testing "But you can insert a card with the *same* collection_id"
-          (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
-                                                                                                                                                                                                                                                                                            :dashboard_id dash-id
-                                                                                                                                                                                                                                                                                            :collection_id coll-id))])))
+          (is (=? {:dashboard_id dash-id, :collection_id coll-id}
+                  (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
+                                                                                                                                                                                                                                                                                                    :dashboard_id dash-id
+                                                                                                                                                                                                                                                                                                    :collection_id coll-id))])))))
         (testing "... or no collection_id"
-          (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
-                                                                                                                                                                                                                                                                                            :dashboard_id dash-id))]))))
+          (is (=? {:dashboard_id dash-id, :collection_id coll-id}
+                  (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
+                                                                                                                                                                                                                                                                                                    :dashboard_id dash-id))]))))))
       (testing "You can't insert a card with a type other than `:question` as a dashboard-internal card"
         (testing "invalid"
           (doseq [invalid-type (disj queries.schema/card-types :question)]
@@ -2520,14 +2522,14 @@
 (deftest published-update-statement-count-test
   (testing "updating Cards as a user takes as many statements for many Cards as for few, for each kind of change"
     (mt/with-temp [:model/Collection {collection-id :id} {}]
-      (let [update (fn [changes n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (mt/with-current-user (mt/user->id :crowberto)
-                         (statement-count #(card/update-cards! (mapv (fn [id] (assoc changes :id id)) ids))))))]
+      (let [update-cards (fn [changes n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (mt/with-current-user (mt/user->id :crowberto)
+                               (statement-count #(card/update-cards! (mapv (fn [id] (assoc changes :id id)) ids))))))]
         (doseq [changes [{:name "Renamed"} {:display :bar} {:description "described"}]]
           (testing (pr-str (keys changes))
-            (update changes 2)
-            (is (= (update changes 2) (update changes 6)))))))))
+            (update-cards changes 2)
+            (is (= (update-cards changes 2) (update-cards changes 6)))))))))
 
 (deftest published-delete-statement-count-test
   (testing "deleting Cards as a user takes as many statements for many Cards as for few"
@@ -2562,24 +2564,24 @@
 (deftest card-hooks-run-no-statement-test
   (testing "plain writes of Cards take as many statements for many Cards as for few, since the hooks run none"
     (mt/with-temp [:model/Collection {collection-id :id} {}]
-      (let [insert (fn [n]
-                     (statement-count #(t2/insert! :model/Card (cards-with-metadata n collection-id))))
-            update (fn [n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (statement-count #(t2/update! :model/Card :id [:in ids] {:name "Renamed"}))))
-            delete (fn [n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (mt/with-dynamic-fn-redefs [card/delete-card-tests-for-cards! (fn [_card-id] nil)]
-                         (statement-count #(t2/delete! :model/Card :id [:in ids])))))]
+      (let [insert-cards (fn [n]
+                           (statement-count #(t2/insert! :model/Card (cards-with-metadata n collection-id))))
+            update-cards (fn [n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (statement-count #(t2/update! :model/Card :id [:in ids] {:name "Renamed"}))))
+            delete-cards (fn [n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (mt/with-dynamic-fn-redefs [card/delete-card-tests-for-cards! (fn [_card-id] nil)]
+                               (statement-count #(t2/delete! :model/Card :id [:in ids])))))]
         (testing "inserting"
-          (insert 2)
-          (is (= (insert 2) (insert 6))))
+          (insert-cards 2)
+          (is (= (insert-cards 2) (insert-cards 6))))
         (testing "updating"
-          (update 2)
-          (is (= (update 2) (update 6))))
+          (update-cards 2)
+          (is (= (update-cards 2) (update-cards 6))))
         (testing "deleting"
-          (delete 2)
-          (is (= (delete 2) (delete 6))))))))
+          (delete-cards 2)
+          (is (= (delete-cards 2) (delete-cards 6))))))))
 
 (deftest create-cards-virtual-database-source-card-test
   (testing "create-cards! stores the database and table of the source card for a legacy query on the virtual database"

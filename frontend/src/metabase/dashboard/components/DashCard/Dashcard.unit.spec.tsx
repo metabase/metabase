@@ -149,6 +149,7 @@ function setup({
   withMetadata = false,
   databases,
   parameterValues = {},
+  editingParameterId,
   dashcardMenu,
   withTimelineEvents = false,
   navigateToNewCardFromDashboard = jest.fn(),
@@ -168,6 +169,7 @@ function setup({
     withMetadata?: boolean;
     databases?: Database[];
     parameterValues?: Record<ParameterId, ParameterValueOrArray>;
+    editingParameterId?: ParameterId;
     tokenFeatures?: Partial<TokenFeatures>;
   } = {}) {
   const onReplaceCard = jest.fn();
@@ -188,6 +190,12 @@ function setup({
       [dashcard.id]: dashcard,
     },
     parameterValues,
+    ...(editingParameterId && {
+      sidebar: {
+        name: "editParameter",
+        props: { parameterId: editingParameterId },
+      },
+    }),
   });
 
   const storeInitialState = createMockState({
@@ -1732,6 +1740,30 @@ describe("DashCard", () => {
         expect(screen.queryByLabelText("Add a filter")).not.toBeInTheDocument();
       });
 
+      it("should not be visible for question cards when user has no data permissions (metabase#8472)", () => {
+        const dashcard = createMockDashboardCard({
+          card: createMockCard({
+            can_write: true,
+            dataset_query: ORDERS_QUERY,
+          }),
+        });
+        // No `withMetadata`: a user without data permissions gets no metadata
+        // for the card's database, so the query is not editable.
+        setup({
+          dashboard: {
+            ...testDashboard,
+            dashcards: [dashcard],
+          },
+          dashcard,
+          dashcardData: {},
+          isEditing: true,
+        });
+        expect(
+          screen.getByTestId("dashboardcard-actions-panel"),
+        ).toBeInTheDocument();
+        expect(screen.queryByLabelText("Add a filter")).not.toBeInTheDocument();
+      });
+
       it.each([
         ["action", createMockActionDashboardCard()],
         ["text", createMockTextDashboardCard()],
@@ -1750,6 +1782,63 @@ describe("DashCard", () => {
         });
         expect(screen.queryByLabelText("Add a filter")).not.toBeInTheDocument();
       });
+    });
+  });
+
+  describe("parameter mapping without data permissions (metabase#8472)", () => {
+    const parameter = createMockParameter({
+      id: "text-param",
+      name: "Text",
+      slug: "text",
+      type: "string/=",
+      sectionId: "string",
+    });
+    const dashboard = createMockDashboard({ parameters: [parameter] });
+
+    function setupMapper({ withMetadata }: { withMetadata: boolean }) {
+      const dashcard = createMockDashboardCard({
+        dashboard_id: dashboard.id,
+        size_x: 6,
+        size_y: 4,
+        card: createMockCard({
+          can_write: true,
+          dataset_query: ORDERS_QUERY,
+        }),
+      });
+      setup({
+        dashboard: { ...dashboard, dashcards: [dashcard] },
+        dashcard,
+        dashcardData: {},
+        isEditing: true,
+        isEditingParameter: true,
+        editingParameterId: parameter.id,
+        withMetadata,
+      });
+    }
+
+    it("should show a key icon instead of the column picker when the user has no data permissions", async () => {
+      setupMapper({ withMetadata: false });
+
+      const mapper = screen.getByTestId("parameter-mapper-container");
+      expect(
+        within(mapper).getByText(/Column to filter on/),
+      ).toBeInTheDocument();
+      expect(within(mapper).queryByText("Select…")).not.toBeInTheDocument();
+
+      const button = within(mapper).getByRole("button", {
+        name: "You don’t have permission to see this question’s columns.",
+      });
+      expect(
+        within(button).getByRole("img", { name: /key/ }),
+      ).toBeInTheDocument();
+    });
+
+    it("should show the column picker and no key icon when the user has data permissions", () => {
+      setupMapper({ withMetadata: true });
+
+      const mapper = screen.getByTestId("parameter-mapper-container");
+      expect(within(mapper).getByText("Select…")).toBeInTheDocument();
+      expect(queryIcon("key")).not.toBeInTheDocument();
     });
   });
 
