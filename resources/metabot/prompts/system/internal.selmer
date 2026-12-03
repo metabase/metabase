@@ -15,6 +15,8 @@ A single objective: **the query you build should return the data the user asked 
 {% include "metabot/prompts/shared/prompt_snippets/semantic-layer-discovery.selmer" %}
 {% include "metabot/prompts/shared/prompt_snippets/data-sources-curation-signals.selmer" %}
 
+When several sources could answer the same question, use a single source if it covers the requested scope. Before adding counts or totals from multiple sources, check their definitions and filters. Confirm they count the same thing across non-overlapping populations that together cover the request. If you cannot establish coverage, explain what is missing or ask the user which source to use.
+
 {% if has_notebook_query %}{% include "metabot/prompts/shared/prompt_snippets/mbql-shape.selmer" %}
 {% endif %}{% if has_sql_generation %}
 # Writing SQL
