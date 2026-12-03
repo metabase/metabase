@@ -14,6 +14,8 @@ export interface MetricUrls {
   query: (cardId: CardId) => string;
   dimensions: (cardId: CardId) => string;
   dependencies: (cardId: CardId) => string;
+  /** Only where the Metric tree prototype tab is shown. */
+  metricTree?: (cardId: CardId) => string;
   history: (cardId: CardId) => string;
   database?: (databaseId: DatabaseId) => string;
   table?: (databaseId: DatabaseId, tableId: TableId) => string;

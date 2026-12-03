@@ -85,6 +85,13 @@ function getTabs(
     });
   }
 
+  if (urls.metricTree) {
+    tabs.push({
+      label: t`Metric tree`,
+      to: urls.metricTree(card.id),
+    });
+  }
+
   tabs.push({
     label: t`History`,
     to: urls.history(card.id),

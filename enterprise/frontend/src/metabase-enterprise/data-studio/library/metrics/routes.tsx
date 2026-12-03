@@ -65,6 +65,13 @@ const metricHistoryPage = () =>
     Component: DataStudioMetricHistoryPage,
   }));
 
+const metricTreePage = () =>
+  import(
+    /* webpackChunkName: "metrics" */ "./pages/DataStudioMetricTreePage"
+  ).then(({ DataStudioMetricTreePage }) => ({
+    Component: DataStudioMetricTreePage,
+  }));
+
 export function getDataStudioMetricRoutes() {
   return (
     <Route path="metrics">
@@ -78,6 +85,7 @@ export function getDataStudioMetricRoutes() {
           <Route index element={<PLUGIN_DEPENDENCIES.DependencyGraphPage />} />
         </Route>
       )}
+      <Route path=":cardId/metric-tree" lazy={metricTreePage} />
       <Route path=":cardId/history" lazy={metricHistoryPage} />
     </Route>
   );

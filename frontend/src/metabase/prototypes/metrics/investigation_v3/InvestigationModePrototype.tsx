@@ -35,6 +35,7 @@ import {
   Breadcrumbs,
   Button,
   Card,
+  type CardProps,
   FixedSizeIcon,
   Group,
   Icon,
@@ -396,15 +397,24 @@ export function InvestigationModePrototype() {
             </Group>
           }
         />
-        <ReactFlowProvider>
-          <Investigation />
-        </ReactFlowProvider>
+        <InvestigationCanvas h={720} />
       </PageContainer>
     </Box>
   );
 }
 
-function Investigation() {
+type CanvasSize = Pick<CardProps, "h" | "flex" | "mih">;
+
+/** The on-demand investigation canvas and side panel, on scripted data. */
+export function InvestigationCanvas(size: CanvasSize) {
+  return (
+    <ReactFlowProvider>
+      <Investigation {...size} />
+    </ReactFlowProvider>
+  );
+}
+
+function Investigation(size: CanvasSize) {
   const [period, setPeriod] = useState(PERIODS[0].value);
   const [filter, setFilter] = useState<Filter | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(ROOT_ID);
@@ -471,7 +481,7 @@ function Investigation() {
     <InvestigationContext.Provider
       value={{ selectedId, select: setSelectedId, toggle }}
     >
-      <Card withBorder shadow="none" p={0} h={720}>
+      <Card withBorder shadow="none" p={0} {...size}>
         <Stack gap={0} h="100%">
           <Group gap={0} wrap="nowrap" flex={1} mih={0} align="stretch">
             <Box pos="relative" flex={1} miw={0} h="100%">
