@@ -187,7 +187,7 @@
   (let [deleted-ids (dependencies.db/result-metadata-deleted-card-ids batch-size)
         statuses    (models.result-metadata-status/take-pending-result-metadata-statuses!
                      batch-size models.result-metadata-status/current-result-metadata-version
-                     models.dependency/current-dependency-analysis-version)]
+                     models.dependency/current-dependency-analysis-version opts)]
     (when (seq deleted-ids)
       (models.result-metadata-status/delete-result-metadata-statuses! deleted-ids))
     (when (seq statuses)
