@@ -213,10 +213,11 @@
   (see [[metabot.persistence/replays-full-context?]]), so this turn sends only the time
   and what the user is viewing.
   `:preloaded-skill-ids` holds the SQL dialect skills that `:history` already preloads
-  (see [[metabot.persistence/replayed-skill-preloads]]), so this turn does not preload them again."
+  (see [[metabot.persistence/replayed-skill-preloads]]), so this turn does not preload them again.
+  `:metabot-permissions` are the current user's Metabot permissions, as the profile check read them."
   [{:keys [metabot profile-id message context history conversation-id state debug?
            eval-session-id assistant-msg-id external-id user-external-id title-job full-context-replayed?
-           preloaded-skill-ids assistant-created-at]}]
+           preloaded-skill-ids assistant-created-at metabot-permissions]}]
   (let [enriched-context (metabot.context/create-context
                           ;; Server-authoritative: decided from the request's client header here, on the
                           ;; handler thread, before the agent moves to the streaming thread.
@@ -269,6 +270,7 @@
                                :context                enriched-context
                                :full-context-replayed? (boolean full-context-replayed?)
                                :preloaded-skill-ids    (set preloaded-skill-ids)
+                               :metabot-permissions    metabot-permissions
                                :eval-session-id        eval-session-id
                                :memory-atom            memory-atom
                                :tracking-opts          {:session-id conversation-id
@@ -352,9 +354,10 @@
         _          (metabot.config/check-metabot-enabled! metabot)
         _          (metabot.usage/check-metabase-managed-free-limit!)
         profile-id (metabot.config/resolve-dynamic-profile-id profile_id (:entity_id metabot))
+        perms      (metabot.scope/current-user-metabot-permissions)
         ;; Refuse before `start-turn!` persists anything or the title job calls the LLM. The agent loop makes this
-        ;; check too.
-        _          (profiles/check-profile-access! (keyword profile-id) (metabot.scope/current-user-metabot-permissions))
+        ;; check too, with the same `perms`.
+        _          (profiles/check-profile-access! (keyword profile-id) perms)
         ;; Only allow debug mode in dev — never in production
         debug?     (and config/is-dev? (boolean debug))
         hostname   (analytics.core/extract-hostname (:origin request-info))
@@ -412,7 +415,8 @@
         :external-id            assistant-external-id
         :user-external-id       user-external-id
         :assistant-created-at   assistant-created-at
-        :title-job              title-job}))))
+        :title-job              title-job
+        :metabot-permissions    perms}))))
 
 (defn- legacy->modern-query
   [query]
