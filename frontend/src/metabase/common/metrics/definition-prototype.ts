@@ -6,8 +6,8 @@ import { useSyncExternalStore } from "react";
  * pages can both read it.
  */
 export const DEFINITION_VARIANTS = [
+  { value: "filters-in-pill", label: "V4" },
   { value: "extended-mapping", label: "Extended mapping" },
-  { value: "filters-in-pill", label: "V3" },
   { value: "current", label: "Current" },
 ] as const;
 

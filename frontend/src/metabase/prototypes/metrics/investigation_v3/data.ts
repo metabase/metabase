@@ -76,6 +76,30 @@ const tab = (
 /** Segments overlap, so they are never drawn as parts of a whole. */
 export const SEGMENT_TAB_ID = "segment";
 
+/** More dimensions than fit in a row, to show the overflow menu. */
+const extraTabs = (delta: number): BreakoutTab[] => [
+  tab("device", "Device", "Device is", [
+    { label: "Desktop", share: 0.6, delta: delta + 0.001 },
+    { label: "Mobile", share: 0.3, delta: delta - 0.002 },
+    { label: "Tablet", share: 0.1, delta },
+  ]),
+  tab("industry", "Industry", "Industry is", [
+    { label: "Software", share: 0.4, delta: delta + 0.002 },
+    { label: "Retail", share: 0.25, delta: delta - 0.003 },
+    { label: "Finance", share: 0.2, delta },
+    { label: "Healthcare", share: 0.15, delta: delta + 0.001 },
+  ]),
+  tab("company-size", "Company size", "Company size is", [
+    { label: "1–50", share: 0.3, delta: delta - 0.001 },
+    { label: "51–500", share: 0.45, delta: delta + 0.002 },
+    { label: "500+", share: 0.25, delta },
+  ]),
+  tab("billing", "Billing cycle", "Billing cycle is", [
+    { label: "Monthly", share: 0.55, delta: delta + 0.001 },
+    { label: "Annual", share: 0.45, delta: delta - 0.001 },
+  ]),
+];
+
 const uniform = (delta: number): BreakoutTab[] => [
   tab("region", "Region", "Region is", [
     { label: "EU", share: 0.35, delta: delta - 0.004 },
@@ -94,6 +118,7 @@ const uniform = (delta: number): BreakoutTab[] => [
     { label: "Partner", share: 0.2, delta },
     { label: "Email", share: 0.1, delta: delta + 0.001 },
   ]),
+  ...extraTabs(delta),
   tab(SEGMENT_TAB_ID, "Segments", "Segment is", [
     { label: "New customers", share: 0.3, delta: delta - 0.002 },
     { label: "Returning customers", share: 0.7, delta: delta + 0.001 },
@@ -126,6 +151,7 @@ const eu = (
     { label: "Partner", share: 0.2, delta: channel[2] },
     { label: "Email", share: 0.1, delta: channel[3] },
   ]),
+  ...extraTabs(0.35 * euDelta + 0.45 * usDelta - 0.0008),
   tab(SEGMENT_TAB_ID, "Segments", "Segment is", [
     { label: "New customers", share: 0.3, delta: segments[0] },
     { label: "Returning customers", share: 0.7, delta: segments[1] },

@@ -346,7 +346,7 @@ export function ComponentDimensionsTab({
                       isDefault={row.dimension.id === defaultId}
                       warning={
                         isIncomplete(row)
-                          ? "Pick the matching dimension of each measure"
+                          ? "Pick the matching dimension of each component"
                           : undefined
                       }
                       checked={checked.has(row.dimension.id)}
@@ -693,7 +693,7 @@ function SettingsPanel({
         onChange={(event) => onRename(event.currentTarget.value)}
       />
       <Stack gap="sm">
-        <Text fw="bold">From each measure</Text>
+        <Text fw="bold">From each component</Text>
         {pills.map((pill) => {
           const value = row.sources[pill.id] ?? null;
           return (
@@ -735,7 +735,7 @@ function SettingsPanel({
           );
         })}
       </Stack>
-      <Group gap="sm" mt="auto">
+      <Group gap="sm">
         {isAdded ? (
           <>
             <Button onClick={onRemove}>Remove from metric</Button>
@@ -782,7 +782,7 @@ function NewDimensionPanel({
         autoFocus
       />
       <Stack gap="sm">
-        <Text fw="bold">From each measure</Text>
+        <Text fw="bold">From each component</Text>
         {pills.map((pill) => (
           <Group key={pill.id} gap="sm" wrap="nowrap">
             <Group gap="xs" w="40%" wrap="nowrap">
@@ -816,7 +816,7 @@ function NewDimensionPanel({
           </Group>
         ))}
       </Stack>
-      <Group gap="sm" mt="auto">
+      <Group gap="sm">
         <Button onClick={onCancel}>Cancel</Button>
         <Button
           variant="filled"

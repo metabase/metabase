@@ -1,7 +1,7 @@
 import cx from "classnames";
 import { useRef, useState } from "react";
 
-import { Box, Icon, Menu, Stack, Text } from "metabase/ui";
+import { Box, Group, Icon, Menu, Stack, Text } from "metabase/ui";
 
 import S from "../explorer_v3/Explorer.module.css";
 import { type BarItem, InlineSuggest, TokenBar } from "../explorer_v3/TokenBar";
@@ -21,6 +21,8 @@ import {
   toOp,
 } from "../explorer_v3/formula";
 import { NEW_SEGMENT_PREFIX } from "../explorer_v3/segments";
+
+import { AddFilterPopover } from "./AddFilterPopover";
 
 /** Picking this opens New measure; what follows is the table, then a suggested name. */
 export const NEW_MEASURE_PREFIX = "new-measure:";
@@ -523,7 +525,17 @@ export function DefinitionEditor({
 
   return (
     <Stack gap="xs">
-      <Box className={S.explorerBox}>{formulaBar}</Box>
+      <Group className={S.explorerBox} gap={0} wrap="nowrap" align="flex-start">
+        <Box flex={1} miw={0}>
+          {formulaBar}
+        </Box>
+        <AddFilterPopover
+          formula={formula}
+          measureName={measureName}
+          segmentsForTerm={segmentsForTerm}
+          onPick={addSegment}
+        />
+      </Group>
       {problemText}
     </Stack>
   );

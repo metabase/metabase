@@ -8,18 +8,19 @@ import {
   useListTablesQuery,
 } from "metabase/api";
 import { useMetadataProvider } from "metabase/metadata-store";
-import { MeasureAggregationPicker } from "metabase/querying/measures";
 import {
   Button,
   Group,
-  Icon,
   Modal,
+  Select,
   Stack,
   Text,
   TextInput,
 } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
+import M from "../explorer_v3/CreateModal.module.css";
+import { CreateModalTitle } from "../explorer_v3/CreateModalTitle";
 import { MEASURE_TABLES } from "../explorer_v3/catalog";
 
 /**
@@ -38,7 +39,8 @@ export function NewMeasureModal({
   onCreated: (measureId: string) => void;
 }) {
   const [name, setName] = useState(initialName);
-  const [query, setQuery] = useState<Lib.Query | null>(null);
+  const [operatorName, setOperatorName] = useState<string | null>(null);
+  const [columnName, setColumnName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,9 +65,39 @@ export function NewMeasureModal({
       ? Lib.queryFromTableOrCardMetadata(provider, tableMetadata)
       : null;
   }, [provider, table]);
-  const currentQuery = query ?? baseQuery;
-  const hasAggregation =
-    currentQuery != null && Lib.aggregations(currentQuery, -1).length > 0;
+  const operators = useMemo(
+    () =>
+      baseQuery
+        ? Lib.availableAggregationOperators(baseQuery, -1).map((operator) => ({
+            operator,
+            info: Lib.displayInfo(baseQuery, -1, operator),
+          }))
+        : [],
+    [baseQuery],
+  );
+  const chosen = operators.find(({ info }) => info.shortName === operatorName);
+  const columns = useMemo(
+    () =>
+      baseQuery && chosen?.info.requiresColumn
+        ? Lib.aggregationOperatorColumns(chosen.operator).map((column) => ({
+            column,
+            info: Lib.displayInfo(baseQuery, -1, column),
+          }))
+        : [],
+    [baseQuery, chosen],
+  );
+  const chosenColumn = columns.find(({ info }) => info.name === columnName);
+  const isComplete =
+    chosen != null && (!chosen.info.requiresColumn || chosenColumn != null);
+  const currentQuery =
+    baseQuery && chosen && isComplete
+      ? Lib.aggregate(
+          baseQuery,
+          -1,
+          Lib.aggregationClause(chosen.operator, chosenColumn?.column),
+        )
+      : null;
+  const hasAggregation = currentQuery != null;
   const canSave = name.trim() !== "" && hasAggregation;
 
   const handleSave = async () => {
@@ -85,49 +117,76 @@ export function NewMeasureModal({
   };
 
   return (
-    <Modal opened onClose={onClose} title="New measure" size="md">
-      <Stack gap="md">
-        <Group gap="xs" c="text-secondary">
-          <Icon name="table" />
-          <Text c="inherit">
-            On the <strong>{tableName}</strong> table
-          </Text>
-        </Group>
+    <Modal
+      opened
+      onClose={onClose}
+      title={
+        <CreateModalTitle icon="ruler" title="New measure" table={tableName} />
+      }
+      size="lg"
+      density="relaxed"
+    >
+      <Stack gap="xl">
         <TextInput
           label="Name"
+          size="md"
+          classNames={{ input: M.field }}
           placeholder="Like Revenue"
           value={name}
           onChange={(event) => setName(event.currentTarget.value)}
           data-autofocus
         />
-        <Stack gap="xs" mt="md">
-          <Text fw="bold">Definition</Text>
-          {currentQuery ? (
-            <MeasureAggregationPicker
-              query={currentQuery}
-              onChange={setQuery}
+        <Group gap="md" grow align="flex-start">
+          <Select
+            label="Aggregation"
+            size="md"
+            classNames={{ input: M.field }}
+            placeholder={
+              baseQuery ? "Pick an aggregation function" : "Loading…"
+            }
+            data={operators.map(({ info }) => ({
+              value: info.shortName,
+              label: info.displayName,
+            }))}
+            value={operatorName}
+            onChange={(value) => {
+              setOperatorName(value);
+              setColumnName(null);
+            }}
+          />
+          {chosen?.info.requiresColumn && (
+            <Select
+              label="Of"
+              size="md"
+              classNames={{ input: M.field }}
+              placeholder="Pick a column"
+              searchable
+              data={columns.map(({ info }) => ({
+                value: info.name,
+                label: info.displayName,
+              }))}
+              value={columnName}
+              onChange={setColumnName}
             />
-          ) : (
-            <Text c="text-secondary">Loading…</Text>
           )}
-        </Stack>
+        </Group>
         {error && (
           <Text size="sm" c="feedback-negative">
             {error}
           </Text>
         )}
-        <Group justify="flex-end" gap="sm">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            variant="filled"
-            disabled={!canSave}
-            loading={isSaving}
-            onClick={handleSave}
-          >
-            Save and add
-          </Button>
-        </Group>
       </Stack>
+      <Modal.Footer>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          variant="filled"
+          disabled={!canSave}
+          loading={isSaving}
+          onClick={handleSave}
+        >
+          Save and add
+        </Button>
+      </Modal.Footer>
     </Modal>
   );
 }

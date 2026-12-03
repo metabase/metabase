@@ -1,6 +1,7 @@
 import "@xyflow/react/dist/style.css";
 import {
   Background,
+  Controls,
   type Edge,
   type EdgeProps,
   Handle,
@@ -40,6 +41,7 @@ import {
   Group,
   Icon,
   Loader,
+  Menu,
   Select,
   Skeleton,
   Stack,
@@ -603,6 +605,7 @@ function TreeCanvas({
         nodesConnectable={false}
       >
         <Background />
+        <Controls showInteractive={false} />
       </ReactFlow>
     </Box>
   );
@@ -802,6 +805,9 @@ function SidePanel({
   onClose: () => void;
 }) {
   const [onlyTabId, setOnlyTabId] = useState<string | null>(null);
+  const [visibleTabIds, setVisibleTabIds] = useState(() =>
+    node.breakouts.slice(0, VISIBLE_PILLS).map((tab) => tab.id),
+  );
   const [showAll, setShowAll] = useState(false);
   const [hovered, setHovered] = useState<Slice | null>(null);
   const [locked, setLocked] = useState<Slice | null>(null);
@@ -811,7 +817,6 @@ function SidePanel({
     node.breakouts.filter((tab) => breakdownStatusOf(tab.id) === status);
   const loadedTabs = tabsWith("loaded");
   const loadingTabs = tabsWith("loading");
-  const idleTabs = tabsWith(undefined);
 
   const onlyTab = loadedTabs.find((tab) => tab.id === onlyTabId);
   const movers = moversOf(node, onlyTab ? [onlyTab] : loadedTabs);
@@ -855,7 +860,7 @@ function SidePanel({
       </Group>
 
       {/* Stays put so the chart is in view while hovering the lists below. */}
-      <Stack className={S.panelSection} px="xl" pt="lg" pb="md" gap="lg">
+      <Stack px="xl" pt="lg" pb="md" gap="lg">
         <Stack gap="xs">
           <Group gap="sm" align="baseline">
             {isPending ? (
@@ -880,6 +885,56 @@ function SidePanel({
           </Text>
         </Stack>
 
+        <Stack gap="sm">
+          <Group justify="space-between" wrap="nowrap" mih={26}>
+            <Text fw={700}>Break out by</Text>
+            {loadingTabs.length > 0 ? (
+              <Button
+                variant="subtle"
+                size="compact-sm"
+                onClick={() =>
+                  onCancelBreakdowns(loadingTabs.map((tab) => tab.id))
+                }
+              >
+                {loadingTabs.length > 1 ? "Cancel queries" : "Cancel query"}
+              </Button>
+            ) : null}
+          </Group>
+          <Group gap="xs" wrap="nowrap">
+            {visibleTabIds.map((tabId) => {
+              const tab = node.breakouts.find(({ id }) => id === tabId);
+              return (
+                tab && (
+                  <BreakdownChip
+                    key={tab.id}
+                    tab={tab}
+                    status={breakdownStatusOf(tab.id)}
+                    isOnly={onlyTab?.id === tab.id}
+                    onRun={() => onRunBreakdowns([tab.id])}
+                    onToggleOnly={() =>
+                      setOnlyTabId(onlyTab?.id === tab.id ? null : tab.id)
+                    }
+                  />
+                )
+              );
+            })}
+            <OverflowMenu
+              tabs={node.breakouts.filter(
+                (tab) => !visibleTabIds.includes(tab.id),
+              )}
+              breakdownStatusOf={breakdownStatusOf}
+              onPick={(tabId) => {
+                setVisibleTabIds((ids) =>
+                  swapIn(ids, tabId, breakdownStatusOf),
+                );
+                if (breakdownStatusOf(tabId) === undefined) {
+                  onRunBreakdowns([tabId]);
+                }
+              }}
+            />
+          </Group>
+        </Stack>
+
         <Box>
           <TrendChart
             values={seriesOf(node, 1)}
@@ -897,57 +952,6 @@ function SidePanel({
 
       <Stack px="xl" py="lg" gap="lg" flex={1} style={{ overflow: "auto" }}>
         <Stack gap="sm">
-          <Group justify="space-between" wrap="nowrap" mih={26}>
-            <Group gap="sm" align="baseline" wrap="nowrap">
-              <Text fw={700}>What moved</Text>
-              <Text fz="sm" c="text-secondary">
-                {onlyTab
-                  ? `${onlyTab.label} only`
-                  : `${loadedTabs.length} of ${node.breakouts.length} checked`}
-                {loadingTabs.length > 0 && " · provisional"}
-              </Text>
-            </Group>
-            {loadingTabs.length > 0 ? (
-              <Button
-                variant="subtle"
-                size="compact-sm"
-                onClick={() =>
-                  onCancelBreakdowns(loadingTabs.map((tab) => tab.id))
-                }
-              >
-                Cancel
-              </Button>
-            ) : (
-              idleTabs.length > 0 && (
-                <Button
-                  variant="subtle"
-                  size="compact-sm"
-                  onClick={() => onRunBreakdowns(idleTabs.map((tab) => tab.id))}
-                >
-                  Check all
-                </Button>
-              )
-            )}
-          </Group>
-          <Group gap="xs">
-            {node.breakouts.map((tab) => (
-              <BreakdownChip
-                key={tab.id}
-                tab={tab}
-                status={breakdownStatusOf(tab.id)}
-                isOnly={onlyTab?.id === tab.id}
-                onRun={() => onRunBreakdowns([tab.id])}
-                onToggleOnly={() =>
-                  setOnlyTabId(onlyTab?.id === tab.id ? null : tab.id)
-                }
-              />
-            ))}
-          </Group>
-          {loadedTabs.length === 0 && loadingTabs.length === 0 && (
-            <Text fz="sm" c="text-secondary">
-              Nothing has run yet. Pick a breakdown above, or check them all.
-            </Text>
-          )}
           {nothingStandsOut ? (
             <Text fz="sm" c="text-secondary">
               Nothing stands out so far. Every slice moved about{" "}
@@ -1002,8 +1006,82 @@ function SidePanel({
   );
 }
 
+const VISIBLE_PILLS = 3;
+
+/**
+ * Drops the rightmost pill that has not run, so pills with results stay in
+ * view, and adds the picked breakdown at the end.
+ */
+function swapIn(
+  ids: string[],
+  tabId: string,
+  statusOf: (tabId: string) => QueryStatus | undefined,
+): string[] {
+  const notRunIndex = ids.findLastIndex((id) => statusOf(id) === undefined);
+  const notLoadingIndex = ids.findLastIndex((id) => statusOf(id) !== "loading");
+  const index =
+    notRunIndex >= 0
+      ? notRunIndex
+      : notLoadingIndex >= 0
+        ? notLoadingIndex
+        : ids.length - 1;
+  return [...ids.filter((_, i) => i !== index), tabId];
+}
+
+function StatusIcon({ status }: { status: QueryStatus | undefined }) {
+  if (status === "loading") {
+    return <Loader size={12} color="core-brand" />;
+  }
+  const isLoaded = status === "loaded";
+  return (
+    <FixedSizeIcon
+      name={isLoaded ? "check" : "play"}
+      size={12}
+      c={isLoaded ? "feedback-positive" : undefined}
+    />
+  );
+}
+
+function OverflowMenu({
+  tabs,
+  breakdownStatusOf,
+  onPick,
+}: {
+  tabs: BreakoutTab[];
+  breakdownStatusOf: (tabId: string) => QueryStatus | undefined;
+  onPick: (tabId: string) => void;
+}) {
+  if (tabs.length === 0) {
+    return null;
+  }
+  return (
+    <Menu position="bottom-end">
+      <Menu.Target>
+        <ActionIcon
+          variant="subtle"
+          c="text-primary"
+          aria-label="More dimensions"
+        >
+          <FixedSizeIcon name="ellipsis" />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        {tabs.map((tab) => (
+          <Menu.Item
+            key={tab.id}
+            leftSection={<StatusIcon status={breakdownStatusOf(tab.id)} />}
+            onClick={() => onPick(tab.id)}
+          >
+            {tab.label}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
 const CHIP_COLORS = {
-  idle: "core-brand",
+  idle: "text-primary",
   loading: "text-secondary",
   loaded: "text-primary",
 } as const;
@@ -1039,11 +1117,7 @@ function BreakdownChip({
       aria-pressed={isLoaded ? isOnly : undefined}
       onClick={isLoaded ? onToggleOnly : onRun}
     >
-      {isLoading ? (
-        <Loader size={12} />
-      ) : (
-        <FixedSizeIcon name={isLoaded ? "check" : "play"} size={12} />
-      )}
+      <StatusIcon status={status} />
       {tab.label}
     </UnstyledButton>
   );

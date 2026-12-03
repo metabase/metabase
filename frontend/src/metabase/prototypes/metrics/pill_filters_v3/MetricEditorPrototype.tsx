@@ -106,6 +106,7 @@ import {
   segmentItems,
   toSegments,
 } from "../explorer_v3/segments";
+import { TABLES as EXTENDED_TABLES } from "../extended_mapping/catalog";
 import { InvestigationCanvas } from "../investigation/InvestigationModePrototype";
 import { SessionStore, useSessionState } from "../sessionStore";
 
@@ -679,7 +680,7 @@ function MetricEditorPage({
           dimensions={metricDimensions(draft, resolver)}
           state={matchState}
           onChangeState={setMatchState}
-          withAddButton={dimensionsOnly}
+          withAddButton={dimensionsOnly || fixedTab != null}
         />
       ) : (
         isRealTab(tab) &&
@@ -858,8 +859,10 @@ function EmbeddedExplorer({
   };
 
   /** Segments of the pill's table; for a metric over tables, the ones its dimensions fit. */
+  const tableOfTerm = (id: string): string | undefined =>
+    MEASURE_TABLES[nameOf(id)] ?? EXTENDED_TABLES[nameOf(id)];
   const availableSegments = (id: string) => {
-    const table = MEASURE_TABLES[nameOf(id)];
+    const table = tableOfTerm(id);
     if (table) {
       return segments.filter((segment) => segment.table === table);
     }
@@ -879,10 +882,14 @@ function EmbeddedExplorer({
    */
   const segmentsForTerm = (id: string, query: string, exclude: string[]) => {
     const available = availableSegments(id);
-    const ownTable = MEASURE_TABLES[nameOf(id)];
-    const tables = ownTable
-      ? [ownTable]
-      : [...new Set(available.map((segment) => segment.table))];
+    const ownTable = tableOfTerm(id);
+    const segmentTables = [
+      ...new Set(available.map((segment) => segment.table)),
+    ];
+    // Always offer New segment, even when the pill has none to pick.
+    const fallbackTables =
+      segmentTables.length > 0 ? segmentTables : [nameOf(id)];
+    const tables = ownTable ? [ownTable] : fallbackTables;
     const segmentOptions = tables.flatMap((table) =>
       segmentItems(
         available.filter((segment) => segment.table === table),

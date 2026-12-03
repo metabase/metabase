@@ -1,16 +1,10 @@
 import cx from "classnames";
 import { useRef, useState } from "react";
 
-import {
-  Button,
-  Group,
-  Icon,
-  Modal,
-  PillsInput,
-  Stack,
-  TextInput,
-} from "metabase/ui";
+import { Button, Icon, Modal, PillsInput, Stack, TextInput } from "metabase/ui";
 
+import M from "./CreateModal.module.css";
+import { CreateModalTitle } from "./CreateModalTitle";
 import S from "./Explorer.module.css";
 import { type BarItem, TokenBar, matchesItem } from "./TokenBar";
 import { type WhereToken, newKey } from "./formula";
@@ -83,16 +77,32 @@ export function NewSegmentModal({
     });
 
   return (
-    <Modal opened title={`New segment of ${table}`} onClose={onClose} size="lg">
-      <Stack gap="lg">
+    <Modal
+      opened
+      title={
+        <CreateModalTitle icon="segment" title="New segment" table={table} />
+      }
+      onClose={onClose}
+      size="lg"
+      density="relaxed"
+    >
+      <Stack gap="xl">
         <TextInput
           label="Name"
+          size="md"
+          classNames={{ input: M.field }}
           placeholder="Like Weekdays or Lunch hours"
           value={name}
           data-autofocus={initialName === ""}
           onChange={(event) => setName(event.target.value)}
         />
-        <PillsInput label="Filter conditions" className={S.inputBar}>
+        <PillsInput
+          label="Conditions"
+          size="md"
+          className={S.inputBar}
+          classNames={{ input: M.fieldMulti }}
+          onClick={() => inputRef.current?.focus()}
+        >
           <TokenBar
             tokens={conditions}
             inputRef={inputRef}
@@ -156,13 +166,13 @@ export function NewSegmentModal({
             }}
           />
         </PillsInput>
-        <Group justify="flex-end" gap="sm">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="filled" disabled={!canSave} onClick={handleSave}>
-            Save and apply
-          </Button>
-        </Group>
       </Stack>
+      <Modal.Footer>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="filled" disabled={!canSave} onClick={handleSave}>
+          Save and apply
+        </Button>
+      </Modal.Footer>
     </Modal>
   );
 }
