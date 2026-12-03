@@ -643,7 +643,7 @@ describe("ExplainAccess", () => {
       text: "Sandy Sales can open this dashboard but can't see any of its cards.",
     },
   ])(
-    "says that the person can't see $cards of a dashboard's cards",
+    "says the person can't see $cards of the dashboard's cards",
     async ({ blocked, text }) => {
       setup({
         item: "dashboard/3",
@@ -664,7 +664,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("lists a dashboard's SQL cards, which no row and column security rule filters", async () => {
+  it("lists SQL cards on a dashboard as not filtered by row and column security", async () => {
     setup({
       item: "dashboard/3",
       answers: {
@@ -690,7 +690,7 @@ describe("ExplainAccess", () => {
     expect(screen.getByText("Orders by month")).toBeInTheDocument();
   });
 
-  it("opens a dashboard's downloads to each question and the tables it reads, though it can't tell", async () => {
+  it("expands dashboard downloads into each question and the tables it reads, marking access as undetermined", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -811,7 +811,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("opens a dashboard's SQL downloads straight to the groups of its one database", async () => {
+  it("expands SQL downloads directly to groups when the dashboard has one database", async () => {
     setup({
       item: "dashboard/3",
       answers: {
@@ -854,7 +854,7 @@ describe("ExplainAccess", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists a dashboard's SQL downloads by database when it has two", async () => {
+  it("groups SQL downloads by database when the dashboard has several", async () => {
     const groups = [
       {
         "group-id": 9,
@@ -960,7 +960,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("explains the access to Our analytics, and opens each group's value", async () => {
+  it("explains access to the Our analytics collection and expands each group's permission", async () => {
     setup({
       item: "collection/root",
       answers: {
@@ -999,7 +999,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
   });
 
-  it("says in a collection's reason that the person can't open it", async () => {
+  it("explains that the person can't open a collection", async () => {
     setup({
       item: "collection/5",
       answers: {
@@ -1023,7 +1023,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
   });
 
-  it("doesn't credit the groups for access given by rule, though every group has none", async () => {
+  it("doesn't attribute rule-based access to groups when no group grants it", async () => {
     setup({
       item: "collection/5",
       answers: {
@@ -1162,7 +1162,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("keeps an opened fold open after Back", async () => {
+  it("keeps expanded sections open after navigating back", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -1190,7 +1190,7 @@ describe("ExplainAccess", () => {
     ).toBeVisible();
   });
 
-  it("starts from the cards again when the frame shows another item", async () => {
+  it("resets to the cards view when a different item is shown", async () => {
     const { showItem } = setup();
     await userEvent.click(
       await screen.findByRole("button", { name: "Orders: Can view" }),
