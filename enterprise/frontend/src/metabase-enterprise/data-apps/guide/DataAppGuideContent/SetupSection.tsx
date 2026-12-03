@@ -2,6 +2,7 @@ import { jt, t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
+import * as Urls from "metabase/urls";
 
 import { Snippet } from "../Snippet";
 
@@ -13,7 +14,6 @@ const ADD_SKILL_COMMAND =
   "npx skills add metabase/agent-skills --skill metabase-cli -a claude-code";
 const CLONE_COMMANDS =
   "git clone https://github.com/your-org/your-repo\ncd your-repo";
-const REMOTE_SYNC_SETTINGS_URL = "/admin/settings/remote-sync";
 
 export function SetupSection() {
   const instanceUrl = useInstanceUrl();
@@ -46,7 +46,7 @@ export function SetupSection() {
             <Link
               key="remote-sync"
               className={CS.link}
-              to={REMOTE_SYNC_SETTINGS_URL}
+              to={Urls.remoteSyncSettings()}
             >
               {t`Remote sync`}
             </Link>
