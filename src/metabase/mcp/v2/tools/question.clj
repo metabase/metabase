@@ -146,20 +146,25 @@
      metabot.scope/agent-sql-run))
   (v2.queries/check-execute-sql-enabled! (message/raw "Saving a native (SQL) query")))
 
+(defn- needs-by-name-field-types?
+  "Whether a structured MBQL 5 query contains a by-name field reference without a base type."
+  [query]
+  (and (not (:type query))
+       (not (query-guards/native-query? query))
+       (match/match-one (:stages query)
+         [(_tag :guard #{:field "field"})
+          (opts :guard (and (map? opts)
+                            (not (or (contains? opts :base-type)
+                                     (contains? opts "base-type")))))
+          #'string?] true)))
+
 (defn- resolve-inline-query
-  "Resolve and validate an inline query before it becomes a card's dataset_query."
+  "Return normalized, schema-valid MBQL 5 for an inline query.
+   Throw a teaching error for invalid input."
   [query]
   (let [query    (ensure-pmbql-type query)
-        ;; Queries read from saved cards already carry types on by-name refs. Only run agent repairs
-        ;; on the shorthand, so a saved definition can round-trip without those rewrites.
-        resolved (if (and (not (:type query))
-                          (not (query-guards/native-query? query))
-                          (match/match-one (:stages query)
-                            [(_tag :guard #{:field "field"})
-                             (opts :guard (and (map? opts)
-                                               (not (or (contains? opts :base-type)
-                                                        (contains? opts "base-type")))))
-                             #'string?] true))
+        ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
+        resolved (if (needs-by-name-field-types? query)
                    (let [resolved (get-in (v2.queries/execute-representations-query query) [:structured-output :query])]
                      (when-not (= (:database query) (:database resolved))
                        (common/throw-teaching-error
