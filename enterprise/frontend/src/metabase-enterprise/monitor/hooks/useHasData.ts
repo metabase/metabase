@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useState } from "react";
 
 import type { Query } from "metabase-lib";
 import type { Dataset } from "metabase-types/api";
@@ -34,19 +34,22 @@ export function useHasData(countQuery: Query | null): UseHasDataResult {
 
   // Latch once the first count resolves (successfully or not); from then on a fetch is a
   // refetch, not initial load.
-  const hasLoadedOnce = useRef(false);
+  const [hasCommittedResult, setHasCommittedResult] = useState(false);
   const hasError = error != null;
   const resolved =
     countQuery !== null && !isFetching && (data !== undefined || hasError);
-  if (resolved) {
-    hasLoadedOnce.current = true;
-  }
+  useEffect(() => {
+    if (resolved) {
+      setHasCommittedResult(true);
+    }
+  }, [resolved]);
+  const hasLoadedOnce = resolved || hasCommittedResult;
 
   const count = getCount(data);
 
   return {
-    isInitialLoading: !hasLoadedOnce.current || countQuery === null,
-    isRefetching: hasLoadedOnce.current && isFetching,
+    isInitialLoading: !hasLoadedOnce || countQuery === null,
+    isRefetching: hasLoadedOnce && isFetching,
     hasData: count > 0,
     count,
     currentCount: currentData ? getCount(currentData) : undefined,

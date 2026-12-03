@@ -181,6 +181,7 @@ class SnippetSidebarInner extends Component<
                 <>
                   <input
                     ref={this.searchBox}
+                    aria-label={t`Search snippets`}
                     className={CS.inputBorderless}
                     onChange={(e) =>
                       this.setState({ searchString: e.target.value })

@@ -43,7 +43,11 @@ type MetricDimensionGridProps = {
 
 const DEFAULT_SKELETON_COUNT = 3;
 
-export function MetricDimensionGrid({
+export function MetricDimensionGrid(props: MetricDimensionGridProps) {
+  return <MetricDimensionGridContent key={props.metricId} {...props} />;
+}
+
+function MetricDimensionGridContent({
   metricId,
   dimensions,
 }: MetricDimensionGridProps) {
@@ -58,10 +62,6 @@ export function MetricDimensionGrid({
   } = useMetricDimensionCards(metricId, dimensions);
   const { ref: autoLoadRef, entry } = useIntersection({ threshold: 0.1 });
   const [hasScrollIntent, setHasScrollIntent] = useState(false);
-
-  useEffect(() => {
-    setHasScrollIntent(false);
-  }, [metricId]);
 
   useEffect(() => {
     if (!canAutoLoad) {
@@ -83,7 +83,7 @@ export function MetricDimensionGrid({
       window.removeEventListener("touchmove", handleScrollIntent);
       window.removeEventListener("wheel", handleWheel);
     };
-  }, [canAutoLoad, metricId]);
+  }, [canAutoLoad]);
 
   useEffect(() => {
     if (hasScrollIntent && entry?.isIntersecting && canAutoLoad) {

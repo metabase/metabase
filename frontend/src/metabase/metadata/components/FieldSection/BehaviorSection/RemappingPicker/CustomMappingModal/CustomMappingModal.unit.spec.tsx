@@ -83,6 +83,33 @@ describe("CustomMappingModal", () => {
     expect(table.getByDisplayValue("3")).toBeInTheDocument();
   });
 
+  it("keeps focus on the same original value when a new mapping arrives", () => {
+    const { props, rerender } = setup({
+      value: new Map([
+        [1, "One"],
+        [2, "Two"],
+      ]),
+    });
+    const original = screen.getByDisplayValue("Two");
+    original.focus();
+
+    rerender(
+      <CustomMappingModal
+        {...props}
+        value={
+          new Map([
+            [0, "Zero"],
+            [1, "One"],
+            [2, "Two"],
+          ])
+        }
+      />,
+    );
+
+    expect(screen.getByDisplayValue("Zero")).toBeVisible();
+    expect(screen.getByDisplayValue("Two")).toHaveFocus();
+  });
+
   it("allows editing mapped values", async () => {
     const onChange = jest.fn();
     setup({

@@ -137,6 +137,69 @@ describe("AccordionList", () => {
     assertAbsence(["Foo"]);
   });
 
+  it("lets keyboard users open sections and choose items without search", async () => {
+    const onChange = jest.fn<void, [Item]>();
+    render(
+      <AccordionList
+        sections={SECTIONS}
+        searchable={false}
+        initiallyOpenSection={null}
+        onChange={onChange}
+      />,
+    );
+
+    const section = screen.getByRole("button", { name: "Widgets" });
+    expect(section).toHaveAttribute("aria-expanded", "false");
+    await userEvent.tab();
+    expect(screen.getByRole("tree")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(section).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Foo")).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(onChange).toHaveBeenCalledWith({ name: "Foo" });
+  });
+
+  it("lets keyboard users activate a section action button", async () => {
+    const onChangeSection = jest.fn<void, [Section<Item>, number]>();
+    const action: Section<Item> = { type: "action", name: "Action" };
+    render(
+      <AccordionList
+        sections={[...SECTIONS, action]}
+        searchable={false}
+        onChangeSection={onChangeSection}
+      />,
+    );
+
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: /Action/ })).toHaveFocus();
+    await userEvent.keyboard(" ");
+    expect(onChangeSection).toHaveBeenCalledTimes(1);
+    expect(onChangeSection).toHaveBeenCalledWith(action, 2);
+  });
+
+  it("keeps a focused section action when more entries appear above it", async () => {
+    const onChangeSection = jest.fn<void, [Section<Item>, number]>();
+    const action: Section<Item> = { type: "action", name: "Action" };
+    const renderList = (firstSectionItems: Item[]) => (
+      <AccordionList
+        sections={[{ name: "Widgets", items: firstSectionItems }, action]}
+        searchable={false}
+        onChangeSection={onChangeSection}
+      />
+    );
+    const { rerender } = render(renderList([{ name: "Foo" }]));
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Action" })).toHaveFocus();
+
+    rerender(renderList([{ name: "Foo" }, { name: "Bar" }]));
+    expect(screen.getByText("Bar")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Action" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onChangeSection).toHaveBeenCalledWith(action, 1);
+  });
+
   it("should render section headers with an action", () => {
     render(
       <AccordionList

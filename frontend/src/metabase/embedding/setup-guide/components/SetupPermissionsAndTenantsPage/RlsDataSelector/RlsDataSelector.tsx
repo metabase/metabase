@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import { Button, Flex, Icon, Stack, Text, UnstyledButton } from "metabase/ui";
+import { uuid } from "metabase/utils/uuid";
 import type { FieldId, TableId } from "metabase-types/api";
 
 import { useUpsertGroupTableAccessPolicies } from "../hooks/use-upsert-group-table-access-policies";
@@ -13,6 +14,7 @@ import S from "./RlsDataSelector.module.css";
 import { TableColumnCard } from "./TableColumnCard";
 
 export interface TableColumnSelection {
+  rowId: string;
   tableId: TableId | null;
   columnId: FieldId | null;
   /** Resolved by TableColumnCard once table metadata is loaded */
@@ -71,23 +73,24 @@ export const RlsDataSelector = ({
   }, [handleUpsertPolicies, selections, onSuccess, sendToast]);
 
   const addTable = useCallback(() => {
-    onSelectionsChange((prev) => [...prev, createEmptyTableColumnSelection()]);
+    const selection = createEmptyTableColumnSelection();
+    onSelectionsChange((prev) => [...prev, selection]);
   }, [onSelectionsChange]);
 
   const removeTable = useCallback(
-    (nextIndex: number) => {
+    (rowId: string) => {
       onSelectionsChange((prev) =>
-        prev.filter((_, prevIndex) => prevIndex !== nextIndex),
+        prev.filter((selection) => selection.rowId !== rowId),
       );
     },
     [onSelectionsChange],
   );
 
   const updateTable = useCallback(
-    (index: number, selection: TableColumnSelection) => {
+    (selection: TableColumnSelection) => {
       onSelectionsChange((prev) =>
-        prev.map((prevSelection, prevIndex) =>
-          prevIndex === index ? selection : prevSelection,
+        prev.map((previous) =>
+          previous.rowId === selection.rowId ? selection : previous,
         ),
       );
     },
@@ -111,19 +114,21 @@ export const RlsDataSelector = ({
       </Text>
 
       <Stack gap="lg">
-        {selections.map((selection, index) => {
+        {selections.map((selection) => {
           // Get all selected table ids, except the current card's selection
           const selectedTableIds = selections
-            .filter((_, filterIndex) => filterIndex !== index)
+            .filter((other) => other.rowId !== selection.rowId)
             .map((selection) => selection.tableId)
             .filter((tableId) => tableId !== null);
 
           return (
             <TableColumnCard
-              key={index}
+              key={selection.rowId}
               selection={selection}
-              onChange={(nextSelection) => updateTable(index, nextSelection)}
-              onRemove={canRemove ? () => removeTable(index) : undefined}
+              onChange={updateTable}
+              onRemove={
+                canRemove ? () => removeTable(selection.rowId) : undefined
+              }
               selectedTableIds={selectedTableIds}
             />
           );
@@ -150,6 +155,7 @@ export const RlsDataSelector = ({
 };
 
 export const createEmptyTableColumnSelection = (): TableColumnSelection => ({
+  rowId: uuid(),
   tableId: null,
   columnId: null,
 });

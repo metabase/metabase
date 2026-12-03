@@ -59,6 +59,7 @@ interface TestDataGridProps {
   striped?: boolean;
   theme?: DataGridTheme;
   pinnedTopRowsCount?: number;
+  pageSize?: number;
   pinnedLeftColumnsCount?: number;
 }
 
@@ -78,6 +79,7 @@ const TestDataGrid = ({
   theme,
   pinnedTopRowsCount,
   pinnedLeftColumnsCount,
+  pageSize,
 }: TestDataGridProps) => {
   const columns: ColumnOptions<SampleDataType>[] = useMemo(
     () => [
@@ -148,6 +150,7 @@ const TestDataGrid = ({
     onColumnResize,
     rowId,
     enableSelection,
+    pageSize,
     pinnedTopRowsCount,
     pinnedLeftColumnsCount,
   });
@@ -220,6 +223,115 @@ describe("DataGrid", () => {
     );
 
     expect(priceCell?.textContent).toBe("$99.9");
+  });
+
+  it("activates a column header with Enter", () => {
+    const onHeaderCellClick = jest.fn<
+      void,
+      [MouseEvent<HTMLDivElement>, string?]
+    >();
+    renderWithProviders(<TestDataGrid onHeaderCellClick={onHeaderCellClick} />);
+    act(() => jest.runAllTimers());
+    const header = within(
+      screen.getByRole("columnheader", { name: /ID/ }),
+    ).getByRole("button");
+    expect(header).toHaveAttribute("tabindex", "0");
+    act(() => header.focus());
+    expect(header).toHaveFocus();
+    fireEvent.keyDown(header, { key: "Enter", code: "Enter" });
+    expect(onHeaderCellClick).toHaveBeenCalledTimes(1);
+    expect(onHeaderCellClick).toHaveBeenCalledWith(expect.anything(), "id");
+
+    fireEvent.keyDown(header, { key: " ", code: "Space" });
+    expect(header).toHaveAttribute("aria-pressed", "true");
+    act(() => jest.runAllTimers());
+    fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
+    expect(header).not.toHaveAttribute("aria-pressed", "true");
+    expect(onHeaderCellClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("resizes a column from its focused separator", () => {
+    const onColumnResize = jest.fn<void, [string, number]>();
+    renderWithProviders(<TestDataGrid onColumnResize={onColumnResize} />);
+    act(() => jest.runAllTimers());
+    const separator = screen.getByRole("separator", { name: "Resize id" });
+    expect(separator).toHaveAttribute("tabindex", "0");
+    act(() => separator.focus());
+    expect(separator).toHaveFocus();
+    expect(separator).toHaveAttribute("aria-valuenow", "100");
+    fireEvent.keyDown(separator, { key: "ArrowRight" });
+    expect(separator).toHaveAttribute("aria-valuenow", "110");
+    expect(onColumnResize).toHaveBeenCalledWith("id", 110);
+    fireEvent.keyDown(separator, { key: "ArrowLeft" });
+    expect(separator).toHaveAttribute("aria-valuenow", "100");
+    expect(onColumnResize).toHaveBeenCalledWith("id", 100);
+  });
+
+  it("moves body focus between pinned and scrolling cells and activates the focused cell", () => {
+    const onBodyCellClick = jest.fn<
+      void,
+      [MouseEvent<HTMLDivElement>, number, string]
+    >();
+    renderWithProviders(
+      <>
+        <TestDataGrid
+          onBodyCellClick={onBodyCellClick}
+          enableSelection
+          pinnedLeftColumnsCount={1}
+          pinnedTopRowsCount={1}
+        />
+        <button>Outside grid</button>
+      </>,
+    );
+    act(() => jest.runAllTimers());
+
+    const first = screen.getByRole("gridcell", { name: "1" });
+    const right = screen.getByRole("gridcell", { name: "Item 1" });
+    const down = screen.getByRole("gridcell", { name: "Item 2" });
+    expect(first).toHaveAttribute("tabindex", "0");
+    expect(right).toHaveAttribute("tabindex", "-1");
+    act(() => first.focus());
+
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(right).toHaveFocus();
+    expect(first).toHaveAttribute("tabindex", "-1");
+    expect(right).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(right, { key: "ArrowDown", shiftKey: true });
+    expect(down).toHaveFocus();
+    expect(right).toHaveAttribute("aria-selected", "true");
+    expect(down).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(down, { key: "Enter" });
+    expect(onBodyCellClick).toHaveBeenCalledTimes(1);
+    expect(onBodyCellClick).toHaveBeenCalledWith(expect.anything(), 1, "name");
+
+    const outside = screen.getByRole("button", { name: "Outside grid" });
+    act(() => outside.focus());
+    expect(fireEvent.keyDown(outside, { key: "ArrowDown" })).toBe(true);
+    expect(down).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps the visible row on screen when the page size increases", () => {
+    const { rerender } = renderWithProviders(<TestDataGrid pageSize={1} />);
+    act(() => jest.runAllTimers());
+    const next = screen.getByRole("button", { name: "Next page" });
+    fireEvent.click(next);
+    fireEvent.click(next);
+    act(() => jest.runAllTimers());
+    expect(
+      screen.queryByRole("gridcell", { name: "Item 1" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("gridcell", { name: "Item 3" }),
+    ).toBeInTheDocument();
+
+    rerender(<TestDataGrid pageSize={5} />);
+    act(() => jest.runAllTimers());
+    expect(
+      screen.getByRole("gridcell", { name: "Item 3" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("gridcell", { name: "Item 1" }),
+    ).toBeInTheDocument();
   });
 
   it("calls onAddColumnClick when clicking add column button", () => {

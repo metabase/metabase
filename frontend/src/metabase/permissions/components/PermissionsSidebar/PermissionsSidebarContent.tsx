@@ -5,6 +5,7 @@ import type { ITreeNodeItem } from "metabase/common/components/tree/types";
 import CS from "metabase/css/core/index.css";
 import { Box, Flex, Icon, Text } from "metabase/ui";
 
+import type { PermissionTreeGroup } from "../../types";
 import { EntityViewSwitch } from "../EntityViewSwitch";
 import { FilterableTree } from "../FilterableTree";
 
@@ -17,7 +18,7 @@ export interface PermissionsSidebarContentProps {
   onSelect: (item: ITreeNodeItem) => void;
   onBack?: () => void;
   selectedId?: ITreeNodeItem["id"];
-  entityGroups: ITreeNodeItem[][];
+  entityGroups: PermissionTreeGroup[];
   onEntityChange?: (entity: string) => void;
   entityViewFocus?: "database" | "group";
 }

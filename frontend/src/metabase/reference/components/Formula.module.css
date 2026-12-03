@@ -1,7 +1,6 @@
 .formula {
   composes: bordered rounded from "style";
   background-color: var(--mb-color-background_page-secondary);
-  cursor: pointer;
 }
 
 .formulaHeader {

@@ -67,12 +67,11 @@ export const TimelineEventChip = ({
 }: TimelineEventChipProps) => {
   const { events } = group;
 
-  const [opened, setOpened] = useState(false);
-  // a keyboard-opened popover traps focus so its contents are reachable; a
-  // hover-opened one must not steal focus from wherever the user is typing
-  const [openedByKeyboard, setOpenedByKeyboard] = useState(false);
-  const openedRef = useRef(opened);
-  openedRef.current = opened;
+  // Keep keyboard ownership on close so the popover can return focus.
+  const [{ opened, openedByKeyboard }, setPopover] = useState({
+    opened: false,
+    openedByKeyboard: false,
+  });
   const hoverTimeoutRef = useRef<number | undefined>(undefined);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -80,9 +79,20 @@ export const TimelineEventChip = ({
     window.clearTimeout(hoverTimeoutRef.current);
   };
 
+  const setOpened = (opened: boolean) => {
+    setPopover((previous) =>
+      previous.opened === opened ? previous : { ...previous, opened },
+    );
+  };
+
   const dismissPopover = () => {
     cancelPendingHover();
     setOpened(false);
+  };
+
+  const handlePopoverDismiss = () => {
+    cancelPendingHover();
+    setPopover({ opened: false, openedByKeyboard: false });
   };
 
   useEffect(() => cancelPendingHover, []);
@@ -111,10 +121,9 @@ export const TimelineEventChip = ({
   // a popover that is already open by keyboard keeps its focus handling, so a
   // passing pointer cannot strand the focus inside it
   const openFromPointer = () => {
-    if (!openedRef.current) {
-      setOpenedByKeyboard(false);
-    }
-    setOpened(true);
+    setPopover((previous) =>
+      previous.opened ? previous : { opened: true, openedByKeyboard: false },
+    );
   };
 
   const handleMouseEnter = () => {
@@ -180,8 +189,10 @@ export const TimelineEventChip = ({
     if (canSelect) {
       handleChipClick();
     } else if (event.detail === 0) {
-      setOpenedByKeyboard(true);
-      setOpened((isOpened) => !isOpened);
+      setPopover((previous) => ({
+        opened: !previous.opened,
+        openedByKeyboard: true,
+      }));
     } else {
       openFromPointer();
     }
@@ -191,7 +202,7 @@ export const TimelineEventChip = ({
     <Popover
       opened={opened}
       onChange={setOpened}
-      onDismiss={() => setOpenedByKeyboard(false)}
+      onDismiss={handlePopoverDismiss}
       position="top"
       offset={POPOVER_OFFSET}
       shadow="sm"

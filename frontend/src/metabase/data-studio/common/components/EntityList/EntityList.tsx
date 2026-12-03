@@ -25,7 +25,7 @@ type EntityListProps<T> = {
   renderItem: (item: T) => ReactNode;
 };
 
-export function EntityList<T>({
+export function EntityList<T extends { id: number | string }>({
   items,
   title,
   emptyState,
@@ -59,8 +59,8 @@ export function EntityList<T>({
         />
       ) : (
         <Stack gap="sm" role="list">
-          {items.map((item, index) => (
-            <div key={index}>{renderItem(item)}</div>
+          {items.map((item) => (
+            <div key={item.id}>{renderItem(item)}</div>
           ))}
         </Stack>
       )}

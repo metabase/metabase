@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { Api, useRefreshTokenStatusMutation } from "metabase/api";
 import { useDispatch } from "metabase/redux";
@@ -61,22 +61,31 @@ export function useTokenRefreshUntil(
   const res = useGetSettingsQuery(undefined, { skip });
   const dispatch = useDispatch();
   const [refreshTokenStatus] = useRefreshTokenStatusMutation();
-  const hasCalledOnSatisfied = useRef(false);
+  const activeRunRef = useRef<{ satisfied: boolean }>(undefined);
 
-  if (skip) {
-    hasCalledOnSatisfied.current = false;
-  }
+  useLayoutEffect(() => {
+    activeRunRef.current = skip ? undefined : { satisfied: false };
+    return () => {
+      activeRunRef.current = undefined;
+    };
+  }, [skip, tokenFeature]);
 
   const refreshToken = useCallback(async () => {
+    const run = activeRunRef.current;
+    if (!run) {
+      return;
+    }
+
     try {
       const status = await refreshTokenStatus().unwrap();
 
       if (
         onSatisfied &&
-        !hasCalledOnSatisfied.current &&
+        activeRunRef.current === run &&
+        !run.satisfied &&
         status.features?.includes(tokenFeature)
       ) {
-        hasCalledOnSatisfied.current = true;
+        run.satisfied = true;
         onSatisfied();
       }
     } catch {

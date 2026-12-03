@@ -1,13 +1,17 @@
 import type { Row, RowSelectionState } from "@tanstack/react-table";
+import { queryAllByAttribute } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useCallback, useState } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
+import { MEASUREMENT_ROOT_CLASSNAME } from "metabase/utils/measure-container";
+import { defer } from "metabase/utils/promise";
 
 import { TreeTable } from "./TreeTable";
 import { useTreeTableInstance } from "./hooks";
@@ -107,6 +111,131 @@ function setupSelection() {
 
   renderWithProviders(<SelectionContainer />);
 }
+
+describe("TreeTable auto sizing", () => {
+  const columns: TreeTableColumnDef<TestNode>[] = [
+    {
+      id: "name",
+      header: "Name",
+      width: "auto",
+      accessorFn: (node) => node.name,
+    },
+  ];
+  const shortRows = [{ id: "1", name: "Orders" }];
+  const widerRows = [{ id: "1", name: "Much longer order title" }];
+
+  function LayoutTable({ data }: { data: TestNode[] }) {
+    const instance = useTreeTableInstance({ data, columns, getNodeId });
+    return <TreeTable instance={instance} hierarchical={false} />;
+  }
+
+  function mockIntrinsicWidths() {
+    const NativeResizeObserver = window.ResizeObserver;
+    const resize = jest
+      .spyOn(window, "ResizeObserver")
+      .mockImplementation((callback) => {
+        const observer = new NativeResizeObserver(callback);
+        observer.observe = () => callback([], observer);
+        return observer;
+      });
+    const clientWidth = jest
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(800);
+    const rectangles = jest
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute("data-measure-cell")) {
+          return new DOMRect(
+            0,
+            0,
+            this.textContent?.startsWith("Much longer") ? 360 : 80,
+            40,
+          );
+        }
+        return new DOMRect(
+          0,
+          0,
+          this.hasAttribute("data-measure-header") ? 40 : 800,
+          40,
+        );
+      });
+    return () => {
+      rectangles.mockRestore();
+      clientWidth.mockRestore();
+      resize.mockRestore();
+    };
+  }
+
+  it("widens the column when its content changes without changing the row count", async () => {
+    const restoreWidths = mockIntrinsicWidths();
+    try {
+      const { rerender } = renderWithProviders(
+        <LayoutTable data={shortRows} />,
+      );
+      const header = await screen.findByRole("columnheader", { name: "Name" });
+      await waitFor(() => expect(header).toHaveStyle({ width: "120px" }));
+
+      rerender(<LayoutTable data={widerRows} />);
+      expect(
+        screen.getByRole("gridcell", { name: "Much longer order title" }),
+      ).toBeVisible();
+      await waitFor(() => expect(header).toHaveStyle({ width: "400px" }));
+    } finally {
+      restoreWidths();
+    }
+  });
+
+  it("removes a suspended measurement when newer table data arrives", async () => {
+    const restoreWidths = mockIntrinsicWidths();
+    const nextRows = [...widerRows, { id: "2", name: "People" }];
+    const pending = defer<void>();
+    const VisibleTable = createContext(false);
+
+    function NameCell({ text }: { text: string }) {
+      const visible = useContext(VisibleTable);
+      if (!visible && text === "Orders") {
+        throw pending.promise;
+      }
+      return text;
+    }
+
+    const suspendingColumns: TreeTableColumnDef<TestNode>[] = [
+      {
+        ...columns[0],
+        id: "name",
+        cell: ({ row }) => <NameCell text={row.original.name} />,
+      },
+    ];
+    function ResizingTable({ data }: { data: TestNode[] }) {
+      const instance = useTreeTableInstance({
+        data,
+        columns: suspendingColumns,
+        getNodeId,
+      });
+      return (
+        <VisibleTable.Provider value>
+          <TreeTable instance={instance} hierarchical={false} />
+        </VisibleTable.Provider>
+      );
+    }
+
+    const queryMeasurementRoots = () =>
+      queryAllByAttribute("class", document.body, MEASUREMENT_ROOT_CLASSNAME);
+    try {
+      const { rerender } = renderWithProviders(
+        <ResizingTable data={shortRows} />,
+      );
+      const header = await screen.findByRole("columnheader", { name: "Name" });
+      expect(queryMeasurementRoots()).toHaveLength(1);
+
+      rerender(<ResizingTable data={nextRows} />);
+      await waitFor(() => expect(header).toHaveStyle({ width: "400px" }));
+      await waitFor(() => expect(queryMeasurementRoots()).toHaveLength(0));
+    } finally {
+      restoreWidths();
+    }
+  });
+});
 
 describe("TreeTable keyboard interaction", () => {
   it("does not activate a previously keyboard-focused row when Enter sorts a column header", async () => {

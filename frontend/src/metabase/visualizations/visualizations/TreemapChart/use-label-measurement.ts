@@ -1,5 +1,11 @@
 import type { EChartsType } from "echarts/core";
-import { type MutableRefObject, useCallback, useRef, useState } from "react";
+import {
+  type MutableRefObject,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import _ from "underscore";
 
 import {
@@ -91,8 +97,10 @@ export function useLabelMeasurement({
     showParentValues,
     gridSize,
   };
-  const currentKeyRef = useRef(currentKey);
-  currentKeyRef.current = currentKey;
+  const committedKey = useRef(currentKey);
+  useLayoutEffect(() => {
+    committedKey.current = currentKey;
+  });
 
   const handleLabelMeasure = useCallback(() => {
     const chart = chartRef.current;
@@ -109,6 +117,9 @@ export function useLabelMeasurement({
       showParentValues,
       gridSize,
     };
+    if (!isMeasuredFor(committedKey.current, key)) {
+      return;
+    }
     const { leafLabelLayout, parentLabelLayout } = measureTreemapLabelLayouts({
       nodes: getTreemapLayoutNodes(chart),
       tree,
@@ -119,9 +130,6 @@ export function useLabelMeasurement({
       showParentValues,
     });
     setMeasured((prev) => {
-      if (!isMeasuredFor(currentKeyRef.current, key)) {
-        return prev;
-      }
       return isMeasuredFor(prev, key) &&
         _.isEqual(prev.leafLabelLayout, leafLabelLayout) &&
         _.isEqual(prev.parentLabelLayout, parentLabelLayout)

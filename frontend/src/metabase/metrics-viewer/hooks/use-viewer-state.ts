@@ -1,5 +1,12 @@
 import { useDisclosure } from "@mantine/hooks";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { measureApi, metricApi, segmentApi } from "metabase/api";
 import { selectMetricMetadataProvider } from "metabase/metadata-store";
@@ -95,7 +102,9 @@ export function useViewerState(): UseViewerStateResult {
     getInitialMetricsViewerPageState,
   );
   const stateRef = useRef(state);
-  stateRef.current = state;
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const loadingRef = useRef<Set<MetricSourceId>>(new Set());
   const [loadingIds, setLoadingIds] = useState<Set<MetricSourceId>>(new Set());

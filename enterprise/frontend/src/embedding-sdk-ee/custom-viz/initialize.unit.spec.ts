@@ -1,5 +1,6 @@
 import { api } from "metabase/api/client";
 import { EMBEDDING_SDK_IFRAME_EMBEDDING_CONFIG } from "metabase/embedding-sdk/config";
+import { defer } from "metabase/utils/promise";
 import { getPluginAssetUrl } from "metabase/visualizations/custom-visualizations/custom-viz-utils";
 
 import { getSdkSandboxMode, sdkCustomVizAssetManager } from "./initialize";
@@ -119,6 +120,33 @@ describe("sdkCustomVizAssetManager", () => {
 
     expect(url).toBe(getPluginAssetUrl(3, "icon.svg"));
     expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("does not publish an asset released during its download", async () => {
+    const oldResponse = defer<Response>();
+    jest
+      .spyOn(api, "fetch")
+      .mockReturnValueOnce(oldResponse.promise)
+      .mockResolvedValueOnce(okResponse());
+    createObjectURL.mockReturnValueOnce("blob:replacement");
+
+    const oldAsset = sdkCustomVizAssetManager.resolveCustomVizAssetUrl(
+      10,
+      "old.svg",
+    );
+    sdkCustomVizAssetManager.releaseCustomVizAsset(10);
+    const newAsset = sdkCustomVizAssetManager.resolveCustomVizAssetUrl(
+      10,
+      "new.svg",
+    );
+    expect(await newAsset).toBe("blob:replacement");
+
+    oldResponse.resolve(okResponse());
+    expect(await oldAsset).toBeUndefined();
+    sdkCustomVizAssetManager.releaseCustomVizAsset(10);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:replacement");
   });
 
   it("release revokes the stored blob for the plugin", async () => {

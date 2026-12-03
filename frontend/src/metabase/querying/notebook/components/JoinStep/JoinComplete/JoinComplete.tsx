@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
+import { useStableClauseKeys } from "metabase/querying/common/use-stable-clause-keys";
 import { Flex, Text, rem } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import * as Lib from "metabase-lib";
@@ -46,6 +47,7 @@ export function JoinComplete({
   const strategy = useMemo(() => Lib.joinStrategy(join), [join]);
   const rhsTable = useMemo(() => Lib.joinedThing(query, join), [query, join]);
   const conditions = useMemo(() => Lib.joinConditions(join), [join]);
+  const conditionKeys = useStableClauseKeys(conditions);
   const [isAddingNewCondition, setIsAddingNewCondition] = useState(false);
 
   const lhsTableName = useMemo(
@@ -153,7 +155,12 @@ export function JoinComplete({
           const isLast = index === conditions.length - 1;
 
           return (
-            <Flex key={index} align="center" gap="sm" data-testid={testId}>
+            <Flex
+              key={conditionKeys[index]}
+              align="center"
+              gap="sm"
+              data-testid={testId}
+            >
               <JoinCondition
                 query={query}
                 stageIndex={stageIndex}

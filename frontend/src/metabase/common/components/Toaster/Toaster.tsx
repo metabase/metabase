@@ -151,15 +151,13 @@ export const Toaster = ({
   useEffect(() => {
     if (isShown) {
       setRender(true);
-      setTimeout(() => {
-        setOpen(true);
-      }, 100);
-    } else {
-      setOpen(false);
-      setTimeout(() => {
-        setRender(false);
-      }, 300);
+      const timer = setTimeout(() => setOpen(true), 100);
+      return () => clearTimeout(timer);
     }
+
+    setOpen(false);
+    const timer = setTimeout(() => setRender(false), 300);
+    return () => clearTimeout(timer);
   }, [isShown]);
 
   return render ? (

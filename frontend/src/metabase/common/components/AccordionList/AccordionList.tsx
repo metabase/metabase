@@ -201,7 +201,10 @@ export class AccordionList<
   };
 
   handleKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing) {
+    if (
+      event.nativeEvent.isComposing ||
+      event.target instanceof HTMLButtonElement
+    ) {
       return;
     }
 
@@ -500,16 +503,20 @@ export class AccordionList<
         ref={this.listRootRef}
         role="tree"
         onKeyDown={this.handleKeyDown}
-        tabIndex={-1}
+        tabIndex={hasSearch ? -1 : 0}
         style={{
           width,
           ...style,
         }}
         data-testid={testId}
       >
-        {rows.map((row, index) => (
+        {rows.map((row) => (
           <AccordionListCell<TItem, TSection>
-            key={index}
+            key={JSON.stringify([
+              row.section.key ?? row.sectionIndex,
+              row.type,
+              row.type === "item" ? row.itemIndex : null,
+            ])}
             {...this.props}
             row={row}
             sections={sections}
@@ -523,7 +530,7 @@ export class AccordionList<
             }
             canToggleSections={this.canToggleSections()}
             toggleSection={this.toggleSection}
-            hasCursor={this.isRowSelected(rows[index])}
+            hasCursor={this.isRowSelected(row)}
           />
         ))}
       </Box>

@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import type { EChartsType } from "echarts/core";
-import type { MutableRefObject, RefObject } from "react";
+import type { RefObject } from "react";
 
 import { createMockMediaQueryList } from "__support__/ui";
 
@@ -30,16 +30,22 @@ if (typeof globalThis.PointerEvent === "undefined") {
 }
 
 const createMockChartRef = () => {
-  const dispatchAction = jest.fn();
-  const trigger = jest.fn();
-  const getZrender = jest.fn(() => ({ trigger }));
-  // Unjustified type cast. FIXME
-  const chartRef = {
-    // Unjustified type cast. FIXME
-    current: { dispatchAction, getZr: getZrender } as unknown as EChartsType,
-  } as MutableRefObject<EChartsType | undefined>;
+  const dispatchAction = jest.fn<
+    void,
+    Parameters<EChartsType["dispatchAction"]>
+  >();
+  const trigger = jest.fn<
+    void,
+    ["mousedown", ReturnType<typeof createZrenderMousedownEvent>]
+  >();
+  const chart = {
+    dispatchAction,
+    getZr: () => ({ trigger }),
+    isDisposed: () => false,
+  };
+  const chartRef: Parameters<typeof useBrush>[0] = { current: chart };
 
-  return { chartRef, dispatchAction, trigger };
+  return { chart, chartRef, dispatchAction, trigger };
 };
 
 const createMockContainerRef = () => {
@@ -236,29 +242,21 @@ describe("use-brush", () => {
         // only set (via onInit) after this hook's effects have already run, so
         // the first attempt to enable the brush is a no-op. Surfacing the chart
         // instance as a signal must re-run the effect and enable the brush.
-        const dispatchAction = jest.fn();
-        // Unjustified type cast. FIXME
-        const chartRef = {
-          current: undefined,
-        } as MutableRefObject<EChartsType | undefined>;
+        const { chart, chartRef, dispatchAction } = createMockChartRef();
+        chartRef.current = undefined;
         const { containerRef } = createMockContainerRef();
 
         const { rerender } = renderHook(
-          ({ chartInstance }) =>
+          ({ isChartReady }) =>
             useBrush(
               chartRef,
               containerRef,
               true,
               true,
               undefined,
-              chartInstance,
+              isChartReady ? chart : undefined,
             ),
-          {
-            initialProps: {
-              // Unjustified type cast. FIXME
-              chartInstance: undefined as EChartsType | undefined,
-            },
-          },
+          { initialProps: { isChartReady: false } },
         );
         act(() => jest.runAllTimers());
 
@@ -267,9 +265,8 @@ describe("use-brush", () => {
 
         // Chart initializes: ref is populated and the instance is surfaced as a
         // signal, mirroring CartesianChart's handleInit.
-        const chart = { dispatchAction } as unknown as EChartsType;
         chartRef.current = chart;
-        rerender({ chartInstance: chart });
+        rerender({ isChartReady: true });
         act(() => jest.runAllTimers());
 
         expectBrushEnabled(dispatchAction);
@@ -363,6 +360,34 @@ describe("use-brush", () => {
         el.dispatchEvent(touchmove);
 
         expect(touchmove.defaultPrevented).toBe(true);
+      });
+
+      it("restores scrolling and ends the gesture when the chart stops supporting brush", () => {
+        const { chartRef, dispatchAction } = createMockChartRef();
+        const { containerRef, el } = createMockContainerRef();
+        const { rerender } = renderHook(
+          ({ canBrush }) =>
+            useBrush(chartRef, containerRef, canBrush, canBrush),
+          { initialProps: { canBrush: true } },
+        );
+
+        firePointer(el, "pointerdown");
+        act(() => jest.advanceTimersByTime(500));
+        expectBrushEnabled(dispatchAction);
+        dispatchAction.mockClear();
+
+        rerender({ canBrush: false });
+
+        const touchmove = new Event("touchmove", { cancelable: true });
+        el.dispatchEvent(touchmove);
+        expect(touchmove.defaultPrevented).toBe(false);
+        expectBrushDisabled(dispatchAction);
+
+        rerender({ canBrush: true });
+        dispatchAction.mockClear();
+        firePointer(el, "pointerdown");
+        act(() => jest.advanceTimersByTime(500));
+        expectBrushEnabled(dispatchAction);
       });
 
       it("cancels long press when a second finger touches (pinch-to-zoom)", () => {

@@ -138,6 +138,7 @@ describe("DataApp", () => {
     const url = new URL(iframe.src);
     expect(url.pathname).toBe("/mb/embed/embedded-apps/boba-hq/orders");
     expect(url.searchParams.get("active")).toBe("true");
+    expect(iframe).toHaveAccessibleName("Data app: boba-hq");
     expect(iframe).toHaveStyle({ height: "480px" });
 
     message(iframe, "metabase.embed.iframeReady");

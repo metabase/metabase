@@ -23,12 +23,23 @@ describe("ErrorDetails", () => {
     expect(await screen.findByText("Oh no!")).toBeVisible();
   });
 
-  it("should toggle details", async () => {
+  it("toggles details with the keyboard", async () => {
     setup({ details: { message: "Oh no!" } });
-    expect(screen.queryByText("Oh no!")).not.toBeVisible();
+    const details = screen.getByText("Oh no!");
+    expect(details).not.toBeVisible();
 
-    await userEvent.click(screen.getByText("Show error details"));
+    await userEvent.tab();
+    expect(
+      screen.getByRole("button", { name: "Show error details" }),
+    ).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
 
-    expect(await screen.findByText("Oh no!")).toBeVisible();
+    expect(details).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Hide error details" }),
+    ).toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.keyboard(" ");
+    expect(details).not.toBeVisible();
   });
 });

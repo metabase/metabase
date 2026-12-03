@@ -482,9 +482,9 @@ export function DashCardVisualization({
       !isEditing &&
       isVisualizerDashboardCard(dashcard) &&
       isDashCardDataSeries(rawSeries)
-        ? rawSeries.map((series, index) => (
+        ? rawSeries.map((series) => (
             <DashCardSeriesMenuItem
-              key={index}
+              key={series.card.id}
               name={series.card.name}
               getHref={getNextCardHref && (() => getNextCardHref(series.card))}
               onOpen={() => onOpenQuestion(series.card.id)}

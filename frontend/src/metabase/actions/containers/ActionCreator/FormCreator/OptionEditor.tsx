@@ -51,24 +51,20 @@ export const OptionPopover = ({
   options,
   onChange,
 }: OptionEditorProps) => {
-  const [text, setText] = useState(optionsToText(options));
+  const savedText = optionsToText(options);
+  const [text, setText] = useState(savedText);
   const [error, setError] = useState<string | null>(null);
   const [isOpened, { open, close, toggle }] = useDisclosure(false);
 
   const hasOptions = text.length > 0;
-  const isDirty = text !== optionsToText(options);
+  const isDirty = text !== savedText;
   const hasError = Boolean(error);
   const canSave = hasOptions && isDirty && !hasError;
 
   useEffect(() => {
-    if (optionsToText(options) !== text) {
-      setText(optionsToText(options));
-    }
-    // Ignore text changes caused by user edits,
-    // and only trigger when options change from outside
-    // (e.g. on field type change)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options]);
+    setText(savedText);
+    setError(null);
+  }, [fieldType, savedText]);
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setText(e.target.value);
@@ -89,6 +85,7 @@ export const OptionPopover = ({
     if (error) {
       setError(error);
     } else {
+      setText(optionsToText(nextOptions));
       onChange(nextOptions);
       close();
     }

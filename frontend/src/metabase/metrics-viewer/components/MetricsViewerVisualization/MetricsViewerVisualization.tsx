@@ -118,11 +118,11 @@ export function MetricsViewerVisualization({
       !DISPLAY_TYPE_REGISTRY[dimensionBreakout.display]
         .supportsMultipleSeries ? (
         <SimpleGrid cols={cols} flex={1} spacing={0}>
-          {rawSeries.map((series, i) => (
+          {rawSeries.map((series) => (
             <Stack
               gap="sm"
               className={S.gridChart}
-              key={`series-${i}`}
+              key={series.panelKey ?? series.card.id}
               data-in-grid
             >
               <DebouncedFrame className={S.chartWrapper}>

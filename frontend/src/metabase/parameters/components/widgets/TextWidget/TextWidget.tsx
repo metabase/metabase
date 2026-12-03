@@ -16,6 +16,7 @@ export type TextWidgetProps = {
 };
 
 type State = {
+  previousValue: TextWidgetProps["value"];
   value: string | number | null;
   isFocused: boolean;
 };
@@ -35,23 +36,22 @@ export class TextWidget extends Component<TextWidgetProps, State> {
     super(props);
 
     this.state = {
+      previousValue: props.value,
       value: props.value,
       isFocused: false,
     };
   }
 
-  UNSAFE_componentWillMount() {
-    this.UNSAFE_componentWillReceiveProps(this.props);
+  static getDerivedStateFromProps({ value }: TextWidgetProps, state: State) {
+    return value !== state.previousValue
+      ? { previousValue: value, value }
+      : null;
   }
 
-  UNSAFE_componentWillReceiveProps(nextProps: TextWidgetProps) {
-    if (nextProps.value !== this.props.value) {
-      this.setState({ value: nextProps.value }, () => {
-        if (this.inputRef.current) {
-          // HACK: Address Safari rendering bug which causes https://github.com/metabase/metabase/issues/5335
-          forceRedraw(this.inputRef.current);
-        }
-      });
+  componentDidUpdate(previousProps: TextWidgetProps) {
+    if (previousProps.value !== this.props.value && this.inputRef.current) {
+      // Fix a Safari rendering bug (metabase#5335).
+      forceRedraw(this.inputRef.current);
     }
   }
 

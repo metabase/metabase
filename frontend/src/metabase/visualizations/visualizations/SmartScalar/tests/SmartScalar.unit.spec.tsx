@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 
 import {
   mockTextOverflow,
@@ -14,6 +15,7 @@ import {
   getSettingsWidgetsForSeries,
   loadVisualizationComponents,
 } from "metabase/viz-core";
+import type { ClickObject } from "metabase-lib";
 import type { Series } from "metabase-types/api";
 import type { Insight } from "metabase-types/api/insight";
 import { createMockSingleSeries } from "metabase-types/api/mocks";
@@ -38,15 +40,20 @@ interface SetupOpts {
   series: Series;
   width?: number;
   height?: number;
+  interactions?: Pick<
+    ComponentProps<typeof Visualization>,
+    "mode" | "handleVisualizationClick"
+  >;
 }
 
 // an explicit `height={undefined}` would override the mocked ExplicitSize height
-const setup = ({ series, width = 800, height }: SetupOpts) =>
+const setup = ({ series, width = 800, height, interactions }: SetupOpts) =>
   renderWithProviders(
     <Visualization
       rawSeries={series}
       width={width}
       {...(height != null ? { height } : {})}
+      {...interactions}
     />,
   );
 
@@ -83,6 +90,41 @@ const getTrendSymbol = () => screen.getByTestId("trend-symbol");
 
 describe("SmartScalar", () => {
   describe("current metric display", () => {
+    it("activates the displayed metric from the keyboard", async () => {
+      const handleVisualizationClick = jest.fn<void, [ClickObject | null]>();
+      setup({
+        series: series({
+          rows: [
+            ["2019-10-01T00:00:00", 100],
+            ["2019-11-01T00:00:00", 120],
+          ],
+          insights: createMockInsights([{ unit: "month", col: "Count" }]),
+        }),
+        interactions: {
+          handleVisualizationClick,
+          mode: {
+            actionsForClick: () => [
+              {
+                type: "custom",
+                name: "Explore",
+                section: "custom",
+                buttonType: "horizontal",
+              },
+            ],
+          },
+        },
+      });
+
+      await userEvent.tab();
+      const metric = screen.getByRole("button", { name: "120" });
+      expect(metric).toHaveFocus();
+      await userEvent.keyboard(" ");
+      expect(handleVisualizationClick).toHaveBeenCalledTimes(1);
+      expect(handleVisualizationClick).toHaveBeenCalledWith(
+        expect.objectContaining({ value: 120, element: metric }),
+      );
+    });
+
     it("should show metric value and date", () => {
       const rows = [
         ["2019-10-01T00:00:00", 100],

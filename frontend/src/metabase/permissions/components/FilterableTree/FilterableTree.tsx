@@ -19,13 +19,15 @@ import {
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import type { IconName } from "metabase-types/api";
 
+import type { PermissionTreeGroup } from "../../types";
+
 import { AdminTreeNode } from "./AdminTreeNode";
 import { searchItems } from "./utils";
 
 interface FilterableTreeProps {
   selectedId?: ITreeNodeItem["id"];
   placeholder: string;
-  itemGroups: ITreeNodeItem[][];
+  itemGroups: PermissionTreeGroup[];
   emptyState?: {
     text: string;
     icon: IconName;
@@ -50,7 +52,10 @@ export const FilterableTree = ({
       return null;
     }
 
-    return searchItems(itemGroups.flat(), trimmedFilter);
+    return searchItems(
+      itemGroups.flatMap(({ items }) => items),
+      trimmedFilter,
+    );
   }, [itemGroups, debouncedFilter]);
 
   const handleFilterChange: TextInputProps["onChange"] = (e) =>
@@ -93,10 +98,10 @@ export const FilterableTree = ({
           />
         )}
         {!filteredList &&
-          itemGroups.map((items, index) => {
+          itemGroups.map(({ id, items }, index) => {
             const isLastGroup = index === itemGroups.length - 1;
             return (
-              <Fragment key={index}>
+              <Fragment key={id}>
                 <Tree
                   data={items}
                   selectedId={selectedId}

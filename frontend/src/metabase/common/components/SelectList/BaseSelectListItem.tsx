@@ -21,6 +21,7 @@ export interface BaseSelectListItemProps {
   onSelect: (id: string | number, event: SyntheticEvent) => void;
   children: ReactNode;
   isSelected?: boolean;
+  isHighlighted?: boolean;
   size?: "small" | "medium";
   className?: string;
   as?: any;
@@ -57,7 +58,8 @@ const BaseItemRoot = forwardRef<HTMLLIElement, BaseItemRootProps>(
 export function BaseSelectListItem({
   id,
   onSelect,
-  isSelected = false,
+  isSelected,
+  isHighlighted = false,
   size = "medium",
   className,
   as = BaseItemRoot,
@@ -66,20 +68,30 @@ export function BaseSelectListItem({
 }: BaseSelectListItemProps) {
   const ref = useScrollOnMount<HTMLLIElement>();
   const Root = as;
+  const isEmphasized = isHighlighted || isSelected === true;
   return (
     <Root
-      ref={isSelected ? ref : undefined}
-      isSelected={isSelected}
-      aria-selected={isSelected}
-      role="menuitem"
+      ref={isEmphasized ? ref : undefined}
+      isSelected={isEmphasized}
+      aria-checked={isSelected}
+      role={isSelected === undefined ? "menuitem" : "menuitemradio"}
       tabIndex={0}
       size={size}
       onClick={(event: MouseEvent) => onSelect(id, event)}
-      onKeyDown={(event: KeyboardEvent) =>
-        event.key === "Enter" &&
-        !event.nativeEvent.isComposing &&
-        onSelect(id, event)
-      }
+      onKeyDown={(event: KeyboardEvent) => {
+        if (
+          event.nativeEvent.isComposing ||
+          (event.key !== "Enter" && event.key !== " ")
+        ) {
+          return;
+        }
+        if (event.key === " ") {
+          event.preventDefault();
+        }
+        if (!event.repeat) {
+          onSelect(id, event);
+        }
+      }}
       className={className}
       {...rest}
     >

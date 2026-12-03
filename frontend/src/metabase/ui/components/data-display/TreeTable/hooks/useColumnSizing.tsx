@@ -1,6 +1,6 @@
 import { type Row, type Table, flexRender } from "@tanstack/react-table";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Root, createRoot } from "react-dom/client";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
 
 import { SortableHeaderPill } from "metabase/ui";
 import { MeasurementProviders } from "metabase/ui/components/theme/MeasurementProviders";
@@ -380,105 +380,56 @@ export function useColumnSizing<TData extends TreeNodeData>({
   );
   const [maxDepth, setMaxDepth] = useState(0);
   const [isMeasured, setIsMeasured] = useState(false);
-  const measureRootRef = useRef<{
-    element: HTMLDivElement;
-    tree: Root;
-  } | null>(null);
-
   const allRows = table.getRowModel().flatRows;
 
-  const hasExpandableNodes = useMemo(() => {
-    return allRows.some((row) => row.getCanExpand());
-  }, [allRows]);
-
-  const columnsRef = useRef(columns);
-  const allRowsRef = useRef(allRows);
-  const tableRef = useRef(table);
-  columnsRef.current = columns;
-  allRowsRef.current = allRows;
-  tableRef.current = table;
-
-  const columnsNeedingMeasurement = useMemo(
-    () => columns.filter(needsMeasurement),
-    [columns],
-  );
-
-  const measurementColumnsKey = columnsNeedingMeasurement
-    .map((c) => c.id)
-    .join(",");
-  const rowsLength = allRows.length;
-
-  const handleMeasured = useCallback(
-    (widths: Record<string, number>, depth: number) => {
-      setContentWidths(widths);
-      setMaxDepth(depth);
-      setIsMeasured(true);
-
-      if (measureRootRef.current) {
-        const { element, tree } = measureRootRef.current;
-        removeMeasurementContainer(element, tree);
-        measureRootRef.current = null;
-      }
-    },
-    [],
-  );
-
   useLayoutEffect(() => {
-    const currentRows = allRowsRef.current;
-    const currentColumns = columnsRef.current;
-    const currentTable = tableRef.current;
-    const columnsToMeasure = currentColumns.filter(needsMeasurement);
-
-    if (columnsToMeasure.length === 0) {
-      let depth = 0;
-      for (const row of currentRows) {
-        depth = Math.max(depth, row.depth);
-      }
+    if (!allRows.length || !columns.some(needsMeasurement)) {
+      const depth = allRows.reduce((max, row) => Math.max(max, row.depth), 0);
       setMaxDepth(depth);
+      setContentWidths((widths) => (Object.keys(widths).length ? {} : widths));
       setIsMeasured(true);
       return;
     }
 
-    if (currentRows.length === 0) {
-      setIsMeasured(true);
-      return;
-    }
-
-    const measureElement = createMeasurementContainer({ fontSize: "14px" });
-
-    const content = (
-      <MeasurementProviders>
-        <MeasureContent
-          columns={currentColumns}
-          rows={currentRows}
-          table={currentTable}
-          hasExpandableNodes={hasExpandableNodes}
-          indentWidth={indentWidth}
-          onMeasured={handleMeasured}
-        />
-      </MeasurementProviders>
-    );
-
-    const tree = createRoot(measureElement);
-    tree.render(content);
-    measureRootRef.current = { element: measureElement, tree };
-  }, [
-    measurementColumnsKey,
-    rowsLength,
-    hasExpandableNodes,
-    indentWidth,
-    handleMeasured,
-  ]);
-
-  useLayoutEffect(() => {
-    return () => {
-      if (measureRootRef.current) {
-        const { element, tree } = measureRootRef.current;
+    const element = createMeasurementContainer({ fontSize: "14px" });
+    const tree = createRoot(element);
+    let disposed = false;
+    const dispose = () => {
+      if (!disposed) {
+        disposed = true;
         removeMeasurementContainer(element, tree);
-        measureRootRef.current = null;
       }
     };
-  }, []);
+
+    tree.render(
+      <MeasurementProviders>
+        <MeasureContent
+          columns={columns}
+          rows={allRows}
+          table={table}
+          hasExpandableNodes={allRows.some((row) => row.getCanExpand())}
+          indentWidth={indentWidth}
+          onMeasured={(widths, depth) => {
+            if (disposed) {
+              return;
+            }
+            setContentWidths((previous) => {
+              const entries = Object.entries(widths);
+              const unchanged =
+                entries.length === Object.keys(previous).length &&
+                entries.every(([id, width]) => previous[id] === width);
+              return unchanged ? previous : widths;
+            });
+            setMaxDepth(depth);
+            setIsMeasured(true);
+            dispose();
+          }}
+        />
+      </MeasurementProviders>,
+    );
+
+    return dispose;
+  }, [allRows, columns, table, indentWidth]);
 
   const columnWidths = useMemo(() => {
     return calculateColumnWidths(

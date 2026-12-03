@@ -1,4 +1,4 @@
-import { useReducer, useRef, useState } from "react";
+import { useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useAsyncFn, useUnmount } from "react-use";
 
 import type { SdkComponentPerformance } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/event";
@@ -102,9 +102,12 @@ export function useLoadQuestion({
    * dashboardId has changed before triggering the query. So, the idea is quite similar.
    */
   const tokenRef = useRef(token);
-  tokenRef.current = token;
+  useLayoutEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
 
   const controllerRef = useRef<AbortController>(undefined);
+  const loadSignalRef = useRef<AbortSignal>(undefined);
 
   function nextSignal() {
     // Cancel the previous query when a new one is started.
@@ -116,6 +119,7 @@ export function useLoadQuestion({
 
   // Cancel the running query when the component unmounts.
   useUnmount(() => {
+    loadSignalRef.current = undefined;
     controllerRef.current?.abort();
   });
 
@@ -128,7 +132,11 @@ export function useLoadQuestion({
   const isQuestionLoading = isLoadInFlight || !shouldLoadQuestion;
 
   const [, loadAndQueryQuestion] = useAsyncFn(async () => {
+    const signal = nextSignal();
+    loadSignalRef.current = signal;
+
     if (!shouldLoadQuestion) {
+      setIsLoadInFlight(false);
       return {};
     }
 
@@ -146,6 +154,10 @@ export function useLoadQuestion({
         }),
       );
 
+      if (signal.aborted) {
+        return {};
+      }
+
       mergeQuestionState(questionState);
       componentPerformance?.recordMark("metadata_end");
 
@@ -155,7 +167,7 @@ export function useLoadQuestion({
         token: tokenRef.current,
         originalQuestion: questionState.originalQuestion,
         parameterValues: questionState.parameterValues,
-        signal: nextSignal(),
+        signal,
         dispatch,
         initialVisualization,
         onQueryStart: () => componentPerformance?.recordMark("query_start"),
@@ -163,17 +175,14 @@ export function useLoadQuestion({
           finishSdkComponentPerformanceAtQueryEnd(componentPerformance, result),
       });
 
-      mergeQuestionState(results);
+      if (signal.aborted) {
+        return {};
+      }
 
-      setIsLoadInFlight(false);
+      mergeQuestionState(results);
       return { ...results, originalQuestion };
     } catch (err) {
-      // Ignore cancelled requests (e.g. when the component unmounts, or when a
-      // controlled `sqlParameters` push cancels the in-flight load query via the
-      // shared `controllerRef`). React simulates unmounting on strict mode,
-      // therefore "Question not found" will be shown without this.
-      if (isAbortError(err)) {
-        setIsLoadInFlight(false);
+      if (signal.aborted || isAbortError(err)) {
         return {};
       }
 
@@ -193,8 +202,12 @@ export function useLoadQuestion({
         parameterValues: undefined,
       });
 
-      setIsLoadInFlight(false);
       return {};
+    } finally {
+      // A parameter update can cancel the query without starting a replacement load.
+      if (loadSignalRef.current === signal) {
+        setIsLoadInFlight(false);
+      }
     }
   }, [
     dispatch,

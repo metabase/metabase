@@ -104,6 +104,12 @@ export function buildSeries({
     definitions,
   );
   const displayType = DISPLAY_TYPE_REGISTRY[display];
+  const occurrencesById = new Map<MetricsViewerFormulaEntity["id"], number>();
+  const panelKeys = formulaEntities.map(({ id }) => {
+    const occurrence = occurrencesById.get(id) ?? 0;
+    occurrencesById.set(id, occurrence + 1);
+    return JSON.stringify([id, occurrence]);
+  });
 
   let isFirstSeries = true;
   const cardIdToEntityIndex: Record<CardId, number> = {};
@@ -144,6 +150,7 @@ export function buildSeries({
       });
       const cardId = nextSyntheticCardId();
       const singleSeries: MetricsViewerSeries = {
+        panelKey: panelKeys[entityIndex],
         card: {
           id: cardId,
           name,
@@ -481,6 +488,9 @@ export function splitByBreakout({
 
       return {
         ...series,
+        ...(series.panelKey != null && {
+          panelKey: JSON.stringify([series.panelKey, breakoutValue]),
+        }),
         card: {
           ...card,
           id: nextSyntheticCardId(),

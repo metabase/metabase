@@ -137,6 +137,7 @@ export const DocumentPage = () => {
     updateCardEmbeds,
     hasUnsavedChanges,
     showSaveButton,
+    handleContentLoaded,
     handleChange,
     handleSave,
     handleUpdate,
@@ -276,6 +277,7 @@ export const DocumentPage = () => {
                     onCardEmbedsChange={updateCardEmbeds}
                     onQuestionSelect={handleQuestionSelect}
                     initialContent={documentContent}
+                    onContentLoaded={handleContentLoaded}
                     onChange={handleChange}
                     editable={canWrite && !isSaving}
                     isLoading={isDocumentLoading}

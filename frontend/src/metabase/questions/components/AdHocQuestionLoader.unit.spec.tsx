@@ -1,6 +1,10 @@
-import { render } from "__support__/ui";
+import userEvent from "@testing-library/user-event";
+import { Suspense, startTransition, useEffect, useState } from "react";
+
+import { act, render, screen } from "__support__/ui";
 import { delay } from "__support__/utils";
 import * as Card from "metabase/common/utils/card";
+import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import {
   DEFAULT_TEST_QUERY,
@@ -29,6 +33,70 @@ describe("AdHocQuestionLoader", () => {
     jest.resetAllMocks();
     mockChild = jest.fn().mockReturnValue(<div />);
     loadMetadataSpy = jest.fn();
+  });
+
+  it("publishes loaded metadata through the visible question builder while a preview is suspended", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+    const questionHash = getQuestionHash(
+      Question.create({ metadata: SAMPLE_METADATA }).setQuery(query),
+    );
+    const metadata = defer<void>();
+    const preview = defer<void>();
+    const loadMetadataForCard = () => metadata.promise;
+    const onQuestionLoaded = jest.fn<void, [string]>();
+    const buildVisibleQuestion = (card: UnsavedCard) =>
+      new Question({ ...card, name: "Visible question" }, SAMPLE_METADATA);
+    const buildPreviewQuestion = (card: UnsavedCard) =>
+      new Question({ ...card, name: "Preview question" }, SAMPLE_METADATA);
+
+    function Preview(): never {
+      throw preview.promise;
+    }
+
+    function LoadedQuestion({ question }: { question: Question }) {
+      const name = question.displayName() ?? "";
+      useEffect(() => onQuestionLoaded(name), [name]);
+      return <div>{name}</div>;
+    }
+
+    function Harness() {
+      const [withPreview, setWithPreview] = useState(false);
+      return (
+        <>
+          <button onClick={() => startTransition(() => setWithPreview(true))}>
+            Preview metadata
+          </button>
+          <Suspense fallback={<div>Preview loading</div>}>
+            <AdHocQuestionLoaderView
+              questionHash={questionHash}
+              buildQuestion={
+                withPreview ? buildPreviewQuestion : buildVisibleQuestion
+              }
+              loadMetadataForCard={loadMetadataForCard}
+            >
+              {({ question }) =>
+                question ? (
+                  <LoadedQuestion question={question} />
+                ) : (
+                  <div>Question loading</div>
+                )
+              }
+            </AdHocQuestionLoaderView>
+            {withPreview && <Preview />}
+          </Suspense>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByText("Question loading")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview metadata" }),
+    );
+    await act(async () => metadata.resolve());
+    expect(await screen.findByText("Visible question")).toBeVisible();
+    expect(onQuestionLoaded).toHaveBeenCalledWith("Visible question");
+    expect(onQuestionLoaded).not.toHaveBeenCalledWith("Preview question");
   });
 
   it("should load a question given a questionHash", async () => {

@@ -11,12 +11,14 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
+import { transformApi } from "metabase/api/transform";
 import { Route } from "metabase/router";
 import type { Collection, Transform } from "metabase-types/api";
 import {
@@ -24,6 +26,7 @@ import {
   createMockDatabase,
   createMockTokenFeatures,
   createMockTransform,
+  createMockTransformTarget,
 } from "metabase-types/api/mocks";
 
 import { TransformListPage } from "./TransformListPage";
@@ -62,13 +65,17 @@ async function setup({ collections, transforms, delay }: SetupOpts) {
   });
 
   const path = "/transforms";
-  renderWithProviders(<Route path={path} element={<TransformListPage />} />, {
-    storeInitialState: state,
-    withRouter: true,
-    initialRoute: path,
-  });
+  const { store } = renderWithProviders(
+    <Route path={path} element={<TransformListPage />} />,
+    {
+      storeInitialState: state,
+      withRouter: true,
+      initialRoute: path,
+    },
+  );
 
   await waitForLoaderToBeRemoved();
+  return { store };
 }
 
 const getList = () => screen.getByTestId("transforms-list");
@@ -185,6 +192,61 @@ describe("TransformListPage (tree table)", () => {
   });
 
   describe("collections", () => {
+    it("keeps the folder menu open when a refresh changes transform permissions", async () => {
+      const folder = createMockCollection({
+        id: 10,
+        name: "Analytics",
+        namespace: "transforms",
+        can_write: true,
+      });
+      const transform = createMockTransform({
+        id: 1,
+        name: "Orders transform",
+        source_type: "mbql",
+        collection_id: 10,
+        can_write: true,
+      });
+      const { store } = await setup({
+        collections: [folder],
+        transforms: [transform],
+      });
+
+      await userEvent.click(await within(getList()).findByText("Analytics"));
+      expect(await screen.findByText("Orders transform")).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Collection options" }),
+      );
+      expect(
+        await screen.findByRole("menuitem", { name: /Delete/ }),
+      ).toBeVisible();
+
+      await act(async () => {
+        await store.dispatch(
+          transformApi.util.upsertQueryData("listTransforms", {}, [
+            {
+              ...transform,
+              name: "Renamed transform",
+              can_write: false,
+              target: createMockTransformTarget({ type: "table-incremental" }),
+            },
+          ]),
+        );
+      });
+
+      const refreshedRow = await screen.findByRole("row", {
+        name: /Renamed transform/,
+      });
+      expect(
+        within(refreshedRow).getByRole("img", { name: "warning icon" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitem", { name: /Edit collection details/ }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("menuitem", { name: /Delete/ }),
+      ).not.toBeInTheDocument();
+    });
+
     it("shows a transform inside its collection after expanding it", async () => {
       const ANALYTICS_ID = 12;
       const analytics = createMockCollection({

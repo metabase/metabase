@@ -76,7 +76,7 @@ function LoginHistoryList({
     return (
       <EmptyState
         title={t`No logins`}
-        illustrationElement={<img src={NoResults} />}
+        illustrationElement={<img src={NoResults} alt="" />}
       />
     );
   }

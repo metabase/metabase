@@ -5,31 +5,40 @@ export const openImageBlobOnStorybook = ({
   canvas: HTMLCanvasElement;
   blob: Blob;
 }) => {
+  const root = document.querySelector("#storybook-root");
+  if (!root) {
+    return;
+  }
+
   const imgElement = document.createElement("img");
-  imgElement.src = URL.createObjectURL(blob);
+  const objectUrl = URL.createObjectURL(blob);
   // scale to /2 to compensate `scale:2` in html2canvas
   imgElement.width = canvas.width / 2;
   imgElement.height = canvas.height / 2;
 
-  const root: HTMLElement = document.querySelector("#storybook-root")!;
-  const imageDownloaded = document.createElement("div");
-  imageDownloaded.setAttribute("data-testid", "image-downloaded");
-  root.replaceChildren(imgElement);
-
-  // Wait for the image to fully load before signaling readiness,
-  // otherwise Loki may capture the screenshot before the image renders.
-  // In the storybook you'll need to `await canvas.findByTestId("image-downloaded");`
-  // and then call `asyncCallback()` to continue the story.
-  const onImageReady = () => {
-    root.appendChild(imageDownloaded);
-    window.document.body.style.height = "initial";
+  const cleanup = () => {
+    imgElement.removeEventListener("load", onImageReady);
+    imgElement.removeEventListener("error", cleanup);
+    URL.revokeObjectURL(objectUrl);
   };
 
-  // The image may already be loaded if the blob URL resolved synchronously,
-  // so check `complete` to avoid a missed `load` event.
-  if (imgElement.complete) {
+  // Loki must not capture the screenshot before the current image renders.
+  const onImageReady = () => {
+    cleanup();
+    if (imgElement.parentElement !== root) {
+      return;
+    }
+    const imageDownloaded = document.createElement("div");
+    imageDownloaded.setAttribute("data-testid", "image-downloaded");
+    root.appendChild(imageDownloaded);
+    document.body.style.height = "initial";
+  };
+
+  imgElement.addEventListener("load", onImageReady);
+  imgElement.addEventListener("error", cleanup);
+  root.replaceChildren(imgElement);
+  imgElement.src = objectUrl;
+  if (imgElement.complete && imgElement.naturalWidth > 0) {
     onImageReady();
-  } else {
-    imgElement.addEventListener("load", onImageReady);
   }
 };

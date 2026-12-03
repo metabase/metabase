@@ -51,12 +51,16 @@ type MappingType = DataAttributeMap<ParameterTarget | string | null>;
 const Wrapper = ({
   spy,
   shouldUseSavedQuestion,
+  initialMapping,
 }: {
   spy: (value: MappingType) => void;
   shouldUseSavedQuestion: boolean;
+  initialMapping?: MappingType;
 }) => {
   const policy = shouldUseSavedQuestion ? cardPolicy : tablePolicy;
-  const [value, setValue] = useState<MappingType>(policy.attribute_remappings);
+  const [value, setValue] = useState<MappingType>(
+    initialMapping ?? policy.attribute_remappings,
+  );
 
   const handleChange = (newValue: MappingType) => {
     setValue(newValue);
@@ -79,11 +83,12 @@ const Wrapper = ({
   );
 };
 
-const setup = async ({
-  shouldUseSavedQuestion,
-}: {
+interface SetupOpts {
   shouldUseSavedQuestion: boolean;
-}) => {
+  initialMapping?: MappingType;
+}
+
+const setup = async ({ shouldUseSavedQuestion, initialMapping }: SetupOpts) => {
   // Unjustified type cast. FIXME
   const card = createMockCard({ id: cardPolicy.card_id as number });
   const cardQueryMetadata = createMockCardQueryMetadata({});
@@ -92,10 +97,14 @@ const setup = async ({
   setupAdhocQueryMetadataEndpoint(cardQueryMetadata);
   setupCardEndpoints(card);
 
-  const onChange = jest.fn();
+  const onChange = jest.fn<void, [MappingType]>();
 
   renderWithProviders(
-    <Wrapper spy={onChange} shouldUseSavedQuestion={shouldUseSavedQuestion} />,
+    <Wrapper
+      spy={onChange}
+      shouldUseSavedQuestion={shouldUseSavedQuestion}
+      initialMapping={initialMapping}
+    />,
   );
 
   expect(await screen.findByTestId("mapping-editor")).toBeInTheDocument();
@@ -110,6 +119,29 @@ describe("DataAttributeMappingEditor", () => {
 
       expect(screen.getByText("Column")).toBeInTheDocument();
       expect(screen.getByText("User attribute")).toBeInTheDocument();
+    });
+
+    it("does not remove the next mapping on a repeated Enter", async () => {
+      const { onChange } = await setup({
+        shouldUseSavedQuestion: false,
+        initialMapping: {
+          color: ["dimension", ["field", 11, null]],
+          type: ["dimension", ["field", 12, null]],
+          personal: ["dimension", ["field", 13, null]],
+        },
+      });
+      const [remove] = screen.getAllByRole("button", {
+        name: "Remove mapping",
+      });
+      remove.focus();
+
+      await userEvent.keyboard("{Enter}{Enter}");
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith({
+        type: ["dimension", ["field", 12, null]],
+        personal: ["dimension", ["field", 13, null]],
+      });
     });
 
     it("should allow changing a user attribute", async () => {

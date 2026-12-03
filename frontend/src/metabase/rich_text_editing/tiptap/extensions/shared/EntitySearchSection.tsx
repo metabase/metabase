@@ -6,6 +6,7 @@ import {
   CreateNewQuestionFooter,
   MenuItemComponent,
   SearchResultsFooter,
+  getMenuItemKey,
 } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import type {
   SuggestionPickerModalType,
@@ -72,14 +73,14 @@ export function EntitySearchSection({
       )}
       {menuItems.map((item, index) => (
         <MenuItemComponent
-          key={index}
+          key={getMenuItemKey(item)}
           item={item}
           isSelected={selectedIndex === index}
           onClick={(e) => {
             // cmd/ctrl+click to open in new tab
             if ((e.metaKey || e.ctrlKey) && item.href) {
               e.preventDefault();
-              window.open(item.href, "_blank");
+              window.open(item.href, "_blank", "noopener");
             } else {
               onItemSelect(index);
             }

@@ -1,4 +1,4 @@
-import fetchMock from "fetch-mock";
+import fetchMock, { type RouteResponse } from "fetch-mock";
 
 import type {
   MaskedScimApiKey,
@@ -92,7 +92,11 @@ export function setupStatefulSettingsEndpoints(
 export function setupUpdateSettingsEndpoint(
   { status }: { status?: number } = { status: 204 },
 ) {
-  fetchMock.put("path:/api/setting", { status });
+  setupUpdateSettingsResponse({ status });
+}
+
+export function setupUpdateSettingsResponse(response: RouteResponse) {
+  fetchMock.put("path:/api/setting", response);
 }
 
 export function setupScimEndpoints(

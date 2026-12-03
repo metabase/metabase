@@ -1,12 +1,5 @@
 import type { Editor, Range } from "@tiptap/core";
-import {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useState,
-} from "react";
+import { forwardRef, useCallback, useImperativeHandle, useMemo } from "react";
 import { t } from "ttag";
 
 import { useListDatabasesQuery } from "metabase/api";
@@ -16,9 +9,13 @@ import type {
 } from "metabase/common/components/AccordionList/types";
 import { searchFilter } from "metabase/common/components/AccordionList/utils";
 import type { MenuItem } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
-import { MenuItemComponent } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
+import {
+  MenuItemComponent,
+  getMenuItemKey,
+} from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import { SuggestionPaper } from "metabase/rich_text_editing/tiptap/extensions/shared/SuggestionPaper";
 import { useBuildDbMenuItems } from "metabase/rich_text_editing/tiptap/extensions/shared/suggestionHooks";
+import { useSuggestionCursor } from "metabase/rich_text_editing/tiptap/extensions/shared/use-suggestion-cursor";
 import { useSetting } from "metabase/settings";
 import { Box, Group, Loader, Text } from "metabase/ui";
 import type { Database, SearchResult } from "metabase-types/api";
@@ -48,7 +45,6 @@ const MetabotMentionSuggestionComponent = forwardRef<
   { items: _items, command, range: _range, query },
   ref,
 ) {
-  const [selectedIndex, setSelectedIndex] = useState(0);
   const { data: dbsResponse, isLoading } = useListDatabasesQuery();
   const metabotName = useSetting("metabot-name");
   const buildDbMenuItems = useBuildDbMenuItems();
@@ -92,6 +88,9 @@ const MetabotMentionSuggestionComponent = forwardRef<
   }, [dbsResponse?.data, handleDbSelect, query, buildDbMenuItems]);
 
   const totalItems = menuItems.length;
+  const [selectedIndex, setSelectedIndex] = useSuggestionCursor(
+    JSON.stringify(menuItems.map(getMenuItemKey)),
+  );
 
   const selectItem = (index: number) => {
     menuItems[index]?.action?.();
@@ -108,10 +107,6 @@ const MetabotMentionSuggestionComponent = forwardRef<
   const enterHandler = () => {
     selectItem(selectedIndex);
   };
-
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [menuItems.length]);
 
   useImperativeHandle(ref, () => ({
     onKeyDown: ({ event }: { event: KeyboardEvent }) => {
@@ -144,7 +139,7 @@ const MetabotMentionSuggestionComponent = forwardRef<
         <>
           {menuItems.map((item, index) => (
             <MenuItemComponent
-              key={index}
+              key={getMenuItemKey(item)}
               item={item}
               isSelected={selectedIndex === index}
               onClick={() => selectItem(index)}

@@ -68,7 +68,8 @@
   background: var(--toolbar-border);
 }
 
-.ResizeHandle:hover {
+.ResizeHandle:hover,
+.ResizeHandle:focus-visible {
   background: var(--toolbar-brand);
 }
 

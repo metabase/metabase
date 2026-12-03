@@ -35,13 +35,7 @@ export function AdHocQuestionLeftSide(
     onOpenModal,
   } = props;
 
-  const handleTitleClick = () => {
-    const { isEditable } = Lib.queryDisplayInfo(question.query());
-
-    if (isEditable) {
-      onOpenModal(MODAL_TYPES.SAVE);
-    }
-  };
+  const { isEditable } = Lib.queryDisplayInfo(question.query());
 
   return (
     <Box className={AdHocQuestionLeftSideS.AdHocLeftSideRoot}>
@@ -58,7 +52,9 @@ export function AdHocQuestionLeftSide(
               isNative={isNative}
               originalQuestion={originalQuestion}
               isObjectDetail={isObjectDetail}
-              onClick={handleTitleClick}
+              onClick={
+                isEditable ? () => onOpenModal(MODAL_TYPES.SAVE) : undefined
+              }
             />
           )}
         </ViewHeading>

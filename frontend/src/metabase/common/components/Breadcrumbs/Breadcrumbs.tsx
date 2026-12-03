@@ -1,8 +1,8 @@
 import cx from "classnames";
-import type { MouseEventHandler, ReactNode } from "react";
+import { Fragment, type MouseEventHandler, type ReactNode } from "react";
 
 import { Link } from "metabase/common/components/Link";
-import { Ellipsified, Icon } from "metabase/ui";
+import { Ellipsified, Icon, UnstyledButton } from "metabase/ui";
 
 import S from "./Breadcrumbs.module.css";
 
@@ -62,38 +62,39 @@ export function Breadcrumbs({
               : undefined;
 
             return (
-              <Ellipsified
-                key={index}
-                tooltip={breadcrumb[0]}
-                tooltipProps={{ w: "auto" }}
-                className={cx(
-                  breadcrumbClass,
-                  breadcrumb.length > 1 ? S.breadcrumbPath : S.breadcrumbPage,
-                  { [S.fontLarge]: size === "large" },
-                )}
+              <Fragment
+                key={linkTarget ? `link:${linkTarget}` : `label:${index}`}
               >
-                {linkTarget ? (
-                  <Link to={linkTarget}>{breadcrumb[0]}</Link>
-                ) : (
-                  <span onClick={onClick}>{breadcrumb[0]}</span>
-                )}
-              </Ellipsified>
-            );
-          })
-          .map((breadcrumb, index, breadcrumbs) =>
-            index < breadcrumbs.length - 1
-              ? [
-                  breadcrumb,
+                <Ellipsified
+                  tooltip={breadcrumb[0]}
+                  tooltipProps={{ w: "auto" }}
+                  className={cx(
+                    breadcrumbClass,
+                    breadcrumb.length > 1 ? S.breadcrumbPath : S.breadcrumbPage,
+                    { [S.fontLarge]: size === "large" },
+                  )}
+                >
+                  {linkTarget ? (
+                    <Link to={linkTarget}>{breadcrumb[0]}</Link>
+                  ) : onClick ? (
+                    <UnstyledButton className={S.action} onClick={onClick}>
+                      {breadcrumb[0]}
+                    </UnstyledButton>
+                  ) : (
+                    <span>{breadcrumb[0]}</span>
+                  )}
+                </Ellipsified>
+                {index < crumbs.length - 1 && (
                   <Icon
-                    key={`${index}-separator`}
                     name="chevronright"
                     className={S.breadcrumbDivider}
                     width={12}
                     height={12}
-                  />,
-                ]
-              : breadcrumb,
-          )
+                  />
+                )}
+              </Fragment>
+            );
+          })
       )}
     </section>
   );

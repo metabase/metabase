@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import { Suspense, use } from "react";
 
 import { createMockMetadataFromState } from "__support__/metadata";
 import {
@@ -13,7 +14,8 @@ import {
   createMockState,
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
@@ -51,6 +53,12 @@ interface SetupOpts {
   parameterValues?: ParameterValues;
   originalCard?: Card;
   transformDatabase?: (database: Database) => void;
+  suspendUntil?: Promise<void>;
+}
+
+function WaitForEditor({ promise }: { promise: Promise<void> }) {
+  use(promise);
+  return null;
 }
 
 const setup = ({
@@ -59,6 +67,7 @@ const setup = ({
   parameterValues = { values: [], has_more_values: false },
   originalCard,
   transformDatabase,
+  suspendUntil,
 }: SetupOpts = {}) => {
   const database = createSampleDatabase();
   transformDatabase?.(database);
@@ -87,17 +96,20 @@ const setup = ({
   const setParameterValue = jest.fn();
 
   renderWithProviders(
-    <TagEditorParam
-      tag={tag}
-      databaseId={database.id}
-      parameter={parameter}
-      originalQuestion={
-        originalCard ? new Question(originalCard, metadata) : undefined
-      }
-      setTemplateTag={setTemplateTag}
-      setTemplateTagConfig={setTemplateTagConfig}
-      setParameterValue={setParameterValue}
-    />,
+    <Suspense fallback={<div>Loading filter settings</div>}>
+      <TagEditorParam
+        tag={tag}
+        databaseId={database.id}
+        parameter={parameter}
+        originalQuestion={
+          originalCard ? new Question(originalCard, metadata) : undefined
+        }
+        setTemplateTag={setTemplateTag}
+        setTemplateTagConfig={setTemplateTagConfig}
+        setParameterValue={setParameterValue}
+      />
+      {suspendUntil && <WaitForEditor promise={suspendUntil} />}
+    </Suspense>,
     { storeInitialState: state },
   );
 
@@ -106,6 +118,32 @@ const setup = ({
 
 describe("TagEditorParam", () => {
   describe("dimension field fetching", () => {
+    it("does not request dimension metadata before the filter editor commits", async () => {
+      const pendingEditor = defer<void>();
+      const route = `path:/api/field/${PEOPLE.NAME}`;
+      await act(async () => {
+        setup({
+          tag: createMockTemplateTag({
+            type: "dimension",
+            "field-id": PEOPLE.NAME,
+            "widget-type": "string/=",
+          }),
+          suspendUntil: pendingEditor.promise,
+        });
+      });
+      try {
+        expect(
+          await screen.findByText("Loading filter settings"),
+        ).toBeVisible();
+        expect(fetchMock.callHistory.calls(route)).toHaveLength(0);
+      } finally {
+        await act(async () => pendingEditor.resolve());
+      }
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(route)).toHaveLength(1),
+      );
+    });
+
     it("fetches the dimension field and its remapped field when mounting a dimension tag", async () => {
       setup({
         tag: createMockTemplateTag({

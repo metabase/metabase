@@ -1,6 +1,5 @@
 import { renderHook } from "@testing-library/react";
 import type { EChartsType } from "echarts/core";
-import type { MutableRefObject } from "react";
 
 import {
   TOOLTIP_POINTER_MARGIN,
@@ -9,44 +8,57 @@ import {
 } from ".";
 
 describe("useCloseTooltipOnScroll", () => {
-  let chartRefMock: MutableRefObject<EChartsType | undefined>;
+  const dispatchAction = jest.fn<
+    void,
+    Parameters<EChartsType["dispatchAction"]>
+  >();
+  const chartRef = {
+    current: { dispatchAction, isDisposed: () => false },
+  };
 
   beforeEach(() => {
-    chartRefMock = {
-      // Unjustified type cast. FIXME
-      current: {
-        dispatchAction: jest.fn(),
-        isDisposed: () => false,
-      } as unknown as EChartsType,
-    };
-    jest.clearAllMocks();
+    dispatchAction.mockClear();
   });
 
-  it("should attach and remove scroll event listener", () => {
-    const addEventListenerSpy = jest.spyOn(window, "addEventListener");
-    const removeEventListenerSpy = jest.spyOn(window, "removeEventListener");
+  afterEach(() => {
+    jest.useRealTimers();
+  });
 
-    const { unmount } = renderHook(() => useCloseTooltipOnScroll(chartRefMock));
+  it("hides the tooltip on descendant scroll only while mounted", () => {
+    jest.useFakeTimers();
+    const { unmount } = renderHook(() => useCloseTooltipOnScroll(chartRef));
 
-    expect(addEventListenerSpy).toHaveBeenCalledWith(
-      "scroll",
-      expect.any(Function),
-      true,
-    );
+    document.body.dispatchEvent(new Event("scroll"));
+    expect(dispatchAction).toHaveBeenCalledWith({ type: "hideTip" });
+
     unmount();
-    expect(removeEventListenerSpy).toHaveBeenCalledWith(
-      "scroll",
-      expect.any(Function),
-    );
+    document.body.dispatchEvent(new Event("scroll"));
+    jest.advanceTimersByTime(100);
+
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not hide the tooltip after unmount for a pending scroll", () => {
+    jest.useFakeTimers();
+    const { unmount } = renderHook(() => useCloseTooltipOnScroll(chartRef));
+
+    document.body.dispatchEvent(new Event("scroll"));
+    document.body.dispatchEvent(new Event("scroll"));
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
+
+    unmount();
+    jest.advanceTimersByTime(100);
+
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
   });
 
   it("should hide tooltip on scroll", () => {
-    renderHook(() => useCloseTooltipOnScroll(chartRefMock));
+    renderHook(() => useCloseTooltipOnScroll(chartRef));
 
     const scrollEvent = new Event("scroll");
     window.dispatchEvent(scrollEvent);
 
-    expect(chartRefMock.current?.dispatchAction).toHaveBeenCalledWith({
+    expect(dispatchAction).toHaveBeenCalledWith({
       type: "hideTip",
     });
   });

@@ -144,8 +144,8 @@ describe("ExplorationTreeNode", () => {
       status: "done",
     });
 
-    async function openGroupMenu(groupName: RegExp) {
-      const heading = screen.getByRole("group", { name: groupName });
+    async function openGroupMenu(groupName: string) {
+      const heading = screen.getByRole("treeitem", { name: groupName });
       await userEvent.click(
         within(heading).getByRole("button", { name: "Group actions" }),
       );
@@ -155,7 +155,7 @@ describe("ExplorationTreeNode", () => {
       fetchMock.put("path:/api/exploration/pages/hidden", 204);
       setup({ queries: [revenueQuery], blocks: [revenueBlock] });
 
-      await openGroupMenu(/Revenue/);
+      await openGroupMenu("Revenue");
       await userEvent.click(screen.getByRole("menuitem", { name: /Hide/ }));
 
       await waitFor(() => {
@@ -208,7 +208,7 @@ describe("ExplorationTreeNode", () => {
           .calls("path:/api/exploration/pages/hidden", { method: "PUT" })
           .map((call): unknown => JSON.parse(String(call.options?.body)));
 
-      await openGroupMenu(/Count of orders/);
+      await openGroupMenu("Count of orders");
       await userEvent.click(screen.getByRole("menuitem", { name: /Hide/ }));
 
       expect(
@@ -231,13 +231,13 @@ describe("ExplorationTreeNode", () => {
     it("offers Hide for thread and metric-group headings", async () => {
       setup({ queries: [revenueQuery], blocks: [revenueBlock] });
 
-      await openGroupMenu(/Initial investigation/);
+      await openGroupMenu("Initial investigation");
       expect(
         screen.getByRole("menuitem", { name: /Hide/ }),
       ).toBeInTheDocument();
       await userEvent.keyboard("{Escape}");
 
-      await openGroupMenu(/Revenue/);
+      await openGroupMenu("Revenue");
       expect(
         screen.getByRole("menuitem", { name: /Hide/ }),
       ).toBeInTheDocument();
@@ -270,7 +270,7 @@ describe("ExplorationTreeNode", () => {
       });
 
       // a fully-hidden group offers "Show", not "Hide"
-      await openGroupMenu(/Costs/);
+      await openGroupMenu("Costs");
       expect(
         screen.queryByRole("menuitem", { name: /Hide/ }),
       ).not.toBeInTheDocument();
@@ -363,8 +363,8 @@ describe("ExplorationTreeNode", () => {
         ],
       });
 
-      const heading = screen.getByRole("group", {
-        name: /Initial investigation/,
+      const heading = screen.getByRole("treeitem", {
+        name: "Initial investigation",
       });
       expect(within(heading).getByText("2d")).toBeInTheDocument();
     });
@@ -383,7 +383,7 @@ describe("ExplorationTreeNode", () => {
         ],
       }),
     ];
-    const headingRow = () => screen.getByRole("group", { name: /Revenue/ });
+    const headingRow = () => screen.getByRole("treeitem", { name: "Revenue" });
 
     it("marks the heading as busy while any descendant query is still loading", () => {
       setup({
@@ -446,7 +446,7 @@ describe("ExplorationTreeNode", () => {
 
     const findThreadMenuButton = () =>
       screen
-        .getAllByRole("group", { name: /Initial investigation/ })
+        .getAllByRole("treeitem", { name: "Initial investigation" })
         .find((el) =>
           within(el)
             .queryAllByRole("button")
@@ -690,7 +690,7 @@ describe("ExplorationTreeNode", () => {
 
     // Heading inherits the rolled-up status: one descendant query is still
     // loading, so it reads as busy (never the page "Ready" icon).
-    const heading = screen.getByRole("group", { name: /Status metric/ });
+    const heading = screen.getByRole("treeitem", { name: "Status metric" });
     expect(heading).toHaveAttribute("aria-busy", "true");
     expect(within(heading).queryByLabelText("Ready")).not.toBeInTheDocument();
   });
@@ -730,13 +730,15 @@ describe("ExplorationTreeNode", () => {
       // One page row labelled by the page name.
       expect(getRow("Revenue across regions")).toBeInTheDocument();
       // The other constituent query name is NOT exposed as its own row.
-      const allRows = screen.getAllByRole("treeitem");
+      const allRows = screen
+        .getAllByRole("treeitem")
+        .filter((row) => row.hasAttribute("aria-selected"));
       expect(
         allRows.filter((row) =>
           within(row).queryByText("Revenue (EU)", { exact: false }),
         ),
       ).toHaveLength(0);
-      // Exactly one treeitem (the single page) is rendered.
+      // Exactly one selectable page is rendered.
       expect(allRows).toHaveLength(1);
     });
 

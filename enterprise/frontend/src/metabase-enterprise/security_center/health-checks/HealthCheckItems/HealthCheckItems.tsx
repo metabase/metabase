@@ -12,6 +12,20 @@ import { getItemsByStatus, getStatusInfo } from "../utils";
 
 import S from "./HealthCheckItems.module.css";
 
+function getKeyedItems(items: HealthCheckItem[]) {
+  const counts = new Map<string, number>();
+  return items.map((item) => {
+    const identity = JSON.stringify([
+      item.entity_type,
+      item.entity_id,
+      item.message,
+    ]);
+    const occurrence = counts.get(identity) ?? 0;
+    counts.set(identity, occurrence + 1);
+    return { item, key: `${identity}:${occurrence}` };
+  });
+}
+
 type PassedItemsProps = {
   checkId: HealthCheckId;
   items: HealthCheckItem[];
@@ -31,8 +45,8 @@ const PassedItems = ({ checkId, items }: PassedItemsProps) => {
           {c("{0} is the number of passed items").t`Passed (${items.length})`}
         </Accordion.Control>
         <Accordion.Panel>
-          {items.map((item, index) => (
-            <HealthCheckItemRow key={index} checkId={checkId} item={item} />
+          {getKeyedItems(items).map(({ item, key }) => (
+            <HealthCheckItemRow key={key} checkId={checkId} item={item} />
           ))}
         </Accordion.Panel>
       </Accordion.Item>
@@ -57,8 +71,8 @@ export const HealthCheckItems = ({ check }: HealthCheckItemsProps) => {
 
   return (
     <Card withBorder p={0} shadow="none" className={S.itemList}>
-      {visibleItems.map((item, index) => (
-        <HealthCheckItemRow key={index} checkId={check.id} item={item} />
+      {getKeyedItems(visibleItems).map(({ item, key }) => (
+        <HealthCheckItemRow key={key} checkId={check.id} item={item} />
       ))}
       {isPassedCollapsed && (
         <PassedItems checkId={check.id} items={passedItems} />

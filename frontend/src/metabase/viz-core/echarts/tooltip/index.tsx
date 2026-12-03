@@ -196,7 +196,9 @@ export const usePieChartValuesColorsClasses = (chartModel: PieChartModel) => {
 };
 
 export const useCloseTooltipOnScroll = (
-  chartRef: React.MutableRefObject<EChartsType | undefined>,
+  chartRef: React.RefObject<
+    Pick<EChartsType, "dispatchAction" | "isDisposed"> | undefined
+  >,
 ) => {
   useEffect(() => {
     const handleScroll = _.throttle(() => {
@@ -210,6 +212,9 @@ export const useCloseTooltipOnScroll = (
     }, 50);
 
     window.addEventListener("scroll", handleScroll, true);
-    return () => window.removeEventListener("scroll", handleScroll);
+    return () => {
+      window.removeEventListener("scroll", handleScroll, true);
+      handleScroll.cancel();
+    };
   }, [chartRef]);
 };

@@ -54,6 +54,19 @@ describe("GettingStartedSection", () => {
     expect(screen.queryByText("Child")).not.toBeInTheDocument();
   });
 
+  it("exposes the disclosure state on the button", async () => {
+    setup();
+    const button = screen.getByRole("button", { name: /Getting Started/ });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    await userEvent.tab();
+    expect(button).toHaveFocus();
+    await userEvent.keyboard(" ");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("link", { name: "How to use Metabase" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("should render the onboarding link", () => {
     setup();
     expect(screen.getByText("How to use Metabase")).toBeInTheDocument();

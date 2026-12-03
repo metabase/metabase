@@ -1,9 +1,9 @@
 import userEvent from "@testing-library/user-event";
 
-import { render, screen } from "__support__/ui";
+import { act, render, screen } from "__support__/ui";
 import type { UndoVariant } from "metabase/redux/store/undo";
 
-import { Toast } from "./Toaster";
+import { Toast, Toaster } from "./Toaster";
 
 function setup({ variant }: { variant?: UndoVariant } = {}) {
   const onConfirm = jest.fn();
@@ -27,6 +27,33 @@ function setup({ variant }: { variant?: UndoVariant } = {}) {
 
   return { onConfirm, onSecondary, onDismiss };
 }
+
+describe("Toaster", () => {
+  it("stays visible when shown again before the exit animation completes", () => {
+    jest.useFakeTimers();
+
+    try {
+      const props = {
+        message: "Something happened",
+        onConfirm: () => undefined,
+        onDismiss: () => undefined,
+      };
+      const { rerender } = render(<Toaster {...props} isShown />);
+
+      act(() => jest.advanceTimersByTime(100));
+      expect(screen.getByText(props.message)).toBeInTheDocument();
+
+      rerender(<Toaster {...props} isShown={false} />);
+      act(() => jest.advanceTimersByTime(100));
+      rerender(<Toaster {...props} isShown />);
+      act(() => jest.advanceTimersByTime(300));
+
+      expect(screen.getByText(props.message)).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
 
 describe("Toast", () => {
   it("renders the neutral variant by default", () => {

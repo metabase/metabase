@@ -35,6 +35,29 @@ const setup = (opts: SetupOpts) => {
 };
 
 describe("DataSelectorTablePicker", () => {
+  it("goes back after the table picker reset commits", () => {
+    const goBackToDatabase = jest.fn(() => {
+      screen.getByRole("button", { name: "Choose database" }).focus();
+    });
+
+    renderWithProviders(
+      <>
+        <DataSelectorTablePicker
+          schemas={[]}
+          tables={[]}
+          onBack={goBackToDatabase}
+          onChangeTable={() => undefined}
+        />
+        <button type="button">Choose database</button>
+      </>,
+    );
+
+    expect(goBackToDatabase).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("button", { name: "Choose database" }),
+    ).toHaveFocus();
+  });
+
   it.each(NOT_SYNCED_DB_STATUSES)(
     "render a loading spinner when a table has initial_sync_status='%s'",
     (initial_sync_status) => {

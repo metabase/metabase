@@ -1,4 +1,4 @@
-import { type ComponentProps, useEffect, useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -12,7 +12,6 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { SelectList } from "metabase/common/components/SelectList";
 import type { BaseSelectListItemProps } from "metabase/common/components/SelectList/BaseSelectListItem";
-import { usePagination } from "metabase/common/hooks/use-pagination";
 import { addCardWithVisualization } from "metabase/dashboard/actions";
 import { getDashboardId, getSelectedTabId } from "metabase/dashboard/selectors";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
@@ -48,8 +47,19 @@ export function QuestionList({
   showOnlyPublicCollections,
 }: QuestionListProps) {
   const getIcon = useGetIcon();
-  const [queryOffset, setQueryOffset] = useState(0);
-  const { handleNextPage, handlePreviousPage, page, setPage } = usePagination();
+  const [pagination, setPagination] = useState({
+    searchText,
+    collectionId,
+    page: 0,
+  });
+  const searchChanged =
+    pagination.searchText !== searchText ||
+    pagination.collectionId !== collectionId;
+  if (searchChanged) {
+    setPagination({ searchText, collectionId, page: 0 });
+  }
+  const page = searchChanged ? 0 : pagination.page;
+  const queryOffset = page * DEFAULT_SEARCH_LIMIT;
 
   const [visualizerModalCardId, setVisualizerModalCardId] =
     useState<CardId | null>(null);
@@ -58,23 +68,8 @@ export function QuestionList({
   const selectedTabId = useSelector(getSelectedTabId);
   const dashboardId = useSelector(getDashboardId);
 
-  useEffect(() => {
-    setQueryOffset(0);
-    setPage(0);
-  }, [searchText, collectionId, setPage]);
-
   const trimmedSearchText = searchText.trim();
   const isSearching = !!trimmedSearchText;
-
-  const handleClickNextPage = () => {
-    setQueryOffset(queryOffset + DEFAULT_SEARCH_LIMIT);
-    handleNextPage();
-  };
-
-  const handleClickPreviousPage = () => {
-    setQueryOffset(queryOffset - DEFAULT_SEARCH_LIMIT);
-    handlePreviousPage();
-  };
 
   const {
     data: searchData,
@@ -181,8 +176,12 @@ export function QuestionList({
           itemsLength={list.length}
           page={page}
           pageSize={DEFAULT_SEARCH_LIMIT}
-          onNextPage={handleClickNextPage}
-          onPreviousPage={handleClickPreviousPage}
+          onNextPage={() =>
+            setPagination({ searchText, collectionId, page: page + 1 })
+          }
+          onPreviousPage={() =>
+            setPagination({ searchText, collectionId, page: page - 1 })
+          }
         />
       </Flex>
       {isVisualizerModalOpen && (

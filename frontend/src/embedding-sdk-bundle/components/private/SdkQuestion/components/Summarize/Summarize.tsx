@@ -2,6 +2,7 @@ import { useDisclosure } from "@mantine/hooks";
 import type { PropsWithChildren } from "react";
 import { t } from "ttag";
 
+import { useStableClauseKeys } from "metabase/querying/common/use-stable-clause-keys";
 import { Group, Popover } from "metabase/ui";
 
 import { AddBadgeListItem } from "../util/BadgeList/AddBadgeListItem";
@@ -49,11 +50,12 @@ const SummarizePopover = ({
  */
 export const Summarize = () => {
   const items = useSummarizeData();
+  const keys = useStableClauseKeys(items.map(({ aggregation }) => aggregation));
 
   return (
     <Group>
       {items.map((item, index) => (
-        <SummarizePopover item={item} key={`${item.displayName}/${index}`} />
+        <SummarizePopover item={item} key={keys[index]} />
       ))}
       <SummarizePopover />
     </Group>

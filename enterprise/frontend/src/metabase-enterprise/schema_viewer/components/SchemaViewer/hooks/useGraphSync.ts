@@ -2,10 +2,9 @@ import {
   type Dispatch,
   type SetStateAction,
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useRef,
 } from "react";
-import { useLatest } from "react-use";
 
 import type { DatabaseId, SchemaName, TableId } from "metabase-types/api";
 
@@ -172,71 +171,58 @@ export function useGraphSync({
     [],
   );
 
-  const nodesRef = useLatest(nodes);
+  const committedNodesRef = useRef(nodes);
+  useLayoutEffect(() => {
+    committedNodesRef.current = nodes;
+  }, [nodes]);
+
+  const committedContextRef = useRef(contextKey);
   const shouldClearCanvas = !hasDbSelected || error != null;
   const renderedGraph = shouldClearCanvas || isFetching ? null : graph;
 
-  // Clear the canvas whenever the database/schema context changes.
-  const prevContextForClearRef = useRef(contextKey);
-  if (prevContextForClearRef.current !== contextKey) {
-    prevContextForClearRef.current = contextKey;
-    setNodes([]);
-    setEdges([]);
-    setExpandingTableIds(clearExpandingTableIds);
-    pendingExpansionRef.current = null;
-  }
+  useLayoutEffect(() => {
+    const contextChanged = committedContextRef.current !== contextKey;
+    committedContextRef.current = contextKey;
 
-  useEffect(() => {
-    if (shouldClearCanvas) {
+    if (contextChanged || shouldClearCanvas) {
       setNodes([]);
       setEdges([]);
       setExpandingTableIds(clearExpandingTableIds);
       pendingExpansionRef.current = null;
     }
-  }, [shouldClearCanvas, setEdges, setExpandingTableIds, setNodes]);
 
-  useEffect(() => {
-    if (renderedGraph == null) {
-      return;
-    }
-
-    // If we expanded via FK click and a matching edge has now arrived in
-    // the new graph, mark it as selected.
-    setEdges(
-      markPendingEdgeSelected(renderedGraph.edges, pendingExpansionRef.current),
-    );
-  }, [renderedGraph, setEdges]);
-
-  useEffect(() => {
     if (renderedGraph == null) {
       return;
     }
 
     const layout = getMergedGraphLayout({
       graph: renderedGraph,
-      currentNodes: nodesRef.current,
+      currentNodes: contextChanged ? [] : committedNodesRef.current,
     });
 
+    setEdges(
+      markPendingEdgeSelected(renderedGraph.edges, pendingExpansionRef.current),
+    );
     setNodes(layout.nodes);
+    setExpandingTableIds((prev) =>
+      getExpandingTableIds(prev, renderedGraph.nodes),
+    );
     focusSyncedGraph({
       layout,
       pendingExpansionRef,
       zoomToNode,
       zoomToCanvas,
     });
-  }, [nodesRef, renderedGraph, setNodes, zoomToCanvas, zoomToNode]);
-
-  useEffect(() => {
-    if (renderedGraph == null) {
-      return;
-    }
-
-    // Clear any expand-in-flight markers for tables that just arrived in the
-    // new graph (or that are no longer in the selection).
-    setExpandingTableIds((prev) =>
-      getExpandingTableIds(prev, renderedGraph.nodes),
-    );
-  }, [renderedGraph, setExpandingTableIds]);
+  }, [
+    contextKey,
+    renderedGraph,
+    shouldClearCanvas,
+    setEdges,
+    setExpandingTableIds,
+    setNodes,
+    zoomToCanvas,
+    zoomToNode,
+  ]);
 
   return { registerPendingExpansion };
 }

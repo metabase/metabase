@@ -6,7 +6,8 @@ import {
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
 import { createMockSettingsState, createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
+import { settingsApi } from "metabase/settings";
 import type {
   SearchEngineSettingValue,
   TokenFeatures,
@@ -61,7 +62,7 @@ const setup = async (
     name: "search-sync-status",
   });
 
-  renderWithProviders(
+  const { store } = renderWithProviders(
     <SearchSettingsWidget statusPollingInterval={statusPollingInterval} />,
     {
       storeInitialState: createMockState({
@@ -74,6 +75,7 @@ const setup = async (
   expect(
     await screen.findByTestId("search-engine-setting"),
   ).toBeInTheDocument();
+  return { store };
 };
 
 const progressBar = () => screen.findByRole("progressbar");
@@ -128,6 +130,50 @@ describe("SearchSettingsWidget", () => {
       await screen.findByText(/Initialized search index/),
     ).toBeInTheDocument();
     expect(await progressBar()).toHaveAttribute("aria-valuenow", "100");
+  });
+
+  it("checks a fresh index after semantic search is re-enabled by a settings refresh", async () => {
+    const { store } = await setup(
+      "semantic",
+      "pro",
+      { indexed_count: 50, total_est: 100 },
+      50,
+    );
+    expect(await progressBar()).toHaveAttribute("aria-valuenow", "50");
+    fetchMock.modifyRoute("search-sync-status", {
+      response: { indexed_count: 100, total_est: 100 },
+    });
+    expect(
+      await screen.findByText("Initialized search index"),
+    ).toBeInTheDocument();
+
+    const refreshSearchSetting = (engine: SearchEngineSettingValue) => {
+      act(() => {
+        store.dispatch(
+          settingsApi.util.updateQueryData(
+            "getSessionProperties",
+            undefined,
+            (settings) => {
+              settings["search-engine"] = engine;
+            },
+          ),
+        );
+      });
+    };
+    refreshSearchSetting("appdb");
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
+
+    fetchMock.modifyRoute("search-sync-status", {
+      response: { indexed_count: 25, total_est: 100 },
+    });
+    refreshSearchSetting("semantic");
+    await waitFor(() => expect(screen.getByRole("switch")).toBeChecked());
+    await waitFor(() =>
+      expect(screen.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        "25",
+      ),
+    );
   });
 
   it("should not show progress when indexing was already complete", async () => {

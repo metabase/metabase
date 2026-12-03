@@ -35,7 +35,8 @@ interface Props {
 }
 
 type State = {
-  columnsAndSeparators: ColumnAndSeparator[];
+  columnsAndSeparators: (ColumnAndSeparator & { id: number })[];
+  nextRowId: number;
   isUsingDefaultSeparator: boolean;
   defaultSeparator: string;
 };
@@ -54,6 +55,7 @@ export function CombineColumns({
     const defaultSeparator = getDefaultSeparator(column);
 
     const firstColumnAndSeparator = {
+      id: 0,
       column: column ?? availableColumns[0] ?? null,
       separator: null,
     };
@@ -65,7 +67,11 @@ export function CombineColumns({
     );
 
     return {
-      columnsAndSeparators: [firstColumnAndSeparator, secondColumnAndSeparator],
+      columnsAndSeparators: [
+        firstColumnAndSeparator,
+        { ...secondColumnAndSeparator, id: 1 },
+      ],
+      nextRowId: 2,
       isUsingDefaultSeparator: true,
       defaultSeparator,
     };
@@ -74,21 +80,23 @@ export function CombineColumns({
   const { columnsAndSeparators, isUsingDefaultSeparator } = state;
 
   const handleRowChange = (
-    index: number,
+    id: number,
     column: Lib.ColumnMetadata | null,
     separator: string,
   ) => {
     setState((state) => {
       const updated = {
         ...state,
-        columnsAndSeparators: [
-          ...state.columnsAndSeparators.slice(0, index),
-          { column, separator },
-          ...state.columnsAndSeparators.slice(index + 1),
-        ],
+        columnsAndSeparators: state.columnsAndSeparators.map((row) =>
+          row.id === id ? { ...row, column, separator } : row,
+        ),
       };
 
-      if (index === 0 && state.isUsingDefaultSeparator && column) {
+      if (
+        state.columnsAndSeparators[0]?.id === id &&
+        state.isUsingDefaultSeparator &&
+        column
+      ) {
         // rewrite the default separator when the first column is selected
         const defaultSeparator = getDefaultSeparator(column);
         updated.columnsAndSeparators = updated.columnsAndSeparators.map(
@@ -104,13 +112,12 @@ export function CombineColumns({
     });
   };
 
-  const handleRowRemove = (index: number) => {
+  const handleRowRemove = (id: number) => {
     setState((state) => ({
       ...state,
-      columnsAndSeparators: [
-        ...state.columnsAndSeparators.slice(0, index),
-        ...state.columnsAndSeparators.slice(index + 1),
-      ],
+      columnsAndSeparators: state.columnsAndSeparators.filter(
+        (row) => row.id !== id,
+      ),
     }));
   };
 
@@ -118,13 +125,17 @@ export function CombineColumns({
     setState((state) => {
       return {
         ...state,
+        nextRowId: state.nextRowId + 1,
         columnsAndSeparators: [
           ...state.columnsAndSeparators,
-          getNextColumnAndSeparator(
-            availableColumns,
-            state.defaultSeparator,
-            state.columnsAndSeparators,
-          ),
+          {
+            ...getNextColumnAndSeparator(
+              availableColumns,
+              state.defaultSeparator,
+              state.columnsAndSeparators,
+            ),
+            id: state.nextRowId,
+          },
         ],
       };
     });
@@ -174,7 +185,7 @@ export function CombineColumns({
                       // the props.
                       (!column || index > 0) && (
                         <ColumnAndSeparatorRow
-                          key={index}
+                          key={item.id}
                           query={query}
                           stageIndex={stageIndex}
                           index={index}
@@ -185,8 +196,10 @@ export function CombineColumns({
                             !isUsingDefaultSeparator && index !== 0
                           }
                           showRemove={columnsAndSeparators.length >= 3}
-                          onChange={handleRowChange}
-                          onRemove={handleRowRemove}
+                          onChange={(column, separator) =>
+                            handleRowChange(item.id, column, separator)
+                          }
+                          onRemove={() => handleRowRemove(item.id)}
                         />
                       ),
                   )}

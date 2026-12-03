@@ -1,12 +1,12 @@
 import cx from "classnames";
 import type { PropsWithChildren } from "react";
 import { t } from "ttag";
-import _ from "underscore";
 
 import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
 import { Box, Card, Flex, Icon, Title, Tooltip } from "metabase/ui";
 import { color } from "metabase/ui/utils/colors";
+import { getObjectKeys } from "metabase/utils/objects";
 import type { IconName, RelatedDashboardXRays } from "metabase-types/api";
 
 import S from "./AutomaticDashboardApp.module.css";
@@ -48,12 +48,10 @@ const SuggestionsList = ({
   suggestions: RelatedDashboardXRays;
 }) => (
   <Box component="ol" my="sm">
-    {_.keys(suggestions).map((s, index) => {
-      // Unjustified type cast. FIXME
-      const suggestionKey = s as keyof RelatedDashboardXRays;
+    {getObjectKeys(suggestions).map((suggestionKey) => {
       const suggestionItem = suggestions[suggestionKey];
       return (
-        <li key={index} className={CS.my2}>
+        <li key={suggestionKey} className={CS.my2}>
           <SuggestionSectionHeading>
             {RELATED_CONTENT[suggestionKey].title}
           </SuggestionSectionHeading>

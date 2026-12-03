@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { usePrevious } from "react-use";
 
 import { getDefaultEmbeddingParams } from "metabase/embedding/components/EmbedModal/StaticEmbedSetupPane/lib/get-default-embedding-params";
 import type { SdkIframeEmbedSetupContextType } from "metabase/embedding/embedding-iframe-sdk-setup/context";
@@ -25,13 +24,13 @@ export const useEmbeddingParameters = ({
   const { convertToEmbedSettings, convertToEmbeddingParameters } =
     useEmbeddingParametersConversion();
 
-  const hasInitializedRef = useRef(false);
-  const prevResourceId = usePrevious(resource?.id);
-
-  // Reset initialization flag when the resource changes
-  if (resource?.id !== prevResourceId) {
-    hasInitializedRef.current = false;
-  }
+  const resourceKey = resource
+    ? `${"dashcards" in resource ? "dashboard" : "card"}:${resource.id}`
+    : null;
+  const initializationRef = useRef<{ key: string | null; done: boolean }>({
+    key: null,
+    done: false,
+  });
 
   const areEmbeddingParametersInitialized =
     (!!settings.dashboardId || !!settings.questionId) &&
@@ -66,24 +65,24 @@ export const useEmbeddingParameters = ({
     [convertToEmbedSettings, updateSettings],
   );
 
-  // Call onEmbeddingParametersChange ONLY ONCE per resource when initialEmbeddingParameters
-  // changes from null to a non-null value (for guest embeds only).
-  // The resource?.id dependency ensures this re-runs when switching resources.
   useEffect(() => {
+    if (initializationRef.current.key !== resourceKey) {
+      initializationRef.current = { key: resourceKey, done: false };
+    }
     if (
-      resource?.id &&
-      !hasInitializedRef.current &&
+      resourceKey !== null &&
+      !initializationRef.current.done &&
       settings.isGuest &&
       initialEmbeddingParameters !== null
     ) {
-      hasInitializedRef.current = true;
+      initializationRef.current.done = true;
       onEmbeddingParametersChange(initialEmbeddingParameters);
     }
   }, [
     initialEmbeddingParameters,
     onEmbeddingParametersChange,
     settings.isGuest,
-    resource?.id,
+    resourceKey,
   ]);
 
   return {

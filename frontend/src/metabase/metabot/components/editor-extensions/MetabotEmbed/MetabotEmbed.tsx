@@ -30,7 +30,7 @@ import {
 } from "metabase/ui";
 import type { MetabotGenerateContentRequest } from "metabase-types/api";
 
-import { useLazyMetabotGenerateContentQuery } from "../../../api";
+import { useMetabotGenerateContentMutation } from "../../../api";
 
 import S from "./MetabotEmbed.module.css";
 
@@ -158,7 +158,7 @@ export const MetabotComponent = memo(
     const controllerRef = useRef<AbortController | null>(null);
     const [isLoading, setIsLoading] = useState(false);
     const [errorText, setErrorText] = useState("");
-    const [queryMetabot] = useLazyMetabotGenerateContentQuery();
+    const [generateContent] = useMetabotGenerateContentMutation();
     const { canUseMetabot: isMetabotEnabled } = useUserMetabotPermissions();
     const metabotName = useSetting("metabot-name");
 
@@ -170,15 +170,18 @@ export const MetabotComponent = memo(
       if (!payload.instructions.trim()) {
         return;
       }
+      controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
       setIsLoading(true);
       setErrorText("");
       editor.commands.focus();
 
-      const res = queryMetabot(payload);
-      controller.signal.addEventListener("abort", () => res.abort());
+      const res = generateContent(payload);
+      const abortRequest = () => res.abort();
+      controller.signal.addEventListener("abort", abortRequest, { once: true });
       const { data, error } = await res;
+      controller.signal.removeEventListener("abort", abortRequest);
       if (controller.signal.aborted) {
         return;
       }
@@ -192,9 +195,7 @@ export const MetabotComponent = memo(
         return;
       }
 
-      const nodePosition = getPos();
-
-      if (nodePosition == null) {
+      if (getPos() == null) {
         setErrorText(t`Could not find ${metabotName} block`);
         return;
       }
@@ -211,6 +212,14 @@ export const MetabotComponent = memo(
 
       host.analytics.trackAskMetabot(document);
       await dispatch(host.actions.loadMetadataForDocumentCard(card));
+
+      if (controller.signal.aborted) {
+        return;
+      }
+      const nodePosition = getPos();
+      if (nodePosition == null) {
+        return;
+      }
 
       dispatch(
         host.actions.createDraftCard({
@@ -262,6 +271,7 @@ export const MetabotComponent = memo(
       };
       editor.on("runMetabot", onRunMetabot);
       return () => {
+        controllerRef.current?.abort();
         editor.off("runMetabot", onRunMetabot);
       };
     }, [editor, onRunMetabotRef]);

@@ -8,6 +8,7 @@ import { useSdkQuestionContext } from "embedding-sdk-bundle/components/private/S
 import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
+import { useStableClauseKeys } from "metabase/querying/common/use-stable-clause-keys";
 
 import { BadgeList } from "../util/BadgeList";
 
@@ -21,12 +22,16 @@ export const BreakoutBadgeListInner = ({
   onRemoveItem: (item: SDKBreakoutItem, index: number) => void;
 }) => {
   const breakoutItems = useBreakoutData();
+  const keys = useStableClauseKeys(
+    breakoutItems.map(({ breakout }) => breakout),
+  );
   const tc = useTranslateContent();
   const { locale } = useLocale();
 
   return (
     <BadgeList
-      items={breakoutItems.map((item) => ({
+      items={breakoutItems.map((item, index) => ({
+        id: keys[index],
         item,
         name: PLUGIN_CONTENT_TRANSLATION.translateColumnDisplayName({
           displayName: item.longDisplayName,

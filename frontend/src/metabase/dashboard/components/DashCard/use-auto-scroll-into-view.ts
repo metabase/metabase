@@ -19,8 +19,8 @@ const CORRECTION_FRAME_COUNT = 20;
  *
  * `onScrolled` fires with the first scroll rather than the last, so clearing
  * the `scrollTo` hash never waits on the layout. Clearing it is what makes this
- * card stop being the target, so the repeats deliberately outlive `enabled` and
- * are only cancelled on unmount.
+ * card stop being the target, so the corrections continue until the card
+ * unmounts or a new scroll starts.
  */
 export function useAutoScrollIntoView({
   ref,
@@ -32,20 +32,35 @@ export function useAutoScrollIntoView({
   onScrolled: () => void;
 }) {
   const onScrolledRef = useRef(onScrolled);
-  onScrolledRef.current = onScrolled;
-
   const frameRef = useRef<number>(undefined);
 
-  useEffect(() => () => cancelAnimationFrame(frameRef.current ?? 0), []);
+  useEffect(() => {
+    onScrolledRef.current = onScrolled;
+  }, [onScrolled]);
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== undefined) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = undefined;
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!enabled) {
       return;
     }
 
+    if (frameRef.current !== undefined) {
+      cancelAnimationFrame(frameRef.current);
+    }
+
     let frameCount = 0;
 
     const scrollIntoView = () => {
+      frameRef.current = undefined;
       ref.current?.scrollIntoView({ block: "nearest" });
 
       if (++frameCount < CORRECTION_FRAME_COUNT) {

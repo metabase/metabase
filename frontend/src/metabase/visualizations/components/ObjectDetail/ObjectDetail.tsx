@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { t } from "ttag";
 
 import { PaginationFooter } from "metabase/data-grid";
@@ -27,12 +27,9 @@ export function ObjectDetail({
   ...rest
 }: ObjectDetailProps) {
   const [currentObjectIndex, setCurrentObjectIndex] = useState(0);
-
-  useEffect(() => {
-    if (data.rows.length <= currentObjectIndex) {
-      setCurrentObjectIndex(0);
-    }
-  }, [data.rows, currentObjectIndex]);
+  if (currentObjectIndex !== 0 && data.rows.length <= currentObjectIndex) {
+    setCurrentObjectIndex(0);
+  }
 
   const cardQuestion = useQuestionFromCard(card);
   const hasPagination = data?.rows?.length > 1;

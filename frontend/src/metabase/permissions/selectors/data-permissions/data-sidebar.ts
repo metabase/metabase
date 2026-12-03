@@ -5,14 +5,13 @@ import { t } from "ttag";
 import type { ITreeNodeItem } from "metabase/common/components/tree/types";
 import { PLUGIN_AUDIT } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
-import { isNotNull } from "metabase/utils/types";
 import type {
   Database,
   PermissionEntityId,
   PermissionsDatabase,
 } from "metabase-types/api";
 
-import type { RawDataRouteParams } from "../../types";
+import type { PermissionTreeGroup, RawDataRouteParams } from "../../types";
 import {
   getDatabaseEntityId,
   getSchemaEntityId,
@@ -31,7 +30,7 @@ export type DataTreeNodeItem = {
 export type DataSidebarProps = {
   title?: string;
   description?: string;
-  entityGroups: DataTreeNodeItem[][];
+  entityGroups: PermissionTreeGroup<DataTreeNodeItem>[];
   entityViewFocus?: "database";
   selectedId?: string;
   filterPlaceholder: string;
@@ -64,7 +63,7 @@ const getDatabasesSidebar = (databases: Database[]): DataSidebarProps => {
     }));
 
   return {
-    entityGroups: [entities],
+    entityGroups: [{ id: "databases", items: entities }],
     entityViewFocus: "database",
     filterPlaceholder: t`Search for a database`,
   };
@@ -113,7 +112,7 @@ const getTablesSidebar = (
     selectedId,
     title: database.name,
     description: t`Select a table to set more specific permissions`,
-    entityGroups: [entities].filter(isNotNull),
+    entityGroups: [{ id: `database:${database.id}`, items: entities }],
     filterPlaceholder: t`Search for a table`,
   };
 };

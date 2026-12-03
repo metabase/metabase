@@ -11,6 +11,7 @@ import cx from "classnames";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { t } from "ttag";
 
+import { useCurrentRef } from "metabase/common/hooks/use-current-ref";
 import type { MetabotPromptInputRef } from "metabase/metabot";
 import {
   MetabotMentionExtension,
@@ -69,10 +70,8 @@ export const MetabotPromptInput = forwardRef<
     // editorProps closures are baked into the editor at creation and are not
     // refreshed by tiptap when useEditor has a dependency array, so they must
     // read the latest handlers through refs.
-    const onSubmitRef = useRef(onSubmit);
-    onSubmitRef.current = onSubmit;
-    const onStopRef = useRef(onStop);
-    onStopRef.current = onStop;
+    const onSubmitRef = useCurrentRef(onSubmit);
+    const onStopRef = useCurrentRef(onStop);
 
     const extensions = [
       Document,

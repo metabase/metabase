@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import {
@@ -38,6 +38,16 @@ function setup({
 }
 
 describe("QueryColumnPicker", () => {
+  it("exposes columns as items in their named group", () => {
+    setup();
+
+    const orders = within(screen.getByRole("list", { name: "Orders" }));
+    const tax = orders.getByRole("checkbox", { name: "Tax" });
+    expect(
+      orders.getAllByRole("listitem").some((item) => item.contains(tax)),
+    ).toBe(true);
+  });
+
   it("should allow to add and remove a column", async () => {
     setup();
     const taxColumn = screen.getByRole("checkbox", { name: "Tax" });

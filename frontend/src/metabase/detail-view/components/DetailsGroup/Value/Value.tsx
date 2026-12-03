@@ -24,7 +24,7 @@ const IMAGE_SIZE = FRAME_SIZE - 2 * 16;
 export const Value = ({ children, column, value }: Props) => {
   const isEmptyValue = value == null || value === "";
   const fkTargetFieldId = isFK(column) ? column.fk_target_field_id : null;
-  const { data: fkTargetField } = useGetFieldQuery(
+  const { currentData: fkTargetField } = useGetFieldQuery(
     fkTargetFieldId != null ? { id: fkTargetFieldId } : skipToken,
   );
   const newTableId = fkTargetField?.table_id;

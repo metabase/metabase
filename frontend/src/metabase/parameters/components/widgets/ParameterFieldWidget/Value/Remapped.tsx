@@ -50,27 +50,34 @@ export default (ComposedComponent: ComponentType<any>) => {
       "]";
 
     state: { remapping: Remapping | null } = { remapping: null };
+    private requestId = 0;
 
-    UNSAFE_componentWillMount() {
-      this.fetchRemapping(this.props);
+    componentDidMount() {
+      this.fetchRemapping();
     }
 
-    UNSAFE_componentWillReceiveProps(nextProps: RemappedClassProps) {
+    componentDidUpdate(previousProps: RemappedClassProps) {
       if (
-        this.props.value !== nextProps.value ||
-        this.props.field?.id !== nextProps.field?.id ||
-        this.props.parameter?.id !== nextProps.parameter?.id ||
-        this.props.cardId !== nextProps.cardId ||
-        this.props.dashboardId !== nextProps.dashboardId ||
-        this.props.uuid !== nextProps.uuid ||
-        this.props.token !== nextProps.token
+        this.props.value !== previousProps.value ||
+        this.props.field?.id !== previousProps.field?.id ||
+        this.props.parameter?.id !== previousProps.parameter?.id ||
+        this.props.cardId !== previousProps.cardId ||
+        this.props.dashboardId !== previousProps.dashboardId ||
+        this.props.uuid !== previousProps.uuid ||
+        this.props.token !== previousProps.token
       ) {
         this.setState({ remapping: null });
-        this.fetchRemapping(nextProps);
+        this.fetchRemapping();
       }
     }
 
-    async fetchRemapping(props: RemappedClassProps) {
+    componentWillUnmount() {
+      this.requestId++;
+    }
+
+    async fetchRemapping() {
+      const props = this.props;
+      const requestId = ++this.requestId;
       const result = await props.fetchRemapping({
         parameter: props.parameter,
         value: props.value,
@@ -82,7 +89,7 @@ export default (ComposedComponent: ComponentType<any>) => {
       });
 
       const remapping = result?.payload;
-      if (remapping != null && props.value === this.props.value) {
+      if (remapping != null && requestId === this.requestId) {
         this.setState({ remapping });
       }
     }

@@ -6,9 +6,8 @@ export function useModalOpen() {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    setTimeout(() => {
-      setOpen(true);
-    });
+    const timer = setTimeout(() => setOpen(true));
+    return () => clearTimeout(timer);
   }, []);
 
   return { open };

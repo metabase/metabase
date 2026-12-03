@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import { StrictMode } from "react";
 
 import {
   setupCollectionByIdEndpoint,
@@ -548,6 +549,7 @@ type SetupOpts = {
   lastDatabase?: LastDatabase;
   savedTableIds?: Record<string, SavedTableIds>;
   erdDelayMs?: number;
+  strictMode?: boolean;
   erdError?: { status: number; body: string };
 };
 
@@ -556,6 +558,7 @@ function setup({
   lastDatabase,
   savedTableIds = {},
   erdDelayMs,
+  strictMode = false,
   erdError,
 }: SetupOpts = {}) {
   mockCanvasLayout();
@@ -612,8 +615,12 @@ function setup({
     { name: "erd", delay: erdDelayMs },
   );
 
+  const page = <SchemaViewerPage />;
   const { router } = renderWithProviders(
-    <Route path="*" element={<SchemaViewerPage />} />,
+    <Route
+      path="*"
+      element={strictMode ? <StrictMode>{page}</StrictMode> : page}
+    />,
     { withRouter: true, initialRoute },
   );
 
@@ -983,6 +990,22 @@ describe("SchemaViewerPage", () => {
           table_ids: [LOOKUP_ID],
         });
       });
+    });
+
+    it("saves each FK expansion only once when React replays state updaters", async () => {
+      const key = `${PG_DB_ID}__${SV_TEST}`;
+      setup({ initialRoute: PG_ROUTE, strictMode: true });
+      await waitFor(() => expect(getEdges()).toHaveLength(2));
+
+      clickOnCanvas(
+        within(getTableNode(PG_PRODUCTS_ID)).getByText("lookup_id"),
+      );
+      await waitFor(() => expect(getTableNode(LOOKUP_ID)).toBeInTheDocument());
+      await fetchMock.callHistory.flush();
+
+      expect(getKeyValuePuts().filter((put) => put.key === key)).toEqual([
+        { key, body: { value: { table_ids: [LOOKUP_ID] } } },
+      ]);
     });
 
     it("restores the saved extra tables for the context", async () => {

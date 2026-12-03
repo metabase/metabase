@@ -62,6 +62,7 @@ export const Ellipsified = ({
         lh="inherit"
         {...truncatedProps}
         {...textProps}
+        component={textProps.span ? "span" : undefined}
         style={{ ...overflowStyle, ...textProps.style }}
       >
         {children}

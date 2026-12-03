@@ -44,7 +44,7 @@ export function SchemaViewerPage() {
   // Defer the ERD query until per-context saved prefs have resolved — without
   // this gate we'd fire two requests on every schema entry: one with empty
   // `extraTableIds`, then another once the restored set arrives.
-  const { data, isFetching, error } = useGetErdQuery(
+  const { currentData, isFetching, error } = useGetErdQuery(
     databaseId != null && !isRestoring
       ? getSchemaViewerParams({
           databaseId,
@@ -67,7 +67,7 @@ export function SchemaViewerPage() {
         focalTableId={focalTableId}
         onExtraTableIdAdd={addExtraTableId}
         contextKey={contextKey}
-        data={data}
+        data={isRestoring ? undefined : currentData}
         isFetching={isFetching}
         error={error}
       />

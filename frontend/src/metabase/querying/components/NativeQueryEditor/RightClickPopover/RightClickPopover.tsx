@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useState } from "react";
 import { t } from "ttag";
 
-import { Flex, Icon, Popover } from "metabase/ui";
+import { Flex, Icon, Popover, Text, UnstyledButton } from "metabase/ui";
 
 import RightClickPopoverS from "./RightClickPopover.module.css";
 
@@ -73,19 +73,22 @@ export const RightClickPopover = ({
       <Popover.Dropdown data-testid="popover">
         <Flex direction="column">
           {runQuery && (
-            <a className={RightClickPopoverS.Anchor} onClick={runQuery}>
-              <Icon mr="sm" name="play" size={16} />
-              <h4>{t`Run selection`}</h4>
-            </a>
+            <UnstyledButton
+              className={RightClickPopoverS.Action}
+              onClick={runQuery}
+            >
+              <Icon mr="sm" name="play" size={16} aria-hidden />
+              <Text component="span" fw="bold">{t`Run selection`}</Text>
+            </UnstyledButton>
           )}
           {canSaveSnippets && openSnippetModalWithSelectedText && (
-            <a
-              className={RightClickPopoverS.Anchor}
+            <UnstyledButton
+              className={RightClickPopoverS.Action}
               onClick={openSnippetModalWithSelectedText}
             >
-              <Icon mr="sm" name="snippet" size={16} />
-              <h4>{t`Save as snippet`}</h4>
-            </a>
+              <Icon mr="sm" name="snippet" size={16} aria-hidden />
+              <Text component="span" fw="bold">{t`Save as snippet`}</Text>
+            </UnstyledButton>
           )}
         </Flex>
       </Popover.Dropdown>

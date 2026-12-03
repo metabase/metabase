@@ -1,4 +1,25 @@
+import { render, screen } from "__support__/ui";
+
 import { VerifiedFilter } from "./VerifiedFilter";
+import { VerifiedToggle } from "./VerifiedToggle";
+
+it.each([undefined, false, true])(
+  "exposes switch state when verified is %s",
+  (verified) => {
+    render(
+      <VerifiedToggle
+        verified={verified}
+        labelWhenOn="Show all content"
+        labelWhenOff="Show verified content"
+        handleVerifiedFilterChange={jest.fn<void, [boolean]>()}
+      />,
+    );
+
+    expect(
+      screen.getByRole("switch", { checked: verified ?? false }),
+    ).toBeInTheDocument();
+  },
+);
 
 const fromUrl = VerifiedFilter.fromUrl;
 const toUrl = VerifiedFilter.toUrl;

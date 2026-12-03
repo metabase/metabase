@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { useBeforeUnload } from "metabase/common/hooks/use-before-unload";
 import { useAdminSetting } from "metabase/settings";
@@ -46,17 +46,19 @@ export function useAdminSettingWithBlurInput(settingName: StringSettingKey) {
   useBeforeUnload(isDirty);
 
   const save = useCallback(() => {
-    if (!isDirty) {
+    if (trimmedInput === (lastSavedRef.current ?? "").trim()) {
       return;
     }
     lastSavedRef.current = trimmedInput;
     updateSetting({ key: settingName, value: trimmedInput });
-  }, [isDirty, trimmedInput, settingName, updateSetting]);
+  }, [trimmedInput, settingName, updateSetting]);
 
   // Track the latest `save` so the unmount cleanup can fire it. Browser back
   // doesn't fire blur on the focused textarea, so the cleanup is what saves.
   const saveRef = useRef(save);
-  saveRef.current = save;
+  useLayoutEffect(() => {
+    saveRef.current = save;
+  }, [save]);
 
   // Persist a pending edit on SPA navigation away.
   useEffect(() => () => saveRef.current(), []);

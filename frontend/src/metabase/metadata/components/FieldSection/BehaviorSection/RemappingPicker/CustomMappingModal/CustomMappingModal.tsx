@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { type FormEvent, useLayoutEffect, useMemo, useState } from "react";
 import { useLatest } from "react-use";
 import { t } from "ttag";
@@ -26,7 +25,7 @@ export const CustomMappingModal = ({
   onChange,
   onClose,
 }: Props) => {
-  const [mapping, setMapping] = useState(new Map());
+  const [mapping, setMapping] = useState<Mapping>(() => new Map());
   const mappingRef = useLatest(mapping);
   const onChangeRef = useLatest(onChange);
   const hasEmptyValues = useMemo(() => getHasEmptyValues(mapping), [mapping]);
@@ -65,6 +64,14 @@ export const CustomMappingModal = ({
     }
   }, [onChangeRef, mappingRef, value]); // run this effect only when "value" prop changes
 
+  const occurrences = new Map<string, number>();
+  const rows = Array.from(mapping, ([original, mapped]) => {
+    const valueKey = JSON.stringify(original);
+    const occurrence = occurrences.get(valueKey) ?? 0;
+    occurrences.set(valueKey, occurrence + 1);
+    return { original, mapped, key: `${occurrence}:${valueKey}` };
+  });
+
   return (
     <Modal.Root opened={isOpen} onClose={handleClose}>
       <Modal.Overlay />
@@ -102,11 +109,11 @@ export const CustomMappingModal = ({
               </thead>
 
               <tbody>
-                {[...mapping].map(([original, mapped], index) => (
+                {rows.map(({ original, mapped, key }, index) => (
                   <Box
                     bg={index % 2 === 1 ? "accent-gray-light" : undefined}
                     component="tr"
-                    key={index}
+                    key={key}
                   >
                     <Box component="td" p="sm" pl="xxl">
                       {String(original)}

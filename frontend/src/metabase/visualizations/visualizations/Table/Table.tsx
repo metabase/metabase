@@ -125,6 +125,7 @@ function AllFieldsHiddenMessage() {
         data-testid="Table-all-fields-hidden-image"
         width={99}
         src={hiddenFieldImage}
+        alt=""
         srcSet={`
           ${hiddenFieldImage}   1x,
           ${hiddenFieldImage2x} 2x

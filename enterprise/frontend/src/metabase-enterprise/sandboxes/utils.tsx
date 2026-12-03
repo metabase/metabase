@@ -41,11 +41,11 @@ export const renderUserAttributesForSelect: SelectProps["renderOption"] = ({
   </Group>
 );
 
-// this needs to return a new array instead of mutating the original
-// in order to trigger a re-render
-export const addEntry = <T,>(entries: MappingEditorEntry<T>[]) => {
-  return [...entries, { key: "", value: "" }];
-};
+export const addEntry = <T,>(
+  entries: MappingEditorEntry<T>[],
+  rowId: string,
+  value: T,
+) => [...entries, { rowId, key: "", value }];
 
 export const removeEntry = <T,>(
   entries: MappingEditorEntry<T>[],
@@ -59,9 +59,9 @@ export const replaceEntryValue = <T,>(
   index: number,
   newValue: T,
 ) => {
-  const newEntries = [...entries];
-  newEntries[index].value = newValue;
-  return newEntries;
+  return entries.map((entry, i) =>
+    i === index ? { ...entry, value: newValue } : entry,
+  );
 };
 
 export const replaceEntryKey = <T,>(
@@ -69,15 +69,19 @@ export const replaceEntryKey = <T,>(
   index: number,
   newKey: string,
 ) => {
-  const newEntries = [...entries];
-  newEntries[index].key = newKey;
-  return newEntries;
+  return entries.map((entry, i) =>
+    i === index ? { ...entry, key: newKey } : entry,
+  );
 };
 
 export const buildEntries = <T,>(
   mapping?: MappingType<T>,
 ): MappingEditorEntry<T>[] =>
-  Object.entries(mapping ?? {}).map(([key, value]) => ({ key, value }));
+  Object.entries(mapping ?? {}).map(([key, value]) => ({
+    rowId: `initial:${key}`,
+    key,
+    value,
+  }));
 
 export const buildMapping = <T,>(
   entries: MappingEditorEntry<T>[],

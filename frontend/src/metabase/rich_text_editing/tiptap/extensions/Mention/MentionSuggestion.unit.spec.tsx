@@ -118,19 +118,78 @@ const setup = (props: SetupProps = {}) => {
     ...props,
   };
 
-  renderWithProviders(<MentionSuggestion {...defaultProps} ref={ref} />, {
-    storeInitialState: createMockState({}),
-  });
+  const { rerender } = renderWithProviders(
+    <MentionSuggestion {...defaultProps} ref={ref} />,
+    {
+      storeInitialState: createMockState({}),
+    },
+  );
 
   const pressKey = (key: string) =>
     act(() => {
       ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key }) });
     });
 
-  return { command, editor, pressKey };
+  const updateSuggestion = (props: Partial<MentionSuggestionProps>) =>
+    rerender(<MentionSuggestion {...defaultProps} ref={ref} {...props} />);
+  return { command, editor, pressKey, updateSuggestion };
 };
 
 describe("MentionSuggestion", () => {
+  it("selects the first new match when the query returns different results with the same count", async () => {
+    const { updateSuggestion, command, pressKey } = setup({
+      query: "order",
+      canBrowseAll: false,
+      searchItems: [
+        { id: 1, name: "Order one" },
+        { id: 2, name: "Order two" },
+        { id: 3, name: "Product one" },
+        { id: 4, name: "Product two" },
+      ].map((item) => createMockSearchResult({ ...item, model: "card" })),
+    });
+    await expectOptionToBePresent(/Order two/);
+    pressKey("ArrowDown");
+    expectOnlyOptionActive(/Order two/);
+
+    updateSuggestion({ query: "product" });
+    await expectOptionToBePresent(/Product one/);
+    expectOnlyOptionActive(/Product one/);
+    pressKey("Enter");
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 3, label: "Product one" }),
+    );
+  });
+
+  it("searches only the newly permitted model when the suggestion config changes", async () => {
+    const { updateSuggestion } = setup({
+      query: "order",
+      searchModels: ["card"],
+      searchItems: [
+        createMockSearchResult({
+          id: 1,
+          name: "Orders question",
+          model: "card",
+        }),
+        createMockSearchResult({
+          id: 2,
+          name: "Products model",
+          model: "dataset",
+        }),
+      ],
+    });
+    await expectOptionToBePresent(/Orders question/);
+
+    updateSuggestion({ query: "product", searchModels: ["dataset"] });
+    await expectOptionToBePresent(/Products model/);
+    const productRequests = fetchMock.callHistory
+      .calls("path:/api/search")
+      .map(({ url }) => new URL(url).searchParams)
+      .filter((params) => params.get("q") === "product");
+    expect(productRequests.map((params) => params.getAll("models"))).toEqual([
+      ["dataset"],
+    ]);
+  });
+
   it("shows recent items for empty query", async () => {
     setup({ query: "" });
     await expectOptionToBePresent(/Recent Card/);
@@ -393,6 +452,7 @@ describe("MentionSuggestion", () => {
         expect(window.open).toHaveBeenCalledWith(
           expect.stringContaining("/question/1"),
           "_blank",
+          "noopener",
         );
         expect(command).not.toHaveBeenCalled();
       },

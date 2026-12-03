@@ -2,15 +2,13 @@ import { act } from "@testing-library/react";
 import fetchMock from "fetch-mock";
 
 import { renderHookWithProviders, waitFor } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 
 import { useMcpFeedback } from "./useMcpFeedback";
 
 describe("useMcpFeedback", () => {
-  beforeEach(() => {
-    fetchMock.post("path:/api/embed-mcp/feedback", 200);
-  });
-
   it("submits the MCP feedback payload", async () => {
+    fetchMock.post("path:/api/embed-mcp/feedback", 200);
     const { result } = renderHookWithProviders(
       () =>
         useMcpFeedback({
@@ -58,5 +56,46 @@ describe("useMcpFeedback", () => {
         query: "encoded-query",
       },
     });
+  });
+
+  it("does not replace a new feedback choice after returning to the same query", async () => {
+    const pendingResponse = defer<number>();
+    fetchMock.post(
+      "path:/api/embed-mcp/feedback",
+      () => pendingResponse.promise,
+    );
+    const { result, rerender } = renderHookWithProviders(
+      ({ query }) =>
+        useMcpFeedback({
+          instanceUrl: "https://metabase.example",
+          mcpSessionId: "mcp-session-id",
+          prompt: "visualize customers",
+          query,
+          uiCredential: "ui-credential",
+        }),
+      { initialProps: { query: "first-query" } },
+    );
+
+    act(() => result.current.setSelectedFeedback("negative"));
+    let submission: Promise<void> | undefined;
+    act(() => {
+      submission = result.current.handleFeedbackSubmit({
+        issue_type: "wrong-visualization",
+        freeform_feedback: "Needs a different chart",
+      });
+    });
+    expect(result.current.isSubmittingFeedback).toBe(true);
+
+    rerender({ query: "second-query" });
+    rerender({ query: "first-query" });
+    act(() => result.current.setSelectedFeedback("positive"));
+    await act(async () => {
+      pendingResponse.resolve(200);
+      await submission;
+    });
+
+    expect(result.current.selectedFeedback).toBe("positive");
+    expect(result.current.submittedFeedback).toBeNull();
+    expect(result.current.isSubmittingFeedback).toBe(false);
   });
 });

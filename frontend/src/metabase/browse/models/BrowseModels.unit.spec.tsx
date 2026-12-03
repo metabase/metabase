@@ -449,31 +449,39 @@ describe("BrowseModels", () => {
       ).toBeInTheDocument();
     });
 
-    it("explanation banner can open an autoplaying embedded YouTube video in a modal", async () => {
-      setup({ modelCount: 1 });
+    it.each(["pointer", "keyboard"])(
+      "opens the autoplaying video from the explanation banner by %s",
+      async (input) => {
+        setup({ modelCount: 1 });
 
-      const banner = await screen.findByRole("complementary");
-      const videoThumbnail = await within(banner).findByTestId(
-        "browse-models-video-thumbnail",
-      );
-      const videoTitle =
-        "Use Models in Metabase | Getting started with Metabase";
+        const banner = await screen.findByRole("complementary");
+        const videoThumbnail = await within(banner).findByRole("button", {
+          name: "Play the models video",
+        });
+        const videoTitle =
+          "Use Models in Metabase | Getting started with Metabase";
 
-      expect(videoThumbnail).toBeInTheDocument();
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      expect(screen.queryByTitle(videoTitle)).not.toBeInTheDocument();
+        expect(videoThumbnail).toBeInTheDocument();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        expect(screen.queryByTitle(videoTitle)).not.toBeInTheDocument();
 
-      await userEvent.click(videoThumbnail);
-      const modal = await screen.findByRole("dialog");
-      const youtubeVideo = await within(modal).findByTitle(videoTitle);
-      expect(modal).toBeInTheDocument();
-      expect(youtubeVideo).toBeInTheDocument();
-      expect(youtubeVideo).toHaveAttribute("src");
+        if (input === "keyboard") {
+          videoThumbnail.focus();
+          await userEvent.keyboard("{Enter}");
+        } else {
+          await userEvent.click(videoThumbnail);
+        }
+        const modal = await screen.findByRole("dialog");
+        const youtubeVideo = await within(modal).findByTitle(videoTitle);
+        expect(modal).toBeInTheDocument();
+        expect(youtubeVideo).toBeInTheDocument();
+        expect(youtubeVideo).toHaveAttribute("src");
 
-      const src = youtubeVideo.getAttribute("src");
-      expect(src).toContain("youtube.com");
-      expect(src).toContain("autoplay=1");
-    });
+        const src = youtubeVideo.getAttribute("src");
+        expect(src).toContain("youtube.com");
+        expect(src).toContain("autoplay=1");
+      },
+    );
 
     it("should display a new model button in the header along when a model explanation banner", async () => {
       setup({ modelCount: 1, hasDataPermissions: true });

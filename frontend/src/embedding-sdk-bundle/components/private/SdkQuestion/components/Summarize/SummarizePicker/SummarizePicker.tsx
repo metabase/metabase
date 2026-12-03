@@ -4,6 +4,7 @@ import {
   AggregationPicker,
   type AggregationPickerProps,
 } from "metabase/querying/common/components/AggregationPicker";
+import { useStableClauseKeys } from "metabase/querying/common/use-stable-clause-keys";
 import * as Lib from "metabase-lib";
 
 import { useSdkQuestionContext } from "../../../context";
@@ -62,10 +63,17 @@ export const SummarizeBadgeList = ({
   "onRemoveItem" | "onAddItem" | "onSelectItem"
 >) => {
   const aggregationItems = useSummarizeData();
+  const keys = useStableClauseKeys(
+    aggregationItems.map(({ aggregation }) => aggregation),
+  );
 
   return (
     <BadgeList
-      items={aggregationItems.map((item) => ({ item, name: item.displayName }))}
+      items={aggregationItems.map((item, index) => ({
+        id: keys[index],
+        item,
+        name: item.displayName,
+      }))}
       addButtonLabel={t`Add grouping`}
       onSelectItem={onSelectItem}
       onAddItem={onAddItem}

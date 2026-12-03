@@ -59,6 +59,8 @@ interface DropAreaState {
 }
 
 export class DropArea extends Component<DropAreaProps, DropAreaState> {
+  private visibilityTimeout: ReturnType<typeof setTimeout> | undefined;
+
   constructor(props: DropAreaProps) {
     super(props);
     this.state = {
@@ -66,13 +68,17 @@ export class DropArea extends Component<DropAreaProps, DropAreaState> {
     };
   }
 
-  UNSAFE_componentWillReceiveProps(nextProps: DropAreaProps) {
-    // need to delay showing/hiding due to Chrome bug where "dragend" is triggered
-    // immediately if the content shifts during "dragstart"
-    // https://github.com/react-dnd/react-dnd/issues/477
-    if (this._shouldShow(this.props) !== this._shouldShow(nextProps)) {
-      setTimeout(() => this.setState({ show: this._shouldShow(nextProps) }), 0);
+  componentDidUpdate(prevProps: DropAreaProps) {
+    const show = this._shouldShow(this.props);
+    if (show !== this._shouldShow(prevProps)) {
+      // Defer layout changes so Chrome does not end the drag during dragstart.
+      clearTimeout(this.visibilityTimeout);
+      this.visibilityTimeout = setTimeout(() => this.setState({ show }), 0);
     }
+  }
+
+  componentWillUnmount() {
+    clearTimeout(this.visibilityTimeout);
   }
 
   _shouldShow(props: DropAreaProps) {

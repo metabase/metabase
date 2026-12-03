@@ -107,9 +107,9 @@ export function AddMemberRow({
 
           <Popover.Dropdown>
             <Flex direction="column" p="xxs" miw="15rem">
-              {suggestedUsers.map((user: User, index: number) => (
+              {suggestedUsers.map((user) => (
                 <Flex
-                  key={index}
+                  key={user.id}
                   component={UnstyledButton}
                   align="center"
                   gap="lg"

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { match } from "ts-pattern";
+import { t } from "ttag";
 import { isEqual, omit } from "underscore";
 
 import { useTrackSdkComponentMount } from "embedding-sdk-bundle/analytics/component-events";
@@ -189,6 +190,7 @@ export function DataAppFrame({
       className={className}
       allow="clipboard-write"
       data-testid="data-app-frame"
+      title={t`Data app: ${slug}`}
       data-metabase-embed="true"
       style={{ border: 0, display: "block", width, height, ...style }}
     />

@@ -155,7 +155,7 @@ describe("Document Page", () => {
     );
   });
 
-  it("shows an error toast and keeps the save button when saving fails", async () => {
+  it("shows an error toast and allows retrying the same edit when saving fails", async () => {
     const { store } = setup();
     setupUpdateDocumentErrorEndpoint(1, { status: 500 });
 
@@ -190,7 +190,16 @@ describe("Document Page", () => {
     ).toHaveLength(1);
     // The Save button fades out over 200ms and stays mounted during the fade.
     await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Save" });
+    expect(retry).toBeInTheDocument();
+    await userEvent.click(retry);
+    await waitFor(() => {
+      const calls = fetchMock.callHistory.calls("path:/api/document/1", {
+        method: "PUT",
+      });
+      expect(calls).toHaveLength(2);
+      expect(calls[1].options.body).toBe(calls[0].options.body);
+    });
   });
 
   it("warns about unsaved changes only once a navigation lands back on /document/new", async () => {

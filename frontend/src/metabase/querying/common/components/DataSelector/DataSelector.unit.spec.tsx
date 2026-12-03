@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import { Suspense, startTransition, useState } from "react";
 import type { ComponentProps } from "react";
 
 import { createMockState } from "__support__/state";
@@ -9,6 +10,7 @@ import {
   UnconnectedDataSelector as DataSelector,
   getEntityLookups,
 } from "metabase/querying/common/components/DataSelector";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import type { DatabaseId } from "metabase-types/api";
 import { createMockDatabase, createMockTable } from "metabase-types/api/mocks";
@@ -105,6 +107,81 @@ describe("DataSelector", () => {
     fetchSchemas: jest.fn(),
     fetchSchemaTables: jest.fn(),
   };
+
+  it("keeps the selected database when a pending selection is discarded", async () => {
+    const pending = defer<void>();
+
+    function PendingDatabase(): never {
+      throw pending.promise;
+    }
+
+    function Picker() {
+      const [isLoading, setIsLoading] = useState(false);
+      const [isCanceled, setIsCanceled] = useState(false);
+      const showPending = isLoading && !isCanceled;
+
+      return (
+        <>
+          <button onClick={() => startTransition(() => setIsLoading(true))}>
+            Load another database
+          </button>
+          <button onClick={() => setIsCanceled(true)}>Cancel loading</button>
+          <Suspense fallback={<div>Loading database</div>}>
+            <DataSelector
+              {...defaultProps}
+              steps={["DATABASE"]}
+              hasLoadedDatabases
+              getTriggerElementContent={({ database }) => (
+                <span>Selected database: {database?.name}</span>
+              )}
+              databases={[SAMPLE_DATABASE, MULTI_SCHEMA_DATABASE]}
+              selectedDatabaseId={
+                showPending ? MULTI_SCHEMA_DB_ID : SAMPLE_DB_ID
+              }
+            />
+            {showPending && <PendingDatabase />}
+          </Suspense>
+        </>
+      );
+    }
+
+    render(<Picker />);
+    expect(
+      screen.getByText("Selected database: Sample Database"),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Load another database" }),
+    );
+    expect(
+      screen.getByText("Selected database: Sample Database"),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Cancel loading" }),
+    );
+    expect(
+      screen.getByText("Selected database: Sample Database"),
+    ).toBeVisible();
+  });
+
+  it("refreshes the displayed databases when the options change without new metadata", async () => {
+    const props: DataSelectorProps = {
+      ...defaultProps,
+      steps: ["DATABASE"],
+      triggerElement: <div />,
+      isOpen: true,
+      hasDataAccess: true,
+      hasLoadedDatabases: true,
+      selectedDatabaseId: SAMPLE_DB_ID,
+    };
+    const { rerender } = render(
+      <DataSelector {...props} databases={[SAMPLE_DATABASE]} />,
+    );
+    expect(await screen.findByText("Sample Database")).toBeInTheDocument();
+
+    rerender(<DataSelector {...props} databases={[MULTI_SCHEMA_DATABASE]} />);
+    expect(screen.getByText("Multi-schema Database")).toBeInTheDocument();
+    expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
+  });
 
   it("should allow selecting db, schema, and table", async () => {
     const setTable = jest.fn();

@@ -1,4 +1,11 @@
-import { Suspense, useEffect, useState } from "react";
+import {
+  Suspense,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { tinykeys } from "tinykeys";
 import { t } from "ttag";
 
@@ -32,7 +39,10 @@ import type { MetabotAgentId } from "../state";
 import { MetabotConversationHistory } from "./MetabotChat/MetabotConversationHistory";
 import { createLazyMetabotChat, prefetchMetabotChat } from "./MetabotChat/lazy";
 
-const MetabotErrorFallback = ({ onRetry }: { onRetry: () => void }) => {
+const RetryMetabotContext = createContext<(() => void) | undefined>(undefined);
+
+const MetabotErrorFallback = () => {
+  const onRetry = useContext(RetryMetabotContext);
   return (
     <Sidebar isOpen side="right" width="30rem">
       <Flex
@@ -129,12 +139,12 @@ export const MetabotAuthenticated = ({ hide, config }: MetabotProps) => {
   const [MetabotChat, setMetabotChat] = useState(createLazyMetabotChat);
   const isFullPageMetabot = useIsFullPageMetabot();
 
-  const handleRetry = () => {
+  const handleRetry = useCallback(() => {
     // A failed fetch is one of the errors the boundary catches, and the panel
     // that failed can never load, so retry with a fresh one.
     setMetabotChat(createLazyMetabotChat());
     setErrorBoundaryKey((prev) => prev + 1);
-  };
+  }, []);
 
   useEffect(() => {
     return tinykeys(window, {
@@ -173,28 +183,31 @@ export const MetabotAuthenticated = ({ hide, config }: MetabotProps) => {
     return null;
   }
 
-  const ErrorFallback = () => <MetabotErrorFallback onRetry={handleRetry} />;
-
   return (
-    <ErrorBoundary key={errorBoundaryKey} errorComponent={ErrorFallback}>
-      {/* The fallback covers the sidebar too, so an empty panel never opens */}
-      <Suspense fallback={null}>
-        <Sidebar
-          isOpen={visible}
-          side="right"
-          width="30rem"
-          aria-hidden={!visible}
-        >
-          <MetabotChat
-            conversationId={conversationId}
-            agentId={agentId}
-            onNewConversation={createNewConversation}
-            config={config}
-            headerActions={<MetabotSidebarActions agentId={agentId} />}
-          />
-        </Sidebar>
-      </Suspense>
-    </ErrorBoundary>
+    <RetryMetabotContext.Provider value={handleRetry}>
+      <ErrorBoundary
+        key={errorBoundaryKey}
+        errorComponent={MetabotErrorFallback}
+      >
+        {/* The fallback covers the sidebar too, so an empty panel never opens */}
+        <Suspense fallback={null}>
+          <Sidebar
+            isOpen={visible}
+            side="right"
+            width="30rem"
+            aria-hidden={!visible}
+          >
+            <MetabotChat
+              conversationId={conversationId}
+              agentId={agentId}
+              onNewConversation={createNewConversation}
+              config={config}
+              headerActions={<MetabotSidebarActions agentId={agentId} />}
+            />
+          </Sidebar>
+        </Suspense>
+      </ErrorBoundary>
+    </RetryMetabotContext.Provider>
   );
 };
 

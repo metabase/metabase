@@ -1,7 +1,7 @@
 jest.unmock("@uiw/react-codemirror");
 
 import userEvent from "@testing-library/user-event";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, Suspense, startTransition, useState } from "react";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import { createMockMetadataFromState } from "__support__/metadata";
@@ -16,6 +16,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
+  act,
   fireEvent,
   renderWithProviders,
   screen,
@@ -25,6 +26,7 @@ import {
 import type { SSEEvent } from "metabase/api/ai-streaming/sse-types";
 import { MetabotChainOfThought } from "metabase/metabot/components/MetabotChat/MetabotChainOfThought";
 import { MetabotProvider } from "metabase/metabot/context";
+import { metabotActions } from "metabase/metabot/state";
 import {
   erroredResponse,
   lastReqBody,
@@ -32,6 +34,7 @@ import {
 } from "metabase/metabot/tests/utils";
 import { getDiffControls } from "metabase/querying/components/CodeMirrorEditor/test-utils";
 import { NativeQueryEditor } from "metabase/querying/components/NativeQueryEditor/NativeQueryEditor";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -116,7 +119,13 @@ const OTHER_CONVERSATION_REASONING = (
   />
 );
 
-function TestEditor({ question }: { question: Question }) {
+function TestEditor({
+  question,
+  bufferId = "qb",
+}: {
+  question: Question;
+  bufferId?: string;
+}) {
   const [currentQuestion, setCurrentQuestion] = useState(question);
   const {
     extensions,
@@ -126,7 +135,7 @@ function TestEditor({ question }: { question: Question }) {
     proposedQuestion,
     handleAcceptProposed,
     handleRejectProposed,
-  } = useInlineSQLPrompt(currentQuestion, "qb");
+  } = useInlineSQLPrompt(currentQuestion, bufferId);
   return (
     <>
       <NativeQueryEditor
@@ -176,9 +185,14 @@ function TestPage({ question }: { question: Question }) {
 interface SetupOpts {
   isMetabotEnabled?: boolean;
   otherContent?: ReactElement;
+  renderEditor?: (question: Question) => ReactElement;
 }
 
-function setup({ isMetabotEnabled = true, otherContent }: SetupOpts = {}) {
+function setup({
+  isMetabotEnabled = true,
+  otherContent,
+  renderEditor,
+}: SetupOpts = {}) {
   setupEnterprisePlugins();
   setupDatabasesEndpoints([TEST_DB, OTHER_DB]);
   setupUserMetabotPermissionsEndpoint();
@@ -200,9 +214,9 @@ function setup({ isMetabotEnabled = true, otherContent }: SetupOpts = {}) {
   const metadata = createMockMetadataFromState(state);
   const question = new Question(TEST_CARD, metadata);
 
-  renderWithProviders(
+  return renderWithProviders(
     <MetabotProvider>
-      <TestPage question={question} />
+      {renderEditor ? renderEditor(question) : <TestPage question={question} />}
       {otherContent}
     </MetabotProvider>,
     { storeInitialState: state },
@@ -419,6 +433,58 @@ describe("useInlineSQLPrompt", () => {
       await within(prompt).findByText("Response from Metabot was interrupted"),
     ).toBeInTheDocument();
     expect(within(prompt).queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("clears the visible SQL suggestion when reopening the prompt during a pending buffer switch", async () => {
+    const pending = defer<void>();
+    function PendingBuffer({ bufferId }: { bufferId: string }) {
+      if (bufferId === "next") {
+        throw pending.promise;
+      }
+      return null;
+    }
+    function TransitioningEditor({ question }: { question: Question }) {
+      const [bufferId, setBufferId] = useState("qb");
+      return (
+        <>
+          <button onClick={() => startTransition(() => setBufferId("next"))}>
+            Switch buffer
+          </button>
+          <Suspense fallback="Loading buffer">
+            <TestEditor question={question} bufferId={bufferId} />
+            <PendingBuffer bufferId={bufferId} />
+          </Suspense>
+        </>
+      );
+    }
+    const { store } = setup({
+      renderEditor: (question) => <TransitioningEditor question={question} />,
+    });
+    act(() => {
+      store.dispatch(
+        metabotActions.addSuggestedCodeEdit({
+          buffer_id: "qb",
+          mode: "rewrite",
+          value: "SELECT 9",
+          active: true,
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("proposed-sql")).toHaveTextContent("SELECT 9"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Switch buffer" }));
+    expect(screen.queryByText("Loading buffer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("proposed-sql")).toHaveTextContent("SELECT 9");
+
+    pressPromptShortcut(editorContent());
+    expect(
+      await screen.findByTestId("metabot-inline-sql-prompt"),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByTestId("proposed-sql")).toBeEmptyDOMElement(),
+    );
   });
 
   it("opens and closes the prompt with the keyboard shortcut", async () => {

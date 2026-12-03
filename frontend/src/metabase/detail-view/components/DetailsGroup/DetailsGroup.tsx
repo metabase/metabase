@@ -5,6 +5,7 @@ import {
   renderValue,
 } from "metabase/detail-view/utils";
 import { Flex, Group, Stack, Text, rem } from "metabase/ui";
+import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   ColumnSettings,
   DatasetColumn,
@@ -28,19 +29,23 @@ export const DetailsGroup = ({
   row,
 }: Props) => {
   const tc = useTranslateContent();
+  const occurrences = new Map<string, number>();
 
   return (
     <Stack data-testid="object-details" gap="xl">
       {columns.map((column, index) => {
         const value = getRowValue(columns, column, row);
         const columnSettings = columnsSettings?.[index] ?? {};
+        const key = getColumnKey(column);
+        const occurrence = occurrences.get(key) ?? 0;
+        occurrences.set(key, occurrence + 1);
 
         return (
           <Group
             align="flex-start"
             data-testid="object-details-row"
             gap="xxl"
-            key={index}
+            key={`${key}:${occurrence}`}
             wrap="nowrap"
           >
             <Text

@@ -74,15 +74,15 @@ export const DatabaseReplicationForm = ({
   database,
   onSubmit,
   preview,
+  onPreviewError,
   initialValues,
 }: {
   database: Database;
   onSubmit: (_: DatabaseReplicationFormFields) => void;
   preview: (
     fields: DatabaseReplicationFormFields,
-    handleResponse: (_: PreviewDatabaseReplicationResponse) => void,
-    handleError: (error: unknown) => void,
-  ) => void;
+  ) => Promise<PreviewDatabaseReplicationResponse>;
+  onPreviewError: (error: unknown) => void;
   initialValues: DatabaseReplicationFormFields;
 }) => {
   const storeUrl = useStoreUrl("account/storage");
@@ -95,7 +95,6 @@ export const DatabaseReplicationForm = ({
     schemaFiltersPatterns,
     SEARCH_DEBOUNCE_DURATION,
   );
-  const isValidSchemaFiltersPatterns = !!debouncedSchemaFiltersPatterns.length;
   const [showNoSyncTables, setShowNoSyncTables] = useState(false);
   const [showReplicatedTables, setShowReplicatedTables] = useState(false);
 
@@ -103,20 +102,46 @@ export const DatabaseReplicationForm = ({
   const [previewResponse, setPreviewResponse] =
     useState<PreviewDatabaseReplicationResponse>();
   useEffect(() => {
+    if (schemaFiltersPatterns !== debouncedSchemaFiltersPatterns) {
+      return;
+    }
+
+    let ignore = false;
     setPreviewResponseLoading(true);
-    preview(
-      {
-        databaseId: database.id,
-        schemaFiltersType,
-        schemaFiltersPatterns: debouncedSchemaFiltersPatterns,
-      },
-      (res) => {
-        setPreviewResponse(res);
-        setPreviewResponseLoading(false);
-      },
-      () => setPreviewResponseLoading(false),
-    );
-  }, [preview, database.id, debouncedSchemaFiltersPatterns, schemaFiltersType]);
+
+    async function loadPreview() {
+      try {
+        const response = await preview({
+          databaseId: database.id,
+          schemaFiltersType,
+          schemaFiltersPatterns: debouncedSchemaFiltersPatterns,
+        });
+        if (!ignore) {
+          setPreviewResponse(response);
+        }
+      } catch (error) {
+        if (!ignore) {
+          onPreviewError(error);
+        }
+      } finally {
+        if (!ignore) {
+          setPreviewResponseLoading(false);
+        }
+      }
+    }
+
+    loadPreview();
+    return () => {
+      ignore = true;
+    };
+  }, [
+    preview,
+    onPreviewError,
+    database.id,
+    debouncedSchemaFiltersPatterns,
+    schemaFiltersPatterns,
+    schemaFiltersType,
+  ]);
 
   const storageUtilizationPercent =
     calculateStorageUtilizationPercent(previewResponse);
@@ -445,8 +470,9 @@ export const DatabaseReplicationForm = ({
                 <Group align="center" gap="sm">
                   <FormSubmitButton
                     disabled={
-                      (isValidSchemaFiltersPatterns &&
-                        previewResponseLoading) ||
+                      previewResponseLoading ||
+                      schemaFiltersPatterns !==
+                        debouncedSchemaFiltersPatterns ||
                       !previewResponse?.canSetReplication
                     }
                     label={t`Start replication`}

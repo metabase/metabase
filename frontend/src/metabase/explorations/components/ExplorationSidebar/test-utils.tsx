@@ -217,6 +217,7 @@ export function getRow(name: string): HTMLElement {
   // Unjustified type cast. FIXME
   return screen
     .getAllByRole("treeitem")
+    .filter((row) => row.hasAttribute("aria-selected"))
     .find((el) =>
       within(el).queryByText(name, { exact: false }),
     ) as HTMLElement;

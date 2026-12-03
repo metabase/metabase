@@ -17,7 +17,9 @@ type EllipsifiedPathProps = { items: string[]; tooltip: string };
  * A tooltip is shown if any items are truncated.
  */
 export const EllipsifiedPath = ({ items, tooltip }: EllipsifiedPathProps) => {
-  const { areAnyTruncated, ref } = useAreAnyTruncated<HTMLDivElement>();
+  const { areAnyTruncated, ref } = useAreAnyTruncated<HTMLDivElement>({
+    elementsKey: JSON.stringify(items),
+  });
 
   return (
     <Tooltip label={tooltip} disabled={!areAnyTruncated} multiline maw="20rem">
@@ -28,13 +30,15 @@ export const EllipsifiedPath = ({ items, tooltip }: EllipsifiedPathProps) => {
           </div>
         )}
         {items.map((item, index) => {
-          const key = `${item}${index}`;
+          const key = `${index}:${item}`;
           return (
             <React.Fragment key={key}>
               <div
                 ref={(el) => {
                   if (el) {
                     ref.current.set(key, el);
+                  } else {
+                    ref.current.delete(key);
                   }
                 }}
                 className={S.item}

@@ -32,7 +32,12 @@ export const pythonLibraryApi = EnterpriseApi.injectEndpoints({
         { path, ...patch },
         { dispatch, queryFulfilled },
       ) => {
-        const patchResult = dispatch(
+        try {
+          await queryFulfilled;
+        } catch {
+          return;
+        }
+        dispatch(
           pythonLibraryApi.util.updateQueryData(
             "getPythonLibrary",
             { path },
@@ -41,11 +46,6 @@ export const pythonLibraryApi = EnterpriseApi.injectEndpoints({
             },
           ),
         );
-        try {
-          await queryFulfilled;
-        } catch {
-          patchResult.undo();
-        }
       },
     }),
   }),

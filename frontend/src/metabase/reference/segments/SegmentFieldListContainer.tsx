@@ -39,8 +39,10 @@ function SegmentFieldListContainer(props: SegmentFieldListContainerProps) {
   const isEditing = useSelector(getIsEditing);
   const { segment, table } = useSegmentPage(segmentId);
 
-  const { loading, loadingError } = useReferenceFetch(() =>
-    fetchSegmentFieldsData(dispatch, segmentId),
+  const { loading, loadingError } = useReferenceFetch(
+    fetchSegmentFieldsData,
+    dispatch,
+    segmentId,
   );
 
   useEffect(() => {

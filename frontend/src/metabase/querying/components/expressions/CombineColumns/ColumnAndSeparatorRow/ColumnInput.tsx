@@ -1,3 +1,4 @@
+import { useTimeout } from "@mantine/hooks";
 import type { FocusEvent, KeyboardEvent, MouseEvent } from "react";
 import { useMemo, useRef, useState } from "react";
 import { t } from "ttag";
@@ -28,14 +29,20 @@ export function ColumnInput({
 
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const { start: scheduleClose, clear: cancelClose } = useTimeout(
+    () => setOpen(false),
+    100,
+  );
 
   function handleOpen() {
+    cancelClose();
     setOpen(true);
   }
 
   function handleClose() {
     setOpen(false);
     button.current?.focus();
+    cancelClose();
   }
 
   function handleBlur(event: FocusEvent<HTMLDivElement>) {
@@ -43,13 +50,14 @@ export function ColumnInput({
       return;
     }
     if (!event.currentTarget.contains(event.relatedTarget)) {
-      setTimeout(() => setOpen(false), 100);
+      scheduleClose();
     }
   }
 
   function handleButtonClick(event: MouseEvent<HTMLButtonElement>) {
     event.preventDefault();
     event.stopPropagation();
+    cancelClose();
     setOpen((open) => !open);
   }
 
@@ -58,7 +66,7 @@ export function ColumnInput({
       return;
     }
     if (event.key === "Enter") {
-      setOpen(true);
+      handleOpen();
     }
   }
 

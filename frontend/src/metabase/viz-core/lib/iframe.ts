@@ -110,7 +110,11 @@ const parseAllowedAttribuesFromIframe = (
 
   const allow = iframeEl.getAttribute("allow");
   const allowFullscreen = iframeEl.getAttribute("allowfullscreen");
+  const title = iframeEl.getAttribute("title")?.trim();
 
+  if (title) {
+    result.title = title;
+  }
   if (allow != null) {
     result.allow = allow;
   }
@@ -164,6 +168,7 @@ export type AllowedIframeAttributes = {
   src?: string;
   allow?: string;
   allowFullscreen?: string;
+  title?: string;
 };
 
 export const getAllowedIframeAttributes = (

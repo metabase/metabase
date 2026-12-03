@@ -1,8 +1,6 @@
-import cx from "classnames";
 import {
   type HTMLAttributes,
   type KeyboardEvent,
-  type MouseEvent,
   useCallback,
   useId,
   useState,
@@ -67,20 +65,16 @@ export const CollapseSection = ({
     onToggle?.(nextState);
   }, [isExpanded, onToggle]);
 
-  const handleRightActionClick = useCallback(
-    (e: MouseEvent<HTMLDivElement>) => {
-      e.stopPropagation();
-    },
-    [],
-  );
-
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
-      if (e.nativeEvent.isComposing) {
+      if (e.nativeEvent.isComposing || e.target !== e.currentTarget) {
         return;
       }
-      if (e.key === "Enter") {
-        toggle();
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (!e.repeat) {
+          toggle();
+        }
       }
     },
     [toggle],
@@ -93,28 +87,28 @@ export const CollapseSection = ({
 
   return (
     <div className={className} {...props}>
-      <Flex
-        id={buttonId}
-        className={cx(S.header, headerClass)}
-        role="button"
-        tabIndex={0}
-        align="center"
-        mih={rem(28)}
-        aria-expanded={isExpanded}
-        aria-controls={regionId}
-        onKeyDown={onKeyDown}
-        onClick={toggle}
-      >
-        <Flex align="center" flex={1} gap="sm">
+      <Flex className={headerClass} align="center" mih={rem(28)}>
+        <Flex
+          id={buttonId}
+          className={S.header}
+          role="button"
+          tabIndex={0}
+          align="center"
+          mih={rem(28)}
+          flex={1}
+          gap="sm"
+          aria-expanded={isExpanded}
+          aria-controls={regionId}
+          onKeyDown={onKeyDown}
+          onClick={toggle}
+        >
           {iconPosition === "left" && headerIcon}
           <Flex component="span" align="center">
             {header}
           </Flex>
           {iconPosition === "right" && headerIcon}
         </Flex>
-        {rightAction && (
-          <div onClick={handleRightActionClick}>{rightAction}</div>
-        )}
+        {rightAction && <div>{rightAction}</div>}
       </Flex>
       {isExpanded && (
         <div

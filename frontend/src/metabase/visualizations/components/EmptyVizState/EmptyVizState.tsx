@@ -3,7 +3,15 @@ import { c, t } from "ttag";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { useDocsUrl } from "metabase/common/hooks";
 import CS from "metabase/css/core/index.css";
-import { Box, Flex, Group, Icon, Stack, Text } from "metabase/ui";
+import {
+  Box,
+  Flex,
+  Group,
+  Icon,
+  Stack,
+  Text,
+  UnstyledButton,
+} from "metabase/ui";
 import {
   type VisualizationDisplay,
   isCardDisplayType,
@@ -121,12 +129,14 @@ export const EmptyVizState = ({
 };
 
 const SummarizeCTA = ({ onClick }: { onClick: () => void }) => (
-  <strong
+  <UnstyledButton
+    type="button"
     aria-label={t`Open summarize sidebar`}
     className={CS.link}
+    display="inline"
+    fw="bold"
     onClick={onClick}
-    role="button"
   >
     {t`Summarize`}
-  </strong>
+  </UnstyledButton>
 );

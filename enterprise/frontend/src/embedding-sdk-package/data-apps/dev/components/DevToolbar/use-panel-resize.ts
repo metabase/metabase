@@ -10,17 +10,16 @@ const MIN_PANEL_HEIGHT = 140;
 /** Keeps a part of the app visible above a panel dragged to full height. */
 const VIEWPORT_MARGIN = 100;
 
+const maxPanelHeight = (viewportHeight: number) =>
+  Math.max(viewportHeight - VIEWPORT_MARGIN, MIN_PANEL_HEIGHT);
+
 const SSR_VIEWPORT_HEIGHT = 960;
 
 const getViewportHeight = () =>
   typeof window !== "undefined" ? window.innerHeight : SSR_VIEWPORT_HEIGHT;
 
 const clampToViewport = (height: number, viewportHeight: number) =>
-  Math.min(
-    Math.max(height, MIN_PANEL_HEIGHT),
-    // A viewport shorter than the minimum would invert the bounds.
-    Math.max(viewportHeight - VIEWPORT_MARGIN, MIN_PANEL_HEIGHT),
-  );
+  Math.min(Math.max(height, MIN_PANEL_HEIGHT), maxPanelHeight(viewportHeight));
 
 /**
  * The bottom-docked panel's height, and the drag handler for its top edge.
@@ -83,5 +82,12 @@ export const usePanelResize = () => {
     window.addEventListener("blur", stopResize);
   };
 
-  return { height, startResize };
+  return {
+    height,
+    minHeight: MIN_PANEL_HEIGHT,
+    maxHeight: maxPanelHeight(viewportHeight),
+    startResize,
+    resizeTo: (nextHeight: number) =>
+      setDraggedHeight(clampToViewport(nextHeight, viewportHeight)),
+  };
 };

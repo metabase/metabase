@@ -40,7 +40,7 @@ const EMPTY_RECT = {
 
 const createDragEndEvent = (
   activeId: UniqueIdentifier,
-  overId: UniqueIdentifier,
+  overId?: UniqueIdentifier,
 ): DragEndEvent => ({
   activatorEvent: new Event("pointerdown"),
   active: {
@@ -48,12 +48,15 @@ const createDragEndEvent = (
     data: { current: undefined },
     rect: { current: { initial: null, translated: null } },
   },
-  over: {
-    id: overId,
-    rect: EMPTY_RECT,
-    disabled: false,
-    data: { current: undefined },
-  },
+  over:
+    overId == null
+      ? null
+      : {
+          id: overId,
+          rect: EMPTY_RECT,
+          disabled: false,
+          data: { current: undefined },
+        },
   collisions: null,
   delta: { x: 0, y: 0 },
 });
@@ -139,6 +142,29 @@ describe("nav > containers > MainNavbar > bookmarks", () => {
           .map(({ options }): unknown => JSON.parse(String(options.body))),
       ).toContainEqual({ value: true }),
     );
+  });
+
+  it("does not reorder bookmarks when dropped outside the list", async () => {
+    const question1 = createCardBookmark(1, "Question 1");
+    const question2 = createCardBookmark(2, "Question 2");
+    const question3 = createCardBookmark(3, "Question 3");
+    await setup({ bookmarks: [question1, question2, question3] });
+    expect(getBookmarkNames()).toEqual([
+      "Question 1",
+      "Question 2",
+      "Question 3",
+    ]);
+
+    await act(async () => {
+      mockDndContext.onDragEnd?.(createDragEndEvent(question1.id));
+    });
+
+    expect(getReorderRequests()).toEqual([]);
+    expect(getBookmarkNames()).toEqual([
+      "Question 1",
+      "Question 2",
+      "Question 3",
+    ]);
   });
 
   it("reorders bookmarks with drag and drop", async () => {

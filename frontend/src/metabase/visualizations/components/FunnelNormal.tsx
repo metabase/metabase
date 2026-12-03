@@ -32,6 +32,7 @@ import S from "./FunnelNormal.module.css";
 const IS_WEBKIT = isWebkit();
 
 type FunnelStepInfo = {
+  key: string | undefined;
   value: number;
   percent: number;
   dimension: RowValue;
@@ -101,6 +102,15 @@ export function FunnelNormal({
     dimensionIndex,
     settings["funnel.rows"],
   );
+  const occurrenceByDimension = new Map<string, number>();
+  const keyByRow = new Map(
+    rows.map((row, index) => {
+      const dimension = JSON.stringify([rowsForKeys[index]?.[dimensionIndex]]);
+      const occurrence = occurrenceByDimension.get(dimension) ?? 0;
+      occurrenceByDimension.set(dimension, occurrence + 1);
+      return [row, `${dimension}:${occurrence}`];
+    }),
+  );
 
   const isNarrow = Boolean(gridSize && gridSize.width < 7);
   const isShort = Boolean(gridSize && gridSize.height <= 5);
@@ -142,6 +152,7 @@ export function FunnelNormal({
     const dimension = dimensions[i];
     const metric = metrics[i];
     return {
+      key: keyByRow.get(sortedRows[i]),
       value: step.measure,
       percent: step.percent,
       dimension,
@@ -194,7 +205,9 @@ export function FunnelNormal({
     };
   });
 
-  const isClickable = onVisualizationClick != null;
+  const isClickable =
+    onVisualizationClick != null &&
+    visualizationIsClickable(infos[0]?.clicked ?? null);
 
   const handleClick = (clickObject: ClickObject | null) => {
     if (
@@ -246,7 +259,7 @@ export function FunnelNormal({
       {infos.map((info, index) => {
         return (
           <Flex
-            key={index}
+            key={info.key}
             className={S.step}
             direction="column"
             w="100%"
@@ -264,7 +277,8 @@ export function FunnelNormal({
               info={info}
               hovered={hovered}
               onHoverChange={onHoverChange}
-              onVisualizationClick={handleClick}
+              onVisualizationClick={isClickable ? handleClick : undefined}
+              label={String(formatDimension(info.dimension, false))}
             />
             <StepInfo isNarrow={isNarrow}>
               <Box>
@@ -305,12 +319,14 @@ const StepInfo = ({ isNarrow, children }: StepInfoProps) => (
 
 type GraphSectionProps = Pick<
   VisualizationProps,
-  "hovered" | "onHoverChange" | "onVisualizationClick"
+  "hovered" | "onHoverChange"
 > & {
+  onVisualizationClick?: VisualizationProps["onVisualizationClick"];
   index: number;
   numSteps: number;
   info: FunnelStepInfo;
   className: string;
+  label: string;
 };
 
 const GraphSection = ({
@@ -320,6 +336,7 @@ const GraphSection = ({
   onHoverChange,
   onVisualizationClick,
   className,
+  label,
 }: GraphSectionProps) => {
   return (
     <div className={cx(CS.relative, CS.fullHeight)}>
@@ -327,6 +344,24 @@ const GraphSection = ({
         height="100%"
         width="100%"
         className={cx(className, CS.absolute)}
+        role={onVisualizationClick ? "button" : undefined}
+        aria-label={onVisualizationClick ? label : undefined}
+        tabIndex={onVisualizationClick ? 0 : undefined}
+        onKeyDown={(event) => {
+          if (
+            onVisualizationClick &&
+            info.clicked &&
+            (event.key === "Enter" || event.key === " ")
+          ) {
+            event.preventDefault();
+            if (!event.repeat) {
+              onVisualizationClick({
+                ...info.clicked,
+                element: event.currentTarget,
+              });
+            }
+          }
+        }}
         onMouseMove={(e) => {
           if (onHoverChange && info.hovered) {
             onHoverChange({

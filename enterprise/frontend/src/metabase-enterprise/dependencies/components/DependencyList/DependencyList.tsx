@@ -18,6 +18,7 @@ import type { DependencyNode } from "metabase-types/api";
 
 import {
   getNodeIcon,
+  getNodeId,
   getNodeLabel,
   getNodeLink,
   getNodeLocationInfo,
@@ -35,8 +36,12 @@ type DependencyListProps = {
 export function DependencyList({ nodes, onGraphOpened }: DependencyListProps) {
   return (
     <Card p={0} shadow="none" withBorder>
-      {nodes.map((node, index) => (
-        <DependentItem key={index} node={node} onGraphOpened={onGraphOpened} />
+      {nodes.map((node) => (
+        <DependentItem
+          key={getNodeId(node.id, node.type)}
+          node={node}
+          onGraphOpened={onGraphOpened}
+        />
       ))}
     </Card>
   );

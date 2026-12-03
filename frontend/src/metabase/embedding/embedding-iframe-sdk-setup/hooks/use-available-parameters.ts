@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
-import { usePrevious } from "react-use";
+import { useEffect, useMemo, useState } from "react";
 
 import type { SdkIframeEmbedSetupExperience } from "metabase/embedding/types";
 import {
@@ -22,10 +21,11 @@ export const useAvailableParameters = ({
   const dispatch = useDispatch();
   const buildQuestion = useQuestionFromCardBuilder();
 
-  // We need initial available parameters to display the `discard changes` button
-  // and reset user selected parameters back to initial parameters
-  const initialAvailableParametersRef = useRef<Parameter[] | null>(null);
-  const prevResourceId = usePrevious(resource?.id);
+  const [initialSnapshot, setInitialSnapshot] = useState<{
+    experience: SdkIframeEmbedSetupExperience;
+    resourceId: (Dashboard | Card)["id"];
+    parameters: Parameter[];
+  } | null>(null);
 
   // Extract parameters from the loaded dashboard/card
   const availableParameters = useMemo((): Parameter[] => {
@@ -50,13 +50,20 @@ export const useAvailableParameters = ({
     return [];
   }, [resource, experience, buildQuestion]);
 
-  // Reset initial parameters when the resource changes
-  if (resource?.id !== prevResourceId) {
-    initialAvailableParametersRef.current = null;
-  }
-
-  if (resource && initialAvailableParametersRef.current === null) {
-    initialAvailableParametersRef.current = availableParameters;
+  const resourceId = resource?.id;
+  // Discard uses the first parameter list for this resource, not later edits.
+  let initialAvailableParameters = initialSnapshot?.parameters ?? null;
+  if (
+    resourceId !== initialSnapshot?.resourceId ||
+    (resourceId != null && experience !== initialSnapshot?.experience)
+  ) {
+    initialAvailableParameters =
+      resourceId != null ? availableParameters : null;
+    setInitialSnapshot(
+      resourceId != null
+        ? { experience, resourceId, parameters: availableParameters }
+        : null,
+    );
   }
 
   useEffect(() => {
@@ -69,6 +76,6 @@ export const useAvailableParameters = ({
 
   return {
     availableParameters,
-    initialAvailableParameters: initialAvailableParametersRef.current,
+    initialAvailableParameters,
   };
 };

@@ -93,7 +93,7 @@ export const MfaUsersPage = <TUser extends MfaAdminUser>({
               <Box p="xxl" ta="center">
                 <EmptyState
                   title={emptyMessage}
-                  illustrationElement={<img src={NoResults} />}
+                  illustrationElement={<img src={NoResults} alt="" />}
                   spacing="sm"
                 />
               </Box>

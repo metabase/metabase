@@ -1,3 +1,13 @@
 .content {
   overflow: auto;
 }
+
+.taskRow {
+  position: relative;
+}
+
+.taskLink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}

@@ -1,7 +1,13 @@
 import userEvent from "@testing-library/user-event";
 import type { JSX } from "react";
 
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  act,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
 import type { RowValue } from "metabase-types/api";
 import { PRODUCT_CATEGORY_VALUES } from "metabase-types/api/mocks/presets";
 
@@ -67,6 +73,32 @@ describe("ListField", () => {
     await userEvent.click(checkbox);
 
     expect(onChange).toHaveBeenCalledWith(allValues);
+  });
+
+  it("keeps the focused option when a pending search filters earlier rows", async () => {
+    jest.useFakeTimers();
+    try {
+      const { onChange } = setup({ options: allOptions });
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      fireEvent.change(screen.getByPlaceholderText("Search the list"), {
+        target: { value: "get" },
+      });
+      expect(
+        screen.getByRole("checkbox", { name: "Doohickey" }),
+      ).toBeInTheDocument();
+      const gadget = screen.getByRole("checkbox", { name: "Gadget" });
+      gadget.focus();
+
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+      expect(
+        screen.queryByRole("checkbox", { name: "Doohickey" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "Gadget" })).toHaveFocus();
+      await user.keyboard(" ");
+      expect(onChange).toHaveBeenCalledWith(["Gadget"]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("should allow to select only visible options after search", async () => {

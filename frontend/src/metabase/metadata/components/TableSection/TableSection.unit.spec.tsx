@@ -107,16 +107,21 @@ describe("TableSection", () => {
       await assertErrorToast("Failed to update table description");
     });
 
-    it("shows an error toast when updating the field order fails", async () => {
-      setup({ table: ORDERS_TABLE });
+    it("restores the saved field order and shows an error when the update fails", async () => {
+      setup({ table: { ...ORDERS_TABLE, field_order: "smart" } });
       fetchMock.modifyRoute(`table-${ORDERS_TABLE.id}-put`, {
         response: { status: 500 },
       });
 
       await userEvent.click(screen.getByRole("button", { name: /Sorting/ }));
-      await userEvent.click(screen.getByLabelText("Alphabetical order"));
+      const autoOrder = screen.getByRole("radio", { name: "Auto order" });
+      expect(autoOrder).toBeChecked();
+      await userEvent.click(
+        screen.getByRole("radio", { name: "Alphabetical order" }),
+      );
 
       await assertErrorToast("Failed to update field order");
+      expect(autoOrder).toBeChecked();
     });
   });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 type UseProgressiveLoaderOptions<T> = {
   items: T[];
@@ -11,53 +11,36 @@ export const useProgressiveLoader = <T>({
   getItemId,
   chunkSize,
 }: UseProgressiveLoaderOptions<T>) => {
-  const getItemIdRef = useRef(getItemId);
-  getItemIdRef.current = getItemId;
-  const [currentChunkIndex, setCurrentChunkIndex] = useState(0);
-  const readyIdsRef = useRef(new Set<string>());
-
-  const chunks = useMemo(() => {
-    const result: T[][] = [];
-    for (let i = 0; i < items.length; i += chunkSize) {
-      result.push(items.slice(i, i + chunkSize));
-    }
-    return result;
-  }, [items, chunkSize]);
-
-  useEffect(() => {
-    readyIdsRef.current = new Set<string>();
-    setCurrentChunkIndex(0);
-  }, [items]);
-
-  const tryProceedToNextChunk = useCallback(
-    (prev: number) => {
-      let nextIndex = prev;
-      while (nextIndex < chunks.length) {
-        const chunk = chunks[nextIndex];
-        const allReady = chunk.every((item) =>
-          readyIdsRef.current.has(getItemIdRef.current(item)),
-        );
-        if (!allReady) {
-          break;
-        }
-        nextIndex++;
-      }
-      return nextIndex;
-    },
-    [chunks],
-  );
+  const [progress, setProgress] = useState(() => ({
+    items,
+    readyIds: new Set<string>(),
+  }));
+  if (progress.items !== items) {
+    setProgress({ items, readyIds: new Set<string>() });
+  }
 
   const markItemAsReady = useCallback(
     (id: string) => {
-      readyIdsRef.current.add(id);
-      setCurrentChunkIndex(tryProceedToNextChunk);
+      setProgress((current) => {
+        if (current.items !== items || current.readyIds.has(id)) {
+          return current;
+        }
+        return { items, readyIds: new Set(current.readyIds).add(id) };
+      });
     },
-    [tryProceedToNextChunk],
+    [items],
   );
 
+  const firstPendingIndex = items.findIndex(
+    (item) => !progress.readyIds.has(getItemId(item)),
+  );
+  const visibleCount =
+    firstPendingIndex === -1
+      ? items.length
+      : (Math.floor(firstPendingIndex / chunkSize) + 1) * chunkSize;
   const visibleItems = useMemo(
-    () => items.slice(0, (currentChunkIndex + 1) * chunkSize),
-    [items, currentChunkIndex, chunkSize],
+    () => items.slice(0, visibleCount),
+    [items, visibleCount],
   );
 
   return [visibleItems, markItemAsReady] as const;

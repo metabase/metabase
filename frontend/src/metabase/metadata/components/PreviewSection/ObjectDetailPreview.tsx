@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useMemo } from "react";
 import { t } from "ttag";
 
 import {
@@ -26,6 +26,7 @@ import type {
 import { createMockCard } from "metabase-types/api/mocks";
 
 import { Error } from "./Error";
+import { usePreviewQuery } from "./use-preview-query";
 import { getDataErrorMessage, is403Error } from "./utils";
 
 interface Props {
@@ -123,15 +124,9 @@ function getDataSampleQuery(
 }
 
 function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
-  // do not generate a new query when metadata changes
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
-  const metadataProviderRef = useRef(metadataProvider);
-  metadataProviderRef.current = metadataProvider;
-  const query = useMemo(
-    () => getDataSampleQuery(metadataProviderRef.current, tableId, fieldId),
-    // databaseId is not read above, but it selects the provider held in the ref
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [databaseId, tableId, fieldId],
+  const query = usePreviewQuery(`${databaseId}:${tableId}:${fieldId}`, () =>
+    getDataSampleQuery(metadataProvider, tableId, fieldId),
   );
 
   const { data, ...rest } = useGetAdhocQueryQuery(

@@ -39,8 +39,10 @@ function SegmentDetailContainer(props: SegmentDetailContainerProps) {
   const isEditing = useSelector(getIsEditing);
   const { segment, table } = useSegmentPage(segmentId);
 
-  const { loading, loadingError } = useReferenceFetch(() =>
-    fetchSegmentDetailData(dispatch, segmentId),
+  const { loading, loadingError } = useReferenceFetch(
+    fetchSegmentDetailData,
+    dispatch,
+    segmentId,
   );
 
   useEffect(() => {

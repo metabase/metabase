@@ -32,10 +32,39 @@ describe("Components > SelectList", () => {
       </SelectList>,
     );
 
-    expect(screen.getByLabelText("Item 2")).toHaveAttribute(
-      "aria-selected",
-      "true",
+    expect(
+      screen.getByRole("menuitemradio", { name: "Item 2", checked: true }),
+    ).toBeVisible();
+  });
+
+  it("announces the chosen menu radio and activates another with Space", async () => {
+    const select = jest.fn<void, [string | number]>();
+    render(
+      <SelectList>
+        <SelectList.Item id="1" name="Item 1" isSelected onSelect={select} />
+        <SelectList.Item
+          id="2"
+          name="Item 2"
+          isSelected={false}
+          onSelect={select}
+        />
+        <SelectList.Item id="more" name="Browse all" onSelect={select} />
+      </SelectList>,
     );
+
+    expect(
+      screen.getByRole("menuitemradio", { name: "Item 1", checked: true }),
+    ).not.toHaveAttribute("aria-selected");
+    const next = screen.getByRole("menuitemradio", {
+      name: "Item 2",
+      checked: false,
+    });
+    expect(screen.getByRole("menuitem", { name: "Browse all" })).toBeVisible();
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(next).toHaveFocus();
+    await userEvent.keyboard(" ");
+    expect(select).toHaveBeenCalledWith("2", expect.anything());
   });
 
   it("allows the user to select an item on click", async () => {
@@ -101,10 +130,9 @@ describe("Components > SelectList", () => {
         />,
       );
 
-      expect(screen.getByLabelText("Item 1")).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(
+        screen.getByRole("menuitemradio", { name: "Item 1", checked: true }),
+      ).toBeVisible();
     });
   });
 });

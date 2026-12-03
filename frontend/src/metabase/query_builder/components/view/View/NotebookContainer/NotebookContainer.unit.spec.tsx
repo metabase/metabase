@@ -14,6 +14,7 @@ import {
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
+  act,
   fireEvent,
   renderWithProviders,
   screen,
@@ -97,21 +98,27 @@ const setup = ({
   });
   const question = new Question(CARD, createMockMetadataFromState(state));
 
-  renderWithProviders(
+  const renderNotebook = (isDirty = false, isResultDirty = false) => (
     <NotebookContainer
       isOpen
       question={question}
-      isDirty={false}
+      isDirty={isDirty}
       isRunnable
-      isResultDirty={false}
+      isResultDirty={isResultDirty}
       reportTimezone="UTC"
       readOnly={false}
-      updateQuestion={jest.fn()}
-      runQuestionQuery={jest.fn()}
-      setQueryBuilderMode={jest.fn()}
-    />,
-    { storeInitialState: state },
+      updateQuestion={async () => undefined}
+      runQuestionQuery={async () => undefined}
+      setQueryBuilderMode={() => undefined}
+    />
   );
+  const { rerender } = renderWithProviders(renderNotebook(), {
+    storeInitialState: state,
+  });
+  return {
+    updateNotebook: (isResultDirty: boolean) =>
+      rerender(renderNotebook(true, isResultDirty)),
+  };
 };
 
 const MIN_SIDEBAR_WIDTH = 428;
@@ -216,6 +223,36 @@ describe("NotebookContainer", () => {
         ]),
       );
       expect(getSidebarWidth()).toBe(`${MIN_SIDEBAR_WIDTH}px`);
+    });
+
+    it("can start and complete a touch resize across notebook updates", async () => {
+      const { updateNotebook } = setup({ database: createSampleDatabase() });
+      await screen.findByTestId("native-query-preview-sidebar");
+      await act(async () => updateNotebook(false));
+      const handle = screen.getByTestId(
+        "notebook-native-preview-resize-handle",
+      );
+      const touchAt = (clientX: number) => ({
+        identifier: 1,
+        clientX,
+        clientY: 0,
+      });
+
+      fireEvent.touchStart(handle, { targetTouches: [touchAt(1000)] });
+      fireEvent.touchMove(document, { targetTouches: [touchAt(960)] });
+      await act(async () => updateNotebook(true));
+      fireEvent.touchMove(document, { targetTouches: [touchAt(900)] });
+      fireEvent.touchEnd(document, { changedTouches: [touchAt(900)] });
+
+      expect(getSidebarWidth()).toBe(`${MIN_SIDEBAR_WIDTH + 100}px`);
+      await waitFor(() =>
+        expect(getSavedSidebarWidths()).toEqual([
+          {
+            url: "/api/setting/notebook-native-preview-sidebar-width",
+            body: { value: MIN_SIDEBAR_WIDTH + 100 },
+          },
+        ]),
+      );
     });
 
     it("grows the sidebar up to the space the notebook leaves, and saves that width", async () => {

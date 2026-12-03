@@ -121,7 +121,7 @@ const EMPTY_VALUES_CONFIG: ParameterValuesConfig = {
 class TagEditorParamInner extends Component<
   OwnProps & StateProps & DispatchProps
 > {
-  UNSAFE_componentWillMount() {
+  componentDidMount() {
     const { tag, fetchField } = this.props;
 
     const fieldId = tag["field-id"];

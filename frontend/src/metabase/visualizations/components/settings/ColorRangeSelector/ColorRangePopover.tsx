@@ -83,12 +83,19 @@ export const ColorRangePopover = forwardRef(function ColorRangeSelector(
     onChange?.(newValue);
   }, [color, value, colorMapping, isInverted, onChange]);
 
+  const occurrences = new Map<string, number>();
+  const palette = colors.map((value) => {
+    const occurrence = occurrences.get(value) ?? 0;
+    occurrences.set(value, occurrence + 1);
+    return { value, key: JSON.stringify([value, occurrence]) };
+  });
+
   return (
     <Stack py="lg" gap="lg" {...props} ref={ref}>
       <Group px="lg" gap="xxs" justify="center">
-        {colors.map((value, index) => (
+        {palette.map(({ value, key }) => (
           <ColorPill
-            key={index}
+            key={key}
             color={value}
             isSelected={value === color}
             onSelect={handleColorSelect}

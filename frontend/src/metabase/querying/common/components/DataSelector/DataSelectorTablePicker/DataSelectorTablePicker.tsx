@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { t } from "ttag";
 
 import {
@@ -65,11 +65,13 @@ export const DataSelectorTablePicker = ({
   minTablesToShowSearch = 10,
   hasInitialFocus,
 }: DataSelectorTablePickerProps) => {
-  // In case DataSelector props get reset
-  if (!selectedDatabase) {
-    if (onBack) {
-      onBack();
+  useEffect(() => {
+    if (!selectedDatabase) {
+      onBack?.();
     }
+  }, [selectedDatabase, onBack]);
+
+  if (!selectedDatabase) {
     return null;
   }
 

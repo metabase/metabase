@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { EditorState } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import fetchMock from "fetch-mock";
-import { createRef } from "react";
+import { Suspense, createRef, startTransition } from "react";
 
 import {
   setupCollectionByIdEndpoint,
@@ -12,11 +12,12 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders } from "__support__/ui";
+import { act, fireEvent, renderWithProviders } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import type { MetabotPromptInputRef } from "metabase/metabot";
 import { MetabotMentionPluginKey } from "metabase/metabot/components/editor-extensions/MetabotMention/MetabotMentionExtension";
 import type { SuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/types";
+import { defer } from "metabase/utils/promise";
 import {
   createMockCollection,
   createMockDatabase,
@@ -84,6 +85,43 @@ describe("MetabotPromptInput", () => {
     await userEvent.keyboard("{Escape}");
 
     expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the committed keyboard actions while a new prompt suspends", () => {
+    const pending = defer<void>();
+    const onSubmit = jest.fn<void, []>();
+    const onStop = jest.fn<void, []>();
+    const pendingSubmit = jest.fn<void, []>();
+    const pendingStop = jest.fn<void, []>();
+
+    function PendingPrompt({ shouldSuspend }: { shouldSuspend: boolean }) {
+      if (shouldSuspend) {
+        throw pending.promise;
+      }
+      return null;
+    }
+
+    const renderPrompt = (shouldSuspend: boolean) => (
+      <Suspense fallback="Loading prompt">
+        <MetabotPromptInput
+          {...defaultProps}
+          onSubmit={shouldSuspend ? pendingSubmit : onSubmit}
+          onStop={shouldSuspend ? pendingStop : onStop}
+        />
+        <PendingPrompt shouldSuspend={shouldSuspend} />
+      </Suspense>
+    );
+
+    const { rerender } = renderWithProviders(renderPrompt(false));
+    act(() => {
+      startTransition(() => rerender(renderPrompt(true)));
+    });
+    fireEvent.keyDown(getEditor(), { key: "Enter" });
+    fireEvent.keyDown(getEditor(), { key: "Escape" });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(pendingSubmit).not.toHaveBeenCalled();
+    expect(pendingStop).not.toHaveBeenCalled();
   });
 
   it("should open the mention popup if @ is typed", async () => {

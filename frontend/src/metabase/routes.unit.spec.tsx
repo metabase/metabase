@@ -10,6 +10,7 @@ import {
 import { setupEntityIdEndpoint } from "__support__/server-mocks/entity-id";
 import { renderRoutes, renderWithProviders, screen } from "__support__/ui";
 import { setup as setupAccountPassword } from "metabase/account/password/containers/UserPasswordApp/tests/setup";
+import type { TranslateEntityIdResponse } from "metabase/api";
 import { getUser } from "metabase/current-user";
 import { PLUGIN_AUDIT, reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
@@ -369,6 +370,51 @@ describe("dashboard entity-id deep links", () => {
     await waitFor(() =>
       expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
     );
+    expect(await screen.findByText("dashboard app")).toBeInTheDocument();
+  });
+
+  it("does not reuse a missing entity result while another entity is being translated", async () => {
+    const missingId = createMockEntityId("N-o1tJ9swdO4YJycqMA8P");
+    const endpoint = "path:/api/eid-translation/translate";
+    const pending = defer<{ entity_ids: TranslateEntityIdResponse }>();
+    let requests = 0;
+    fetchMock.post(endpoint, () =>
+      ++requests === 1
+        ? {
+            entity_ids: {
+              [missingId]: { status: "not-found", id: null, type: "dashboard" },
+            },
+          }
+        : pending.promise,
+    );
+    const { router } = setupAppRoutes({
+      initialRoute: `/dashboard/entity/${missingId}`,
+    });
+    expect(
+      await screen.findByText("We're a little lost..."),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      await router?.navigate(`/dashboard/entity/${DASHBOARD_EID}`);
+    });
+    try {
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(endpoint)).toHaveLength(2),
+      );
+      expect(
+        screen.queryByText("We're a little lost..."),
+      ).not.toBeInTheDocument();
+    } finally {
+      pending.resolve({
+        entity_ids: {
+          [DASHBOARD_EID]: {
+            status: "ok",
+            id: DASHBOARD_ID,
+            type: "dashboard",
+          },
+        },
+      });
+    }
     expect(await screen.findByText("dashboard app")).toBeInTheDocument();
   });
 

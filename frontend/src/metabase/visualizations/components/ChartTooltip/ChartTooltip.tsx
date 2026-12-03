@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import _ from "underscore";
 
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
@@ -16,25 +16,21 @@ export interface ChartTooltipProps {
 
 type TargetRect = Pick<DOMRect, "left" | "top" | "width" | "height">;
 
-const useStableTargetRect = (
-  element: Element | undefined | null,
-): TargetRect | null => {
-  const lastRectRef = useRef<TargetRect | null>(null);
+function hasSamePosition(first: TargetRect, second: TargetRect) {
+  return (
+    first.left === second.left &&
+    first.top === second.top &&
+    first.width === second.width &&
+    first.height === second.height
+  );
+}
 
-  if (!element) {
-    return null;
-  }
-
-  const rect = element.getBoundingClientRect();
-  // An ECharts rerender can momentarily detach `element`, leaving it with a 0x0
-  // rect; reuse the last known position so the tooltip doesn't jump or vanish.
-  if (rect.width === 0 && rect.height === 0) {
-    return lastRectRef.current;
-  }
-
-  lastRectRef.current = rect;
-  return lastRectRef.current;
-};
+interface TooltipDisplay {
+  hovered: HoveredObject;
+  settings: VisualizationSettings;
+  rect: TargetRect;
+  opened: boolean;
+}
 
 export const ChartTooltipContent = ({
   hovered,
@@ -56,49 +52,60 @@ const ChartTooltip = ({
       untranslatedHoveredObject,
     );
 
-  const tooltip = <ChartTooltipContent hovered={hovered} settings={settings} />;
+  const lastElementRect = useRef<TargetRect | null>(null);
+  const [display, setDisplay] = useState<TooltipDisplay | null>(null);
 
-  const isNotEmpty = useMemo(() => {
-    if (!hovered) {
-      return false;
+  // Chart geometry can change on a commit without changing the hover object.
+  useLayoutEffect(syncTooltip);
+
+  function syncTooltip() {
+    const elementRect = hovered?.element?.getBoundingClientRect();
+    // ECharts can temporarily detach the anchor. Keep its committed position.
+    if (elementRect && (elementRect.width !== 0 || elementRect.height !== 0)) {
+      lastElementRect.current = elementRect;
     }
-    return (
-      hovered.value !== undefined ||
-      !_.isEmpty(hovered.data) ||
-      !_.isEmpty(hovered.dimensions)
-    );
-  }, [hovered]);
 
-  const stableRect = useStableTargetRect(hovered?.element);
-  const eventRect =
-    hovered?.event !== undefined
-      ? getEventTarget(hovered.event).getBoundingClientRect()
-      : null;
-  const targetRect = stableRect ?? eventRect;
+    if (
+      hovered &&
+      (hovered.value !== undefined ||
+        !_.isEmpty(hovered.data) ||
+        !_.isEmpty(hovered.dimensions))
+    ) {
+      const rect =
+        (elementRect && lastElementRect.current) ??
+        (hovered.event &&
+          getEventTarget(hovered.event).getBoundingClientRect());
+      if (rect) {
+        if (
+          !display?.opened ||
+          display.hovered !== hovered ||
+          display.settings !== settings ||
+          !hasSamePosition(display.rect, rect)
+        ) {
+          setDisplay({ hovered, settings, rect, opened: true });
+        }
+        return;
+      }
+    }
 
-  const isOpen = isNotEmpty && targetRect !== null;
-
-  // Freeze the last content and rect so the tooltip fades out in place instead
-  // of blanking and jumping once `hovered` clears.
-  const lastDisplayRef = useRef<{
-    content: ReactNode;
-    rect: TargetRect;
-  } | null>(null);
-
-  if (isOpen) {
-    lastDisplayRef.current = {
-      content: tooltip,
-      rect: targetRect,
-    };
+    // Keep the committed label and position while the tooltip fades out.
+    if (display?.opened) {
+      setDisplay({ ...display, opened: false });
+    }
   }
-
-  const display = lastDisplayRef.current;
 
   return (
     <Portal>
       <Tooltip
-        opened={isOpen}
-        label={display?.content ?? null}
+        opened={display?.opened ?? false}
+        label={
+          display && (
+            <ChartTooltipContent
+              hovered={display.hovered}
+              settings={display.settings}
+            />
+          )
+        }
         styles={{ tooltip: { maxWidth: "unset" } }}
       >
         <Box

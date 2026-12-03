@@ -161,7 +161,17 @@ export const useSdkIframeEmbedSettings = ({
     isRecentsLoading,
   ]);
 
-  const [rawSettings, setRawSettings] = useState<SdkIframeEmbedSetupSettings>();
+  const [{ value: rawSettings, hasThemeEdit }, setDraft] = useState<{
+    value?: SdkIframeEmbedSetupSettings;
+    hasThemeEdit: boolean;
+  }>({ hasThemeEdit: false });
+
+  const theme = rawSettings?.theme;
+  useEffect(() => {
+    if (hasThemeEdit) {
+      persistSettings({ theme });
+    }
+  }, [hasThemeEdit, persistSettings, theme]);
 
   const settings = useMemo(() => {
     const latestSettings = rawSettings ?? defaultSettings;
@@ -185,60 +195,62 @@ export const useSdkIframeEmbedSettings = ({
 
   const updateSettings = useCallback(
     (nextSettings: Partial<SdkIframeEmbedSetupSettings>) =>
-      setRawSettings((prevSettings) => {
-        // Merging with a partial setting requires us to cast the type
+      setDraft((previous) => {
+        const prevSettings = previous.value ?? defaultSettings;
+        // Partial updates leave the current embed variant in place unless they specify it.
         const mergedSettings = {
-          ...(prevSettings ?? defaultSettings),
+          ...prevSettings,
           ...nextSettings,
         } as SdkIframeEmbedSetupSettings;
 
-        const adjustedSettings = getAdjustedSdkIframeEmbedSetting({
-          defaultSettings: defaultSettings,
-          prevSettings: prevSettings ?? defaultSettings,
-          settings: mergedSettings,
-          isGuestEmbedsEnabled,
-          isSsoEnabledAndConfigured,
-        });
-
-        persistSettings(adjustedSettings);
-
-        return adjustedSettings;
+        return {
+          value: getAdjustedSdkIframeEmbedSetting({
+            defaultSettings,
+            prevSettings,
+            settings: mergedSettings,
+            isGuestEmbedsEnabled,
+            isSsoEnabledAndConfigured,
+          }),
+          hasThemeEdit:
+            previous.hasThemeEdit || Object.hasOwn(nextSettings, "theme"),
+        };
       }),
-    [
-      defaultSettings,
-      isGuestEmbedsEnabled,
-      isSsoEnabledAndConfigured,
-      persistSettings,
-    ],
+    [defaultSettings, isGuestEmbedsEnabled, isSsoEnabledAndConfigured],
   );
 
   const replaceSettings = useCallback(
     (nextSettings: SdkIframeEmbedSetupSettings) => {
-      setRawSettings(nextSettings);
-      persistSettings(nextSettings);
+      setDraft((previous) => ({
+        value: nextSettings,
+        hasThemeEdit:
+          previous.hasThemeEdit ||
+          isEmbedSettingsLoaded ||
+          Object.hasOwn(nextSettings, "theme"),
+      }));
     },
-    [persistSettings],
+    [isEmbedSettingsLoaded],
   );
 
   // Once the persisted settings are loaded, check if they are valid.
   // If they are, set them as the current settings.
   useEffect(() => {
     if (!isEmbedSettingsLoaded && !isRecentsLoading) {
-      setRawSettings((prevSettings) => {
-        const mergedSettings = {
-          ...settings,
-          ...persistedSettings,
+      setDraft((previous) => {
+        const prevSettings = previous.value ?? defaultSettings;
+        const mergedSettings = previous.hasThemeEdit
+          ? prevSettings
+          : { ...prevSettings, ...persistedSettings };
+
+        return {
+          ...previous,
+          value: getAdjustedSdkIframeEmbedSetting({
+            defaultSettings,
+            prevSettings,
+            settings: mergedSettings,
+            isGuestEmbedsEnabled,
+            isSsoEnabledAndConfigured,
+          }),
         };
-
-        const adjustedSettings = getAdjustedSdkIframeEmbedSetting({
-          defaultSettings,
-          prevSettings: prevSettings ?? defaultSettings,
-          settings: mergedSettings,
-          isGuestEmbedsEnabled,
-          isSsoEnabledAndConfigured,
-        });
-
-        return adjustedSettings;
       });
 
       setEmbedSettingsLoaded(true);
@@ -246,9 +258,7 @@ export const useSdkIframeEmbedSettings = ({
   }, [
     persistedSettings,
     isEmbedSettingsLoaded,
-    settings,
     isRecentsLoading,
-    initialState,
     defaultSettings,
     isGuestEmbedsEnabled,
     isSsoEnabledAndConfigured,

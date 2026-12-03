@@ -129,7 +129,7 @@ export const AutocompleteInput = ({
         >
           {filteredOptions.map((item, index) => (
             <SelectList.Item
-              isSelected={cursorIndex === index}
+              isHighlighted={cursorIndex === index}
               key={item}
               id={item}
               name={item}

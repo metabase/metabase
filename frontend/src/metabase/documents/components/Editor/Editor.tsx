@@ -93,6 +93,7 @@ export interface EditorProps {
   onEditorReady?: (editor: TiptapEditor) => void;
   onCardEmbedsChange?: (refs: CardEmbedRef[]) => void;
   initialContent?: JSONContent | null;
+  onContentLoaded?: (content: JSONContent) => void;
   onChange?: (content: JSONContent) => void;
   onQuestionSelect?: (
     cardId: number | null,
@@ -111,6 +112,7 @@ export const Editor: React.FC<EditorProps> = React.memo(
     onEditorReady,
     onCardEmbedsChange,
     initialContent,
+    onContentLoaded,
     onChange,
     editable = true,
     onQuestionSelect,
@@ -207,16 +209,24 @@ export const Editor: React.FC<EditorProps> = React.memo(
     useEffect(() => {
       const previousContent = previousContentRef.current;
       if (editor && initialContent !== undefined) {
-        // Use Promise.resolve() to avoid flushSync warning
+        let cancelled = false;
+        // Defer to avoid flushing React updates from a TipTap transaction in this effect.
         Promise.resolve().then(() => {
+          if (cancelled || editor.isDestroyed) {
+            return;
+          }
           editor
             .chain()
             .setMeta("addToHistory", previousContent != null)
             .setContent(initialContent || "")
             .run();
+          onContentLoaded?.(editor.getJSON());
         });
+        return () => {
+          cancelled = true;
+        };
       }
-    }, [editor, initialContent, previousContentRef]);
+    }, [editor, initialContent, onContentLoaded, previousContentRef]);
 
     // Notify parent when editor is ready
     useEffect(() => {

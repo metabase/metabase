@@ -355,6 +355,35 @@ describe("ObjectDetailPanel", () => {
     expect(await screen.findByText(/we're a little lost/i)).toBeInTheDocument();
   });
 
+  it("shows the newly selected record after a missing record", async () => {
+    setupCardDataset({ dataset: { data: { rows: [] } } });
+    const props = {
+      data: testDataset,
+      question: mockQuestion,
+      settings: {},
+      onVisualizationClick: undefined,
+      isDashboard: false,
+      visualizationIsClickable: () => false,
+    } satisfies Partial<ObjectDetailProps>;
+    const { rerender } = renderWithProviders(
+      <ObjectDetailPanel {...props} zoomedRowID="102" />,
+    );
+    expect(await screen.findByText(/we're a little lost/i)).toBeInTheDocument();
+
+    rerender(
+      <ObjectDetailPanel
+        {...props}
+        zoomedRowID="1"
+        zoomedRow={testDataset.rows[0]}
+      />,
+    );
+    await waitForRequestsToSettle();
+    expect(screen.queryByText(/we're a little lost/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(checkNotNull(testDataset.rows[0][2]).toString()),
+    ).toBeInTheDocument();
+  });
+
   describe("renders actions menu", () => {
     beforeEach(async () => {
       setupDatabasesEndpoints([databaseWithActionsEnabled]);

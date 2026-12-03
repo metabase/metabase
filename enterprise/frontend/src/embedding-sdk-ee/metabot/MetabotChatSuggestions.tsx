@@ -27,9 +27,9 @@ export const MetabotChatSuggestions = () => {
 
   return (
     <Stack gap="sm" p="lg" className={S.promptSuggestionsContainer}>
-      {suggestedPrompts.map(({ prompt }, index) => (
+      {suggestedPrompts.map(({ id, prompt }) => (
         <Button
-          key={index}
+          key={id}
           fw={400}
           onClick={() => metabot.submitInput(prompt, { focusInput: true })}
           className={S.promptSuggestionButton}

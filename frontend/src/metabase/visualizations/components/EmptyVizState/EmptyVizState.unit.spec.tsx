@@ -111,6 +111,18 @@ describe("EmptyVizState", () => {
       expect(editSummary).toHaveBeenCalledTimes(1);
     });
 
+    it("opens the summarize sidebar from the keyboard", async () => {
+      const editSummary = jest.fn<void, []>();
+      setup({ chartType: "line", editSummary });
+
+      await userEvent.tab();
+      expect(
+        screen.getByRole("button", { name: "Open summarize sidebar" }),
+      ).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      expect(editSummary).toHaveBeenCalledTimes(1);
+    });
+
     it("should not render the summarize CTA button if the sidebar is already open", async () => {
       const editSummary = jest.fn();
       setup({ chartType: "line", editSummary, isSummarizeSidebarOpen: true });

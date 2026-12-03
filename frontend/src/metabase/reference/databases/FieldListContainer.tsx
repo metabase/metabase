@@ -42,8 +42,10 @@ function FieldListContainer(props: FieldListContainerProps) {
     tableId,
   );
 
-  const { loading, loadingError } = useReferenceFetch(() =>
-    fetchTableData(dispatch, tableId),
+  const { loading, loadingError } = useReferenceFetch(
+    fetchTableData,
+    dispatch,
+    tableId,
   );
 
   useEffect(() => {

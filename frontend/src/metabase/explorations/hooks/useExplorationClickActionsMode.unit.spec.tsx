@@ -1,13 +1,21 @@
 import { act, render, renderHook } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentType } from "react";
+import {
+  type ComponentType,
+  Suspense,
+  startTransition,
+  useMemo,
+  useState,
+} from "react";
 
 import { screen } from "__support__/ui";
 import {
   trackExplorationCommentCreated,
   trackExplorationExploreFurtherClicked,
 } from "metabase/explorations/analytics";
+import type { ExplorationCommentEditor } from "metabase/explorations/components/ExplorationVisualization/ExplorationCommentEditor";
 import { createQuery } from "metabase/explorations/test-utils";
+import { defer } from "metabase/utils/promise";
 import type {
   ClickActionPopoverProps,
   ClickObject,
@@ -56,12 +64,12 @@ jest.mock(
     ExplorationCommentEditor: ({
       onAddComment,
       placeholder,
-    }: {
-      onAddComment: (content: unknown) => void;
-      placeholder?: string;
-    }) => (
+      commentDrafts,
+      pageId,
+    }: Parameters<typeof ExplorationCommentEditor>[0]) => (
       <div>
         {placeholder && <span>{placeholder}</span>}
+        <span>{commentDrafts[pageId]?.content?.[0]?.content?.[0]?.text}</span>
         <button
           type="button"
           onClick={() => onAddComment(createMockDocumentContent())}
@@ -137,6 +145,91 @@ describe("useExplorationClickActionsMode", () => {
     jest.mocked(trackExplorationCommentCreated).mockClear();
     exploreFurtherMock.mockResolvedValue({ data: {} });
     createCommentMock.mockResolvedValue({ data: {} });
+  });
+
+  it("opens the comment editor with the committed draft while a preview is suspended", async () => {
+    const pendingPreview = defer<void>();
+    const createDraft = (text: string): CommentDrafts => ({
+      "7": createMockDocumentContent({
+        content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+      }),
+    });
+    const visibleDraft = createDraft("Visible draft");
+    const previewDraft = createDraft("Preview draft");
+    const setCommentDrafts = jest.fn<
+      void,
+      [React.SetStateAction<CommentDrafts>]
+    >();
+
+    function Preview(): never {
+      throw pendingPreview.promise;
+    }
+
+    function Chart({
+      mode,
+    }: {
+      mode: ReturnType<typeof useExplorationClickActionsMode>;
+    }) {
+      const [open, setOpen] = useState(false);
+      const CommentPopover = useMemo(
+        () => getAddCommentPopover(mode.actionsForClick(makeClicked())),
+        [mode],
+      );
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Open comment</button>
+          {open && CommentPopover && (
+            <CommentPopover
+              series={null}
+              onClick={() => undefined}
+              onChangeCardAndRun={() => undefined}
+              onUpdateVisualizationSettings={() => undefined}
+              onClose={() => setOpen(false)}
+            />
+          )}
+        </>
+      );
+    }
+
+    function ModeHost({ showPreview }: { showPreview: boolean }) {
+      const mode = useExplorationClickActionsMode({
+        explorationId: 42,
+        pageId: 7,
+        queryType: "default",
+        commentDrafts: showPreview ? previewDraft : visibleDraft,
+        setCommentDrafts,
+        seriesQueryIds: defaultQueryIds,
+        queriesById: defaultQueriesById,
+      });
+      return (
+        <>
+          <Chart mode={mode} />
+          {showPreview && <Preview />}
+        </>
+      );
+    }
+
+    function Harness() {
+      const [showPreview, setShowPreview] = useState(false);
+      return (
+        <>
+          <button onClick={() => startTransition(() => setShowPreview(true))}>
+            Preview draft revision
+          </button>
+          <Suspense fallback={<div>Preview loading</div>}>
+            <ModeHost showPreview={showPreview} />
+          </Suspense>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview draft revision" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open comment" }));
+    expect(screen.getByText("Visible draft")).toBeVisible();
+    expect(screen.queryByText("Preview draft")).not.toBeInTheDocument();
   });
 
   it("shows explore further before add comment for eligible clicks", () => {

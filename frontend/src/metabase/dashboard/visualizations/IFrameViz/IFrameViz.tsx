@@ -170,6 +170,7 @@ function IFrameVizInner({
           referrerPolicy="strict-origin-when-cross-origin"
           {...allowedIframeAttributes}
           src={interpolatedSrc}
+          title={allowedIframeAttributes?.title ?? t`Embedded content`}
         />
       ) : (
         renderError()

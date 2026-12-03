@@ -47,7 +47,20 @@ export const ColorPill = ({
     <Center
       data-testid={dataTestId}
       aria-label={ariaLabel}
-      role="button"
+      role={onClick || onSelect ? "button" : undefined}
+      tabIndex={onClick || onSelect ? 0 : undefined}
+      onKeyDown={(event) => {
+        if (
+          (onClick || onSelect) &&
+          !event.nativeEvent.isComposing &&
+          (event.key === "Enter" || event.key === " ")
+        ) {
+          event.preventDefault();
+          if (!event.repeat) {
+            event.currentTarget.click();
+          }
+        }
+      }}
       onClick={handleClick}
       className={cx(
         ColorPillS.ColorPill,

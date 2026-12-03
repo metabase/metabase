@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
 import {
   setupDatabasesEndpoints,
@@ -10,6 +11,7 @@ import {
   screen,
   waitFor,
 } from "__support__/ui";
+import { Route } from "metabase/router";
 import type { Database, Table } from "metabase-types/api";
 import {
   createMockDatabase,
@@ -18,7 +20,9 @@ import {
 } from "metabase-types/api/mocks";
 
 import type { TreePath } from "../types";
-import { UncontrolledTablePicker } from "../wrappers";
+import { RouterTablePicker, UncontrolledTablePicker } from "../wrappers";
+
+import { TablePicker } from "./TablePicker";
 
 let id = 1000;
 function nextId() {
@@ -162,6 +166,66 @@ function setup({
 
 describe("TablePicker", () => {
   describe("Tree view", () => {
+    it("moves the active highlight when the route selects a different table", async () => {
+      setupDatabasesEndpoints(MOCK_DATABASES);
+      const onChange = jest.fn<void, [TreePath]>();
+      const path = {
+        databaseId: DATABASE_WITH_SINGLE_SCHEMA.id,
+        schemaName: SINGLE_SCHEMA.name,
+        tableId: QUU.id,
+      };
+      const { rerender } = renderWithProviders(
+        <TablePicker path={path} onChange={onChange} />,
+      );
+      await waitLoading();
+      expect(item(QUU)).toHaveAttribute("aria-selected", "true");
+      expect(item(QUX)).toHaveAttribute("aria-selected", "false");
+
+      rerender(
+        <TablePicker path={{ ...path, tableId: QUX.id }} onChange={onChange} />,
+      );
+      await waitLoading();
+      expect(item(QUU)).toHaveAttribute("aria-selected", "false");
+      expect(item(QUX)).toHaveAttribute("aria-selected", "true");
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the current schema open when the surrounding route rerenders with the same table", async () => {
+      setupDatabasesEndpoints(MOCK_DATABASES);
+      function TestPage() {
+        const [updated, setUpdated] = useState(false);
+        return (
+          <>
+            <button onClick={() => setUpdated(true)}>
+              {updated ? "Updated" : "Update surrounding page"}
+            </button>
+            <RouterTablePicker
+              databaseId={DATABASE_WITH_MULTIPLE_SCHEMAS.id}
+              schemaName={PRIVATE.name}
+              tableId={FOO.id}
+            />
+          </>
+        );
+      }
+      renderWithProviders(<Route path="/" element={<TestPage />} />, {
+        withRouter: true,
+      });
+      await waitLoading();
+      expect(item(FOO)).toBeInTheDocument();
+      await clickItem(PRIVATE);
+      await clickItem(PUBLIC);
+      await waitLoading();
+      expect(item(BAR)).toBeInTheDocument();
+      expect(item(FOO)).not.toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Update surrounding page" }),
+      );
+      expect(screen.getByRole("button", { name: "Updated" })).toBeVisible();
+      expect(item(BAR)).toBeInTheDocument();
+      expect(item(FOO)).not.toBeInTheDocument();
+    });
+
     it("renders databases and unfurls nested items", async () => {
       const { onChange } = setup({ path: {} });
 

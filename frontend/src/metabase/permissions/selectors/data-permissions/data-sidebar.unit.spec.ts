@@ -35,7 +35,7 @@ describe("getDataFocusSidebar", () => {
     it("returns list of databases", () => {
       const sidebarData = getDataFocusSidebar(state, getRouteProps({}));
 
-      expect(sidebarData?.entityGroups).toEqual([
+      expect(sidebarData?.entityGroups.map(({ items }) => items)).toEqual([
         [
           {
             entityId: {
@@ -59,9 +59,9 @@ describe("getDataFocusSidebar", () => {
 
     it("excludes destination databases from the list", () => {
       const sidebarData = getDataFocusSidebar(state, getRouteProps({}));
-      const allDbNames = sidebarData?.entityGroups
-        ?.flat()
-        .map((entity: any) => entity.name);
+      const allDbNames = sidebarData?.entityGroups.flatMap(({ items }) =>
+        items.map((entity) => entity.name),
+      );
 
       expect(allDbNames).not.toContain("Destination Database");
     });
@@ -83,7 +83,7 @@ describe("getDataFocusSidebar", () => {
         getRouteProps({ databaseId: "2" }),
       );
 
-      expect(sidebarData?.entityGroups).toEqual([
+      expect(sidebarData?.entityGroups.map(({ items }) => items)).toEqual([
         [
           {
             children: [
@@ -167,7 +167,7 @@ describe("getDataFocusSidebar", () => {
         getRouteProps({ databaseId: "3" }),
       );
 
-      expect(sidebarData?.entityGroups).toEqual([
+      expect(sidebarData?.entityGroups.map(({ items }) => items)).toEqual([
         [
           {
             entityId: {

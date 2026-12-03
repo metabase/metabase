@@ -330,6 +330,44 @@ describe("useEmbeddingParameters", () => {
   });
 
   describe("initialization with initial parameters", () => {
+    it("initializes both a dashboard and a card that share a numeric ID", () => {
+      const initialProps: { resource: Dashboard | Card } = {
+        resource: mockDashboard,
+      };
+      const { rerender } = renderHook(
+        ({ resource }) =>
+          useEmbeddingParameters({
+            settings:
+              "dashcards" in resource
+                ? {
+                    componentName: "metabase-dashboard",
+                    dashboardId: 1,
+                    isGuest: true,
+                  }
+                : {
+                    componentName: "metabase-question",
+                    questionId: 1,
+                    isGuest: true,
+                  },
+            updateSettings: mockUpdateSettings,
+            resource,
+            initialAvailableParameters: [mockParameter1],
+            availableParameters: [mockParameter1],
+          }),
+        { initialProps },
+      );
+
+      expect(mockUpdateSettings).toHaveBeenCalledTimes(1);
+
+      mockGetDefaultEmbeddingParams.mockReturnValue({ category: "locked" });
+      rerender({ resource: mockCard });
+      expect(mockUpdateSettings).toHaveBeenCalledTimes(2);
+      expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+        hiddenParameters: [],
+        lockedParameters: ["category"],
+      });
+    });
+
     it("should call onEmbeddingParametersChange once when initialEmbeddingParameters changes from null to value for guest embeds", () => {
       const mockInitialParams = { category: "enabled", status: "enabled" };
       mockGetDefaultEmbeddingParams.mockReturnValue(mockInitialParams);

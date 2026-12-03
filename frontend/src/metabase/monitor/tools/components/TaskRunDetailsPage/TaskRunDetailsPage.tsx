@@ -11,11 +11,10 @@ import CS from "metabase/css/core/index.css";
 import { MonitorHeaderTitle } from "metabase/monitor/components/MonitorHeaderTitle";
 import { MonitorMain } from "metabase/monitor/components/MonitorLayout";
 import { MonitorPageContent } from "metabase/monitor/components/MonitorPageContent";
-import { useNavigate, useParams } from "metabase/router";
+import { useParams } from "metabase/router";
 import { Anchor, Box, Flex, Grid, Stack, Text, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
-import type { Task } from "metabase-types/api";
 
 import {
   formatTaskRunEntityType,
@@ -32,11 +31,6 @@ import S from "./TaskRunDetailsPage.module.css";
 export const TaskRunDetailsPage = () => {
   const { runId } = useParams();
   const { data: taskRun, error, isLoading } = useGetTaskRunQuery(Number(runId));
-  const navigate = useNavigate();
-
-  const onClickTask = (task: Task) => {
-    navigate(Urls.monitorTaskDetails(task.id));
-  };
 
   if (!taskRun || error || isLoading) {
     return <LoadingAndErrorWrapper error={error} loading={isLoading} />;
@@ -142,11 +136,17 @@ export const TaskRunDetailsPage = () => {
                   {taskRun.tasks.map((task) => (
                     <tr
                       key={task.id}
-                      className={CS.cursorPointer}
+                      className={S.taskRow}
                       data-testid="task-run-task"
-                      onClick={() => onClickTask(task)}
                     >
-                      <td className={CS.textBold}>{task.task}</td>
+                      <td className={CS.textBold}>
+                        <Link
+                          className={S.taskLink}
+                          to={Urls.monitorTaskDetails(task.id)}
+                        >
+                          {task.task}
+                        </Link>
+                      </td>
                       <td>
                         <TaskStatusBadge task={task} />
                       </td>

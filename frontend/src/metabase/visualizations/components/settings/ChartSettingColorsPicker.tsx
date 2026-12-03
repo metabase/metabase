@@ -19,7 +19,7 @@ export class ChartSettingColorsPicker extends Component<ChartSettingColorsPicker
         {seriesValues.map((key, index) => (
           <ChartSettingColorPicker
             className={CS.mb1}
-            key={index}
+            key={key}
             onChange={(color) =>
               onChange({
                 ...value,

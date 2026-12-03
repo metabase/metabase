@@ -135,7 +135,7 @@ export const metabotApi = Api.injectEndpoints({
       invalidatesTags: (_, error) =>
         invalidateTags(error, [listTag("metabot-prompt-suggestions")]),
     }),
-    metabotGenerateContent: builder.query<
+    metabotGenerateContent: builder.mutation<
       MetabotGenerateContentResponse,
       MetabotGenerateContentRequest
     >({
@@ -211,7 +211,7 @@ export const {
   useGetSuggestedMetabotPromptsQuery,
   useDeleteSuggestedMetabotPromptMutation,
   useRegenerateSuggestedMetabotPromptsMutation,
-  useLazyMetabotGenerateContentQuery,
+  useMetabotGenerateContentMutation,
   useSaveMetabotEntityMutation,
   useSubmitMetabotFeedbackMutation,
   useSubmitMetabotSourceFeedbackMutation,

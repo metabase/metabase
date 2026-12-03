@@ -9,12 +9,14 @@ import {
 import cx from "classnames";
 import type React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { t } from "ttag";
 
 import { Box } from "metabase/ui";
 
 import styles from "./FlexContainer.module.css";
 
 const COLUMN_MIN_WIDTH = 200;
+const KEYBOARD_RESIZE_STEP = 5;
 
 export interface FlexContainerAttributes {
   class?: string;
@@ -80,6 +82,7 @@ export const FlexContainer: Node<{
 });
 
 const FlexContainerComponent: React.FC<NodeViewProps> = ({
+  editor,
   node,
   updateAttributes,
   selected,
@@ -102,6 +105,9 @@ const FlexContainerComponent: React.FC<NodeViewProps> = ({
 
   const handleMouseDown = useCallback(
     (handleIndex: number, e: React.MouseEvent) => {
+      if (!editor.isEditable) {
+        return;
+      }
       e.preventDefault();
       setIsResizing(true);
 
@@ -189,11 +195,39 @@ const FlexContainerComponent: React.FC<NodeViewProps> = ({
       document.addEventListener("mousemove", handleMouseMove);
       document.addEventListener("mouseup", handleMouseUp);
     },
-    [columnWidths, updateAttributes],
+    [columnWidths, editor, updateAttributes],
   );
 
+  const handleResizeKey = (index: number, event: React.KeyboardEvent) => {
+    if (
+      !editor.isEditable ||
+      event.nativeEvent.isComposing ||
+      (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const width = containerRef.current?.getBoundingClientRect().width ?? 0;
+    const left = columnWidths[index];
+    const total = left + columnWidths[index + 1];
+    const min = (COLUMN_MIN_WIDTH / width) * 100;
+    if (total < 2 * min) {
+      return;
+    }
+    const delta =
+      event.key === "ArrowRight" ? KEYBOARD_RESIZE_STEP : -KEYBOARD_RESIZE_STEP;
+    const nextLeft = Math.max(min, Math.min(total - min, left + delta));
+    if (nextLeft !== left) {
+      const nextWidths = [...columnWidths];
+      nextWidths[index] = nextLeft;
+      nextWidths[index + 1] = total - nextLeft;
+      updateAttributes({ columnWidths: nextWidths });
+    }
+  };
+
   const renderResizeHandles = () => {
-    if (columnCount <= 1) {
+    if (!editor.isEditable || columnCount <= 1) {
       return null;
     }
 
@@ -212,6 +246,12 @@ const FlexContainerComponent: React.FC<NodeViewProps> = ({
             left: `${leftWidth}%`,
           }}
           contentEditable={false}
+          role="separator"
+          tabIndex={0}
+          aria-label={t`Resize columns ${i + 1} and ${i + 2}`}
+          aria-orientation="vertical"
+          aria-valuenow={Math.round(leftWidth)}
+          onKeyDown={(event) => handleResizeKey(i, event)}
           onMouseDown={(e) => handleMouseDown(i, e)}
           data-testid="flex-container-drag-handle"
         />,

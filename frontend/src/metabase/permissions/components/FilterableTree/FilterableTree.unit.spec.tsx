@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from "__support__/ui";
+import type { ITreeNodeItem } from "metabase/common/components/tree/types";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 
 import { FilterableTree } from "./FilterableTree";
@@ -35,7 +36,7 @@ const itemGroups = [
       ],
     },
   ],
-];
+].map((items, index) => ({ id: `group-${index}`, items }));
 
 const placeholder = "Search for an item";
 
@@ -56,6 +57,29 @@ const setup = () => {
 describe("FilterableTree", () => {
   beforeAll(() => {
     jest.useFakeTimers();
+  });
+
+  it("keeps focus on a surviving group when an earlier group disappears", () => {
+    const onSelect = jest.fn<void, [ITreeNodeItem]>();
+    const { rerender } = render(
+      <FilterableTree
+        itemGroups={itemGroups}
+        placeholder={placeholder}
+        onSelect={onSelect}
+      />,
+    );
+    const itemName = /Item 1 in Group 2/;
+    screen.getByRole("menuitem", { name: itemName }).focus();
+
+    rerender(
+      <FilterableTree
+        itemGroups={itemGroups.slice(1)}
+        placeholder={placeholder}
+        onSelect={onSelect}
+      />,
+    );
+
+    expect(screen.getByRole("menuitem", { name: itemName })).toHaveFocus();
   });
 
   it("allows to filter tree items", () => {

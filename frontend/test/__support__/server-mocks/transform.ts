@@ -268,3 +268,10 @@ export function setupGetPythonLibraryEndpoint(library: PythonLibrary) {
     library,
   );
 }
+
+export function setupUpdatePythonLibraryEndpoint(
+  path: PythonLibrary["path"],
+  response: RouteResponse,
+) {
+  fetchMock.put(`path:/api/ee/transforms-python/library/${path}`, response);
+}

@@ -1,13 +1,10 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { useCallback, useEffect, useState } from "react";
 import { t } from "ttag";
 
-import { premiumFeaturesApi } from "metabase/api";
-import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
-import { useDispatch } from "metabase/redux";
+import { useGetTokenStatusQuery } from "metabase/api";
+import { getErrorStatus } from "metabase/api/client/errors";
 import { useUpdateSettingMutation } from "metabase/settings";
 import { reload } from "metabase/utils/dom";
-import type { TokenStatus } from "metabase-types/api";
 
 export const LICENSE_ACCEPTED_URL_HASH = "#activated";
 
@@ -19,11 +16,13 @@ const getUnableToValidateToken = () =>
   t`We're having trouble validating your token. Please double-check that your instance can connect to Metabase's servers.`;
 
 export const useLicense = (onActivated?: () => void) => {
-  const dispatch = useDispatch();
-  const [tokenStatus, setTokenStatus] = useState<TokenStatus>();
-  const [loading, setLoading] = useState(true);
+  const {
+    data: tokenStatus,
+    error: statusError,
+    isLoading: loading,
+  } = useGetTokenStatusQuery(undefined, { refetchOnMountOrArgChange: true });
   const [isUpdating, setIsUpdating] = useState(false);
-  const [error, setError] = useState<string>();
+  const [activationError, setActivationError] = useState<string>();
   const [updateSetting] = useUpdateSettingMutation();
 
   useEffect(() => {
@@ -36,7 +35,7 @@ export const useLicense = (onActivated?: () => void) => {
   const updateToken = useCallback(
     async (token: string) => {
       try {
-        setError(undefined);
+        setActivationError(undefined);
         setIsUpdating(true);
         await updateSetting({
           key: "premium-embedding-token",
@@ -49,12 +48,11 @@ export const useLicense = (onActivated?: () => void) => {
           window.location.href += LICENSE_ACCEPTED_URL_HASH;
         }
         reload();
-      } catch (e) {
-        // Unjustified type cast. FIXME
-        if ((e as any).status === 503) {
-          setError(getUnableToValidateToken());
+      } catch (error) {
+        if (getErrorStatus(error) === 503) {
+          setActivationError(getUnableToValidateToken());
         } else {
-          setError(getInvalidTokenError());
+          setActivationError(getInvalidTokenError());
         }
       } finally {
         setIsUpdating(false);
@@ -63,33 +61,18 @@ export const useLicense = (onActivated?: () => void) => {
     [updateSetting],
   );
 
-  useEffect(() => {
-    const fetchStatus = async () => {
-      try {
-        setTokenStatus(
-          await runRtkEndpoint(
-            undefined,
-            dispatch,
-            premiumFeaturesApi.endpoints.getTokenStatus,
-          ),
-        );
-      } catch (e) {
-        // Unjustified type cast. FIXME
-        if ((e as any).status !== 404) {
-          setError(getUnableToValidateToken());
-        }
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchStatus();
-  }, [dispatch]);
+  const unableToCheckStatus =
+    statusError && getErrorStatus(statusError) !== 404;
 
   return {
     isUpdating,
-    error,
-    tokenStatus,
+    activationError,
+    error:
+      activationError ??
+      (unableToCheckStatus && !isUpdating
+        ? getUnableToValidateToken()
+        : undefined),
+    tokenStatus: statusError ? undefined : tokenStatus,
     loading,
     updateToken,
   };

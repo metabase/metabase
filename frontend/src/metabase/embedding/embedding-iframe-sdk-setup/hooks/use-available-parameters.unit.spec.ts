@@ -142,9 +142,7 @@ describe("useAvailableParameters", () => {
       const firstParameters = [mockParameter1];
       const secondParameters = [mockParameter2];
 
-      mockGetSavedDashboardUiParameters
-        .mockReturnValueOnce(firstParameters)
-        .mockReturnValueOnce(secondParameters);
+      mockGetSavedDashboardUiParameters.mockReturnValue(firstParameters);
 
       const { result, rerender } = renderHook(
         ({ resource }: { resource: Dashboard | Card | null }) =>
@@ -162,6 +160,7 @@ describe("useAvailableParameters", () => {
         firstParameters,
       );
 
+      mockGetSavedDashboardUiParameters.mockReturnValue(secondParameters);
       rerender({ resource: secondDashboard });
 
       expect(result.current.initialAvailableParameters).toEqual(
@@ -175,9 +174,7 @@ describe("useAvailableParameters", () => {
       const firstParameters = [mockParameter1];
       const updatedParameters = [mockParameter1, mockParameter2];
 
-      mockGetSavedDashboardUiParameters
-        .mockReturnValueOnce(firstParameters)
-        .mockReturnValueOnce(updatedParameters);
+      mockGetSavedDashboardUiParameters.mockReturnValue(firstParameters);
 
       const { result, rerender } = renderHook(
         ({ resource }: { resource: Dashboard | Card | null }) =>
@@ -195,8 +192,8 @@ describe("useAvailableParameters", () => {
         firstParameters,
       );
 
-      // Rerender with same resource (simulating metadata update)
-      rerender({ resource: { ...dashboard } as Dashboard | Card | null });
+      mockGetSavedDashboardUiParameters.mockReturnValue(updatedParameters);
+      rerender({ resource: { ...dashboard } });
 
       // initialAvailableParameters should remain unchanged
       expect(result.current.initialAvailableParameters).toEqual(
@@ -206,49 +203,40 @@ describe("useAvailableParameters", () => {
       expect(result.current.availableParameters).toEqual(updatedParameters);
     });
 
-    it("should reset initialAvailableParameters when switching from dashboard to card", () => {
-      const dashboard = createMockDashboard({ id: 1 });
-      const card = createMockCard({ id: 2 });
+    it.each([1, 2])(
+      "refreshes the initial parameters when switching from dashboard 1 to card %i",
+      (cardId) => {
+        const dashboard = createMockDashboard({ id: 1 });
+        const card = createMockCard({ id: cardId });
 
-      const dashboardParameters = [mockParameter1, mockParameter2];
-      const cardParameters = [mockParameter1];
+        const dashboardParameters = [mockParameter1, mockParameter2];
+        const cardParameters = [mockParameter1];
 
-      mockGetSavedDashboardUiParameters.mockReturnValue(dashboardParameters);
-      mockCardParameters.mockReturnValue(cardParameters);
+        mockGetSavedDashboardUiParameters.mockReturnValue(dashboardParameters);
+        mockCardParameters.mockReturnValue(cardParameters);
 
-      const { result, rerender } = renderHook(
-        ({
-          experience,
-          resource,
-        }: {
+        const initialProps: {
           experience: "dashboard" | "chart";
-          resource: Dashboard | Card | null;
-        }) =>
-          useAvailableParameters({
-            experience,
-            resource,
-          }),
-        {
-          initialProps: {
-            // Unjustified type cast. FIXME
-            experience: "dashboard" as "dashboard" | "chart",
-            // Unjustified type cast. FIXME
-            resource: dashboard as Dashboard | Card | null,
-          },
-        },
-      );
+          resource: Dashboard | Card;
+        } = { experience: "dashboard", resource: dashboard };
+        const { result, rerender } = renderHook(useAvailableParameters, {
+          initialProps,
+        });
 
-      expect(result.current.initialAvailableParameters).toEqual(
-        dashboardParameters,
-      );
+        expect(result.current.initialAvailableParameters).toEqual(
+          dashboardParameters,
+        );
 
-      rerender({
-        experience: "chart",
-        resource: card,
-      });
+        rerender({
+          experience: "chart",
+          resource: card,
+        });
 
-      expect(result.current.initialAvailableParameters).toEqual(cardParameters);
-    });
+        expect(result.current.initialAvailableParameters).toEqual(
+          cardParameters,
+        );
+      },
+    );
 
     it("should handle transition from null to resource", () => {
       const { result, rerender } = renderHook(

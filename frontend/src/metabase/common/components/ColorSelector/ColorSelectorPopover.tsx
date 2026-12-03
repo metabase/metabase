@@ -42,16 +42,25 @@ export const ColorSelectorPopover = forwardRef(function ColorSelector(
     [onChange, onClose],
   );
 
+  const occurrences = new Map<string, number>();
   return (
     <Flex {...props} ref={ref} wrap="wrap" gap="xxs" p="md" maw="22rem">
-      {colors.map(toNamedColor).map((option, index) => (
-        <ColorPill
-          key={index}
-          color={option.value}
-          isSelected={value === option.value}
-          onSelect={(newValue) => handleSelect(newValue, option.name)}
-        />
-      ))}
+      {colors.map(toNamedColor).map((option) => {
+        const identity =
+          option.name == null
+            ? `color:${option.value}`
+            : `palette:${option.name}`;
+        const occurrence = occurrences.get(identity) ?? 0;
+        occurrences.set(identity, occurrence + 1);
+        return (
+          <ColorPill
+            key={`${occurrence}:${identity}`}
+            color={option.value}
+            isSelected={value === option.value}
+            onSelect={(newValue) => handleSelect(newValue, option.name)}
+          />
+        );
+      })}
     </Flex>
   );
 });

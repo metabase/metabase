@@ -5,10 +5,12 @@ import { useState } from "react";
 import {
   setupAdhocQueryEndpoint,
   setupCardDataset,
+  setupTableQueryMetadataEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
+import { tableApi } from "metabase/api/table";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { DatasetColumn, RowValue } from "metabase-types/api";
 import { createMockColumn, createMockDataset } from "metabase-types/api/mocks";
@@ -178,6 +180,53 @@ describe("PreviewSection", () => {
     await userEvent.click(screen.getByLabelText("Table"));
     expect(onPreviewTypeChange).toHaveBeenCalledWith("table");
   });
+
+  it.each<PreviewMode>(["table", "detail"])(
+    "loads the %s preview after metadata arrives",
+    async (mode) => {
+      const database = createSampleDatabase();
+      setupTableQueryMetadataEndpoint(table);
+      setupPreviewDatasetEndpoint(
+        mode,
+        mode === "detail" ? [ID_COLUMN, TOTAL_COLUMN] : [TOTAL_COLUMN],
+        mode === "detail" ? [[1, TOTAL_VALUE]] : [[TOTAL_VALUE]],
+      );
+      const { store } = renderWithProviders(
+        <PreviewSection
+          field={field}
+          table={table}
+          previewType={mode}
+          onPreviewTypeChange={() => {}}
+          onClose={() => {}}
+        />,
+        {
+          storeInitialState: createMockState({
+            entities: createMockEntitiesState({
+              databases: [{ ...database, tables: [] }],
+            }),
+          }),
+        },
+      );
+      expect(fetchMock.callHistory.calls(`preview-${mode}`)).toHaveLength(0);
+
+      await act(async () => {
+        await store
+          .dispatch(
+            tableApi.endpoints.getTableQueryMetadata.initiate({ id: table.id }),
+          )
+          .unwrap();
+      });
+
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(`preview-${mode}`)).toHaveLength(1),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId("loading-indicator"),
+        ).not.toBeInTheDocument(),
+      );
+    },
+  );
 
   describe("error handling", () => {
     it("shows an error in the table preview when the query fails", async () => {

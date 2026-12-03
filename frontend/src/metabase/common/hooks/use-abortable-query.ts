@@ -1,5 +1,5 @@
 import { skipToken } from "@reduxjs/toolkit/query";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import _ from "underscore";
 
 import { RTK_CACHE_KEY_PARAM } from "metabase/api/api";
@@ -57,11 +57,10 @@ export function useAbortableQuery<
 
   const skip = skipOption || arg === skipToken;
 
-  const argRef = useRef(arg);
-  if (arg !== skipToken && !_.isEqual(argRef.current, arg)) {
-    argRef.current = arg;
+  const [stableArg, setStableArg] = useState(() => arg);
+  if (arg !== skipToken && !_.isEqual(stableArg, arg)) {
+    setStableArg(() => arg);
   }
-  const stableArg = argRef.current;
 
   const run = useCallback(
     (preferCache: boolean) => {

@@ -1,5 +1,5 @@
 import { useDisclosure } from "@mantine/hooks";
-import type { PropsWithChildren } from "react";
+import { type PropsWithChildren, useId } from "react";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
@@ -22,16 +22,21 @@ export const GettingStartedSection = ({
 }>) => {
   const canAddData = useCanAddData();
   const [opened, { toggle }] = useDisclosure(true);
+  const buttonId = useId();
+  const contentsId = useId();
 
   const ONBOARDING_URL = "/getting-started";
   const isOnboardingPageSelected = nonEntityItem?.url === ONBOARDING_URL;
 
   return (
-    <div aria-selected={opened} role="tab">
+    <section aria-labelledby={buttonId}>
       <Group
+        id={buttonId}
         align="center"
         gap="sm"
         onClick={toggle}
+        aria-expanded={opened}
+        aria-controls={contentsId}
         component={UnstyledButton}
         c="text-secondary"
         mb="sm"
@@ -41,12 +46,7 @@ export const GettingStartedSection = ({
         <Icon name={opened ? "chevrondown" : "chevronright"} size={8} />
       </Group>
 
-      <Collapse
-        in={opened}
-        transitionDuration={0}
-        role="tabpanel"
-        aria-expanded={opened}
-      >
+      <Collapse id={contentsId} in={opened} transitionDuration={0}>
         {canAddData && (
           <SidebarLink icon="add_data" onClick={onAddDataModalOpen}>
             {t`Add your data`}
@@ -65,6 +65,6 @@ export const GettingStartedSection = ({
 
         {children}
       </Collapse>
-    </div>
+    </section>
   );
 };

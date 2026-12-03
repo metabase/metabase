@@ -1,5 +1,5 @@
 import type { Editor, Range } from "@tiptap/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
 import { getTranslatedEntityName } from "metabase/common/utils/model-names";
@@ -11,9 +11,11 @@ import type {
   SearchResult,
 } from "metabase-types/api";
 
+import { getMenuItemKey } from "./MenuComponents";
 import { useBuildSearchModelMenuItems } from "./suggestionHooks";
 import { entityToUrlableModel, getBrowseAllItemIndex } from "./suggestionUtils";
 import type { SuggestionModel, SuggestionPickerModalType } from "./types";
+import { useSuggestionCursor } from "./use-suggestion-cursor";
 import { type EntitySearchOptions, useEntitySearch } from "./useEntitySearch";
 
 interface UseEntitySuggestionsOptions {
@@ -70,26 +72,21 @@ export function useEntitySuggestions({
   canCreateNewQuestion = false,
   onTriggerCreateNewQuestion,
 }: UseEntitySuggestionsOptions): UseEntitySuggestionsResult {
-  const [selectedIndex, setSelectedIndex] = useState(0);
   const [modal, setModal] = useState<SuggestionPickerModalType>(null);
   const buildSearchModelMenuItems = useBuildSearchModelMenuItems();
-  const [selectedSearchModel, setSelectedSearchModel] =
-    useState<SuggestionModel | null>(
-      searchModels?.length === 1 ? searchModels[0] : null,
-    );
-
-  // sync selectedSearchModel when searchModels changes
-  useEffect(() => {
-    if (searchModels?.length === 1) {
-      setSelectedSearchModel(searchModels[0]);
-    } else if (
-      selectedSearchModel &&
-      !searchModels?.includes(selectedSearchModel)
-    ) {
-      // Reset if current selection is no longer valid
-      setSelectedSearchModel(null);
-    }
-  }, [searchModels, selectedSearchModel]);
+  const [chosenSearchModel, setChosenSearchModel] =
+    useState<SuggestionModel | null>(null);
+  const isChoiceAllowed =
+    chosenSearchModel != null && searchModels?.includes(chosenSearchModel);
+  if (chosenSearchModel != null && !isChoiceAllowed) {
+    setChosenSearchModel(null);
+  }
+  const selectedSearchModel =
+    searchModels?.length === 1
+      ? searchModels[0]
+      : isChoiceAllowed
+        ? chosenSearchModel
+        : null;
 
   const handleRecentSelect = useCallback(
     (item: RecentItem) => {
@@ -133,8 +130,7 @@ export function useEntitySuggestions({
       if (range) {
         editor.chain().focus().deleteRange(range).insertContent("@").run();
       }
-      setSelectedSearchModel(model);
-      setSelectedIndex(0);
+      setChosenSearchModel(model);
     },
     [editor, range],
   );
@@ -216,6 +212,13 @@ export function useEntitySuggestions({
 
   const totalItems =
     menuItems.length + Number(canBrowseAll) + Number(canCreateNewQuestion);
+  const [selectedIndex, setSelectedIndex] = useSuggestionCursor(
+    JSON.stringify([
+      menuItems.map(getMenuItemKey),
+      canBrowseAll,
+      canCreateNewQuestion,
+    ]),
+  );
 
   const selectItem = useCallback(
     (index: number) => {
@@ -242,12 +245,16 @@ export function useEntitySuggestions({
   );
 
   const upHandler = useCallback(() => {
-    setSelectedIndex((prev) => (prev - 1 + totalItems) % totalItems);
-  }, [totalItems]);
+    if (totalItems > 0) {
+      setSelectedIndex((prev) => (prev - 1 + totalItems) % totalItems);
+    }
+  }, [setSelectedIndex, totalItems]);
 
   const downHandler = useCallback(() => {
-    setSelectedIndex((prev) => (prev + 1) % totalItems);
-  }, [totalItems]);
+    if (totalItems > 0) {
+      setSelectedIndex((prev) => (prev + 1) % totalItems);
+    }
+  }, [setSelectedIndex, totalItems]);
 
   const enterHandler = useCallback(() => {
     selectItem(selectedIndex);
@@ -255,7 +262,7 @@ export function useEntitySuggestions({
 
   const hoverHandler = useCallback(
     (index: number) => setSelectedIndex(index),
-    [],
+    [setSelectedIndex],
   );
 
   const onKeyDown = useCallback(
@@ -327,10 +334,6 @@ export function useEntitySuggestions({
       href: modelToUrl(entityToUrlableModel({ id, name }, "card")),
     });
   };
-
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [menuItems.length]);
 
   // Get the translated name for the selected search model
   const selectedSearchModelName = selectedSearchModel

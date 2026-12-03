@@ -204,7 +204,9 @@ export interface SourceDisplayInfo {
 
 export type MetricsViewerSeries = SingleSeries<
   SeriesCard & Required<Pick<SeriesCard, "id" | "name">>
->;
+> & {
+  panelKey?: string;
+};
 
 export interface UseViewerStateResult {
   definitions: Record<MetricSourceId, MetricsViewerDefinitionEntry>;

@@ -1,18 +1,35 @@
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 
 import { renderWithProviders } from "__support__/ui";
 import type { DimensionPillBarItem } from "metabase/metrics-viewer/components/DimensionPillBar";
 import { MetricsViewerProvider } from "metabase/metrics-viewer/context";
 import { createMockMetricsViewerResult } from "metabase/metrics-viewer/test-utils";
-import type { MetricsViewerDimensionBreakoutState } from "metabase/metrics-viewer/types/viewer-state";
-import { createMockColumn } from "metabase-types/api/mocks";
+import type {
+  MetricsViewerDimensionBreakoutState,
+  MetricsViewerFormulaEntity,
+} from "metabase/metrics-viewer/types/viewer-state";
+import { buildSeries } from "metabase/metrics-viewer/utils/series";
+import type Visualization from "metabase/visualizations/components/Visualization";
+import { createMockColumn, createMockDataset } from "metabase-types/api/mocks";
 import { createMockSingleSeries } from "metabase-types/api/mocks/series";
 
 import { MetricsViewerVisualization } from "./MetricsViewerVisualization";
 
 jest.mock("metabase/visualizations/components/Visualization", () => ({
   __esModule: true,
-  default: jest.fn(() => <div data-testid="visualization" />),
+  default: ({
+    rawSeries,
+  }: Pick<ComponentProps<typeof Visualization>, "rawSeries">) => {
+    const name = rawSeries?.[0]?.card.name;
+    return (
+      <details data-testid="visualization">
+        <summary>{name} map controls</summary>
+        <p>Inspect {name}</p>
+      </details>
+    );
+  },
 }));
 
 const dimensionBreakout: MetricsViewerDimensionBreakoutState = {
@@ -49,6 +66,55 @@ function createMapSeries(id: number, name: string) {
 }
 
 describe("MetricsViewerVisualization", () => {
+  it("keeps open map controls with their formula when split charts reorder", async () => {
+    const orders: MetricsViewerFormulaEntity = {
+      type: "expression",
+      id: "expression:orders",
+      name: "Orders",
+      tokens: [],
+    };
+    const revenue: MetricsViewerFormulaEntity = {
+      type: "expression",
+      id: "expression:revenue",
+      name: "Revenue",
+      tokens: [],
+    };
+    const dataset = createMockDataset({
+      data: createMapSeries(100, "Map").data,
+    });
+
+    function renderCharts(formulaEntities: MetricsViewerFormulaEntity[]) {
+      const charts = buildSeries({
+        formulaEntities,
+        definitions: {},
+        resultsByEntityIndex: new Map(
+          formulaEntities.map((_, index) => [index, dataset]),
+        ),
+        display: "map",
+        sourceBreakoutColors: {},
+      });
+      return (
+        <MetricsViewerProvider
+          value={createMockMetricsViewerResult({
+            formulaEntities,
+            activeDimensionBreakout: dimensionBreakout,
+            ...charts,
+          })}
+        >
+          <MetricsViewerVisualization />
+        </MetricsViewerProvider>
+      );
+    }
+
+    const { rerender } = renderWithProviders(renderCharts([orders, revenue]));
+    await userEvent.click(screen.getByText("Orders map controls"));
+    expect(screen.getByText("Inspect Orders")).toBeVisible();
+
+    rerender(renderCharts([revenue, orders]));
+    expect(screen.getByText("Inspect Orders")).toBeVisible();
+    expect(screen.getByText("Inspect Revenue")).not.toBeVisible();
+  });
+
   it("renders column labels below each split map chart", () => {
     const firstLabel: DimensionPillBarItem = {
       type: "metric",

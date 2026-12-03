@@ -5,7 +5,7 @@ import { t } from "ttag";
 import { useUpdateSnippetMutation } from "metabase/api";
 import { Markdown } from "metabase/common/components/Markdown";
 import CS from "metabase/css/core/index.css";
-import { Button, Ellipsified, Flex, Icon } from "metabase/ui";
+import { Button, Flex, Icon, Text, UnstyledButton } from "metabase/ui";
 import type { NativeQuerySnippet } from "metabase-types/api";
 
 import SnippetRowS from "./SnippetRow.module.css";
@@ -28,6 +28,41 @@ export function SnippetRow({
   const [updateSnippet] = useUpdateSnippetMutation();
 
   const { description, content } = snippet;
+  const insert = !snippet.archived && insertSnippet;
+  const toggleDetails = () => setIsOpen((open) => !open);
+  const snippetName = (
+    <Flex
+      component="span"
+      align="center"
+      miw={0}
+      className={SnippetRowS.SnippetContent}
+    >
+      <Icon
+        name="snippet"
+        aria-hidden
+        className={cx(
+          CS.hoverChildHidden,
+          CS.textSecondary,
+          SnippetRowS.SnippetIcon,
+        )}
+      />
+      <Icon
+        name={insert ? "arrow_left_to_line" : "snippet"}
+        aria-hidden
+        className={cx(CS.hoverChild, SnippetRowS.SnippetIcon)}
+      />
+      <Text
+        component="span"
+        fz="inherit"
+        lh="inherit"
+        truncate
+        title={snippet.name}
+        className={CS.ml1}
+      >
+        {snippet.name}
+      </Text>
+    </Flex>
+  );
 
   return (
     <div
@@ -37,53 +72,42 @@ export function SnippetRow({
         CS.borderTop,
       )}
     >
-      <div
+      <Flex
         className={cx(
-          CS.cursorPointer,
           CS.bgLightHover,
           CS.textBold,
-          CS.flex,
-          CS.alignCenter,
-          CS.justifyBetween,
-          CS.py2,
-          CS.px3,
           CS.hoverParent,
           CS.hoverDisplay,
         )}
-        style={{ minWidth: 0 }}
-        onClick={() => setIsOpen(!isOpen)}
+        miw={0}
       >
-        <Flex
-          className={SnippetRowS.SnippetContent}
-          onClick={
-            snippet.archived
-              ? () => setIsOpen(true)
-              : (e) => {
-                  e.stopPropagation();
-                  insertSnippet?.(snippet);
-                }
-          }
-          miw={0}
+        {insert && (
+          <UnstyledButton
+            miw={0}
+            className={cx(CS.py2, CS.pl3)}
+            onClick={() => insert(snippet)}
+          >
+            {snippetName}
+          </UnstyledButton>
+        )}
+        <UnstyledButton
+          className={cx(CS.flex, CS.alignCenter, CS.py2, CS.px3, {
+            [CS.justifyEnd]: insert,
+            [CS.justifyBetween]: !insert,
+          })}
+          style={{ flex: 1 }}
+          aria-label={insert ? t`Details for ${snippet.name}` : undefined}
+          aria-expanded={isOpen}
+          onClick={toggleDetails}
         >
+          {!insert && snippetName}
           <Icon
-            name="snippet"
-            className={cx(
-              CS.hoverChildHidden,
-              CS.textSecondary,
-              SnippetRowS.SnippetIcon,
-            )}
+            name={isOpen ? "chevronup" : "chevrondown"}
+            aria-hidden
+            className={SnippetRowS.SnippetIcon}
           />
-          <Icon
-            name={insertSnippet ? "arrow_left_to_line" : "snippet"}
-            className={cx(CS.hoverChild, SnippetRowS.SnippetIcon)}
-          />
-          <Ellipsified className={cx(CS.ml1)}>{snippet.name}</Ellipsified>
-        </Flex>
-        <Icon
-          name={isOpen ? "chevronup" : "chevrondown"}
-          className={cx({ [CS.hoverChild]: !isOpen }, SnippetRowS.SnippetIcon)}
-        />
-      </div>
+        </UnstyledButton>
+      </Flex>
       {isOpen && (
         <div className={cx(CS.px3, CS.pb2, CS.pt1)}>
           {description && (

@@ -5,9 +5,19 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
-import type { RecentItem, SearchResult } from "metabase-types/api";
+import type {
+  RecentItem,
+  SearchResult,
+  VisualizerDataSourceId,
+} from "metabase-types/api";
 import {
   createMockRecentCollectionItem,
   createMockSearchResult,
@@ -53,6 +63,37 @@ async function findDatasetButton(name: string) {
 }
 
 describe("DatasetsList (EE)", () => {
+  it("keeps keyboard focus on the same dataset when another result is removed", async () => {
+    setupSearchEndpoints([
+      createMockSearchResult({ id: 1, name: "Archived Orders", model: "card" }),
+      createMockSearchResult({ id: 2, name: "Verified Orders", model: "card" }),
+    ]);
+    setupRecentViewsEndpoints([]);
+    const onToggle = jest.fn<void, [VisualizerDataSourceId, boolean]>();
+    const { rerender } = renderWithProviders(
+      <DatasetsList
+        search="Orders"
+        setDataSourceCollapsed={onToggle}
+        dashboardId={undefined}
+      />,
+    );
+    const verified = await findDatasetButton("Verified Orders");
+    act(() => verified.focus());
+    expect(verified).toHaveFocus();
+
+    rerender(
+      <DatasetsList
+        search="Verified"
+        setDataSourceCollapsed={onToggle}
+        dashboardId={undefined}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Archived Orders")).not.toBeInTheDocument(),
+    );
+    expect(await findDatasetButton("Verified Orders")).toHaveFocus();
+  });
+
   it("marks verified search results", async () => {
     setup({
       search: "Orders",

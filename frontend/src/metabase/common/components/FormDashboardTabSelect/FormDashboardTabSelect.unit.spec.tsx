@@ -77,7 +77,17 @@ const setup = async (options: {
     );
   };
 
-  return { onSubmit, rerender };
+  const hideTabSelector = () => {
+    _rerender(
+      <FormProvider {...formProviderProps}>
+        <Form>
+          <FormSubmitButton />
+        </Form>
+      </FormProvider>,
+    );
+  };
+
+  return { onSubmit, rerender, hideTabSelector };
 };
 
 describe("FormDashboardTabSelect", () => {
@@ -152,6 +162,22 @@ describe("FormDashboardTabSelect", () => {
     await userEvent.click(screen.getByText("Submit"));
     expect(onSubmit).toHaveBeenCalledWith(
       { dashboard_tab_id: undefined },
+      expect.anything(),
+    );
+  });
+
+  it("does not write a pending tab default after the selector is removed", async () => {
+    const { rerender, hideTabSelector, onSubmit } = await setup({
+      dashboardId: FOO_DASH.id,
+    });
+    await waitForTabSelector(FOO_TAB_1.name);
+
+    rerender(BAR_DASH.id);
+    hideTabSelector();
+    await userEvent.click(screen.getByText("Submit"));
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      { dashboard_tab_id: String(FOO_TAB_1.id) },
       expect.anything(),
     );
   });

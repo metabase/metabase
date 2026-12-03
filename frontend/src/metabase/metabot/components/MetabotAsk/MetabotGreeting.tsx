@@ -139,9 +139,9 @@ export const MetabotGreeting = ({
               className={S.promptSuggestionsContainer}
               data-testid="metabot-prompt-suggestions"
             >
-              {suggestedPrompts?.map(({ prompt }, index) => (
+              {suggestedPrompts?.map(({ id, prompt }, index) => (
                 <UnstyledButton
-                  key={index}
+                  key={id}
                   className={S.promptSuggestion}
                   style={{ animationDelay: `${index * 75}ms` }}
                   onClick={() => metabot.submitInput(prompt)}

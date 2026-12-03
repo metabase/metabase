@@ -32,9 +32,9 @@ export const HomeRecentSection = () => {
     <div data-testid="recent-items-section">
       <HomeCaption>{t`Pick up where you left off`}</HomeCaption>
       <div className={S.SectionBody}>
-        {recentsFilter(recentItems).map((item, index) => (
+        {recentsFilter(recentItems).map((item) => (
           <HomeModelCard
-            key={index}
+            key={`${item.model}:${item.id}`}
             title={getName(item)}
             icon={getIcon(item)}
             url={Urls.modelToUrl(item) ?? ""}

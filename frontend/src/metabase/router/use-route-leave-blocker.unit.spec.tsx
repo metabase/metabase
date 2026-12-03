@@ -1,8 +1,16 @@
 import userEvent from "@testing-library/user-event";
-import { type JSX, type PropsWithChildren, useLayoutEffect } from "react";
+import {
+  type JSX,
+  type PropsWithChildren,
+  Suspense,
+  useLayoutEffect,
+  useState,
+  useTransition,
+} from "react";
 
 import { act, renderRoutes, renderWithProviders, screen } from "__support__/ui";
 import { Navigate, Route, useNavigate } from "metabase/router";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 
 import { hasUnsavedChanges } from "./route-leave-guards";
@@ -54,6 +62,55 @@ describe("useRouteLeaveBlocker", () => {
 
     expect(router.location.pathname).toBe("/a");
     expect(screen.getByTestId("blocker-state")).toHaveTextContent("blocked");
+  });
+
+  it("keeps holding navigation while an uncommitted render says the form is clean", async () => {
+    const renderingCleanForm = defer<void>();
+    const cleanForm = defer<void>();
+
+    function UnsavedForm() {
+      const [, startTransition] = useTransition();
+      const [isDirty, setIsDirty] = useState(true);
+      const blocker = useRouteLeaveBlocker(() => isDirty);
+
+      if (!isDirty) {
+        renderingCleanForm.resolve();
+        throw cleanForm.promise;
+      }
+
+      return (
+        <>
+          <button onClick={() => startTransition(() => setIsDirty(false))}>
+            Prepare saved form
+          </button>
+          {blocker.state === "blocked" && <p>Keep your unsaved changes?</p>}
+        </>
+      );
+    }
+
+    const { router } = renderWithProviders(
+      <Route path="/">
+        <Route
+          path="a"
+          element={
+            <Suspense fallback="Loading">
+              <UnsavedForm />
+            </Suspense>
+          }
+        />
+        <Route path="b" element={<span>page b</span>} />
+      </Route>,
+      { withRouter: true, initialRoute: "/a" },
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Prepare saved form" }),
+    );
+    await renderingCleanForm.promise;
+    act(() => checkNotNull(router).navigate("/b"));
+
+    expect(checkNotNull(router).location.pathname).toBe("/a");
+    expect(screen.getByText("Keep your unsaved changes?")).toBeInTheDocument();
   });
 
   it("lets a push through when it does not block", () => {

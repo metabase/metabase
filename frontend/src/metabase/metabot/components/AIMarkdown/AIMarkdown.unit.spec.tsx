@@ -28,6 +28,7 @@ import { AIMarkdown } from "./AIMarkdown";
 type SetupProps = {
   children: string;
   className?: string;
+  onInternalLinkClick?: (href: string) => void;
   isStreaming?: boolean;
   singleNewlinesAreParagraphs?: boolean;
 };
@@ -129,6 +130,33 @@ describe("AIMarkdown", () => {
     const link = await findSmartLink(kind);
     expect(link).toHaveAttribute("href", resolvedHref);
   });
+
+  it.each([
+    {
+      name: "Settings",
+      href: "/admin/settings",
+      resolvedHref: "/admin/settings",
+    },
+    {
+      name: "Question",
+      href: "metabase://question/123",
+      resolvedHref: "/question/123-test-question",
+    },
+  ])(
+    "lets a keyboard user follow a link to $name with custom navigation",
+    async ({ name, href, resolvedHref }) => {
+      const onInternalLinkClick = jest.fn<void, [string]>();
+      setup({ children: `See [${name}](${href})`, onInternalLinkClick });
+
+      const link = await screen.findByRole("link", { name });
+      await waitFor(() => expect(link).toHaveAttribute("href", resolvedHref));
+      await userEvent.tab();
+      expect(link).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      expect(onInternalLinkClick).toHaveBeenCalledTimes(1);
+      expect(onInternalLinkClick).toHaveBeenCalledWith(resolvedHref);
+    },
+  );
 
   it("should render other internal links unchanged", async () => {
     setup({ children: "See [Settings](/admin/settings)" });

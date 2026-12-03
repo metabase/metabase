@@ -4,7 +4,10 @@ import { NotFound } from "metabase/common/components/ErrorPages";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal/LeaveRouteConfirmModal";
 import { useBeforeUnload } from "metabase/common/hooks/use-before-unload";
 import { useDeleteThemeFlow } from "metabase/embedding/themes/hooks";
-import { useEmbeddingThemeEditor } from "metabase/embedding/themes/hooks/use-embedding-theme-editor";
+import {
+  type ThemeEditorId,
+  useEmbeddingThemeEditor,
+} from "metabase/embedding/themes/hooks/use-embedding-theme-editor";
 import { useNavigate, useParams } from "metabase/router";
 import { Flex, Loader, Stack } from "metabase/ui";
 
@@ -18,13 +21,19 @@ type EmbeddingThemeEditorAppProps = {
   returnPath?: string;
 };
 
-export function EmbeddingThemeEditorApp({
-  basePath,
-  returnPath,
-}: EmbeddingThemeEditorAppProps) {
+export function EmbeddingThemeEditorApp(props: EmbeddingThemeEditorAppProps) {
   const { themeId: themeIdParam } = useParams<{ themeId: string }>();
   const themeId =
     themeIdParam === "new" ? "new" : parseInt(themeIdParam ?? "", 10);
+
+  return <ThemeEditor key={themeId} themeId={themeId} {...props} />;
+}
+
+function ThemeEditor({
+  themeId,
+  basePath,
+  returnPath,
+}: EmbeddingThemeEditorAppProps & { themeId: ThemeEditorId }) {
   const editor = useEmbeddingThemeEditor(themeId);
   const navigate = useNavigate();
   // Suppresses the unsaved-changes prompt when we navigate away intentionally

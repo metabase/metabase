@@ -9,7 +9,14 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import _ from "underscore";
 
 export function findContainer<
   TItemsDictionary extends Record<string, string[]>,
@@ -68,22 +75,39 @@ export const MultiContainerDraggableContext = <
   const [items, setItems] = useState(value);
   const [activeId, setActiveId] = useState<string | null>(null);
 
-  useEffect(() => {
-    setItems(value);
+  const externalItems = useRef(value);
+  const dragStartItems = useRef<TItemsDictionary | null>(null);
+
+  useLayoutEffect(() => {
+    if (!_.isEqual(externalItems.current, value)) {
+      externalItems.current = value;
+      dragStartItems.current = null;
+      setActiveId(null);
+      setItems(value);
+    }
   }, [value]);
 
   const handleDragStart = useCallback(
     ({ active }: DragStartEvent) => {
+      dragStartItems.current = items;
       setActiveId(active.id.toString());
     },
-    [setActiveId],
+    [items],
   );
+
+  const handleDragCancel = useCallback(() => {
+    if (dragStartItems.current) {
+      setItems(dragStartItems.current);
+      dragStartItems.current = null;
+    }
+    setActiveId(null);
+  }, []);
 
   const handleDragOver = useCallback(
     (event: DragOverEvent) => {
       const { active, over } = event;
 
-      if (!over) {
+      if (!over || !dragStartItems.current) {
         return;
       }
 
@@ -159,7 +183,8 @@ export const MultiContainerDraggableContext = <
 
   const handleDragEnd = useCallback(
     ({ active, over }: DragEndEvent) => {
-      if (!over) {
+      if (!dragStartItems.current || !over) {
+        handleDragCancel();
         return;
       }
 
@@ -174,6 +199,7 @@ export const MultiContainerDraggableContext = <
         !overContainer ||
         activeContainer !== overContainer
       ) {
+        handleDragCancel();
         return;
       }
 
@@ -184,11 +210,15 @@ export const MultiContainerDraggableContext = <
         }) ?? true;
 
       if (!shouldUpdate) {
+        handleDragCancel();
         return;
       }
 
       const activeIndex = items[activeContainer].indexOf(activeId);
-      const overIndex = items[overContainer].indexOf(overId);
+      const overIndex =
+        overId === overContainer
+          ? items[overContainer].length - 1
+          : items[overContainer].indexOf(overId);
 
       const updatedItems = {
         ...items,
@@ -199,15 +229,13 @@ export const MultiContainerDraggableContext = <
         ),
       };
 
+      dragStartItems.current = null;
       setItems(updatedItems);
-      onChange(updatedItems);
-
       setActiveId(null);
+      onChange(updatedItems);
     },
-    [items, onChange, shouldUpdateState],
+    [handleDragCancel, items, onChange, shouldUpdateState],
   );
-
-  const handleDragCancel = useCallback(() => setActiveId(null), [setActiveId]);
 
   return (
     <DndContext

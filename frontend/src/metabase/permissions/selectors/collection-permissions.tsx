@@ -37,7 +37,7 @@ import {
 
 import { COLLECTION_OPTIONS } from "../constants/collections-permissions";
 import { Messages } from "../constants/messages";
-import type { PermissionEditorType } from "../types";
+import type { PermissionEditorType, PermissionTreeGroup } from "../types";
 
 import { getPermissionWarningModal } from "./confirmations";
 import { selectGroupList } from "./data-permissions/groups";
@@ -125,7 +125,7 @@ export function buildCollectionTree(
 export type CollectionSidebarType = {
   selectedId?: CollectionId;
   title: string;
-  entityGroups: CollectionTreeItem[][];
+  entityGroups: PermissionTreeGroup<CollectionTreeItem>[];
   filterPlaceholder: string;
 };
 
@@ -136,7 +136,7 @@ export const getCollectionsSidebar = createSelector(
     return {
       selectedId: collectionId,
       title: t`Collections`,
-      entityGroups: [collectionsTree || []],
+      entityGroups: [{ id: "collections", items: collectionsTree || [] }],
       filterPlaceholder: t`Search for a collection`,
     };
   },

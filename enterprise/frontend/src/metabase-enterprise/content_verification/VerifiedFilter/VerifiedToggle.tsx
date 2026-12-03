@@ -17,7 +17,7 @@ export const VerifiedToggle = ({
       <ActionIcon
         variant="subtle"
         aria-label={buttonLabel}
-        aria-selected={verified}
+        aria-checked={verified ?? false}
         role="switch"
         onClick={() => handleVerifiedFilterChange(!verified)}
         c={verified ? "core-brand" : "text-primary"}

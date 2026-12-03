@@ -23,6 +23,7 @@ export const AttributeOptionsEmptyState = ({
   >
     <img
       src={attributesIllustration}
+      alt=""
       srcSet={`${attributesIllustration} 1x, ${attributesIllustration2x} 2x`}
       className={CS.mr2}
     />

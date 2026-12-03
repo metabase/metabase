@@ -1,8 +1,12 @@
-import cx from "classnames";
 import { t } from "ttag";
 
 import { QueryDefinition } from "metabase/segments";
-import { Icon, Transition, type TransitionProps } from "metabase/ui";
+import {
+  Icon,
+  Transition,
+  type TransitionProps,
+  UnstyledButton,
+} from "metabase/ui";
 import type { DatasetQuery, TableId } from "metabase-types/api";
 
 import S from "./Formula.module.css";
@@ -34,14 +38,16 @@ export const Formula = ({
   expandFormula,
   collapseFormula,
 }: FormulaProps) => (
-  <div
-    className={cx(S.formula)}
-    onClick={isExpanded ? collapseFormula : expandFormula}
-  >
-    <div className={S.formulaHeader}>
-      <Icon name="beaker" size={24} />
+  <div className={S.formula}>
+    <UnstyledButton
+      className={S.formulaHeader}
+      w="100%"
+      aria-expanded={isExpanded}
+      onClick={isExpanded ? collapseFormula : expandFormula}
+    >
+      <Icon name="beaker" size={24} aria-hidden />
       <span className={S.formulaTitle}>{t`View the ${type} formula`}</span>
-    </div>
+    </UnstyledButton>
     <Transition mounted={isExpanded} duration={300} transition={TRANSITION}>
       {(styles) => (
         <div className={S.formulaDefinition} style={styles}>

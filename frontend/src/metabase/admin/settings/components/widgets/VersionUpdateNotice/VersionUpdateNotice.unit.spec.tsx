@@ -19,7 +19,7 @@ import {
   createMockVersionInfoRecord,
 } from "metabase-types/api/mocks";
 
-import { VersionUpdateNotice } from "./VersionUpdateNotice";
+import { NewVersionInfo, VersionUpdateNotice } from "./VersionUpdateNotice";
 import { getEolReachedMessage } from "./utils";
 
 const LATEST = "v1.53.9";
@@ -99,6 +99,26 @@ describe("VersionUpdateNotice", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Update" })).toBeInTheDocument();
+  });
+
+  it("names the release notes and changelog frames separately", async () => {
+    setupSettingEndpoint({
+      settingKey: "version-info",
+      settingValue: createMockVersionInfo({
+        latest: createMockVersionInfoRecord({ version: LATEST }),
+      }),
+    });
+    renderWithProviders(<NewVersionInfo />);
+    expect(screen.getByTitle("What's new")).toHaveAttribute(
+      "data-testid",
+      "releases-iframe",
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Changelog" }));
+    expect(screen.getByTitle("Changelog")).toHaveAttribute(
+      "data-testid",
+      "changelog-iframe",
+    );
   });
 
   it("should display default message if bad data", async () => {

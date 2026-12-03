@@ -5,7 +5,10 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import { createEmptyTenantDraft } from "metabase/embedding/setup-guide/components/SetupPermissionsAndTenantsPage/utils";
-import type { CreatedTenantData } from "metabase/plugins/oss/tenants";
+import type {
+  CreatedTenantData,
+  TenantDraft,
+} from "metabase/plugins/oss/tenants";
 import {
   ActionIcon,
   Button,
@@ -17,6 +20,7 @@ import {
   TextInput,
 } from "metabase/ui";
 import { slugify } from "metabase/utils/formatting";
+import { uuid } from "metabase/utils/uuid";
 import type { DataSegregationStrategy, FieldId } from "metabase-types/api";
 
 import { useCreateTenantMutation } from "../../../api/tenants";
@@ -34,8 +38,8 @@ export const CreateTenantsOnboardingStep = ({
   rlsColumnName,
 }: {
   onTenantsCreated?: (tenants: CreatedTenantData[]) => void;
-  tenants: CreatedTenantData[];
-  onTenantsChange: (value: SetStateAction<CreatedTenantData[]>) => void;
+  tenants: TenantDraft[];
+  onTenantsChange: (value: SetStateAction<TenantDraft[]>) => void;
   selectedFieldIds?: FieldId[];
   strategy?: DataSegregationStrategy | null;
   rlsColumnName?: string | null;
@@ -45,17 +49,23 @@ export const CreateTenantsOnboardingStep = ({
   const [createTenant, { isLoading }] = useCreateTenantMutation();
 
   const addTenantCard = useCallback(() => {
-    onTenantsChange((prev) => [
-      ...prev,
-      createEmptyTenantDraft(prev.length + 1),
-    ]);
+    const draftId = uuid();
+    onTenantsChange((prev) => {
+      const slugs = new Set(prev.map(({ slug }) => slug));
+      let index = prev.length + 1;
+      let draft = createEmptyTenantDraft(index, draftId);
+      while (slugs.has(draft.slug)) {
+        draft = createEmptyTenantDraft(++index, draftId);
+      }
+      return [...prev, draft];
+    });
   }, [onTenantsChange]);
 
   const updateTenantCard = useCallback(
-    (index: number, field: keyof CreatedTenantData, value: string) => {
+    (draftId: string, field: keyof CreatedTenantData, value: string) => {
       onTenantsChange((prev) =>
-        prev.map((tenant, i) => {
-          if (i !== index) {
+        prev.map((tenant) => {
+          if (tenant.draftId !== draftId) {
             return tenant;
           }
 
@@ -74,8 +84,10 @@ export const CreateTenantsOnboardingStep = ({
   );
 
   const removeTenantCard = useCallback(
-    (index: number) => {
-      onTenantsChange((prev) => prev.filter((_, i) => i !== index));
+    (draftId: string) => {
+      onTenantsChange((prev) =>
+        prev.filter((tenant) => tenant.draftId !== draftId),
+      );
     },
     [onTenantsChange],
   );
@@ -105,7 +117,13 @@ export const CreateTenantsOnboardingStep = ({
       });
 
       // Pass the created tenants to the parent
-      onTenantsCreated?.(tenants);
+      onTenantsCreated?.(
+        tenants.map(({ name, slug, dataIsolationFieldValue }) => ({
+          name,
+          slug,
+          dataIsolationFieldValue,
+        })),
+      );
     } catch (error) {
       sendToast({
         variant: "negative",
@@ -124,14 +142,14 @@ export const CreateTenantsOnboardingStep = ({
   return (
     <Stack gap="lg">
       <Stack gap="lg">
-        {tenants.map((tenant, index) => (
-          <Paper key={index} withBorder p="lg" radius="sm">
+        {tenants.map((tenant) => (
+          <Paper key={tenant.draftId} withBorder p="lg" radius="sm">
             <Stack gap="lg">
               <Group justify="space-between" align="center">
                 <TextInput
                   value={tenant.name}
                   onChange={(e) =>
-                    updateTenantCard(index, "name", e.target.value)
+                    updateTenantCard(tenant.draftId, "name", e.target.value)
                   }
                   placeholder={t`Tenant name`}
                   flex={1}
@@ -142,7 +160,7 @@ export const CreateTenantsOnboardingStep = ({
                   <ActionIcon
                     variant="subtle"
                     size="sm"
-                    onClick={() => removeTenantCard(index)}
+                    onClick={() => removeTenantCard(tenant.draftId)}
                     aria-label={t`Remove tenant`}
                   >
                     <Icon name="close" />
@@ -155,7 +173,7 @@ export const CreateTenantsOnboardingStep = ({
                 description={t`Can't be changed later. Used to reference tenants via API and SSO.`}
                 value={tenant.slug}
                 onChange={(e) =>
-                  updateTenantCard(index, "slug", e.target.value)
+                  updateTenantCard(tenant.draftId, "slug", e.target.value)
                 }
                 placeholder="tenant-slug"
               />
@@ -164,7 +182,11 @@ export const CreateTenantsOnboardingStep = ({
                 <TenantIdentifierInput
                   value={tenant.dataIsolationFieldValue}
                   onChange={(value) =>
-                    updateTenantCard(index, "dataIsolationFieldValue", value)
+                    updateTenantCard(
+                      tenant.draftId,
+                      "dataIsolationFieldValue",
+                      value,
+                    )
                   }
                   selectedFieldIds={selectedFieldIds}
                   columnName={rlsColumnName}
@@ -180,7 +202,7 @@ export const CreateTenantsOnboardingStep = ({
                     value={tenant.dataIsolationFieldValue}
                     onChange={(e) =>
                       updateTenantCard(
-                        index,
+                        tenant.draftId,
                         "dataIsolationFieldValue",
                         e.target.value,
                       )

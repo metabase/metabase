@@ -1,3 +1,5 @@
+import type { Key } from "react";
+
 import { Group, Paper } from "metabase/ui";
 
 import { AddBadgeListItem } from "./AddBadgeListItem";
@@ -5,6 +7,7 @@ import { BadgeListItem } from "./BadgeListItem";
 
 export type BadgeListProps<T> = {
   items: {
+    id: Key;
     name: string;
     item: T;
   }[];
@@ -23,9 +26,9 @@ export const BadgeList = <T,>({
 }: BadgeListProps<T>) => (
   <Paper p="lg" w="30rem" bg="background_page-primary">
     <Group gap="sm">
-      {items.map(({ name, item }, index) => (
+      {items.map(({ id, name, item }, index) => (
         <BadgeListItem
-          key={`${name}/${index}`}
+          key={id}
           onClick={() => onSelectItem?.(item, index)}
           onRemoveItem={() => onRemoveItem?.(item, index)}
           name={name}

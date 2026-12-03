@@ -43,8 +43,7 @@ export function useTimelineEventsHover({
   display,
   selectedTimelineEventIds,
 }: UseTimelineEventsHoverParams) {
-  const selectedTimelineEventIdsRef = useRef(selectedTimelineEventIds);
-  selectedTimelineEventIdsRef.current = selectedTimelineEventIds;
+  const needsMarkerRestoreRef = useRef(false);
 
   const applyMarkerLineDebounced = useDebouncedCallback(
     (applyMarkerLine: () => void) => applyMarkerLine(),
@@ -79,42 +78,8 @@ export function useTimelineEventsHover({
       });
     }
 
-    const showMarkerLine = display !== "bar" && timelineEventsModel != null;
-    const applyMarkerLine = (eventIds: TimelineEventId[]) => {
-      const series = getTimelineSelectionSeries(
-        timelineEventsModel,
-        eventIds,
-        chartModel,
-        chartLayout,
-        renderingContext,
-      );
-      chart.setOption({
-        series: [series ?? EMPTY_TIMELINE_SELECTION_SERIES],
-      });
-    };
-
-    const scheduleMarkerLine = (eventIds: TimelineEventId[]) => {
-      applyMarkerLineDebounced(() => {
-        if (!chart.isDisposed()) {
-          applyMarkerLine(eventIds);
-        }
-      });
-    };
-
-    if (showMarkerLine) {
-      const hoveredEventIds = hoveredTimelineEventGroup.events.map(
-        (event) => event.id,
-      );
-      scheduleMarkerLine([
-        ...new Set([
-          ...(selectedTimelineEventIdsRef.current ?? []),
-          ...hoveredEventIds,
-        ]),
-      ]);
-    }
-
     return () => {
-      if (hasHighlight) {
+      if (hasHighlight && !chart.isDisposed()) {
         seriesIndices.forEach((seriesIndex) => {
           chart.dispatchAction({
             type: "downplay",
@@ -123,13 +88,49 @@ export function useTimelineEventsHover({
           });
         });
       }
-      if (showMarkerLine) {
-        scheduleMarkerLine(selectedTimelineEventIdsRef.current ?? []);
-      }
     };
+  }, [chartRef, hoveredTimelineEventGroup, chartModel, option]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (chart == null || display === "bar" || timelineEventsModel == null) {
+      needsMarkerRestoreRef.current = false;
+      return;
+    }
+
+    const isHovering = hoveredTimelineEventGroup != null;
+    if (!isHovering && !needsMarkerRestoreRef.current) {
+      return;
+    }
+
+    needsMarkerRestoreRef.current = true;
+    const eventIds = [
+      ...new Set([
+        ...(selectedTimelineEventIds ?? []),
+        ...(hoveredTimelineEventGroup?.events.map((event) => event.id) ?? []),
+      ]),
+    ];
+    applyMarkerLineDebounced(() => {
+      if (!chart.isDisposed()) {
+        const series = getTimelineSelectionSeries(
+          timelineEventsModel,
+          eventIds,
+          chartModel,
+          chartLayout,
+          renderingContext,
+        );
+        chart.setOption({
+          series: [series ?? EMPTY_TIMELINE_SELECTION_SERIES],
+        });
+      }
+      needsMarkerRestoreRef.current = isHovering;
+    });
+
+    return () => applyMarkerLineDebounced.cancel();
   }, [
     chartRef,
     hoveredTimelineEventGroup,
+    selectedTimelineEventIds,
     chartModel,
     option,
     timelineEventsModel,

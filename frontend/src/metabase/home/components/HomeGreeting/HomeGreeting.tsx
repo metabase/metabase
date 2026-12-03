@@ -54,24 +54,29 @@ const getMessage = (name: string | null | undefined): string => {
 };
 
 export const MetabotGreeting = () => {
-  const [buffer, setBuffer] = useState<string[]>([]);
   const [isCooling, setIsCooling] = useState(false);
   const [isCool, setIsCool] = useState(false);
 
   useEffect(() => {
+    let buffer: string[] = [];
+    let startAnimation: ReturnType<typeof setTimeout> | undefined;
+    let finishAnimation: ReturnType<typeof setTimeout> | undefined;
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      setBuffer((prevBuffer) => [...prevBuffer, event.key].slice(-10));
+      buffer = [...buffer, event.key].slice(-10);
+      if (isCoolEnough(buffer)) {
+        startAnimation = setTimeout(() => setIsCooling(true), 1);
+        finishAnimation = setTimeout(() => setIsCool(true), 300);
+        window.removeEventListener("keydown", handleKeyDown);
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      clearTimeout(startAnimation);
+      clearTimeout(finishAnimation);
+    };
   }, []);
-
-  useEffect(() => {
-    if (isCoolEnough(buffer)) {
-      setTimeout(() => setIsCooling(true), 1);
-      setTimeout(() => setIsCool(true), 300);
-    }
-  }, [buffer]);
 
   return (
     <Tooltip

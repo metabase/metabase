@@ -93,7 +93,7 @@ export const getTenantSpecificCollectionsSidebar = createSelector(
     return {
       selectedId: collectionId,
       title: t`Tenant collections`,
-      entityGroups: [collectionsTree || []],
+      entityGroups: [{ id: "collections", items: collectionsTree || [] }],
       filterPlaceholder: t`Search for a collection`,
     };
   },

@@ -48,6 +48,7 @@ import {
   setMockExplicitSize,
 } from "metabase/common/components/ExplicitSize/tests/mock-size";
 import { deserializeCardFromUrl } from "metabase/common/utils/card";
+import { setDashCardAttributes } from "metabase/dashboard/actions/core";
 import { DashboardApp } from "metabase/dashboard/containers/DashboardApp/DashboardApp";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
 import { Route } from "metabase/router";
@@ -1958,6 +1959,49 @@ describe("DashboardApp > visualizer", () => {
         await waitFor(() => expect(router.location.pathname).toBe(path));
       },
     );
+
+    it("keeps the focused question when a visualizer card's source order changes", async () => {
+      const { store } = await setup({
+        dashcards: VISUALIZER_DASHBOARD_DASHCARDS,
+      });
+      const dashcardId = MULTI_SERIES_LINE_DASHCARD.id;
+      await within(await findDashcard(dashcardId)).findByTestId(
+        "legend-caption-title",
+      );
+      await clickDashcardTitle(dashcardId);
+      const menu = await screen.findByTestId("legend-caption-menu");
+      const orders = within(menu).getByRole("menuitem", {
+        name: ORDERS_BY_CREATED_AT.name,
+      });
+      act(() => orders.focus());
+      expect(orders).toHaveFocus();
+
+      act(() => {
+        store.dispatch(
+          setDashCardAttributes({
+            id: dashcardId,
+            attributes: {
+              card: PRODUCTS_BY_CREATED_AT,
+              card_id: PRODUCTS_BY_CREATED_AT.id,
+              series: [ORDERS_BY_CREATED_AT],
+            },
+          }),
+        );
+      });
+      expect(within(menu).getAllByRole("menuitem")[0]).toHaveTextContent(
+        PRODUCTS_BY_CREATED_AT.name,
+      );
+      const focusedOrder = within(menu).getByRole("menuitem", {
+        name: ORDERS_BY_CREATED_AT.name,
+      });
+      expect(focusedOrder).toHaveFocus();
+      expect(focusedOrder).toHaveAttribute(
+        "href",
+        expect.stringMatching(
+          new RegExp(`^/question/${ORDERS_BY_CREATED_AT.id}-`),
+        ),
+      );
+    });
 
     it("should render dashcard title menu items as links to their questions", async () => {
       await setup({ dashcards: VISUALIZER_DASHBOARD_DASHCARDS });

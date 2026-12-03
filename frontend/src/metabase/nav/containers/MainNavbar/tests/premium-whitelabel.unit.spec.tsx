@@ -17,7 +17,7 @@ describe("nav > containers > MainNavbar (EE with token) > Getting Started sectio
       user: createMockUser({ is_superuser: true }),
       applicationName: "Metabase",
     });
-    const section = screen.getByRole("tab", {
+    const section = screen.getByRole("region", {
       name: /^Getting Started/i,
     });
     expect(section).toBeInTheDocument();
@@ -28,7 +28,7 @@ describe("nav > containers > MainNavbar (EE with token) > Getting Started sectio
       user: createMockUser({ is_superuser: true }),
       applicationName: "FooBar, Inc.",
     });
-    const section = screen.queryByRole("tab", {
+    const section = screen.queryByRole("region", {
       name: /^Getting Started/i,
     });
     expect(section).not.toBeInTheDocument();

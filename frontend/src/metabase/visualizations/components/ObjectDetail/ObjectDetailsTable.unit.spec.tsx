@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { testDataset } from "__support__/testDataset";
 import { render, screen } from "__support__/ui";
 import { DetailsTable } from "metabase/visualizations/components/ObjectDetail/ObjectDetailsTable";
+import type { ClickObject } from "metabase-lib";
 import { TYPE } from "metabase-lib/v1/types/constants";
 import {
   createMockColumn,
@@ -133,6 +134,36 @@ describe("ObjectDetailsTable", () => {
     expect(screen.getByText("Doohickey")).toBeInTheDocument();
   });
 
+  it("can expand a value and open its drill actions independently from the keyboard", async () => {
+    const name = "A long name ".repeat(15);
+    const onVisualizationClick = jest.fn<void, [ClickObject]>();
+    render(
+      <DetailsTable
+        columns={[objectDetailDescriptionCard.data.cols[0]]}
+        zoomedRow={[name]}
+        onVisualizationClick={onVisualizationClick}
+        visualizationIsClickable={() => true}
+        settings={{}}
+        isDashboard={false}
+      />,
+    );
+
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "View more" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onVisualizationClick).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "View less" })).toHaveFocus();
+
+    await userEvent.tab();
+    const drill = screen.getByRole("button", { name: "Explore Name" });
+    expect(drill).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onVisualizationClick).toHaveBeenCalledTimes(1);
+    expect(onVisualizationClick).toHaveBeenCalledWith(
+      expect.objectContaining({ value: name, element: drill }),
+    );
+  });
+
   it("should not open a drill popup", () => {
     const onVisualizationClickSpy = jest.fn();
     render(
@@ -149,6 +180,7 @@ describe("ObjectDetailsTable", () => {
     );
 
     expect(screen.getByText("View more")).toBeInTheDocument();
+    onVisualizationClickSpy.mockClear();
     fireEvent.click(screen.getByText("View more"));
 
     expect(onVisualizationClickSpy).not.toHaveBeenCalled();

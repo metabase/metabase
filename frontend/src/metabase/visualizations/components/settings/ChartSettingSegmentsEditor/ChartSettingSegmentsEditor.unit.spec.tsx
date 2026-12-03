@@ -83,23 +83,57 @@ function setup({
     setupGoalSourceResultsEndpoint(goalSourceResults);
   }
 
-  const onChange = jest.fn();
+  const onChange = jest.fn<void, [GoalSegment[]]>();
 
-  renderWithProviders(
+  const renderEditor = (segments: GoalSegment[]) => (
     <ChartSettingSegmentsEditor
       canRemoveAll={canRemoveAll}
       data={data}
       display="gauge"
       formatOptions={formatOptions}
-      value={value}
+      value={segments}
       onChange={onChange}
-    />,
+    />
   );
+  const { rerender } = renderWithProviders(renderEditor(value));
 
-  return { onChange };
+  return {
+    onChange,
+    rerenderSegments: (segments: GoalSegment[]) =>
+      rerender(renderEditor(segments)),
+  };
 }
 
 describe("ChartSettingSegmentsEditor", () => {
+  it("keeps the remaining range's color picker open when an earlier range is removed", async () => {
+    const { onChange, rerenderSegments } = setup();
+    const [, picker] = screen.getAllByTestId("color-selector-button");
+    await userEvent.click(within(picker).getByRole("button"));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+
+    rerenderSegments([DEFAULT_VALUE[1]]);
+    const paletteColor = getColorPalette()[0];
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByLabelText(paletteColor),
+    );
+    expect(onChange).toHaveBeenCalledWith([
+      { ...DEFAULT_VALUE[1], color: paletteColor },
+    ]);
+  });
+
+  it("keeps the edited range focused when its draft is accepted", async () => {
+    const { onChange, rerenderSegments } = setup();
+    const label = screen.getByRole("textbox", { name: "Range 2 label" });
+    await userEvent.click(label);
+    fireEvent.change(label, { target: { value: "Excellent" } });
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+
+    const [updated] = onChange.mock.calls[0];
+    rerenderSegments(updated.map((segment) => ({ ...segment })));
+    expect(label).toHaveFocus();
+    expect(label).toHaveValue("Excellent");
+  });
+
   it("Should render a segment editor", () => {
     setup();
 

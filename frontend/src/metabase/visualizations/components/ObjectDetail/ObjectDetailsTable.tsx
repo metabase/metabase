@@ -6,7 +6,7 @@ import { t } from "ttag";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import CS from "metabase/css/core/index.css";
 import QueryBuilderS from "metabase/css/query_builder.module.css";
-import { Box, Ellipsified, Icon } from "metabase/ui";
+import { ActionIcon, Box, Ellipsified, Icon } from "metabase/ui";
 import { displayNameForColumn, formatValue } from "metabase/value-formatting";
 import type { ComputedVisualizationSettings } from "metabase/viz-core";
 import type { ClickObject } from "metabase-lib";
@@ -106,6 +106,8 @@ export function DetailsTableCell({
   }
 
   const isClickable = onVisualizationClick != null;
+  const hasDrillActions =
+    isClickable && clicked != null && visualizationIsClickable(clicked);
 
   const isImage =
     !isColumnName &&
@@ -113,7 +115,7 @@ export function DetailsTableCell({
     typeof value === "string" &&
     value.startsWith("http");
 
-  const handleClick = (e: MouseEvent<HTMLSpanElement>) => {
+  const handleClick = (e: MouseEvent<HTMLElement>) => {
     const clickData = { ...clicked, element: e.currentTarget };
     if (onVisualizationClick && visualizationIsClickable(clickData)) {
       onVisualizationClick(clickData);
@@ -133,6 +135,17 @@ export function DetailsTableCell({
       >
         {cellValue}
       </span>
+      {hasDrillActions && (
+        <ActionIcon
+          variant="subtle"
+          size="sm"
+          ml="xs"
+          aria-label={t`Explore ${String(columnTitle)}`}
+          onClick={handleClick}
+        >
+          <Icon name="ellipsis" aria-hidden />
+        </ActionIcon>
+      )}
       {isImage && (
         <div>
           <Box

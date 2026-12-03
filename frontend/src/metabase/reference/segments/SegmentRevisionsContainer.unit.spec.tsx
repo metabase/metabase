@@ -5,7 +5,7 @@ import {
   setupSegmentsEndpoints,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { renderRoutes, screen, within } from "__support__/ui";
+import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
 import type { Revision } from "metabase-types/api";
 import {
   createMockDatabase,
@@ -24,6 +24,12 @@ const DATABASE = createMockDatabase({ id: 1, tables: [TABLE] });
 const SEGMENT = createMockSegment({
   id: 1,
   name: "Orders < 100",
+  table_id: TABLE.id,
+});
+
+const OTHER_SEGMENT = createMockSegment({
+  id: 2,
+  name: "Orders over 100",
   table_id: TABLE.id,
 });
 
@@ -64,19 +70,19 @@ const REVISIONS: Revision[] = [
 
 interface SetupOpts {
   revisions?: Revision[];
+  otherRevisions?: Revision[];
 }
 
-function setup({ revisions = [] }: SetupOpts = {}) {
-  setupSegmentsEndpoints([SEGMENT]);
+function setup({ revisions = [], otherRevisions = [] }: SetupOpts = {}) {
+  setupSegmentsEndpoints([SEGMENT, OTHER_SEGMENT]);
   setupDatabaseEndpoints(DATABASE);
   fetchMock.get(`path:/api/database/${DATABASE.id}/metadata`, DATABASE);
-  // Answers only the revisions of this segment.
   fetchMock.get("path:/api/revision", (call) => {
     const params = new URL(call.url).searchParams;
-    return params.get("entity") === "segment" &&
-      params.get("id") === String(SEGMENT.id)
-      ? revisions
-      : [];
+    if (params.get("entity") !== "segment") {
+      return [];
+    }
+    return params.get("id") === String(SEGMENT.id) ? revisions : otherRevisions;
   });
 
   // The reference route tree as the app mounts it.
@@ -93,6 +99,29 @@ describe("SegmentRevisionsContainer", () => {
     expect(
       await screen.findAllByText("Revision history for Orders < 100"),
     ).not.toHaveLength(0);
+  });
+
+  it("loads the new segment's revisions when the route parameter changes", async () => {
+    const { router } = setup({
+      revisions: REVISIONS,
+      otherRevisions: [{ ...REVISIONS[0], message: "Other segment update" }],
+    });
+    const page = await screen.findByTestId("segment-revisions");
+    const revisions = await within(page).findAllByRole("listitem");
+    expect(revisions[0]).toHaveTextContent("Foo");
+
+    await act(async () => {
+      await router?.navigate(
+        `/reference/segments/${OTHER_SEGMENT.id}/revisions`,
+      );
+    });
+
+    await waitFor(() => {
+      const updatedPage = screen.getByTestId("segment-revisions");
+      const updatedRevisions = within(updatedPage).getAllByRole("listitem");
+      expect(updatedRevisions).toHaveLength(1);
+      expect(updatedRevisions[0]).toHaveTextContent("Other segment update");
+    });
   });
 
   it("lists the revisions newest first (metabase#45577)", async () => {

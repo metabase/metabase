@@ -160,7 +160,7 @@ const DatabaseLogo = ({ db }: { db: string }) => {
   return (
     <Center h="xl" w="xl">
       {logo ? (
-        <img src={logo} width="100%" />
+        <img src={logo} width="100%" alt="" />
       ) : (
         <Icon name="database" c="core-brand" />
       )}

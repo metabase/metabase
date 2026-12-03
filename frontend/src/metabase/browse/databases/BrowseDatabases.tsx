@@ -45,7 +45,7 @@ export const BrowseDatabases = () => {
         title={<Box mb="sm">{t`No databases here yet`}</Box>}
         illustrationElement={
           <Box mb="sm">
-            <img src={NoResults} />
+            <img src={NoResults} alt="" />
           </Box>
         }
       />

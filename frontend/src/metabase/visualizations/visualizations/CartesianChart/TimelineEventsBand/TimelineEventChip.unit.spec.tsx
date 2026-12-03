@@ -1,6 +1,12 @@
 import userEvent from "@testing-library/user-event";
 
-import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  act,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
 import { delay } from "metabase/utils/promise";
 import type { TimelineEventGroup } from "metabase/viz-core";
 import type { TimelineEvent, TimelineEventId } from "metabase-types/api";
@@ -349,6 +355,31 @@ describe("TimelineEventChip", () => {
     });
     expect(chip).toHaveAttribute("aria-expanded", "false");
     await waitFor(() => expect(chip).toHaveFocus());
+  });
+
+  it("does not reopen keyboard-opened details after Escape while the pointer is over the chip", async () => {
+    setup({
+      eventsGroup: manyGroup,
+      withCallbacks: false,
+      onSeeAllEvents: jest.fn<void, [TimelineEvent[]]>(),
+    });
+    const chip = screen.getByTestId("timeline-event-chip");
+    const user = userEvent.setup();
+
+    await user.tab();
+    await user.keyboard("{Enter}");
+    const seeAll = await screen.findByRole("button", { name: "See all" });
+    await waitFor(() => expect(chip).not.toHaveFocus());
+    await user.tab();
+    expect(seeAll).toHaveFocus();
+
+    fireEvent.mouseEnter(chip);
+    fireEvent.keyDown(seeAll, { key: "Escape" });
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+
+    await act(() => delay(100));
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+    expect(chip).toHaveFocus();
   });
 
   it("returns focus to the chip when the pointer closes keyboard-opened details", async () => {

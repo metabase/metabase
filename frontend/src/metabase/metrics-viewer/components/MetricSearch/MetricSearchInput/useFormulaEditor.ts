@@ -2,7 +2,13 @@ import { EditorSelection, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import type { MutableRefObject } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import type {
   MetricSourceId,
@@ -115,9 +121,11 @@ export function useFormulaEditor({
   // Refs for reading latest values in callbacks without stale closures
   const editTextRef = useRef("");
   const formulaEntitiesRef = useRef(formulaEntities);
-  formulaEntitiesRef.current = formulaEntities;
   const definitionsRef = useRef(definitions);
-  definitionsRef.current = definitions;
+  useLayoutEffect(() => {
+    formulaEntitiesRef.current = formulaEntities;
+    definitionsRef.current = definitions;
+  }, [formulaEntities, definitions]);
   // Tracks whether an editing session is active. Set to true only once
   // handleInputFocus initializes the session; set back to false in commitAndCollapse.
   // Used to prevent autoFocus / view.focus() re-entrancy from reinitializing text.
@@ -692,7 +700,9 @@ export function useFormulaEditor({
     setValidationError(null);
     commitAndCollapse();
   }, [commitAndCollapse, editorRef, metricNamesRef]);
-  handleRunRef.current = handleRun;
+  useLayoutEffect(() => {
+    handleRunRef.current = handleRun;
+  }, [handleRun]);
 
   // Sync validation error into the CodeMirror decoration field
   useEffect(() => {

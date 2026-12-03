@@ -1,3 +1,5 @@
+import { t } from "ttag";
+
 import type { ColumnSettings } from "metabase-types/api";
 
 import { getUrlProtocol } from "./url";
@@ -10,7 +12,7 @@ export function formatImage(
   const protocol = getUrlProtocol(url);
   const acceptedProtocol = protocol === "http:" || protocol === "https:";
   if (jsx && rich && view_as === "image" && acceptedProtocol) {
-    return <img src={url} style={{ height: 30 }} />;
+    return <img src={url} alt={t`Image at ${url}`} style={{ height: 30 }} />;
   } else {
     return url;
   }

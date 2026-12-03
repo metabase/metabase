@@ -104,6 +104,22 @@ describe("LoginAttributeMappingEditor", () => {
       expect(await screen.findByDisplayValue("secret")).toBeInTheDocument();
     });
 
+    it("does not delete the next attribute on a repeated Enter", async () => {
+      const { onChange } = setup({ simpleAttributes });
+      const [remove] = screen.getAllByRole("button", {
+        name: "Remove mapping",
+      });
+      remove.focus();
+
+      await userEvent.keyboard("{Enter}{Enter}");
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith({
+        color: "green",
+        personal: "secret",
+      });
+    });
+
     it("can change an existing attribute key", async () => {
       const { onChange } = setup({ simpleAttributes });
       await changeInput("type", "animal");
@@ -203,6 +219,31 @@ describe("LoginAttributeMappingEditor", () => {
   });
 
   describe("structured attributes", () => {
+    it("keeps an edited personal attribute once when inherited attributes refresh", async () => {
+      const onChange = jest.fn<void, [UserAttributeMap]>();
+      const { rerender } = renderWithProviders(
+        <LoginAttributeMappingEditor
+          structuredAttributes={structuredAttributes}
+          onChange={onChange}
+        />,
+      );
+      await changeInput("secret", "draft");
+
+      rerender(
+        <LoginAttributeMappingEditor
+          structuredAttributes={{
+            ...structuredAttributes,
+            color: { source: "tenant", value: "blue", frozen: false },
+          }}
+          onChange={onChange}
+        />,
+      );
+
+      expect(screen.getByDisplayValue("blue")).toBeInTheDocument();
+      expect(screen.getAllByDisplayValue("personal")).toHaveLength(1);
+      expect(screen.getByDisplayValue("draft")).toBeInTheDocument();
+    });
+
     it("shows system defined attributes as read only", async () => {
       setup({ structuredAttributes });
 

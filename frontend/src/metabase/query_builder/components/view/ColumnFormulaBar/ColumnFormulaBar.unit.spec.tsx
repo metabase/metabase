@@ -319,6 +319,26 @@ describe("column formula bar", () => {
     expect(nextEditor.textbox).toHaveFocus();
   });
 
+  it("retains a draft through a query update that keeps the formula bar enabled", async () => {
+    const { setQuestion, onQuestionChange } = setup();
+    await openFormula("[Total] + 12");
+
+    const limitedQuestion = defaultQuestion.setQuery(
+      Lib.limit(defaultQuestion.query(), -1, 10),
+    );
+    await act(async () => setQuestion(limitedQuestion));
+
+    const formula = screen.getByTestId("formula-editor");
+    expect(within(formula).getByRole("textbox")).toHaveTextContent(
+      "[Total] + 12",
+    );
+    expect(onQuestionChange).not.toHaveBeenCalled();
+    await userEvent.click(
+      within(formula).getByRole("button", { name: "Add column" }),
+    );
+    await waitFor(() => expect(onQuestionChange).toHaveBeenCalledTimes(1));
+  });
+
   it("does not offer the formula bar for read-only queries", () => {
     setup({ readOnly: true });
     expect(

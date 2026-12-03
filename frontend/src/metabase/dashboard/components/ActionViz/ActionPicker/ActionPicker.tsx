@@ -1,5 +1,4 @@
 import cx from "classnames";
-import type { MouseEvent } from "react";
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
@@ -20,6 +19,7 @@ import {
   Icon,
   Modal,
   PREVENT_AUTOCOMPLETE_CLIPPING_MODAL_PROPS,
+  UnstyledButton,
 } from "metabase/ui";
 import type { Card, WritebackAction } from "metabase-types/api";
 
@@ -130,25 +130,27 @@ function ModelActionPicker({
                 })}
                 justify="space-between"
                 align="center"
-                px="md"
-                py="xs"
                 mb={1}
                 bdrs="xxs"
-                c="core-brand"
-                fw="bold"
-                role="button"
-                aria-selected={currentAction?.id === action.id}
-                onClick={() => onClick(action)}
                 data-testid={`action-item-${action.name}`}
               >
-                <span>{action.name}</span>
+                <UnstyledButton
+                  type="button"
+                  flex={1}
+                  px="md"
+                  py="xs"
+                  c="core-brand"
+                  fw="bold"
+                  aria-current={currentAction?.id === action.id || undefined}
+                  onClick={() => onClick(action)}
+                >
+                  {action.name}
+                </UnstyledButton>
                 {action.can_write && (
                   <ActionIcon
                     variant="subtle"
-                    onClick={(event: MouseEvent<HTMLButtonElement>) => {
-                      // we have a click listener on the parent
-                      event.stopPropagation();
-
+                    mr="md"
+                    onClick={() => {
                       setEditingActionId(action.id);
                       toggleIsActionCreatorVisible();
                     }}

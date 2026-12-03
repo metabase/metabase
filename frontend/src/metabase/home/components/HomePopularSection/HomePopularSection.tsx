@@ -31,9 +31,9 @@ export const HomePopularSection = (): JSX.Element => {
     <div>
       <HomeCaption>{getTitle(popularItems)}</HomeCaption>
       <div className={S.SectionBody}>
-        {popularItems.map((item, index) => (
+        {popularItems.map((item) => (
           <HomeModelCard
-            key={index}
+            key={`${item.model}:${item.id}`}
             title={getName(item)}
             icon={getIcon(item)}
             url={Urls.modelToUrl(item) ?? ""}

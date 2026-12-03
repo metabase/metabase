@@ -2,7 +2,14 @@ import userEvent from "@testing-library/user-event";
 import type { RouteResponse } from "fetch-mock";
 import fetchMock from "fetch-mock";
 
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  act,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import type { PreviewDatabaseReplicationResponse } from "metabase-enterprise/api/database-replication";
 import { createMockDatabase } from "metabase-types/api/mocks";
 
@@ -155,6 +162,97 @@ describe("DatabaseReplicationForm", () => {
         ),
       ).toBeTruthy();
     });
+  });
+
+  it("keeps the current preview when a previous scope finishes later", async () => {
+    const previousPreview = defer<PreviewDatabaseReplicationResponse>();
+    const previousResponse = {
+      ...mockPreviewResponse,
+      canSetReplication: false,
+      errors: { noQuota: true },
+    };
+    let firstRequest = true;
+
+    try {
+      const { user } = await setup({
+        previewResponse: () => {
+          if (firstRequest) {
+            firstRequest = false;
+            return previousPreview.promise;
+          }
+          return mockPreviewResponse;
+        },
+      });
+
+      await user.click(screen.getByLabelText("Select schemas to replicate"));
+      await user.click(screen.getByText("Only these…"));
+
+      const submit = screen.getByRole("button", { name: "Start replication" });
+      await waitFor(() => expect(submit).toBeEnabled());
+
+      await act(async () => {
+        previousPreview.resolve(previousResponse);
+        await fetchMock.callHistory.flush();
+      });
+
+      expect(submit).toBeEnabled();
+      expect(screen.queryByText(/Not enough storage/)).not.toBeInTheDocument();
+    } finally {
+      previousPreview.resolve(previousResponse);
+    }
+  });
+
+  it("ignores an obsolete preview error before the edited filter is debounced", async () => {
+    const pendingPreview = defer<Response>();
+    const failure = new Response(null, { status: 400 });
+    let requestCount = 0;
+
+    try {
+      const { user } = await setup({
+        previewResponse: () => {
+          requestCount += 1;
+          return requestCount === 2
+            ? pendingPreview.promise
+            : mockPreviewResponse;
+        },
+      });
+
+      await user.click(screen.getByLabelText("Select schemas to replicate"));
+      await user.click(screen.getByText("Only these…"));
+      const textarea = screen.getByPlaceholderText("e.g. public, auth");
+      await waitFor(() => {
+        expect(
+          fetchMock.callHistory.called(
+            "path:/api/ee/database-replication/connection/1/preview",
+            {
+              body: {
+                replicationSchemaFilters: {
+                  "schema-filters-type": "inclusion",
+                  "schema-filters-patterns": "",
+                },
+              },
+            },
+          ),
+        ).toBe(true);
+      });
+
+      jest.useFakeTimers();
+      fireEvent.change(textarea, { target: { value: "public" } });
+      await act(async () => {
+        pendingPreview.resolve(failure);
+        await fetchMock.callHistory.flush();
+      });
+
+      expect(screen.getByPlaceholderText("e.g. public, auth")).toHaveValue(
+        "public",
+      );
+      expect(
+        screen.queryByText("Couldn't replicate database"),
+      ).not.toBeInTheDocument();
+    } finally {
+      pendingPreview.resolve(failure);
+      jest.useRealTimers();
+    }
   });
 
   it("displays table information cards", async () => {

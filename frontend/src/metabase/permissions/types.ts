@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 
+import type { ITreeNodeItem } from "metabase/common/components/tree/types";
 import type {
   PermissionAction,
   PermissionConfirmationProps,
@@ -18,6 +19,11 @@ export type {
   PermissionConfirmationProps,
   PermissionOption,
   PostActionFunction,
+};
+
+export type PermissionTreeGroup<Item extends ITreeNodeItem = ITreeNodeItem> = {
+  id: string;
+  items: Item[];
 };
 
 export type GroupRouteParams = {

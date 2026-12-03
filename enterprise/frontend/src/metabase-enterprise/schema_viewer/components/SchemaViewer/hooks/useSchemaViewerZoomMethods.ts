@@ -1,5 +1,5 @@
 import type { ReactFlowInstance } from "@xyflow/react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 import type { SchemaViewerFlowEdge, SchemaViewerFlowNode } from "../types";
 import {
@@ -31,56 +31,44 @@ export function useSchemaViewerZoomMethods(
   instance: SchemaViewerInstance | null,
 ): SchemaViewerZoomMethods {
   const instanceRef = useRef(instance);
-  instanceRef.current = instance;
 
   const pendingZoomRequestRef = useRef<PendingZoomRequest | null>(null);
   const nextTickRef = useRef<number | null>(null);
-
-  // `schedule` and `drain` reference each other — declare `schedule` via ref
-  // so `drain` can re-arm the next tick for retry without a dependency cycle.
-  const scheduleRef = useRef<() => void>(() => {});
-
-  const drain = useCallback(() => {
-    nextTickRef.current = null;
-    const pendingZoomRequest = pendingZoomRequestRef.current;
-    const instance = instanceRef.current;
-    if (pendingZoomRequest == null || instance == null) {
-      pendingZoomRequestRef.current = null;
-      return;
-    }
-    if (pendingZoomRequest.kind === "all") {
-      pendingZoomRequestRef.current = null;
-      instance.fitView({ duration: ZOOM_DURATION_MS });
-      return;
-    }
-    const succeeded = zoomToNodeInternal(instance, pendingZoomRequest.nodeId);
-    if (succeeded) {
-      pendingZoomRequestRef.current = null;
-      return;
-    }
-    // Target node not yet in the ReactFlow store — try again next frame
-    // so the camera still lands on it once the store sync catches up.
-    if (pendingZoomRequest.retriesLeft > 0) {
-      pendingZoomRequestRef.current = {
-        ...pendingZoomRequest,
-        retriesLeft: pendingZoomRequest.retriesLeft - 1,
-      };
-      scheduleRef.current();
-      return;
-    }
-    pendingZoomRequestRef.current = null;
-  }, []);
 
   const scheduleZoom = useCallback(() => {
     if (nextTickRef.current != null) {
       return;
     }
+
+    function drain() {
+      nextTickRef.current = null;
+      const pending = pendingZoomRequestRef.current;
+      const instance = instanceRef.current;
+      if (pending == null || instance == null) {
+        return;
+      }
+      if (pending.kind === "all") {
+        pendingZoomRequestRef.current = null;
+        instance.fitView({ duration: ZOOM_DURATION_MS });
+      } else if (
+        zoomToNodeInternal(instance, pending.nodeId) ||
+        pending.retriesLeft === 0
+      ) {
+        pendingZoomRequestRef.current = null;
+      } else {
+        pendingZoomRequestRef.current = {
+          ...pending,
+          retriesLeft: pending.retriesLeft - 1,
+        };
+        nextTickRef.current = requestAnimationFrame(drain);
+      }
+    }
+
     nextTickRef.current = requestAnimationFrame(drain);
-  }, [drain]);
+  }, []);
 
-  scheduleRef.current = scheduleZoom;
-
-  useEffect(() => {
+  useLayoutEffect(() => {
+    instanceRef.current = instance;
     if (instance != null && pendingZoomRequestRef.current != null) {
       scheduleZoom();
     }
@@ -110,6 +98,8 @@ export function useSchemaViewerZoomMethods(
       nextTickRef.current = null;
     }
   }, []);
+
+  useLayoutEffect(() => cancelZoom, [cancelZoom]);
 
   return { zoomToNode, zoomToCanvas, cancelZoom };
 }

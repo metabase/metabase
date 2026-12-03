@@ -1,7 +1,8 @@
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { Suspense, startTransition, useState } from "react";
 
 import { fireEvent, render, screen } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 
 import { TextWidget } from "./TextWidget";
 
@@ -37,6 +38,61 @@ describe("TextWidget", () => {
       ></TextWidget>,
     );
     expect(screen.getByRole("textbox")).toHaveValue("Hello, world!");
+  });
+
+  it("keeps the draft when a pending external value is discarded", async () => {
+    const pending = defer<void>();
+    const setValue = jest.fn();
+
+    function PendingValue(): never {
+      throw pending.promise;
+    }
+
+    function Editor() {
+      const [isPreviewing, setIsPreviewing] = useState(false);
+      const [isDiscarded, setIsDiscarded] = useState(false);
+      const showPreview = isPreviewing && !isDiscarded;
+      return (
+        <>
+          <button onClick={() => startTransition(() => setIsPreviewing(true))}>
+            Load another value
+          </button>
+          <button onClick={() => setIsDiscarded(true)}>Cancel loading</button>
+          <Suspense fallback={<div>Loading value</div>}>
+            <TextWidget
+              value={showPreview ? "Pending" : "Saved"}
+              setValue={setValue}
+              focusChanged={jest.fn()}
+            />
+            {showPreview && <PendingValue />}
+          </Suspense>
+        </>
+      );
+    }
+
+    render(<Editor />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Draft" } });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Load another value" }),
+    );
+    expect(input).toHaveValue("Draft");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Cancel loading" }),
+    );
+    expect(input).toHaveValue("Draft");
+  });
+
+  it("replaces the draft when an external value is committed", () => {
+    const props = { setValue: jest.fn(), focusChanged: jest.fn() };
+    const { rerender } = render(<TextWidget {...props} value="Saved" />);
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Draft" } });
+    expect(input).toHaveValue("Draft");
+
+    rerender(<TextWidget {...props} value="Updated" />);
+    expect(input).toHaveValue("Updated");
+    expect(props.setValue).not.toHaveBeenCalled();
   });
 
   it("should accept editing", () => {

@@ -5,6 +5,7 @@ import type React from "react";
 import { hasModifierKeys } from "metabase/utils/keyboard";
 
 import type {
+  CellId,
   DataGridColumnType,
   DataGridRowType,
   DataGridSelection,
@@ -24,6 +25,7 @@ export interface DataGridRowProps<TData> extends DataGridStylesProps {
   zoomedRowIndex: number | undefined;
   pinnedRowsCount: number;
   selection: DataGridSelection;
+  activeCell?: Pick<CellId, "rowId" | "columnId">;
   datasetIndexAttributeName: string;
   virtualIndexAttributeName: string;
   onBodyCellClick?: (
@@ -41,6 +43,7 @@ export const DataGridRow = <TData,>({
   pinnedRowsCount,
   zoomedRowIndex,
   selection,
+  activeCell,
   datasetIndexAttributeName,
   virtualIndexAttributeName,
   onBodyCellClick,
@@ -96,6 +99,14 @@ export const DataGridRow = <TData,>({
             key={cell.id}
             role="gridcell"
             aria-selected={selection.isCellSelected(cell)}
+            tabIndex={
+              activeCell?.rowId === row.origin.id &&
+              activeCell.columnId === column.origin.id
+                ? 0
+                : -1
+            }
+            data-grid-row-id={row.origin.id}
+            data-grid-cell-id={cell.id}
             data-column-id={column.origin.id}
             data-selectable-cell={isSelectable ? "" : undefined}
             className={cx(S.bodyCell, classNames?.bodyCell, {

@@ -3,6 +3,7 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
@@ -90,9 +91,7 @@ export function TablePickerTreeTable({
 
   const formatNumber = useNumberFormatter(NUMBER_FORMAT_OPTIONS);
   const lastSelectedRowIndex = useRef<number | null>(null);
-  const instanceRef = useRef<ReturnType<
-    typeof useTreeTableInstance<TablePickerTreeNode>
-  > | null>(null);
+  const committedRows = useRef<Row<TablePickerTreeNode>[]>([]);
 
   const { data: usersData } = useListUsersQuery();
   const ownerNameById = useMemo(() => {
@@ -181,7 +180,7 @@ export function TablePickerTreeTable({
         isShiftPressed,
         selection,
         lastSelectedRowIndex: lastSelectedRowIndex.current,
-        rows: instanceRef.current?.rows ?? [],
+        rows: committedRows.current,
         nodeKeyToOriginal,
       });
 
@@ -369,7 +368,9 @@ export function TablePickerTreeTable({
     onRowActivate: handleRowActivate,
   });
 
-  instanceRef.current = instance;
+  useLayoutEffect(() => {
+    committedRows.current = instance.rows;
+  }, [instance.rows]);
 
   useEffect(() => {
     if (selectedItemsCount === 0) {

@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import { Suspense, startTransition, useState } from "react";
 
 import {
   createMockMetadata,
@@ -12,9 +13,11 @@ import {
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
+import type { RowValue } from "metabase-types/api";
 import { createMockCard, createMockDatabase } from "metabase-types/api/mocks";
 
 import { TemplateTagsSidebar } from "./TemplateTagsSidebar";
@@ -24,9 +27,13 @@ const WRITABLE_DB_ID = 2;
 
 interface SetupOpts {
   canUseSampleDatabase?: boolean;
+  withPreview?: boolean;
 }
 
-const setup = ({ canUseSampleDatabase }: SetupOpts = {}) => {
+const setup = ({
+  canUseSampleDatabase,
+  withPreview = false,
+}: SetupOpts = {}) => {
   const sampleDatabase = createMockDatabase({
     id: SAMPLE_DB_ID,
     name: "Sample Database",
@@ -67,21 +74,66 @@ const setup = ({ canUseSampleDatabase }: SetupOpts = {}) => {
   setupSearchEndpoints([]);
   setupParameterValuesEndpoints({ values: [], has_more_values: false });
 
-  renderWithProviders(
-    <TemplateTagsSidebar
-      question={question}
-      query={question.query()}
-      onChangeQuery={jest.fn()}
-      onClose={jest.fn()}
-      parameterValues={{}}
-      setParameterValues={jest.fn()}
-      canUseSampleDatabase={canUseSampleDatabase}
-    />,
-    { storeInitialState: state },
-  );
+  const onChangeQuery = jest.fn<void, [Lib.Query]>();
+  const onClose = jest.fn<void, []>();
+  const setParameterValues = jest.fn<void, [Record<string, RowValue>]>();
+  const originalQuery = question.query();
+  const previewQuery = Lib.withNativeQuery(originalQuery, "SELECT {{x}} + 1");
+  const preview = defer<void>();
+
+  function Preview(): never {
+    throw preview.promise;
+  }
+
+  function Harness() {
+    const [query, setQuery] = useState(originalQuery);
+    return (
+      <>
+        {withPreview && (
+          <button onClick={() => startTransition(() => setQuery(previewQuery))}>
+            Preview change
+          </button>
+        )}
+        <Suspense fallback={<div>Loading preview</div>}>
+          <TemplateTagsSidebar
+            question={question.setQuery(query)}
+            query={query}
+            onChangeQuery={onChangeQuery}
+            onClose={onClose}
+            parameterValues={{}}
+            setParameterValues={setParameterValues}
+            canUseSampleDatabase={canUseSampleDatabase}
+          />
+          {query === previewQuery && <Preview />}
+        </Suspense>
+      </>
+    );
+  }
+
+  renderWithProviders(<Harness />, { storeInitialState: state });
+  return { onChangeQuery };
 };
 
 describe("TemplateTagsSidebar", () => {
+  it("edits the visible query while a preview render is still suspended", async () => {
+    const { onChangeQuery } = setup({ withPreview: true });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Preview change" }),
+    );
+
+    const filterLabel = screen.getByDisplayValue("X");
+    await userEvent.clear(filterLabel);
+    await userEvent.type(filterLabel, "Revised label");
+    await userEvent.tab();
+
+    expect(onChangeQuery).toHaveBeenCalledTimes(1);
+    const [editedQuery] = onChangeQuery.mock.calls[0];
+    expect(Lib.rawNativeQuery(editedQuery)).toBe("SELECT {{x}}");
+    expect(Lib.templateTags(editedQuery)[0]["display-name"]).toBe(
+      "Revised label",
+    );
+  });
+
   it("hides the 'Try it' examples when the sample database can't be used, e.g. in transforms (metabase#78037)", async () => {
     setup({ canUseSampleDatabase: false });
 

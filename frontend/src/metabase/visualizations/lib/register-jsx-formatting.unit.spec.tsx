@@ -852,6 +852,9 @@ describe("registered JSX value formatting", () => {
     }) as ReactElement<Record<string, unknown>>;
     expect(formatted.type).toEqual("img");
     expect(formatted.props.src).toEqual("http://metabase.com/logo.png");
+    expect(formatted.props.alt).toEqual(
+      "Image at http://metabase.com/logo.png",
+    );
   });
 
   it("should render image with a click behavior in jsx + rich mode (metabase#17161)", () => {

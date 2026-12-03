@@ -4,7 +4,6 @@ import { t } from "ttag";
 
 import { Modal, type ModalProps } from "metabase/ui";
 import {
-  type PreviewDatabaseReplicationResponse,
   useCreateDatabaseReplicationMutation,
   usePreviewDatabaseReplicationMutation,
 } from "metabase-enterprise/api/database-replication";
@@ -52,12 +51,12 @@ export const DatabaseReplicationModal = ({
     "form" | "setting-up" | "success" | "error"
   >("form");
   const [error, setError] = useState<string>();
-  const handleError = (error: unknown) => {
+  const handleError = useCallback((error: unknown) => {
     setSetupStep("error");
     if (isRTKQueryError(error) && typeof error.data === "string") {
       setError(error.data);
     }
-  };
+  }, []);
   const onModalClose = () => {
     setSetupStep("form");
     onClose();
@@ -66,24 +65,17 @@ export const DatabaseReplicationModal = ({
   const [createDatabaseReplication] = useCreateDatabaseReplicationMutation();
   const [previewDatabaseReplication] = usePreviewDatabaseReplicationMutation();
   const preview = useCallback(
-    (
-      {
-        schemaFiltersType,
-        schemaFiltersPatterns,
-      }: DatabaseReplicationFormFields,
-      handleResponse: (response: PreviewDatabaseReplicationResponse) => void,
-    ) => {
+    ({
+      schemaFiltersType,
+      schemaFiltersPatterns,
+    }: DatabaseReplicationFormFields) =>
       previewDatabaseReplication({
         databaseId: database.id,
         replicationSchemaFilters: transformSchemaFilters(
           schemaFiltersType,
           schemaFiltersPatterns,
         ),
-      })
-        .unwrap()
-        .then(handleResponse)
-        .catch(handleError);
-    },
+      }).unwrap(),
     [previewDatabaseReplication, database.id],
   );
 
@@ -133,6 +125,7 @@ export const DatabaseReplicationModal = ({
           database={database}
           onSubmit={onSubmit}
           preview={preview}
+          onPreviewError={handleError}
           initialValues={{
             databaseId: database.id,
             schemaFiltersType: "all",

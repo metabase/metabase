@@ -44,6 +44,34 @@ const DEFAULT_NUMBER_OPTIONS = [-5, 0, 5];
 type TestCase = [FieldType, FieldValueOptions];
 
 describe("OptionEditor", () => {
+  it("keeps the unsaved draft when the parent recreates identical options", async () => {
+    const onChange = jest.fn<void, [FieldValueOptions]>();
+    const { rerender } = render(
+      <OptionPopover
+        fieldType="string"
+        options={["foo"]}
+        onChange={onChange}
+      />,
+    );
+    await userEvent.click(getIcon("list"));
+    const input = await screen.findByPlaceholderText(
+      "Enter one option per line",
+    );
+    await userEvent.type(input, "{End}{Enter}bar");
+    expect(input).toHaveValue("foo\nbar");
+
+    rerender(
+      <OptionPopover
+        fieldType="string"
+        options={["foo"]}
+        onChange={onChange}
+      />,
+    );
+    expect(input).toHaveValue("foo\nbar");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onChange).toHaveBeenCalledWith(["foo", "bar"]);
+  });
+
   describe.each<TestCase>([
     ["string", DEFAULT_STRING_OPTIONS],
     ["number", DEFAULT_NUMBER_OPTIONS],

@@ -82,10 +82,15 @@ export const ListField = ({
     [optionsHaveSomeTranslations, sortByTranslation],
   );
 
-  const sortedOptions = useMemo(
-    () => [...augmentedOptions].sort(sortOptions),
-    [augmentedOptions, sortOptions],
-  );
+  const sortedOptions = useMemo(() => {
+    const valueOccurrences = new Map<string, number>();
+    return [...augmentedOptions].sort(sortOptions).map((option) => {
+      const valueKey = JSON.stringify([option[0]]);
+      const occurrence = valueOccurrences.get(valueKey) ?? 0;
+      valueOccurrences.set(valueKey, occurrence + 1);
+      return { option, key: `${valueKey}:${occurrence}` };
+    });
+  }, [augmentedOptions, sortOptions]);
 
   const [filter, setFilter] = useState("");
   const debouncedFilter = useDebouncedValue(filter, DEBOUNCE_FILTER_TIME);
@@ -95,13 +100,13 @@ export const ListField = ({
     if (formattedFilter.length === 0) {
       return sortedOptions;
     }
-    return sortedOptions.filter((option) =>
+    return sortedOptions.filter(({ option }) =>
       optionMatchesFilter(option, formattedFilter, tc),
     );
   }, [debouncedFilter, sortedOptions, tc]);
 
-  const selectedFilteredOptions = filteredOptions.filter(([value]) =>
-    selectedValues.has(value),
+  const selectedFilteredOptions = filteredOptions.filter(
+    ({ option: [value] }) => selectedValues.has(value),
   );
   const isAll = selectedFilteredOptions.length === filteredOptions.length;
   const isNone = selectedFilteredOptions.length === 0;
@@ -139,7 +144,7 @@ export const ListField = ({
 
   const handleToggleAll = () => {
     const newSelectedValuesSet = new Set(selectedValues);
-    filteredOptions.forEach(([value]) => {
+    filteredOptions.forEach(({ option: [value] }) => {
       if (isAll) {
         newSelectedValuesSet.delete(value);
       } else {
@@ -199,8 +204,8 @@ export const ListField = ({
             />
           </Box>
         )}
-        {filteredOptions.map((option, index) => (
-          <Box component="li" key={index} py="sm" px="xxxs">
+        {filteredOptions.map(({ option, key }) => (
+          <Box component="li" key={key} py="sm" px="xxxs">
             <Checkbox
               data-testid={`${option[0]}-filter-value`}
               checked={selectedValues.has(option[0])}

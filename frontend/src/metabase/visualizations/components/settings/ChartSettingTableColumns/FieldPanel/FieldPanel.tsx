@@ -56,52 +56,53 @@ export const FieldPanel = ({
         return (
           <div
             key={groupIndex}
-            role="list"
-            aria-label={groupItem.displayName}
             data-testid={`${groupItem.displayName.toLowerCase()}-table-columns`}
           >
             <Text fz="lg" fw={700} lh="1.5rem" mb="1rem" mt="1.75rem">
               {groupItem.displayName}
             </Text>
-            <Box mb="1.5rem">
-              <Checkbox
-                variant="stacked"
-                label={
-                  <Text fw={700} ml="0.375rem" lh="1rem">
-                    {groupItem.isSelected ? t`Remove all` : t`Add all`}
-                  </Text>
+            {/* Safari drops list semantics when the CSS reset hides markers. */}
+            <ul role="list" aria-label={groupItem.displayName}>
+              <Box component="li" mb="1.5rem">
+                <Checkbox
+                  variant="stacked"
+                  label={
+                    <Text fw={700} ml="0.375rem" lh="1rem">
+                      {groupItem.isSelected ? t`Remove all` : t`Add all`}
+                    </Text>
+                  }
+                  checked={groupItem.isSelected}
+                  disabled={groupItem.isDisabled}
+                  aria-label={groupItem.displayName}
+                  onChange={() => handleGroupToggle(groupItem)}
+                />
+              </Box>
+              {groupItem.columnItems.map((columnItem, columnIndex) => {
+                if (columnItem.isHidden) {
+                  return null; // Skip hidden columns
                 }
-                checked={groupItem.isSelected}
-                disabled={groupItem.isDisabled}
-                aria-label={groupItem.displayName}
-                onChange={() => handleGroupToggle(groupItem)}
-              />
-            </Box>
-            {groupItem.columnItems.map((columnItem, columnIndex) => {
-              if (columnItem.isHidden) {
-                return null; // Skip hidden columns
-              }
 
-              return (
-                <Box mb="1rem" key={columnIndex}>
-                  <Checkbox
-                    label={
-                      <Flex ml="0.25rem" align="center">
-                        <Icon name={getColumnIcon(columnItem.column)} />
-                        <Text component="span" ml="0.5rem" lh="1rem" fw={400}>
-                          {columnItem.displayName}
-                        </Text>
-                      </Flex>
-                    }
-                    checked={columnItem.isSelected}
-                    disabled={columnItem.isDisabled}
-                    mb="1.5rem"
-                    aria-label={columnItem.displayName}
-                    onChange={() => handleColumnToggle(columnItem)}
-                  />
-                </Box>
-              );
-            })}
+                return (
+                  <Box component="li" mb="1rem" key={columnIndex}>
+                    <Checkbox
+                      label={
+                        <Flex ml="0.25rem" align="center">
+                          <Icon name={getColumnIcon(columnItem.column)} />
+                          <Text component="span" ml="0.5rem" lh="1rem" fw={400}>
+                            {columnItem.displayName}
+                          </Text>
+                        </Flex>
+                      }
+                      checked={columnItem.isSelected}
+                      disabled={columnItem.isDisabled}
+                      mb="1.5rem"
+                      aria-label={columnItem.displayName}
+                      onChange={() => handleColumnToggle(columnItem)}
+                    />
+                  </Box>
+                );
+              })}
+            </ul>
           </div>
         );
       })}

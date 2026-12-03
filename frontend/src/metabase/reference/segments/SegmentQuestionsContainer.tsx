@@ -46,7 +46,7 @@ function SegmentQuestionsContainer(props: SegmentQuestionsContainerProps) {
   const isEditing = useSelector(getIsEditing);
   const { segment, table } = useSegmentPage(segmentId);
 
-  useReferenceFetch(() => fetchSegmentQuestionsData(dispatch, segmentId));
+  useReferenceFetch(fetchSegmentQuestionsData, dispatch, segmentId);
 
   useEffect(() => {
     const pathnameChanged =

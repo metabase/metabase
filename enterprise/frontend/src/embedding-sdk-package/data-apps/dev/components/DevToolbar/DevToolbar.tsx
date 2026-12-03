@@ -1,6 +1,6 @@
 /* eslint-disable i18next/no-literal-string */
 import cx from "classnames";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { DATA_APP_DIAGNOSTICS_URL } from "../../constants/diagnostics-channel";
 import {
@@ -28,7 +28,9 @@ export function DevToolbar({ subscribe }: DevToolbarProps = {}) {
   const feed = useDiagnosticsFeed(DATA_APP_DIAGNOSTICS_URL, subscribe);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<TabId>("errors");
-  const { height, startResize } = usePanelResize();
+  const { height, minHeight, maxHeight, startResize, resizeTo } =
+    usePanelResize();
+  const panelId = useId();
 
   const { entries } = feed;
   const count = entries.filter((entry) => entry.alert).length;
@@ -56,11 +58,19 @@ export function DevToolbar({ subscribe }: DevToolbarProps = {}) {
   return (
     <div className={S.DevToolbar}>
       <div
+        id={panelId}
         className={S.Panel}
         style={{ height }}
         data-testid="dev-toolbar-panel"
       >
-        <ResizeHandle onMouseDown={startResize} />
+        <ResizeHandle
+          panelId={panelId}
+          height={height}
+          minHeight={minHeight}
+          maxHeight={maxHeight}
+          onResize={resizeTo}
+          onMouseDown={startResize}
+        />
 
         <div className={S.Header}>
           <span className={S.Title}>Data app diagnostics</span>

@@ -1,6 +1,5 @@
 import type { EChartsType } from "echarts/core";
 import {
-  type MutableRefObject,
   type RefObject,
   useCallback,
   useEffect,
@@ -38,6 +37,21 @@ export const createZrenderMousedownEvent = (
   },
 });
 
+type BrushChart = Pick<EChartsType, "dispatchAction" | "isDisposed"> & {
+  getZr: () => {
+    trigger: (
+      event: "mousedown",
+      data: ReturnType<typeof createZrenderMousedownEvent>,
+    ) => void;
+  };
+};
+
+function disableChartBrush(chart: BrushChart | undefined) {
+  if (chart && !chart.isDisposed()) {
+    chart.dispatchAction({ type: "takeGlobalCursor" });
+  }
+}
+
 const addPointerListeners = (
   el: HTMLElement,
   listeners: Record<string, (e: PointerEvent) => void>,
@@ -61,7 +75,7 @@ const addPointerListeners = (
  * Delegates to `useDesktopBrush` or `useTouchBrush` depending on device.
  */
 export const useBrush = (
-  chartRef: MutableRefObject<EChartsType | undefined>,
+  chartRef: RefObject<BrushChart | undefined>,
   containerRef: RefObject<HTMLDivElement | null>,
   canBrushChart: boolean,
   isBrushable: boolean,
@@ -85,7 +99,7 @@ export const useBrush = (
   }, [chartRef]);
 
   const disableBrush = useCallback(() => {
-    chartRef.current?.dispatchAction({ type: "takeGlobalCursor" });
+    disableChartBrush(chartRef.current);
   }, [chartRef]);
 
   useDesktopBrush({
@@ -152,7 +166,7 @@ function useTouchBrush({
   enableBrush,
   disableBrush,
 }: {
-  chartRef: MutableRefObject<EChartsType | undefined>;
+  chartRef: RefObject<BrushChart | undefined>;
   containerRef: RefObject<HTMLDivElement | null>;
   isTouch: boolean;
   canBrushChart: boolean;
@@ -161,7 +175,6 @@ function useTouchBrush({
 }) {
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const startRef = useRef<Point | null>(null);
-  const activeRef = useRef(false);
 
   // Track container element via state so the effect re-runs once when the
   // ref becomes available (ExplicitSize hasn't measured on first render).
@@ -181,6 +194,17 @@ function useTouchBrush({
     }
 
     disableBrush();
+    let active = false;
+    let gestureChart: BrushChart | undefined;
+    let disableTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const deferDisableBrush = () => {
+      disableTimer = setTimeout(() => {
+        disableTimer = undefined;
+        disableChartBrush(gestureChart);
+        gestureChart = undefined;
+      }, 0);
+    };
 
     // Prevent selection highlight, callout, and tap highlight on long-press.
     // Applied as inline styles so only brushable charts on touch are affected.
@@ -208,31 +232,32 @@ function useTouchBrush({
       if (!event.isPrimary) {
         cancel();
 
-        if (activeRef.current) {
-          activeRef.current = false;
+        if (active) {
+          active = false;
           // Defer so ECharts finishes processing the current pointer event
           // before we yank brush mode away. Without this, ECharts can get
           // stuck with brush enabled after both fingers are released.
-          setTimeout(disableBrush, 0);
+          deferDisableBrush();
         }
 
         return;
       }
 
-      if (activeRef.current) {
+      if (active) {
         return;
       }
 
       startRef.current = { x: event.clientX, y: event.clientY };
 
       timerRef.current = setTimeout(() => {
-        activeRef.current = true;
+        active = true;
+        gestureChart = chartRef.current;
         enableBrush();
 
         // Trigger mousedown directly on zrender's internal event bus.
         // BrushController missed the real pointerdown (brush wasn't enabled
         // yet), so we feed it the start position to anchor the selection.
-        const zrender = chartRef.current?.getZr();
+        const zrender = gestureChart?.getZr();
 
         if (zrender && startRef.current) {
           zrender.trigger(
@@ -247,7 +272,7 @@ function useTouchBrush({
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      if (!startRef.current || activeRef.current) {
+      if (!startRef.current || active) {
         return;
       }
 
@@ -259,15 +284,15 @@ function useTouchBrush({
     const onPointerEnd = () => {
       cancel();
 
-      if (activeRef.current) {
-        activeRef.current = false;
+      if (active) {
+        active = false;
 
         // ECharts processes pointerup synchronously through its DOM handler
         // chain (zrender pointerup → mouseup → brush end). All of this runs
         // in the current microtask before any setTimeout(0) callback fires,
         // so deferring by one macrotask is enough to guarantee brushEnd has
         // already completed.
-        setTimeout(disableBrush, 0);
+        deferDisableBrush();
       }
     };
 
@@ -275,7 +300,7 @@ function useTouchBrush({
     // Must be non-passive to allow preventDefault(). Before the long-press
     // fires, touchmove is not prevented and the browser scrolls normally.
     const onTouchMove = (e: TouchEvent) => {
-      if (activeRef.current) {
+      if (active) {
         e.preventDefault();
       }
     };
@@ -291,6 +316,10 @@ function useTouchBrush({
     return () => {
       cancel();
       removeListeners();
+      containerEl.removeEventListener("touchmove", onTouchMove);
+
+      clearTimeout(disableTimer);
+      disableChartBrush(gestureChart);
 
       containerEl.style.setProperty("-webkit-tap-highlight-color", "none");
       svg?.style.setProperty("user-select", "none");

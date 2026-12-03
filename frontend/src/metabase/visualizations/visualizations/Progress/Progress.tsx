@@ -4,7 +4,7 @@ import { type MouseEvent, useCallback, useEffect, useRef } from "react";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
-import { Flex, Icon } from "metabase/ui";
+import { Box, Flex, Icon } from "metabase/ui";
 import { assignLazily } from "metabase/utils/merge-lazily";
 import { checkNotNull } from "metabase/utils/types";
 import { formatValue } from "metabase/value-formatting";
@@ -52,7 +52,13 @@ function ProgressComponent(props: VisualizationProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const labelRef = useRef<HTMLDivElement>(null);
   const pointerRef = useRef<HTMLDivElement>(null);
-  const barRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement | HTMLButtonElement>(null);
+  const setBarRef = useCallback(
+    (element: HTMLDivElement | HTMLButtonElement | null) => {
+      barRef.current = element;
+    },
+    [],
+  );
 
   const valueField = settings["progress.value"];
   const column = findProgressColumn(cols, valueField);
@@ -80,12 +86,23 @@ function ProgressComponent(props: VisualizationProps) {
 
   const barMessage = getProgressMessage(metrics);
 
-  const isClickable = onVisualizationClick != null;
+  const clickContext = { value, column, settings };
+  const isClickable =
+    onVisualizationClick != null && visualizationIsClickable(clickContext);
 
   const columnSettings = column && settings.column && settings.column(column);
+  const valueLabel = hasValidValue
+    ? formatValue(value, columnSettings)
+    : t`No data`;
 
-  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
-    const clickData = { value, column, settings, event: event.nativeEvent };
+  const handleClick = (
+    event: MouseEvent<HTMLDivElement | HTMLButtonElement>,
+  ) => {
+    const clickData = {
+      ...clickContext,
+      event: event.nativeEvent,
+      ...(event.detail === 0 && { element: event.currentTarget }),
+    };
     if (onVisualizationClick && visualizationIsClickable(clickData)) {
       onVisualizationClick(clickData);
     }
@@ -178,7 +195,7 @@ function ProgressComponent(props: VisualizationProps) {
           style={{ height: 20 }}
         >
           <div ref={labelRef} style={{ position: "absolute" }}>
-            {hasValidValue ? formatValue(value, columnSettings) : t`No data`}
+            {valueLabel}
           </div>
         </div>
         <div className={CS.relative} style={{ height: 10, marginBottom: 5 }}>
@@ -196,26 +213,33 @@ function ProgressComponent(props: VisualizationProps) {
             }}
           />
         </div>
-        <div
-          ref={barRef}
+        <Box
+          component={isClickable ? "button" : "div"}
+          ref={setBarRef}
+          type={isClickable ? "button" : undefined}
+          aria-label={
+            isClickable ? t`Explore progress: ${String(valueLabel)}` : undefined
+          }
           className={cx(CS.relative, { [CS.cursorPointer]: isClickable })}
           style={{
             backgroundColor: restColor,
             borderRadius: BORDER_RADIUS,
             overflow: "hidden",
+            padding: 0,
           }}
           data-testid="progress-bar"
-          onClick={handleClick}
+          onClick={isClickable ? handleClick : undefined}
         >
-          <div
+          <span
             style={{
+              display: "block",
               backgroundColor: progressColor,
               width: barPercent * 100 + "%",
               height: "100%",
             }}
           />
           {barMessage && (
-            <div
+            <span
               className={cx(
                 CS.flex,
                 CS.alignCenter,
@@ -227,10 +251,10 @@ function ProgressComponent(props: VisualizationProps) {
               )}
             >
               <IconWithBorder />
-              <div className={CS.pl2}>{barMessage}</div>
-            </div>
+              <span className={CS.pl2}>{barMessage}</span>
+            </span>
           )}
-        </div>
+        </Box>
         <div className={CS.mt1}>
           <span className={CS.floatLeft}>0</span>
           <Flex className={CS.floatRight} align="center" gap="xs">
@@ -275,6 +299,7 @@ function computeBarHeight({
 export function IconWithBorder() {
   return (
     <Flex
+      component="span"
       align="center"
       justify="center"
       bdrs="99px"

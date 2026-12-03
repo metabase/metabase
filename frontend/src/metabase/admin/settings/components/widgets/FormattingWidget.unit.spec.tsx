@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   findRequests,
@@ -106,6 +107,20 @@ describe("FormattingWidget", () => {
     expect(
       within(currencyStyleWidget).queryByLabelText(/Local symbol/),
     ).not.toBeInTheDocument();
+  });
+
+  it("returns to the saved date formatting when an update fails", async () => {
+    await setup();
+    fetchMock.modifyRoute("update-setting", { response: { status: 500 } });
+    const abbreviate = screen.getByRole("switch");
+    expect(abbreviate).not.toBeChecked();
+
+    await userEvent.click(abbreviate);
+
+    expect(
+      await screen.findByText("Error saving custom-formatting"),
+    ).toBeVisible();
+    expect(abbreviate).not.toBeChecked();
   });
 
   it("should save the instance currency position", async () => {

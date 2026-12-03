@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import { getCollectionIcon } from "metabase/common/collections/utils";
@@ -54,24 +54,9 @@ export function getIncrementalWarning(
   return undefined;
 }
 
-function areTransformWarningsEqual(
-  a: Map<number, string>,
-  b: Map<number, string>,
-): boolean {
-  if (a.size !== b.size) {
-    return false;
-  }
-  for (const [key, value] of a) {
-    if (b.get(key) !== value) {
-      return false;
-    }
-  }
-  return true;
-}
-
 export function useGetTransformWarnings(transforms: Transform[] | undefined) {
   const getMetadataProvider = useMetadataProviderFactory();
-  const computedWarningsByTransformId = useMemo(() => {
+  return useMemo(() => {
     const warnings = new Map<number, string>();
     for (const transform of transforms ?? []) {
       const warning = getIncrementalWarning(transform, getMetadataProvider);
@@ -81,24 +66,6 @@ export function useGetTransformWarnings(transforms: Transform[] | undefined) {
     }
     return warnings;
   }, [transforms, getMetadataProvider]);
-
-  // Reuse the previous Map reference when the content is unchanged so that
-  // `columnDefs` (and therefore the TanStack TreeTable's column model) stays
-  // stable across `metadata` reference churn. Without this, fetching a single
-  // collection (e.g. opening the edit-collection modal) recomputes `metadata`,
-  // which propagates a new column reference, remounts row cells, and closes
-  // any open row menu.
-  const warningsRef = useRef(computedWarningsByTransformId);
-  if (
-    warningsRef.current !== computedWarningsByTransformId &&
-    !areTransformWarningsEqual(
-      warningsRef.current,
-      computedWarningsByTransformId,
-    )
-  ) {
-    warningsRef.current = computedWarningsByTransformId;
-  }
-  return warningsRef.current;
 }
 
 export function buildTreeData(

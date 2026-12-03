@@ -288,6 +288,7 @@ export type DataGridSelection = {
   isCellSelected: (cell: Cell<any, any>) => boolean;
   isCellFocused: (cell: Cell<any, any>) => boolean;
   isRowSelected: (rowId: string) => boolean;
+  selectFromKeyboard: (cell: CellId, origin: CellId, extend: boolean) => void;
   handlers: {
     handleCellMouseDown: (
       e: React.MouseEvent<HTMLElement>,
@@ -340,6 +341,7 @@ export interface DataGridInstance<TData> {
   datasetIndexAttributeName: string;
   rowMeasureRef: (element: Element | null) => void;
   scrollTo: (destinations: ScrollToDestinations) => void;
+  resizeColumn: (columnId: string, width: number) => void;
   onHeaderCellClick?: (
     event: React.MouseEvent<HTMLDivElement>,
     columnId?: string,

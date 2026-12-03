@@ -1,6 +1,7 @@
 /* istanbul ignore file */
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import type { ComponentType, PropsWithChildren } from "react";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
@@ -104,6 +105,7 @@ type SetupOpts = {
   };
   pulseListDelay?: number;
   recipients?: UserListResult[];
+  DashboardWrapper?: ComponentType<PropsWithChildren<{ dashboard: Dashboard }>>;
 };
 
 export function setup({
@@ -122,6 +124,7 @@ export function setup({
   currentUser,
   pulseListDelay = 0,
   recipients = [user],
+  DashboardWrapper = ({ children }) => children,
 }: SetupOpts = {}) {
   const dashboard = createMockDashboard({
     dashcards,
@@ -210,7 +213,9 @@ export function setup({
 
   renderWithProviders(
     <MockDashboardContext dashboard={dashboard} setSharing={setSharing}>
-      <DashboardSubscriptionsSidebar />
+      <DashboardWrapper dashboard={dashboard}>
+        <DashboardSubscriptionsSidebar />
+      </DashboardWrapper>
     </MockDashboardContext>,
     {
       storeInitialState: createMockState({

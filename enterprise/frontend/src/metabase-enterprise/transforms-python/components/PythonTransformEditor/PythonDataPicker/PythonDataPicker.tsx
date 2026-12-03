@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "ttag";
+import { isEqual } from "underscore";
 
 import { skipToken, useListTablesQuery } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -32,6 +33,18 @@ type PythonDataPickerProps = {
   ) => void;
 };
 
+type SelectionRow = TableSelection & { rowId: number };
+
+function buildSelectionRows(
+  tables: PythonTransformTableAliases | undefined,
+  firstRowId: number,
+): SelectionRow[] {
+  return getInitialTableSelections(tables).map((selection, index) => ({
+    ...selection,
+    rowId: firstRowId + index,
+  }));
+}
+
 export function PythonDataPicker({
   database,
   disabled,
@@ -39,13 +52,22 @@ export function PythonDataPicker({
   readOnly,
   onChange,
 }: PythonDataPickerProps) {
-  const [tableSelections, setTableSelections] = useState<TableSelection[]>(
-    getInitialTableSelections(tables),
+  const [tableSelections, setTableSelections] = useState(() =>
+    buildSelectionRows(tables, 0),
   );
+  const nextRowId = useRef(tableSelections.length);
+  const lastSynced = useRef({ database, tables });
 
   useEffect(() => {
-    setTableSelections(getInitialTableSelections(tables));
-  }, [tables]);
+    const previous = lastSynced.current;
+    if (database === previous.database && isEqual(tables, previous.tables)) {
+      return;
+    }
+    lastSynced.current = { database, tables };
+    const rows = buildSelectionRows(tables, nextRowId.current);
+    nextRowId.current += rows.length;
+    setTableSelections(rows);
+  }, [database, tables]);
 
   const {
     data: tablesData,
@@ -67,6 +89,8 @@ export function PythonDataPicker({
         selections,
         tablesData ?? [],
       );
+      // The parent echoes complete entries but does not own unfinished rows.
+      lastSynced.current = { database, tables: tableAliases };
       onChange(database, tableAliases, tablesData ?? []);
     }
   };
@@ -86,7 +110,10 @@ export function PythonDataPicker({
     selection: TableSelection,
   ) => {
     const newSelections = Array.from(tableSelections);
-    newSelections[selectionIndex] = selection;
+    newSelections[selectionIndex] = {
+      ...newSelections[selectionIndex],
+      ...selection,
+    };
     setTableSelections(newSelections);
     handleChange(newSelections);
   };
@@ -97,6 +124,7 @@ export function PythonDataPicker({
       {
         tableId: undefined,
         alias: "",
+        rowId: nextRowId.current++,
       },
     ]);
   };
@@ -104,7 +132,11 @@ export function PythonDataPicker({
   const handleRemoveTable = (selectionIndex: number) => {
     const newSelections = Array.from(tableSelections);
     newSelections.splice(selectionIndex, 1);
-    setTableSelections(newSelections);
+    setTableSelections(
+      newSelections.length > 0
+        ? newSelections
+        : buildSelectionRows(undefined, nextRowId.current++),
+    );
     handleChange(newSelections);
   };
 
@@ -131,7 +163,7 @@ export function PythonDataPicker({
           <Stack gap="lg">
             {tableSelections.map((selection, index) => (
               <SelectionInput
-                key={index}
+                key={selection.rowId}
                 selection={selection}
                 database={database}
                 tables={tables}

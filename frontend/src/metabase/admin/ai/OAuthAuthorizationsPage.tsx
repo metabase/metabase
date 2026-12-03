@@ -242,7 +242,7 @@ function AuthorizationsTable({
           <Box p="xxl" ta="center" data-testid="oauth-authorizations-empty">
             <EmptyState
               title={t`No events`}
-              illustrationElement={<img src={NoResults} />}
+              illustrationElement={<img src={NoResults} alt="" />}
               spacing="sm"
             />
           </Box>

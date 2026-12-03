@@ -13,6 +13,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  fireEvent,
   renderWithProviders,
   screen,
   waitFor,
@@ -226,6 +227,29 @@ describe("CommandSuggestion", () => {
     expect(command).toHaveBeenCalledWith({
       embedItem: true,
       entityId: 2,
+      model: "card",
+    });
+  });
+
+  it("does not keep an old result index when a new search returns the same number of charts", async () => {
+    const { command, pressKey } = setup({ query: "Ord" });
+    const secondChart = await screen.findByRole("option", {
+      name: /Orders by category/,
+    });
+    pressKey("ArrowDown");
+    expect(secondChart).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "test-input" }), {
+      target: { value: "account" },
+    });
+    const firstNewChart = await screen.findByRole("option", {
+      name: /Total accounts/,
+    });
+    expect(firstNewChart).toHaveAttribute("aria-selected", "true");
+    pressKey("Enter");
+    expect(command).toHaveBeenCalledWith({
+      embedItem: true,
+      entityId: 3,
       model: "card",
     });
   });

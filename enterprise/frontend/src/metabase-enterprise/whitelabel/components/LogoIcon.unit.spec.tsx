@@ -164,6 +164,23 @@ describe("LogoIcon", () => {
     expect(svg).toHaveAttribute("height", "48");
   });
 
+  it("updates the size of the loaded logo without downloading it again", async () => {
+    const url = "https://example.com/resizable-logo.svg";
+    fetchMock.get(url, 404);
+    const { rerender } = setup(
+      { width: 32, height: 16 },
+      { "application-logo-url": url },
+    );
+
+    const logo = await screen.findByRole("img");
+    expect(logo).toHaveAttribute("width", "32");
+    rerender(<LogoIcon width={64} height={48} />);
+
+    expect(logo).toHaveAttribute("width", "64");
+    expect(logo).toHaveAttribute("height", "48");
+    expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
+  });
+
   it("should apply textMetabaseBrand when not dark and the logo is the default", () => {
     fetchMock.get("http://localhost//app/assets/img/logo.svg", 404);
     setup({}, { "application-logo-url": "app/assets/img/logo.svg" });

@@ -1,5 +1,13 @@
 import type { Row } from "@tanstack/react-table";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLatest } from "react-use";
 import { t } from "ttag";
 
@@ -48,6 +56,7 @@ import {
 import type { ColorName } from "metabase/ui/colors/types";
 import * as Urls from "metabase/urls";
 import { getUserName } from "metabase/utils/user";
+import type { Transform, TransformId } from "metabase-types/api";
 
 import { CollectionRowMenu } from "./CollectionRowMenu";
 import { CreateTransformMenu } from "./CreateTransformMenu";
@@ -66,6 +75,13 @@ import {
   getRemoteSyncChangesTarget,
   useGetTransformWarnings,
 } from "./utils";
+
+const TransformCellsContext = createContext<{
+  transforms: Transform[] | undefined;
+  warningsByTransformId: ReadonlyMap<TransformId, string>;
+  hasPythonTransformsFeature: boolean;
+  onOpenModal: (modal: TransformsFolderModalState) => void;
+} | null>(null);
 
 const getNodeId = (node: TreeNode) => node.id;
 const getSubRows = (node: TreeNode) => node.children;
@@ -166,6 +182,15 @@ export const TransformListPage = () => {
   );
 
   const warningsByTransformId = useGetTransformWarnings(transforms);
+  const cellsContext = useMemo(
+    () => ({
+      transforms,
+      warningsByTransformId,
+      hasPythonTransformsFeature,
+      onOpenModal: setCollectionModal,
+    }),
+    [transforms, warningsByTransformId, hasPythonTransformsFeature],
+  );
 
   const treeData = useMemo(() => {
     const data = buildTreeData(collections, transforms);
@@ -200,6 +225,7 @@ export const TransformListPage = () => {
     [targetCollectionId, targetCollection],
   );
 
+  // Keep cell types stable so refreshing the list does not remount an open menu.
   const columnDefs = useMemo<TreeTableColumnDef<TreeNode>[]>(() => {
     return [
       {
@@ -209,12 +235,7 @@ export const TransformListPage = () => {
         minWidth: 280,
         maxAutoWidth: 800,
         enableSorting: true,
-        cell: ({ row }) =>
-          getNameCell({
-            row,
-            hasPythonTransformsFeature,
-            warningsByTransformId,
-          }),
+        cell: ({ row }) => <TransformNameCell row={row} />,
       },
       {
         id: "owner",
@@ -278,17 +299,10 @@ export const TransformListPage = () => {
         header: "",
         width: 48,
         enableSorting: false,
-        cell: ({ row }) =>
-          isCollectionNode(row.original) ? (
-            <CollectionRowMenu
-              folder={row.original}
-              transforms={getFolderTransforms(row.original, transforms ?? [])}
-              onOpenModal={setCollectionModal}
-            />
-          ) : null,
+        cell: ({ row }) => <TransformActionsCell row={row} />,
       },
     ];
-  }, [hasPythonTransformsFeature, warningsByTransformId, transforms]);
+  }, []);
 
   const treeTableInstance = useTreeTableInstance({
     data: treeData,
@@ -357,16 +371,18 @@ export const TransformListPage = () => {
           {isLoading ? (
             <TreeTableSkeleton columnWidths={[0.35, 0.15, 0.15, 0.2, 0.05]} />
           ) : (
-            <TreeTable
-              instance={treeTableInstance}
-              emptyState={
-                emptyMessage ? <ListEmptyState label={emptyMessage} /> : null
-              }
-              onRowClick={handleRowClick}
-              isRowDisabled={isRowDisabled}
-              renderRowLink={renderRowLink}
-              classNames={{ rowDisabled: S.rowDisabled }}
-            />
+            <TransformCellsContext.Provider value={cellsContext}>
+              <TreeTable
+                instance={treeTableInstance}
+                emptyState={
+                  emptyMessage ? <ListEmptyState label={emptyMessage} /> : null
+                }
+                onRowClick={handleRowClick}
+                isRowDisabled={isRowDisabled}
+                renderRowLink={renderRowLink}
+                classNames={{ rowDisabled: S.rowDisabled }}
+              />
+            </TransformCellsContext.Provider>
           )}
         </Card>
       </Stack>
@@ -386,15 +402,26 @@ export const TransformListPage = () => {
   );
 };
 
-function getNameCell({
-  row,
-  hasPythonTransformsFeature,
-  warningsByTransformId,
-}: {
-  row: Row<TreeNode>;
-  hasPythonTransformsFeature: boolean;
-  warningsByTransformId: Map<number, string>;
-}) {
+function TransformActionsCell({ row }: { row: Row<TreeNode> }) {
+  const cellsContext = useContext(TransformCellsContext);
+  if (!cellsContext || !isCollectionNode(row.original)) {
+    return null;
+  }
+
+  return (
+    <CollectionRowMenu
+      folder={row.original}
+      transforms={getFolderTransforms(
+        row.original,
+        cellsContext.transforms ?? [],
+      )}
+      onOpenModal={cellsContext.onOpenModal}
+    />
+  );
+}
+
+function TransformNameCell({ row }: { row: Row<TreeNode> }) {
+  const cellsContext = useContext(TransformCellsContext);
   const getTooltipProps = (message: string | undefined) => {
     if (!message) {
       return undefined;
@@ -415,13 +442,14 @@ function getNameCell({
     }
 
     if (row.original.transformId) {
-      return warningsByTransformId.get(row.original.transformId);
+      return cellsContext?.warningsByTransformId.get(row.original.transformId);
     }
     return undefined;
   };
 
   const isLibraryWithoutFeature =
-    row.original.nodeType === "library" && !hasPythonTransformsFeature;
+    row.original.nodeType === "library" &&
+    !cellsContext?.hasPythonTransformsFeature;
 
   const hasWarning = !!getWarningMessage();
   const iconColor = hasWarning

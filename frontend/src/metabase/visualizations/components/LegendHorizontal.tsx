@@ -8,6 +8,7 @@ import LegendS from "./Legend.module.css";
 import { LegendItem } from "./LegendItem";
 import { LegendOverflow } from "./LegendVertical";
 import { MIN_VISIBLE_COUNT } from "./legend/constants";
+import { keyLegendTitles } from "./legend/key-legend-titles";
 import type { LegendProps } from "./types";
 
 type LegendHorizontalProps = LegendProps & {
@@ -46,58 +47,60 @@ export function LegendHorizontal({
       })}
       ref={containerRef}
     >
-      {titles.slice(0, visibleCount).map((title, index) => {
-        const isMuted = hovered?.index != null && index !== hovered.index;
-        const isVisible = !hiddenIndices.includes(index);
+      {keyLegendTitles(titles.slice(0, visibleCount)).map(
+        ({ title, key }, index) => {
+          const isMuted = hovered?.index != null && index !== hovered.index;
+          const isVisible = !hiddenIndices.includes(index);
 
-        const handleMouseEnter = () => {
-          onHoverChange?.({
-            index,
-            element: legendItemRefs.current[index] ?? undefined,
-          });
-        };
+          const handleMouseEnter = () => {
+            onHoverChange?.({
+              index,
+              element: legendItemRefs.current[index] ?? undefined,
+            });
+          };
 
-        const handleMouseLeave = () => {
-          onHoverChange?.(null);
-        };
+          const handleMouseLeave = () => {
+            onHoverChange?.(null);
+          };
 
-        return (
-          <li
-            key={index}
-            ref={(element) => {
-              itemRefs.current[index] = element;
-            }}
-            className={itemClassName}
-            data-testid={`legend-item-${title}`}
-            aria-current={hovered ? !isMuted : undefined}
-          >
-            <LegendItem
-              ref={(legendItem) => {
-                legendItemRefs.current[index] = legendItem;
+          return (
+            <li
+              key={key}
+              ref={(element) => {
+                itemRefs.current[index] = element;
               }}
-              title={title}
-              color={colors[index % colors.length]}
-              isMuted={isMuted}
-              isVisible={isVisible}
-              showTooltip={false}
-              onMouseEnter={() => {
-                if (isVisible) {
-                  handleMouseEnter();
-                }
-              }}
-              onMouseLeave={handleMouseLeave}
-              onToggleSeriesVisibility={(event) => {
-                if (isVisible) {
-                  handleMouseLeave();
-                } else {
-                  handleMouseEnter();
-                }
-                onToggleSeriesVisibility?.(event, index);
-              }}
-            />
-          </li>
-        );
-      })}
+              className={itemClassName}
+              data-testid={`legend-item-${title}`}
+              aria-current={hovered ? !isMuted : undefined}
+            >
+              <LegendItem
+                ref={(legendItem) => {
+                  legendItemRefs.current[index] = legendItem;
+                }}
+                title={title}
+                color={colors[index % colors.length]}
+                isMuted={isMuted}
+                isVisible={isVisible}
+                showTooltip={false}
+                onMouseEnter={() => {
+                  if (isVisible) {
+                    handleMouseEnter();
+                  }
+                }}
+                onMouseLeave={handleMouseLeave}
+                onToggleSeriesVisibility={(event) => {
+                  if (isVisible) {
+                    handleMouseLeave();
+                  } else {
+                    handleMouseEnter();
+                  }
+                  onToggleSeriesVisibility?.(event, index);
+                }}
+              />
+            </li>
+          );
+        },
+      )}
       {visibleCount < titles.length && (
         <LegendOverflow
           titles={titles}

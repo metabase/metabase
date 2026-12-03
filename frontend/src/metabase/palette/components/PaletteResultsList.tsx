@@ -13,6 +13,7 @@ import {
   cloneElement,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
 } from "react";
 
@@ -35,14 +36,14 @@ interface PaletteResultListProps {
 }
 
 export const PaletteResultList = (props: PaletteResultListProps) => {
-  const { liveSearchTerm } = props;
+  const { liveSearchTerm, items } = props;
   const activeRef = useRef<HTMLDivElement>(null);
   const parentRef = useRef<HTMLDivElement>(null);
 
-  // store a ref to all items so we do not have to pass
-  // them as a dependency when setting up event listeners.
-  const itemsRef = useRef(props.items);
-  itemsRef.current = props.items;
+  const itemsRef = useRef(items);
+  useLayoutEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const hasUserInteractedRef = useRef(false);
 

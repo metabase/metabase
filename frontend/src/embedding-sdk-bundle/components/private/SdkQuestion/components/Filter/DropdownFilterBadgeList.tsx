@@ -3,6 +3,7 @@ import { useDisclosure } from "@mantine/hooks";
 import { useLocale } from "metabase/common/hooks";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
+import { useStableClauseKeys } from "metabase/querying/common/use-stable-clause-keys";
 import { Group, Popover } from "metabase/ui";
 
 import { BadgeListItem } from "../util/BadgeList/BadgeListItem";
@@ -50,12 +51,13 @@ export const DropdownFilterBadgeList = ({
   withColumnItemIcon,
 }: FilterProps) => {
   const filterItems = useFilterData();
+  const keys = useStableClauseKeys(filterItems.map(({ filter }) => filter));
 
   return (
     <Group gap="sm">
       {filterItems.map((item, index) => (
         <DropdownFilterBadgeListContent
-          key={`${item.name}/${index}`}
+          key={keys[index]}
           item={item}
           withColumnItemIcon={withColumnItemIcon}
         />

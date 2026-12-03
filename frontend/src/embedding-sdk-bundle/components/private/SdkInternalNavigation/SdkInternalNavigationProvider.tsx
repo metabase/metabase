@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { match } from "ts-pattern";
@@ -83,6 +84,12 @@ const SdkInternalNavigationProviderInner = ({
   keepChildrenMounted = false,
 }: Props) => {
   const [stack, setStack] = useState<SdkInternalNavigationStackEntry[]>([]);
+  const stackRef = useRef(stack);
+  const commitStack = useCallback((next: SdkInternalNavigationStackEntry[]) => {
+    // Multiple navigation actions can be batched into one render.
+    stackRef.current = next;
+    setStack(next);
+  }, []);
   const dispatch = useSdkDispatch();
   const currentDashboard = useSelector(getDashboardComplete);
   const selectedTabId = useSelector(getSelectedTabId);
@@ -114,48 +121,43 @@ const SdkInternalNavigationProviderInner = ({
       if (entry.type === "dashboard") {
         dispatch(setInitialDashboardTabId(entry.tabId ?? null));
       }
-      const navigationId = uuid();
-      setStack((prev) => {
-        const top = prev.at(-1);
-        // Capture the live selected tab onto the outgoing dashboard entry so
-        // that popping back restores the tab the user was actually viewing
-        // (which may differ from the tab the entry was opened on).
-        const updated =
-          top?.type === "dashboard"
-            ? [
-                ...prev.slice(0, -1),
-                { ...top, tabId: selectedTabId ?? top.tabId },
-              ]
-            : prev;
-        return [...updated, { ...entry, navigationId }];
-      });
+      const previous = stackRef.current;
+      const top = previous.at(-1);
+      // Preserve the tab the user was viewing before navigating away.
+      const updated =
+        top?.type === "dashboard"
+          ? [
+              ...previous.slice(0, -1),
+              { ...top, tabId: selectedTabId ?? top.tabId },
+            ]
+          : previous;
+      commitStack([...updated, { ...entry, navigationId: uuid() }]);
     },
-    [dispatch, currentDashboard, selectedTabId],
+    [commitStack, dispatch, currentDashboard, selectedTabId],
   );
 
   const pop = useCallback(() => {
-    setStack((prev) => {
-      const poppedEntry = prev.at(-1);
-      // Call onPop for placeholder entries that require special logic
-      if (poppedEntry && "onPop" in poppedEntry && poppedEntry.onPop) {
-        poppedEntry.onPop();
-      }
-      const next = prev.slice(0, -1);
-      const newTop = next.at(-1);
-      if (newTop?.type === "dashboard") {
-        // Seed the initial tab so the re-mounted dashboard lands on the tab
-        // the user was last viewing instead of defaulting to the first tab.
-        dispatch(setInitialDashboardTabId(newTop.tabId ?? null));
-      }
-      return next;
-    });
-  }, [dispatch]);
+    const previous = stackRef.current;
+    const poppedEntry = previous.at(-1);
+    if (!poppedEntry) {
+      return;
+    }
+
+    const next = previous.slice(0, -1);
+    const newTop = next.at(-1);
+    if (newTop?.type === "dashboard") {
+      // Seed the initial tab before the dashboard mounts again.
+      dispatch(setInitialDashboardTabId(newTop.tabId ?? null));
+    }
+    commitStack(next);
+    poppedEntry.onPop?.();
+  }, [commitStack, dispatch]);
 
   // Initialize the stack with a dashboard entry (called by dashboard components when the dashboard loads and we have the name)
   const initWithDashboard = useCallback(
     (dashboard: { id: SdkDashboardId; name: string }) => {
-      if (stack.length === 0) {
-        setStack([
+      if (stackRef.current.length === 0) {
+        commitStack([
           {
             type: "dashboard",
             id: dashboard.id,
@@ -165,7 +167,7 @@ const SdkInternalNavigationProviderInner = ({
         ]);
       }
     },
-    [stack.length],
+    [commitStack],
   );
 
   // "Virtual" entries are entries that are rendered by the previous entity (ie: drills, new question from dashboard)

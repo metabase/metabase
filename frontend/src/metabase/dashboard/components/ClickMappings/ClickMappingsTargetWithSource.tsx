@@ -2,7 +2,7 @@ import cx from "classnames";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
-import { Icon } from "metabase/ui";
+import { Icon, UnstyledButton } from "metabase/ui";
 import type { ClickBehavior } from "metabase-types/api";
 
 import type { SourceType, TargetItem } from "./types";
@@ -91,14 +91,16 @@ export function ClickMappingsTargetWithSource({
             {targetName}
           </div>
         </div>
-        <div
-          className={cx(CS.cursorPointer, CS.mlAuto)}
+        <UnstyledButton
+          type="button"
+          className={CS.mlAuto}
+          aria-label={name ? t`Remove mapping for ${name}` : t`Remove mapping`}
           onClick={() =>
             updateSettings(removeParameterMapping(clickBehavior, id))
           }
         >
           <Icon name="close" size={12} />
-        </div>
+        </UnstyledButton>
       </div>
     </div>
   );

@@ -57,7 +57,8 @@ const getIsTruncated = (
 export const useAreAnyTruncated = <E extends Element>({
   disabled = false,
   ignoreHeightTruncation = false,
-}: UseIsTruncatedProps = {}) => {
+  elementsKey,
+}: UseIsTruncatedProps & { elementsKey?: string } = {}) => {
   const ref = useRef(new Map<string, E>());
   const [truncationStatusByKey, setTruncationStatusByKey] = useState<
     Map<string, boolean>
@@ -65,6 +66,9 @@ export const useAreAnyTruncated = <E extends Element>({
 
   useLayoutEffect(() => {
     const elementsMap = ref.current;
+    setTruncationStatusByKey((statuses) =>
+      statuses.size ? new Map<string, boolean>() : statuses,
+    );
 
     if (!elementsMap.size || disabled) {
       return;
@@ -95,7 +99,7 @@ export const useAreAnyTruncated = <E extends Element>({
     return () => {
       unsubscribeFns.forEach((fn) => fn());
     };
-  }, [disabled, ignoreHeightTruncation]);
+  }, [disabled, elementsKey, ignoreHeightTruncation]);
 
   const areAnyTruncated = [...truncationStatusByKey.values()].some(Boolean);
   return { areAnyTruncated, ref };

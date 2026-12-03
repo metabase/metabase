@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { useMetricDefinition } from "metabase/metrics/common/hooks";
 import type { MetricDimension, MetricId } from "metabase-types/api/metric";
@@ -19,7 +19,7 @@ export function useMetricDimensionCards(
     () => (definition ? getOverviewDimensions(definition, dimensions) : []),
     [definition, dimensions],
   );
-  const visibility = useVisibleDimensions(allDimensions, metricId);
+  const visibility = useVisibleDimensions(allDimensions);
 
   return {
     ...visibility,
@@ -28,15 +28,8 @@ export function useMetricDimensionCards(
   };
 }
 
-export function useVisibleDimensions(
-  dimensions: OverviewDimension[],
-  metricId: MetricId,
-) {
+export function useVisibleDimensions(dimensions: OverviewDimension[]) {
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
-
-  useEffect(() => {
-    setVisibleCount(INITIAL_VISIBLE_COUNT);
-  }, [metricId]);
 
   const visibleCards = useMemo(
     () => dimensions.slice(0, visibleCount),

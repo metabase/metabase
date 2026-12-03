@@ -83,6 +83,11 @@
   background-color: var(--mb-color-text-secondary);
 }
 
+.resizeHandle:focus-visible {
+  opacity: 1;
+  background-color: var(--mb-color-core-brand);
+}
+
 .flexContainer.resizing {
   user-select: none;
 }

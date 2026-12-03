@@ -66,8 +66,8 @@ export const Comments = ({
   const [activeTab, setActiveTab] = useState<SidesheetTab | null>("open");
   const [, setNewComment] = useState<DocumentContent>();
   const {
-    data: commentsData,
-    isLoading,
+    currentData: commentsData,
+    isFetching,
     error,
   } = useListCommentsQuery(getListCommentsQuery(commentTarget));
   const comments = commentsData?.comments;
@@ -180,8 +180,14 @@ export const Comments = ({
     }
   };
 
-  if (isLoading || error) {
-    return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
+  const isLoadingCurrentComments = isFetching && commentsData == null;
+  if (isLoadingCurrentComments || error) {
+    return (
+      <LoadingAndErrorWrapper
+        loading={isLoadingCurrentComments}
+        error={error}
+      />
+    );
   }
 
   return (

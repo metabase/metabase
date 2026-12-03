@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+
 import {
   setupSegmentsEndpoints,
   setupTableEndpoints,
@@ -39,6 +41,20 @@ function setup({ segmentId = SEGMENT.id } = {}) {
 }
 
 describe("SegmentDetailContainer", () => {
+  it("opens and closes the segment formula from the keyboard", async () => {
+    setup();
+
+    const toggle = await screen.findByRole("button", {
+      name: "View the segment formula",
+      expanded: false,
+    });
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await userEvent.keyboard("[Space]");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("shows the segment named by the route param", async () => {
     setup();
 

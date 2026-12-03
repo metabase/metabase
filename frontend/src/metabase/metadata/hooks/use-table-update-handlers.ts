@@ -67,15 +67,16 @@ export function useTableUpdateHandlers({
 
     if (error) {
       sendErrorToast(t`Failed to update field order`);
-    } else {
-      sendSuccessToast(t`Field order updated`, async () => {
-        const { error } = await updateTable({
-          id: table.id,
-          field_order: table.field_order,
-        });
-        sendUndoToast(error);
-      });
+      return false;
     }
+    sendSuccessToast(t`Field order updated`, async () => {
+      const { error } = await updateTable({
+        id: table.id,
+        field_order: table.field_order,
+      });
+      sendUndoToast(error);
+    });
+    return true;
   };
 
   const handleCustomFieldOrderChange = async (fieldOrder: FieldId[]) => {

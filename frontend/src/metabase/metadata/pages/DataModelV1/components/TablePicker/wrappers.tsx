@@ -6,9 +6,17 @@ import * as Urls from "metabase/urls";
 import { TablePicker } from "./components";
 import type { ChangeOptions, TreePath } from "./types";
 
-export function RouterTablePicker(props: TreePath) {
+export function RouterTablePicker({
+  databaseId,
+  schemaName,
+  tableId,
+}: TreePath) {
   const navigate = useNavigate();
-  const [value, setValue] = useState(props);
+  const [value, setValue] = useState<TreePath>({
+    databaseId,
+    schemaName,
+    tableId,
+  });
   const location = useLocation();
   const isSegments = location.pathname?.startsWith("/admin/datamodel/segment");
 
@@ -18,7 +26,7 @@ export function RouterTablePicker(props: TreePath) {
 
       // Update URL only when either opening a table or no table has been opened yet.
       // We want to keep user looking at a table when navigating databases/schemas.
-      const canUpdateUrl = value.tableId != null || props.tableId == null;
+      const canUpdateUrl = value.tableId != null || tableId == null;
 
       if (canUpdateUrl) {
         if (options?.isAutomatic) {
@@ -31,12 +39,12 @@ export function RouterTablePicker(props: TreePath) {
         }
       }
     },
-    [isSegments, props, navigate],
+    [isSegments, navigate, tableId],
   );
 
   useEffect(() => {
-    setValue(props);
-  }, [props]);
+    setValue({ databaseId, schemaName, tableId });
+  }, [databaseId, schemaName, tableId]);
 
   return <TablePicker path={value} onChange={onChange} />;
 }

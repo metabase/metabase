@@ -29,8 +29,8 @@ export const pickDatabaseTables: CliStepMethod = async (state) => {
           headers: { "content-type": "application/json", cookie },
         });
 
-        const schemas: string[] = await res.json();
         await propagateErrorResponse(res);
+        const schemas: string[] = await res.json();
 
         if (schemas.length === 0) {
           throw new Error("Your database does not have any schemas.");

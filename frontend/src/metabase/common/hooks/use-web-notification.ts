@@ -23,26 +23,29 @@ export function useWebNotification() {
       icon: favicon32Image,
     });
 
-    const closeNotification = (e: Event) => {
-      e.preventDefault();
+    const focusWindow = (event: Event) => {
+      event.preventDefault();
+      window.focus();
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("beforeunload", closeNotification);
+      document.removeEventListener("visibilitychange", closeNotification);
+      notification.removeEventListener("close", cleanup);
+      notification.removeEventListener("error", cleanup);
+      notification.removeEventListener("click", focusWindow);
+    };
+
+    const closeNotification = () => {
+      cleanup();
       notification.close();
     };
 
-    notification.addEventListener("click", (e) => {
-      e.preventDefault();
-      window.focus();
-    });
-
+    notification.addEventListener("click", focusWindow);
+    notification.addEventListener("close", cleanup);
+    notification.addEventListener("error", cleanup);
     window.addEventListener("beforeunload", closeNotification);
-
-    document.addEventListener(
-      "visibilitychange",
-      (e) => {
-        closeNotification(e);
-        window.removeEventListener("beforeunload", closeNotification);
-      },
-      { once: true },
-    );
+    document.addEventListener("visibilitychange", closeNotification);
   }, []);
 
   return { requestPermission, showNotification };

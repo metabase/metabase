@@ -12,7 +12,14 @@ export const InternalLink = ({
 } & React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
   if (onInternalLinkClick) {
     return (
-      <a {...rest} onClick={() => onInternalLinkClick(href)}>
+      <a
+        {...rest}
+        href={href}
+        onClick={(event) => {
+          event.preventDefault();
+          onInternalLinkClick(href);
+        }}
+      >
         {children}
       </a>
     );

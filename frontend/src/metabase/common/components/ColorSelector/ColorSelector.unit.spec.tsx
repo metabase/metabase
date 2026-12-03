@@ -11,6 +11,31 @@ const pickColor = async (label: string) => {
 };
 
 describe("ColorSelector", () => {
+  it("keeps focus on the same swatch when the palette changes", async () => {
+    const onChange = jest.fn<void, [string, string?]>();
+    const { rerender } = render(
+      <ColorSelector
+        value="white"
+        colors={["blue", "green"]}
+        onChange={onChange}
+      />,
+    );
+    await userEvent.click(screen.getByLabelText("white"));
+    const dialog = await screen.findByRole("dialog");
+    within(dialog).getByLabelText("green").focus();
+
+    rerender(
+      <ColorSelector
+        value="white"
+        colors={["red", "blue", "green"]}
+        onChange={onChange}
+      />,
+    );
+    expect(within(dialog).getByLabelText("green")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledWith("green", undefined);
+  });
+
   it("should select a color in a popover", async () => {
     const onChange = jest.fn();
 

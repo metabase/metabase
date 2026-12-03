@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 
-import CS from "metabase/css/core/index.css";
+import { UnstyledButton } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
@@ -45,10 +45,17 @@ export const AdHocQuestionDescription = ({
     return null;
   }
 
+  if (!onClick) {
+    return <span>{adHocDescription}</span>;
+  }
+
   return (
-    <span className={onClick ? CS.cursorPointer : ""} onClick={onClick}>
+    <UnstyledButton
+      onClick={onClick}
+      style={{ font: "inherit", color: "inherit" }}
+    >
       {adHocDescription}
-    </span>
+    </UnstyledButton>
   );
 };
 

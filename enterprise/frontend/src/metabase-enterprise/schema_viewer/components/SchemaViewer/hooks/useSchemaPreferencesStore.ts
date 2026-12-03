@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { usePrevious } from "react-use";
 
 import { useUserKeyValue } from "metabase/current-user";
@@ -113,22 +113,21 @@ export function useSchemaPreferencesStore({
       ? (tableIdsByContext.get(contextKey) ?? EMPTY_IDS)
       : EMPTY_IDS;
 
+  const extraTableIdsRef = useRef(extraTableIds);
+  useLayoutEffect(() => {
+    extraTableIdsRef.current = extraTableIds;
+  }, [contextKey, extraTableIds]);
+
   const addExtraTableId = useCallback(
     (tableId: TableId) => {
-      if (contextKey == null) {
+      const current = extraTableIdsRef.current;
+      if (contextKey == null || current.includes(tableId)) {
         return;
       }
-      setTableIdsByContext((prev) => {
-        const current = prev.get(contextKey) ?? EMPTY_IDS;
-        if (current.includes(tableId)) {
-          return prev;
-        }
-        const next = [...current, tableId];
-        setSavedPrefs({ table_ids: next });
-        const newMap = new Map(prev);
-        newMap.set(contextKey, next);
-        return newMap;
-      });
+      const next = [...current, tableId];
+      extraTableIdsRef.current = next;
+      setTableIdsByContext((prev) => new Map(prev).set(contextKey, next));
+      setSavedPrefs({ table_ids: next });
     },
     [contextKey, setSavedPrefs],
   );

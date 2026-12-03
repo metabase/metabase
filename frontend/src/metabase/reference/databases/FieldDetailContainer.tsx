@@ -44,8 +44,10 @@ function FieldDetailContainer(props: FieldDetailContainerProps) {
     tableId,
   );
   const field = fields.find(({ id }) => id === fieldId);
-  const { loading, loadingError } = useReferenceFetch(() =>
-    fetchTableData(dispatch, tableId),
+  const { loading, loadingError } = useReferenceFetch(
+    fetchTableData,
+    dispatch,
+    tableId,
   );
 
   useEffect(() => {

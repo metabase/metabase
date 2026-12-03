@@ -185,7 +185,7 @@ function MetricsEmptyState({
               </Flex>
             </Box>
           }
-          illustrationElement={<img src={NoResults} />}
+          illustrationElement={<img src={NoResults} alt="" />}
         />
       </Box>
     </Flex>

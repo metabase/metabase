@@ -17,6 +17,7 @@ import {
   CreateNewQuestionFooter,
   MenuItemComponent,
   SearchResultsFooter,
+  getMenuItemKey,
 } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import {
   LoadingSuggestionPaper,
@@ -37,6 +38,7 @@ import type { SearchResult } from "metabase-types/api";
 
 import { EntitySearchSection } from "../shared/EntitySearchSection";
 import { EMBED_SEARCH_MODELS, LINK_SEARCH_MODELS } from "../shared/constants";
+import { useSuggestionCursor } from "../shared/use-suggestion-cursor";
 import { useEntitySuggestions } from "../shared/useEntitySuggestions";
 
 import type { CommandProps } from "./CommandExtension";
@@ -120,7 +122,6 @@ export const CommandSuggestion = forwardRef<
 ) {
   const host = useEditorHost();
   const document = useSelector(host.selectors.getCurrentDocument);
-  const [selectedIndex, setSelectedIndex] = useState(0);
 
   const [viewMode, setViewMode] = useState<SuggestionPickerViewMode>(null);
   const [newQuestionType, setNewQuestionType] = useState<
@@ -299,6 +300,15 @@ export const CommandSuggestion = forwardRef<
     totalItems = 1 + Number(canCreateNewQuestion); // "Browse all" footer and "New chart"
   }
 
+  const [selectedIndex, setSelectedIndex] = useSuggestionCursor(
+    JSON.stringify([
+      viewMode,
+      totalItems,
+      searchMenuItems.map(getMenuItemKey),
+      currentItems.map((item) => item.label),
+    ]),
+  );
+
   const selectItem = (index: number) => {
     if (viewMode) {
       entityHandlers.selectItem(index);
@@ -349,10 +359,6 @@ export const CommandSuggestion = forwardRef<
   const enterHandler = () => {
     selectItem(selectedIndex);
   };
-
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [currentItems.length, viewMode, searchMenuItems.length]);
 
   useEffect(() => {
     const selectedItem = itemRefs.current[selectedIndex];
@@ -445,7 +451,7 @@ export const CommandSuggestion = forwardRef<
                 <>
                   {searchMenuItems.map((item, index) => (
                     <MenuItemComponent
-                      key={`search-${index}`}
+                      key={getMenuItemKey(item)}
                       item={item}
                       isSelected={selectedIndex === index}
                       onClick={() => selectItem(index)}

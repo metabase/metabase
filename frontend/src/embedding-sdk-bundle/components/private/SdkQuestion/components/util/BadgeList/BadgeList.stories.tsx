@@ -2,8 +2,9 @@ import { useState } from "react";
 
 import { CommonSdkStoryWrapper } from "embedding-sdk-bundle/test/CommonSdkStoryWrapper";
 import { Box, Stack } from "metabase/ui";
+import { uuid } from "metabase/utils/uuid";
 
-import { BadgeList } from "./BadgeList";
+import { BadgeList, type BadgeListProps } from "./BadgeList";
 
 export default {
   title: "BadgeList",
@@ -16,8 +17,9 @@ export default {
 
 export const DefaultLayoutBadgeList = {
   render: function Render() {
-    const [items, setItems] = useState(
+    const [items, setItems] = useState<BadgeListProps<number>["items"]>(
       Array.from(Array(5).keys()).map((i) => ({
+        id: i,
         name: `item ${i}`,
         item: i,
       })),
@@ -36,11 +38,13 @@ export const DefaultLayoutBadgeList = {
       }
     };
 
-    const onAddItem = () =>
+    const onAddItem = () => {
+      const id = uuid();
       setItems((nextItems) => [
         ...nextItems,
-        { name: `item ${nextItems.length}`, item: nextItems.length },
+        { id, name: `item ${nextItems.length}`, item: nextItems.length },
       ]);
+    };
 
     const onRemoveItem = (_item?: number, index?: number) => {
       if (typeof index === "number") {

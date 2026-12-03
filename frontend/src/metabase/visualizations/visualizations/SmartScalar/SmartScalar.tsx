@@ -50,7 +50,7 @@ function SmartScalarComponent(
     isStandaloneQuestion,
   } = props;
 
-  const scalarRef = useRef(null);
+  const scalarRef = useRef<HTMLSpanElement>(null);
   const { isTruncated: isValueTruncated, ref: valueRef } =
     useIsTruncated<HTMLHeadingElement>({ ignoreHeightTruncation: true });
   const { getColor } = useBrowserRenderingContext({ fontFamily });
@@ -79,7 +79,8 @@ function SmartScalarComponent(
 
   const { value, clicked, comparisons, display, formatOptions } = trend;
 
-  const isClickable = onVisualizationClick != null;
+  const isClickable =
+    onVisualizationClick != null && visualizationIsClickable(clicked);
 
   const handleClick = () => {
     if (scalarRef.current == null) {
@@ -151,7 +152,24 @@ function SmartScalarComponent(
       alwaysShowTooltip={hasValueTooltip}
       isClickable={isClickable}
     >
-      <span onClick={handleClick} ref={scalarRef}>
+      <span
+        ref={scalarRef}
+        role={isClickable ? "button" : undefined}
+        tabIndex={isClickable ? 0 : undefined}
+        onClick={isClickable ? handleClick : undefined}
+        onKeyDown={
+          isClickable
+            ? (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  if (!event.repeat) {
+                    handleClick();
+                  }
+                }
+              }
+            : undefined
+        }
+      >
         <ScalarValue
           ref={valueRef}
           fontSize={tier.valueFontSize}

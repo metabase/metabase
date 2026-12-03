@@ -26,6 +26,8 @@ import {
 import { createMockState } from "__support__/state";
 import {
   act,
+  fireEvent,
+  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
@@ -273,7 +275,7 @@ describe("DocumentPage lifecycle", () => {
           getLastRequestBody(`/api/document/${DOCUMENT_ID}`, "PUT"),
         ),
       ).toContain("Changed");
-      expectNoSaveButton();
+      await waitFor(expectNoSaveButton);
       expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
         "Saved title - Duplicate",
       );
@@ -588,6 +590,134 @@ describe("DocumentPage lifecycle", () => {
         triggered_from: "document_header",
       });
     });
+  });
+
+  it("offers to save an edit made as soon as the original content appears", async () => {
+    const observer = new MutationObserver(() => {
+      const editor = screen.queryByTestId("document-content");
+      if (editor?.textContent !== ORIGINAL_TEXT) {
+        return;
+      }
+
+      const textbox = within(editor).queryByRole("textbox");
+      if (textbox?.getAttribute("contenteditable") === "true") {
+        observer.disconnect();
+        fireEvent.paste(textbox, {
+          clipboardData: {
+            getData: (type: string) => (type === "text/plain" ? "Edit" : ""),
+          },
+        });
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+
+    try {
+      setup();
+      await waitForContent(/Edit/);
+      await expectSaveButton();
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it("resizes document columns with the keyboard and saves the new widths", async () => {
+    mockGetBoundingClientRect({ width: 1000 });
+    setup({
+      documents: [
+        createDocument({
+          document: createMockDocumentContent({
+            content: [
+              {
+                type: "flexContainer",
+                attrs: { columnWidths: [50, 50] },
+                content: ["Left", "Right"].map((text) => ({
+                  type: "supportingText",
+                  attrs: { _id: text },
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { _id: `${text}-paragraph` },
+                      content: [{ type: "text", text }],
+                    },
+                  ],
+                })),
+              },
+            ],
+          }),
+        }),
+      ],
+    });
+
+    const grip = await screen.findByRole("separator", {
+      name: "Resize columns 1 and 2",
+    });
+    expect(grip).toHaveAttribute("aria-valuenow", "50");
+    grip.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(grip).toHaveAttribute("aria-valuenow", "55");
+    expect(grip).toHaveFocus();
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(
+        getLastRequestBody(`/api/document/${DOCUMENT_ID}`, "PUT"),
+      ).toMatchObject({
+        document: {
+          content: expect.arrayContaining([
+            expect.objectContaining({
+              type: "flexContainer",
+              attrs: expect.objectContaining({ columnWidths: [55, 45] }),
+            }),
+          ]),
+        },
+      }),
+    );
+  });
+
+  it("keeps title edits made while the previous title is saving", async () => {
+    const saveResponse = defer<void>();
+    const { store } = setup({ holdUpdatesUntil: saveResponse.promise });
+    const title = await findTitleInput();
+    await waitForContent(ORIGINAL_TEXT);
+    await userEvent.type(title, " revision");
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+    const path = `/api/document/${DOCUMENT_ID}`;
+    await waitFor(() =>
+      expect(getLastRequestBody(path, "PUT")).toMatchObject({
+        name: "Test Document revision",
+      }),
+    );
+
+    await userEvent.type(title, " two");
+    expect(title).toHaveValue("Test Document revision two");
+
+    act(() => saveResponse.resolve());
+    await waitFor(() =>
+      expect(getToasts(store)).toMatchObject([{ message: "Document saved" }]),
+    );
+    expect(title).toHaveValue("Test Document revision two");
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(getLastRequestBody(path, "PUT")).toMatchObject({
+        name: "Test Document revision two",
+      }),
+    );
+  });
+
+  it("shows the generated title after saving an empty title", async () => {
+    setup();
+    const title = await findTitleInput();
+    await waitForContent(ORIGINAL_TEXT);
+    await userEvent.clear(title);
+    await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(title).toHaveDisplayValue(/^Untitled document - /),
+    );
+    await waitFor(expectNoSaveButton);
   });
 
   describe("undo history", () => {

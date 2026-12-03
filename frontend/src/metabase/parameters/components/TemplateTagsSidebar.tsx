@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { useListDatabasesQuery } from "metabase/api";
 import type { TemplateTagsSidebarProps } from "metabase/querying/editor/types";
@@ -28,7 +28,9 @@ export function TemplateTagsSidebar({
   // React props don't update between those synchronous calls,
   // so each change is composed on top of the latest query held in this ref.
   const latestQueryRef = useRef(query);
-  latestQueryRef.current = query;
+  useLayoutEffect(() => {
+    latestQueryRef.current = query;
+  }, [query]);
 
   const commitQuery = (newQuery: Lib.Query) => {
     latestQueryRef.current = newQuery;

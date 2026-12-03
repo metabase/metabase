@@ -111,7 +111,8 @@ describe("ExplorationSidebar", () => {
       ],
     });
 
-    const heading = () => screen.getByRole("group", { name: /Revenue group/ });
+    const heading = () =>
+      screen.getByRole("treeitem", { name: "Revenue group" });
 
     expect(heading()).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Revenue by region")).toBeInTheDocument();
@@ -126,6 +127,24 @@ describe("ExplorationSidebar", () => {
     expect(heading()).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Revenue by region")).toBeInTheDocument();
     expect(screen.getByText("Revenue by source")).toBeInTheDocument();
+
+    const treeItem = screen.getByRole("treeitem", {
+      name: "Revenue group",
+      expanded: true,
+    });
+    treeItem.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(treeItem).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Revenue by region")).not.toBeInTheDocument();
+
+    await userEvent.keyboard(" ");
+    expect(treeItem).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Revenue by region")).toBeVisible();
+
+    within(treeItem).getByRole("button", { name: "Group actions" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("menuitem", { name: /Copy link/ })).toBeVisible();
+    expect(treeItem).toHaveAttribute("aria-expanded", "true");
   });
 
   it("updates rows in place when readPageIds changes instead of remounting them", async () => {
@@ -327,7 +346,7 @@ describe("ExplorationSidebar", () => {
       });
 
       expect(
-        screen.getByRole("group", { name: /Initial investigation/ }),
+        screen.getByRole("treeitem", { name: "Initial investigation" }),
       ).toBeInTheDocument();
       expect(screen.getByLabelText("Failed")).toBeInTheDocument();
       expect(
@@ -346,7 +365,7 @@ describe("ExplorationSidebar", () => {
       });
 
       expect(
-        screen.getByRole("group", { name: /Initial investigation/ }),
+        screen.getByRole("treeitem", { name: "Initial investigation" }),
       ).toBeInTheDocument();
       expect(screen.getByLabelText("Stopped")).toBeInTheDocument();
       expect(
@@ -554,7 +573,7 @@ describe("ExplorationSidebar", () => {
       initialRoute: path,
     });
 
-    const heading = screen.getByRole("group", { name: /Revenue/ });
+    const heading = screen.getByRole("treeitem", { name: "Revenue" });
     expect(heading).toHaveAttribute("aria-expanded", "true");
 
     // User collapses the heading.
@@ -563,7 +582,7 @@ describe("ExplorationSidebar", () => {
 
     // Poll delivers a new (deep-different) tree — the collapse must be respected.
     await userEvent.click(screen.getByText("reload tree"));
-    expect(screen.getByRole("group", { name: /Revenue/ })).toHaveAttribute(
+    expect(screen.getByRole("treeitem", { name: "Revenue" })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -703,7 +722,7 @@ describe("ExplorationSidebar", () => {
 
       const { rerenderWith } = renderWithTree(exploration, A_LEAF);
 
-      const groupA = screen.getByRole("group", { name: /Group A/ });
+      const groupA = screen.getByRole("treeitem", { name: "Group A" });
       expect(groupA).toHaveAttribute("aria-expanded", "true");
       await userEvent.click(groupA);
       expect(groupA).toHaveAttribute("aria-expanded", "false");
@@ -712,11 +731,11 @@ describe("ExplorationSidebar", () => {
 
       // Frozen: the collapsed group stays collapsed and the newly auto-selected
       // group is NOT auto-expanded.
-      expect(screen.getByRole("group", { name: /Group A/ })).toHaveAttribute(
+      expect(screen.getByRole("treeitem", { name: "Group A" })).toHaveAttribute(
         "aria-expanded",
         "false",
       );
-      expect(screen.getByRole("group", { name: /Group B/ })).toHaveAttribute(
+      expect(screen.getByRole("treeitem", { name: "Group B" })).toHaveAttribute(
         "aria-expanded",
         "false",
       );
@@ -738,11 +757,11 @@ describe("ExplorationSidebar", () => {
       renderWithTree(exploration, A_LEAF);
 
       // User collapses Group A → freezes automatic expansion.
-      await userEvent.click(screen.getByRole("group", { name: /Group A/ }));
+      await userEvent.click(screen.getByRole("treeitem", { name: "Group A" }));
 
       // Explicit keyboard navigation into Group B still reveals it.
       fireEvent.keyDown(document.body, { key: "ArrowRight" });
-      expect(screen.getByRole("group", { name: /Group B/ })).toHaveAttribute(
+      expect(screen.getByRole("treeitem", { name: "Group B" })).toHaveAttribute(
         "aria-expanded",
         "true",
       );
@@ -831,11 +850,11 @@ describe("ExplorationSidebar", () => {
         selectedPageId: planLeafAllId,
       });
 
-      const planHeading = screen.getByRole("group", {
-        name: /Revenue by plan/,
+      const planHeading = screen.getByRole("treeitem", {
+        name: "Revenue by plan",
       });
-      const regionHeading = screen.getByRole("group", {
-        name: /Revenue by region/,
+      const regionHeading = screen.getByRole("treeitem", {
+        name: "Revenue by region",
       });
       expect(planHeading).toHaveAttribute("aria-expanded", "true");
       expect(regionHeading).toHaveAttribute("aria-expanded", "false");
@@ -893,7 +912,7 @@ describe("ExplorationSidebar", () => {
         selectedPageId: String(SOLO_PAGE_ID),
       });
 
-      const heading = screen.getByRole("group", { name: /Solo metric/ });
+      const heading = screen.getByRole("treeitem", { name: "Solo metric" });
       expect(heading).toHaveAttribute("aria-expanded", "true");
       expect(getRow("Solo dimension")).toBeInTheDocument();
 
@@ -980,11 +999,11 @@ describe("ExplorationSidebar", () => {
         selectedPageId: regionLeafAllId,
       });
 
-      const planHeading = screen.getByRole("group", {
-        name: /Revenue by plan/,
+      const planHeading = screen.getByRole("treeitem", {
+        name: "Revenue by plan",
       });
-      const regionHeading = screen.getByRole("group", {
-        name: /Revenue by region/,
+      const regionHeading = screen.getByRole("treeitem", {
+        name: "Revenue by region",
       });
 
       expect(regionHeading).toHaveAttribute("aria-expanded", "true");
@@ -1007,8 +1026,8 @@ describe("ExplorationSidebar", () => {
 
         expect(onNextPage).toHaveBeenCalledTimes(1);
         // Region heading stayed closed; we never left the plan heading.
-        const regionHeading = screen.getByRole("group", {
-          name: /Revenue by region/,
+        const regionHeading = screen.getByRole("treeitem", {
+          name: "Revenue by region",
         });
         expect(regionHeading).toHaveAttribute("aria-expanded", "false");
       });
@@ -1031,8 +1050,8 @@ describe("ExplorationSidebar", () => {
         // next render — that's a parent-side effect we don't model
         // here (onNextPage is a mock so the controlled
         // `selectedPageId` prop never updates).
-        const planHeading = screen.getByRole("group", {
-          name: /Revenue by plan/,
+        const planHeading = screen.getByRole("treeitem", {
+          name: "Revenue by plan",
         });
         expect(planHeading).toHaveAttribute("aria-expanded", "false");
       });
@@ -1048,8 +1067,8 @@ describe("ExplorationSidebar", () => {
 
         expect(onPreviousPage).toHaveBeenCalledTimes(1);
 
-        const regionHeading = screen.getByRole("group", {
-          name: /Revenue by region/,
+        const regionHeading = screen.getByRole("treeitem", {
+          name: "Revenue by region",
         });
         expect(regionHeading).toHaveAttribute("aria-expanded", "false");
       });
@@ -1087,8 +1106,8 @@ describe("ExplorationSidebar", () => {
         fireEvent.keyDown(document.body, { key: "ArrowRight" });
 
         expect(onNextPage).toHaveBeenCalledTimes(1);
-        const planHeading = screen.getByRole("group", {
-          name: /Revenue by plan/,
+        const planHeading = screen.getByRole("treeitem", {
+          name: "Revenue by plan",
         });
         expect(planHeading).toHaveAttribute("aria-expanded", "false");
       });
@@ -1182,14 +1201,14 @@ describe("ExplorationSidebar", () => {
         initialRoute: path,
       });
 
-      const heading = screen.getByRole("group", { name: /Nested group/ });
+      const heading = screen.getByRole("treeitem", { name: "Nested group" });
       await userEvent.click(heading);
       expect(heading).toHaveAttribute("aria-expanded", "false");
 
       await userEvent.click(screen.getByText("arm scroll"));
 
       expect(
-        screen.getByRole("group", { name: /Nested group/ }),
+        screen.getByRole("treeitem", { name: "Nested group" }),
       ).toHaveAttribute("aria-expanded", "true");
     });
   });

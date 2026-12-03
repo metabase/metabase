@@ -6,7 +6,7 @@ import { t } from "ttag";
 import { Sortable, SortableList } from "metabase/common/components/Sortable";
 import { useDndSensors } from "metabase/common/hooks";
 import CS from "metabase/css/core/index.css";
-import { Box } from "metabase/ui";
+import { Box, UnstyledButton } from "metabase/ui";
 import { moveElement } from "metabase/utils/arrays";
 
 import { ChartSettingFieldPicker } from "./ChartSettingFieldPicker";
@@ -184,7 +184,8 @@ export const ChartSettingFieldsPicker = ({
       )}
       {addAnother && (
         <Box my="lg" pb="lg">
-          <a
+          <UnstyledButton
+            type="button"
             className={cx(CS.textBrand, CS.textBold, CS.py1)}
             onClick={() => {
               const remaining = options.filter(
@@ -200,7 +201,7 @@ export const ChartSettingFieldsPicker = ({
             }}
           >
             {addAnother}
-          </a>
+          </UnstyledButton>
         </Box>
       )}
     </div>

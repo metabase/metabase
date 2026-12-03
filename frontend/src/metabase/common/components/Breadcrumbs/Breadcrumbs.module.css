@@ -24,6 +24,16 @@
   font-size: 0.875rem;
 }
 
+.action {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font: inherit;
+  text-transform: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .breadcrumbDivider {
   margin-left: var(--breadcrumb-divider-spacing);
   margin-right: var(--breadcrumb-divider-spacing);

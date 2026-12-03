@@ -159,6 +159,7 @@ function getQueryDataSourceParts(
   parts.push(
     formatTableAsComponent ? (
       <QuestionTableBadges
+        key="source-tables"
         items={items}
         subHead={subHead}
         hasLink={hasTableLink}

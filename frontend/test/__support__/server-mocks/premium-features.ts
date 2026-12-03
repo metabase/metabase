@@ -23,10 +23,14 @@ export const setupTokenStatusEndpoint = ({
 };
 
 export const setupTokenStatusEndpointEmpty = () => {
-  fetchMock.get("path:/api/premium-features/token/status", 404, {
+  setupTokenStatusResponse(404);
+};
+
+export function setupTokenStatusResponse(response: RouteResponse) {
+  fetchMock.get("path:/api/premium-features/token/status", response, {
     name: "premium-token-status",
   });
-};
+}
 
 /**
  * Defaults to a plausible `TokenStatus` body, which is what callers of

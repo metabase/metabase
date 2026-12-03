@@ -159,6 +159,7 @@ export function NewVersionInfo() {
       <Tabs.Panel value="whats-new">
         <iframe
           data-testid="releases-iframe"
+          title={t`What's new`}
           src={`https://www.metabase.com/releases${embedQueryParams}`}
           className={S.iframe}
         />
@@ -166,6 +167,7 @@ export function NewVersionInfo() {
       <Tabs.Panel value="changelog">
         <iframe
           data-testid="changelog-iframe"
+          title={t`Changelog`}
           src={`https://www.metabase.com/changelog/${latestMajorVersion}${embedQueryParams}`}
           className={S.iframe}
         />

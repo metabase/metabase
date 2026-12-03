@@ -1,4 +1,5 @@
 import Color from "color";
+import { useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -11,6 +12,43 @@ import type { GoalSegment } from "metabase-types/api";
 
 import { SegmentEditor } from "./SegmentEditor";
 
+type KeyedSegment = {
+  key: number;
+  segment: GoalSegment;
+  requested?: GoalSegment;
+};
+
+type SegmentIdentity = {
+  source: GoalSegment[];
+  rows: KeyedSegment[];
+  nextKey: number;
+};
+
+function reconcileSegments(
+  source: GoalSegment[],
+  previous?: SegmentIdentity,
+): SegmentIdentity {
+  let nextKey = previous?.nextKey ?? 0;
+  const unmatched = new Set(previous?.rows);
+  const rows = source.map((segment) => {
+    const candidates = Array.from(unmatched);
+    const existing =
+      candidates.find(
+        (row) => row.segment === segment || row.requested === segment,
+      ) ??
+      candidates.find(
+        (row) =>
+          _.isEqual(row.segment, segment) || _.isEqual(row.requested, segment),
+      );
+    if (!existing) {
+      return { segment, key: nextKey++ };
+    }
+    unmatched.delete(existing);
+    return { segment, key: existing.key };
+  });
+  return { source, rows, nextKey };
+}
+
 export const ChartSettingSegmentsEditor = ({
   data,
   display,
@@ -19,12 +57,26 @@ export const ChartSettingSegmentsEditor = ({
   onChange,
   canRemoveAll = false,
 }: ChartSettingSegmentsEditorProps) => {
-  const updateSegment = (index: number, changes: Partial<GoalSegment>) =>
+  const [identity, setIdentity] = useState(() => reconcileSegments(segments));
+  if (identity.source !== segments) {
+    setIdentity(reconcileSegments(segments, identity));
+  }
+
+  const updateSegment = (index: number, changes: Partial<GoalSegment>) => {
+    const { key, segment } = identity.rows[index];
+    const requested = { ...segment, ...changes };
+    setIdentity((current) => ({
+      ...current,
+      rows: current.rows.map((row) =>
+        row.key === key ? { ...row, requested } : row,
+      ),
+    }));
     onChange([
       ...segments.slice(0, index),
-      { ...segments[index], ...changes },
+      requested,
       ...segments.slice(index + 1),
     ]);
+  };
 
   const canRemove = segments.length > 1 || canRemoveAll;
   const colors = getColorPalette();
@@ -35,9 +87,9 @@ export const ChartSettingSegmentsEditor = ({
     <Stack gap="lg">
       {segments.length > 0 ? (
         <Stack gap="lg">
-          {segments.map((segment, index) => (
+          {identity.rows.map(({ key, segment }, index) => (
             <SegmentEditor
-              key={index}
+              key={key}
               canRemove={canRemove}
               colors={colors}
               data={data}

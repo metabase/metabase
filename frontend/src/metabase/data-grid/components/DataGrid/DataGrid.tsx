@@ -20,6 +20,7 @@ import {
 } from "../../constants";
 import { DataGridThemeProvider } from "../../hooks";
 import { useDataGridColumnsReordering } from "../../hooks/use-data-grid-columns-reordering";
+import { useDataGridKeyboard } from "../../hooks/use-data-grid-keyboard";
 import type {
   DataGridColumnType,
   DataGridInstance,
@@ -66,6 +67,7 @@ export const DataGrid = function DataGrid<TData>({
   getPinnedColumns,
   getCenterColumns,
   getTotalHeight,
+  scrollTo,
   datasetIndexAttributeName,
   rowMeasureRef,
   emptyState,
@@ -77,6 +79,7 @@ export const DataGrid = function DataGrid<TData>({
   formatPaginationMessage,
   onAddColumnClick,
   onHeaderCellClick,
+  resizeColumn,
   isColumnReorderingDisabled,
 }: DataGridProps<TData>) {
   const { columnVirtualizer, virtualIndexAttributeName } = virtualGrid;
@@ -117,6 +120,15 @@ export const DataGrid = function DataGrid<TData>({
   const pinnedRows = getPinnedRows();
   const pinnedColumns = getPinnedColumns();
   const centerColumns = getCenterColumns();
+  const keyboard = useDataGridKeyboard({
+    table,
+    gridRef,
+    scrollTo,
+    selection,
+    onBodyCellClick,
+    visibleRows: [...pinnedRows, ...centerRows],
+    visibleColumns: [...pinnedColumns, ...centerColumns],
+  });
   const lastPinnedColumn = pinnedColumns.at(-1);
   const isLastPinnedColumnSpecial =
     lastPinnedColumn?.origin.columnDef.meta?.isUtilityColumn === true;
@@ -155,6 +167,7 @@ export const DataGrid = function DataGrid<TData>({
       virtualIndexAttributeName={virtualIndexAttributeName}
       zoomedRowIndex={zoomedRowIndex}
       selection={selection}
+      activeCell={keyboard.activeCell}
       onBodyCellClick={onBodyCellClick}
       classNames={classNames}
       styles={styles}
@@ -170,6 +183,7 @@ export const DataGrid = function DataGrid<TData>({
       columns={columns}
       backgroundColor={backgroundColor}
       onHeaderCellClick={onHeaderCellClick}
+      resizeColumn={resizeColumn}
       isColumnReorderingDisabled={isColumnReorderingDisabled}
       styles={styles}
     />
@@ -297,6 +311,8 @@ export const DataGrid = function DataGrid<TData>({
               <div
                 data-testid="table-body"
                 role="rowgroup"
+                onFocus={keyboard.onFocus}
+                onKeyDown={keyboard.onKeyDown}
                 className={cx(
                   S.bodyContainer,
                   {

@@ -53,7 +53,7 @@ describe("nav > containers > MainNavbar", () => {
         user: createMockUser({ is_superuser: true }),
         instanceCreationDate: dayjs().subtract(31, "days").toISOString(),
       });
-      const section = screen.queryByRole("tab", {
+      const section = screen.queryByRole("region", {
         name: /^Getting Started/i,
       });
       const onboardingLink = screen.queryByRole("link", {
@@ -69,7 +69,7 @@ describe("nav > containers > MainNavbar", () => {
         user: createMockUser({ is_superuser: true }),
         instanceCreationDate: dayjs().subtract(14, "days").toISOString(),
       });
-      const section = screen.getByRole("tab", {
+      const section = screen.getByRole("region", {
         name: /^Getting Started/i,
       });
       const onboardingLink = within(section).getByRole("link", {
@@ -86,7 +86,7 @@ describe("nav > containers > MainNavbar", () => {
         user: createMockUser({ is_superuser: true }),
         isEmbeddingIframe: true,
       });
-      const section = screen.queryByRole("tab", {
+      const section = screen.queryByRole("region", {
         name: /^Getting Started/i,
       });
       const onboardingLink = screen.queryByRole("link", {
@@ -99,7 +99,7 @@ describe("nav > containers > MainNavbar", () => {
 
     it.each(["admin", "non-admin"])("should render for %s", async (user) => {
       await setup({ user: createMockUser({ is_superuser: user === "admin" }) });
-      const section = screen.getByRole("tab", {
+      const section = screen.getByRole("region", {
         name: /^Getting Started/i,
       });
       expect(section).toBeInTheDocument();

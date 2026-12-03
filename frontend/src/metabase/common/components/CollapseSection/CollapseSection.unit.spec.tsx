@@ -1,18 +1,17 @@
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 
 import { fireEvent, render, screen } from "__support__/ui";
 
 import { CollapseSection } from "./CollapseSection";
 
+type SetupOpts = Omit<ComponentProps<typeof CollapseSection>, "children">;
+
 function setup({
   header = "Collapse Header",
   initialState = "collapsed",
   ...props
-}: {
-  header?: string | React.ReactNode;
-  initialState?: "collapsed" | "expanded";
-  [key: string]: any;
-} = {}) {
+}: SetupOpts = {}) {
   return render(
     <CollapseSection header={header} initialState={initialState} {...props}>
       <p>Inside Text</p>
@@ -53,6 +52,29 @@ describe("CollapseSection", () => {
 
     expect(screen.getByText("Inside Text")).toBeInTheDocument();
     expect(screen.getByText("Inside Text")).toBeVisible();
+  });
+
+  it("toggles with Space when the disclosure has focus", async () => {
+    setup();
+    await userEvent.tab();
+    const button = screen.getByRole("button", { name: /Collapse Header/ });
+    expect(button).toHaveFocus();
+    await userEvent.keyboard(" ");
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Inside Text")).toBeVisible();
+    await userEvent.keyboard(" ");
+    expect(screen.queryByText("Inside Text")).not.toBeInTheDocument();
+  });
+
+  it("does not toggle when a keyboard user activates the right action", async () => {
+    const onAction = jest.fn<void, []>();
+    setup({ rightAction: <button onClick={onAction}>Configure</button> });
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Configure" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Inside Text")).not.toBeInTheDocument();
   });
 
   it("collapses content when header is clicked", () => {

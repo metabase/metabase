@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useListApiKeysQuery } from "metabase/admin/settings/api/api-key";
 import type { ApiKeyUsageFilters } from "metabase-enterprise/monitor/api-key-usage/query-utils";
@@ -123,7 +123,7 @@ export function useApiKeyUsageHasData({
 
   // Latch once the first count resolves (successfully or not); from then on a fetch is a
   // refetch, not initial load.
-  const hasLoadedOnce = useRef(false);
+  const [hasCommittedResult, setHasCommittedResult] = useState(false);
   const combinedError = error ?? keysError;
   const hasError = combinedError != null;
   const resolved = isResolved({
@@ -135,9 +135,12 @@ export function useApiKeyUsageHasData({
     apiKeys,
     hasError,
   });
-  if (resolved) {
-    hasLoadedOnce.current = true;
-  }
+  useEffect(() => {
+    if (resolved) {
+      setHasCommittedResult(true);
+    }
+  }, [resolved]);
+  const hasLoadedOnce = resolved || hasCommittedResult;
 
   // The query is a single count aggregation with no breakout, so the result is exactly one row
   // with one column — the scalar total. `rows[0][0]` is that count.
@@ -157,8 +160,8 @@ export function useApiKeyUsageHasData({
     (provider == null || table == null || groupMembersTable == null);
 
   return {
-    isInitialLoading: !hasLoadedOnce.current,
-    isRefetching: hasLoadedOnce.current && (isFetching || isFetchingKeys),
+    isInitialLoading: !hasLoadedOnce,
+    isRefetching: hasLoadedOnce && (isFetching || isFetchingKeys),
     hasData,
     count,
     error: combinedError,

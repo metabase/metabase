@@ -7,6 +7,7 @@ import {
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
   fireEvent,
   renderWithProviders,
   screen,
@@ -192,6 +193,19 @@ describe("MetabotSystemPromptsPage", () => {
       const cleanEvent = new Event("beforeunload", { cancelable: true });
       window.dispatchEvent(cleanEvent);
       expect(cleanEvent.defaultPrevented).toBe(false);
+    });
+
+    it("does not save twice when blur and navigation happen together", async () => {
+      const { textarea, unmount } = await setup(chatPage);
+
+      await userEvent.type(textarea, "One update");
+      await act(async () => {
+        textarea.blur();
+        unmount();
+      });
+      await fetchMock.callHistory.flush();
+
+      expect(getChatSaves()).toHaveLength(1);
     });
 
     it("saves a pending edit when the page unmounts", async () => {

@@ -8,8 +8,8 @@ type SetupOpts = Partial<BadgeListProps<{ id: number }>>;
 
 const setup = (opts: SetupOpts = {}) => {
   const items = [
-    { name: "item1", item: { id: 1 } },
-    { name: "item2", item: { id: 2 } },
+    { id: 1, name: "item1", item: { id: 1 } },
+    { id: 2, name: "item2", item: { id: 2 } },
   ];
   const onSelectItem = jest.fn();
   const onAddItem = jest.fn();
@@ -35,6 +35,25 @@ const setup = (opts: SetupOpts = {}) => {
 };
 
 describe("BadgeList", () => {
+  it("keeps keyboard removal on a surviving badge when an earlier badge disappears", async () => {
+    const items = [
+      { id: 1, name: "Same label", item: { id: 1 } },
+      { id: 2, name: "Same label", item: { id: 2 } },
+    ];
+    const onRemoveItem = jest.fn<void, [{ id: number }, number]>();
+    const { rerender } = render(
+      <BadgeList items={items} onRemoveItem={onRemoveItem} />,
+    );
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(screen.getAllByTestId("badge-remove-button")[1]).toHaveFocus();
+
+    rerender(<BadgeList items={items.slice(1)} onRemoveItem={onRemoveItem} />);
+    expect(screen.getByTestId("badge-remove-button")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onRemoveItem).toHaveBeenCalledWith({ id: 2 }, 0);
+  });
+
   it("renders all items", () => {
     setup();
     expect(screen.getByText("item1")).toBeInTheDocument();

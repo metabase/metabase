@@ -8,6 +8,7 @@ import { useLegendOverflow } from "metabase/visualizations/hooks/use-legend-over
 
 import LegendS from "./Legend.module.css";
 import { LegendItem } from "./LegendItem";
+import { keyLegendTitles } from "./legend/key-legend-titles";
 import { getOverflowLabel } from "./legend/measure";
 import type { LegendProps } from "./types";
 
@@ -32,74 +33,76 @@ export function LegendVertical({
       className={cx(className, LegendS.Legend, LegendS.vertical)}
       ref={containerRef}
     >
-      {titles.slice(0, visibleCount).map((title, index) => {
-        const isMuted = hovered?.index != null && index !== hovered.index;
-        const legendItemTitle = Array.isArray(title) ? title[0] : title;
-        const isVisible = !hiddenIndices.includes(index);
+      {keyLegendTitles(titles.slice(0, visibleCount)).map(
+        ({ title, key }, index) => {
+          const isMuted = hovered?.index != null && index !== hovered.index;
+          const legendItemTitle = Array.isArray(title) ? title[0] : title;
+          const isVisible = !hiddenIndices.includes(index);
 
-        const handleMouseEnter = () => {
-          onHoverChange?.({
-            index,
-            element: legendItemRefs.current[index] ?? undefined,
-          });
-        };
+          const handleMouseEnter = () => {
+            onHoverChange?.({
+              index,
+              element: legendItemRefs.current[index] ?? undefined,
+            });
+          };
 
-        const handleMouseLeave = () => {
-          onHoverChange?.();
-        };
+          const handleMouseLeave = () => {
+            onHoverChange?.();
+          };
 
-        return (
-          <li
-            key={index}
-            ref={(element) => {
-              itemRefs.current[index] = element;
-            }}
-            className={cx(CS.flex, CS.flexNoShrink)}
-            onMouseEnter={() => {
-              if (isVisible) {
-                handleMouseEnter();
-              }
-            }}
-            onMouseLeave={handleMouseLeave}
-            data-testid={`legend-item-${legendItemTitle}`}
-            aria-current={hovered ? !isMuted : undefined}
-          >
-            <LegendItem
-              ref={(legendItem) => {
-                legendItemRefs.current[index] = legendItem;
+          return (
+            <li
+              key={key}
+              ref={(element) => {
+                itemRefs.current[index] = element;
               }}
-              title={legendItemTitle}
-              color={colors[index % colors.length]}
-              isMuted={isMuted}
-              isVisible={isVisible}
-              showTooltip={false}
-              onToggleSeriesVisibility={(event) => {
+              className={cx(CS.flex, CS.flexNoShrink)}
+              onMouseEnter={() => {
                 if (isVisible) {
-                  handleMouseLeave();
-                } else {
                   handleMouseEnter();
                 }
-                onToggleSeriesVisibility?.(event, index);
               }}
-            />
-            {Array.isArray(title) && (
-              <span
-                className={cx(
-                  LegendS.LegendItem,
-                  DashboardS.DashboardChartLegend,
-                  CS.flex,
-                  CS.alignCenter,
-                  CS.flexAlignRight,
-                  CS.pl1,
-                  { [LegendS.LegendItemMuted]: isMuted },
-                )}
-              >
-                {title[1]}
-              </span>
-            )}
-          </li>
-        );
-      })}
+              onMouseLeave={handleMouseLeave}
+              data-testid={`legend-item-${legendItemTitle}`}
+              aria-current={hovered ? !isMuted : undefined}
+            >
+              <LegendItem
+                ref={(legendItem) => {
+                  legendItemRefs.current[index] = legendItem;
+                }}
+                title={legendItemTitle}
+                color={colors[index % colors.length]}
+                isMuted={isMuted}
+                isVisible={isVisible}
+                showTooltip={false}
+                onToggleSeriesVisibility={(event) => {
+                  if (isVisible) {
+                    handleMouseLeave();
+                  } else {
+                    handleMouseEnter();
+                  }
+                  onToggleSeriesVisibility?.(event, index);
+                }}
+              />
+              {Array.isArray(title) && (
+                <span
+                  className={cx(
+                    LegendS.LegendItem,
+                    DashboardS.DashboardChartLegend,
+                    CS.flex,
+                    CS.alignCenter,
+                    CS.flexAlignRight,
+                    CS.pl1,
+                    { [LegendS.LegendItemMuted]: isMuted },
+                  )}
+                >
+                  {title[1]}
+                </span>
+              )}
+            </li>
+          );
+        },
+      )}
       {visibleCount < titles.length && (
         <LegendOverflow
           titles={titles}

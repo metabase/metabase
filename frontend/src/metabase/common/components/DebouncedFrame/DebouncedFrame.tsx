@@ -72,25 +72,6 @@ class DebouncedFrameInner extends Component<
 
   updateSizeDebounced = _.debounce(this.updateSize, DEBOUNCE_PERIOD);
 
-  UNSAFE_componentWillReceiveProps(nextProps: DebouncedFrameInnerProps) {
-    if (!nextProps.enabled) {
-      this._updateTransitionStyle();
-      return;
-    }
-    if (
-      this.state.width !== nextProps.width ||
-      this.state.height !== nextProps.height
-    ) {
-      if (this.state.width == null || this.state.height == null) {
-        this.updateSizeDebounced();
-      } else {
-        this._transition = true;
-        this._updateTransitionStyle();
-        this.updateSizeDebounced();
-      }
-    }
-  }
-
   componentDidMount() {
     this._updateTransitionStyle();
   }
@@ -99,16 +80,28 @@ class DebouncedFrameInner extends Component<
     if (prevProps.resetKey !== this.props.resetKey) {
       this._queueImmediateResize = true;
     }
-    if (this._queueImmediateResize) {
-      const { width, height } = this.props;
-      if (width !== this.state.width || height !== this.state.height) {
-        this.setState({ width, height });
-        this._transition = false;
-        this._queueImmediateResize = false;
-      }
+    const { width, height, enabled } = this.props;
+    const sizeChanged =
+      width !== this.state.width || height !== this.state.height;
+    if (this._queueImmediateResize && sizeChanged) {
+      this._queueImmediateResize = false;
+      this.updateSizeDebounced.cancel();
+      this.updateSize();
+      return;
     }
 
+    if (enabled && sizeChanged) {
+      this._transition = this.state.width != null && this.state.height != null;
+      this.updateSizeDebounced();
+    } else {
+      this._transition = false;
+      this.updateSizeDebounced.cancel();
+    }
     this._updateTransitionStyle();
+  }
+
+  componentWillUnmount() {
+    this.updateSizeDebounced.cancel();
   }
 
   _updateTransitionStyle = () => {

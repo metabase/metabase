@@ -156,6 +156,25 @@ describe("IFrameViz", () => {
     expect(iframe).toHaveAttribute("width", "800");
   });
 
+  it.each([
+    {
+      iframe:
+        "<iframe src='https://example.com' title='Sales training'></iframe>",
+      title: "Sales training",
+    },
+    {
+      iframe: "<iframe src='https://example.com' title='  '></iframe>",
+      title: "Embedded content",
+    },
+    { iframe: "https://example.com", title: "Embedded content" },
+  ])("names the iframe $title", ({ iframe, title }) => {
+    setup({ isEditing: false, isPreviewing: true, settings: { iframe } });
+    expect(screen.getByTitle(title)).toHaveAttribute(
+      "src",
+      "https://example.com",
+    );
+  });
+
   it("should transform YouTube share link to embed link in preview mode", () => {
     setup({
       isEditing: false,

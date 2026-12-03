@@ -54,7 +54,16 @@ export function QuestionResultLoader({
   const [error, setError] = useState<unknown>(null);
 
   const cancelControllerRef = useRef<AbortController | null>(null);
+  const onLoadTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const questionRef = useRef<Question | null | undefined>(question);
+
+  const stopPendingLoad = useCallback(() => {
+    cancelControllerRef.current?.abort();
+    cancelControllerRef.current = null;
+    clearTimeout(onLoadTimerRef.current);
+  }, []);
+
+  useEffect(() => stopPendingLoad, [stopPendingLoad]);
 
   const loadResult = useCallback(
     async (
@@ -62,6 +71,8 @@ export function QuestionResultLoader({
       onLoadCallback?: (results: Dataset[]) => void,
       keepPrevious?: boolean,
     ) => {
+      stopPendingLoad();
+
       if (!questionToLoad) {
         setLoading(false);
         setResults(null);
@@ -69,30 +80,40 @@ export function QuestionResultLoader({
         return;
       }
 
-      try {
-        cancelControllerRef.current = new AbortController();
+      const controller = new AbortController();
+      cancelControllerRef.current = controller;
 
+      try {
         setLoading(true);
         setResults((prev) => (keepPrevious ? prev : null));
         setError(null);
 
         const queryResults = await runQuestionQuery(questionToLoad, {
           dispatch,
-          signal: cancelControllerRef.current.signal,
+          signal: controller.signal,
         });
+        if (controller.signal.aborted) {
+          return;
+        }
 
-        setLoading(false);
         setResults(queryResults);
 
         if (onLoadCallback) {
-          setTimeout(() => onLoadCallback(queryResults));
+          onLoadTimerRef.current = setTimeout(() =>
+            onLoadCallback(queryResults),
+          );
         }
       } catch (err) {
-        setLoading(false);
-        setError(err);
+        if (!controller.signal.aborted) {
+          setError(err);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     },
-    [dispatch],
+    [dispatch, stopPendingLoad],
   );
 
   // A function to pass to the child to allow the component to call `loadResult` again
@@ -104,9 +125,9 @@ export function QuestionResultLoader({
   const cancel = useCallback(() => {
     if (loading) {
       setLoading(false);
-      cancelControllerRef.current?.abort();
+      stopPendingLoad();
     }
-  }, [loading]);
+  }, [loading, stopPendingLoad]);
 
   // Initial load on mount
   useEffectOnce(() => {
@@ -118,7 +139,10 @@ export function QuestionResultLoader({
     const prevQuestion = questionRef.current;
     questionRef.current = question;
 
-    if (question && prevQuestion && !question.isEqual(prevQuestion)) {
+    if (
+      question !== prevQuestion &&
+      (!question || !prevQuestion || !question.isEqual(prevQuestion))
+    ) {
       loadResult(question, onLoad, keepPreviousWhileLoading);
     }
   }, [question, onLoad, keepPreviousWhileLoading, loadResult]);

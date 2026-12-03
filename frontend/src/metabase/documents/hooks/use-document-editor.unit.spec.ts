@@ -5,7 +5,10 @@ import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import fetchMock from "fetch-mock";
 
-import { setupCreateDocumentEndpoint } from "__support__/server-mocks";
+import {
+  setupCreateDocumentEndpoint,
+  setupPersistentDocumentEndpoints,
+} from "__support__/server-mocks";
 import { act, getTestStoreAndWrapper, waitFor } from "__support__/ui";
 import { documentApi } from "metabase/api/document";
 import { buildDraftCard } from "metabase/rich_text_editing/tiptap/extensions/shared/draft-card";
@@ -221,6 +224,35 @@ describe("useDocumentEditor", () => {
 
     expect(result.current.isDocumentLoading).toBe(false);
     expect(result.current.documentData?.name).toBe("Current");
+  });
+
+  it("keeps an unsaved title when a refresh changes only document metadata", async () => {
+    const updateStoredDocument = setupPersistentDocumentEndpoints(
+      createMockDocument({ id: DOCUMENT_ID, name: "Original title" }),
+    );
+    const { result, store } = renderEditorHook();
+    await waitFor(() =>
+      expect(result.current.documentTitle).toBe("Original title"),
+    );
+    act(() => result.current.setDocumentTitle("Local draft"));
+    expect(result.current.showSaveButton).toBe(true);
+
+    updateStoredDocument({ collection_id: 42 });
+    await act(async () => {
+      await store
+        .dispatch(
+          documentApi.endpoints.getDocument.initiate(
+            { id: DOCUMENT_ID },
+            { forceRefetch: true, subscribe: false },
+          ),
+        )
+        .unwrap();
+    });
+    await waitFor(() =>
+      expect(result.current.documentData?.collection_id).toBe(42),
+    );
+    expect(result.current.documentTitle).toBe("Local draft");
+    expect(result.current.showSaveButton).toBe(true);
   });
 
   it("sends the saved card id as source_card_id when a chart is edited twice", async () => {

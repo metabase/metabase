@@ -21,7 +21,7 @@ const setup = ({ hidden = false }: MockPreviewPaneProps = {}) => {
 describe("PreviewPane", () => {
   it("should render the iframe with the provided previewUrl", () => {
     setup();
-    const iframe = screen.getByTestId("embed-preview-iframe");
+    const iframe = screen.getByTitle("Embed preview");
     expect(iframe).toBeInTheDocument();
     expect(iframe).toHaveAttribute("src", MOCK_PREVIEW_URL);
   });

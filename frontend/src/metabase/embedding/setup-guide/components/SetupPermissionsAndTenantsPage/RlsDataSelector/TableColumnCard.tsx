@@ -2,7 +2,7 @@ import { useDisclosure } from "@mantine/hooks";
 import { useCallback } from "react";
 import { t } from "ttag";
 
-import { useGetTableQueryMetadataQuery } from "metabase/api";
+import { skipToken, useGetTableQueryMetadataQuery } from "metabase/api";
 import type {
   OmniPickerItem,
   OmniPickerQuestionItem,
@@ -49,16 +49,15 @@ export const TableColumnCard = ({
   const [isBrowsing, { open: openBrowse, close: closeBrowse }] =
     useDisclosure(false);
 
-  const { data: tableMetadata, isLoading: isLoadingTable } =
-    useGetTableQueryMetadataQuery(
-      { id: selection.tableId! },
-      { skip: !selection.tableId },
-    );
+  const { currentData: tableMetadata } = useGetTableQueryMetadataQuery(
+    selection.tableId != null ? { id: selection.tableId } : skipToken,
+  );
 
   const handleTableSelect = useCallback(
     (item: MiniPickerPickableItem) => {
       if (item.model === "table" && typeof item.id === "number") {
         onChange({
+          rowId: selection.rowId,
           tableId: item.id,
           columnId: null,
           tableName: null,
@@ -67,13 +66,14 @@ export const TableColumnCard = ({
         closePicker();
       }
     },
-    [onChange, closePicker],
+    [onChange, closePicker, selection.rowId],
   );
 
   const handleModalSelect = useCallback(
     (item: OmniPickerTableItem | OmniPickerQuestionItem) => {
       if (item.model === "table" && typeof item.id === "number") {
         onChange({
+          rowId: selection.rowId,
           tableId: item.id,
           columnId: null,
           tableName: null,
@@ -82,7 +82,7 @@ export const TableColumnCard = ({
       }
       closeBrowse();
     },
-    [onChange, closeBrowse],
+    [onChange, closeBrowse, selection.rowId],
   );
 
   const handleBrowseAll = useCallback(() => {
@@ -221,7 +221,7 @@ export const TableColumnCard = ({
             data={columnOptions}
             value={selection.columnId ? String(selection.columnId) : null}
             onChange={handleColumnSelect}
-            disabled={!selection.tableId || isLoadingTable}
+            disabled={!tableMetadata}
             comboboxProps={{ position: "bottom" }}
           />
         </Box>

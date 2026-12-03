@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -55,9 +55,10 @@ export const DataAttributeMappingEditor = ({
   policy,
   policyTable,
 }: MappingEditorProps) => {
-  const [entries, setEntries] = useState<MappingEditorEntry<ValueType>[]>(
-    buildEntries<ValueType>({ ...mapping }),
+  const [entries, setEntries] = useState(() =>
+    buildEntries<ValueType>(mapping),
   );
+  const nextRowId = useRef(0);
 
   const handleChange = (newEntries: MappingEditorEntry<ValueType>[]) => {
     setEntries(newEntries);
@@ -94,9 +95,9 @@ export const DataAttributeMappingEditor = ({
         </tr>
       </thead>
       <tbody>
-        {entries.map(({ key, value }, index) => {
+        {entries.map(({ rowId, key, value }, index) => {
           return (
-            <tr key={index}>
+            <tr key={rowId}>
               <td
                 className={CS.pb1}
                 style={{ verticalAlign: "top", width: "auto" }}
@@ -160,7 +161,11 @@ export const DataAttributeMappingEditor = ({
                   leftSection={<Icon name="add" />}
                   variant="transparent"
                   size="compact-md"
-                  onClick={() => handleChange(addEntry<ValueType>(entries))}
+                  onClick={() =>
+                    handleChange(
+                      addEntry(entries, `new:${nextRowId.current++}`, ""),
+                    )
+                  }
                 >
                   {t`Add a filter`}
                 </Button>

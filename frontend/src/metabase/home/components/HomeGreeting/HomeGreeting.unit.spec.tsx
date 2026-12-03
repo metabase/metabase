@@ -1,9 +1,9 @@
 import { createMockSettingsState, createMockState } from "__support__/state";
-import { renderWithProviders, screen } from "__support__/ui";
+import { fireEvent, renderWithProviders, screen } from "__support__/ui";
 import type { User } from "metabase-types/api";
 import { createMockUser } from "metabase-types/api/mocks";
 
-import { HomeGreeting } from "./HomeGreeting";
+import { HomeGreeting, MetabotGreeting } from "./HomeGreeting";
 
 interface SetupOpts {
   currentUser?: User;
@@ -22,6 +22,34 @@ const setup = ({ currentUser, showLogo }: SetupOpts) => {
 };
 
 describe("HomeGreeting", () => {
+  it("cancels the greeting animation timers on navigation", () => {
+    jest.useFakeTimers();
+    try {
+      const { unmount } = renderWithProviders(<MetabotGreeting />);
+      const beforeSequence = jest.getTimerCount();
+      for (const key of [
+        "ArrowUp",
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowLeft",
+        "ArrowRight",
+        "b",
+        "a",
+      ]) {
+        fireEvent.keyDown(window, { key });
+      }
+      expect(jest.getTimerCount()).toBeGreaterThan(beforeSequence);
+
+      unmount();
+      expect(jest.getTimerCount()).toBeLessThanOrEqual(beforeSequence);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("should render with logo", () => {
     setup({
       currentUser: createMockUser({ first_name: "John" }),

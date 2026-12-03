@@ -23,35 +23,38 @@ const importExpressionWidget = () =>
  * that fills in.
  */
 export const prefetchExpressionWidget = () => {
-  void importExpressionWidget();
+  void preloadExpressionWidget();
 };
 
+const preloadExpressionWidget = () =>
+  // A failed background preload should not prevent a foreground import.
+  importExpressionWidget().catch(() => undefined);
+
 /**
- * Report whether the widget is ready to render. Callers that open a popover
- * straight onto the widget use this to keep the popover shut until then, so it
- * never appears as an empty box that the editor drops into later.
+ * Keep the popover shut during the preload. If it fails, allow the lazy
+ * component to attempt the import when it renders.
  */
 export const useExpressionWidgetChunk = () => {
-  const [isLoaded, setIsLoaded] = useState(isExpressionWidgetLoaded);
+  const [canOpen, setCanOpen] = useState(isExpressionWidgetLoaded);
 
   useEffect(() => {
-    if (isLoaded) {
+    if (canOpen) {
       return;
     }
 
     let isCancelled = false;
-    importExpressionWidget().then(() => {
+    preloadExpressionWidget().then(() => {
       if (!isCancelled) {
-        setIsLoaded(true);
+        setCanOpen(true);
       }
     });
 
     return () => {
       isCancelled = true;
     };
-  }, [isLoaded]);
+  }, [canOpen]);
 
-  return isLoaded;
+  return canOpen;
 };
 
 const LazyExpressionWidget = lazy(() =>

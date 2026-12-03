@@ -9,6 +9,7 @@ import { createMockMetadata } from "__support__/metadata";
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
 import {
   act,
+  fireEvent,
   renderWithProviders,
   screen,
   waitFor,
@@ -767,6 +768,37 @@ describe("Notebook Editor > Expression Step > shortcuts", () => {
       expect(getExample()).toHaveTextContent(
         /^123\.45678901234567 123\.45678901234567$/,
       );
+    });
+
+    it("keeps a column picker bound to its row when an earlier column is removed", async () => {
+      setupShortcuts();
+      await openCombineColumns();
+      await selectColumn("First column", "Total");
+      await selectColumn("Second column", "User", "Email");
+      await userEvent.click(screen.getByRole("button", { name: /Add column/ }));
+      await selectColumn("Third column", "Product", "Rating");
+      const email = within(getColumnRow("Second column")).getByTestId(
+        "column-input",
+      );
+      await userEvent.click(email);
+      expect(email).toHaveAttribute("aria-expanded", "true");
+
+      fireEvent.click(
+        within(getColumnRow("First column")).getByRole("button", {
+          name: "Remove column",
+        }),
+      );
+
+      const first = within(getColumnRow("First column")).getByTestId(
+        "column-input",
+      );
+      const second = within(getColumnRow("Second column")).getByTestId(
+        "column-input",
+      );
+      expect(first).toHaveTextContent("User → Email");
+      expect(first).toHaveAttribute("aria-expanded", "true");
+      expect(second).toHaveTextContent("Product → Rating");
+      expect(second).toHaveAttribute("aria-expanded", "false");
     });
 
     it("should combine the columns of the stage when it has an aggregation (metabase#43226)", async () => {

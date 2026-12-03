@@ -10,7 +10,10 @@ import {
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { TaskRunExtended } from "metabase-types/api";
-import { createMockTaskRunExtended } from "metabase-types/api/mocks";
+import {
+  createMockTask,
+  createMockTaskRunExtended,
+} from "metabase-types/api/mocks";
 
 import { TaskRunDetailsPage } from "./TaskRunDetailsPage";
 
@@ -32,7 +35,13 @@ const setup = ({ taskRun = createMockTaskRunExtended() }: SetupOpts = {}) => {
   setupTaskRunEndpoint(taskRun);
 
   return renderWithProviders(
-    <Route path={PATHNAME} element={<TaskRunDetailsPage />} />,
+    <>
+      <Route path={PATHNAME} element={<TaskRunDetailsPage />} />
+      <Route
+        path={`${Urls.monitorTasksList()}/:taskId`}
+        element={<div>Task details</div>}
+      />
+    </>,
     {
       initialRoute: Urls.monitorTaskRunDetails(taskRun.id),
       withRouter: true,
@@ -59,6 +68,18 @@ describe("TaskRunDetailsPage", () => {
       "href",
       Urls.monitorTasksRuns(),
     );
+  });
+
+  it("opens an associated task with the keyboard", async () => {
+    const task = createMockTask({ id: 7, task: "Refresh metadata" });
+    const taskRun = createMockTaskRunExtended({ tasks: [task] });
+    const { router } = setup({ taskRun });
+
+    const link = await screen.findByRole("link", { name: task.task });
+    link.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(router?.location.pathname).toBe(Urls.monitorTaskDetails(task.id));
   });
 
   it("should display formatted datetime for started_at and ended_at", async () => {

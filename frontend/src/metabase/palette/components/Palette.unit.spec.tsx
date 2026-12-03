@@ -9,7 +9,7 @@ import {
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { Route } from "metabase/router";
 import * as iframeUtils from "metabase/utils/iframe";
 import type { SearchResult } from "metabase-types/api";
@@ -238,6 +238,18 @@ describe("command palette", () => {
     await waitFor(() =>
       expect(getSelectedOption()?.textContent).toBe("New collection"),
     );
+  });
+
+  it("clears the open search input when navigation removes the URL query", async () => {
+    const { router } = setup({ initialRoute: "/search?q=products" });
+    await userEvent.keyboard("[ControlLeft>]k");
+    expect(await screen.findByRole("combobox")).toHaveValue("products");
+
+    await act(async () => {
+      await router?.navigate("/search");
+    });
+
+    expect(await screen.findByRole("combobox")).toHaveValue("");
   });
 
   it("should initialize the search input from the search URL query (#71248)", async () => {

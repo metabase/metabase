@@ -2,7 +2,7 @@ import cx from "classnames";
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { Box, Flex, Icon } from "metabase/ui";
+import { Box, Flex, type FlexProps, Icon, UnstyledButton } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
 import SidebarHeaderS from "./SidebarHeader.module.css";
@@ -52,6 +52,37 @@ export function SidebarHeader({
     hasOnBackHandler: !!onBack,
   });
 
+  const titleProps = {
+    className: cx(SidebarHeaderS.HeaderTitleContainer, {
+      [SidebarHeaderS.backButton]: headerVariant === "back-button",
+      [SidebarHeaderS.defaultBackButton]:
+        headerVariant === "default-back-button",
+    }),
+    gap: "sm",
+    ta: "start",
+    "data-testid": "sidebar-header-title",
+  } satisfies FlexProps & { "data-testid": string };
+  const titleContent = (
+    <>
+      {onBack && (
+        <Icon className={SidebarHeaderS.icon} name="chevronleft" aria-hidden />
+      )}
+      {icon && <Icon className={SidebarHeaderS.icon} name={icon} aria-hidden />}
+      {hasDefaultBackButton ? (
+        t`Back`
+      ) : (
+        <Box
+          className={SidebarHeaderS.title}
+          component="span"
+          pos="relative"
+          top={-1}
+        >
+          {title}
+        </Box>
+      )}
+    </>
+  );
+
   return (
     <Flex
       align="flex-start"
@@ -59,42 +90,24 @@ export function SidebarHeader({
       data-testid="sidebar-header"
       gap="sm"
     >
-      <Flex
-        className={cx(SidebarHeaderS.HeaderTitleContainer, {
-          [SidebarHeaderS.backButton]: headerVariant === "back-button",
-          [SidebarHeaderS.defaultBackButton]:
-            headerVariant === "default-back-button",
-        })}
-        gap="sm"
-        onClick={onBack}
-        data-testid="sidebar-header-title"
-      >
-        {onBack && <Icon className={SidebarHeaderS.icon} name="chevronleft" />}
-        {icon && <Icon className={SidebarHeaderS.icon} name={icon} />}
-        {hasDefaultBackButton ? (
-          t`Back`
-        ) : (
-          <Box
-            className={SidebarHeaderS.title}
-            component="span"
-            pos="relative"
-            top={-1}
-          >
-            {title}
-          </Box>
-        )}
-      </Flex>
+      {onBack ? (
+        <Flex {...titleProps} component={UnstyledButton} onClick={onBack}>
+          {titleContent}
+        </Flex>
+      ) : (
+        <Flex {...titleProps}>{titleContent}</Flex>
+      )}
 
       <Flex align="center" gap="sm">
         {actions}
         {onClose && (
-          <a
+          <UnstyledButton
             className={SidebarHeaderS.CloseButton}
             aria-label={t`Close`}
             onClick={onClose}
           >
             <Icon name="close" size={18} aria-hidden />
-          </a>
+          </UnstyledButton>
         )}
       </Flex>
     </Flex>

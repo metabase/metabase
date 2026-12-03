@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useState } from "react";
 
 import { getSensibleVisualizations } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
@@ -42,11 +42,13 @@ export function useMcpVisualizationSelector({
   const queryResult = queryResults?.[0] ?? null;
   const currentDisplay = question?.display() ?? null;
 
-  const defaultDisplayRef = useRef<DefaultDisplayState>({
-    queryKey,
-    defaultDisplay: null,
-    lastQueryResult: null,
-  });
+  const [previousDisplayState, setDisplayState] = useState<DefaultDisplayState>(
+    {
+      queryKey,
+      defaultDisplay: null,
+      lastQueryResult: null,
+    },
+  );
 
   // Always show the default visualization for a question
   // as the first item in the selector.
@@ -55,10 +57,17 @@ export function useMcpVisualizationSelector({
     currentDisplay,
     queryKey,
     queryResult,
-    previousState: defaultDisplayRef.current,
+    previousState: previousDisplayState,
   });
 
-  defaultDisplayRef.current = defaultDisplayState;
+  if (
+    defaultDisplayState.defaultDisplay !==
+      previousDisplayState.defaultDisplay ||
+    defaultDisplayState.queryKey !== previousDisplayState.queryKey ||
+    defaultDisplayState.lastQueryResult !== previousDisplayState.lastQueryResult
+  ) {
+    setDisplayState(defaultDisplayState);
+  }
 
   const { sensibleVisualizations } = useMemo(
     () => getSensibleVisualizations({ result: queryResult }),

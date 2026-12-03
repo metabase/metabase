@@ -8,6 +8,7 @@ import { useSetArchive } from "metabase/archive/hooks";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import type { ScheduleChangeProp } from "metabase/common/components/Schedule/types";
 import { Sidebar } from "metabase/common/components/Sidebar";
+import { useCurrentRef } from "metabase/common/hooks/use-current-ref";
 import { getUser, getUserIsAdmin } from "metabase/current-user";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import {
@@ -190,8 +191,7 @@ function DashboardSubscriptionsSidebarInner({
   const [users, setUsers] = useState<User[] | undefined>(undefined);
 
   const prevPulsesRef = useRef(pulses);
-  const pulseRef = useRef(pulse);
-  pulseRef.current = pulse;
+  const pulseRef = useCurrentRef(pulse);
 
   const setPulse = useCallback(
     (p: DraftDashboardSubscription) => {
@@ -310,7 +310,7 @@ function DashboardSubscriptionsSidebarInner({
       channels[index] = { ...channels[index], [name]: value };
       setPulse({ ...p, channels });
     },
-    [setPulse],
+    [pulseRef, setPulse],
   );
 
   // changedProp contains the schedule property that user just changed
@@ -326,20 +326,20 @@ function DashboardSubscriptionsSidebarInner({
       channels[index] = { ...channels[index], ...newSchedule };
       setPulse({ ...p, channels });
     },
-    [setPulse],
+    [pulseRef, setPulse],
   );
 
   const toggleSkipIfEmpty = useCallback(() => {
     const p = pulseRef.current;
     setPulse({ ...p, skip_if_empty: !p.skip_if_empty });
-  }, [setPulse]);
+  }, [pulseRef, setPulse]);
 
   const setPulseParameters = useCallback(
     (parameters: UiParameter[]) => {
       const p = pulseRef.current;
       setPulse({ ...p, parameters });
     },
-    [setPulse],
+    [pulseRef, setPulse],
   );
 
   const handleSave = useCallback(async () => {

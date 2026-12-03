@@ -47,6 +47,13 @@ export function Results({
   onSelectedIndexChange,
 }: Props) {
   const [activeTableId, setActiveTableId] = useState(path.tableId);
+  const [previousTableId, setPreviousTableId] = useState(path.tableId);
+  if (previousTableId !== path.tableId) {
+    setPreviousTableId(path.tableId);
+    if (path.tableId !== undefined) {
+      setActiveTableId(path.tableId);
+    }
+  }
   const ref = useRef<HTMLDivElement>(null);
 
   const virtual = useVirtualizer({

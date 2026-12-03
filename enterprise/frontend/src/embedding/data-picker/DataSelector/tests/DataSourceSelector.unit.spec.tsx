@@ -1054,10 +1054,9 @@ describe("DataSourceSelector", () => {
       });
 
       expect(await screen.findByText("Finance Orders")).toBeInTheDocument();
-      expect(screen.getByLabelText("Finance Orders")).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(
+        screen.getByRole("menuitemradio", { name: "Finance Orders" }),
+      ).toBeChecked();
       expect(screen.queryByText("Published Orders")).not.toBeInTheDocument();
       expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
       expect(
@@ -1074,10 +1073,9 @@ describe("DataSourceSelector", () => {
       });
 
       expect(await screen.findByText("Client B Accounts")).toBeInTheDocument();
-      expect(screen.getByLabelText("Client B Accounts")).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(
+        screen.getByRole("menuitemradio", { name: "Client B Accounts" }),
+      ).toBeChecked();
       expect(screen.queryByText("Client A Orders")).not.toBeInTheDocument();
       expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
     });
@@ -1094,10 +1092,9 @@ describe("DataSourceSelector", () => {
       });
 
       expect(await screen.findByText("Finance Orders")).toBeInTheDocument();
-      expect(screen.getByLabelText("Finance Orders")).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(
+        screen.getByRole("menuitemradio", { name: "Finance Orders" }),
+      ).toBeChecked();
       expect(screen.queryByText("Published Orders")).not.toBeInTheDocument();
       expect(screen.queryByText("Sample Database")).not.toBeInTheDocument();
     });

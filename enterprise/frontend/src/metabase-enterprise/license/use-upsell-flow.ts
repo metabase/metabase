@@ -27,7 +27,7 @@ export function useUpsellFlow({
   const [sendToast] = useToast();
   const storeUrl = useStoreUrl("checkout/upgrade/self-hosted");
   const storeOrigin = storeUrl ? new URL(storeUrl).origin : undefined;
-  const { updateToken, tokenStatus, error } = useLicense(() => {
+  const { updateToken, activationError } = useLicense(() => {
     sendToast({
       message: t`License activated successfully`,
       icon: "check_filled",
@@ -80,17 +80,18 @@ export function useUpsellFlow({
   }, [updateToken, storeOrigin]);
 
   useEffect(() => {
-    if (error) {
-      sendToast({
-        variant: "negative",
-        message: error,
-        timeout: NOTIFICATION_TIMEOUT,
-      });
+    if (!activationError) {
+      return;
     }
-    if (error && storeWindowRef.current) {
+    sendToast({
+      variant: "negative",
+      message: activationError,
+      timeout: NOTIFICATION_TIMEOUT,
+    });
+    if (storeWindowRef.current) {
       sendMessageTokenActivation(false, storeWindowRef.current, storeOrigin);
     }
-  }, [tokenStatus, error, sendToast, storeOrigin]);
+  }, [activationError, sendToast, storeOrigin]);
 
   // upsell flow is available only for self-hosted instances
   if (isHosted) {

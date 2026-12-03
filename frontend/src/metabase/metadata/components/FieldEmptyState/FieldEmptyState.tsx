@@ -13,7 +13,7 @@ export function FieldEmptyState({ hasTable }: FieldEmptyStateProps) {
   return (
     <Box maw={rem(320)} p="xxl">
       <EmptyState
-        illustrationElement={<img src={EmptyDashboardBot} />}
+        illustrationElement={<img src={EmptyDashboardBot} alt="" />}
         title={
           hasTable
             ? t`Edit the table and fields`

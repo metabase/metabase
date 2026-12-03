@@ -38,7 +38,7 @@ export function DatabaseConnectionStringField({
 }) {
   const [status, setStatus] = useState<"success" | "failure" | null>(null);
   const lastParseStatusRef = useRef<"success" | "failure" | null>(null);
-  const { start: delayedClearStatus, clear: clearTimeout } = useTimeout(
+  const { start: delayedClearStatus } = useTimeout(
     () => setStatus(null),
     FEEDBACK_TIMEOUT,
   );
@@ -47,11 +47,13 @@ export function DatabaseConnectionStringField({
     useField("connection-string");
 
   useEffect(() => {
+    let ignore = false;
+
     async function handleConnectionStringChange() {
       if (!connectionString || !isEngineKey(engineKey)) {
         lastParseStatusRef.current = null;
         delayedClearStatus();
-        return () => clearTimeout();
+        return;
       }
 
       const parsedValues = parseConnectionUriRegex(connectionString, engineKey);
@@ -61,7 +63,7 @@ export function DatabaseConnectionStringField({
         setStatus("failure");
         lastParseStatusRef.current = "failure";
         delayedClearStatus();
-        return () => clearTimeout();
+        return;
       }
 
       const fieldsMap = mapDatabaseValues(parsedValues, engineKey);
@@ -70,6 +72,9 @@ export function DatabaseConnectionStringField({
       await setValues((previousValues) =>
         setDatabaseFormValues(previousValues, fields),
       );
+      if (ignore) {
+        return;
+      }
 
       // if there are no values, we couldn't get any details from the connection string
       const hasValues = hasNonUndefinedValue(fieldsMap);
@@ -78,10 +83,6 @@ export function DatabaseConnectionStringField({
       lastParseStatusRef.current = result;
 
       delayedClearStatus();
-
-      return () => {
-        clearTimeout();
-      };
     }
 
     // We don't want to rerun this effect when engineKey changes
@@ -91,16 +92,15 @@ export function DatabaseConnectionStringField({
     }
 
     handleConnectionStringChange();
+    return () => {
+      ignore = true;
+    };
   }, [
     connectionString,
     setValues,
     delayedClearStatus,
-    clearTimeout,
-    setStatus,
     previousEngineKey,
     engineKey,
-    location,
-    setConnectionString,
   ]);
 
   function handleBlur() {

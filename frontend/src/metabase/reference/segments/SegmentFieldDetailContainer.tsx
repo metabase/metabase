@@ -40,8 +40,10 @@ function SegmentFieldDetailContainer(props: SegmentFieldDetailContainerProps) {
   const { segment, table } = useSegmentPage(segmentId);
   const field = table?.fields?.find(({ id }) => id === fieldId);
 
-  const { loading, loadingError } = useReferenceFetch(() =>
-    fetchSegmentFieldsData(dispatch, segmentId),
+  const { loading, loadingError } = useReferenceFetch(
+    fetchSegmentFieldsData,
+    dispatch,
+    segmentId,
   );
 
   useEffect(() => {

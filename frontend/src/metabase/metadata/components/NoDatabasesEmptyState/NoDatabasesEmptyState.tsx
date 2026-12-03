@@ -11,7 +11,7 @@ export const NoDatabasesEmptyState = () => {
     <Stack align="center" gap="xl" h="100%" justify="center">
       <Box maw={rem(268)}>
         <EmptyState
-          illustrationElement={<img src={EmptyDashboardBot} />}
+          illustrationElement={<img src={EmptyDashboardBot} alt="" />}
           title={t`No connected databases`}
           message={t`Once you connect to your data, you can add and edit metadata here.`}
         />

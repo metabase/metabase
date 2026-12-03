@@ -19,22 +19,19 @@ export function useScrollToTop({
   skip = false,
 }: UseScrollToTopProps) {
   const previousKeysRef = useRef(keys);
-  const keysVersionRef = useRef(0);
   const isResetPendingRef = useRef(false);
 
-  if (!_.isEqual(previousKeysRef.current, keys)) {
-    previousKeysRef.current = keys;
-    keysVersionRef.current += 1;
-    isResetPendingRef.current = true;
-  }
-
-  const keysVersion = keysVersionRef.current;
   useLayoutEffect(() => {
+    if (!_.isEqual(previousKeysRef.current, keys)) {
+      previousKeysRef.current = keys;
+      isResetPendingRef.current = true;
+    }
+
     if (!skip && isResetPendingRef.current) {
       isResetPendingRef.current = false;
       if (ref.current) {
         ref.current.scrollTop = 0;
       }
     }
-  }, [ref, skip, keysVersion]);
+  }, [ref, keys, skip]);
 }

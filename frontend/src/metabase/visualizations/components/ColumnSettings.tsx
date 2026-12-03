@@ -131,7 +131,7 @@ export const ColumnSettings = ({
       ) : (
         <EmptyState
           message={t`No formatting settings`}
-          illustrationElement={<img src={NoResults} />}
+          illustrationElement={<img src={NoResults} alt="" />}
         />
       )}
     </div>

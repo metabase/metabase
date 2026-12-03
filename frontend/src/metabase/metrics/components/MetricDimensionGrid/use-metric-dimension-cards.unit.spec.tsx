@@ -1,7 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
 
-import type { MetricId } from "metabase-types/api/metric";
-
 import { useVisibleDimensions } from "./use-metric-dimension-cards";
 import type { OverviewDimension } from "./utils";
 
@@ -17,7 +15,7 @@ function getVisibleIds(cards: OverviewDimension[]) {
 
 describe("useVisibleDimensions", () => {
   it("shows 4 dimensions, auto-loads through 10, then shows 4 per click", () => {
-    const { result } = renderHook(() => useVisibleDimensions(DIMENSIONS, 1));
+    const { result } = renderHook(() => useVisibleDimensions(DIMENSIONS));
 
     expect(getVisibleIds(result.current.cards)).toEqual(
       DIMENSIONS.slice(0, 4).map((dimension) => dimension.dimensionId),
@@ -48,7 +46,7 @@ describe("useVisibleDimensions", () => {
 
   it("auto-loads all remaining dimensions when there are fewer than 10", () => {
     const dimensions = DIMENSIONS.slice(0, 7);
-    const { result } = renderHook(() => useVisibleDimensions(dimensions, 1));
+    const { result } = renderHook(() => useVisibleDimensions(dimensions));
 
     act(() => result.current.autoLoad());
 
@@ -57,21 +55,5 @@ describe("useVisibleDimensions", () => {
     );
     expect(result.current.canAutoLoad).toBe(false);
     expect(result.current.hasMore).toBe(false);
-  });
-
-  it("resets to 4 dimensions when navigating to another metric", () => {
-    const { result, rerender } = renderHook(
-      ({ metricId }: { metricId: MetricId }) =>
-        useVisibleDimensions(DIMENSIONS, metricId),
-      { initialProps: { metricId: 1 } },
-    );
-
-    act(() => result.current.autoLoad());
-    act(() => result.current.showMore());
-    expect(result.current.cards).toHaveLength(14);
-
-    rerender({ metricId: 2 });
-
-    expect(result.current.cards).toHaveLength(4);
   });
 });

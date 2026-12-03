@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef } from "react";
 
 import CS from "metabase/css/core/index.css";
 import { useSelector } from "metabase/redux";
@@ -20,6 +20,28 @@ type LogoIconProps = {
   style?: CSSProperties;
 };
 
+function applyLogoSize(
+  element: SVGSVGElement | HTMLImageElement,
+  { width, height, size }: Pick<LogoIconProps, "width" | "height" | "size">,
+) {
+  const resolvedWidth = width || size;
+  const resolvedHeight = height || size;
+  if (resolvedWidth) {
+    element.setAttribute("width", String(resolvedWidth));
+  } else {
+    element.removeAttribute("width");
+  }
+  if (resolvedHeight) {
+    element.setAttribute("height", String(resolvedHeight));
+  } else {
+    element.removeAttribute("height");
+  }
+  element.style.maxWidth = "100%";
+  element.style.maxHeight = "32px";
+  element.style.minHeight = "100%";
+  element.style.height = "auto";
+}
+
 export function LogoIcon({
   dark,
   className,
@@ -35,7 +57,16 @@ export function LogoIcon({
   // Keep the latest sizing available to the load effect without making it a
   // dependency, so the image only reloads when the URL changes.
   const sizingRef = useRef({ width, height, size });
-  sizingRef.current = { width, height, size };
+  useLayoutEffect(() => {
+    sizingRef.current = { width, height, size };
+    const element = containerRef.current?.firstElementChild;
+    if (
+      element instanceof SVGSVGElement ||
+      element instanceof HTMLImageElement
+    ) {
+      applyLogoSize(element, sizingRef.current);
+    }
+  }, [width, height, size]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -45,25 +76,8 @@ export function LogoIcon({
 
     const controller = new AbortController();
 
-    const applySize = (element: SVGSVGElement | HTMLImageElement) => {
-      const { width, height, size } = sizingRef.current;
-      const resolvedWidth = width || size;
-      const resolvedHeight = height || size;
-      if (resolvedWidth) {
-        element.setAttribute("width", String(resolvedWidth));
-      } else {
-        element.removeAttribute("width");
-      }
-      if (resolvedHeight) {
-        element.setAttribute("height", String(resolvedHeight));
-      } else {
-        element.removeAttribute("height");
-      }
-      element.style.maxWidth = "100%";
-      element.style.maxHeight = "32px";
-      element.style.minHeight = "100%";
-      element.style.height = "auto";
-    };
+    const applySize = (element: SVGSVGElement | HTMLImageElement) =>
+      applyLogoSize(element, sizingRef.current);
 
     const renderImgFallback = () => {
       container.replaceChildren();

@@ -1,8 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { EChartsType } from "echarts/core";
-import type { MutableRefObject } from "react";
+import {
+  type MutableRefObject,
+  Suspense,
+  createElement,
+  useState,
+  useTransition,
+} from "react";
 
 import { createMockChartContext } from "__support__/echarts";
+import { render, screen } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import type {
   RenderingContext,
   TreemapFormatters,
@@ -96,6 +105,63 @@ function setup(initialProps: HookOverrides = {}) {
 }
 
 describe("useLabelMeasurement", () => {
+  it("shows labels measured by the visible chart while a settings change is suspended", async () => {
+    const chartRef = createMockChartRef({ "0-0": { width: 400, height: 400 } });
+    const renderingNextSettings = defer<void>();
+    const nextSettingsReady = defer<void>();
+
+    function Chart() {
+      const [showLeafLabels, setShowLeafLabels] = useState(true);
+      const [, startTransition] = useTransition();
+      const { labelLayout, handleLabelMeasure } = useLabelMeasurement({
+        chartRef,
+        tree: TREE,
+        formatters,
+        renderingContext,
+        viewRootId: null,
+        showLeafLabels,
+        showLeafValues: true,
+        showParentValues: true,
+      });
+
+      if (!showLeafLabels) {
+        renderingNextSettings.resolve();
+        throw nextSettingsReady.promise;
+      }
+
+      return createElement(
+        "div",
+        null,
+        createElement(
+          "button",
+          { onClick: () => startTransition(() => setShowLeafLabels(false)) },
+          "Hide leaf labels",
+        ),
+        createElement(
+          "button",
+          { onClick: handleLabelMeasure },
+          "Finish chart layout",
+        ),
+        labelLayout["0-0"]?.detail && labelLayout["0-0"].detail !== "none"
+          ? "Big"
+          : null,
+      );
+    }
+
+    render(
+      createElement(Suspense, { fallback: "Loading" }, createElement(Chart)),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hide leaf labels" }),
+    );
+    await renderingNextSettings.promise;
+    await userEvent.click(
+      screen.getByRole("button", { name: "Finish chart layout" }),
+    );
+
+    expect(screen.getByText("Big")).toBeVisible();
+  });
+
   it("starts with empty layout maps before the first measurement", () => {
     const { result } = setup();
 

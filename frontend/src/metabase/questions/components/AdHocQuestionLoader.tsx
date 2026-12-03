@@ -1,5 +1,11 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { deserializeCardFromUrl } from "metabase/common/utils/card";
 import {
@@ -79,7 +85,9 @@ export function AdHocQuestionLoaderView({
   const [error, setError] = useState<unknown>(null);
 
   const buildQuestionRef = useRef(buildQuestion);
-  buildQuestionRef.current = buildQuestion;
+  useLayoutEffect(() => {
+    buildQuestionRef.current = buildQuestion;
+  }, [buildQuestion]);
 
   useEffect(() => {
     let cancelled = false;

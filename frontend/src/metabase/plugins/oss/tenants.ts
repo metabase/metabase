@@ -30,6 +30,8 @@ export type CreatedTenantData = {
   dataIsolationFieldValue: string;
 };
 
+export type TenantDraft = CreatedTenantData & { draftId: string };
+
 export type TenantCollectionPathItem = {
   id: CollectionId;
   namespace?: CollectionNamespace;
@@ -66,8 +68,8 @@ const getDefaultPluginTenants = () => ({
   // Unjustified type cast. FIXME
   CreateTenantsOnboardingStep: PluginPlaceholder as React.ComponentType<{
     onTenantsCreated?: (tenants: CreatedTenantData[]) => void;
-    tenants: CreatedTenantData[];
-    onTenantsChange: (value: SetStateAction<CreatedTenantData[]>) => void;
+    tenants: TenantDraft[];
+    onTenantsChange: (value: SetStateAction<TenantDraft[]>) => void;
     selectedFieldIds?: number[];
     strategy?: DataSegregationStrategy | null;
     rlsColumnName?: string | null;
@@ -155,8 +157,8 @@ export const PLUGIN_TENANTS: {
   tenantsRoutes: React.ReactElement | null;
   CreateTenantsOnboardingStep: React.ComponentType<{
     onTenantsCreated?: (tenants: CreatedTenantData[]) => void;
-    tenants: CreatedTenantData[];
-    onTenantsChange: (value: SetStateAction<CreatedTenantData[]>) => void;
+    tenants: TenantDraft[];
+    onTenantsChange: (value: SetStateAction<TenantDraft[]>) => void;
     selectedFieldIds?: number[];
     strategy?: DataSegregationStrategy | null;
     rlsColumnName?: string | null;

@@ -23,7 +23,7 @@ export function NewModelOption({
   return (
     <Link {...props} className={S.linkWrapper}>
       <Flex align="center" justify="center" h="10rem">
-        <img src={image.src} srcSet={image.srcSet} width={width} />
+        <img src={image.src} srcSet={image.srcSet} width={width} alt="" />
       </Flex>
       <Box my="lg">
         <Title order={2} className={S.modelTitle}>

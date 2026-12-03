@@ -47,18 +47,13 @@ export const OverviewSettings = ({
     },
   });
 
+  const serverOptionId = selectedServerCodeOption?.id;
+  const embedOption = selectedServerCodeOption?.embedOption;
   useEffect(() => {
-    if (selectedServerCodeOption) {
-      const { embedOption } = selectedServerCodeOption;
-
-      if (
-        embedOption &&
-        clientCodeOptions.find(({ id }) => id === embedOption)
-      ) {
-        setSelectedClientCodeOptionId(embedOption);
-      }
+    if (embedOption && clientCodeOptions.some(({ id }) => id === embedOption)) {
+      setSelectedClientCodeOptionId(embedOption);
     }
-  }, [selectedServerCodeOption]);
+  }, [serverOptionId, embedOption]);
 
   return (
     <SettingsTabLayout

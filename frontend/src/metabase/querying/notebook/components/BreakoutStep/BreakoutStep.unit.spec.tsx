@@ -596,7 +596,10 @@ describe("BreakoutStep", () => {
         within(menu).getByRole("menuitem", { name: "50 bins" }),
       ).toBeInTheDocument();
       expect(
-        within(menu).getByRole("menuitem", { name: "Don't bin" }),
+        within(menu).getByRole("menuitemradio", {
+          name: "Don't bin",
+          checked: false,
+        }),
       ).toBeInTheDocument();
       expect(
         screen.queryByRole("menuitem", { name: "Hour of day" }),
@@ -642,8 +645,8 @@ describe("BreakoutStep", () => {
       await userEvent.click(within(option).getByLabelText("Binning strategy"));
 
       expect(
-        await screen.findByRole("menuitem", { name: "10 bins" }),
-      ).toHaveAttribute("aria-selected", "true");
+        await screen.findByRole("menuitemradio", { name: "10 bins" }),
+      ).toBeChecked();
     });
 
     it("shouldn't update a query when clicking a selected binned column", async () => {
@@ -671,8 +674,8 @@ describe("BreakoutStep", () => {
 
       await userEvent.click(within(option).getByLabelText("Binning strategy"));
       expect(
-        await screen.findByRole("menuitem", { name: "Don't bin" }),
-      ).toHaveAttribute("aria-selected", "true");
+        await screen.findByRole("menuitemradio", { name: "Don't bin" }),
+      ).toBeChecked();
     });
 
     it("should apply default temporal bucket", async () => {
@@ -709,8 +712,8 @@ describe("BreakoutStep", () => {
       await userEvent.click(within(option).getByLabelText("Temporal bucket"));
 
       expect(
-        await screen.findByRole("menuitem", { name: "Quarter" }),
-      ).toHaveAttribute("aria-selected", "true");
+        await screen.findByRole("menuitemradio", { name: "Quarter" }),
+      ).toBeChecked();
     });
 
     it("should handle `Don't bin` option for temporal bucket (metabase#19684)", async () => {
@@ -731,8 +734,8 @@ describe("BreakoutStep", () => {
       fireEvent.click(await screen.findByText("More…"));
 
       expect(
-        await screen.findByRole("menuitem", { name: "Don't bin" }),
-      ).toHaveAttribute("aria-selected", "true");
+        await screen.findByRole("menuitemradio", { name: "Don't bin" }),
+      ).toBeChecked();
     });
 
     it("shouldn't update a query when clicking a selected column with temporal bucketing", async () => {
@@ -1028,9 +1031,11 @@ describe("BreakoutStep", () => {
       // userEvent.click closes the popover
       fireEvent.click(await screen.findByText("More…"));
 
-      const itemNames = screen
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent);
+      const menu = within(screen.getByRole("menu"));
+      const itemNames = [
+        ...menu.getAllByRole("menuitem"),
+        ...menu.queryAllByRole("menuitemradio"),
+      ].map((item) => item.textContent);
       expect(itemNames).toContain("Day");
       expect(itemNames).toContain("Hour of day");
       expect(new Set(itemNames).size).toBe(itemNames.length);

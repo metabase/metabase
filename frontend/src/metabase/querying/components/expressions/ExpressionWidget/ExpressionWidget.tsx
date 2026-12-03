@@ -113,12 +113,14 @@ export const ExpressionWidget = (props: ExpressionWidgetProps) => {
       [
         expressionMode === "expression" &&
           hasCombinations(availableColumns) && {
+            id: "combine-columns",
             name: t`Combine columns`,
             icon: "combine",
             action: () => setIsCombiningColumns(true),
           },
         expressionMode === "expression" &&
           hasExtractions(query, availableColumns) && {
+            id: "extract-columns",
             name: t`Extract columns`,
             icon: "arrow_split",
             action: () => setIsExtractingColumn(true),

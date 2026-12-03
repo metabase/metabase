@@ -1,6 +1,7 @@
 import { Button, Flex, Icon } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 export type Shortcut = {
+  id: string;
   name: string;
   icon: IconName;
   action: () => void;
@@ -17,9 +18,9 @@ export function Shortcuts({
 }) {
   return (
     <Flex gap="sm" className={className} wrap="wrap">
-      {shortcuts.map((shortcut, index) => (
+      {shortcuts.map((shortcut) => (
         <Button
-          key={index}
+          key={shortcut.id}
           variant="light"
           onClick={shortcut.action}
           leftSection={<Icon name={shortcut.icon} />}

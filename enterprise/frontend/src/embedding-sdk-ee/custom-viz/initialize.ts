@@ -122,26 +122,35 @@ export const sdkCustomVizAssetManager = {
     }
     let promise = pluginToIconBlobPromise.get(pluginId);
     if (!promise) {
-      promise = (async () => {
-        try {
-          const res = await api.fetch({
-            method: "GET",
-            url: `/api/ee/custom-viz-plugin/${pluginId}/asset`,
-            params: { path: assetPath },
-          });
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
+      const request: Promise<string | undefined> = Promise.resolve().then(
+        async () => {
+          try {
+            const res = await api.fetch({
+              method: "GET",
+              url: `/api/ee/custom-viz-plugin/${pluginId}/asset`,
+              params: { path: assetPath },
+            });
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status}`);
+            }
+            const blob = await res.blob();
+            if (pluginToIconBlobPromise.get(pluginId) !== request) {
+              return undefined;
+            }
+            const objectUrl = URL.createObjectURL(blob);
+            pluginToIconBlob.set(pluginId, objectUrl);
+            return objectUrl;
+          } catch {
+            if (pluginToIconBlobPromise.get(pluginId) !== request) {
+              return undefined;
+            }
+            pluginToIconBlobPromise.delete(pluginId);
+            return getPluginAssetUrl(pluginId, assetPath);
           }
-          const objectUrl = URL.createObjectURL(await res.blob());
-          pluginToIconBlob.set(pluginId, objectUrl);
-          return objectUrl;
-        } catch {
-          // Drop the failed promise so a later call can retry
-          pluginToIconBlobPromise.delete(pluginId);
-          return getPluginAssetUrl(pluginId, assetPath);
-        }
-      })();
-      pluginToIconBlobPromise.set(pluginId, promise);
+        },
+      );
+      pluginToIconBlobPromise.set(pluginId, request);
+      promise = request;
     }
     return promise;
   },

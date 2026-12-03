@@ -1,5 +1,5 @@
+import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
-import type React from "react";
 import {
   type FocusEventHandler,
   type MouseEvent,
@@ -14,7 +14,7 @@ import type { LinkProps } from "metabase/common/components/Link";
 import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
-import { Box } from "metabase/ui";
+import { UnstyledButton } from "metabase/ui";
 
 import S from "./LegendLabel.module.css";
 
@@ -30,7 +30,7 @@ interface Props {
 }
 
 // eslint-disable-next-line react/display-name
-export const LegendLabel = forwardRef(
+export const LegendLabel = forwardRef<HTMLElement, Props>(
   (
     {
       children,
@@ -42,8 +42,9 @@ export const LegendLabel = forwardRef(
       onMouseDown,
       onTouchStart,
     }: Props,
-    ref: React.Ref<any>,
+    ref,
   ) => {
+    const setLabelRef = useMergedRef(ref);
     const handleLinkClick = useCallback(
       (event: MouseEvent) => {
         // Prefer programmatic onClick handling over native browser's href handling.
@@ -60,12 +61,11 @@ export const LegendLabel = forwardRef(
       [CS.textBrandHover]: onClick,
     });
 
-    if (!href || !onClick) {
+    if (!onClick) {
       return (
         <div
-          ref={ref}
+          ref={setLabelRef}
           className={labelClassName}
-          onClick={onClick}
           onFocus={onFocus}
           onMouseEnter={onMouseEnter}
           onMouseDown={onMouseDown}
@@ -80,12 +80,13 @@ export const LegendLabel = forwardRef(
 
     // If we are in the Embedding SDK, we should not be using the
     // Link component, as internal links would be inaccessible.
-    if (isEmbeddingSdk()) {
+    if (!href || isEmbeddingSdk()) {
       return (
-        <Box
-          ref={ref}
+        <UnstyledButton
+          ref={setLabelRef}
+          type="button"
           className={labelClassName}
-          onClick={handleLinkClick}
+          onClick={href ? handleLinkClick : onClick}
           onFocus={onFocus}
           onMouseEnter={onMouseEnter}
           onMouseDown={onMouseDown}
@@ -94,13 +95,13 @@ export const LegendLabel = forwardRef(
           data-is-clickable={Boolean(onClick)}
         >
           {children}
-        </Box>
+        </UnstyledButton>
       );
     }
 
     return (
       <Link
-        ref={ref}
+        ref={setLabelRef}
         className={labelClassName}
         to={href}
         onClick={handleLinkClick}

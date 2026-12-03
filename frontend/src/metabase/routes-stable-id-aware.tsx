@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { match } from "ts-pattern";
 import _ from "underscore";
 
@@ -81,56 +81,37 @@ export const EntityIdRedirect = ({
     return map;
   }, [paramsWithValues]);
 
-  const [status, setStatus] = useState<"not-found" | "loading">("loading");
-
-  const {
-    data: entity_ids,
-    isError,
-    isLoading,
-    error,
-  } = useTranslateEntityIdQuery(entityIdsToTranslate);
+  const { currentData, isError, isFetching, error } =
+    useTranslateEntityIdQuery(entityIdsToTranslate);
+  const result =
+    currentData &&
+    handleResults({
+      pathname,
+      search,
+      hash,
+      paramsWithValues,
+      entity_ids: currentData,
+    });
+  const redirectUrl =
+    result?.shouldRedirect && !result.notFound
+      ? result.url.replace("/entity/", "/")
+      : null;
 
   useEffect(() => {
-    if (!isLoading) {
-      const { shouldRedirect, url, notFound } = handleResults({
-        pathname,
-        search,
-        hash,
-        paramsWithValues,
-        entity_ids,
-      });
-
-      if (notFound) {
-        setStatus("not-found");
-        return;
-      }
-
-      if (shouldRedirect) {
-        navigate(url.replace("/entity/", "/"));
-      }
+    if (redirectUrl) {
+      navigate(redirectUrl);
     }
-  }, [
-    pathname,
-    search,
-    hash,
-    entity_ids,
-    isError,
-    isLoading,
-    paramsWithValues,
-    navigate,
-  ]);
+  }, [navigate, redirectUrl]);
 
   if (isError) {
     throw error;
   }
 
-  if (status === "loading") {
-    return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
-  }
-
-  if (status === "not-found" || !entity_ids) {
+  if (result?.notFound) {
     return <NotFound />;
   }
+
+  return <LoadingAndErrorWrapper loading={isFetching} error={error} />;
 };
 
 function handleResults({

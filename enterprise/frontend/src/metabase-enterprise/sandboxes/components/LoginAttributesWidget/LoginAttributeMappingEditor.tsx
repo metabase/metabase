@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -13,6 +13,7 @@ import {
   TextInput,
   Tooltip,
 } from "metabase/ui";
+import type { MappingEditorEntry as BaseMappingEditorEntry } from "metabase-enterprise/sandboxes/types";
 import {
   addEntry,
   buildEntries,
@@ -28,9 +29,7 @@ import type {
   UserAttributeSource,
 } from "metabase-types/api";
 
-export type MappingEditorEntry = {
-  key: string;
-  value: string;
+export type MappingEditorEntry = BaseMappingEditorEntry & {
   keyOpts?: {
     disabled?: boolean;
     source?: UserAttributeSource;
@@ -64,6 +63,7 @@ export const buildStructuredEntries = (
 ): MappingEditorEntry[] => {
   return Object.entries(attributes ?? {})
     .map(([key, { value, source, frozen, original }]) => ({
+      rowId: `structured:${key}`,
       key,
       value,
       keyOpts: {
@@ -101,19 +101,27 @@ export const LoginAttributeMappingEditor = ({
   onChange,
   onError,
 }: MappingEditorProps) => {
-  const [entries, setEntries] = useState<MappingEditorEntry[]>(
+  const [entries, setEntries] = useState<MappingEditorEntry[]>(() =>
     structuredAttributes ? [] : buildEntries(simpleAttributes),
   );
+  const nextRowId = useRef(0);
   const [autoFocusIndex, setAutoFocusIndex] = useState<number | null>(null);
 
   useEffect(() => {
     // structuredAttributes can change if a different tenant is selected
     if (structuredAttributes) {
-      setEntries((previousEntries) => [
-        ...buildStructuredEntries(structuredAttributes),
-        // keep any user-defined entries
-        ...previousEntries.filter((entry) => !entry.keyOpts?.disabled),
-      ]);
+      setEntries((previousEntries) => {
+        const userEntries = previousEntries.filter(
+          (entry) => !entry.keyOpts?.disabled,
+        );
+        const retainedIds = new Set(userEntries.map(({ rowId }) => rowId));
+        return [
+          ...buildStructuredEntries(structuredAttributes).filter(
+            ({ rowId }) => !retainedIds.has(rowId),
+          ),
+          ...userEntries,
+        ];
+      });
     }
   }, [structuredAttributes]);
 
@@ -129,7 +137,7 @@ export const LoginAttributeMappingEditor = ({
 
   return (
     <Box data-testid="mapping-editor">
-      {entries.map(({ key, value, keyOpts, valueOpts }, index) => {
+      {entries.map(({ rowId, key, value, keyOpts, valueOpts }, index) => {
         const canDeleteThis = !keyOpts?.disabled && !valueOpts?.disabled;
         const canRevert =
           !canDeleteThis &&
@@ -137,7 +145,7 @@ export const LoginAttributeMappingEditor = ({
           valueOpts?.revert.value !== value;
 
         return (
-          <Flex key={index} gap="sm" mb="sm" justify="space-between">
+          <Flex key={rowId} gap="sm" mb="sm" justify="space-between">
             <Flex w="50%" align="center">
               <KeyInput
                 value={key}
@@ -180,7 +188,7 @@ export const LoginAttributeMappingEditor = ({
         size="compact-md"
         leftSection={<Icon name="add" />}
         onClick={() => {
-          handleChange(addEntry(entries));
+          handleChange(addEntry(entries, `new:${nextRowId.current++}`, ""));
         }}
         mt="lg"
         disabled={_.some(

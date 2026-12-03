@@ -30,7 +30,10 @@ export const BrowserCrumbs = ({ crumbs }: BrowserCrumbsType) => (
     {crumbs
       .filter((c) => c)
       .map((crumb, index, crumbs) => (
-        <div key={index} className={S.item}>
+        <div
+          key={crumb.to ? `link:${crumb.to}` : `label:${index}`}
+          className={S.item}
+        >
           {crumb.to ? (
             <Link className={S.link} to={crumb.to}>
               <Crumb>{crumb.title}</Crumb>

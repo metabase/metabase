@@ -55,7 +55,14 @@ export function EntitySmartLink({
 
   if (onNavigate) {
     return (
-      <a {...linkProps} onClick={() => onNavigate(href)}>
+      <a
+        {...linkProps}
+        href={href}
+        onClick={(event) => {
+          event.preventDefault();
+          onNavigate(href);
+        }}
+      >
         {content}
       </a>
     );

@@ -1,4 +1,4 @@
-import { useContext, useId, useRef } from "react";
+import { useContext, useId, useLayoutEffect, useRef } from "react";
 import type { Blocker, BlockerFunction } from "react-router";
 import { UNSAFE_RouteContext } from "react-router";
 
@@ -34,7 +34,9 @@ export function useRouteLeaveBlocker(shouldBlock: BlockerFunction): Blocker {
   // is dirty). Read it through a ref so the registration stays put: re-running
   // it would drop the guard for the moment a navigation could land in.
   const latestShouldBlock = useRef(shouldBlock);
-  latestShouldBlock.current = shouldBlock;
+  useLayoutEffect(() => {
+    latestShouldBlock.current = shouldBlock;
+  }, [shouldBlock]);
 
   return useGuardedBlocker(id, latestShouldBlock, basePath);
 }

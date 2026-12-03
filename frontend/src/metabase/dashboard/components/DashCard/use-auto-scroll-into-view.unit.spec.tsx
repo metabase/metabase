@@ -2,21 +2,20 @@ import { act, renderHook } from "@testing-library/react";
 
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
 
-function setup({ enabled = true }: { enabled?: boolean } = {}) {
-  const frames: FrameRequestCallback[] = [];
-  jest
-    .spyOn(window, "requestAnimationFrame")
-    .mockImplementation((callback) => frames.push(callback));
-  jest
-    .spyOn(window, "cancelAnimationFrame")
-    .mockImplementation(() => undefined);
+interface SetupOpts {
+  enabled?: boolean;
+}
 
-  const scrollIntoView = jest.fn();
-  // A stub rather than a real element: jsdom has no layout.
-  const ref = { current: { scrollIntoView } as unknown as HTMLElement };
-
-  const onScrolled = jest.fn();
-  const { rerender } = renderHook(
+function setup({ enabled = true }: SetupOpts = {}) {
+  const scrollIntoView = jest.fn<
+    void,
+    Parameters<HTMLElement["scrollIntoView"]>
+  >();
+  const ref = {
+    current: Object.assign(document.createElement("div"), { scrollIntoView }),
+  };
+  const onScrolled = jest.fn((): void => undefined);
+  const { rerender, unmount } = renderHook(
     (props: { enabled: boolean }) =>
       useAutoScrollIntoView({ ref, onScrolled, ...props }),
     { initialProps: { enabled } },
@@ -25,23 +24,23 @@ function setup({ enabled = true }: { enabled?: boolean } = {}) {
   const runFrames = (count: number) =>
     act(() => {
       for (let index = 0; index < count; index++) {
-        const frame = frames.shift();
-        if (!frame) {
-          return;
-        }
-        frame(0);
+        jest.advanceTimersToNextFrame();
       }
     });
 
   const setEnabled = (nextEnabled: boolean) =>
     rerender({ enabled: nextEnabled });
 
-  return { scrollIntoView, onScrolled, runFrames, setEnabled };
+  return { scrollIntoView, onScrolled, runFrames, setEnabled, unmount };
 }
 
 describe("useAutoScrollIntoView", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
   afterEach(() => {
-    jest.restoreAllMocks();
+    jest.useRealTimers();
   });
 
   it("does nothing when it is not the target dashcard", () => {
@@ -80,5 +79,28 @@ describe("useAutoScrollIntoView", () => {
     runFrames(30);
 
     expect(scrollIntoView).toHaveBeenCalledTimes(20);
+  });
+
+  it("runs only one correction per frame when the same card is targeted again", () => {
+    const { scrollIntoView, onScrolled, setEnabled, runFrames } = setup();
+
+    setEnabled(false);
+    setEnabled(true);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(onScrolled).toHaveBeenCalledTimes(2);
+
+    runFrames(1);
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops correcting after unmount even if the card was targeted again", () => {
+    const { scrollIntoView, setEnabled, runFrames, unmount } = setup();
+
+    setEnabled(false);
+    setEnabled(true);
+    unmount();
+    runFrames(3);
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,6 @@
 /* eslint-disable metabase/no-color-literals -- storybook demo */
 import Color from "color";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { Box } from "metabase/ui";
 import { suggestHarmonyColors } from "metabase/ui/colors/harmonies";
@@ -63,10 +63,17 @@ export function HarmonyWheel({ brand, onBrandChange }: HarmonyWheelProps) {
 
   const [isDragging, setIsDragging] = useState(false);
   const brandRef = useRef(brand);
-  brandRef.current = brand;
+  const stopDragRef = useRef<(() => void) | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    brandRef.current = brand;
+  }, [brand]);
+
+  useLayoutEffect(() => () => stopDragRef.current?.(), []);
 
   const handleGlassPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      stopDragRef.current?.();
       const layer = e.currentTarget;
       const rect = layer.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
@@ -85,12 +92,17 @@ export function HarmonyWheel({ brand, onBrandChange }: HarmonyWheelProps) {
         const newHue = (((originHue + delta) % 360) + 360) % 360;
         onBrandChange(Color(brandRef.current).hue(newHue).hex().toLowerCase());
       };
-      const onEnd = () => {
-        setIsDragging(false);
+      const stopDrag = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onEnd);
         window.removeEventListener("pointercancel", onEnd);
+        stopDragRef.current = undefined;
       };
+      const onEnd = () => {
+        stopDrag();
+        setIsDragging(false);
+      };
+      stopDragRef.current = stopDrag;
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onEnd);
       window.addEventListener("pointercancel", onEnd);
@@ -212,6 +224,7 @@ export function HarmonyWheel({ brand, onBrandChange }: HarmonyWheelProps) {
           starts a drag, and the brand hue rotates by the cursor's angular
           delta from grab time — no jumps, no narrow zone. */}
       <Box
+        data-testid="harmony-wheel-drag-layer"
         onPointerDown={handleGlassPointerDown}
         style={{
           position: "absolute",

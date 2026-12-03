@@ -382,6 +382,39 @@ describe("DevToolbar open", () => {
     expect(parseInt(panel.style.height, 10)).toBe(before + 120);
   });
 
+  it("lets keyboard users focus and resize the panel within its bounds", async () => {
+    await setup();
+    const toggle = getToggle();
+    toggle.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab();
+
+    const handle = screen.getByRole("separator", {
+      name: "Resize diagnostics panel",
+    });
+    const panel = screen.getByTestId("dev-toolbar-panel");
+    expect(handle).toHaveFocus();
+    const before = parseInt(panel.style.height, 10);
+
+    await userEvent.keyboard("{ArrowUp}");
+    const after = parseInt(panel.style.height, 10);
+    expect(after).toBeGreaterThan(before);
+    expect(handle).toHaveAttribute("aria-valuenow", String(after));
+
+    await userEvent.keyboard("{ArrowDown}");
+    expect(panel).toHaveStyle({ height: `${before}px` });
+    await userEvent.keyboard("{End}{ArrowUp}");
+    const tallest = parseInt(panel.style.height, 10);
+    expect(tallest).toBeGreaterThan(after);
+    expect(handle).toHaveAttribute("aria-valuemax", String(tallest));
+    expect(handle).toHaveAttribute("aria-valuenow", String(tallest));
+    await userEvent.keyboard("{Home}{ArrowDown}");
+    const shortest = parseInt(panel.style.height, 10);
+    expect(shortest).toBeLessThan(before);
+    expect(handle).toHaveAttribute("aria-valuemin", String(shortest));
+    expect(handle).toHaveAttribute("aria-valuenow", String(shortest));
+  });
+
   const resizeViewport = (innerHeight: number) => {
     Object.defineProperty(window, "innerHeight", {
       value: innerHeight,

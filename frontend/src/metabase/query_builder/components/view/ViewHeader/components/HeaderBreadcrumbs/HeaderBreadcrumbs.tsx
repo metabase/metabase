@@ -54,6 +54,7 @@ export function HeadBreadcrumbs({
   ...props
 }: HeadBreadcrumbsProps) {
   const { isObjectDetail, ...rest } = props;
+  const occurrences = new Map<string, number>();
   return (
     <Flex
       align="center"
@@ -67,12 +68,18 @@ export function HeadBreadcrumbs({
       {...rest}
     >
       {parts.map((part, index) => {
+        const isElement = isDataSourceReactElement(part);
+        const identity = isElement
+          ? `element:${part.key ?? index}`
+          : JSON.stringify([part.model, part.href, part.name, part.icon]);
+        const occurrence = occurrences.get(identity) ?? 0;
+        occurrences.set(identity, occurrence + 1);
         const isLast = index === parts.length - 1;
         const badgeInactiveColor =
           inactiveColor || getBadgeInactiveColor({ variant, isLast });
         return (
-          <Fragment key={index}>
-            {isDataSourceReactElement(part) ? (
+          <Fragment key={`${identity}:${occurrence}`}>
+            {isElement ? (
               part
             ) : (
               <HeaderBreadcrumb

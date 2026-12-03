@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
 import { SetByEnvVar } from "metabase/common/components/SetByEnvVar";
+import { useCurrentRef } from "metabase/common/hooks/use-current-ref";
 import { useAdminSetting } from "metabase/settings";
 import { SettingsSection } from "metabase/settings-components";
 import { Box, Radio, Select, Stack, Switch, Text } from "metabase/ui";
@@ -41,6 +42,8 @@ export function FormattingWidget() {
     ...initialValue,
   });
 
+  const savedSettings = useCurrentRef(initialValue);
+  const requestId = useRef(0);
   useEffect(() => {
     setLocalValue({
       ...DEFAULT_FORMATTING_SETTINGS,
@@ -59,12 +62,22 @@ export function FormattingWidget() {
 
   const dateStyleOptions = getDateStyleOptionsForUnit("default", dateAbreviate);
 
-  const handleChange = (newValue: FormattingSettings) => {
+  const handleChange = async (newValue: FormattingSettings) => {
     if (_.isEqual(newValue, localValue)) {
       return;
     }
+    const id = ++requestId.current;
     setLocalValue(newValue);
-    updateSetting({ key: "custom-formatting", value: newValue });
+    const { error } = await updateSetting({
+      key: "custom-formatting",
+      value: newValue,
+    });
+    if (error && requestId.current === id) {
+      setLocalValue({
+        ...DEFAULT_FORMATTING_SETTINGS,
+        ...savedSettings.current,
+      });
+    }
   };
 
   return (

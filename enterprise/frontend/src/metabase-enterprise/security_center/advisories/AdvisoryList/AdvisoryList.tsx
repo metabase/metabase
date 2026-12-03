@@ -56,7 +56,7 @@ export function AdvisoryList({
   if (advisories.length === 0) {
     return (
       <Card className={cx(className, S.root, S.emptyRoot)}>
-        <img src={AdvisoriesEmpty} />
+        <img src={AdvisoriesEmpty} alt="" />
         <Text maw={256} ta="center">
           {
             // eslint-disable-next-line metabase/no-literal-metabase-strings -- Metabase settings

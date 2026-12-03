@@ -167,29 +167,30 @@ const BookmarkList = ({
     }
     deleteBookmark({ id: item_id, type });
   };
-  const [orderedBookmarks, setOrderedBookmarks] = useState(bookmarks);
   const [isSorting, setIsSorting] = useState(false);
 
   useEffect(() => {
-    setOrderedBookmarks(bookmarks);
-  }, [bookmarks]);
+    if (isSorting) {
+      document.body.classList.add(GrabberS.grabbing);
+      return () => document.body.classList.remove(GrabberS.grabbing);
+    }
+  }, [isSorting]);
 
   const pointerSensor = useSensor(PointerSensor, {
     activationConstraint: { distance: 15 },
   });
 
-  const handleSortStart = useCallback(() => {
-    document.body.classList.add(GrabberS.grabbing);
-    setIsSorting(true);
-  }, []);
+  const handleSortStart = () => setIsSorting(true);
+  const handleSortCancel = () => setIsSorting(false);
 
   const handleSortEnd = useCallback(
     async (input: DragEndEvent) => {
-      document.body.classList.remove(GrabberS.grabbing);
       setIsSorting(false);
       const newIndex = bookmarks.findIndex((b) => b.id === input.over?.id);
       const oldIndex = bookmarks.findIndex((b) => b.id === input.active.id);
-      await reorderBookmarks({ newIndex, oldIndex });
+      if (newIndex >= 0 && oldIndex >= 0 && newIndex !== oldIndex) {
+        await reorderBookmarks({ newIndex, oldIndex });
+      }
     },
     [reorderBookmarks, bookmarks],
   );
@@ -209,6 +210,7 @@ const BookmarkList = ({
       <DndContext
         onDragEnd={handleSortEnd}
         onDragStart={handleSortStart}
+        onDragCancel={handleSortCancel}
         modifiers={[restrictToVerticalAxis, restrictToParentElement]}
         sensors={[pointerSensor]}
       >
@@ -217,10 +219,10 @@ const BookmarkList = ({
           strategy={verticalListSortingStrategy}
         >
           <ul ref={listRef}>
-            {orderedBookmarks.map((bookmark, index) => (
+            {bookmarks.map((bookmark, index) => (
               <BookmarkItem
                 bookmark={bookmark}
-                isDraggable={orderedBookmarks.length > 1}
+                isDraggable={bookmarks.length > 1}
                 isSorting={isSorting}
                 key={bookmark.id}
                 index={index}

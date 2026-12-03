@@ -29,6 +29,7 @@ import {
   Stack,
   Text,
   TextInput,
+  UnstyledButton,
 } from "metabase/ui";
 import { uuid } from "metabase/utils/uuid";
 import type {
@@ -215,17 +216,26 @@ const ListMaps = ({ maps, onEditMap, onDeleteMap }: ListMapsProps) => {
             .filter(([, map]) => !map.builtin)
             .map(([mapId, map]) => (
               <tr key={mapId}>
-                <td
-                  className={CS.cursorPointer}
-                  onClick={() => onEditMap(map, mapId)}
-                >
-                  {map.name}
+                <td>
+                  <UnstyledButton
+                    w="100%"
+                    fz="inherit"
+                    onClick={() => onEditMap(map, mapId)}
+                  >
+                    {map.name}
+                  </UnstyledButton>
                 </td>
-                <td
-                  className={CS.cursorPointer}
-                  onClick={() => onEditMap(map, mapId)}
-                >
-                  <Ellipsified style={{ maxWidth: 400 }}>{map.url}</Ellipsified>
+                <td>
+                  <UnstyledButton
+                    w="100%"
+                    maw={400}
+                    fz="inherit"
+                    onClick={() => onEditMap(map, mapId)}
+                  >
+                    <Ellipsified span display="block">
+                      {map.url}
+                    </Ellipsified>
+                  </UnstyledButton>
                 </td>
                 <td className={AdminS.TableActions}>
                   <Button

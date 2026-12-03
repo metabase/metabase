@@ -83,7 +83,7 @@ export const NotFound = ({
     align="center"
   >
     <EmptyState
-      illustrationElement={<img src={NoResults} />}
+      illustrationElement={<img src={NoResults} alt="" />}
       title={title}
       message={message}
     />

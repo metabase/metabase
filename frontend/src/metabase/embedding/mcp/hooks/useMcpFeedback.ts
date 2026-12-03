@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { useLatest } from "react-use";
+import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { useToast } from "metabase/common/hooks";
@@ -44,19 +43,24 @@ export function useMcpFeedback({
 
   const [sendToast] = useToast();
 
-  const feedbackContextRef = useLatest({ prompt, query });
+  const feedbackContextRef = useRef<symbol>(undefined);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    feedbackContextRef.current = Symbol();
     setSubmittedFeedback(null);
     setSelectedFeedback(null);
-  }, [prompt, query]);
+    setIsSubmittingFeedback(false);
+    return () => {
+      feedbackContextRef.current = undefined;
+    };
+  }, [instanceUrl, mcpSessionId, prompt, query]);
 
   const handleFeedbackSubmit = async (values: McpFeedbackAreaValues) => {
-    if (selectedFeedback == null) {
+    const context = feedbackContextRef.current;
+    if (selectedFeedback == null || context === undefined) {
       return;
     }
 
-    const submittedContext = feedbackContextRef.current;
     const positive = selectedFeedback === "positive";
 
     const payload: McpAppsFeedback = {
@@ -65,7 +69,7 @@ export function useMcpFeedback({
         issue_type: values.issue_type || undefined,
         freeform_feedback: values.freeform_feedback || undefined,
       },
-      conversation_data: { source: "mcp", ...submittedContext },
+      conversation_data: { source: "mcp", prompt, query },
     };
 
     try {
@@ -78,27 +82,23 @@ export function useMcpFeedback({
         payload,
       });
 
-      if (
-        submittedContext.prompt === feedbackContextRef.current.prompt &&
-        submittedContext.query === feedbackContextRef.current.query
-      ) {
+      if (feedbackContextRef.current === context) {
         sendToast({ icon: "check", message: t`Feedback submitted` });
 
         setSubmittedFeedback(selectedFeedback);
         setSelectedFeedback(null);
       }
     } catch {
-      if (
-        submittedContext.prompt === feedbackContextRef.current.prompt &&
-        submittedContext.query === feedbackContextRef.current.query
-      ) {
+      if (feedbackContextRef.current === context) {
         sendToast({
           variant: "negative",
           message: t`Failed to submit feedback`,
         });
       }
     } finally {
-      setIsSubmittingFeedback(false);
+      if (feedbackContextRef.current === context) {
+        setIsSubmittingFeedback(false);
+      }
     }
   };
 

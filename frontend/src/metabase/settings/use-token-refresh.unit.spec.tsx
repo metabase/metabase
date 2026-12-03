@@ -7,7 +7,8 @@ import {
   setupTokenRefreshEndpoint,
 } from "__support__/server-mocks";
 import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
-import type { TokenStatusFeature } from "metabase-types/api";
+import { defer } from "metabase/utils/promise";
+import type { TokenStatus, TokenStatusFeature } from "metabase-types/api";
 import {
   createMockSettings,
   createMockTokenStatus,
@@ -289,6 +290,33 @@ describe("useTokenRefreshUntil", () => {
   });
 
   describe("onSatisfied", () => {
+    it("ignores a refresh from an earlier polling run", async () => {
+      const staleResponse = defer<TokenStatus>();
+      const { onSatisfied, setSkip } = setupUntil();
+      setupTokenRefreshEndpoint(() => staleResponse.promise);
+
+      try {
+        await advancePastInterval();
+        expect(tokenRefreshPosts()).toBe(1);
+        setSkip(true);
+        setSkip(false);
+      } finally {
+        await act(async () => {
+          staleResponse.resolve(
+            createMockTokenStatus({ features: [TOKEN_FEATURE] }),
+          );
+          await fetchMock.callHistory.flush(true);
+        });
+      }
+      expect(onSatisfied).not.toHaveBeenCalled();
+
+      setupTokenRefreshEndpoint(
+        createMockTokenStatus({ features: [TOKEN_FEATURE] }),
+      );
+      await advancePastInterval();
+      expect(onSatisfied).toHaveBeenCalledTimes(1);
+    });
+
     it("fires once when the refresh reports the awaited feature", async () => {
       const { onSatisfied } = setupUntil({
         refreshFeatures: [TOKEN_FEATURE],

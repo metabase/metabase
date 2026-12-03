@@ -37,9 +37,15 @@ import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import type { SdkQuestionTitleProps } from "embedding-sdk-bundle/types/question";
+import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { BaseEntityId, CardId, UnsavedCard } from "metabase-types/api";
+import type {
+  BaseEntityId,
+  CardId,
+  CardQueryMetadata,
+  UnsavedCard,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -219,6 +225,54 @@ const setup = async ({
 };
 
 describe("InteractiveQuestion", () => {
+  it("keeps the current question when metadata for the previous question arrives late", async () => {
+    const previousCard = TEST_CARD;
+    const currentCard = { ...TEST_CARD, id: 2, name: "Current question" };
+    const metadata = createMockCardQueryMetadata({ databases: [TEST_DB] });
+    const previousMetadata = defer<CardQueryMetadata>();
+    const previousMetadataRequested = defer<void>();
+    const previousMetadataRoute = `card-${previousCard.id}-query-metadata`;
+    const { state } = setupSdkState({ currentUser: TEST_USER });
+
+    for (const card of [previousCard, currentCard]) {
+      setupCardEndpoints(card);
+      setupCardQueryMetadataEndpoint(card, metadata);
+      setupCardQueryEndpoints(card, TEST_DATASET);
+      setupAlertsEndpoints(card, []);
+    }
+    setupDatabaseEndpoints(TEST_DB);
+    setupTableEndpoints(TEST_TABLE);
+    setupCollectionByIdEndpoint({ collections: [createMockCollection()] });
+    fetchMock.modifyRoute(previousMetadataRoute, {
+      response: () => {
+        previousMetadataRequested.resolve();
+        return previousMetadata.promise;
+      },
+    });
+
+    const { rerender } = renderWithSDKProviders(
+      <SdkQuestion questionId={previousCard.id} />,
+      {
+        componentProviderProps: { authConfig: createMockSdkConfig() },
+        storeInitialState: state,
+      },
+    );
+
+    try {
+      await act(async () => previousMetadataRequested.promise);
+      rerender(<SdkQuestion questionId={currentCard.id} />);
+      expect(await screen.findByText(currentCard.name)).toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        previousMetadata.resolve(metadata);
+        await fetchMock.callHistory.flush(true);
+      });
+    }
+
+    expect(screen.getByText(currentCard.name)).toBeInTheDocument();
+    expect(screen.queryByText(previousCard.name)).not.toBeInTheDocument();
+  });
+
   it("should initially render with a loader", async () => {
     await setup({ preventWaitForLoader: true });
     expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();

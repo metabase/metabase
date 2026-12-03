@@ -23,6 +23,7 @@ import type {
   McpToolPermissionsResponse,
   MetabotConversation,
   MetabotConversationTitleResponse,
+  MetabotGenerateContentResponse,
   MetabotGroupLimit,
   MetabotGroupPermission,
   MetabotId,
@@ -38,6 +39,16 @@ import type {
 import { createMockDatabase, createMockTable } from "metabase-types/api/mocks";
 import { createMockLlmProviderConnection } from "metabase-types/api/mocks/llm";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks/metabot";
+
+export function setupMetabotGenerateContentEndpoint(
+  response:
+    | MetabotGenerateContentResponse
+    | (() =>
+        | MetabotGenerateContentResponse
+        | Promise<MetabotGenerateContentResponse>),
+) {
+  fetchMock.post("path:/api/metabot/document/generate-content", response);
+}
 
 const METABASE_MANAGED_AI_PRODUCT_TYPE: PurchaseCloudAddOnRequest["product_type"] =
   "metabase-ai-managed";

@@ -10,7 +10,7 @@ import {
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
-import { screen, waitFor, within } from "__support__/ui";
+import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { TokenFeatures } from "metabase-types/api";
@@ -62,6 +62,30 @@ describe("QueryBuilder > notebook > sidesheets (UXW-224)", () => {
 
   beforeEach(() => {
     setupLastDownloadFormatEndpoints();
+  });
+
+  it("cancels a pending window resize when leaving the query builder", async () => {
+    const { router } = await setupNotebook();
+    // Separate the resize event from the initial sidebar transition.
+    await act(
+      () => new Promise<void>((resolve) => window.setTimeout(resolve, 750)),
+    );
+    const setTimeout = jest.spyOn(window, "setTimeout");
+    const clearTimeout = jest.spyOn(window, "clearTimeout");
+    try {
+      fireEvent.resize(window);
+      const resizeCallIndex = setTimeout.mock.calls.findIndex(
+        ([, delay]) => delay === 400,
+      );
+      expect(resizeCallIndex).toBeGreaterThanOrEqual(0);
+      const resizeTimer = setTimeout.mock.results[resizeCallIndex]?.value;
+
+      await act(async () => router.navigate("/"));
+      expect(clearTimeout).toHaveBeenCalledWith(resizeTimer);
+    } finally {
+      setTimeout.mockRestore();
+      clearTimeout.mockRestore();
+    }
   });
 
   it("keeps the notebook editor mounted when the question info and settings sidesheets open", async () => {

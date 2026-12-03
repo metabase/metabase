@@ -158,13 +158,17 @@ describe("CustomGeoJSONWIdget", () => {
     await userEvent.type(nameInput, "Test Two");
 
     // Load is disabled until URL is added
-    expect(await screen.findByRole("button", { name: /Load/i })).toBeDisabled();
+    expect(
+      await within(modal).findByRole("button", { name: "Load" }),
+    ).toBeDisabled();
 
     // Add Map URL
     const urlInput = screen.getByPlaceholderText(
       "Like https://my-mb-server.com/maps/my-map.json",
     );
-    const loadButton = await screen.findByRole("button", { name: /Load/i });
+    const loadButton = await within(modal).findByRole("button", {
+      name: "Load",
+    });
     expect(loadButton).toBeDisabled();
     await userEvent.type(
       urlInput,
@@ -209,6 +213,16 @@ describe("CustomGeoJSONWIdget", () => {
       region_name: "featureclass",
       url: "https://test.com/download/GeoJSON_two.json",
     });
+  });
+
+  it("opens the map editor with the keyboard", async () => {
+    await setup({});
+    const map = screen.getByRole("button", { name: "Test" });
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(map).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Edit map");
   });
 
   it("should edit a map", async () => {
@@ -308,7 +322,7 @@ describe("CustomGeoJSONWIdget", () => {
         ),
         url,
       );
-      await userEvent.click(screen.getByRole("button", { name: /Load/i }));
+      await userEvent.click(screen.getByRole("button", { name: "Load" }));
     };
 
     it("should show the error the server rejected the URL with", async () => {

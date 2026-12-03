@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useMount } from "react-use";
 
 import {
@@ -14,46 +14,24 @@ import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import ModelActionsView from "metabase/models/components/ModelActions";
 import { loadMetadataForCard } from "metabase/questions/actions";
-import { connect } from "metabase/redux";
-import type { State } from "metabase/redux/store";
+import { useDispatch } from "metabase/redux";
 import { fetchTableForeignKeys } from "metabase/redux/tables";
 import { Outlet, useNavigate, useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type { Card, TableId } from "metabase-types/api";
 
 type ModelActionsParams = {
   slug: string;
 };
 
-type EntityLoadersProps = {
-  model: Question;
-};
-
-type DispatchProps = {
-  loadMetadataForCard: (card: Card) => void;
-  fetchTableForeignKeys: (params: { id: TableId }) => void;
-};
-
-type Props = EntityLoadersProps & DispatchProps;
-
-const mapDispatchToProps = {
-  loadMetadataForCard,
-  fetchTableForeignKeys,
-};
-
-function ModelActions({
-  model,
-  loadMetadataForCard,
-  fetchTableForeignKeys,
-}: Props) {
+function ModelActions({ model }: { model: Question }) {
+  const dispatch = useDispatch();
   const navigate = useNavigate();
   useListDatabasesQuery();
   const { data: actions = [] } = useListActionsQuery({
     "model-id": model.id(),
   });
-  const [hasFetchedTableMetadata, setHasFetchedTableMetadata] = useState(false);
 
   usePageTitle(model?.displayName() || "");
 
@@ -84,22 +62,29 @@ function ModelActions({
 
   useEffect(() => {
     if (isModel && databaseId != null) {
-      loadMetadataForCard(card);
+      dispatch(loadMetadataForCard(card));
     }
-  }, [card, databaseId, isModel, loadMetadataForCard]);
+  }, [card, databaseId, dispatch, isModel]);
 
   // The table request is also the permission check: a user who cannot read the
   // table gets no table, and its foreign keys are not asked for.
-  const { data: mainTable } = useGetTableQuery(
+  const { currentData: mainTable } = useGetTableQuery(
     mainTableId != null ? { id: mainTableId } : skipToken,
   );
+  const accessibleTableId = mainTable?.id;
 
   useEffect(() => {
-    if (mainTable != null && !hasFetchedTableMetadata) {
-      setHasFetchedTableMetadata(true);
-      fetchTableForeignKeys({ id: mainTable.id });
+    if (accessibleTableId != null) {
+      dispatch(fetchTableForeignKeys({ id: accessibleTableId })).catch(
+        (error: unknown) => {
+          console.error(
+            "Failed to load model source table foreign keys",
+            error,
+          );
+        },
+      );
     }
-  }, [mainTable, hasFetchedTableMetadata, fetchTableForeignKeys]);
+  }, [accessibleTableId, dispatch]);
 
   if (model.isArchived()) {
     return <NotFound />;
@@ -117,7 +102,7 @@ function ModelActions({
   );
 }
 
-function ModelActionsLoader(dispatchProps: DispatchProps) {
+function ModelActionsLoader() {
   const params = useParams<ModelActionsParams>();
   const modelId = Urls.extractEntityId(params.slug);
   const {
@@ -131,11 +116,8 @@ function ModelActionsLoader(dispatchProps: DispatchProps) {
     return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
 
-  return <ModelActions model={model} {...dispatchProps} />;
+  return <ModelActions model={model} />;
 }
 
 // eslint-disable-next-line import/no-default-export -- deprecated usage
-export default connect<unknown, DispatchProps, unknown, State>(
-  null,
-  mapDispatchToProps,
-)(ModelActionsLoader);
+export default ModelActionsLoader;

@@ -1,9 +1,11 @@
 import { setupRecentViewsEndpoints } from "__support__/server-mocks";
 import {
+  act,
   renderWithProviders,
   screen,
   waitForLoaderToBeRemoved,
 } from "__support__/ui";
+import { activityApi } from "metabase/api";
 import { dayjs } from "metabase/dayjs";
 import type { User } from "metabase-types/api";
 import {
@@ -26,13 +28,14 @@ const setup = async ({ user = createMockUser() }: SetupOpts = {}) => {
     }),
   ]);
 
-  renderWithProviders(<HomeRecentSection />, {
+  const view = renderWithProviders(<HomeRecentSection />, {
     storeInitialState: {
       currentUser: user,
     },
   });
 
   await waitForLoaderToBeRemoved();
+  return view;
 };
 
 describe("HomeRecentSection", () => {
@@ -58,6 +61,26 @@ describe("HomeRecentSection", () => {
 
       expect(screen.queryByText("Metabase tips")).not.toBeInTheDocument();
     });
+  });
+
+  it("keeps focus on the same item when a newer item comes in", async () => {
+    const { store } = await setup();
+    const orders = screen.getByRole("link", { name: /Orders/ });
+    orders.focus();
+
+    await act(async () => {
+      await store.dispatch(
+        activityApi.util.upsertQueryData("listRecents", undefined, [
+          createMockRecentTableItem({ id: 2, display_name: "People" }),
+          createMockRecentTableItem({ id: 1, display_name: "Orders" }),
+        ]),
+      );
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /People/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Orders/ })).toHaveFocus();
   });
 
   it("should render a list of recent items", async () => {

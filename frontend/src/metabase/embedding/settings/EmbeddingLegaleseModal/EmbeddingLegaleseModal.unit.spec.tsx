@@ -1,26 +1,36 @@
 import userEvent from "@testing-library/user-event";
+import type { RouteResponse } from "fetch-mock";
 
 import {
   findRequests,
   setupPropertiesEndpoints,
   setupSettingsEndpoints,
   setupUpdateSettingsEndpoint,
+  setupUpdateSettingsResponse,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { createMockSettings } from "metabase-types/api/mocks";
 
 import { EmbeddingLegaleseModal } from "./EmbeddingLegaleseModal";
 
+interface SetupOpts {
+  settingKey?: "enable-embedding-modular" | "enable-embedding-sdk";
+  updateResponse?: RouteResponse;
+}
+
 const setup = ({
   settingKey = "enable-embedding-modular",
-}: {
-  settingKey?: "enable-embedding-modular" | "enable-embedding-sdk";
-} = {}) => {
-  const onClose = jest.fn();
+  updateResponse,
+}: SetupOpts = {}) => {
+  const onClose = jest.fn((): void => undefined);
 
   setupPropertiesEndpoints(createMockSettings());
   setupSettingsEndpoints([]);
-  setupUpdateSettingsEndpoint();
+  if (updateResponse) {
+    setupUpdateSettingsResponse(updateResponse);
+  } else {
+    setupUpdateSettingsEndpoint();
+  }
 
   renderWithProviders(
     <EmbeddingLegaleseModal opened onClose={onClose} settingKey={settingKey} />,
@@ -70,6 +80,27 @@ describe("EmbeddingLegaleseModal", () => {
     await waitFor(() => {
       expect(onClose).toHaveBeenCalled();
     });
+  });
+
+  it("shows a failed settings update and lets the user retry without closing", async () => {
+    let shouldFail = true;
+    const { onClose } = setup({
+      updateResponse: () => ({ status: shouldFail ? 400 : 204 }),
+    });
+
+    const agree = screen.getByRole("button", { name: "Agree" });
+    await userEvent.click(agree);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't enable embedding. Please try again.",
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(agree).toBeEnabled();
+
+    shouldFail = false;
+    await userEvent.click(agree);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(await findRequests("PUT")).toHaveLength(2);
   });
 
   it("should not update settings when the user clicks Decline", async () => {

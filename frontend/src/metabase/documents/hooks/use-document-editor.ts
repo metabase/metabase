@@ -84,6 +84,7 @@ interface UseDocumentEditorResult {
   updateCardEmbeds: (embeds: CardEmbedRef[]) => void;
   hasUnsavedChanges: () => boolean;
   showSaveButton: boolean;
+  handleContentLoaded: (content: JSONContent) => void;
   handleChange: (content: JSONContent) => void;
   handleSave: (
     collectionId?: RegularCollectionId | null,
@@ -165,6 +166,7 @@ export function useDocumentEditor({
   const {
     documentTitle,
     setDocumentTitle,
+    setSubmittedTitle,
     documentContent,
     setDocumentContent,
     documentNeedsMigration,
@@ -202,10 +204,6 @@ export function useDocumentEditor({
   // target nodes, so `documentNeedsMigration` forces dirty even after settling.
   const settledContentRef = useRef<JSONContent | null>(null);
 
-  // while the title doesn't have the same problem as content,
-  // when loading a new document, there is a render where the server state and local state are out of sync
-  const isTitleSettlingRef = useRef(false);
-
   const prevDocumentIdRef = useRef<DocumentId | "new" | undefined>(undefined);
   if (
     documentId &&
@@ -214,31 +212,17 @@ export function useDocumentEditor({
   ) {
     prevDocumentIdRef.current = documentId;
     settledContentRef.current = null;
-    isTitleSettlingRef.current = true;
   }
 
-  useEffect(() => {
-    if (documentContent && !isNewDocument) {
-      settledContentRef.current = null;
-      setTimeout(() => {
-        const content = editorInstance?.getJSON();
-        if (content) {
-          settledContentRef.current = content;
-        }
-      }, 0);
-      if (documentNeedsMigration) {
-        dispatch(setHasUnsavedChanges(true));
-      } else {
-        dispatch(setHasUnsavedChanges(false));
+  const handleContentLoaded = useCallback(
+    (content: JSONContent) => {
+      if (!isNewDocument) {
+        settledContentRef.current = content;
+        dispatch(setHasUnsavedChanges(documentNeedsMigration));
       }
-    }
-  }, [
-    dispatch,
-    documentContent,
-    isNewDocument,
-    editorInstance,
-    documentNeedsMigration,
-  ]);
+    },
+    [dispatch, documentNeedsMigration, isNewDocument],
+  );
 
   // Scroll to anchor block when navigating with URL hash
   const blockId = location.hash ? location.hash.slice(1) : null;
@@ -254,8 +238,7 @@ export function useDocumentEditor({
     // We call .trim() on documentTitle to ensure that no one can push the save button
     // with a document name that is all whitespace, the API will reject it. However,
     // when comparing saved with current titles, we need to use unmodified values
-    const titleChanged =
-      documentTitle !== originalTitle && !isTitleSettlingRef.current;
+    const titleChanged = documentTitle !== originalTitle;
 
     // Check if there are any draft cards
     const hasDraftCards = Object.keys(draftCards).length > 0;
@@ -278,14 +261,6 @@ export function useDocumentEditor({
   ]);
 
   const showSaveButton = hasUnsavedChanges() && canWrite && !isSaving;
-
-  const handleTitleChange = useCallback(
-    (title: string) => {
-      setDocumentTitle(title);
-      isTitleSettlingRef.current = false;
-    },
-    [setDocumentTitle],
-  );
 
   const handleChange = useCallback(
     (content: JSONContent) => {
@@ -350,6 +325,10 @@ export function useDocumentEditor({
           cards: Object.keys(cardsToSave).length > 0 ? cardsToSave : undefined,
         };
 
+        if (documentData && name !== documentData.name) {
+          setSubmittedTitle(name);
+        }
+
         const result = await (documentData?.id
           ? updateDocument({ ...newDocumentData, id: documentData.id }).then(
               (response) => {
@@ -386,6 +365,7 @@ export function useDocumentEditor({
           throw result.error;
         }
       } catch (error) {
+        setSubmittedTitle(undefined);
         console.error("Failed to save document:", error);
         sendToast({ message: t`Error saving document`, variant: "negative" });
         return {
@@ -399,7 +379,8 @@ export function useDocumentEditor({
       documentTitle,
       draftCards,
       draftCardOriginalIds,
-      documentData?.id,
+      documentData,
+      setSubmittedTitle,
       onDocumentCreated,
       onDocumentUpdated,
       updateDocument,
@@ -475,12 +456,13 @@ export function useDocumentEditor({
     error,
     canWrite,
     documentTitle,
-    setDocumentTitle: handleTitleChange,
+    setDocumentTitle,
     documentContent,
     setDocumentContent,
     updateCardEmbeds,
     hasUnsavedChanges,
     showSaveButton,
+    handleContentLoaded,
     handleChange,
     handleSave,
     handleUpdate,

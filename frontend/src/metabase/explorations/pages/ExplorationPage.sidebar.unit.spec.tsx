@@ -137,6 +137,7 @@ function getPageRow(name: string) {
 function getPageRowNames() {
   return screen
     .getAllByRole("treeitem")
+    .filter((row) => row.hasAttribute("aria-selected"))
     .map((row) => row.textContent?.trim() ?? "");
 }
 
@@ -278,8 +279,8 @@ describe("ExplorationPage sidebar", () => {
       setup({ initialRoute: pageRoute });
       await waitForPageRows(["Zebra", "Aardvark"]);
 
-      const heading = screen.getByRole("group", {
-        name: new RegExp(METRIC_NAME),
+      const heading = screen.getByRole("treeitem", {
+        name: METRIC_NAME,
       });
       await userEvent.click(
         within(heading).getByRole("button", { name: "Group actions" }),

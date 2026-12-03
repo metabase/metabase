@@ -1,6 +1,6 @@
 import cx from "classnames";
 
-import { Icon } from "metabase/ui";
+import { Icon, UnstyledButton } from "metabase/ui";
 
 import RefreshOptionS from "./RefreshOption.module.css";
 
@@ -15,14 +15,23 @@ export const RefreshOption = ({
   selected: boolean;
   onClick: () => void;
 }) => (
-  <li
-    className={cx(RefreshOptionS.RefreshOptionItem, {
-      [RefreshOptionS.Selected]: selected,
-      [RefreshOptionS.Enabled]: period != null,
-    })}
-    onClick={onClick}
-  >
-    <Icon className={RefreshOptionS.RefreshOptionIcon} name="check" />
-    <span>{name}</span>
+  <li>
+    <UnstyledButton
+      type="button"
+      w="100%"
+      className={cx(RefreshOptionS.RefreshOptionItem, {
+        [RefreshOptionS.Selected]: selected,
+        [RefreshOptionS.Enabled]: period != null,
+      })}
+      aria-current={selected || undefined}
+      onClick={onClick}
+    >
+      <Icon
+        aria-hidden
+        className={RefreshOptionS.RefreshOptionIcon}
+        name="check"
+      />
+      {name}
+    </UnstyledButton>
   </li>
 );

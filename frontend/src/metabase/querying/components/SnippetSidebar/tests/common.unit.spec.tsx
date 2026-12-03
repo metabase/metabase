@@ -46,7 +46,9 @@ describe("SnippetSidebar (OSS)", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Search snippets" }),
     );
-    await userEvent.type(screen.getByRole("textbox"), "SNIPPET 1");
+    const searchBox = screen.getByRole("textbox", { name: "Search snippets" });
+    expect(searchBox).toHaveFocus();
+    await userEvent.type(searchBox, "SNIPPET 1");
 
     expect(screen.getByText("snippet 14")).toBeInTheDocument();
     expect(screen.queryByText("snippet 2")).not.toBeInTheDocument();
@@ -73,6 +75,35 @@ describe("SnippetSidebar (OSS)", () => {
     expect(insertSnippet).toHaveBeenCalledWith(
       expect.objectContaining(snippet),
     );
+  });
+
+  it("lets keyboard users insert a snippet or toggle its details independently", async () => {
+    const snippet = createMockNativeQuerySnippet({
+      name: "stuff-snippet",
+      content: "select 'stuff'",
+    });
+    const { insertSnippet } = await setup({ snippets: [snippet] });
+
+    const insertButton = screen.getByRole("button", { name: "stuff-snippet" });
+    insertButton.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(insertSnippet).toHaveBeenCalledWith(
+      expect.objectContaining(snippet),
+    );
+    expect(screen.queryByText(snippet.content)).not.toBeInTheDocument();
+
+    await userEvent.tab();
+    const detailsButton = screen.getByRole("button", {
+      name: "Details for stuff-snippet",
+    });
+    expect(detailsButton).toHaveFocus();
+    await userEvent.keyboard(" ");
+    expect(detailsButton).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(snippet.content)).toBeVisible();
+    await userEvent.keyboard(" ");
+    expect(detailsButton).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(snippet.content)).not.toBeInTheDocument();
+    expect(insertSnippet).toHaveBeenCalledTimes(1);
   });
 
   it("should show the snippet content and open the edit modal from an expanded snippet", async () => {

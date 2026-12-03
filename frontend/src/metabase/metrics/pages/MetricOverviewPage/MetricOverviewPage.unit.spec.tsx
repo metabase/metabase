@@ -14,6 +14,7 @@ import {
 import { setupBookmarksEndpoints } from "__support__/server-mocks/bookmark";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import {
+  act,
   fireEvent,
   renderWithProviders,
   screen,
@@ -21,11 +22,13 @@ import {
   within,
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
+import { cardApi, metricApi } from "metabase/api";
 import { Route } from "metabase/router";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
+  Card,
   DimensionMapping,
   FieldId,
   MetricDimension,
@@ -59,6 +62,7 @@ registerVisualizations();
 
 const SAMPLE_DB = createSampleDatabase();
 const CARD_ID = 42;
+const ANOTHER_CARD_ID = 43;
 
 type DimensionSpec = {
   name: string;
@@ -251,6 +255,43 @@ function setup() {
   });
 
   setupDatabaseEndpoints(SAMPLE_DB);
+  setupMetricCard(card, DIMENSIONS, DIMENSION_MAPPINGS);
+  setupMetricCard(
+    { ...card, id: ANOTHER_CARD_ID, name: "Another Orders metric" },
+    DIMENSIONS.map((dimension) => ({
+      ...dimension,
+      id: `other-${dimension.id}`,
+      display_name: `Other ${dimension.display_name}`,
+    })),
+    DIMENSION_MAPPINGS.map((mapping) => ({
+      ...mapping,
+      dimension_id: `other-${mapping.dimension_id}`,
+    })),
+  );
+  setupMetricDatasetEndpoint(
+    createMockDataset({
+      data: createMockDatasetData({
+        cols: [
+          createMockColumn({ name: "dimension", base_type: "type/Text" }),
+          createMockNumericColumn({ name: "count" }),
+        ],
+        rows: [["A", 1]],
+      }),
+    }),
+  );
+  setupCollectionsEndpoints({ collections: [createMockCollection()] });
+  setupBookmarksEndpoints([]);
+  return renderWithProviders(
+    <Route path="/metric/:cardId/overview" element={<MetricOverviewPage />} />,
+    { withRouter: true, initialRoute: `/metric/${CARD_ID}/overview` },
+  );
+}
+
+function setupMetricCard(
+  card: Card,
+  dimensions: MetricDimension[],
+  dimensionMappings: DimensionMapping[],
+) {
   setupCardEndpoints(card);
   setupCardQueryMetadataEndpoint(
     card,
@@ -267,31 +308,13 @@ function setup() {
   );
   setupMetricEndpoint(
     createMockMetric({
-      id: CARD_ID,
+      id: card.id,
       name: card.name,
-      dimensions: DIMENSIONS,
-      dimension_mappings: DIMENSION_MAPPINGS,
+      dimensions,
+      dimension_mappings: dimensionMappings,
     }),
   );
-  setupMetricDatasetEndpoint(
-    createMockDataset({
-      data: createMockDatasetData({
-        cols: [
-          createMockColumn({ name: "dimension", base_type: "type/Text" }),
-          createMockNumericColumn({ name: "count" }),
-        ],
-        rows: [["A", 1]],
-      }),
-    }),
-  );
-  setupCollectionsEndpoints({ collections: [createMockCollection()] });
-  setupBookmarksEndpoints([]);
-  setupListNotificationEndpoints({ card_id: CARD_ID }, []);
-
-  renderWithProviders(
-    <Route path="/metric/:cardId/overview" element={<MetricOverviewPage />} />,
-    { withRouter: true, initialRoute: `/metric/${CARD_ID}/overview` },
-  );
+  setupListNotificationEndpoints({ card_id: card.id }, []);
 }
 
 function getCardTitles() {
@@ -310,6 +333,61 @@ describe("MetricOverviewPage", () => {
 
   afterEach(() => {
     trackSimpleEvent.mockRestore();
+  });
+
+  it("queries only the initial dimensions when switching to a cached metric", async () => {
+    const { store, router } = setup();
+    await waitFor(() => expect(getCardTitles()).toHaveLength(4));
+    intersectionObserver.setAllIntersecting(true);
+    fireEvent.wheel(window, { deltaY: 100 });
+    await waitFor(() => expect(getCardTitles()).toHaveLength(10));
+    await userEvent.click(screen.getByRole("button", { name: /Show more/ }));
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls("metric-dataset")).toHaveLength(14),
+    );
+
+    await act(async () => {
+      await Promise.all([
+        store
+          .dispatch(
+            cardApi.endpoints.getCard.initiate(
+              { id: ANOTHER_CARD_ID },
+              { subscribe: false },
+            ),
+          )
+          .unwrap(),
+        store
+          .dispatch(
+            cardApi.endpoints.getCardQueryMetadata.initiate(ANOTHER_CARD_ID, {
+              subscribe: false,
+            }),
+          )
+          .unwrap(),
+        store
+          .dispatch(
+            cardApi.endpoints.getCardQuery.initiate(
+              { cardId: ANOTHER_CARD_ID },
+              { subscribe: false },
+            ),
+          )
+          .unwrap(),
+        store
+          .dispatch(
+            metricApi.endpoints.getMetric.initiate(ANOTHER_CARD_ID, {
+              subscribe: false,
+            }),
+          )
+          .unwrap(),
+      ]);
+      await router?.navigate(`/metric/${ANOTHER_CARD_ID}/overview`);
+    });
+
+    const initialTitles = CHARTED_DIMENSION_NAMES.slice(0, 4).map(
+      (name) => `By Other ${name}`,
+    );
+    await waitFor(() => expect(getCardTitles()).toEqual(initialTitles));
+    await fetchMock.callHistory.flush();
+    expect(fetchMock.callHistory.calls("metric-dataset")).toHaveLength(18);
   });
 
   it("renders the curated dimension charts in order, loads more on scroll, then on Show more", async () => {

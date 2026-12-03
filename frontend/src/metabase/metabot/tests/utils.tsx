@@ -33,6 +33,7 @@ import { checkNotNull } from "metabase/utils/types";
 import type {
   MetabotConversation,
   MetabotInfo,
+  SuggestedMetabotPrompt,
   User,
 } from "metabase-types/api";
 import {
@@ -378,12 +379,29 @@ export function buildDefaultMetabots(
 }
 
 // Setup function for metabot tests
+export function createSuggestedPrompt(
+  { id, prompt }: { id?: number; prompt: string },
+  index = 0,
+): SuggestedMetabotPrompt {
+  return {
+    id: id ?? index + 1,
+    metabot_id: 1,
+    prompt,
+    model: "model",
+    model_id: 1,
+    model_name: "Orders",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+}
+
 export function setup(
   options: {
     ui?: React.ReactElement;
     metabotInitialState?: MetabotState;
     currentUser?: User | null | undefined;
-    promptSuggestions?: { prompt: string }[];
+    promptSuggestions?: (Pick<SuggestedMetabotPrompt, "prompt"> &
+      Partial<Pick<SuggestedMetabotPrompt, "id">>)[];
     storeInitialState?: RenderWithProvidersOptions["storeInitialState"];
     customReducers?: RenderWithProvidersOptions["customReducers"];
     isConfigured?: boolean;
@@ -423,7 +441,13 @@ export function setup(
 
   fetchMock.get(
     `path:/api/metabot/metabot/${FIXED_METABOT_ENTITY_IDS.DEFAULT}/prompt-suggestions`,
-    { prompts: promptSuggestions, offset: 0, limit: 3, total: 3 },
+    {
+      prompts: promptSuggestions.map(createSuggestedPrompt),
+      offset: 0,
+      limit: 3,
+      total: promptSuggestions.length,
+    },
+    { name: "metabot-prompt-suggestions" },
   );
   fetchMock.get(
     "path:/api/metabot/permissions/user-permissions",

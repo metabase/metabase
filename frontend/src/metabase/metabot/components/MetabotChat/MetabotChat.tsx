@@ -175,9 +175,9 @@ export const MetabotChat = ({
                   data-testid="metabot-prompt-suggestions"
                 >
                   <>
-                    {suggestedPrompts.map(({ prompt }, index) => (
+                    {suggestedPrompts.map(({ id, prompt }) => (
                       <UnstyledButton
-                        key={index}
+                        key={id}
                         fz="sm"
                         onClick={() => metabot.submitInput(prompt)}
                         className={Styles.promptSuggestionButton}

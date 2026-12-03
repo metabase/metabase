@@ -27,6 +27,9 @@ export interface MenuItem {
   hasSubmenu?: boolean;
 }
 
+export const getMenuItemKey = ({ model, id, label }: MenuItem) =>
+  JSON.stringify([model, id ?? label]);
+
 export const MenuItemComponent = ({
   item,
   isSelected,

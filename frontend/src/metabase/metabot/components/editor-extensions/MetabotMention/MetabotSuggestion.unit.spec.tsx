@@ -14,12 +14,14 @@ const DATABASES = [
   createMockDatabase({ id: 2, name: "Sample Database" }),
 ];
 
-const setup = () => {
+type SetupOpts = { databases?: typeof DATABASES; query?: string };
+
+const setup = ({ databases = DATABASES, query = "" }: SetupOpts = {}) => {
   const command = jest.fn();
   const ref = createRef<BareSuggestionRendererRef>();
-  setupDatabasesEndpoints(DATABASES);
+  setupDatabasesEndpoints(databases);
 
-  renderWithProviders(
+  const renderSuggestion = (query: string) => (
     <MetabotMentionSuggestion
       ref={ref}
       items={[]}
@@ -27,16 +29,21 @@ const setup = () => {
       // The suggestion never reads the editor
       editor={{} as Editor}
       range={{ from: 0, to: 0 }}
-      query=""
-    />,
+      query={query}
+    />
   );
+  const { rerender } = renderWithProviders(renderSuggestion(query));
 
   const pressKey = (key: string) =>
     act(() => {
       ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key }) });
     });
 
-  return { command, pressKey };
+  return {
+    command,
+    pressKey,
+    changeQuery: (query: string) => rerender(renderSuggestion(query)),
+  };
 };
 
 const getDialog = () => screen.getByRole("dialog", { name: "Metabot dialog" });
@@ -54,6 +61,24 @@ const expectOnlyOptionActive = (name: string | RegExp) => {
 };
 
 describe("MetabotMentionSuggestion", () => {
+  it("selects the first new database when the filter changes without changing the count", async () => {
+    const { changeQuery, command, pressKey } = setup({
+      query: "sales",
+      databases: ["Sales one", "Sales two", "Orders one", "Orders two"].map(
+        (name, index) => createMockDatabase({ id: index + 1, name }),
+      ),
+    });
+    await screen.findByRole("option", { name: /Sales two/ });
+    pressKey("ArrowDown");
+    expectOnlyOptionActive(/Sales two/);
+
+    changeQuery("orders");
+    await screen.findByRole("option", { name: /Orders one/ });
+    expectOnlyOptionActive(/Orders one/);
+    pressKey("Enter");
+    expect(command).toHaveBeenCalledWith({ id: 3, model: "database" });
+  });
+
   it("keeps exactly one database active while navigating with keyboard and mouse", async () => {
     const { pressKey } = setup();
 

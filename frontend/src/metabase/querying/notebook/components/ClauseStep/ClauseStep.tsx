@@ -11,8 +11,10 @@ import type { JSX, ReactNode, Ref } from "react";
 import { forwardRef, useCallback } from "react";
 
 import { useDndSensors } from "metabase/common/hooks";
+import { useStableClauseKeys } from "metabase/querying/common/use-stable-clause-keys";
 import { Icon } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
+import type { Clause } from "metabase-lib";
 
 import {
   NotebookCell,
@@ -26,6 +28,7 @@ import S from "./ClauseStep.module.css";
 type RenderItemOpts<T> = {
   item: T;
   index: number;
+  id: number;
   onOpen?: () => void;
   hasPopover?: boolean;
 };
@@ -52,7 +55,7 @@ export type ClauseStepProps<T> = {
   "data-testid"?: string;
 };
 
-export const ClauseStep = <T,>({
+export const ClauseStep = <T extends Clause>({
   color,
   items,
   initialAddText,
@@ -67,13 +70,15 @@ export const ClauseStep = <T,>({
   onReorder,
   ...props
 }: ClauseStepProps<T>): JSX.Element => {
+  const keys = useStableClauseKeys(items);
   const renderItem = ({
     item,
     index,
+    id,
     onOpen,
     hasPopover,
   }: RenderItemOpts<T>) => (
-    <ClauseStepDndItem index={index} readOnly={readOnly}>
+    <ClauseStepDndItem id={id} readOnly={readOnly}>
       <NotebookCellItem
         color={color}
         readOnly={readOnly}
@@ -106,13 +111,13 @@ export const ClauseStep = <T,>({
 
   return (
     <NotebookCell color={color} data-testid={props["data-testid"]}>
-      <ClauseStepDndContext items={items} onReorder={onReorder}>
+      <ClauseStepDndContext items={items} keys={keys} onReorder={onReorder}>
         {items.map((item, index) => (
           <ClausePopover
-            key={index}
+            key={keys[index]}
             disabled={readOnly}
             renderItem={(onOpen, hasPopover) =>
-              renderItem({ item, index, onOpen, hasPopover })
+              renderItem({ item, index, id: keys[index], onOpen, hasPopover })
             }
             renderPopover={(onClose) => renderPopover({ item, index, onClose })}
           />
@@ -131,12 +136,14 @@ export const ClauseStep = <T,>({
 
 type ClauseStepDndContextProps<T> = {
   items: T[];
+  keys: number[];
   children: ReactNode;
   onReorder: (sourceItem: T, targetItem: T) => void;
 };
 
 function ClauseStepDndContext<T>({
   items,
+  keys,
   children,
   onReorder,
 }: ClauseStepDndContextProps<T>) {
@@ -144,13 +151,13 @@ function ClauseStepDndContext<T>({
 
   const handleSortEnd: DndContextProps["onDragEnd"] = useCallback(
     (input: DragEndEvent) => {
-      if (input.over) {
-        const sourceIndex = getItemIndexFromId(input.active.id);
-        const targetIndex = getItemIndexFromId(input.over.id);
+      const sourceIndex = keys.findIndex((key) => key === input.active.id);
+      const targetIndex = keys.findIndex((key) => key === input.over?.id);
+      if (sourceIndex >= 0 && targetIndex >= 0) {
         onReorder(items[sourceIndex], items[targetIndex]);
       }
     },
-    [items, onReorder],
+    [items, keys, onReorder],
   );
 
   return (
@@ -159,30 +166,25 @@ function ClauseStepDndContext<T>({
       modifiers={[restrictToParentElement]}
       onDragEnd={handleSortEnd}
     >
-      <SortableContext
-        items={items.map((_, index) => getItemIdFromIndex(index))}
-      >
-        {children}
-      </SortableContext>
+      <SortableContext items={keys}>{children}</SortableContext>
     </DndContext>
   );
 }
 
 type ClauseStepDndItemProps = {
-  index: number;
+  id: number;
   readOnly: boolean;
   children: ReactNode;
 };
 
 const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
-  { index, readOnly, children }: ClauseStepDndItemProps,
+  { id, readOnly, children }: ClauseStepDndItemProps,
   ref: Ref<HTMLDivElement>,
 ) {
   const { attributes, listeners, setNodeRef, transform, transition } =
     useSortable({
-      id: getItemIdFromIndex(index),
+      id,
       disabled: readOnly,
-      // disable animation after reordering because we don't have stable item ids
       animateLayoutChanges: () => false,
     });
 
@@ -204,10 +206,3 @@ const ClauseStepDndItem = forwardRef(function ClauseStepDndItem(
 });
 
 // dnd-kit ignores `0` item, so we convert indexes to string `"0"`
-function getItemIdFromIndex(index: number) {
-  return String(index);
-}
-
-function getItemIndexFromId(id: string | number) {
-  return Number(id);
-}

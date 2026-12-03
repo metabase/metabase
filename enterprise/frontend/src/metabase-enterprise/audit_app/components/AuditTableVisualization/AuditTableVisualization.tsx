@@ -86,7 +86,7 @@ function AuditTableVisualizationInner({
     return (
       <EmptyState
         title={t`No results`}
-        illustrationElement={<img src={NoResults} />}
+        illustrationElement={<img src={NoResults} alt="" />}
       />
     );
   }

@@ -40,6 +40,7 @@ export type GroupTableAccessPolicyDraft = Pick<
 };
 
 export type MappingEditorEntry<T = string> = {
+  rowId: string;
   key: UserAttributeKey;
   value: T;
 };

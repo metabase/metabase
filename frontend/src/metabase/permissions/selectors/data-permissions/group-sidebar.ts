@@ -54,10 +54,10 @@ export const getGroupsSidebar = createSelector(
     }));
 
     const entityGroups = [
-      pinnedGroupItems,
-      internalGroupItems,
-      externalGroupItems,
-    ].filter((groups) => groups.length > 0);
+      { id: "pinned", items: pinnedGroupItems },
+      { id: "internal", items: internalGroupItems },
+      { id: "external", items: externalGroupItems },
+    ].filter(({ items }) => items.length > 0);
 
     return {
       selectedId: groupId ?? undefined,

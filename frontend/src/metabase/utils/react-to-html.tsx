@@ -11,9 +11,12 @@ export function reactNodeToHtmlString(node: ReactNode) {
   const container = document.createElement("div");
   const root = createRoot(container);
 
-  flushSync(() => {
-    root.render(node);
-  });
-
-  return container.innerHTML;
+  try {
+    flushSync(() => {
+      root.render(node);
+    });
+    return container.innerHTML;
+  } finally {
+    root.unmount();
+  }
 }

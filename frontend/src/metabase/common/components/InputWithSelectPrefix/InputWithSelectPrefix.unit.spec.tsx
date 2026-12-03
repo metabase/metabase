@@ -21,6 +21,24 @@ describe("InputWithSelectPrefix", () => {
     expect(screen.getByDisplayValue("example.com")).toBeInTheDocument();
   });
 
+  it("shows a replacement value without sending a change", () => {
+    const onChange = jest.fn<void, [string]>();
+    const props = { prefixes: ["https://", "http://"], onChange };
+    const { rerender } = renderWithProviders(
+      <InputWithSelectPrefix {...props} value="http://example.com" />,
+    );
+
+    rerender(
+      <InputWithSelectPrefix {...props} value="https://new.example.com" />,
+    );
+
+    expect(screen.getByRole("textbox", { name: "input-prefix" })).toHaveValue(
+      "https://",
+    );
+    expect(screen.getByDisplayValue("new.example.com")).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("changes text value", async () => {
     const changeSpy = jest.fn();
     renderWithProviders(

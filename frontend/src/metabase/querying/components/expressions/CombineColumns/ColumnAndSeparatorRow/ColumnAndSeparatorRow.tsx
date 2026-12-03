@@ -19,12 +19,8 @@ interface Props {
   separator: string;
   showRemove: boolean;
   showSeparator: boolean;
-  onChange: (
-    index: number,
-    column: Lib.ColumnMetadata | null,
-    separator: string,
-  ) => void;
-  onRemove: (index: number) => void;
+  onChange: (column: Lib.ColumnMetadata | null, separator: string) => void;
+  onRemove: () => void;
 }
 
 export const ColumnAndSeparatorRow = ({
@@ -44,9 +40,7 @@ export const ColumnAndSeparatorRow = ({
       <SeparatorInput
         showSeparator={showSeparator}
         value={separator}
-        onChange={(separator) => {
-          onChange(index, column, separator);
-        }}
+        onChange={(separator) => onChange(column, separator)}
       />
       <ColumnInput
         query={query}
@@ -54,17 +48,13 @@ export const ColumnAndSeparatorRow = ({
         columns={columns}
         value={column}
         label={label(index)}
-        onChange={(column) => {
-          onChange(index, column, separator);
-        }}
+        onChange={(column) => onChange(column, separator)}
       />
       {showRemove && (
         <ActionIcon
           variant="subtle"
           aria-label={t`Remove column`}
-          onClick={() => {
-            onRemove(index);
-          }}
+          onClick={onRemove}
         >
           <Icon name="close" />
         </ActionIcon>

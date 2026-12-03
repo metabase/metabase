@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useState } from "react";
 import { t } from "ttag";
 
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
@@ -30,7 +30,7 @@ const EMPTY_LIBRARY_SOURCE = `
 
 export function PythonLibraryEditorPage() {
   const { path } = useParams<Urls.TransformPythonLibraryParams>();
-  return path == null ? null : <PythonLibraryEditor path={path} />;
+  return path == null ? null : <PythonLibraryEditor key={path} path={path} />;
 }
 
 type PythonLibraryEditorProps = {
@@ -38,7 +38,8 @@ type PythonLibraryEditorProps = {
 };
 
 function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
-  const [source, setSource] = useState(EMPTY_LIBRARY_SOURCE);
+  const [draft, setDraft] = useState<string>();
+  const [lastSavedSource, setLastSavedSource] = useState<string>();
   const isRemoteSyncReadOnly = useSelector(getIsRemoteSyncReadOnly);
 
   const {
@@ -50,40 +51,21 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
     useUpdatePythonLibraryMutation();
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
 
-  function handleRevert() {
-    if (isLoading) {
-      return;
-    }
-
-    if (isResourceNotFoundError(error)) {
-      setSource(EMPTY_LIBRARY_SOURCE);
-      return;
-    }
-
-    if (library != null) {
-      setSource(library.source || "");
-    }
-  }
+  const savedSource =
+    library?.source || (lastSavedSource ?? EMPTY_LIBRARY_SOURCE);
+  const source = draft ?? savedSource;
+  const isDirty = source !== savedSource;
 
   async function handleSave() {
     try {
       await updatePythonLibrary({ path, source }).unwrap();
+      setLastSavedSource(source);
+      setDraft((current) => (current === source ? undefined : current));
       sendSuccessToast(t`Python library saved`);
     } catch (error) {
       sendErrorToast(t`Python library could not be saved`);
     }
   }
-
-  // When the library loads, set the source to the current library source
-  useLayoutEffect(() => {
-    if (library?.source) {
-      setSource(library.source);
-    } else {
-      setSource(EMPTY_LIBRARY_SOURCE);
-    }
-  }, [library]);
-
-  const isDirty = source !== (library?.source || EMPTY_LIBRARY_SOURCE);
 
   if (isLoading || (error && !isResourceNotFoundError(error))) {
     return (
@@ -99,7 +81,7 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
         <Stack>
           <PythonLibraryEditorHeader
             onSave={handleSave}
-            onRevert={handleRevert}
+            onRevert={() => setDraft(undefined)}
             isDirty={isDirty && !isRemoteSyncReadOnly}
             isSaving={isSaving}
           />
@@ -118,7 +100,7 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
         <Card withBorder p={0}>
           <PythonEditor
             value={source}
-            onChange={setSource}
+            onChange={setDraft}
             withPandasCompletions
             className={S.editor}
             data-testid="python-editor"

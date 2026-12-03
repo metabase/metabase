@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { t } from "ttag";
 
 import {
@@ -64,11 +65,13 @@ export const DataSelectorTablePicker = ({
 }: DataSelectorTablePickerProps) => {
   const tc = useTranslateContent();
 
-  // In case DataSelector props get reset
-  if (!selectedDatabase) {
-    if (onBack) {
-      onBack();
+  useEffect(() => {
+    if (!selectedDatabase) {
+      onBack?.();
     }
+  }, [selectedDatabase, onBack]);
+
+  if (!selectedDatabase) {
     return null;
   }
 

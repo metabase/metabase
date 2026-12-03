@@ -27,14 +27,28 @@ export const useCallbackEffect = (): [IsScheduled, ScheduleCallback] => {
   }, []);
 
   useEffect(() => {
+    if (!callback) {
+      return;
+    }
+
+    let ignore = false;
+
     const runCallbackOnce = async () => {
-      if (callback) {
+      try {
         await callback();
-        setCallback(null);
+      } catch (error) {
+        console.error("Scheduled callback failed", error);
+      } finally {
+        if (!ignore) {
+          setCallback(null);
+        }
       }
     };
 
     runCallbackOnce();
+    return () => {
+      ignore = true;
+    };
   }, [callback]);
 
   return [isCallbackScheduled, scheduleCallback];

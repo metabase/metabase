@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 
-import { fireEvent, render, screen } from "__support__/ui";
+import { act, fireEvent, render, screen } from "__support__/ui";
 
 import { ChartSettingInput } from "./ChartSettingInput";
 
@@ -43,6 +43,55 @@ describe("ChartSettingInput", () => {
     input.blur();
 
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("does not publish an obsolete draft after the displayed value changes", () => {
+    jest.useFakeTimers();
+    try {
+      const onChange = jest.fn<void, [string]>();
+      const { rerender } = setup({
+        value: "First",
+        placeholder: "Label",
+        onChange,
+      });
+      const input = screen.getByRole("textbox");
+      fireEvent.change(input, { target: { value: "Draft" } });
+
+      rerender(
+        <ChartSettingInput
+          value="Replacement"
+          placeholder="Label"
+          onChange={onChange}
+        />,
+      );
+      expect(input).toHaveValue("Replacement");
+      act(() => jest.runOnlyPendingTimers());
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("does not publish a deleted range's queued draft", () => {
+    jest.useFakeTimers();
+    try {
+      const onChange = jest.fn<void, [string]>();
+      const { unmount } = render(
+        <ChartSettingInput
+          value="First"
+          placeholder="Label"
+          onChange={onChange}
+        />,
+      );
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "Draft" },
+      });
+      unmount();
+      act(() => jest.runOnlyPendingTimers());
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("should update when the value prop changes", () => {

@@ -320,6 +320,28 @@ export const useCellSelection = ({
     [onChangeSelection],
   );
 
+  const selectFromKeyboard = useCallback(
+    (cell: CellId, origin: CellId, extend: boolean) => {
+      if (!isEnabled) {
+        return;
+      }
+      const previousStart =
+        selectedStartCell &&
+        table.getRowModel().rowsById[selectedStartCell.rowId]
+          ? selectedStartCell
+          : origin;
+      const start = extend ? previousStart : cell;
+      const next = extend
+        ? getCellsBetween(table, start, cell).filter((value) => value != null)
+        : [cell];
+      setFocusedCell(null);
+      setSelectedStartCell(start);
+      setSelectedCells(next);
+      onChangeSelection?.(next);
+    },
+    [isEnabled, onChangeSelection, selectedStartCell, table],
+  );
+
   // Attach keyboard handlers to window when we have selection or focused cell
   useEffect(() => {
     if (!isEnabled || selectedCells.length === 0) {
@@ -327,6 +349,13 @@ export const useCellSelection = ({
     }
 
     const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLElement &&
+        e.target !== document.body &&
+        !gridRef.current?.contains(e.target)
+      ) {
+        return;
+      }
       let handled = false;
 
       switch (e.key) {
@@ -402,6 +431,7 @@ export const useCellSelection = ({
       window.removeEventListener("keydown", handleWindowKeyDown);
     };
   }, [
+    gridRef,
     isEnabled,
     selectedCells,
     focusedCell,
@@ -421,6 +451,7 @@ export const useCellSelection = ({
       isCellSelected,
       isCellFocused,
       isRowSelected,
+      selectFromKeyboard,
       handlers: isEnabled
         ? {
             handleCellMouseDown,
@@ -438,6 +469,7 @@ export const useCellSelection = ({
       isCellSelected,
       isCellFocused,
       isRowSelected,
+      selectFromKeyboard,
       selectedCells,
       focusedCell,
       isEnabled,
@@ -620,25 +652,36 @@ const getCellsBetween = (
     return [];
   }
 
-  const rows = table.getRowModel().rows;
-
+  const rows = [...table.getTopRows(), ...table.getCenterRows()];
+  const visibleColumns = [
+    ...table.getLeftVisibleLeafColumns(),
+    ...table.getCenterVisibleLeafColumns(),
+  ];
   const cell1RowIndex = rows.findIndex(({ id }) => id === cell1Data.row.id);
   const cell2RowIndex = rows.findIndex(({ id }) => id === cell2Data.row.id);
-
-  const cell1ColumnIndex = cell1Data.column.getIndex();
-  const cell2ColumnIndex = cell2Data.column.getIndex();
+  const cell1ColumnIndex = visibleColumns.findIndex(
+    ({ id }) => id === cell1.columnId,
+  );
+  const cell2ColumnIndex = visibleColumns.findIndex(
+    ({ id }) => id === cell2.columnId,
+  );
+  if (
+    [cell1RowIndex, cell2RowIndex, cell1ColumnIndex, cell2ColumnIndex].some(
+      (index) => index < 0,
+    )
+  ) {
+    return [];
+  }
 
   const selectedRows = rows.slice(
     Math.min(cell1RowIndex, cell2RowIndex),
     Math.max(cell1RowIndex, cell2RowIndex) + 1,
   );
 
-  const columns = table
-    .getAllColumns()
-    .slice(
-      Math.min(cell1ColumnIndex, cell2ColumnIndex),
-      Math.max(cell1ColumnIndex, cell2ColumnIndex) + 1,
-    );
+  const columns = visibleColumns.slice(
+    Math.min(cell1ColumnIndex, cell2ColumnIndex),
+    Math.max(cell1ColumnIndex, cell2ColumnIndex) + 1,
+  );
 
   return selectedRows.flatMap((row) =>
     columns.map((column) => {

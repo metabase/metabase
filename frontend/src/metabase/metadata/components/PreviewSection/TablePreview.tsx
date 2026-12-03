@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from "react";
+import { memo } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -24,6 +24,7 @@ import { createMockCard } from "metabase-types/api/mocks";
 
 import { HiddenFieldEmptyStateBlock } from "./EmptyStateBlock";
 import { Error } from "./Error";
+import { usePreviewQuery } from "./use-preview-query";
 import { getDataErrorMessage, is403Error, isFieldHidden } from "./utils";
 
 const PREVIEW_ROW_COUNT = 5;
@@ -86,16 +87,10 @@ function useDataSample({
   pkFields,
   tableId,
 }: Props) {
-  // do not generate a new query when metadata changes
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
-  const metadataProviderRef = useRef(metadataProvider);
-  metadataProviderRef.current = metadataProvider;
-  const query = useMemo(
-    () =>
-      getPreviewQuery(metadataProviderRef.current, tableId, fieldId, pkFields),
-    // databaseId is not read above, but it selects the provider held in the ref
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [databaseId, tableId, fieldId, pkFields],
+  const query = usePreviewQuery(
+    `${databaseId}:${tableId}:${fieldId}:${pkFields.map(({ id }) => id).join(",")}`,
+    () => getPreviewQuery(metadataProvider, tableId, fieldId, pkFields),
   );
 
   const { data, refetch, ...rest } = useGetAdhocQueryQuery(

@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+
+import type { Dispatch } from "metabase/redux/store";
 
 type ReferenceFetchState = {
   loading: boolean;
@@ -7,40 +9,39 @@ type ReferenceFetchState = {
 
 const INITIAL: ReferenceFetchState = { loading: true, loadingError: null };
 
-/**
- * Tracks a one-shot fetch for the reference pages whose data comes from a
- * thunk rather than an RTK Query hook.
- *
- * Starts as loading, so the page renders its loading state on the first pass
- * rather than committing once with no data. See DEV-2430.
- */
-export function useReferenceFetch(run: () => unknown): ReferenceFetchState {
-  const [state, setState] = useState<ReferenceFetchState>(INITIAL);
-  const runRef = useRef(run);
-  runRef.current = run;
+export function useReferenceFetch<Id extends number>(
+  fetchData: (dispatch: Dispatch, id: Id) => unknown,
+  dispatch: Dispatch,
+  id: Id,
+): ReferenceFetchState {
+  const [result, setResult] = useState<{
+    id: Id;
+    state: ReferenceFetchState;
+  }>();
 
   useEffect(() => {
     let isCancelled = false;
+    setResult(undefined);
 
-    // `dispatch` of a thunk is typed as `unknown`, and some of these fetches
-    // are synchronous, so normalise before attaching handlers.
-    Promise.resolve(runRef.current())
-      .then(() => {
+    async function load() {
+      try {
+        await fetchData(dispatch, id);
         if (!isCancelled) {
-          setState({ loading: false, loadingError: null });
+          setResult({ id, state: { loading: false, loadingError: null } });
         }
-      })
-      .catch((error: unknown) => {
+      } catch (error) {
         if (!isCancelled) {
           console.error(error);
-          setState({ loading: false, loadingError: error });
+          setResult({ id, state: { loading: false, loadingError: error } });
         }
-      });
+      }
+    }
 
+    void load();
     return () => {
       isCancelled = true;
     };
-  }, []);
+  }, [dispatch, fetchData, id]);
 
-  return state;
+  return result?.id === id ? result.state : INITIAL;
 }

@@ -255,9 +255,9 @@ export function DatasetsList({
         <Box m="auto">{t`No compatible results`}</Box>
       )}
       {items && !debouncedIsFetching
-        ? items.map((item, index) => (
+        ? items.map((item) => (
             <DatasetsListItem
-              key={index}
+              key={item.id}
               item={item}
               onSwap={handleSwapDataSources}
               onToggle={handleAddDataSource}

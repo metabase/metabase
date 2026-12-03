@@ -41,7 +41,7 @@ describe("NewModelOption", () => {
   it("renders the image with src, srcSet, and the provided width", () => {
     setup({ width: 180 });
 
-    const img = screen.getByRole("img");
+    const img = screen.getByAltText("");
     expect(img).toHaveAttribute("src", defaultProps.image.src);
     expect(img).toHaveAttribute("srcset", defaultProps.image.srcSet);
     expect(img).toHaveAttribute("width", "180");
@@ -50,6 +50,6 @@ describe("NewModelOption", () => {
   it("falls back to the default image width when none is provided", () => {
     setup();
 
-    expect(screen.getByRole("img")).toHaveAttribute("width", "210");
+    expect(screen.getByAltText("")).toHaveAttribute("width", "210");
   });
 });

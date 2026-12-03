@@ -41,6 +41,11 @@ export function InputWithSelectPrefix({
   placeholder = "",
 }: Props) {
   const [localValue, setLocalValue] = useState(value);
+  const [previousValue, setPreviousValue] = useState(value);
+  if (previousValue !== value) {
+    setPreviousValue(value);
+    setLocalValue(value);
+  }
 
   const { prefix, rest } = useMemo(
     () =>

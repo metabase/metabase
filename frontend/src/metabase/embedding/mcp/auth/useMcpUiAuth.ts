@@ -86,6 +86,9 @@ export function useMcpUiAuth({
           abortController,
         );
 
+        if (abortController.signal.aborted) {
+          return;
+        }
         installMcpUiCredential(auth.credential);
 
         setUiCredential(auth.credential);

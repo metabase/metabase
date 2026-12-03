@@ -21,7 +21,7 @@ export const PublishQuestionEmptyState = () => {
   return (
     <Flex direction="column" align="center" justify="center" flex={1}>
       <EmptyState
-        illustrationElement={<img src={EmptyStateImage} />}
+        illustrationElement={<img src={EmptyStateImage} alt="" />}
         message={
           isFetching ? (
             <Loader size="xs" />

@@ -554,7 +554,7 @@ describe("scenarios > explorations", () => {
           });
 
           cy.findByTestId("exploration-page-sidebar").within(() => {
-            cy.findByRole("group", { name: ordersMetric!.name }).then(
+            cy.findByRole("treeitem", { name: ordersMetric!.name }).then(
               ($group) => {
                 if ($group.attr("aria-expanded") !== "true") {
                   cy.wrap($group).click();

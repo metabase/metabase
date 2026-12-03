@@ -3,6 +3,7 @@ import { type MouseEvent, useState } from "react";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
+import { UnstyledButton } from "metabase/ui";
 
 interface ExpandableStringProps {
   str?: string;
@@ -23,29 +24,23 @@ export function ExpandableString({ str, length = 140 }: ExpandableStringProps) {
     setExpanded((prev) => !prev);
   };
 
-  if (expanded) {
-    return (
-      <span>
-        {str}{" "}
-        <span
-          className={cx(CS.block, CS.mt1, CS.link)}
-          onClick={toggleExpansion}
-        >{t`View less`}</span>
-      </span>
-    );
-  } else if (truncated !== str) {
-    return (
-      <span>
-        {truncated}{" "}
-        <span
-          className={cx(CS.block, CS.mt1, CS.link)}
-          onClick={toggleExpansion}
-        >{t`View more`}</span>
-      </span>
-    );
-  } else {
+  if (truncated === str) {
     return <span>{str}</span>;
   }
+
+  return (
+    <span>
+      {expanded ? str : truncated}{" "}
+      <UnstyledButton
+        type="button"
+        className={cx(CS.block, CS.mt1, CS.link)}
+        aria-expanded={expanded}
+        onClick={toggleExpansion}
+      >
+        {expanded ? t`View less` : t`View more`}
+      </UnstyledButton>
+    </span>
+  );
 }
 
 // inlined from humanize-plus

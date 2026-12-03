@@ -1,4 +1,10 @@
-import { type Dispatch, type SetStateAction, useMemo, useRef } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { t } from "ttag";
 
 import { useCreateCommentMutation } from "metabase/api/comment";
@@ -59,7 +65,9 @@ export function useExplorationClickActionsMode({
   // mode should be stable even when commentDrafts changes, otherwise Visualization rerenders on every keystroke
   // which can cause the element the editor is anchored on to be removed, causing the editor to move to the top left of the screen
   const commentDraftsRef = useRef(commentDrafts);
-  commentDraftsRef.current = commentDrafts;
+  useLayoutEffect(() => {
+    commentDraftsRef.current = commentDrafts;
+  }, [commentDrafts]);
 
   const mode = useMemo(() => {
     return {

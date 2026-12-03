@@ -23,7 +23,7 @@ export function ModelUploadModal({
   const [uploadMode, setUploadMode] = useState<UploadMode>(UploadMode.create);
   const [tableId, setTableId] = useState<TableId | null>(null);
 
-  const { data, isLoading } = useListCollectionItemsQuery({
+  const { currentData: data } = useListCollectionItemsQuery({
     id: collectionId,
     models: ["dataset"],
   });
@@ -32,7 +32,7 @@ export function ModelUploadModal({
     () => data?.data?.filter((model) => !!model.based_on_upload),
     [data],
   );
-  const hasNoUploadableModels = !isLoading && uploadableModels?.length === 0;
+  const hasNoUploadableModels = uploadableModels?.length === 0;
 
   useEffect(
     function setDefaultTableId() {

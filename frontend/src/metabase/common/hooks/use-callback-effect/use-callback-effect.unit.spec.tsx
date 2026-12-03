@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
-import { render, screen } from "__support__/ui";
+import { act, render, screen } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 
 import { useCallbackEffect } from "./use-callback-effect";
 
@@ -30,6 +31,33 @@ describe("useCallbackEffect", () => {
     render(<TestComponent callback={callback} />);
 
     expect(screen.getByText("Status: not scheduled")).toBeInTheDocument();
+  });
+
+  it("can schedule another callback after a rejected one", async () => {
+    const pending = defer<void>();
+    const error = new Error("Could not finish scheduled work");
+    const callback = jest
+      .fn<Promise<void>, []>(() => Promise.resolve())
+      .mockReturnValueOnce(pending.promise);
+    const logError = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      render(<TestComponent callback={callback} />);
+      const schedule = screen.getByRole("button", { name: "Schedule" });
+
+      await userEvent.click(schedule);
+      expect(screen.getByText("Status: scheduled")).toBeInTheDocument();
+
+      await act(async () => pending.reject(error));
+      expect(screen.getByText("Status: not scheduled")).toBeInTheDocument();
+      expect(logError).toHaveBeenCalledWith("Scheduled callback failed", error);
+
+      await userEvent.click(schedule);
+      expect(callback).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Status: not scheduled")).toBeInTheDocument();
+    } finally {
+      logError.mockRestore();
+    }
   });
 
   it("schedules callback to after re-render", async () => {

@@ -214,6 +214,7 @@ interface ComputedDataSelectorState {
 }
 
 interface DataSelectorState extends ComputedDataSelectorState {
+  previousSelection: Pick<DataSelectorOwnProps, keyof SelectedIdsState>;
   activeStep: DataSelectorStep | null;
   isLoading: boolean;
   isError: boolean;
@@ -266,8 +267,16 @@ export class UnconnectedDataSelector extends Component<
       selectedLibraryCollectionId: null,
       isPopoverOpen: Boolean(props.isInitiallyOpen && !props.readOnly),
     };
-    const computedState = this._getComputedState(props, state);
+    const computedState = UnconnectedDataSelector.getComputedState(
+      props,
+      state,
+    );
     this.state = {
+      previousSelection: {
+        selectedDatabaseId: props.selectedDatabaseId,
+        selectedSchemaId: props.selectedSchemaId,
+        selectedTableId: props.selectedTableId,
+      },
       activeStep: null,
       isLoading: false,
       isError: false,
@@ -308,7 +317,7 @@ export class UnconnectedDataSelector extends Component<
   // each time rather than storing the object itself in case new metadata is
   // asynchronously loaded
   //
-  _getComputedState(
+  private static getComputedState(
     props: DataSelectorProps,
     state: SelectedIdsState,
   ): ComputedDataSelectorState {
@@ -378,49 +387,41 @@ export class UnconnectedDataSelector extends Component<
     };
   }
 
-  // Like setState, but automatically adds computed state so we don't have to recalculate
-  // repeatedly. Also returns a promise resolves after state is updated
-  setStateWithComputedState(
-    newState: Partial<DataSelectorState>,
-    newProps: DataSelectorProps = this.props,
-  ): Promise<void> {
-    return new Promise((resolve) => {
-      const computedState = this._getComputedState(newProps, {
-        ...this.state,
-        ...newState,
-      });
-      this.setState(
-        (prevState) => ({ ...prevState, ...newState, ...computedState }),
-        resolve,
-      );
-    });
+  static getDerivedStateFromProps(
+    props: DataSelectorProps,
+    state: DataSelectorState,
+  ): Partial<DataSelectorState> {
+    const { previousSelection } = state;
+    const selection = {
+      selectedDatabaseId:
+        props.selectedDatabaseId !== previousSelection.selectedDatabaseId
+          ? props.selectedDatabaseId
+          : state.selectedDatabaseId,
+      selectedSchemaId:
+        props.selectedSchemaId !== previousSelection.selectedSchemaId
+          ? props.selectedSchemaId
+          : state.selectedSchemaId,
+      selectedTableId:
+        props.selectedTableId !== previousSelection.selectedTableId
+          ? props.selectedTableId
+          : state.selectedTableId,
+    };
+
+    return {
+      ...selection,
+      ...UnconnectedDataSelector.getComputedState(props, selection),
+      previousSelection: {
+        selectedDatabaseId: props.selectedDatabaseId,
+        selectedSchemaId: props.selectedSchemaId,
+        selectedTableId: props.selectedTableId,
+      },
+    };
   }
 
-  UNSAFE_componentWillReceiveProps(nextProps: DataSelectorProps): void {
-    const newState: Partial<DataSelectorState> = {};
-    if (
-      nextProps.selectedDatabaseId !== this.props.selectedDatabaseId &&
-      this.state.selectedDatabaseId !== nextProps.selectedDatabaseId
-    ) {
-      newState.selectedDatabaseId = nextProps.selectedDatabaseId;
-    }
-    if (
-      nextProps.selectedSchemaId !== this.props.selectedSchemaId &&
-      this.state.selectedSchemaId !== nextProps.selectedSchemaId
-    ) {
-      newState.selectedSchemaId = nextProps.selectedSchemaId;
-    }
-    if (
-      nextProps.selectedTableId !== this.props.selectedTableId &&
-      this.state.selectedTableId !== nextProps.selectedTableId
-    ) {
-      newState.selectedTableId = nextProps.selectedTableId;
-    }
-    if (Object.keys(newState).length > 0) {
-      this.setStateWithComputedState(newState, nextProps);
-    } else if (nextProps.entityLookups !== this.props.entityLookups) {
-      this.setStateWithComputedState({}, nextProps);
-    }
+  private setStateAsync(newState: Partial<DataSelectorState>): Promise<void> {
+    return new Promise((resolve) => {
+      this.setState((state) => ({ ...state, ...newState }), resolve);
+    });
   }
 
   async componentDidMount(): Promise<void> {
@@ -735,7 +736,7 @@ export class UnconnectedDataSelector extends Component<
   }
 
   togglePopoverOpen = (): void => {
-    this.setStateWithComputedState({
+    this.setStateAsync({
       isPopoverOpen: !this.state.isPopoverOpen,
     });
   };
@@ -746,7 +747,7 @@ export class UnconnectedDataSelector extends Component<
   ): Promise<void> => {
     const nextStep = this.getNextStep();
     if (!nextStep) {
-      await this.setStateWithComputedState({
+      await this.setStateAsync({
         ...stateChange,
         isPopoverOpen: !this.state.isPopoverOpen,
       });
@@ -832,17 +833,17 @@ export class UnconnectedDataSelector extends Component<
 
     if (loadersForSteps[stepName]) {
       try {
-        await this.setStateWithComputedState({
+        await this.setStateAsync({
           isLoading: true,
           isError: false,
         });
         await loadersForSteps[stepName]();
-        await this.setStateWithComputedState({
+        await this.setStateAsync({
           isLoading: false,
           isError: false,
         });
       } catch (e) {
-        await this.setStateWithComputedState({
+        await this.setStateAsync({
           isLoading: false,
           isError: true,
         });
@@ -864,7 +865,7 @@ export class UnconnectedDataSelector extends Component<
     stateChange: Partial<DataSelectorState> = {},
     shouldSkipSteps = true,
   ): Promise<void> => {
-    await this.setStateWithComputedState({
+    await this.setStateAsync({
       ...stateChange,
       activeStep: stepName,
     });
@@ -1029,7 +1030,7 @@ export class UnconnectedDataSelector extends Component<
 
   handleDismiss = (): void => {
     this.handleClose();
-    this.setStateWithComputedState({
+    this.setStateAsync({
       isPopoverOpen: false,
     });
   };

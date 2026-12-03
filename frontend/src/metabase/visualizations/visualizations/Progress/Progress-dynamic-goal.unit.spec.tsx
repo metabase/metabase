@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import type { ComponentProps } from "react";
 
 import {
   setupGoalSourceResultsEndpoint,
@@ -11,6 +12,7 @@ import { GoalSourcesScopeProvider } from "metabase/visualizations/components/Goa
 import Visualization from "metabase/visualizations/components/Visualization";
 import { registerVisualizations } from "metabase/visualizations/register";
 import { loadVisualizationComponents } from "metabase/viz-core";
+import type { ClickObject } from "metabase-lib";
 import type {
   DatasetColumn,
   GoalSourceResults,
@@ -62,6 +64,10 @@ type SetupOpts = {
   rows?: RowValues[];
   scope?: GoalSourcesScope;
   settings?: VisualizationSettings;
+  interactions?: Pick<
+    ComponentProps<typeof Visualization>,
+    "mode" | "handleVisualizationClick"
+  >;
 };
 
 function setup({
@@ -71,6 +77,7 @@ function setup({
   rows = ROWS,
   scope = { type: "signed-in" },
   settings = SETTINGS,
+  interactions,
 }: SetupOpts = {}) {
   if (goalSourceResults != null) {
     setupGoalSourceResultsEndpoint(goalSourceResults);
@@ -91,6 +98,7 @@ function setup({
         isQueryBuilder={isQueryBuilder}
         rawSeries={series}
         onOpenChartSettings={onOpenChartSettings}
+        {...interactions}
       />
     </GoalSourcesScopeProvider>,
   );
@@ -99,6 +107,35 @@ function setup({
 }
 
 describe("progress chart dynamic goal", () => {
+  it("activates the progress bar from the keyboard", async () => {
+    const handleVisualizationClick = jest.fn<void, [ClickObject | null]>();
+    setup({
+      settings: { "progress.goal": 250 },
+      interactions: {
+        handleVisualizationClick,
+        mode: {
+          actionsForClick: () => [
+            {
+              type: "custom",
+              name: "Explore",
+              section: "custom",
+              buttonType: "horizontal",
+            },
+          ],
+        },
+      },
+    });
+
+    await userEvent.tab();
+    const bar = screen.getByRole("button", { name: "Explore progress: 50" });
+    expect(bar).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(handleVisualizationClick).toHaveBeenCalledTimes(1);
+    expect(handleVisualizationClick).toHaveBeenCalledWith(
+      expect.objectContaining({ value: 50, element: bar }),
+    );
+  });
+
   it("measures progress against a static goal value", async () => {
     setup({ settings: { "progress.goal": 250 } });
 

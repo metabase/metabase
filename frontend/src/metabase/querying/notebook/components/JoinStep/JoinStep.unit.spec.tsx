@@ -765,11 +765,15 @@ describe("Notebook Editor > Join Step", () => {
 
     await userEvent.click(screen.getByLabelText("Change operator"));
     let popover = await screen.findByTestId("select-list");
-    let equalsOperator = within(popover).getByLabelText("=");
-    let notEqualsOperator = within(popover).getByLabelText("!=");
+    const equalsOperator = within(popover).getByRole("menuitemradio", {
+      name: "=",
+    });
+    const notEqualsOperator = within(popover).getByRole("menuitemradio", {
+      name: "!=",
+    });
 
-    expect(equalsOperator).toHaveAttribute("aria-selected", "true");
-    expect(notEqualsOperator).toHaveAttribute("aria-selected", "false");
+    expect(equalsOperator).toBeChecked();
+    expect(notEqualsOperator).not.toBeChecked();
 
     await userEvent.click(notEqualsOperator);
     await waitFor(() =>
@@ -778,11 +782,12 @@ describe("Notebook Editor > Join Step", () => {
 
     await userEvent.click(screen.getByLabelText("Change operator"));
     popover = await screen.findByTestId("select-list");
-    equalsOperator = within(popover).getByLabelText("=");
-    notEqualsOperator = within(popover).getByLabelText("!=");
-
-    expect(equalsOperator).toHaveAttribute("aria-selected", "false");
-    expect(notEqualsOperator).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(popover).getByRole("menuitemradio", { name: "=" }),
+    ).not.toBeChecked();
+    expect(
+      within(popover).getByRole("menuitemradio", { name: "!=" }),
+    ).toBeChecked();
 
     const [condition] = getRecentJoin().conditions;
     expect(condition.operator).toBe("!=");
@@ -1110,11 +1115,15 @@ describe("Notebook Editor > Join Step", () => {
 
       await userEvent.click(screen.getByLabelText("Change join type"));
       let popover = await screen.findByTestId("select-list");
-      let leftJoin = within(popover).getByLabelText("Left outer join");
-      let rightJoin = within(popover).getByLabelText("Right outer join");
+      const leftJoin = within(popover).getByRole("menuitemradio", {
+        name: "Left outer join",
+      });
+      const rightJoin = within(popover).getByRole("menuitemradio", {
+        name: "Right outer join",
+      });
 
-      expect(leftJoin).toHaveAttribute("aria-selected", "true");
-      expect(rightJoin).toHaveAttribute("aria-selected", "false");
+      expect(leftJoin).toBeChecked();
+      expect(rightJoin).not.toBeChecked();
 
       await userEvent.click(rightJoin);
       await waitFor(() =>
@@ -1123,11 +1132,14 @@ describe("Notebook Editor > Join Step", () => {
 
       await userEvent.click(screen.getByLabelText("Change join type"));
       popover = await screen.findByTestId("select-list");
-      leftJoin = within(popover).getByLabelText("Left outer join");
-      rightJoin = within(popover).getByLabelText("Right outer join");
-
-      expect(leftJoin).toHaveAttribute("aria-selected", "false");
-      expect(rightJoin).toHaveAttribute("aria-selected", "true");
+      expect(
+        within(popover).getByRole("menuitemradio", { name: "Left outer join" }),
+      ).not.toBeChecked();
+      expect(
+        within(popover).getByRole("menuitemradio", {
+          name: "Right outer join",
+        }),
+      ).toBeChecked();
 
       const { strategy } = getRecentJoin();
       expect(strategy.shortName).toBe("right-join");
@@ -1418,6 +1430,29 @@ describe("Notebook Editor > Join Step", () => {
   });
 
   describe("multiple conditions", () => {
+    it("keeps the surviving condition's operator picker open when an earlier condition is removed", async () => {
+      const query = getJoinedQueryWithMultipleConditions();
+      const { changeQuery, getRecentJoin } = setup({
+        step: createMockNotebookStep({ query }),
+      });
+      const secondCondition = screen.getByTestId("join-condition-1");
+      await userEvent.click(
+        within(secondCondition).getByLabelText("Change operator"),
+      );
+      expect(await screen.findByTestId("select-list")).toBeVisible();
+
+      const [join] = Lib.joins(query, 0);
+      const remainingConditions = Lib.joinConditions(join).slice(1);
+      const nextJoin = Lib.withJoinConditions(join, remainingConditions);
+      changeQuery(Lib.replaceClause(query, 0, join, nextJoin));
+
+      const picker = screen.getByTestId("select-list");
+      await userEvent.click(within(picker).getByLabelText("!="));
+      const { conditions } = getRecentJoin();
+      expect(conditions).toHaveLength(1);
+      expect(conditions[0].operator).toBe("!=");
+    });
+
     it("should display a join correctly", () => {
       setup({
         step: createMockNotebookStep({

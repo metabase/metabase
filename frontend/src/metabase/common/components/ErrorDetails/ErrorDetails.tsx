@@ -3,6 +3,7 @@ import { useState } from "react";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
+import { UnstyledButton } from "metabase/ui";
 
 import { ErrorBox } from "./ErrorBox";
 import type { ErrorDetailsProps } from "./types";
@@ -26,9 +27,14 @@ export function ErrorDetails({
   return (
     <div className={className}>
       <div className={centered ? CS.textCentered : CS.textLeft}>
-        <a onClick={toggleShowError} className={cx(CS.link)}>
+        <UnstyledButton
+          display="inline-block"
+          className={CS.link}
+          aria-expanded={showError}
+          onClick={toggleShowError}
+        >
           {showError ? t`Hide error details` : t`Show error details`}
-        </a>
+        </UnstyledButton>
       </div>
       <div
         style={{ display: showError ? "inherit" : "none" }}

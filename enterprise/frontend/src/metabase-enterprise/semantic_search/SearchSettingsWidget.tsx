@@ -42,29 +42,6 @@ export function SearchSettingsWidget({
   const { value } = useAdminSetting("search-engine");
   const semanticSearchEnabled = value === "semantic";
 
-  const [hasFinishedIndexing, setHasFinishedIndexing] = useState(false);
-  const response = useGetSemanticSearchStatusQuery(undefined, {
-    pollingInterval: statusPollingInterval,
-    skip: !semanticSearchEnabled || hasFinishedIndexing,
-  });
-  const { indexed_count = 0, total_est = 1 } = response.data || {};
-
-  // total records is an estimate, assume we're done a bit early
-  // to avoid showing status when we shouldn't
-  const estimatedPercentComplete = Math.round(
-    (indexed_count / total_est) * 100,
-  );
-  const progress =
-    estimatedPercentComplete >= 95 ? 100 : estimatedPercentComplete;
-
-  useEffect(() => {
-    if (progress === 100) {
-      setHasFinishedIndexing(true);
-    }
-  }, [progress]);
-
-  const isIndexing = useLatch(response.data !== undefined && progress !== 100);
-
   return (
     <Stack data-testid="search-engine-setting">
       <Stack gap="0">
@@ -97,32 +74,63 @@ export function SearchSettingsWidget({
             </Tooltip>
           </Box>
 
-          {response.error && (
-            <Text c="feedback-negative">
-              {getErrorMessage(
-                response,
-                t`Unable to fetch health status of search index.`,
-              )}
-            </Text>
-          )}
-
-          {!response.error && isIndexing && (
-            <Stack gap="xxs">
-              <Progress
-                size="md"
-                value={progress}
-                maw="25rem"
-                animated={progress < 100}
-              />
-              <Text c="text-secondary" size="md">
-                {progress === 100
-                  ? t`Initialized search index`
-                  : t`Initializing search index...`}
-              </Text>
-            </Stack>
+          {semanticSearchEnabled && (
+            <SearchIndexStatus pollingInterval={statusPollingInterval} />
           )}
         </>
       )}
+    </Stack>
+  );
+}
+
+function SearchIndexStatus({ pollingInterval }: { pollingInterval: number }) {
+  const [hasFinishedIndexing, setHasFinishedIndexing] = useState(false);
+  const response = useGetSemanticSearchStatusQuery(undefined, {
+    pollingInterval: hasFinishedIndexing ? 0 : pollingInterval,
+    refetchOnMountOrArgChange: true,
+  });
+  const { indexed_count = 0, total_est = 1 } = response.data ?? {};
+
+  // The total is an estimate, so treat 95 percent as complete.
+  const estimatedPercentComplete = Math.round(
+    (indexed_count / total_est) * 100,
+  );
+  const progress =
+    estimatedPercentComplete >= 95 ? 100 : estimatedPercentComplete;
+  const isIndexing = useLatch(response.data !== undefined && progress !== 100);
+
+  useEffect(() => {
+    if (!response.isFetching && progress === 100) {
+      setHasFinishedIndexing(true);
+    }
+  }, [response.isFetching, progress]);
+
+  if (response.error) {
+    return (
+      <Text c="feedback-negative">
+        {getErrorMessage(
+          response,
+          t`Unable to fetch health status of search index.`,
+        )}
+      </Text>
+    );
+  }
+  if (!isIndexing) {
+    return null;
+  }
+  return (
+    <Stack gap="xxs">
+      <Progress
+        size="md"
+        value={progress}
+        maw="25rem"
+        animated={progress < 100}
+      />
+      <Text c="text-secondary" size="md">
+        {progress === 100
+          ? t`Initialized search index`
+          : t`Initializing search index...`}
+      </Text>
     </Stack>
   );
 }

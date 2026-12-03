@@ -132,7 +132,7 @@ function ExplorationTreeHeading({
   const isLoading = isLoadingStatus(item.data?.status);
   return (
     <Box
-      role="group"
+      role="treeitem"
       aria-label={item.name}
       aria-expanded={isExpanded}
       aria-busy={isLoading}
@@ -142,7 +142,10 @@ function ExplorationTreeHeading({
       })}
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (
+          e.target === e.currentTarget &&
+          (e.key === "Enter" || e.key === " ")
+        ) {
           onToggleExpand();
           e.preventDefault();
         }

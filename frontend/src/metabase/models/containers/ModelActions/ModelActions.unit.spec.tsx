@@ -25,6 +25,7 @@ import {
   within,
 } from "__support__/ui";
 import { getDefaultFieldSettings } from "metabase/actions/utils";
+import { cardApi } from "metabase/api";
 import { modalRoute } from "metabase/common/components/ModalRoute";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { Palette } from "metabase/palette/components/Palette";
@@ -287,7 +288,7 @@ async function setup({
   const slug = `${model.id()}-${name}`;
   const baseUrl = `/model/${slug}/detail`;
 
-  const { router } = renderWithProviders(
+  const { router, store } = renderWithProviders(
     <Route
       element={
         <>
@@ -319,6 +320,7 @@ async function setup({
   return {
     model,
     router,
+    store,
     baseUrl,
     metadata,
     usedByQuestions,
@@ -351,6 +353,36 @@ async function openHeaderActionsMenu() {
 }
 
 describe("ModelActions", () => {
+  it("loads foreign keys for the model's new source table after the card updates", async () => {
+    const card = createStructuredModelCard();
+    const { store } = await setupActions({ model: card });
+    const firstTableFks = `path:/api/table/${TEST_TABLE_ID}/fks`;
+    const newTableFks = `path:/api/table/${TEST_FK_TABLE_1_ID}/fks`;
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(firstTableFks)).toHaveLength(1),
+    );
+    expect(fetchMock.callHistory.calls(newTableFks)).toHaveLength(0);
+
+    const updatedCard = {
+      ...card,
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(TEST_PROVIDER, {
+          stages: [{ source: { type: "table", id: TEST_FK_TABLE_1_ID } }],
+        }),
+      ),
+    };
+    await act(async () => {
+      await store.dispatch(
+        cardApi.util.upsertQueryData("getCard", { id: card.id }, updatedCard),
+      );
+    });
+
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(newTableFks)).toHaveLength(1),
+    );
+    expect(fetchMock.callHistory.calls(firstTableFks)).toHaveLength(1);
+  });
+
   describe.each([
     { type: "structured", getModel: createStructuredModelCard },
     { type: "native", getModel: createNativeModelCard },

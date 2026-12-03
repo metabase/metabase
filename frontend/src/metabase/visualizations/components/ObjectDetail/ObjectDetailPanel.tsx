@@ -133,6 +133,7 @@ export function ObjectDetailPanel({
       undefined
     );
   }, [passedZoomedRow, pkIndex, data, zoomedRowID]);
+  const showNotFound = !zoomedRow && hasNotFoundError;
 
   const loadFKReferences = useCallback(() => {
     if (zoomedRowID) {
@@ -155,7 +156,7 @@ export function ObjectDetailPanel({
   });
 
   useEffect(() => {
-    if (hasNotFoundError || !showControls) {
+    if (showNotFound || !showControls) {
       return;
     }
 
@@ -176,7 +177,7 @@ export function ObjectDetailPanel({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
-    hasNotFoundError,
+    showNotFound,
     showControls,
     viewPreviousObjectDetail,
     viewNextObjectDetail,
@@ -314,11 +315,11 @@ export function ObjectDetailPanel({
   return (
     <>
       <Box className={cx(CS.overflowAuto, className)} h="100%">
-        {maybeLoading ? (
+        {maybeLoading && !zoomedRow ? (
           <Center h="30rem">
             <Loader />
           </Center>
-        ) : hasNotFoundError ? (
+        ) : showNotFound ? (
           <Center h="30rem">
             <NotFound message={t`We couldn't find that record`} />
           </Center>

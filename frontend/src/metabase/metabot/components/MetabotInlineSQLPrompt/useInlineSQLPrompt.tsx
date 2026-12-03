@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { useCurrentRef } from "metabase/common/hooks/use-current-ref";
 import { useRegisterMetabotContextProvider } from "metabase/metabot/context";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { useMetabotSQLSuggestion } from "metabase/metabot/hooks/use-metabot-sql-suggestion";
@@ -71,8 +72,7 @@ export function useInlineSQLPrompt(
 
   const viewRef = useRef<EditorView | null>(null);
 
-  const hasAccessRef = useRef(hasSqlGenerationAccess);
-  hasAccessRef.current = hasSqlGenerationAccess;
+  const hasAccessRef = useCurrentRef(hasSqlGenerationAccess);
 
   useRegisterCodeEditorMetabotContext(
     portalTarget?.view ?? undefined,
@@ -96,8 +96,7 @@ export function useInlineSQLPrompt(
     return viewRef.current?.state.doc.toString() ?? "";
   }, []);
 
-  const generatedSqlRef = useRef(generatedSource);
-  generatedSqlRef.current = generatedSource;
+  const generatedSqlRef = useCurrentRef(generatedSource);
 
   const clearSuggestionRef = useRef(clearSuggestion);
   useEffect(() => {
@@ -171,7 +170,7 @@ export function useInlineSQLPrompt(
       },
       { once: true },
     );
-  }, [isPromptOpen, hideInput, resetInput]);
+  }, [generatedSqlRef, hasAccessRef, hideInput, isPromptOpen, resetInput]);
 
   const handleClose = () => {
     hideInput();
@@ -255,7 +254,7 @@ export function useInlineSQLPrompt(
         }
       }),
     ];
-  }, []);
+  }, [generatedSqlRef, hasAccessRef]);
 
   return {
     extensions,

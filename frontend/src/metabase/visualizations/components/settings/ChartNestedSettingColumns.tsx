@@ -31,9 +31,9 @@ export const ChartNestedSettingColumns = ({
 
   return (
     <div>
-      {objects.map((column, index) => (
+      {objects.map((column) => (
         <ColumnItem
-          key={index}
+          key={getObjectKey(column)}
           title={displayNameForColumn(column)}
           onEdit={(target) =>
             onShowWidget(

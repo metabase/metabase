@@ -242,7 +242,13 @@ export const useDataGridInstance = <TData, TValue>({
 
   useEffect(() => {
     if (pageSize != null && pageSize > 0) {
-      setPagination((prev) => ({ ...prev, pageSize }));
+      setPagination((prev) => {
+        if (prev.pageSize === pageSize) {
+          return prev;
+        }
+        const firstRow = prev.pageIndex * Math.max(0, prev.pageSize);
+        return { pageSize, pageIndex: Math.floor(firstRow / pageSize) };
+      });
     } else {
       setPagination(DISABLED_PAGINATION_STATE);
     }
@@ -629,5 +635,6 @@ export const useDataGridInstance = <TData, TValue>({
     enablePagination,
     sorting,
     scrollTo,
+    resizeColumn: handleColumnResize,
   };
 };

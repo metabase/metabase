@@ -51,6 +51,16 @@ describe("ChartSettingFieldsPicker", () => {
     expect(onChange).toHaveBeenCalledWith(["avg", "count"]);
   });
 
+  it("adds the remaining series from the keyboard", async () => {
+    const onChange = jest.fn<void, [ChartSettingFieldsPickerProps["value"]]>();
+    setup({ value: ["avg"], onChange });
+
+    await userEvent.tab({ shift: true });
+    expect(screen.getByText("Add another series")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(onChange).toHaveBeenCalledWith(["avg", "count"]);
+  });
+
   it("should allow you to change an existing metric if there are unused options", async () => {
     const onChange = jest.fn();
 

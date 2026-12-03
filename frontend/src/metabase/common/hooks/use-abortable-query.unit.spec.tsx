@@ -1,9 +1,17 @@
 import { QueryStatus, skipToken } from "@reduxjs/toolkit/query";
 import fetchMock from "fetch-mock";
+import { Suspense, startTransition } from "react";
 
-import { act, renderHookWithProviders, waitFor } from "__support__/ui";
+import {
+  act,
+  renderHookWithProviders,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
 import { Api, useLazyListTasksQuery } from "metabase/api";
 import { listTag } from "metabase/api/tags";
+import { defer } from "metabase/utils/promise";
 import type { ListTasksRequest, ListTasksResponse } from "metabase-types/api";
 import { createMockTask } from "metabase-types/api/mocks";
 
@@ -133,6 +141,47 @@ describe("useAbortableQuery", () => {
     });
 
     await waitFor(() => expect(getTaskCalls()).toHaveLength(2));
+  });
+
+  it("keeps the in-flight request when a different arg suspends and the committed arg stays the same", async () => {
+    const pendingPage = defer<ListTasksResponse>();
+    const pendingRender = defer<void>();
+    fetchMock.get("path:/api/task", () => pendingPage.promise);
+
+    function Tasks({ offset, label }: { offset: number; label: string }) {
+      const { data } = useAbortableQuery(
+        useLazyListTasksQuery,
+        { limit: 50, offset },
+        { refetchOnMountOrArgChange: true },
+      );
+      if (offset === 50) {
+        throw pendingRender.promise;
+      }
+      return (
+        <p>
+          {label}: task {data?.data[0]?.id ?? "loading"}
+        </p>
+      );
+    }
+    const renderTasks = (offset: number, label: string) => (
+      <Suspense fallback="Waiting for page">
+        <Tasks offset={offset} label={label} />
+      </Suspense>
+    );
+    const { rerender } = renderWithProviders(renderTasks(0, "Original page"));
+    await waitFor(() => expect(getTaskCalls()).toHaveLength(1));
+    const initialRequest = getTaskCalls()[0]?.request;
+
+    act(() => {
+      startTransition(() => rerender(renderTasks(50, "Pending page")));
+    });
+    expect(screen.getByText("Original page: task loading")).toBeVisible();
+    rerender(renderTasks(0, "Renamed page"));
+
+    expect(initialRequest?.signal.aborted).toBe(false);
+    pendingPage.resolve(makeResponse(PAGE_0_TASK_ID));
+    expect(await screen.findByText("Renamed page: task 1")).toBeVisible();
+    expect(getTaskCalls()).toHaveLength(1);
   });
 
   it("serves a cache hit without a network request by default, while refetch still hits the network", async () => {

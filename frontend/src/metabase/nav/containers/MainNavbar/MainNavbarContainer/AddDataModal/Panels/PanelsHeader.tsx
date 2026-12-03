@@ -18,12 +18,6 @@ export const PanelsHeader = ({
   showManageImports,
   onAddDataModalClose,
 }: HeaderProps) => {
-  const HeaderLink = ({ to, text }: { to: string; text: string }) => (
-    <Box component={Link} to={to} fw="bold" c="core-brand">
-      {text}
-    </Box>
-  );
-
   return (
     <Box component="header" className={S.header}>
       <Group ml="auto" align="center" justify="flex-end" gap="xl">
@@ -41,3 +35,9 @@ export const PanelsHeader = ({
     </Box>
   );
 };
+
+const HeaderLink = ({ to, text }: { to: string; text: string }) => (
+  <Box component={Link} to={to} fw="bold" c="core-brand">
+    {text}
+  </Box>
+);

@@ -15,7 +15,15 @@ import { ListSearchField } from "metabase/common/components/ListSearchField";
 import ListS from "metabase/css/components/list.module.css";
 import CS from "metabase/css/core/index.css";
 import type { TextInputProps } from "metabase/ui";
-import { Box, Flex, Icon, Loader, Text, isValidIconName } from "metabase/ui";
+import {
+  Box,
+  Flex,
+  Icon,
+  Loader,
+  Text,
+  UnstyledButton,
+  isValidIconName,
+} from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import { color } from "metabase/ui/utils/colors";
 import { isTouchDevice } from "metabase/utils/browser";
@@ -176,28 +184,27 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
         (section.items?.length ?? 0) > 0;
       borderBottom = section.type === "back";
 
-      content = (
-        <div
-          data-element-id="list-section-header"
-          className={cx(
-            ListS.ListSectionHeader,
-            CS.px2,
-            CS.py2,
-            CS.flex,
-            CS.alignCenter,
-            CS.hoverParent,
-            {
-              [ListS.ListSectionHeaderCursor]: hasCursor,
-              [CS.cursorPointer]: canToggleSections,
-              [CS.textBrand]: sectionIsExpanded(sectionIndex),
-            },
-          )}
-          onClick={
-            canToggleSections ? () => toggleSection(sectionIndex) : undefined
-          }
-          data-testid="list-section-header"
-          data-hascursor={hasCursor}
-        >
+      const headerProps = {
+        w: "100%",
+        "data-element-id": "list-section-header",
+        className: cx(
+          ListS.ListSectionHeader,
+          CS.px2,
+          CS.py2,
+          CS.flex,
+          CS.alignCenter,
+          CS.hoverParent,
+          {
+            [ListS.ListSectionHeaderCursor]: hasCursor,
+            [CS.cursorPointer]: canToggleSections,
+            [CS.textBrand]: sectionIsExpanded(sectionIndex),
+          },
+        ),
+        "data-testid": "list-section-header",
+        "data-hascursor": hasCursor,
+      };
+      const header = (
+        <>
           {icon && (
             <span
               className={cx(
@@ -206,13 +213,15 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
                 CS.alignCenter,
                 ListS.ListSectionIcon,
               )}
+              aria-hidden
             >
               {icon}
             </span>
           )}
           {name && (
             <Text
-              role="heading"
+              component="span"
+              role={canToggleSections ? undefined : "heading"}
               data-element-id="list-section-title"
               className={cx(ListS.ListSectionTitle, CS.textWrap)}
               fz="lg"
@@ -223,12 +232,15 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
             </Text>
           )}
           {showSpinner(section) && (
-            <Box ml="0.5rem">
+            <Box component="span" ml="0.5rem">
               <Loader size="xs" />
             </Box>
           )}
           {sections.length > 1 && section.items && section.items.length > 0 && (
-            <span className={cx(CS.flexAlignRight, CS.ml1, CS.hoverChild)}>
+            <span
+              aria-hidden
+              className={cx(CS.flexAlignRight, CS.ml1, CS.hoverChild)}
+            >
               <Icon
                 name={
                   sectionIsExpanded(sectionIndex) ? "chevronup" : "chevrondown"
@@ -237,7 +249,23 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
               />
             </span>
           )}
-        </div>
+        </>
+      );
+      content = canToggleSections ? (
+        <UnstyledButton
+          {...headerProps}
+          tabIndex={-1}
+          aria-expanded={
+            section.type !== "back" && section.items?.length
+              ? sectionIsExpanded(sectionIndex)
+              : undefined
+          }
+          onClick={() => toggleSection(sectionIndex)}
+        >
+          {header}
+        </UnstyledButton>
+      ) : (
+        <Box {...headerProps}>{header}</Box>
       );
     }
   } else if (type === "action") {
@@ -247,7 +275,8 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
     borderBottom = !isLastSection;
 
     content = (
-      <div
+      <UnstyledButton
+        w="100%"
         className={cx(
           ListS.ListSectionHeader,
           CS.px2,
@@ -258,14 +287,10 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
           styles.action,
           {
             [ListS.ListSectionHeaderCursor]: hasCursor,
-            [CS.cursorPointer]: canToggleSections,
             [CS.textBrand]: sectionIsExpanded(sectionIndex),
           },
         )}
-        role="button"
-        onClick={
-          canToggleSections ? () => toggleSection(sectionIndex) : undefined
-        }
+        onClick={() => toggleSection(sectionIndex)}
       >
         {icon && (
           <span
@@ -281,6 +306,7 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
         )}
         {name && (
           <Text
+            component="span"
             data-element-id="list-section-title"
             className={cx(ListS.ListSectionTitle, CS.textWrap)}
             fz="lg"
@@ -291,12 +317,18 @@ export const AccordionListCell = forwardRef(function AccordionListCell<
           </Text>
         )}
         {showSpinner(section) && (
-          <Box ml="0.5rem">
+          <Box component="span" ml="0.5rem">
             <Loader size="xs" />
           </Box>
         )}
-        <Icon name="chevronright" size={12} ml="auto" flex="0 0 auto" />
-      </div>
+        <Icon
+          name="chevronright"
+          size={12}
+          ml="auto"
+          flex="0 0 auto"
+          aria-hidden
+        />
+      </UnstyledButton>
     );
   } else if (type === "no-results") {
     content = (

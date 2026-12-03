@@ -2,7 +2,7 @@ import cx from "classnames";
 import type { ReactNode } from "react";
 
 import { Link } from "metabase/common/components/Link";
-import { Ellipsified, Group, Icon } from "metabase/ui";
+import { Ellipsified, Group, Icon, UnstyledButton } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors";
 import { color as getColor } from "metabase/ui/utils/colors";
 import type { IconName } from "metabase-types/api";
@@ -41,6 +41,7 @@ export const Breadcrumb = ({
 
   const content = (
     <Group
+      component="span"
       align="center"
       className={cx(S.content, {
         [S.clickable]: isLink || onClick,
@@ -63,6 +64,7 @@ export const Breadcrumb = ({
       )}
 
       <Ellipsified
+        span
         c={undefined} // to avoid inline style with would have higher specificity than CSS in Breadcrumb.module.css
         className={S.text}
         fw="bold"
@@ -82,9 +84,13 @@ export const Breadcrumb = ({
     );
   }
 
-  return (
-    <span className={cx(S.breadcrumb, className)} onClick={onClick}>
-      {content}
-    </span>
-  );
+  if (onClick) {
+    return (
+      <UnstyledButton className={cx(S.breadcrumb, className)} onClick={onClick}>
+        {content}
+      </UnstyledButton>
+    );
+  }
+
+  return <span className={cx(S.breadcrumb, className)}>{content}</span>;
 };

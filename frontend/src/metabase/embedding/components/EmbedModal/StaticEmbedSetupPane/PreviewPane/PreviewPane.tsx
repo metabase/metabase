@@ -1,5 +1,6 @@
 import cx from "classnames";
 import { match } from "ts-pattern";
+import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
 
@@ -34,6 +35,7 @@ export function PreviewPane({
       {previewUrl && (
         <iframe
           data-testid="embed-preview-iframe"
+          title={t`Embed preview`}
           className={CS.flexFull}
           src={previewUrl}
           frameBorder={0}

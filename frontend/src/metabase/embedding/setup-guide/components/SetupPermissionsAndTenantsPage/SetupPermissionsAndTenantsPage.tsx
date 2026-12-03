@@ -8,6 +8,7 @@ import type { OnboardingStepperHandle } from "metabase/embedding/setup-guide/com
 import {
   type CreatedTenantData,
   PLUGIN_TENANTS,
+  type TenantDraft,
 } from "metabase/plugins/oss/tenants";
 import { Group, Icon, Stack, Text, Title } from "metabase/ui";
 import type { DataSegregationStrategy } from "metabase-types/api";
@@ -50,7 +51,7 @@ export const SetupPermissionsAndTenantsPage = () => {
   const [createdTenants, setCreatedTenants] = useState<CreatedTenantData[]>([]);
   const [needsTenantRecreation, setNeedsTenantRecreation] = useState(false);
 
-  const [tenantDrafts, setTenantDrafts] = useState<CreatedTenantData[]>(() => [
+  const [tenantDrafts, setTenantDrafts] = useState<TenantDraft[]>(() => [
     createEmptyTenantDraft(1),
   ]);
 
