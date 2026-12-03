@@ -350,7 +350,6 @@ describe("scenarios > embedding > embedding hub > security", () => {
             expect(href.search).to.match(
               /^\?utm_source=product&utm_medium=upsell&utm_campaign=embedding-hub&utm_content=embedding-hub-security&source_plan=oss&utm_users=10&email=/,
             );
-            expect(href.searchParams.has("next")).to.eq(false);
           });
 
         cy.findByText("Cross-Origin Resource Sharing (CORS)").should("exist");

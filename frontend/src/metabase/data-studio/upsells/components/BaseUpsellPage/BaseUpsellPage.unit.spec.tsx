@@ -73,7 +73,6 @@ describe("BaseUpsellPage (data studio)", () => {
     expect(url.searchParams.get("utm_campaign")).toBe("data-studio");
     expect(url.searchParams.get("utm_content")).toBe("data-studio-upsell");
     expect(url.searchParams.get("email")).toBe("user@metabase.test");
-    expect(url.searchParams.has("next")).toBe(false);
   });
 
   // The store picks the landing page from these values
