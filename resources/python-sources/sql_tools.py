@@ -426,8 +426,9 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
 
 
 def _parse_one_nonempty(sql, dialect):
-    """`sqlglot.parse_one` of `sql` without its empty statements (see `_nonempty_statements`): the statement, or a
-    Block of them when there are several. Raises `ParseError` when there is none."""
+    """`sqlglot.parse_one` of `sql` with its empty statements dropped (stray semicolons, and a comment after the final
+    semicolon): the one statement, or a Block of the statements when several are left. Raises `ParseError` when none
+    is left."""
     stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
     if not stmts:
         raise ParseError(f"No expression was parsed from '{sql}'")
@@ -439,8 +440,8 @@ def add_insert_clause(sql: str, table_name: str, dialect: str = None) -> str:
     Make an INSERT INTO statement that inserts the result of a SELECT statement into a table.
 
     If the SELECT has a WITH clause, the WITH clause goes before INSERT INTO, as SQL Server requires.
-    Empty statements around the SELECT (`;WITH ...`, trailing semicolons) are skipped; a second statement
-    is an error.
+    Empty statements around the SELECT are skipped: stray semicolons (`;WITH ...`), and a comment after the final
+    semicolon, which is dropped (`SELECT ...; -- done`). SQL with more than one non-empty statement is an error.
 
     :param sql: The SELECT SQL query string
     :param table_name: The target table name (already formatted/quoted)

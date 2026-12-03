@@ -74,8 +74,10 @@
 ;;; ------------------------------------------------ add-insert-clause ------------------------------------------------
 
 (defn- parse-one-nonempty
-  "[[ast/parse-one]] of `sql` without its empty statements (see [[ast/nonempty-statements]]): the statement, or a
-  Block of them when there are several. Throws a ParseError when there is none. Port of `_parse_one_nonempty`."
+  "[[ast/parse-one]] of `sql` with its empty statements dropped (stray semicolons, and a comment after the final
+  semicolon): the one statement, or a Block of the statements when several are left. Throws an [[ast/python-error]]
+  named `ParseError`, an `ExceptionInfo` and not the parser's `ParseError` class, when none is left.
+  Port of `_parse_one_nonempty`."
   [sql dialect]
   (let [stmts (ast/nonempty-statements (ast/parse sql dialect))]
     (case (count stmts)
@@ -85,7 +87,8 @@
 
 (defn add-insert-clause
   "`sql`, a query, as `INSERT INTO table-name <query>`. Any WITH clause of the query goes before INSERT INTO. Empty
-  statements around the query (`;WITH ...`, trailing semicolons) are skipped; a second statement is an error.
+  statements around the query are skipped: stray semicolons (`;WITH ...`), and a comment after the final semicolon,
+  which is dropped (`SELECT ...; -- done`). SQL with more than one non-empty statement is an error.
   Port of `add_insert_clause`."
   [dialect sql table-name]
   (let [stmt (parse-one-nonempty sql dialect)]
