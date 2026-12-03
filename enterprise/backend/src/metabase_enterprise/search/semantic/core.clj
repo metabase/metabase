@@ -92,9 +92,11 @@
 
 (defenterprise results
   "Enterprise implementation of semantic search results.
-  When a search finds some results, but fewer than `semantic-search-min-results-threshold`, appends the fallback
-  engine's results for the same query.
-  Searches in the `:metabot` context, which Metabot and MCP search use, are never topped up."
+  A blank query can fall back to the keyword engine.
+  A nonblank query with raw hits and fewer final results than
+  [[semantic.settings/semantic-search-min-results-threshold]] appends results from the fallback engine,
+  even if permission checks removed every raw hit.
+  In the `:metabot` context, only blank queries can fall back."
   :feature :semantic-search
   [search-ctx]
   (tracing/with-span :search "search.semantic.execute" {:search/query-length (count (:search-string search-ctx))}
@@ -116,8 +118,7 @@
                          ;; engine's matches.
                          (= :metabot (:context search-ctx)))))
           results
-          ;; Fallback: semantic search found results but some were filtered out (e.g. due to permission checks), so try to
-          ;; supplement with appdb search.
+          ;; Supplement a short result list for an eligible search, including a blank query.
           (let [fallback (fallback-engine)]
             (log/debugf "Semantic search returned %d final results (< %d) from %d raw results, supplementing with %s search"
                         final-count threshold raw-count fallback)
