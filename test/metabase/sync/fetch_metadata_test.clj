@@ -4,6 +4,7 @@
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fks :as sync-fks]
@@ -66,43 +67,58 @@
                  (is (thrown? Throwable (fetch-metadata/log-if-error "test" (throw e))))
                  (mapv :level (messages)))))))))
 
+(defn- include-nested-fields!
+  "Call [[fetch-metadata/include-nested-fields-for-table]] for `fields` of the venues table, with a driver that supports
+  `:nested-field-columns` when `supported?`, a search that finds one nested field, and `remap-table`. Returns the
+  fields and the names of the tables the search ran for."
+  [fields supported? remap-table]
+  (let [searched (atom [])
+        nested   {:name "doc → a", :database-type "text", :base-type :type/Text, :database-position 0
+                  :nfc-path [:doc :a]}
+        db       (lib.metadata/database meta/metadata-provider)
+        table    (lib.metadata/table meta/metadata-provider (meta/id :venues))]
+    (mt/with-dynamic-fn-redefs [driver.u/supports? (fn [_driver feature _db]
+                                                     (and supported? (= feature :nested-field-columns)))]
+      ;; `describe-nested-field-columns` is a multimethod, which `mt/with-dynamic-fn-redefs` cannot replace
+      (with-redefs [sql-jdbc.sync/describe-nested-field-columns (fn [_driver _db table]
+                                                                  (swap! searched conj (:name table))
+                                                                  #{nested})]
+        {:fields   (fetch-metadata/include-nested-fields-for-table fields db table remap-table)
+         :searched @searched
+         :nested   nested}))))
+
 (deftest include-nested-fields-for-table-skips-tables-without-json-test
   (testing "the search for nested field columns runs only for a table that has a JSON column"
-    (let [searched (atom 0)
-          nested   {:name "doc → a", :database-type "text", :base-type :type/Text, :database-position 0
-                    :nfc-path [:doc :a]}
-          db       (lib.metadata/database (mt/metadata-provider))
-          table    (lib.metadata/table (mt/metadata-provider) (mt/id :venues))
-          id-field {:name "id", :database-type "int", :base-type :type/Integer, :database-position 0}
-          doc      {:name "doc", :database-type "jsonb", :base-type :type/JSON, :database-position 1}]
-      ;; `describe-nested-field-columns` is a multimethod, which `mt/with-dynamic-fn-redefs` cannot replace
-      (with-redefs [driver.u/supports?                          (fn [_driver feature _db]
-                                                                  (= feature :nested-field-columns))
-                    sql-jdbc.sync/describe-nested-field-columns (fn [_driver _db _table]
-                                                                  (swap! searched inc)
-                                                                  #{nested})]
-        (testing "no JSON column: no search, and the fields are returned as they are"
-          (is (= #{id-field}
-                 (fetch-metadata/include-nested-fields-for-table #{id-field} db table (constantly nil))))
-          (is (zero? @searched)))
-        (testing "a JSON column: the search runs and its fields are added"
-          (is (= #{id-field doc nested}
-                 (fetch-metadata/include-nested-fields-for-table #{id-field doc} db table (constantly nil))))
-          (is (= 1 @searched)))))))
+    (let [id-field  {:name "id", :database-type "int", :base-type :type/Integer, :database-position 0}
+          ;; a subtype of `:type/JSON`, so that only `isa?` and not `=` finds it
+          doc       {:name "doc", :database-type "json", :base-type :type/DruidJSON, :database-position 1}
+          remap     (constantly {:db nil, :schema "ISO", :name "VENUES_COPY"})
+          throwing  (fn [_from-spec] (throw (ex-info "the remap read failed" {})))]
+      (testing "no JSON column: no search, no remap, and the fields are returned as they are"
+        (is (= {:fields #{id-field}, :searched []}
+               (dissoc (include-nested-fields! #{id-field} true throwing) :nested))))
+      (testing "a JSON column on a driver without `:nested-field-columns`: no search"
+        (is (= {:fields #{id-field doc}, :searched []}
+               (dissoc (include-nested-fields! #{id-field doc} false throwing) :nested))))
+      (testing "a JSON column: the search runs at the remapped location and its fields are added"
+        (let [{:keys [fields searched nested]} (include-nested-fields! #{id-field doc} true remap)]
+          (is (= #{id-field doc nested} fields))
+          (is (= ["VENUES_COPY"] searched)))))))
 
 (deftest nested-field-search-count-skips-tables-without-json-test
   (testing "a table with no JSON column is neither searched for nested field columns nor counted as searched"
     (mt/test-driver :h2
       (let [db       (mt/db)
             searched (atom 0)]
-        (with-redefs [driver.u/supports?                          (fn [_driver feature _db]
-                                                                    (= feature :nested-field-columns))
-                      sql-jdbc.sync/describe-nested-field-columns (fn [_driver _db _table]
-                                                                    (swap! searched inc)
-                                                                    #{})]
-          (let [step-info (:step-info (sync.util-test/sync-database! "sync-fields" db))]
-            (is (zero? @searched))
-            (is (nil? (:nested-field-tables step-info)))))))))
+        (mt/with-dynamic-fn-redefs [driver.u/supports? (fn [_driver feature _db]
+                                                         (= feature :nested-field-columns))]
+          ;; `describe-nested-field-columns` is a multimethod, which `mt/with-dynamic-fn-redefs` cannot replace
+          (with-redefs [sql-jdbc.sync/describe-nested-field-columns (fn [_driver _db _table]
+                                                                      (swap! searched inc)
+                                                                      #{})]
+            (let [step-info (:step-info (sync.util-test/sync-database! "sync-fields" db))]
+              (is (zero? @searched))
+              (is (nil? (:nested-field-tables step-info))))))))))
 
 (deftest catalog-reads-are-traced-test
   (testing "the catalog reads of sync are spans of their own, so a trace shows their time"
