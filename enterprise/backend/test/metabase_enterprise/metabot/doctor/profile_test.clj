@@ -16,10 +16,10 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
-(deftest doctor-profile-needs-ai-controls-test
+(deftest doctor-profile-needs-the-metabot-doctor-feature-test
   (is (= "doctor.selmer" (:prompt-template (profiles/get-profile :doctor))))
-  (testing "with the :ai-controls token feature, the doctor is available"
-    (mt/with-premium-features #{:ai-controls}
+  (testing "with the :metabot-doctor token feature, the doctor is available"
+    (mt/with-premium-features #{:metabot-doctor}
       (is (profiles/profile-available? :doctor))))
   (testing "without it, the doctor is refused as an unknown profile, also for a superuser"
     (mt/with-premium-features #{}
@@ -43,7 +43,7 @@
       (is (empty? (profiles/get-tools-for-profile :doctor #{}))))))
 
 (deftest doctor-profile-needs-a-superuser-test
-  (mt/with-premium-features #{:ai-controls}
+  (mt/with-premium-features #{:metabot-doctor}
     (let [check! profiles/check-profile-access!]
       (testing "a user with every Metabot permission who is not a superuser gets a 403"
         (binding [api/*is-superuser?* false]
@@ -56,7 +56,7 @@
 
 (deftest agent-streaming-refuses-doctor-to-non-superuser-test
   (testing "a non-superuser gets a 403 before a turn is saved or the LLM is called"
-    (mt/with-premium-features #{:ai-controls}
+    (mt/with-premium-features #{:metabot-doctor}
       (mt/with-temporary-setting-values [llm.settings/llm-providers         llm.tu/default-connections
                                          metabot.settings/llm-metabot-provider "openrouter/anthropic/claude-haiku-4-5"]
         (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
@@ -77,7 +77,7 @@
 
 (deftest agent-streaming-doctor-turn-reads-the-instance-test
   (testing "a superuser's doctor turn gets the doctor prompt and tools, and the model reads the instance status"
-    (mt/with-premium-features #{:ai-controls}
+    (mt/with-premium-features #{:metabot-doctor}
       (mt/with-temporary-setting-values [llm.settings/llm-providers         llm.tu/default-connections
                                          metabot.settings/llm-metabot-provider "openrouter/anthropic/claude-haiku-4-5"]
         (let [sent      (atom [])
