@@ -1146,7 +1146,8 @@
       (mt/with-fake-inbox
         (mt/dataset sad-toucan-incidents
           (mt/with-temp [:model/Collection collection {}
-                         :model/Dashboard {dashboard-id :id} {:name       "Daily Sad Toucans"
+                         :model/Dashboard {dashboard-id :id} {:collection_id (:id collection)
+                                                              :name       "Daily Sad Toucans"
                                                               :parameters [{:name    "X"
                                                                             :slug    "x"
                                                                             :id      "__X__"
