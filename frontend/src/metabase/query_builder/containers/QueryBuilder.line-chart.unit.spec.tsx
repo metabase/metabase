@@ -1978,5 +1978,19 @@ describe("QueryBuilder > line chart > trend line", () => {
 
     // ensure that two trend lines are present
     await waitFor(() => expect(getTrendLines(chart)).toHaveLength(2));
+
+    // the trend lines are normalized like the stacked series, so their
+    // values add up to 100% at each x value
+    const { dataset } = checkNotNull(getInstanceByDom(chart)).getOption() as {
+      dataset: { source: Record<string, unknown>[] }[];
+    };
+    const trendRows = dataset[1].source;
+    expect(trendRows).toHaveLength(YEARS.length);
+    trendRows.forEach((row) => {
+      const total = Object.entries(row)
+        .filter(([key]) => key.endsWith("_trend"))
+        .reduce((sum, [, value]) => sum + Number(value), 0);
+      expect(total).toBeCloseTo(1);
+    });
   });
 });
