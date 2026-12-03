@@ -175,11 +175,8 @@ export const insertPillDraft = <F>(
     attrs: { pill },
     content,
   });
-  const children = Array.from({ length: node.childCount }, (_, index) =>
-    node.child(index),
-  );
   const transaction = state.tr.replaceRangeWith(range.from, range.to, node);
-  const caret = range.from + 1 + getCaretOffset(children, caretIndex);
+  const caret = range.from + 1 + getCaretOffset(node.children, caretIndex);
   editor.view.dispatch(
     transaction.setSelection(TextSelection.create(transaction.doc, caret)),
   );

@@ -90,9 +90,7 @@ const getFieldValues = (
 };
 
 export const readDraft = (draft: DraftPos): DraftState => {
-  const children = Array.from({ length: draft.node.childCount }, (_, index) =>
-    draft.node.child(index),
-  );
+  const { children } = draft.node;
   const inputIndex = children.findIndex(isDraftInputNode);
   const input = children[inputIndex];
   const step = getStep(inputIndex >= 0 ? children.slice(0, inputIndex) : []);
