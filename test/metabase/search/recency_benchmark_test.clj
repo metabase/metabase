@@ -16,6 +16,7 @@
    [metabase.search.config :as config]
    [metabase.search.db :as db]
    [metabase.search.engine :as engine]
+   [metabase.search.filter :as search.filter]
    [metabase.search.impl :as impl]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
@@ -58,13 +59,17 @@
          (revision-functions! base-ref 'metabase.search.appdb.core "src/metabase/search/appdb/core.clj"
                               #{'query-index})
          (revision-functions! base-ref 'metabase.search.db "src/metabase/search/db.clj"
-                              #{'scored-search-rows})))
+                              #{'scored-search-rows})
+         (revision-functions! base-ref 'metabase.search.filter "src/metabase/search/filter.clj"
+                              #{'personal-collections-where-clause})))
 
 (defn- with-variant [functions thunk]
   (mt/with-dynamic-fn-redefs [scoring/base-scorers  (:base-scorers functions)
                               scoring/with-scores   (:with-scores functions)
                               appdb/query-index     (:query-index functions)
-                              db/scored-search-rows (:scored-search-rows functions)]
+                              db/scored-search-rows (:scored-search-rows functions)
+                              search.filter/personal-collections-where-clause
+                              (:personal-collections-where-clause functions)]
     (thunk)))
 
 (defn- summary [samples]
@@ -182,15 +187,16 @@
 
 (defn benchmark!
   "Compare appdb searches against `base-ref` on a test app DB.
-  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results.
+  Accepts `:cards` (default 10000), `:extra-collections` (default 0), `:repeats` (default 7), and `:output-dir`.
   Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false.
   MySQL samples use a fixed session clock."
-  [{:keys [base-ref cards repeats output-dir analyze?]
-    :or   {cards      10000
-           repeats    7
-           output-dir "/tmp/search-recency-benchmark"
-           analyze?   true}}]
-  (assert (and base-ref (<= 20 cards) (pos? repeats)))
+  [{:keys [base-ref cards extra-collections repeats output-dir analyze?]
+    :or   {cards             10000
+           extra-collections 0
+           repeats           7
+           output-dir        "/tmp/search-recency-benchmark"
+           analyze?          true}}]
+  (assert (and base-ref (<= 20 cards) (nat-int? extra-collections) (pos? repeats)))
   (mt/initialize-if-needed! :db :test-users)
   (assert (contains? #{:postgres :mysql :h2} (mdb/db-type)))
   (let [analyze? (and analyze? (= :postgres (mdb/db-type)))]
@@ -202,16 +208,23 @@
                                               :collection_id collection-id
                                               :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}]
           (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
-          (let [now       (t/offset-date-time)
-                card-rows (seed-cards! prototype cards collection-id now)
-                all-cards (into [prototype] card-rows)
-                functions {:before (baseline-functions! base-ref)
-                           :after  {:base-scorers       (mt/original-fn #'scoring/base-scorers)
-                                    :with-scores        (mt/original-fn #'scoring/with-scores)
-                                    :query-index        (mt/original-fn #'appdb/query-index)
-                                    :scored-search-rows (mt/original-fn #'db/scored-search-rows)}}
-                view-ids  (atom [])]
+          (let [now            (t/offset-date-time)
+                card-rows      (seed-cards! prototype cards collection-id now)
+                all-cards      (into [prototype] card-rows)
+                functions      {:before (baseline-functions! base-ref)
+                                :after  {:base-scorers                      (mt/original-fn #'scoring/base-scorers)
+                                         :with-scores                       (mt/original-fn #'scoring/with-scores)
+                                         :query-index                       (mt/original-fn #'appdb/query-index)
+                                         :scored-search-rows                (mt/original-fn #'db/scored-search-rows)
+                                         :personal-collections-where-clause (mt/original-fn #'search.filter/personal-collections-where-clause)}}
+                collection-ids (atom [])
+                view-ids       (atom [])]
             (try
+              (when (pos? extra-collections)
+                (reset! collection-ids
+                        (t2/insert-returning-pks! :model/Collection
+                                                  (mapv (fn [i] {:name (str "benchmark extra " i), :location "/"})
+                                                        (range extra-collections)))))
               (doseq [user [:crowberto :rasta]]
                 (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
                                                                (recent-views all-cards (mt/user->id user) now))))
@@ -222,6 +235,7 @@
                 (let [report {:base-ref           base-ref
                               :app-db-type        (mdb/db-type)
                               :cards              cards
+                              :extra-collections  extra-collections
                               :repeats            repeats
                               :analyzed?          analyze?
                               :view-rows-per-user 200
@@ -231,4 +245,6 @@
               (finally
                 (when (seq @view-ids)
                   (t2/delete! :model/RecentViews :id [:in @view-ids]))
-                (t2/delete! :model/Card :collection_id collection-id)))))))))
+                (t2/delete! :model/Card :collection_id collection-id)
+                (when (seq @collection-ids)
+                  (t2/delete! :model/Collection :id [:in @collection-ids]))))))))))

@@ -2,6 +2,8 @@
   (:require
    [clojure.math.combinatorics :as math.combo]
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
@@ -14,7 +16,8 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -173,20 +176,58 @@
                  (update :where set)))))))
 
 (deftest personal-collections-where-clause-set-based-test
-  (testing "the \"exclude\" branch uses a single NOT EXISTS subquery rather than one :not-like clause per personal collection"
-    (let [clause (search.filter/personal-collections-where-clause
-                  {:filter-items-in-personal-collection "exclude"
-                   :current-user-id                     1}
-                  :search_index.collection_id)]
-      (is (=? [:or any? [:and any? [:not [:exists any?]]]]
-              clause))))
-  (testing "the \"only\" branch uses a single EXISTS subquery rather than one :like clause per personal collection"
-    (let [clause (search.filter/personal-collections-where-clause
-                  {:filter-items-in-personal-collection "only"
-                   :current-user-id                     1}
-                  :search_index.collection_id)]
-      (is (=? [:or any? [:exists any?]]
-              clause)))))
+  (testing "personal-root membership is a constant-size, uncorrelated subquery"
+    (let [ctx {:current-user-id 1}
+          only-clause (search.filter/personal-collections-where-clause
+                       (assoc ctx :filter-items-in-personal-collection "only") :search_index.collection_id)
+          exclude-clause (search.filter/personal-collections-where-clause
+                          (assoc ctx :filter-items-in-personal-collection "exclude") :search_index.collection_id)]
+      (is (=? [:or any? [:coalesce [:in any? map?] false]] only-clause))
+      (is (=? [:or any? [:and any? [:not [:coalesce [:in any? map?] false]]]] exclude-clause))
+      (let [roots (get-in only-clause [2 1 2])]
+        (is (map? roots))
+        (is (not-any? #{:collection.location} (tree-seq coll? seq roots)))))))
+
+(deftest personal-collection-path-membership-test
+  (mt/initialize-if-needed! :test-users)
+  (let [user-id (mt/user->id :rasta)
+        other-id (mt/user->id :crowberto)
+        own-root (:id (collection/user->personal-collection user-id))
+        other-root (:id (collection/user->personal-collection other-id))
+        rows {:own-root         {:location "/", :personal_owner_id user-id, :collection_id own-root}
+              :own-child        {:location (str "/" own-root "/"), :personal_owner_id nil, :collection_id 800001}
+              :own-grandchild   {:location (str "/" own-root "/800001/"), :personal_owner_id nil, :collection_id 800002}
+              :other-root       {:location "/", :personal_owner_id other-id, :collection_id other-root}
+              :other-child      {:location (str "/" other-root "/"), :personal_owner_id nil, :collection_id 800003}
+              :public-root      {:location "/", :personal_owner_id nil, :collection_id 800004}
+              :public-child     {:location "/800004/", :personal_owner_id nil, :collection_id 800005}
+              :missing-location {:location nil, :personal_owner_id nil, :collection_id 800006}
+              :no-collection    {:location nil, :personal_owner_id nil, :collection_id nil}
+              :prefix-lookalike {:location (str "/" own-root "0000000000/"), :personal_owner_id nil, :collection_id 800007}}
+        own #{:own-root :own-child :own-grandchild}
+        personal (into own [:other-root :other-child])
+        public (apply disj (set (keys rows)) personal)]
+    (doseq [[mode expected] [["all" (set (keys rows))]
+                             ["only" personal]
+                             ["only-mine" own]
+                             ["exclude" public]
+                             ["exclude-others" (into public own)]]
+            [label row] rows]
+      (testing (str mode " " label)
+        (is (= (contains? expected label)
+               (boolean
+                (seq (t2/query {:select [[[:inline 1] :matched]]
+                                :from   [[^:allow-subquery {:select (mapv (fn [[k v]]
+                                                                            [(cond
+                                                                               (string? v) [:literal v]
+                                                                               (and (nil? v) (not= k :location))
+                                                                               [:cast nil (if (= :mysql (mdb/db-type)) :signed :integer)]
+                                                                               :else v)
+                                                                             k])
+                                                                          row)} :collection]]
+                                :where  (search.filter/personal-collections-where-clause
+                                         {:current-user-id user-id, :filter-items-in-personal-collection mode}
+                                         :collection.collection_id)})))))))))
 
 (deftest in-place-curated-measure-segment-filter-test
   (testing "the in-place curated filter for measures and segments follows the parent table's published state"
