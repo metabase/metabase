@@ -11,7 +11,7 @@ import {
 import { createRequire } from "module";
 import { basename, dirname, relative, resolve } from "path";
 
-import type { Plugin as PostcssPlugin } from "postcss";
+import postcss, { type Plugin as PostcssPlugin } from "postcss";
 import { type Plugin, defineConfig } from "vite";
 import svgr from "vite-plugin-svgr";
 
@@ -188,6 +188,35 @@ function assertBaselineMatchesPatch(baseline: string) {
   }
 }
 
+function scopeStyles(styles: string) {
+  const root = postcss.parse(styles);
+  const scope = postcss.atRule({
+    name: "scope",
+    params: "([data-metabase-ui-scope])",
+  });
+  root.each((node) => {
+    if (node.type !== "atrule" || !/^(?:-\w+-)?keyframes$/.test(node.name)) {
+      scope.append(node);
+    }
+  });
+  scope.walkRules((rule) => {
+    rule.selectors = [
+      ...new Set(
+        rule.selectors.map((selector) =>
+          selector
+            .replace(/^:host\((.+)\)$/, ":where(:scope)$1")
+            .replace(/^(?::root|:host|body)(?=$|[\s[.:#])/, ":where(:scope)")
+            .replace(
+              /(?<!\))\[data-mantine-color-scheme(?=[=\]])/g,
+              ":where(:scope)[data-mantine-color-scheme",
+            ),
+        ),
+      ),
+    ];
+  });
+  return root.append(scope).toString();
+}
+
 function stylesAndFonts(): Plugin {
   const dist = resolve(packageDir, "dist");
   let failed = false;
@@ -232,6 +261,7 @@ function stylesAndFonts(): Plugin {
       ].join("\n");
       rmSync(resolve(dist, cssFiles[0]));
       writeFileSync(resolve(dist, "styles.css"), styles);
+      writeFileSync(resolve(dist, "scoped.css"), scopeStyles(styles));
 
       copyFileSync(
         resolve(repoRoot, "LICENSE-AGPL.txt"),

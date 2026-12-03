@@ -17,6 +17,7 @@ const REQUIRED_FILES = [
   "dist/index.js",
   "dist/index.d.ts",
   "dist/styles.css",
+  "dist/scoped.css",
   "dist/fonts.css",
   "dist/mantine-core-LICENSE.txt",
   "dist/mantine-dates-LICENSE.txt",
