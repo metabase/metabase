@@ -341,9 +341,7 @@ describe("scenarios > embedding > embedding hub > security", () => {
         cy.findByText(
           "Upgrade to Metabase Pro to access the SDK for React and more advanced options.",
         ).should("be.visible");
-        // The OSS PLUGIN_ADMIN_SETTINGS.useUpsellFlow returns a link on self-hosted,
-        // so UpsellCta renders it; EE builds get a button that opens the Store
-        // tab instead.
+        // OSS self-hosted gets a link; EE builds get a button that opens the Store tab
         cy.findByRole("link", { name: "Try Metabase Pro" })
           .should("be.visible")
           .and(($link) => {

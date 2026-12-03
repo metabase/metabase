@@ -45,7 +45,8 @@ const createState = ({
 describe("getUpgradeUrl cases shared with the store", () => {
   it.each(cases)("$name", ({ instance, opts, query }) => {
     // JSON imports widen `feature` to string; the fixture holds token feature keys
-    expect(getUpgradeUrl(createState(instance), opts as UpgradeUrlOpts)).toBe(
+    const upgradeUrlOpts = opts as Partial<UpgradeUrlOpts>;
+    expect(getUpgradeUrl(createState(instance), upgradeUrlOpts)).toBe(
       `https://store.metabase.com/upgrade?${query}`,
     );
   });
