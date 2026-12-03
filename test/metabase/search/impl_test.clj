@@ -5,6 +5,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.funnysql.util :as funnysql.util]
@@ -14,11 +15,14 @@
    [metabase.search.appdb.index :as search.index]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.in-place.legacy :as search.legacy]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [toucan2.core :as t2]))
 
@@ -441,3 +445,83 @@
                             (map :id)
                             (filter #{main-card-id card-id})
                             set)))))))))))
+
+(defn- timing-search-context [overrides]
+  (merge {:search-engine                  :search.engine/appdb
+          :search-string                  nil
+          :models                         #{"card"}
+          :archived?                      false
+          :current-user-id                1
+          :is-superuser?                  true
+          :is-data-analyst?                false
+          :is-impersonated-user?           false
+          :is-sandboxed-user?              false
+          :is-routed-user?                 false
+          :model-ancestors?                false
+          :enabled-transform-source-types #{}}
+         overrides))
+
+(deftest ranked-results-timing-test
+  (doseq [search-string [nil "secret query"]
+          fail?         [false true]]
+    (let [observed (atom [])
+          failure  (ex-info "engine failed" {})
+          ctx      (timing-search-context {:search-string search-string})]
+      (with-redefs [search.engine/results (fn [_] (if fail? (throw failure) []))]
+        (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
+          (if fail?
+            (is (identical? failure (try (search.impl/ranked-results ctx)
+                                         (catch Exception e e))))
+            (is (empty? (search.impl/ranked-results ctx))))
+          (is (=? [[:metabase-search/stage-duration-ms
+                    {:engine "appdb", :stage "rank", :outcome (if fail? "error" "success")}
+                    #(<= 0 %)]]
+                  (filter #(= :metabase-search/stage-duration-ms (first %)) @observed))))))))
+
+(deftest search-page-timing-test
+  (let [observed (atom [])
+        ctx      (timing-search-context {:search-engine :search.engine/in-place
+                                         :limit-int     2
+                                         :offset-int    1})]
+    (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))
+                                search.impl/hydrate-dashboards identity
+                                search.impl/hydrate-user-metadata identity
+                                search.impl/add-collection-effective-location identity
+                                search.impl/hydrate-checks (fn [_ _ rows] rows)
+                                search.impl/add-can-write (fn [_ row] row)
+                                search.impl/serialize identity]
+      (is (= [2 3] (mapv :id (:data (search.impl/search-results ctx (constantly #{})
+                                                                [{:id 1} {:id 2} {:id 3} {:id 4}])))))
+      (is (=? [[:metabase-search/stage-duration-ms
+                {:engine "in-place", :stage "page", :outcome "success"} #(<= 0 %)]]
+              (filter #(= :metabase-search/stage-duration-ms (first %)) @observed)))
+      (is (= [[:metabase-search/stage-rows {:engine "in-place", :stage "page"} 2]]
+             (filter #(= :metabase-search/stage-rows (first %)) @observed))))))
+
+(deftest search-timing-spans-test
+  (tracing.tu/with-span-exporter [exporter]
+    (with-redefs [search.engine/results (constantly [])]
+      (mt/with-dynamic-fn-redefs [tracing/group-enabled? (fn [group] (= group :search))]
+        (search.impl/search (timing-search-context {}))
+        (is (= #{"search.execute" "search.rank" "search.page"}
+               (set (map :name (tracing.tu/finished-spans exporter)))))
+        (doseq [{:keys [attrs]} (tracing.tu/finished-spans exporter)]
+          (is (= "success" (get attrs "search.outcome")))
+          (is (= "appdb" (get attrs "search.engine")))
+          (is (false? (get attrs "search.has_query")))
+          (is (= 0 (get attrs "search.row_count"))))))))
+
+(deftest ranked-results-lazy-failure-timing-test
+  (let [observed (atom [])
+        failure  (ex-info "fetch failed" {})
+        rows     (reify clojure.lang.IReduceInit
+                   (reduce [_ _ _] (throw failure)))]
+    (with-redefs [search.engine/results (constantly rows)]
+      (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
+        (is (identical? failure (try (search.impl/search (timing-search-context {}))
+                                     (catch Exception e e))))
+        (is (=? [[:metabase-search/stage-duration-ms
+                  {:engine "appdb", :stage "rank", :outcome "error"} #(<= 0 %)]
+                 [:metabase-search/stage-duration-ms
+                  {:engine "appdb", :stage "request", :outcome "error"} #(<= 0 %)]]
+                @observed))))))
