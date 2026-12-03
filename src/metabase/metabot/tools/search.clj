@@ -340,12 +340,12 @@
 
 (defn- run-searches
   "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
-  Returns one `{:ranked results}` per query, in order, or `{:error e}` for a query whose search threw or never got a
-  turn, so one failed query doesn't discard the others' results."
+  `search-fn` returns `{:ranked results, :engine engine}`.
+  Return one outcome per query, in order, or `{:error e}` when a query fails or cannot get a turn."
   [search-fn search-engine all-queries]
   (let [attempt (fn [query]
                   (try
-                    {:ranked (with-search-turn #(search-fn query search-engine))}
+                    (with-search-turn #(search-fn query search-engine))
                     (catch Exception e
                       {:error e})))
         queries (vec all-queries)]
@@ -474,7 +474,7 @@
                                 ranked         (search/ranked-results search-context)]
                             (log/infof "[METABOT-SEARCH] Query returned entity types: %s"
                                        (frequencies (map :model ranked)))
-                            ranked))
+                            {:ranked ranked, :engine (:search-engine search-context)}))
         ranked-fn*      (fn [search-engine queries]
                           (let [searches (search.engine/disjunction search-engine queries)
                                 ;; An engine may fold the queries into one search; a failure is then charged to
@@ -491,7 +491,7 @@
                           (and filters-only?
                                (empty? terms)
                                (empty? phrases))
-                          [[{:ranked (with-search-turn #(ranked-fn nil nil))}]]
+                          [[(with-search-turn #(ranked-fn nil nil))]]
 
                           ;; Perform semantic and non-semantic search respectively, then fuse results.
                           semantic-engine
@@ -504,6 +504,7 @@
                           :else
                           [(ranked-fn* nil (distinct (concat terms phrases)))])
         outcomes        (apply concat engine-outcomes)
+        page-engines    (into #{} (keep :engine) outcomes)
         failed          (filter :error outcomes)
         _               (when (seq failed)
                           (when (or (not partial-results?) (every? :error outcomes))
@@ -519,13 +520,17 @@
         ;; [offset, offset+limit) and reports `:total` as the size of the full fused set — so the
         ;; total is knowable even under multi-query fusion, and only the returned page is hydrated.
         {:keys [data total]} (search/search-results
-                              (search/search-context (merge lens
-                                                            {:search-string      nil
-                                                             :models             search-models
-                                                             :current-user-id    api/*current-user-id*
-                                                             :is-superuser?      api/*is-superuser?*
-                                                             :offset             (or offset 0)
-                                                             :limit              limit}))
+                              (assoc (search/search-context (merge lens
+                                                                   {:search-string   nil
+                                                                    :models          search-models
+                                                                    :current-user-id api/*current-user-id*
+                                                                    :is-superuser?   api/*is-superuser?*
+                                                                    :offset          (or offset 0)
+                                                                    :limit           limit}))
+                                     :telemetry-engine (case (count page-engines)
+                                                         0 :unknown
+                                                         1 (first page-engines)
+                                                         :mixed))
                               search/model-set
                               (vec fused-ranked))]
     ;; validate-and-enrich-documents drops stale/unreadable document hits and attaches live write

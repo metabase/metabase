@@ -531,6 +531,8 @@
    [:models             [:set SearchableModel]]
    ;; TODO this is optional only for tests, clean those up!
    [:search-engine      {:optional true} keyword?]
+   ;; Source of a combined page; this does not select the engine that executes a search.
+   [:telemetry-engine   {:optional true} keyword?]
    ;; Semantic-engine vector-search strategy (see [[search.config/vector-search-strategies]]). When absent,
    ;; the engine uses its configured default setting. The remaining vector-search-* knobs are experimental
    ;; tuning parameters; they only affect the `:hnsw-iterative-*` strategies (except `explain?`, which works

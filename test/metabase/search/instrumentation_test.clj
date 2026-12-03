@@ -50,3 +50,15 @@
                               #(throw (ex-info "failed" {})))))
       (is (=? [{:name "search.rank", :attrs {"search.outcome" "error"}}]
               (tracing.tu/finished-spans exporter))))))
+
+(deftest model-set-does-not-count-rows-test
+  (mt/with-prometheus-system! [_ system]
+    (analytics/clear! :metabase-search/stage-duration-ms)
+    (analytics/clear! :metabase-search/stage-rows)
+    (let [labels {:engine "appdb", :stage "model-set"}]
+      (is (= #{"card" "dashboard"}
+             (instrumentation/with-stage (search-context :search.engine/appdb) :model-set
+               (constantly #{"card" "dashboard"}))))
+      (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
+                                          (assoc labels :outcome "success")))))
+      (is (zero? (:count (mt/metric-value system :metabase-search/stage-rows labels)))))))
