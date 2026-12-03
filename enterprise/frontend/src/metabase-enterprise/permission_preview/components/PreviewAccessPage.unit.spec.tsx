@@ -260,7 +260,7 @@ describe("PreviewAccessPage", () => {
     sendMessage(createLocationMessage("question/13"), frame.contentWindow);
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "region No value" }),
+      await screen.findByRole("button", { name: "region: No value" }),
     );
     await userEvent.type(
       await screen.findByLabelText("region"),
@@ -280,14 +280,14 @@ describe("PreviewAccessPage", () => {
       ),
     );
     expect(
-      screen.getByRole("button", { name: "region north" }),
+      screen.getByRole("button", { name: "region: north" }),
     ).toBeInTheDocument();
 
     await userEvent.click(screen.getByText("All Users"));
     await userEvent.click(screen.getByText("Sales"));
 
     expect(
-      await screen.findByRole("button", { name: "region No value" }),
+      await screen.findByRole("button", { name: "region: No value" }),
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(startedBodies().at(-1)).toBe(JSON.stringify({ group_id: 4 })),
@@ -301,21 +301,23 @@ describe("PreviewAccessPage", () => {
     await getFrame("Sales");
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "region No value" }),
+      await screen.findByRole("button", { name: "region: No value" }),
     );
     await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
     await userEvent.click(
-      screen.getByRole("button", { name: "region No value" }),
+      screen.getByRole("button", { name: "region: No value" }),
     );
     await userEvent.type(
       await screen.findByLabelText("region"),
       "north{Enter}",
     );
     await userEvent.click(
-      await screen.findByRole("button", { name: "region north" }),
+      await screen.findByRole("button", { name: "region: north" }),
     );
     await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
-    await userEvent.click(screen.getByRole("button", { name: "region north" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "region: north" }),
+    );
     const input = await screen.findByLabelText("region");
     await userEvent.clear(input);
     await userEvent.type(input, "south{Enter}");
@@ -335,13 +337,13 @@ describe("PreviewAccessPage", () => {
     await userEvent.click(await screen.findByText("Sales"));
 
     expect(
-      await screen.findByRole("button", { name: "rating No value" }),
+      await screen.findByRole("button", { name: "rating: No value" }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: "slug No value" }),
+      await screen.findByRole("button", { name: "slug: No value" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "region No value" }),
+      screen.getByRole("button", { name: "region: No value" }),
     ).toBeInTheDocument();
   });
 
