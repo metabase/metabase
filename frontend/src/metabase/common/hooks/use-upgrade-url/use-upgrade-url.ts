@@ -8,23 +8,13 @@ import {
   getUpgradeUrl,
 } from "metabase/selectors/settings";
 import { useSetting } from "metabase/settings";
-import type { TokenFeature } from "metabase-types/api";
 
-export function useUpgradeUrl(opts?: UpgradeUrlOpts) {
+export function useUpgradeUrl(opts?: Partial<UpgradeUrlOpts>) {
   return useSelector((state) => getUpgradeUrl(state, opts));
 }
 
-export interface UpsellFlowOpts {
-  campaign: string;
-  location: string;
-  feature?: TokenFeature;
-}
-
-/**
- * OSS default of `PLUGIN_ADMIN_SETTINGS.useUpsellFlow`: hosted instances open
- * the upgrade modal, self-hosted ones link to the upgrade page.
- */
-export function useDefaultUpsellFlow(opts: UpsellFlowOpts): UpsellAction {
+/** OSS default of `PLUGIN_ADMIN_SETTINGS.useUpsellFlow`: the upgrade modal on hosted instances, the store's upgrade link otherwise. */
+export function useDefaultUpsellFlow(opts: UpgradeUrlOpts): UpsellAction {
   const modalFlow = useModalUpsellFlow();
   const linkFlow = useLinkUpsellFlow(opts);
   return useSetting("is-hosted?") ? modalFlow : linkFlow;
@@ -38,6 +28,6 @@ function useModalUpsellFlow(): UpsellAction {
   return { kind: "callback", onClick };
 }
 
-function useLinkUpsellFlow(opts: UpsellFlowOpts): UpsellAction {
+function useLinkUpsellFlow(opts: UpgradeUrlOpts): UpsellAction {
   return { kind: "externalLink", url: useUpgradeUrl(opts) };
 }

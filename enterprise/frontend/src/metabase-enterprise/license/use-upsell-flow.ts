@@ -3,13 +3,14 @@ import { t } from "ttag";
 
 import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
 import { useStoreUrl, useToast } from "metabase/common/hooks";
-import {
-  type UpsellFlowOpts,
-  useDefaultUpsellFlow,
-} from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
+import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { withUserDetails, withUtmParams } from "metabase/selectors/settings";
+import {
+  type UpgradeUrlOpts,
+  withUserDetails,
+  withUtmParams,
+} from "metabase/selectors/settings";
 import {
   getPlan,
   useSetting,
@@ -25,13 +26,8 @@ import {
 const NOTIFICATION_TIMEOUT = 30_000;
 const METABASE_INSTANCE_WINDOW_NAME = "metabase-instance";
 
-/**
- * Admins of unlicensed self-hosted instances open the Store in a new tab, activate the
- * license token the Store posts back, and report the result to the Store.
- * Everyone else gets the default call to action. Upsells the Pro self-hosted
- * checkout doesn't sell call `useDefaultUpsellFlow` directly.
- */
-export function useUpsellFlow(opts: UpsellFlowOpts): UpsellAction {
+/** Admins of unlicensed self-hosted instances buy in a Store tab and get its license token activated; others get `useDefaultUpsellFlow`. */
+export function useUpsellFlow(opts: UpgradeUrlOpts): UpsellAction {
   const defaultFlow = useDefaultUpsellFlow(opts);
   const storeTabFlow = useStoreTabUpsellFlow(opts);
   const plan = getPlan(useSetting("token-features"));
@@ -44,7 +40,7 @@ export function useUpsellFlow(opts: UpsellFlowOpts): UpsellAction {
 function useStoreTabUpsellFlow({
   campaign,
   location,
-}: UpsellFlowOpts): UpsellAction {
+}: UpgradeUrlOpts): UpsellAction {
   const [sendToast] = useToast();
   const [updateSetting] = useUpdateSettingMutation();
   const storeUrl = useStoreUrl(
