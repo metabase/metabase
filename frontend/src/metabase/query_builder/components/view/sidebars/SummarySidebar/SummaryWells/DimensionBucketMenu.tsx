@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { t } from "ttag";
 
 import { ActionIcon, Icon, Menu } from "metabase/ui";
@@ -21,6 +21,7 @@ export function DimensionBucketMenu({
   const { bucketOptions, initialBucketOptionCount } = item;
   const [isExpanded, setIsExpanded] = useState(false);
   const selectedIndex = bucketOptions.findIndex((option) => option.isSelected);
+  const [autoFocusIndex, setAutoFocusIndex] = useState<number>();
   // the trailing "Don't bin" doesn't expand the list on its own
   const isHiddenBucketSelected =
     selectedIndex >= initialBucketOptionCount &&
@@ -34,7 +35,14 @@ export function DimensionBucketMenu({
     : bucketOptions;
 
   return (
-    <Menu position="bottom-start" onClose={() => setIsExpanded(false)}>
+    <Menu
+      position="bottom-start"
+      returnFocus
+      onClose={() => {
+        setAutoFocusIndex(undefined);
+        setIsExpanded(false);
+      }}
+    >
       <Menu.Target>
         <ActionIcon
           className={S.chipBucketButton}
@@ -49,9 +57,10 @@ export function DimensionBucketMenu({
         </ActionIcon>
       </Menu.Target>
       <Menu.Dropdown style={{ overflowY: "auto" }}>
-        {visibleOptions.map((option) => (
+        {visibleOptions.map((option, index) => (
           <Menu.Item
             key={option.displayName}
+            autoFocus={index === autoFocusIndex}
             rightSection={
               option.isSelected ? <Icon name="check" aria-hidden /> : null
             }
@@ -64,7 +73,12 @@ export function DimensionBucketMenu({
           <Menu.Item
             c="core-brand"
             closeMenuOnClick={false}
-            onClick={() => setIsExpanded(true)}
+            onClick={(event: MouseEvent<HTMLButtonElement>) => {
+              setAutoFocusIndex(
+                event.detail === 0 ? initialBucketOptionCount : undefined,
+              );
+              setIsExpanded(true);
+            }}
           >
             {t`More…`}
           </Menu.Item>

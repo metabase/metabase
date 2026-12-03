@@ -194,7 +194,7 @@ describe("SummarySidebar", () => {
         expect(screen.queryByText("Create pivot")).not.toBeInTheDocument();
       });
 
-      it("starts the pivot mode on a drop below the wells and ends it when Rows is empty", async () => {
+      it("starts the pivot mode on a drop below the wells and keeps it when Rows is empty", async () => {
         setup({ query });
 
         drop({ kind: "dimension", item: createdAt, wellId: "columns" }, "rows");
@@ -209,10 +209,8 @@ describe("SummarySidebar", () => {
           screen.getByRole("button", { name: "Remove Created At: Month" }),
         );
 
-        expect(
-          screen.queryByTestId("summary-well-rows"),
-        ).not.toBeInTheDocument();
-        expect(getWell("columns").getByText("Group by")).toBeInTheDocument();
+        expect(getChipLabels("rows")).toEqual([]);
+        expect(getWell("columns").getByText("Columns")).toBeInTheDocument();
       });
 
       it("keeps the pivot mode that the toggle started when Rows is empty", async () => {

@@ -62,6 +62,9 @@ export function useSummaryPivotLayout({
   const pivotSplit = getPivotSplit(layout);
 
   const storeLayout = (nextLayout: ColumnNameColumnSplitSetting) => {
+    if (!isPivotMode && nextLayout.rows.length > 0) {
+      turnPivotToggleOn();
+    }
     const pivotChange = getPivotChange(pivotSplit, getPivotSplit(nextLayout));
     setStoredLayout(
       pivotChange?.type === "show" ? NO_PIVOT_LAYOUT : nextLayout,
