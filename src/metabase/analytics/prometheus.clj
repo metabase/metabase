@@ -398,6 +398,9 @@
                      {:description "Number of rows in the semantic gate table"})
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
+   (prometheus/counter :metabase-search/deprecated-parameter
+                       {:description "Search requests using a parameter scheduled for removal."
+                        :labels      [:param]})
    (prometheus/counter :metabase-search/response-ok
                        {:description "Number of successful search requests."})
    (prometheus/counter :metabase-search/response-error

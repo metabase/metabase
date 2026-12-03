@@ -22,12 +22,12 @@
                                   (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk)))))
 
 (defn- filter-keys []
-  (remove #{:ids} (map :context-key (vals search.config/filters))))
+  (remove #{:id} (keys search.config/filters)))
 
 (defn- active-filter-combinations []
   ;; We ignore :archived? as we've moved some of these filters to the `:where` clause as a simplifying optimization.
-  ;; We ignore :card-db-id as legacy search implements this filter sneakily inside the models themselves.
-  (math.combo/subsets (remove #{:archived? :table-db-id} (filter-keys))))
+  ;; We ignore :database-id as legacy search implements this filter sneakily inside the models themselves.
+  (math.combo/subsets (remove #{:archived :database-id} (filter-keys))))
 
 (defn- with-all-models [search-ctx]
   (assoc search-ctx
@@ -35,13 +35,13 @@
          :enabled-transform-source-types #{"mbql"}))
 
 (defn- with-all-models-and-regular-user [search-ctx]
-  (with-all-models (assoc search-ctx :is-impersonated-user? false :is-sandboxed-user? false :is-routed-user? false)))
+  (with-all-models (assoc search-ctx :data-lens-restricted? false)))
 
 (defn- with-all-models-and-sandboxed-user [search-ctx]
-  (with-all-models (assoc search-ctx :is-impersonated-user? false :is-sandboxed-user? true :is-routed-user? false)))
+  (with-all-models (assoc search-ctx :data-lens-restricted? true)))
 
 (defn- with-all-models-and-routed-user [search-ctx]
-  (with-all-models (assoc search-ctx :is-impersonated-user? false :is-sandboxed-user? false :is-routed-user? true)))
+  (with-all-models (assoc search-ctx :data-lens-restricted? true)))
 
 (defn- with-all-models-and-superuser [search-ctx]
   (-> search-ctx
@@ -53,22 +53,24 @@
   [filter-key]
   (case filter-key
     ;; Boolean filters
-    (:archived? :search-native-query :verified) true
+    (:archived :native-query :verified :curated) true
     ;; Collection filters (sets/sequences)
-    (:created-by :last-edited-by :ids) #{1}
+    (:creator-id :last-editor-id :id) #{1}
     :display-type #{"table"}
     ;; Date range filters (strings)
     (:created-at :last-edited-at) "2023-01-01"
     ;; Single value filters
-    :table-db-id 1
+    :database-id 1
+    :collection-id 1
     true))
 
 (defn- create-test-filter-context
   "Creates a test filter context with appropriate values for each filter."
   [active-filters]
-  (into {} (map (fn [filter-key]
-                  [filter-key (test-value-for-filter filter-key)])
-                active-filters)))
+  (reduce (fn [ctx k]
+            (let [path (case k :archived [:archived?] :native-query [:search-native-query] [:filters k])]
+              (assoc-in ctx path (test-value-for-filter k))))
+          {:filters {}} active-filters))
 
 (deftest search-context->applicable-models-test
   (testing "All models (except transforms, which are admin-only) are relevant if we're not looking in the trash"
@@ -94,25 +96,28 @@
 
 (def kitchen-sink-filter-context
   {:archived?                      true
-   :collection                     5
-   :created-at                     "2024-10-01"
-   :created-by                     [123]
    :include-dashboard-questions?   true
-   :table-db-id                    231
-   :last-edited-by                 [321]
-   :last-edited-at                 "2024-10-02"
    :search-native-query            true
-   :verified                       true
-   :curated?                       true
-   :ids                            [1 2 3 4]
-   :display-type                   ["line"]
    :models                         (disj search.config/all-models "dataset")
-   :enabled-transform-source-types #{"mbql"}})
+   :enabled-transform-source-types #{"mbql"}
+   :filters                        {:collection-id  5
+                                    :created-at     "2024-10-01"
+                                    :creator-id     [123]
+                                    :database-id    231
+                                    :last-editor-id [321]
+                                    :last-edited-at "2024-10-02"
+                                    :verified       true
+                                    :curated        true
+                                    :id             [1 2 3 4]
+                                    :display-type   ["line"]}})
 
 (deftest with-filters-test
   (mt/with-premium-features #{}
     (testing "The kitchen sink context is complete"
-      (is (empty? (remove kitchen-sink-filter-context (filter-keys)))))
+      (is (empty? (remove (merge (:filters kitchen-sink-filter-context)
+                                 {:archived     (:archived? kitchen-sink-filter-context)
+                                  :native-query (:search-native-query kitchen-sink-filter-context)})
+                          (filter-keys)))))
     (testing "In the general case, we simply filter by models, and exclude dashboard cards"
       (is (= {:select [:some :stuff],
               :from :somewhere,
@@ -243,7 +248,7 @@
                    (into #{} (map :name)
                          (search.tu/search-results "inplace" {:search-engine "in-place"
                                                               :models        #{"measure" "segment"}
-                                                              :curated       true}))))))))))
+                                                              :filters       {:curated true}}))))))))))
 
 (deftest date-range-filter-clause-test
   (mt/with-clock #t "2023-05-04T10:02:05Z[UTC]"

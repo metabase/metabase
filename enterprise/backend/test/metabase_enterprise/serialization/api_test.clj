@@ -243,9 +243,7 @@
     (search/search-context
      {:current-user-id       (mt/user->id :crowberto)
       :is-superuser?         true
-      :is-impersonated-user? false
-      :is-sandboxed-user?    false
-      :is-routed-user?       false
+      :data-lens-restricted? false
       :models                #{model}
       :search-string         search-string}))))
 

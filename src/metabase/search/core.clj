@@ -79,6 +79,10 @@
   (for [model (keys (search.spec/specifications))]
     {:model model}))
 
+(defmethod analytics.core/known-labels :metabase-search/deprecated-parameter
+  [_]
+  [{:param "ids"} {:param "display_type"}])
+
 (defmethod analytics.core/known-labels :metabase-search/engine-default
   [_]
   (analytics.core/known-labels :metabase-search/engine-active))

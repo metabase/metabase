@@ -227,3 +227,11 @@
                (get-in param [:schema :$ref])))
         (is (contains? @@#'defendpoint.open-api/*definitions*
                        "metabase.api.macros.defendpoint.open-api-test.non-blank-string"))))))
+
+(deftest ^:parallel deprecated-parameter-test
+  (binding [defendpoint.open-api/*definitions* (atom (sorted-map))]
+    (let [[param] (#'defendpoint.open-api/schema->params*
+                   [:map [:ids {:optional true} [:string {:json-schema/deprecated true}]]]
+                   (constantly :query) nil)]
+      (is (true? (:deprecated param)))
+      (is (not (contains? (:schema param) :deprecated))))))

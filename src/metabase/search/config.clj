@@ -72,7 +72,7 @@
   (set (keys model-to-db-model)))
 
 (def curated-search-models
-  "Search models that can carry a curation signal, so the `:curated?` filter restricts to these (and
+  "Search models that can carry a curation signal, so the `:curated` filter restricts to these (and
   keeps them consistent across the appdb and in-place engines). Includes `table`, which is exactly why
   curated content stays visible where the older verified-only filter dropped it (BOT-1536).
   Measures and segments count as curated when their parent table is published into the Library."
@@ -230,91 +230,49 @@
 (mr/def ::weights
   [:map-of ::scorer-key number?])
 
-(def ^:private FilterDef
-  "A relaxed definition, capturing how we can write the filter - with some fields omitted."
-  [:map {:closed true}
-   [:key                               :keyword]
-   [:type                              :keyword]
-   [:field            {:optional true} :string]
-   [:context-key      {:optional true} :keyword]
-   [:supported-value? {:optional true} ifn?]
-   [:required-feature {:optional true} :keyword]
-   [:engine           {:optional true} :keyword]])
-
-(def ^:private Filter
-  "A normalized representation, for the application to leverage."
-  [:map {:closed true}
-   [:key              :keyword]
-   [:type             :keyword]
-   [:field            :string]
-   [:context-key      :keyword]
-   [:supported-value? ifn?]
-   [:required-feature [:maybe :keyword]]
-   [:engine           [:maybe :keyword]]])
-
-(def ^:private FilterDefNoKey
-  "[[FilterDef]] without the `:key` entry, which [[build-filters]] fills in from the map key."
-  [:map {:closed true}
-   [:type                              :keyword]
-   [:field            {:optional true} :string]
-   [:context-key      {:optional true} :keyword]
-   [:supported-value? {:optional true} ifn?]
-   [:required-feature {:optional true} :keyword]
-   [:engine           {:optional true} :keyword]])
-
-(def ^:private FilterDefs
-  "The filter-name -> (relaxed) filter-definition map [[build-filters]] accepts, keyed by every filter name in
-  [[filters]]."
-  [:map {:closed true}
-   [:archived       {:optional true} FilterDefNoKey]
-   [:collection-id  {:optional true} FilterDefNoKey]
-   [:created-at     {:optional true} FilterDefNoKey]
-   [:creator-id     {:optional true} FilterDefNoKey]
-   [:database-id    {:optional true} FilterDefNoKey]
-   [:id             {:optional true} FilterDefNoKey]
-   [:last-edited-at {:optional true} FilterDefNoKey]
-   [:last-editor-id {:optional true} FilterDefNoKey]
-   [:native-query   {:optional true} FilterDefNoKey]
-   [:verified       {:optional true} FilterDefNoKey]
-   [:curated        {:optional true} FilterDefNoKey]
-   [:display-type   {:optional true} FilterDefNoKey]])
-
-(mu/defn- build-filter :- Filter
-  [{k :key t :type :keys [context-key field supported-value? required-feature engine]} :- FilterDef]
-  {:key              k
-   :type             (keyword "metabase.search.filter" (name t))
-   :field            (or field (u/->snake_case_en (name k)))
-   :context-key      (or context-key k)
-   :supported-value? (or supported-value? (constantly true))
-   :required-feature required-feature
-   :engine           (or engine :all)})
-
-(mu/defn- build-filters :- [:map-of :keyword Filter]
-  [m :- FilterDefs]
-  (-> (reduce #(assoc-in %1 [%2 :key] %2) m (keys m))
-      (update-vals build-filter)))
+(defn- build-filters [definitions]
+  (into {}
+        (map (fn [[k definition]]
+               [k (merge {:key              k
+                          :field            (u/->snake_case_en (name k))
+                          :supported-value? (constantly true)}
+                         definition
+                         {:type (keyword "metabase.search.filter" (name (:type definition)))})]))
+        definitions))
 
 (def filters
-  "Specifications for the optional search filters."
+  "Search filters, their value schemas, and SQL representations."
   (build-filters
-   {:archived                {:type :single-value, :context-key :archived?}
-    :collection-id           {:type :collection-hierarchy, :context-key :collection}
-    ;; TODO dry this alias up with the index hydration code
-    :created-at              {:type :date-range, :field "model_created_at"}
-    :creator-id              {:type :list, :context-key :created-by}
-    ;; This actually has nothing to do with tables, as we also filter cards, it would be good to rename the context key.
-    :database-id             {:type :single-value, :context-key :table-db-id}
-    :id                      {:type :list, :context-key :ids, :field "model_id"}
-    :last-edited-at          {:type :date-range}
-    :last-editor-id          {:type :list, :context-key :last-edited-by}
-    :native-query            {:type :native-query, :context-key :search-native-query}
-    :verified                {:type :single-value, :supported-value? #{true}}
-    ;; "Verified or curated content" (Metabot). Backed by the precomputed `curated` index column
-    ;; (an OR over verified + official + library/published, computed at ingestion),
-    ;; so the filter is a single indexed boolean. No :required-feature: a signal can only be set while
-    ;; its feature is present, so the precomputed flag is already feature-correct.
-    :curated                 {:type :single-value, :context-key :curated?, :supported-value? #{true}}
-    :display-type            {:type :list, :field "display_type"}}))
+   {:archived       {:type :single-value, :schema :boolean}
+    :collection-id  {:type :collection-hierarchy, :schema ms/PositiveInt}
+    :created-at     {:type :date-range, :field "model_created_at", :schema ms/NonBlankString}
+    :creator-id     {:type :list, :schema [:set ms/PositiveInt]}
+    :database-id    {:type :single-value, :schema ms/PositiveInt}
+    :id             {:type :id-list, :field "model_id", :schema [:set ms/PositiveInt]}
+    :last-edited-at {:type :date-range, :schema ms/NonBlankString}
+    :last-editor-id {:type :list, :schema [:set ms/PositiveInt]}
+    :native-query   {:type :native-query, :schema true?}
+    :verified       {:type :single-value, :schema true?, :supported-value? #{true}}
+    :curated        {:type :single-value, :schema true?, :supported-value? #{true}}
+    :display-type   {:type :list, :schema [:set ms/NonBlankString]}}))
+
+(defn- filter-values-schema [input?]
+  (into [:map {:closed true}]
+        (for [[k {value-schema :schema}] (dissoc filters :archived :native-query)]
+          [k {:optional true}
+           (if input?
+             [:maybe value-schema]
+             (if (and (vector? value-schema) (= :set (first value-schema)))
+               (into [:set {:min 1}] (rest value-schema))
+               value-schema))])))
+
+(mr/def ::filters
+  "Optional search filters, keyed by their registry names."
+  (filter-values-schema false))
+
+(mr/def ::filters.input
+  "Filter inputs before nil and empty values are removed."
+  (filter-values-schema true))
 
 (def ^:private filter-defaults-by-context
   ;; Keyed by [[normalized-contexts]] plus a `:default` base; the broad-search surfaces share `:global`.
@@ -508,66 +466,35 @@
 (assert (every? (partial mr/validate NormalizedContext) (keys static-context-weights))
         "static-context-weights must be keyed by normalized contexts")
 
-(def SearchContext
-  "Map with the various allowed search parameters, used to construct the SQL query."
+(mr/def ::vector-search
+  "Semantic-search overrides. Absent keys use the corresponding settings."
   [:map {:closed true}
-   ;; display related
-   [:calculate-available-models? {:optional true} :boolean]
-   ;;
-   ;; required
-   ;;
-   [:archived?          [:maybe :boolean]]
-   [:current-user-id    pos-int?]
-   [:is-superuser?      :boolean]
-   [:is-data-analyst?   :boolean]
-   ;; whether a lens -- sandboxing, impersonation, routing -- narrows what this user may see; see
-   ;; [[metabase.search.permissions/sandboxed-impersonated-or-routed-user?]]
-   [:is-impersonated-user? :boolean]
-   [:is-sandboxed-user?    :boolean]
-   [:is-routed-user?       :boolean]
-   ;; TODO only optional and maybe for tests, clean that up!
-   [:context               {:optional true} [:maybe :keyword]]
-   [:model-ancestors?   :boolean]
-   [:models             [:set SearchableModel]]
-   ;; TODO this is optional only for tests, clean those up!
-   [:search-engine      {:optional true} keyword?]
-   ;; Semantic-engine vector-search strategy (see [[search.config/vector-search-strategies]]). When absent,
-   ;; the engine uses its configured default setting. The remaining vector-search-* knobs are experimental
-   ;; tuning parameters; they only affect the `:hnsw-iterative-*` strategies (except `explain?`, which works
-   ;; for any strategy). Each falls back to its EE setting default when absent.
-   [:vector-search-strategy        {:optional true} [:maybe keyword?]]
-   ;; pgvector `hnsw.ef_search` -- HNSW candidate-list size
-   [:vector-search-ef-search       {:optional true} [:maybe pos-int?]]
-   ;; pgvector `hnsw.max_scan_tuples` -- soft cap on tuples an iterative scan visits
-   [:vector-search-max-scan-tuples {:optional true} [:maybe pos-int?]]
-   ;; true to run gated EXPLAIN (ANALYZE) instrumentation of the inner vector subquery (expensive)
-   [:vector-search-explain?        {:optional true} [:maybe :boolean]]
-   ;; true to `SET LOCAL enable_seqscan = off` to force the planner onto the HNSW index (experiment knob;
-   ;; deliberately not exposed over HTTP)
-   [:vector-search-force-index?    {:optional true} [:maybe :boolean]]
-   ;; Test-only override; deliberately not exposed over HTTP.
-   [:vector-search-allow-missing-index? {:optional true} [:maybe :boolean]]
-   [:search-string      {:optional true} [:maybe ms/NonBlankString]]
-   [:weights            {:optional true} [:maybe ::weights]]
-   ;;
-   ;; optional
-   ;;
-   [:collection                          {:optional true} [:maybe ms/PositiveInt]]
-   [:created-at                          {:optional true} ms/NonBlankString]
-   [:created-by                          {:optional true} [:set {:min 1} ms/PositiveInt]]
-   [:display-type                        {:optional true} [:set {:min 1} ms/NonBlankString]]
+   [:strategy             {:optional true} (into [:enum] vector-search-strategies)]
+   [:ef-search            {:optional true} pos-int?]
+   [:max-scan-tuples      {:optional true} pos-int?]
+   [:explain?             {:optional true} :boolean]
+   [:force-index?         {:optional true} :boolean]
+   [:allow-missing-index? {:optional true} :boolean]])
+
+(def SearchContext
+  "Search options after defaults, engine selection, and filter normalization."
+  [:map {:closed true}
+   [:current-user-id                     pos-int?]
+   [:is-superuser?                       :boolean]
+   [:data-lens-restricted?               :boolean]
+   [:archived?                           [:maybe :boolean]]
+   [:models                              [:set SearchableModel]]
+   [:filters                             ::filters]
+   [:context                             {:optional true} [:maybe :keyword]]
+   [:search-engine                       {:optional true} :keyword]
+   [:search-string                       {:optional true} [:maybe ms/NonBlankString]]
+   [:weights                             {:optional true} [:maybe ::weights]]
+   [:vector-search                       {:optional true} ::vector-search]
    [:filter-items-in-personal-collection {:optional true} [:enum "all" "only" "only-mine" "exclude" "exclude-others"]]
-   [:last-edited-at                      {:optional true} ms/NonBlankString]
-   [:last-edited-by                      {:optional true} [:set {:min 1} ms/PositiveInt]]
    [:limit-int                           {:optional true} ms/Int]
    [:offset-int                          {:optional true} ms/Int]
    [:search-native-query                 {:optional true} true?]
-   [:table-db-id                         {:optional true} ms/PositiveInt]
-   ;; true to search for verified items only, nil will return all items
-   [:verified                            {:optional true} true?]
-   ;; true to restrict to verified-or-curated content (precomputed `curated` index column)
-   [:curated?                            {:optional true} true?]
-   [:ids                                 {:optional true} [:set {:min 1} ms/PositiveInt]]
+   [:calculate-available-models?         {:optional true} :boolean]
    [:include-dashboard-questions?        {:optional true} :boolean]
    [:include-metadata?                   {:optional true} :boolean]
    [:enabled-transform-source-types      [:set ms/NonBlankString]]])

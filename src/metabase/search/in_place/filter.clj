@@ -4,7 +4,7 @@
   There are required filters and optional filters.
   Archived is an required filters and is always applied, the reason because by default we want to hide archived/inactive entities.
 
-  But there are OPTIONAL FILTERS like :created-by, :created-at, when these filters are provided, the results will return only
+  But there are OPTIONAL FILTERS like :creator-id, :created-at, when these filters are provided, the results will return only
   results of models that have these filters.
 
   The multi method for optional filters should have the default implementation to throw for unsupported models, and then each model
@@ -99,7 +99,7 @@
                                  search.util/tokenize
                                  (map search.util/wildcard-match))]
        (cond
-         (and (= model "indexed-entity") (search.permissions/sandboxed-impersonated-or-routed-user? search-context))
+         (and (= model "indexed-entity") (search.permissions/data-lens-restricted? search-context))
          [:= 0 1]
 
          (and (#{"card" "dataset"} model) (= column (search.config/column-with-model-alias model :dataset_query)))
@@ -141,7 +141,7 @@
     [:in (search.config/column-with-model-alias model :creator_id) creator-ids]))
 
 (doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "segment" "exploration"]]
-  (defmethod build-optional-filter-query [:created-by model]
+  (defmethod build-optional-filter-query [:creator-id model]
     [_filter model query creator-ids]
     (sql.helpers/where query (default-created-by-filter-clause model creator-ids))))
 
@@ -264,10 +264,10 @@
 
 ;; We won't need this post-legacy as it defines the joins à la carte.
 (doseq [model ["dashboard" "card" "dataset" "metric"]]
-  (defmethod build-optional-filter-query [:last-edited-by model]
+  (defmethod build-optional-filter-query [:last-editor-id model]
     [_filter model query editor-ids]
     (cond-> query
-      ;; both last-edited-by and last-edited-at join with revision, so we should be careful not to join twice
+      ;; both last-editor-id and last-edited-at join with revision, so we should be careful not to join twice
       (not (joined-with-table? query :join [(t2/table-name :model/Revision) :rev]))
       (-> (sql.helpers/join [(t2/table-name :model/Revision) :rev] [:= :rev.model_id (search.config/column-with-model-alias model :id)])
           (sql.helpers/where [:= :rev.model (search-model/search-model->revision-model model)]
@@ -284,7 +284,7 @@
   (defmethod build-optional-filter-query [:last-edited-at model]
     [_filter model query last-edited-at]
     (cond-> query
-      ;; both last-edited-by and last-edited-at join with revision, so we should be careful not to join twice
+      ;; both last-editor-id and last-edited-at join with revision, so we should be careful not to join twice
       (not (joined-with-table? query :join [(t2/table-name :model/Revision) :rev]))
       (-> (sql.helpers/join [(t2/table-name :model/Revision) :rev] [:= :rev.model_id (search.config/column-with-model-alias model :id)])
           (sql.helpers/where [:= :rev.model (search-model/search-model->revision-model model)]
@@ -312,7 +312,7 @@
 
 ;; Collection filter - filters by collection and all descendants
 (doseq [model ["card" "dataset" "metric" "dashboard" "collection" "document" "exploration"]]
-  (defmethod build-optional-filter-query [:collection model]
+  (defmethod build-optional-filter-query [:collection-id model]
     [_filter model query collection-id]
     (let [collection-col (search.config/column-with-model-alias model :collection_id)]
       ;; Join with collection table if not already joined to get location for descendant filtering
@@ -328,7 +328,7 @@
                             [:= :collection.id collection-id]
                             [:like :collection.location (str "%" (collection/location-path collection-id) "%")]])))))
 
-(defmethod build-optional-filter-query [:collection "table"]
+(defmethod build-optional-filter-query [:collection-id "table"]
   [_filter _model query collection-id]
   ;; Tables in collections are an EE feature (library)
   (if (premium-features/has-feature? :library)
@@ -342,7 +342,7 @@
 
 ;; Things that don't belong to collections
 (doseq [model ["database" "action" "indexed-entity" "measure" "segment"]]
-  (defmethod build-optional-filter-query [:collection model]
+  (defmethod build-optional-filter-query [:collection-id model]
     [_filter _model query _collection-id]
     ;; These models don't have collection_id, so they never match
     (sql.helpers/where query false-clause)))
@@ -350,124 +350,58 @@
 (defn- feature->supported-models
   "Return A map of filter to its support models.
 
-  E.g: {:created-by #{\"card\" \"dataset\" \"dashboard\" \"action\"}}
+  E.g: {:creator-id #{\"card\" \"dataset\" \"dashboard\" \"action\"}}
 
   This is function instead of a def so that optional-filter-clause can be defined anywhere in the codebase."
   []
   (-> (merge
        ;; models support search-native-query if there are additional columns to search when the `search-native-query`
        ;; argument is true
-       {:search-native-query (->> (dissoc (methods search-model/searchable-columns) :default)
-                                  (filter (fn [[model f]]
-                                            (seq (set/difference (set (f model true)) (set (f model false))))))
-                                  (map first)
-                                  set)}
+       {:native-query (->> (dissoc (methods search-model/searchable-columns) :default)
+                           (filter (fn [[model f]]
+                                     (seq (set/difference (set (f model true)) (set (f model false))))))
+                           (map first)
+                           set)}
        (->> (dissoc (methods build-optional-filter-query) :default)
             keys
             (reduce (fn [acc [filter model]]
                       (update acc filter set/union #{model}))
                     {})))
-      (update :collection disj "database" "measure" "segment")
-      (update :collection conj "indexed-entity")))
+      (update :collection-id disj "database" "measure" "segment")
+      (update :collection-id conj "indexed-entity")))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                        Public functions                                         ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
 (defn search-context->applicable-models
-  "Returns a set of models that are applicable given the search context.
-
-  If the context has optional filters, the models will be restricted for the set of supported models only."
+  "Restrict in-place models to those supporting the requested registry filters."
   [search-context]
-  (let [{:keys [collection
-                created-at
-                created-by
-                last-edited-at
-                last-edited-by
-                models
-                search-native-query
-                verified
-                curated?
-                display-type
-                is-superuser?]} search-context
-        enabled-types (:enabled-transform-source-types search-context)
-        feature->supported-models (feature->supported-models)
-        hidden-by-visibility (into #{}
-                                   (remove #(search.filter/visible-to? search-context (search.spec/search-model-spec %)))
-                                   models)]
-    (cond-> models
-      (seq hidden-by-visibility)   (set/difference hidden-by-visibility)
-      (not   is-superuser?)        (disj "transform")
-      (empty? enabled-types)       (disj "transform")
-      (some? collection)           (set/intersection (:collection feature->supported-models))
-      (some? created-at)           (set/intersection (:created-at feature->supported-models))
-      (some? created-by)           (set/intersection (:created-by feature->supported-models))
-      (some? last-edited-at)       (set/intersection (:last-edited-at feature->supported-models))
-      (some? last-edited-by)       (set/intersection (:last-edited-by feature->supported-models))
-      (true? search-native-query)  (set/intersection (:search-native-query feature->supported-models))
-      (true? verified)             (set/intersection (:verified feature->supported-models))
-      (true? curated?)             (set/intersection (:curated feature->supported-models))
-      (seq   display-type)         (set/intersection (:display-type feature->supported-models)))))
+  (let [supported (feature->supported-models)
+        values (dissoc (search.filter/filter-values search-context) :archived :id :database-id)
+        models (into #{} (filter #(search.filter/visible-to? search-context (search.spec/search-model-spec %)))
+                     (:models search-context))
+        models (if (and (:is-superuser? search-context) (seq (:enabled-transform-source-types search-context)))
+                 models
+                 (disj models "transform"))]
+    (reduce (fn [models k] (set/intersection models (get supported k #{}))) models (keys values))))
 
 (mu/defn build-filters :- :map
   "Build the search filters for a model."
   [honeysql-query :- HoneySQLQuery
-   model          :- SearchableModel
+   model :- SearchableModel
    search-context :- SearchContext]
-  (let [{:keys [models
-                archived?
-                collection
-                created-at
-                created-by
-                last-edited-at
-                last-edited-by
-                search-string
-                search-native-query
-                verified
-                curated?
-                ids
-                display-type]} search-context]
-    (cond-> honeysql-query
-      (= model "transform")
-      (sql.helpers/where (search.filter/transform-source-type-where-clause
-                          search-context
-                          (search.config/column-with-model-alias "transform" :source_type)))
-
-      (not (str/blank? search-string))
-      (sql.helpers/where (search-string-clause-for-model model search-context search-native-query))
-
-      (some? archived?)
-      (sql.helpers/where (archived-clause model archived?))
-
-      ;; build optional filters
-      (some? created-at)
-      (#(build-optional-filter-query :created-at model % created-at))
-
-      (some? created-by)
-      (#(build-optional-filter-query :created-by model % created-by))
-
-      (some? last-edited-at)
-      (#(build-optional-filter-query :last-edited-at model % last-edited-at))
-
-      (some? last-edited-by)
-      (#(build-optional-filter-query :last-edited-by model % last-edited-by))
-
-      (some? verified)
-      (#(build-optional-filter-query :verified model % verified))
-
-      (true? curated?)
-      (#(build-optional-filter-query :curated model % curated?))
-
-      (and (some? ids)
-           (contains? models model))
-      (#(build-optional-filter-query :id model % ids))
-
-      (seq display-type)
-      (#(build-optional-filter-query :display-type model % display-type))
-
-      (some? collection)
-      (#(build-optional-filter-query :collection model % collection))
-
-      (= "table" model)
-      (sql.helpers/where
-       [:not [:= (search.config/column-with-model-alias "table" :db_id) audit/audit-db-id]]))))
+  (let [{:keys [archived? search-string search-native-query]} search-context
+        query (cond-> honeysql-query
+                (= model "transform")
+                (sql.helpers/where (search.filter/transform-source-type-where-clause
+                                    search-context (search.config/column-with-model-alias model :source_type)))
+                (not (str/blank? search-string))
+                (sql.helpers/where (search-string-clause-for-model model search-context search-native-query))
+                (some? archived?)
+                (sql.helpers/where (archived-clause model archived?))
+                (= "table" model)
+                (sql.helpers/where [:not [:= (search.config/column-with-model-alias "table" :db_id) audit/audit-db-id]]))]
+    (reduce-kv (fn [query k value] (build-optional-filter-query k model query value))
+               query
+               (dissoc (:filters search-context) :database-id))))

@@ -14,16 +14,13 @@
 (def default-search-ctx
   {:search-string                  nil
    :archived?                      false
+   :filters                        {}
    :models                         search.config/all-models
-   :model-ancestors?               false
    :current-user-id                1
    :is-superuser?                  true
-   :is-data-analyst?               false
    :calculate-available-models?    false
-   :is-sandboxed-user?             false
-   :is-impersonated-user?          false
-   :is-routed-user?                false
-   :enabled-transform-source-types #{"mbql"}})
+   :enabled-transform-source-types #{"mbql"}
+   :data-lens-restricted?          false})
 
 (deftest ^:parallel ->applicable-models-test
   (testing "without optional filters"
@@ -49,54 +46,54 @@
       (is (= #{"dashboard" "dataset" "document" "exploration" "action" "card" "metric" "measure" "segment"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:created-by #{1}}))))
+                     {:filters {:creator-id #{1}}}))))
       (is (= #{"dashboard" "dataset"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:models #{"dashboard" "dataset" "table"}
-                      :created-by #{1}})))))
+                     {:models  #{"dashboard" "dataset" "table"}
+                      :filters {:creator-id #{1}}})))))
     (testing "created at"
       (is (= (cond-> #{"dashboard" "table" "dataset" "document" "exploration" "collection" "database" "action" "card"
                        "metric" "transform" "measure"}
                config/ee-available? (conj "data-app"))
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:created-at "past3days"}))))
+                     {:filters {:created-at "past3days"}}))))
       (is (= #{"dashboard" "table" "dataset"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:models #{"dashboard" "dataset" "table"}
-                      :created-at "past3days"})))))
+                     {:models  #{"dashboard" "dataset" "table"}
+                      :filters {:created-at "past3days"}})))))
     (testing "verified"
       (is (= #{"dashboard" "dataset" "card" "metric"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:verified true}))))
+                     {:filters {:verified true}}))))
       (is (= #{"dashboard" "dataset"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:models   #{"dashboard" "dataset" "table"}
-                      :verified true})))))
+                     {:models  #{"dashboard" "dataset" "table"}
+                      :filters {:verified true}})))))
     (testing "last edited by"
       (is (= #{"dashboard" "dataset" "card" "metric"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:last-edited-by #{1}}))))
+                     {:filters {:last-editor-id #{1}}}))))
       (is (= #{"dashboard" "dataset"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:models         #{"dashboard" "dataset" "table"}
-                      :last-edited-by #{1}})))))
+                     {:models  #{"dashboard" "dataset" "table"}
+                      :filters {:last-editor-id #{1}}})))))
     (testing "last edited at"
       (is (= #{"dashboard" "dataset" "action" "metric" "card"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:last-edited-at "past3days"}))))
+                     {:filters {:last-edited-at "past3days"}}))))
       (is (= #{"dashboard" "dataset"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:models   #{"dashboard" "dataset" "table"}
-                      :last-edited-at "past3days"})))))
+                     {:models  #{"dashboard" "dataset" "table"}
+                      :filters {:last-edited-at "past3days"}})))))
     (testing "search native query"
       (is (= #{"dataset" "action" "card" "metric" "transform"}
              (search.filter/search-context->applicable-models
@@ -110,21 +107,21 @@
            (search.filter/search-context->applicable-models
             (merge default-search-ctx
                    {:is-superuser? true
-                    :models #{"dashboard" "card" "transform"}}))
+                    :models        #{"dashboard" "card" "transform"}}))
            "transform")))
     (testing "Non-superuser does not see transform in applicable models"
       (is (not (contains?
                 (search.filter/search-context->applicable-models
                  (merge default-search-ctx
                         {:is-superuser? false
-                         :models #{"dashboard" "card" "transform"}}))
+                         :models        #{"dashboard" "card" "transform"}}))
                 "transform"))))
     (testing "Non-superuser with transform in models set - transform is filtered out"
       (is (= #{"dashboard" "card"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:is-superuser? false
-                      :models #{"dashboard" "card" "transform"}})))))))
+                      :models        #{"dashboard" "card" "transform"}})))))))
 
 (deftest joined-with-table?-test
   (are [expected args]
@@ -198,7 +195,7 @@
                      [:< [:cast :card.created_at :date]  #t "2016-04-24"]]}
            (search.filter/build-filters
             base-search-query "card"
-            (merge default-search-ctx {:created-at "2016-04-18~2016-04-23"}))))))
+            (merge default-search-ctx {:filters {:created-at "2016-04-18~2016-04-23"}}))))))
 
 (def ^:private newest-revision
   "The filter that keeps the newest Revision of a card."
@@ -217,7 +214,7 @@
                      [:< [:cast :rev.timestamp :date] #t "2016-04-24"]]}
            (search.filter/build-filters
             base-search-query "dataset"
-            (merge default-search-ctx {:last-edited-at "2016-04-18~2016-04-23"}))))
+            (merge default-search-ctx {:filters {:last-edited-at "2016-04-18~2016-04-23"}}))))
     (testing "do not join twice if has both last-edited-at and last-edited-by"
       (is (= {:select [:*]
               :from   [:table]
@@ -231,8 +228,8 @@
                        [:= :rev.user_id 1]]}
              (search.filter/build-filters
               base-search-query "dataset"
-              (merge default-search-ctx {:last-edited-at "2016-04-18~2016-04-23"
-                                         :last-edited-by #{1}})))))
+              (merge default-search-ctx {:filters {:last-edited-at "2016-04-18~2016-04-23"
+                                                   :last-editor-id #{1}}})))))
     (testing "for actiion"
       (is (= {:select [:*]
               :from   [:table]
@@ -241,7 +238,7 @@
                        [:< [:cast :action.updated_at :date] #t "2016-04-24"]]}
              (search.filter/build-filters
               base-search-query "action"
-              (merge default-search-ctx {:last-edited-at "2016-04-18~2016-04-23"})))))))
+              (merge default-search-ctx {:filters {:last-edited-at "2016-04-18~2016-04-23"}})))))))
 
 (deftest ^:parallel build-created-by-filter-test
   (testing "created-by filter"
@@ -249,12 +246,12 @@
            (:where (search.filter/build-filters
                     base-search-query "card"
                     (merge default-search-ctx
-                           {:created-by #{1}})))))
+                           {:filters {:creator-id #{1}}})))))
     (is (= [:and [:= :card.archived false] [:in :card.creator_id #{1 2}]]
            (:where (search.filter/build-filters
                     base-search-query "card"
                     (merge default-search-ctx
-                           {:created-by #{1 2}})))))))
+                           {:filters {:creator-id #{1 2}}})))))))
 
 (deftest ^:parallel build-last-edited-by-filter-test
   (testing "last edited by filter"
@@ -269,7 +266,7 @@
            (search.filter/build-filters
             base-search-query "dataset"
             (merge default-search-ctx
-                   {:last-edited-by #{1}}))))))
+                   {:filters {:last-editor-id #{1}}}))))))
 
 (deftest ^:parallel build-last-edited-by-filter-test-2
   (testing "last edited by filter"
@@ -284,7 +281,7 @@
            (search.filter/build-filters
             base-search-query "dataset"
             (merge default-search-ctx
-                   {:last-edited-by #{1 2}}))))))
+                   {:filters {:last-editor-id #{1 2}}}))))))
 
 (deftest ^:parallel build-verified-filter-test
   (testing "verified filter"
@@ -300,7 +297,7 @@
                  :join   [[(t2/table-name :model/ModerationReview) :vmr] [:= :vmr.moderated_item_id :card.id]]})
                (search.filter/build-filters
                 base-search-query "card"
-                (merge default-search-ctx {:verified true}))))))))
+                (merge default-search-ctx {:filters {:verified true}}))))))))
 
 (deftest ^:parallel build-verified-filter-test-1b
   (testing "verified filter"
@@ -316,22 +313,22 @@
                  :join   [[(t2/table-name :model/ModerationReview) :vmr] [:= :vmr.moderated_item_id :card.id]]})
                (search.filter/build-filters
                 base-search-query "dataset"
-                (merge default-search-ctx {:verified true}))))))))
+                (merge default-search-ctx {:filters {:verified true}}))))))))
 
 (deftest ^:parallel build-filter-throw-error-for-unsuported-filters-test
   (testing "throw error for filtering with unsupport models"
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo
-         #":created-by filter for database is not supported"
+         #":creator-id filter for database is not supported"
          (search.filter/build-filters
           base-search-query
           "database"
           (merge default-search-ctx
-                 {:created-by #{1}}))))))
+                 {:filters {:creator-id #{1}}}))))))
 
 (deftest build-filters-indexed-entity-test
   (testing "users that are not sandboxed or impersonated can search for indexed entity"
-    (mt/with-dynamic-fn-redefs [search.permissions/sandboxed-impersonated-or-routed-user? (constantly false)]
+    (mt/with-dynamic-fn-redefs [search.permissions/data-lens-restricted? (constantly false)]
       (is (= [:and
               [:or [:like [:lower :model-index-value.name] (funnysql.util/like-substring "foo")]]
               [:= [:inline 1] [:inline 1]]]
@@ -342,7 +339,7 @@
 
 (deftest build-filters-indexed-entity-test-2
   (testing "otherwise search result is empty"
-    (mt/with-dynamic-fn-redefs [search.permissions/sandboxed-impersonated-or-routed-user? (constantly true)]
+    (mt/with-dynamic-fn-redefs [search.permissions/data-lens-restricted? (constantly true)]
       (is (= [:and
               [:or [:= 0 1]]
               [:= [:inline 1] [:inline 1]]]
@@ -377,7 +374,8 @@
                (:where (search.filter/build-filters
                         base-search-query
                         model
-                        (merge default-search-ctx {:search-string "foo" :search-native-query true})))))))))
+                        (merge default-search-ctx {:search-string       "foo"
+                                                   :search-native-query true})))))))))
 
 (deftest ^:parallel build-filters-search-native-query-3
   (testing "action"
@@ -402,7 +400,8 @@
              (:where (search.filter/build-filters
                       base-search-query
                       "action"
-                      (merge default-search-ctx {:search-string "foo" :search-native-query true}))))))))
+                      (merge default-search-ctx {:search-string       "foo"
+                                                 :search-native-query true}))))))))
 
 (deftest ^:parallel build-collection-filter-for-non-collection-models-test
   (testing "collection filter on models without collections returns false-clause (no results, no error)"
@@ -410,6 +409,6 @@
       (testing model
         (let [result (search.filter/build-filters
                       base-search-query model
-                      (merge default-search-ctx {:collection 1}))]
+                      (merge default-search-ctx {:filters {:collection-id 1}}))]
           (is (some #{[:= [:inline 0] [:inline 1]]}
                     (tree-seq sequential? seq (:where result)))))))))

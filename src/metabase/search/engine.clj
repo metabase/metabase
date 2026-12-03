@@ -59,7 +59,7 @@
   [[metabase.search.debug]].
 
   The `:filtered` `:details` `:excluded-by` value names the filter that dropped the row; shared keys (e.g. `:models`,
-  `:created-by`, `:archived?`) are consistent across engines. Access-control exclusions are also reported under
+  `:creator-id`, `:archived`) are consistent across engines. Access-control exclusions are also reported under
   `:filtered` here — `:collection-permissions`/`:table-permissions`/`:permissions` (appdb) or `:permissions`
   (semantic) — and [[metabase.search.debug]] promotes those to `:not-permitted`; engines should check them before
   structural filters so access denial wins."

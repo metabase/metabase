@@ -86,9 +86,7 @@
    surface to clients. Consumers: `metabase.search.ingestion/->document`."
   ;; `:collection_type` and `:collection_location` deliberately stay IN `legacy_input`:
   ;; - `metabase.search.impl/serialize` reads `:collection_type` to build the response's `:collection.type`
-  ;; - `metabase.search.impl/add-dataset-collection-hierarchy` reads `:collection_location` to hydrate
-  ;;   `:collection_effective_ancestors`, and the collection-result hydration path reads `:location` from
-  ;;   the toucan instance (which the render-term keeps populated).
+  ;; The collection-result hydration path reads `:location` from the toucan instance.
   ;; `:document` is the document model's prose-mirror body: it's indexed as searchable text (via
   ;; ast->text) but the raw JSON should never be echoed back in the search response or bloat the index row.
   ;; `:data_layer` also stays IN: Metabot surfaces it on table results so the LLM sees a table's data layer.
@@ -162,7 +160,7 @@
          :is-published
          :source-type
          :collection-type                                   ;;  surfaced for downstream consumers (metabase.search.impl/serialize)
-         :collection-location                               ;;  surfaced for downstream consumers (add-dataset-collection-hierarchy)
+         :collection-location                               ;;  collection ancestry
          :root-collection-type                              ;;  indexed for :library scorer — type of the top-level ancestor collection
          :data-layer])                                      ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
        distinct

@@ -15,25 +15,21 @@
   (:import
    (java.time LocalDate)))
 
-(defn- remove-if-falsey [m k]
-  (if (m k) m (dissoc m k)))
-
 (defn visible-to?
   "Whether the search-model described by `spec` may be returned to the user described by `search-ctx`, per the spec's
   `:visibility`."
   [search-ctx {:keys [visibility] :as _spec}]
   (case visibility
     :all       true
-    :app-user  (not (search.permissions/sandboxed-impersonated-or-routed-user? search-ctx))
+    :app-user  (not (search.permissions/data-lens-restricted? search-ctx))
     :superuser (:is-superuser? search-ctx)))
 
-(def ^:private context-key->filter
-  "Map the context keys to their corresponding filters"
-  (reduce-kv (fn [m k {:keys [context-key]}]
-               (assoc m context-key k))
-             {}
-             ;; TODO remove special handling of :id
-             (dissoc search.config/filters :id)))
+(defn filter-values
+  "The active filter values, including the top-level archive and native-query options."
+  [{:keys [filters archived? search-native-query]}]
+  (merge filters
+         (when (some? archived?) {:archived archived?})
+         (when search-native-query {:native-query true})))
 
 (defn- spec-supported-attr-keys
   "All attr keys a spec supports.
@@ -48,25 +44,17 @@
 
   If the context has optional filters, the models will be restricted for the set of supported models only."
   [search-ctx]
-  ;; Archived is an eccentric one - we treat it as false for models that don't map it, rather than removing them.
-  ;; TODO move this behavior to the spec somehow
-  ;; :curated? is a precomputed flag every index row carries, so it isn't a per-spec attr; handle it
-  ;; explicitly below rather than through the spec-attr gate (which would drop every model). It restricts
-  ;; to the curatable models — which include `table`, so curated content stays visible where the
-  ;; verified-only filter dropped it (BOT-1536) — and matches the in-place engine for consistency.
-  (let [required (->> (remove-if-falsey search-ctx :archived?)
-                      (#(dissoc % :curated?))
-                      keys
-                      (keep context-key->filter))
-        models   (into #{}
-                       (remove nil?)
-                       (for [search-model (:models search-ctx)
-                             :let [spec (search.spec/search-model-spec search-model)]]
-                         (when (and (visible-to? search-ctx spec)
-                                    (every? (spec-supported-attr-keys spec) required))
-                           (:name spec))))]
-    (cond-> models
-      (:curated? search-ctx) (set/intersection search.config/curated-search-models))))
+  (let [values (filter-values search-ctx)
+        required (keys (dissoc (if (:archived values) values (dissoc values :archived)) :curated :id))
+        models (into #{}
+                     (filter (fn [model]
+                               (let [spec (search.spec/search-model-spec model)]
+                                 (and (visible-to? search-ctx spec)
+                                      (every? (spec-supported-attr-keys spec) required)))))
+                     (:models search-ctx))]
+    (if (:curated values)
+      (set/intersection models search.config/curated-search-models)
+      models)))
 
 (defn models-without-collection
   "A list of the search models which are not associated with collections, even indirectly."
@@ -110,6 +98,8 @@
 (defmethod where-clause* ::date-range [_ k v] (date-range-filter-clause k v))
 
 (defmethod where-clause* ::list [_ k v] [:in k v])
+
+(defmethod where-clause* ::id-list [_ k v] [:in k (map str v)])
 
 (defmethod where-clause* ::collection-hierarchy [_ k v]
   ;; Filter by collection and all descendants
@@ -185,41 +175,32 @@
     [:!= model-col "transform"]
     (transform-source-type-where-clause search-context source-type-col)]))
 
+(defn filter-clause
+  "Build the predicate for a registered filter against a column."
+  [filter-key column value]
+  (let [{filter-type :type, :keys [supported-value?]} (get search.config/filters filter-key)]
+    (assert filter-type (str "Unknown filter: " filter-key))
+    (assert (supported-value? value) (str "Unsupported value for " filter-key " - " value))
+    (where-clause* filter-type column value)))
+
 (defn filter-clauses
-  "Ordered seq of `[filter-key honeysql-clause]` for the structural filters implied by `search-context`.
-  [[with-filters]] ANDs these into the query; the search debug API uses the keys to attribute which specific
-  filter excludes a given row."
+  "Named predicates for the structural filters in an appdb search."
   [search-context]
-  (keep
-   identity
-   (concat
-    [[:models (if (seq (:models search-context))
-                [:in :search_index.model (:models search-context)]
-                ;; Ideally, we would not get this far, and bail out earlier.
-                [:= 1 2])]]
-    (when-let [ids (:ids search-context)]
-      [[:ids [:and
-              [:in :search_index.model_id (map str ids)]
-              ;; NOTE: we limit id-based search to only a subset of the models
-              ;; TODO this should just become part of the model spec e.g. :search-by-id?
-              [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]]]])
-    [[:dashboard-questions [:and
-                            [:or
-                             ;; leverage the fact that only card-related models populate this attribute
-                             [:= nil :search_index.dashboard_id]
-                             (when (:include-dashboard-questions? search-context)
-                               [:not= [:inline 0] [:coalesce :search_index.dashboardcard_count [:inline 0]]])]
-                            ;; documents with an exploration id are similar to a Dashboard Question - they aren't
-                            ;; searchable outside of their owning Exploration.
-                            [:= nil :search_index.exploration_id]]]]
-    (for [{t :type :keys [context-key required-feature supported-value? field]}
-          (vals (dissoc search.config/filters :id :native-query))
-          :let [v (get search-context context-key)]]
-      (when (some? v)
-        (assert (supported-value? v) (str "Unsupported value for " context-key " - " v))
-        (when (or (nil? required-feature) (premium-features/has-feature? required-feature))
-          (when-some [c (where-clause* t (keyword (str "search_index." field)) v)]
-            [context-key c])))))))
+  (concat
+   [[:models (if (seq (:models search-context))
+               [:in :search_index.model (:models search-context)]
+               [:= 1 2])]
+    [:dashboard-questions
+     [:and
+      [:or [:= nil :search_index.dashboard_id]
+       (when (:include-dashboard-questions? search-context)
+         [:not= [:inline 0] [:coalesce :search_index.dashboardcard_count [:inline 0]]])]
+      [:= nil :search_index.exploration_id]]]]
+   (when (get-in search-context [:filters :id])
+     [[:id-models [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]]])
+   (for [[k value] (dissoc (filter-values search-context) :native-query)
+         :let [field (get-in search.config/filters [k :field])]]
+     [k (filter-clause k (keyword (str "search_index." field)) value)])))
 
 (defn with-filters
   "Return a HoneySQL clause corresponding to all the optional search filters."

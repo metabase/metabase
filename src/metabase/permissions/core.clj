@@ -136,6 +136,7 @@
   log-permissions-changes
   routed-user?
   sandboxed-or-impersonated-user?
+  data-lens-restricted?
   sandboxed-user?
   sandboxed-user-for-db?
   increment-implicit-perms-revision!

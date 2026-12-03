@@ -302,20 +302,20 @@
   (case variant
     ;; the :hnsw query shape run before build-hnsw-index!, to measure exact pre-index retrieval. Opt out of
     ;; the missing-index fail-fast, which production traffic gets but this baseline deliberately bypasses.
-    :no-index    {:vector-search-strategy             :hnsw
-                  :vector-search-allow-missing-index? true}
-    :brute-force {:vector-search-strategy :brute-force}
+    :no-index    {:vector-search {:strategy             :hnsw
+                                  :allow-missing-index? true}}
+    :brute-force {:vector-search {:strategy :brute-force}}
     ;; force-index because the planner would otherwise always seq-scan a 300-row table, making every
     ;; variant silently exact
-    :hnsw        {:vector-search-strategy     :hnsw
-                  :vector-search-force-index? true}
+    :hnsw        {:vector-search {:strategy     :hnsw
+                                  :force-index? true}}
     (:hnsw-iterative-relaxed :hnsw-iterative-strict)
     ;; both GUC knobs pinned so nothing depends on settings; max_scan_tuples exceeds the table so it never
     ;; binds except where a cell overrides it
-    {:vector-search-strategy         variant
-     :vector-search-force-index?     true
-     :vector-search-ef-search        iterative-ef-search
-     :vector-search-max-scan-tuples  10000}))
+    {:vector-search {:strategy        variant
+                     :force-index?    true
+                     :ef-search       iterative-ef-search
+                     :max-scan-tuples 10000}}))
 
 (defn- query-results!
   "Run the full [[semantic.index/query-index]] pipeline for `variant`.
@@ -324,10 +324,11 @@
   (memoize/memo-clear! #'semantic.scoring/view-count-percentiles)
   (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
                               *index*
-                              (merge base-ctx
-                                     {:current-user-id (mt/user->id :rasta)}
-                                     (variant-ctx variant)
-                                     extra-ctx)))
+                              (merge-with (fn [left right] (if (and (map? left) (map? right)) (merge left right) right))
+                                          base-ctx
+                                          {:current-user-id (mt/user->id :rasta)}
+                                          (variant-ctx variant)
+                                          extra-ctx)))
 
 (defn- query-ids!
   "Ordered result ids for `variant`, through the full pipeline."
@@ -381,8 +382,8 @@
              (testing "but post-filtering still finds NOTHING for an anti-correlated :verified filter"
                ;; the exact global top-20 contains nothing verified, so filtering it afterwards yields zero;
                ;; only filter-first (:brute-force) retrieval is immune
-               (is (= [] (query-ids! :no-index :verified true)))
-               (is (= exact-rare (query-ids! :brute-force :verified true)))))
+               (is (= [] (query-ids! :no-index :filters {:verified true})))
+               (is (= exact-rare (query-ids! :brute-force :filters {:verified true})))))
            (build-hnsw-index!)
            (testing "with the HNSW index (forced)"
              (testing "unfiltered retrieval is exact: graph approximation error does not manifest at this scale"
@@ -397,18 +398,18 @@
              (testing "naive :hnsw post-filters the same global pool, so the adversarial filter finds nothing"
                ;; structural, not graph luck: the scan's top-20 would need fewer than 20 of the 262 docs
                ;; nearer than the rare band for anything verified to enter the pool
-               (is (= [] (query-ids! :hnsw :verified true))))
+               (is (= [] (query-ids! :hnsw :filters {:verified true}))))
              (testing "iterative scans pull neighbours past the filter and fully recover, in exact order"
                ;; the inner limit (20) exceeds the 12 matches, so the scan runs until the graph is exhausted
                (doseq [variant [:hnsw-iterative-relaxed :hnsw-iterative-strict]]
                  (testing variant
-                   (is (= exact-rare (query-ids! variant :verified true))))))
+                   (is (= exact-rare (query-ids! variant :filters {:verified true}))))))
              (testing "hnsw.max_scan_tuples truncates an iterative scan before it reaches far-away matches"
                ;; the rare band sits at distance ranks 269-280, far past a 64-tuple visit budget; the cap
                ;; has scan-phase granularity, but no phase overshoots by the ~200 tuples that would need
                (is (= [] (query-ids! :hnsw-iterative-relaxed
-                                     :verified true
-                                     :vector-search-max-scan-tuples 64)))))))))))
+                                     :filters {:verified true}
+                                     :vector-search {:max-scan-tuples 64})))))))))))
 
 ;;;; layer 2: final top results vs an exhaustive run of the same scoring pipeline
 
@@ -436,12 +437,12 @@
        (testing "under a selective filter the indexed iterative variants are strictly better end-to-end"
          (semantic.tu/with-only-semantic-weights
            (let [ideal-rare (mt/with-temporary-setting-values [semantic-search-results-limit 1000]
-                              (query-ids! :brute-force :verified true))]
-             (is (= 0.0 (recall-at 10 ideal-rare (query-ids! :no-index :verified true))))
-             (is (= 0.0 (recall-at 10 ideal-rare (query-ids! :hnsw :verified true))))
+                              (query-ids! :brute-force :filters {:verified true}))]
+             (is (= 0.0 (recall-at 10 ideal-rare (query-ids! :no-index :filters {:verified true}))))
+             (is (= 0.0 (recall-at 10 ideal-rare (query-ids! :hnsw :filters {:verified true}))))
              (doseq [variant [:hnsw-iterative-relaxed :hnsw-iterative-strict]]
                (testing variant
-                 (is (= 1.0 (recall-at 10 ideal-rare (query-ids! variant :verified true)))))))))))))
+                 (is (= 1.0 (recall-at 10 ideal-rare (query-ids! variant :filters {:verified true})))))))))))))
 
 ;;;; layer 3: under-fetch from post-retrieval permission filtering
 
@@ -552,4 +553,4 @@
                       (is (<= 0.05 (recall20 :hnsw-iterative-strict) 0.8)))
                     (testing "a saturating ef_search dials approximation away again, on the same graph"
                       (is (= exact-top (query-ids! :hnsw-iterative-relaxed
-                                                   :vector-search-ef-search 200))))))))))))))
+                                                   :vector-search {:ef-search 200}))))))))))))))

@@ -28,14 +28,11 @@
    (search/search-context
     (merge {:current-user-id       api/*current-user-id*
             :is-superuser?         api/*is-superuser?*
-            :is-impersonated-user? (perms-util/impersonated-user?)
-            :is-sandboxed-user?    (perms-util/sandboxed-user?)
-            :is-routed-user?       (perms-util/routed-user?)
-            :archived              false
+            :archived?             false
             :context               :default
             :search-string         nil
             :models                search.config/all-models
-            :model-ancestors?      false}
+            :data-lens-restricted? (perms-util/data-lens-restricted?)}
            overrides))
    expected-model expected-id))
 
@@ -81,15 +78,17 @@
         (mt/with-temp [:model/Card {card-id :id} {:name "Quarterly Revenue" :creator_id (mt/user->id :crowberto)}]
           (search/reindex! {:async? false :in-place? true})
           (mt/with-test-user :crowberto
-            (is (=? {:type :filtered :details {:excluded-by :created-by}}
-                    (diagnose {:search-string "quarterly" :created-by #{(mt/user->id :rasta)}} "card" card-id)))))))
+            (is (=? {:type :filtered, :details {:excluded-by :creator-id}}
+                    (diagnose {:search-string "quarterly"
+                               :filters       {:creator-id #{(mt/user->id :rasta)}}} "card" card-id)))))))
     (testing "Excluded because the model is not among the requested/applicable models"
       (search.tu/with-temp-index-table
         (mt/with-temp [:model/Card {card-id :id} {:name "Quarterly Revenue"}]
           (search/reindex! {:async? false :in-place? true})
           (mt/with-test-user :crowberto
             (is (=? {:type :filtered :details {:excluded-by :models}}
-                    (diagnose {:search-string "quarterly" :models #{"dashboard"}} "card" card-id)))))))))
+                    (diagnose {:search-string "quarterly"
+                               :models        #{"dashboard"}} "card" card-id)))))))))
 
 (deftest ^:synchronized not-permitted-test
   (when (search/supports-index?)
@@ -131,8 +130,8 @@
                 ;; row structurally; the access denial must win.
                 (is (=? {:type :not-permitted :details {:excluded-by :permissions}}
                         (diagnose {:search-string "quarterly"
-                                   :archived      true
-                                   :created-by    #{(mt/user->id :rasta)}}
+                                   :archived?     true
+                                   :filters       {:creator-id #{(mt/user->id :rasta)}}}
                                   "card" card-id)))))))))))
 
 (deftest ^:synchronized not-matching-test

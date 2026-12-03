@@ -7,6 +7,11 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- Search endpoints no longer accept `model_ancestors` or add `collection_effective_ancestors` to model results.
+
+- The search parameter `ids` is deprecated. It and `display_type` remain supported while usage is measured before
+  a future removal release.
+
 - The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
   only Official Collections receive `402 Payment Required`.
 

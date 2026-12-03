@@ -511,7 +511,7 @@
                                                :from [(t2/table-name :model/DashboardCard)]
                                                :where [:= :card_id :card.id]}])])
       (add-collection-join-and-where-clauses "card" search-ctx)
-      (add-card-db-id-clause (:table-db-id search-ctx))
+      (add-card-db-id-clause (get-in search-ctx [:filters :database-id]))
       (with-last-editing-info "card")
       (with-moderated-status "card")))
 
@@ -598,13 +598,11 @@
       (with-last-editing-info "dashboard")))
 
 (defn- add-model-index-permissions-clause
-  [query {:keys [current-user-id is-superuser? is-data-analyst?]}]
+  [query search-ctx]
   (sql.helpers/where
    query
    (perms/visible-collections-filter-clause :model.collection_id
-                                            {:user-id          current-user-id
-                                             :is-superuser?    (boolean is-superuser?)
-                                             :is-data-analyst? (boolean is-data-analyst?)}
+                                            (search.permissions/user-info search-ctx)
                                             {:root-namespace nil})))
 
 (defmethod search-query-for-model "indexed-entity"

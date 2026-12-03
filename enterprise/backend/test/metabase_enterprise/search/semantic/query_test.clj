@@ -36,28 +36,33 @@
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (semantic.tu/with-only-semantic-weights
             (doseq [strategy [:hnsw :brute-force]]
-              (let [q (fn [ctx] (semantic.tu/query-index (assoc ctx :vector-search-strategy strategy)))]
+              (let [q (fn [ctx] (semantic.tu/query-index (-> ctx (assoc-in [:vector-search :strategy] strategy))))]
                 (testing (str "strategy = " strategy)
                   (testing "finds the closest content"
                     (is (= "Dog Training Guide"
                            (-> (q {:search-string "puppy"}) semantic.tu/filter-for-mock-embeddings first :name))))
                   (testing "model filter"
-                    (let [results (q {:search-string "avian" :models ["card"]})]
+                    (let [results (q {:search-string "avian"
+                                      :models        ["card"]})]
                       (is (pos? (count (semantic.tu/filter-for-mock-embeddings results))))
                       (is (every? #(= "card" (:model %)) results))))
                   (testing "archived filter"
-                    (let [active (q {:search-string "feline" :archived? false})]
+                    (let [active (q {:search-string "feline"
+                                     :archived?     false})]
                       (is (pos? (count (semantic.tu/filter-for-mock-embeddings active))))
                       (is (every? #(not (:archived %)) active)))
-                    (let [archived (q {:search-string "feline" :archived? true})]
+                    (let [archived (q {:search-string "feline"
+                                       :archived?     true})]
                       (is (pos? (count (semantic.tu/filter-for-mock-embeddings archived))))
                       (is (every? :archived archived))))
                   (testing "verified filter"
-                    (let [results (q {:search-string "puppy" :verified true})]
+                    (let [results (q {:search-string "puppy"
+                                      :filters       {:verified true}})]
                       (is (pos? (count (semantic.tu/filter-for-mock-embeddings results))))
                       (is (every? :verified results))))
                   (testing "creator filter"
-                    (let [results (q {:search-string "aquatic" :created-by [(mt/user->id :crowberto)]})]
+                    (let [results (q {:search-string "aquatic"
+                                      :filters       {:creator-id [(mt/user->id :crowberto)]}})]
                       (is (pos? (count (semantic.tu/filter-for-mock-embeddings results))))
                       (is (every? #(= (mt/user->id :crowberto) (:creator_id %)) results)))))))))))))
 
@@ -134,9 +139,9 @@
                         :search-native-query? true
                         :expected-index? zero?}]]
                 (testing (format "\n[%s] %s %s %s %s" strategy name desc search-string search-native-query?)
-                  (is (-> (semantic.tu/query-index {:search-string search-string
+                  (is (-> (semantic.tu/query-index {:search-string       search-string
                                                     :search-native-query search-native-query?
-                                                    :vector-search-strategy strategy})
+                                                    :vector-search       {:strategy strategy}})
                           (index-of-name name)
                           expected-index?)))))))))))
 
@@ -146,17 +151,20 @@
       (mt/as-admin
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (testing "Filter for cards only"
-            (let [card-results (semantic.tu/query-index {:search-string "avian" :models ["card"]})
+            (let [card-results (semantic.tu/query-index {:search-string "avian"
+                                                         :models        ["card"]})
                   filtered-results (semantic.tu/filter-for-mock-embeddings card-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(= "card" (:model %)) card-results))))
           (testing "Filter for dashboards only"
-            (let [dashboard-results (semantic.tu/query-index {:search-string "marine mammal" :models ["dashboard"]})
+            (let [dashboard-results (semantic.tu/query-index {:search-string "marine mammal"
+                                                              :models        ["dashboard"]})
                   filtered-results (semantic.tu/filter-for-mock-embeddings dashboard-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(= "dashboard" (:model %)) dashboard-results))))
           (testing "Filter for multiple model types"
-            (let [mixed-results (semantic.tu/query-index {:search-string "predator" :models ["card" "dashboard"]})
+            (let [mixed-results (semantic.tu/query-index {:search-string "predator"
+                                                          :models        ["card" "dashboard"]})
                   filtered-results (semantic.tu/filter-for-mock-embeddings mixed-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(contains? #{"card" "dashboard"} (:model %)) mixed-results)))))))))
@@ -167,10 +175,12 @@
       (mt/as-admin
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (testing "Include only non-archived items"
-            (let [active-results (semantic.tu/query-index {:search-string "feline" :archived? false})]
+            (let [active-results (semantic.tu/query-index {:search-string "feline"
+                                                           :archived?     false})]
               (is (every? #(not (:archived %)) active-results))))
           (testing "Include only archived items"
-            (let [archived-results (semantic.tu/query-index {:search-string "feline" :archived? true})
+            (let [archived-results (semantic.tu/query-index {:search-string "feline"
+                                                             :archived?     true})
                   filtered-results (semantic.tu/filter-for-mock-embeddings archived-results)]
               (is (pos? (count filtered-results)))
               (is (every? :archived archived-results))))
@@ -185,13 +195,14 @@
       (mt/as-admin
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (testing "Filter by single creator"
-            (let [crowberto-results (semantic.tu/query-index {:search-string "aquatic" :created-by [(mt/user->id :crowberto)]})
+            (let [crowberto-results (semantic.tu/query-index {:search-string "aquatic"
+                                                              :filters       {:creator-id [(mt/user->id :crowberto)]}})
                   filtered-results (semantic.tu/filter-for-mock-embeddings crowberto-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(= (mt/user->id :crowberto) (:creator_id %)) crowberto-results))))
           (testing "Filter by multiple creators"
             (let [multi-creator-results (semantic.tu/query-index {:search-string "endangered species"
-                                                                  :created-by [(mt/user->id :crowberto) (mt/user->id :rasta)]})]
+                                                                  :filters       {:creator-id [(mt/user->id :crowberto) (mt/user->id :rasta)]}})]
               (is (pos? (count multi-creator-results)))
               (is (every? #(contains? #{(mt/user->id :crowberto) (mt/user->id :rasta)} (:creator_id %)) multi-creator-results)))))))))
 
@@ -201,7 +212,8 @@
       (mt/as-admin
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (testing "Include only verified items"
-            (let [verified-results (semantic.tu/query-index {:search-string "puppy" :verified true})
+            (let [verified-results (semantic.tu/query-index {:search-string "puppy"
+                                                             :filters       {:verified true}})
                   filtered-results (semantic.tu/filter-for-mock-embeddings verified-results)]
               (is (pos? (count filtered-results)))
               (is (every? :verified verified-results))))
@@ -216,13 +228,13 @@
       (mt/as-admin
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (doseq [strategy [:hnsw :brute-force]]
-            (let [q (fn [ctx] (semantic.tu/query-index (assoc ctx :vector-search-strategy strategy)))]
+            (let [q (fn [ctx] (semantic.tu/query-index (-> ctx (assoc-in [:vector-search :strategy] strategy))))]
               (testing (str "strategy = " strategy)
                 (testing "Non-archived cards by specific creator"
                   (let [results (q {:search-string "equine"
-                                    :models ["card"]
-                                    :archived? false
-                                    :created-by [(mt/user->id :rasta)]})
+                                    :models        ["card"]
+                                    :archived?     false
+                                    :filters       {:creator-id [(mt/user->id :rasta)]}})
                         filtered-results (semantic.tu/filter-for-mock-embeddings results)]
                     (is (pos? (count filtered-results)))
                     (is (every? #(and (= "card" (:model %))
@@ -230,9 +242,9 @@
                                       (= (mt/user->id :rasta) (:creator_id %))) results))))
                 (testing "Archived dashboards by multiple creators"
                   (let [results (q {:search-string "Antarctic wildlife"
-                                    :models ["dashboard"]
-                                    :archived? true
-                                    :created-by [(mt/user->id :crowberto) (mt/user->id :rasta)]})
+                                    :models        ["dashboard"]
+                                    :archived?     true
+                                    :filters       {:creator-id [(mt/user->id :crowberto) (mt/user->id :rasta)]}})
                         filtered-results (semantic.tu/filter-for-mock-embeddings results)]
                     (is (pos? (count filtered-results)))
                     (is (every? #(and (= "dashboard" (:model %))
@@ -242,9 +254,9 @@
                   ;; The fixture's only verified entity is a card ("Dog Training Guide"), so filter on
                   ;; cards here -- a verified-dashboard query would return nothing and assert vacuously.
                   (let [results (q {:search-string "puppy"
-                                    :models ["card"]
-                                    :verified true
-                                    :archived? false})]
+                                    :models        ["card"]
+                                    :archived?     false
+                                    :filters       {:verified true}})]
                     (is (pos? (count (semantic.tu/filter-for-mock-embeddings results))))
                     (is (every? #(and (= "card" (:model %))
                                       (:verified %)
@@ -262,8 +274,9 @@
                              (data-perms/set-table-permission! all-users table-id :perms/create-queries :no)
                              (data-perms/set-table-permission! all-users table-id :perms/view-data :blocked))]
         (doseq [strategy [:hnsw :brute-force]]
-          (let [q (fn [model s] (map :name (semantic.tu/query-index {:search-string s, :models [model]
-                                                                     :vector-search-strategy strategy})))]
+          (let [q (fn [model s] (map :name (semantic.tu/query-index {:search-string s
+                                                                     :models        [model]
+                                                                     :vector-search {:strategy strategy}})))]
             ;; Re-establish the restricted baseline each iteration: the give-data-permissions block below
             ;; unrestricts the table, which would otherwise leak into the next strategy's iteration.
             (perms/revoke-collection-permissions! (perms-group/all-users) (t2/select-one :model/Collection :name "Cryptozoology"))

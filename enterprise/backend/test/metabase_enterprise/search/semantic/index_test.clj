@@ -34,8 +34,9 @@
   "Format the private vector subquery for `strategy` against a stub index, returning the SQL string."
   [strategy]
   (let [index   {:table-name "idx_tbl"}
-        ctx     (cond-> {:search-string "pasta" :archived? false}
-                  strategy (assoc :vector-search-strategy strategy))
+        ctx     (cond-> {:search-string "pasta"
+                         :archived?     false}
+                  strategy (assoc-in [:vector-search :strategy] strategy))
         embedding [0.1 0.2 0.3]]
     (first (sql/format (#'semantic.index/semantic-search-query index embedding ctx) :quoted true))))
 
@@ -103,7 +104,9 @@
   hoisted `:vector_candidates` CTE binding (e.g. `[:vector_candidates <query> :materialized]`)."
   [strategy]
   (let [index  {:table-name "idx_tbl"}
-        ctx    {:search-string "pasta" :archived? false :vector-search-strategy strategy}
+        ctx    {:search-string "pasta"
+                :archived?     false
+                :vector-search {:strategy strategy}}
         hybrid (#'semantic.index/hybrid-search-query index [0.1 0.2 0.3] ctx)
         {:keys [ctes]} (#'semantic.index/flatten-ctes hybrid)]
     (first (filter #(= :vector_candidates (first %)) ctes))))
@@ -147,23 +150,24 @@
 
 (deftest vector-session-settings-test
   (testing ":hnsw and :brute-force need no session GUCs"
-    (is (empty? (#'semantic.index/vector-session-settings {:vector-search-strategy :hnsw})))
-    (is (empty? (#'semantic.index/vector-session-settings {:vector-search-strategy :brute-force}))))
+    (is (empty? (#'semantic.index/vector-session-settings {:vector-search {:strategy :hnsw}})))
+    (is (empty? (#'semantic.index/vector-session-settings {:vector-search {:strategy :brute-force}}))))
   (testing ":hnsw-iterative-* emits iterative_scan/ef_search/max_scan_tuples SET LOCALs; the strategy sets the order"
     (is (= ["SET LOCAL hnsw.iterative_scan = strict_order"
             "SET LOCAL hnsw.ef_search = 100"
             "SET LOCAL hnsw.max_scan_tuples = 50000"]
            (map first (#'semantic.index/vector-session-settings
-                       {:vector-search-strategy        :hnsw-iterative-strict
-                        :vector-search-ef-search       100
-                        :vector-search-max-scan-tuples 50000}))))
+                       {:vector-search {:strategy        :hnsw-iterative-strict
+                                        :ef-search       100
+                                        :max-scan-tuples 50000}}))))
     (is (= "SET LOCAL hnsw.iterative_scan = relaxed_order"
            (first (first (#'semantic.index/vector-session-settings
-                          {:vector-search-strategy :hnsw-iterative-relaxed}))))))
+                          {:vector-search {:strategy :hnsw-iterative-relaxed}}))))))
   (testing "force-index? appends enable_seqscan = off for any strategy"
     (is (= ["SET LOCAL enable_seqscan = off"]
            (map first (#'semantic.index/vector-session-settings
-                       {:vector-search-strategy :hnsw :vector-search-force-index? true}))))))
+                       {:vector-search {:strategy     :hnsw
+                                        :force-index? true}}))))))
 
 (deftest ^:synchronized semantic-search-instrumentation-test
   (mt/with-premium-features #{:semantic-search}
@@ -175,7 +179,8 @@
                                                        (swap! analytics-calls conj [metric args]))]
             (mt/with-test-user :crowberto
               (semantic.index/query-index (semantic.env/get-pgvector-datasource!) semantic.tu/mock-index
-                                          {:search-string "dog training" :vector-search-explain? true}))
+                                          {:search-string "dog training"
+                                           :vector-search {:explain? true}}))
             (let [by-metric (into {} (map (juxt first (comp vec second))) @analytics-calls)]
               (testing "all four instrumentation metrics fire with numeric values"
                 (doseq [metric [:metabase-search/semantic-vector-inner-ms
@@ -339,7 +344,8 @@
                  clojure.lang.ExceptionInfo #"no usable HNSW index exists"
                  (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
                                              @index-ref
-                                             {:search-string "puppy" :vector-search-strategy strategy}))))))
+                                             {:search-string "puppy"
+                                              :vector-search {:strategy strategy}}))))))
       (testing "an active concurrent build temporarily uses the exact-scan path"
         (let [query (atom nil)]
           (mt/with-dynamic-fn-redefs
@@ -349,7 +355,8 @@
                                                      [])]
             (is (map? (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
                                                   @index-ref
-                                                  {:search-string "puppy" :vector-search-strategy :hnsw}))))
+                                                  {:search-string "puppy"
+                                                   :vector-search {:strategy :hnsw}}))))
           (let [query-sql (first (sql/format @query :quoted true))]
             (is (str/includes? query-sql "AS MATERIALIZED")
                 "a building HNSW index must use the materialized exact-scan query")
@@ -707,7 +714,7 @@
               (reset! analytics-calls [])
               (mt/with-test-user :crowberto
                 (semantic.index/query-index (semantic.env/get-pgvector-datasource!) semantic.tu/mock-index
-                                            {:search-string "elephant migration"
+                                            {:search-string                       "elephant migration"
                                              :filter-items-in-personal-collection "only"}))
               (let [metric-names (set (map first @analytics-calls))]
                 (is (contains? metric-names :metabase-search/semantic-search-ms))
@@ -1045,7 +1052,8 @@
       (testing "a non-empty set filters to those models"
         (is (some #{[:in :model #{"card"}]} (conds {:models #{"card"}}))))
       (testing "an empty (but present) set matches nothing, rather than omitting the predicate (all models)"
-        (is (some #{[:= [:inline 1] [:inline 0]]} (conds {:models #{} :curated? true}))))
+        (is (some #{[:= [:inline 1] [:inline 0]]} (conds {:models  #{}
+                                                          :filters {:curated true}}))))
       (testing "an absent :models adds no model predicate"
         (let [flat (conds {:archived? false})]
           (is (not-any? #(and (vector? %) (= [:in :model] (subvec % 0 (min 2 (count %))))) flat))

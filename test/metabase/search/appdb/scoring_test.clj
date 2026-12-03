@@ -251,7 +251,8 @@
        {:model "dashboard" :id 2 :name "view dashboard" :view_count 0}
        {:model "dataset"   :id 3 :name "view dataset"   :view_count 0}]
       ;; fix some test flakes where dataset 3 exists and has some sort of recent views
-      (let [search-ctx {:search-engine "appdb", :weights {:user-recency 0}}]
+      (let [search-ctx {:search-engine "appdb"
+                        :weights       {:user-recency 0}}]
         (with-weights (search.config/weights search-ctx)
           (is (=? [{:model "dashboard", :id 2, :name "view dashboard"}
                    {:model "card", :id 1, :name "view card"}
@@ -461,7 +462,9 @@
             (testing "the curated filter keeps the library ones"
               (is (= [true true]
                      (map #(str/ends-with? (:name %) " lib")
-                          (search-results** "foo" {:context :metabot :models #{"measure" "segment"} :curated true})))))))))))
+                          (search-results** "foo" {:context :metabot
+                                                   :models  #{"measure" "segment"}
+                                                   :filters {:curated true}})))))))))))
 
 (deftest measure-segment-library-user-settings-test
   ;; Index table first, before `with-temp` opens its transaction; see [[library-test]].

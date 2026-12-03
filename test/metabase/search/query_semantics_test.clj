@@ -30,7 +30,7 @@
      (is (= expected
             (result-ids query {:search-engine "in-place"
                                :models        #{"card"}
-                               :ids           (set (vals label->id))}
+                               :filters       {:id (set (vals label->id))}}
                         (set/map-invert label->id)))))))
 
 (defn- index-documents!
