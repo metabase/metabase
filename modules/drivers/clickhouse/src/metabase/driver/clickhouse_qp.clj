@@ -22,6 +22,7 @@
    [metabase.util.match :as match]
    [metabase.util.performance :refer [mapv some]])
   (:import
+   [com.clickhouse.client.api.data_formats.internal BinaryStreamReader$EnumValue]
    [java.net Inet4Address Inet6Address InetAddress]
    [java.sql ResultSet ResultSetMetaData Types]
    [java.time
@@ -756,11 +757,9 @@
     (.getHostAddress inet-address)))
 
 (defn- ordered-update-vals
-  "The map `m` as an ordered map with `f` applied to each value. With `key-f`, also apply `key-f` to each key."
-  ([f m]
-   (ordered-update-vals identity f m))
-  ([key-f f m]
-   (into (ordered-map/ordered-map) (map (fn [[k v]] [(key-f k) (f v)])) m)))
+  "The map `m` as an ordered map with `key-f` applied to each key and `f` to each value."
+  [key-f f m]
+  (into (ordered-map/ordered-map) (map (fn [[k v]] [(key-f k) (f v)])) m))
 
 (defn- value->clojure
   "Convert a value of a type with no tuples in it, e.g. `Map`, `JSON` or `Variant`. JDBC gives Java maps, lists and
@@ -771,13 +770,17 @@
     nil
 
     (instance? Map value)
-    (ordered-update-vals value->clojure value)
+    (ordered-update-vals value->clojure value->clojure value)
 
     (or (instance? List value) (.isArray (class value)))
     (mapv value->clojure value)
 
     (instance? InetAddress value)
     (.getHostAddress ^InetAddress value)
+
+    ;; e.g. an `Enum` in a `Variant` or in a `JSON` path with a type
+    (instance? BinaryStreamReader$EnumValue value)
+    (str value)
 
     :else
     value))

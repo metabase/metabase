@@ -25,12 +25,14 @@
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.core :as qp.core]
+   [metabase.query-processor.streaming.test-util :as streaming.test-util]
    [metabase.query-processor.test :as qp]
    [metabase.sync.sync :as sync]
    [metabase.test :as mt]
    [metabase.test.data.clickhouse :as ctd]
    [metabase.upload.impl-test :as upload-test]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [taoensso.nippy :as nippy]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp])
@@ -1770,3 +1772,25 @@
                (is (some? e))
                (is (false? (:workspace/cleanup? (ex-data e)))
                    (ex-message e))))))))))
+
+(deftest ^:parallel clickhouse-variant-and-dynamic-values-download-as-json-test
+  (mt/test-driver :clickhouse
+    (let [query (mt/native-query
+                 {:query (str "SELECT map('k', 1) AS m,"
+                              " CAST([1, 2], 'Variant(Array(UInt8), String)') AS variant_array,"
+                              " CAST('x', 'Variant(Array(UInt8), String)') AS variant_string,"
+                              " CAST([1, 2], 'Dynamic') AS dynamic_array")})]
+      (doseq [export-format [:csv :json]]
+        (testing (format "%s download" export-format)
+          (let [results (streaming.test-util/process-query-basic-streaming export-format query)
+                [m variant-array variant-string dynamic-array]
+                (if (= :csv export-format)
+                  (second results)
+                  (map (first results) [:m :variant_array :variant_string :dynamic_array]))]
+            (testing "a Map cell is the JSON text of the map"
+              (is (= {"k" 1} (json/decode m))))
+            (testing "a Variant or Dynamic cell holding an array is the JSON text of the array"
+              (is (= "[1,2]" variant-array))
+              (is (= "[1,2]" dynamic-array)))
+            (testing "a Variant cell holding a string is the string"
+              (is (= "x" variant-string)))))))))
