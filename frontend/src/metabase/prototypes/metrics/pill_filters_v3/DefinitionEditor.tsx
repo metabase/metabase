@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Box, Group, Icon, Menu, Stack, Text } from "metabase/ui";
 
@@ -83,7 +83,10 @@ export function DefinitionEditor({
   onNewSegment,
   onNewMeasure,
   extraProblem,
+  autoFocus = false,
 }: {
+  /** Puts the caret in the bar on mount, with its suggestions open. */
+  autoFocus?: boolean;
   draft: MetricDraft;
   onChange: (draft: MetricDraft) => void;
   measureItems: BarItem[];
@@ -112,6 +115,14 @@ export function DefinitionEditor({
   const formulaInput = useRef<HTMLInputElement>(null);
   const [filterHost, setFilterHost] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
+
+  useEffect(() => {
+    if (autoFocus) {
+      // After the page lays out, so the suggestions open under the bar.
+      const frame = requestAnimationFrame(() => formulaInput.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [autoFocus]);
 
   const problem = findProblem(formula, measureName) ?? extraProblem ?? null;
   const hasProblem = (key: string) => problem?.keys.includes(key) ?? false;
@@ -190,6 +201,7 @@ export function DefinitionEditor({
         section: "Logic",
         sectionIcon: "function",
         disabled: !isAllowed(key),
+        isSymbol: true,
       }),
     );
     return [

@@ -43,3 +43,30 @@ export function setDefinitionVariant(variant: DefinitionVariant) {
 export function useDefinitionVariant(): DefinitionVariant {
   return useSyncExternalStore(subscribe, readVariant);
 }
+
+/** The New metric page's own choice, between the current page and V4. */
+export const NEW_METRIC_VARIANTS = [
+  { value: "filters-in-pill", label: "V4" },
+  { value: "current", label: "Current" },
+] as const;
+
+export type NewMetricVariant = (typeof NEW_METRIC_VARIANTS)[number]["value"];
+
+const NEW_METRIC_STORAGE_KEY = "metabase.prototypes.new-metric-variant";
+
+function readNewMetricVariant(): NewMetricVariant {
+  const stored = window.localStorage.getItem(NEW_METRIC_STORAGE_KEY);
+  return (
+    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ??
+    "filters-in-pill"
+  );
+}
+
+export function setNewMetricVariant(variant: NewMetricVariant) {
+  window.localStorage.setItem(NEW_METRIC_STORAGE_KEY, variant);
+  notify();
+}
+
+export function useNewMetricVariant(): NewMetricVariant {
+  return useSyncExternalStore(subscribe, readNewMetricVariant);
+}

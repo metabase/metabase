@@ -65,6 +65,8 @@ export type BarItem = {
   info?: string;
   /** Shown like a button, in bold brand colour, like New segment. */
   isAction?: boolean;
+  /** The label is a symbol, like `(`: coloured like the other options' icons. */
+  isSymbol?: boolean;
 };
 
 /** An option whose id starts with this fills the input instead of picking, like a filter's column. */
@@ -567,7 +569,13 @@ export function SuggestionList({
             onClick={() => onPick(item)}
           >
             {item.icon && <Icon name={item.icon} className={S.optionIcon} />}
-            <span className={S.optionLabel}>{item.label}</span>
+            <span
+              className={cx(S.optionLabel, {
+                [S.optionSymbol]: item.isSymbol,
+              })}
+            >
+              {item.label}
+            </span>
             {item.description && (
               <span className={S.optionDescription}>{item.description}</span>
             )}

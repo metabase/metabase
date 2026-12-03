@@ -385,6 +385,17 @@
   color: var(--mb-color-text-secondary);
 }
 
+.optionSymbol {
+  flex: 0 0 1rem;
+  color: var(--mb-color-text-secondary);
+  text-align: center;
+}
+
+/* A symbol row reads like a measure row: the symbol as its icon, the description as its label. */
+.optionSymbol ~ .optionDescription {
+  color: var(--mb-color-text-primary);
+}
+
 .optionHint {
   flex-shrink: 0;
   margin-left: auto;

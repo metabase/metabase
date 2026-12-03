@@ -31,11 +31,15 @@ function MetricsViewerEmptyStateLayout({
   );
 }
 
-export function MetricsViewerEmptyState(): JSX.Element {
+export function MetricsViewerEmptyState({
+  description = t`Use the search above to find and select metrics.`,
+}: {
+  description?: string;
+} = {}): JSX.Element {
   return (
     <MetricsViewerEmptyStateLayout
       title={t`Start exploring`}
-      description={t`Use the search above to find and select metrics.`}
+      description={description}
     />
   );
 }

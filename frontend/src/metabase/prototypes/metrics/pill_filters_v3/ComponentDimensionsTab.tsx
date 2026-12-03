@@ -309,7 +309,7 @@ export function ComponentDimensionsTab({
   } as CSSProperties;
 
   return (
-    <Paper withBorder shadow="none" className={RealS.root} mt="md" h={680}>
+    <Paper withBorder shadow="none" className={RealS.root} h={680}>
       <Flex className={RealS.columns}>
         <Stack className={RealS.column} gap="lg">
           <TextInput

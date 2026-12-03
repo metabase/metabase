@@ -508,6 +508,69 @@ export function FiltersInPillDefinition({
   );
 }
 
+/**
+ * The New metric page as V4: this prototype's Definition editor under the
+ * app's header, with the editable name, Cancel and Save. Starts blank or from
+ * an example. Nothing is saved to the backend.
+ */
+export function FiltersInPillNewMetric({
+  exampleId,
+  sessionKey,
+  onCancel,
+  renderHeader,
+}: {
+  exampleId?: string;
+  sessionKey: string;
+  onCancel: () => void;
+  renderHeader: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+}) {
+  const sources = useSourceItems();
+  const [segments, setSegments] = useSessionState(
+    SEGMENT_CATALOG,
+    "catalog",
+    SEGMENTS,
+  );
+  const example = EXAMPLES.find(({ id }) => id === exampleId);
+  const missingMeasures = example ? sources.missingFor(example) : [];
+
+  if (sources.isLoading) {
+    return <Loader m="xl" />;
+  }
+  return missingMeasures.length > 0 ? (
+    <PageContainer>
+      {renderHeader(null)}
+      <MissingMeasures names={missingMeasures} />
+    </PageContainer>
+  ) : (
+    <MetricEditorPage
+      key={sessionKey}
+      dimensionsOnly={false}
+      cardId={undefined}
+      collection="Our analytics"
+      isNew
+      initial={
+        example
+          ? toSegments(
+              exampleDraft(example, sources.idOf),
+              segments,
+              (id) => MEASURE_TABLES[sources.nameOf(id)],
+            )
+          : EMPTY_DRAFT
+      }
+      items={sources.items}
+      nameOf={sources.nameOf}
+      resolver={sources.resolver}
+      onSave={() => undefined}
+      onCancelNew={onCancel}
+      segments={segments}
+      onCreateSegment={(segment) => setSegments([...segments, segment])}
+      sessionKey={sessionKey}
+      fixedTab="Definition"
+      renderHeader={renderHeader}
+    />
+  );
+}
+
 function MetricEditorPage({
   sessionKey,
   fixedTab,
@@ -529,8 +592,8 @@ function MetricEditorPage({
   sessionKey?: string;
   /** The one tab shown, when the app's own tabs switch between them. */
   fixedTab?: string;
-  /** Replaces the prototype's own header, given the Save and Cancel buttons. */
-  renderHeader?: (actions: ReactNode) => ReactNode;
+  /** Replaces the prototype's own header, given the Save and Cancel buttons and, for a new metric, the name field. */
+  renderHeader?: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
   dimensionsOnly: boolean;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
@@ -599,10 +662,19 @@ function MetricEditorPage({
     />
   );
 
+  const nameInput = (
+    <PaneHeaderInput
+      key={revision}
+      initialValue={draft.name}
+      placeholder="New metric"
+      onContentChange={(name) => setDraft({ ...draft, name })}
+    />
+  );
+
   return (
     <PageContainer {...(renderHeader ? {} : { pt: "md", h: "auto" })}>
       {renderHeader ? (
-        renderHeader(actions)
+        renderHeader(actions, isNew ? nameInput : undefined)
       ) : (
         <PaneHeader
           icon="metric"
@@ -618,16 +690,7 @@ function MetricEditorPage({
             </Breadcrumbs>
           }
           title={
-            isNew ? (
-              <PaneHeaderInput
-                key={revision}
-                initialValue={draft.name}
-                placeholder="New metric"
-                onContentChange={(name) => setDraft({ ...draft, name })}
-              />
-            ) : (
-              <PanelHeaderTitle>{base.name}</PanelHeaderTitle>
-            )
+            isNew ? nameInput : <PanelHeaderTitle>{base.name}</PanelHeaderTitle>
           }
           tabs={
             <PillTabNavigation
@@ -704,6 +767,7 @@ function MetricEditorPage({
             segments={segments}
             onCreateSegment={onCreateSegment}
             onChange={setDraft}
+            autoFocus={isNew}
           />
         </Card>
       )}
@@ -790,7 +854,9 @@ function EmbeddedExplorer({
   segments,
   onCreateSegment,
   onChange,
+  autoFocus = false,
 }: {
+  autoFocus?: boolean;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
   draft: MetricDraft;
@@ -955,8 +1021,8 @@ function EmbeddedExplorer({
 
   return (
     <MetricsViewerProvider value={viewerState}>
-      <Stack px="3rem" h="100%" gap={0} className={PageS.root}>
-        <Box pt="lg" flex="0 0 auto">
+      <Stack px="xxl" h="100%" gap={0} className={PageS.root}>
+        <Box pt="xxl" flex="0 0 auto">
           {
             <DefinitionEditor
               draft={draft}
@@ -973,6 +1039,7 @@ function EmbeddedExplorer({
                 setNewMeasure({ table, name, insert })
               }
               extraProblem={filterProblem}
+              autoFocus={autoFocus}
             />
           }
         </Box>
@@ -1051,14 +1118,14 @@ function ExplorerBody({
       <Flex
         direction="column"
         pt="lg"
-        pb="xl"
+        pb="xxl"
         flex={1}
         miw={0}
         className={cx(PageS.content, { [S.staticBreakout]: withoutSidebar })}
         style={withoutSidebar ? labelStyle : undefined}
       >
         {!hasDefinitions ? (
-          <MetricsViewerEmptyState />
+          <MetricsViewerEmptyState description="Use the expression bar above to build your metric." />
         ) : activeDimensionBreakout ? (
           <MetricsViewerDimensionBreakoutContent />
         ) : hasLoadedDefinitions ? (
