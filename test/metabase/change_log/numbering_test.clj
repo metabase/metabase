@@ -98,10 +98,11 @@
 (deftest number-while-awake-interrupt-test
   (testing "it stops numbering full batches when its thread is interrupted"
     (mt/with-dynamic-fn-redefs [change-log.numbering/number-entries! (constantly @#'change-log.numbering/batch-size)]
-      (let [thread (doto (Thread. ^Runnable (bound-fn []
-                                              (#'change-log.numbering/number-while-awake! (atom Long/MAX_VALUE))))
-                     (.setDaemon true)
-                     (.start))]
+      (let [^Runnable run (bound-fn []
+                            (#'change-log.numbering/number-while-awake! (atom Long/MAX_VALUE)))
+            thread        (doto (Thread. run)
+                            (.setDaemon true)
+                            (.start))]
         (.interrupt thread)
         (.join thread 5000)
         (is (not (.isAlive thread)))))))
@@ -112,11 +113,11 @@
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
           (let [main  (entry!)
-                other (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+                other (mdb/with-worktree-scope worktree-id
                         (entry!))]
             (number-entries!)
             (is (some? (position main)))
-            (is (some? (mdb/with-worktree-scope {:type :all}
+            (is (some? (mdb/with-all-worktrees-scope
                          (position other))))))))))
 
 (deftest stay-awake-test

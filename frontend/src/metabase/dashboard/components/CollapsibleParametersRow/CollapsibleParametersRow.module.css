@@ -1,0 +1,5 @@
+/* Not sized by its items, or hiding some would shrink the row */
+.list {
+  flex: 1;
+  min-width: 0;
+}

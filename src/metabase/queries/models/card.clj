@@ -65,7 +65,7 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.staleness.core :as staleness]
-   [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.core :as sync]
    [metabase.util :as u]
    [metabase.util.embed :refer [maybe-populate-initially-published-at]]
    [metabase.util.i18n :refer [tru]]
@@ -1841,7 +1841,7 @@
   [field-ids]
   (when (seq field-ids)
     (log/info "Card references Fields in params:" field-ids)
-    (sync.field-values/update-field-values-for-on-demand-dbs! field-ids)))
+    (sync/update-field-values-for-on-demand-dbs! field-ids)))
 
 (defn- card-sourced-parameter-objects
   "`[id parameters]` of each of `cards` whose parameters take their values from a Card."
@@ -2603,9 +2603,20 @@
        (save-pending-metadata! futures)
        nil))))
 
+(defn- reset-values-sources-of-deleted-cards!
+  "Resets the parameters of the Dashboards and the other Cards that take their values from the Cards with `card-ids`."
+  [card-ids]
+  (let [deleted? (set card-ids)]
+    (reset-values-sources! (into []
+                                 (remove #(and (= :card (:parameterized_object_type %))
+                                               (deleted? (:parameterized_object_id %))))
+                                 (queries.db/parameter-cards-for-cards card-ids))
+                           (fn [param-cards _parameters] (set (map :parameter_id param-cards))))))
+
 (defn- delete-card-dependents!
   "Deletes the rows that depend on the Cards with `card-ids`, one batch of a call."
   [card-ids]
+  (reset-values-sources-of-deleted-cards! card-ids)
   (delete-card-tests-for-cards! card-ids)
   (actions.models/delete-actions! (actions.models/action-ids-of-models card-ids))
   (parameter-card/delete-parameter-cards-for-objects! "card" card-ids card-ids)

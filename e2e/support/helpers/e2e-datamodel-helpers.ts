@@ -36,7 +36,6 @@ export const DataModel = {
     getDatabase: getTablePickerDatabase,
     getDatabaseToggle: getTablePickerDatabaseToggle,
     getDatabaseCheckbox,
-    getDatabases: getTablePickerDatabases,
     getSchemas: getTablePickerSchemas,
     getSchema: getTablePickerSchema,
     getSchemaToggle: getTablePickerSchemaToggle,
@@ -96,19 +95,13 @@ export const DataModel = {
     getEmptyState: getSegmentListEmptyState,
     getNewSegmentLink: getSegmentListNewLink,
     getSegment: getSegmentListItem,
-    getSegments: getSegmentListItems,
   },
   SegmentEditor: {
     get: getSegmentEditor,
     getNameInput: getSegmentEditorNameInput,
-    getDescriptionInput: getSegmentEditorDescriptionInput,
     getFilterPlaceholder: getSegmentEditorFilterPlaceholder,
-    getPreviewLink: getSegmentEditorPreviewLink,
     getSaveButton: getSegmentEditorSaveButton,
-    getCancelButton: getSegmentEditorCancelButton,
     getActionsButton: getSegmentEditorActionsButton,
-    getBreadcrumb: getSegmentEditorBreadcrumb,
-    getDefinitionTab: getSegmentEditorDefinitionTab,
     getRevisionHistoryTab: getSegmentEditorRevisionHistoryTab,
     getDependenciesTab: getSegmentEditorDependenciesTab,
   },
@@ -142,8 +135,6 @@ export const DataModel = {
   SourceReplacement: {
     getModal: getSourceReplacementModal,
     getConfirmationModal: getSourceReplacementConfirmationModal,
-    getReplaceButton: getSourceReplacementReplaceButton,
-    getCancelButton: getSourceReplacementCancelButton,
     getTargetPickerButton: getSourceReplacementTargetPickerButton,
     getFindAndReplaceButton: getSourceReplacementFindAndReplaceButton,
   },
@@ -350,10 +341,6 @@ function expandTablePickerSchema(name: string) {
 
 function getTablePickerDatabaseToggle(name: string) {
   return getTablePickerDatabase(name).find("[aria-expanded]");
-}
-
-function getTablePickerDatabases() {
-  return cy.findAllByTestId("tree-item").filter('[data-type="database"]');
 }
 
 function getTablePickerSchema(name: string) {
@@ -592,10 +579,6 @@ function getSegmentListItem(name: string) {
   return getSegmentList().findByRole("listitem", { name });
 }
 
-function getSegmentListItems() {
-  return getSegmentList().findAllByRole("listitem");
-}
-
 /** segment editor helpers */
 
 function getSegmentEditor() {
@@ -608,37 +591,16 @@ function getSegmentEditorNameInput() {
   return getSegmentEditor().findByPlaceholderText("New segment");
 }
 
-function getSegmentEditorDescriptionInput() {
-  getSegmentEditor().findByLabelText("Give it a description").click();
-  return getSegmentEditor().findByPlaceholderText("Only if it really needs it");
-}
-
 function getSegmentEditorFilterPlaceholder() {
   return getSegmentEditor().findByText("Add filters to narrow your answer");
-}
-
-function getSegmentEditorPreviewLink() {
-  return getSegmentEditor().findByRole("link", { name: /Preview/i });
 }
 
 function getSegmentEditorSaveButton() {
   return getSegmentEditor().button("Save");
 }
 
-function getSegmentEditorCancelButton() {
-  return getSegmentEditor().button("Cancel");
-}
-
 function getSegmentEditorActionsButton() {
   return cy.findByLabelText("Segment actions");
-}
-
-function getSegmentEditorBreadcrumb(tableName: string) {
-  return cy.findByText(tableName);
-}
-
-function getSegmentEditorDefinitionTab() {
-  return cy.findByTestId("segment-pane-header").findByText("Definition");
 }
 
 function getSegmentEditorRevisionHistoryTab() {
@@ -906,16 +868,6 @@ function getSourceReplacementModal() {
 
 function getSourceReplacementConfirmationModal() {
   return modal().should("have.length", 2).last();
-}
-
-function getSourceReplacementReplaceButton() {
-  return getSourceReplacementModal().findByRole("button", {
-    name: /Replace data source/,
-  });
-}
-
-function getSourceReplacementCancelButton() {
-  return getSourceReplacementModal().findByRole("button", { name: "Cancel" });
 }
 
 function getSourceReplacementTargetPickerButton() {

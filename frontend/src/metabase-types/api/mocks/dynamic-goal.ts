@@ -6,8 +6,6 @@ import type {
   RowValue,
 } from "metabase-types/api";
 
-import { createMockColumn } from "./dataset";
-
 type MockGoalSourceResultOpts = {
   column?: string;
   value?: RowValue;
@@ -64,7 +62,7 @@ export function createMockGoalSourceResult({
   return {
     status: "completed",
     data: {
-      cols: [createMockColumn({ name: column })],
+      cols: [{ name: column }],
       rows: [[value]],
     },
   };

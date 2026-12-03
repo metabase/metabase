@@ -23,6 +23,7 @@
   job-info
   metrics-job-name-key
   rerun-on-error
+  run-in-each-worktree
   reschedule-trigger!
   schedule-once!
   schedule-task!
