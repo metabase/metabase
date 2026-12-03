@@ -418,7 +418,7 @@ describe("PreviewAccessPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("explains a group's question again, with no old answer, after a picked value restarts the preview", async () => {
+  it("reloads the explanation without the old answer when picking a value restarts a group's preview", async () => {
     setupCardEndpoints(createMockCard({ id: 13, name: "Orders by region" }));
     setupPermissionDebugEndpoints({
       "card/read": createAnswer(),
@@ -474,7 +474,7 @@ describe("PreviewAccessPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows only the chips the open question reads, and every chip until it knows and on other items", async () => {
+  it("shows only the attribute chips the open question uses, and all chips while loading or on other pages", async () => {
     const queryAnswer = defer<PermissionDebugAnswer>();
     setupPermissionDebugEndpoints({
       "card/read": createAnswer(),
