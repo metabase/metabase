@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { jt, t } from "ttag";
+import { jt, msgid, ngettext, t } from "ttag";
 
 import { Code, Flex, Stack } from "metabase/ui";
 import type {
@@ -203,7 +203,11 @@ function FoldedRows({ rows, reasons, hasChevronSlot }: FoldedRowsProps) {
   }
   return (
     <ToggleRow
-      name={t`${rows.length} tables`}
+      name={ngettext(
+        msgid`${rows.length} table`,
+        `${rows.length} tables`,
+        rows.length,
+      )}
       summary={<Status status={getTableStatusDisplay(rows[0].status)} />}
     >
       {items}
@@ -346,7 +350,11 @@ function ExploringCard({ tables }: { tables: PermissionDebugTable[] }) {
         rows
       ) : (
         <ToggleRow
-          name={t`${tables.length} tables`}
+          name={ngettext(
+            msgid`${tables.length} table`,
+            `${tables.length} tables`,
+            tables.length,
+          )}
           summary={
             values.size === 1 ? (
               <Status
