@@ -45,9 +45,10 @@ const USERS = [
 
 interface SetupOpts {
   holdStart?: boolean;
+  refusal?: { status: number; body: string };
 }
 
-function setup({ holdStart = false }: SetupOpts = {}) {
+function setup({ holdStart = false, refusal }: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
 
@@ -56,6 +57,9 @@ function setup({ holdStart = false }: SetupOpts = {}) {
   fetchMock.post(SESSION_URL, async () => {
     if (holdStart) {
       await startHeld.promise;
+    }
+    if (refusal) {
+      return refusal;
     }
     previewCount += 1;
     return {
@@ -217,6 +221,68 @@ describe("PreviewAccessPage", () => {
       "/embed/permission-preview-content/collection/all",
     );
     expect(screen.getByLabelText("Address")).toHaveValue("/");
+  });
+
+  it("shows the server's message, and no toolbar, frame or loading overlay, when it refuses to start a preview", async () => {
+    setup({
+      refusal: {
+        status: 400,
+        body: "Only active users who aren't admins can be previewed.",
+      },
+    });
+
+    await userEvent.click(await screen.findByText("Sandy Sales"));
+
+    expect(
+      await screen.findByText(
+        "Only active users who aren't admins can be previewed.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("status", { name: "Previewing as" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
+  });
+
+  describe("when the preview's time runs out", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("removes the frame, and previews the same person at the same question again", async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      const frame = await getFrame("Sandy Sales");
+      sendMessage(createLocationMessage("question/12"), frame.contentWindow);
+
+      act(() => {
+        jest.advanceTimersByTime(TEN_MINUTES_MS);
+      });
+
+      expect(
+        await screen.findByText("This preview ended after 10 minutes."),
+      ).toBeInTheDocument();
+      expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Preview again" }),
+      );
+
+      expect(await getFrame("Sandy Sales")).toHaveAttribute(
+        "src",
+        "/embed/permission-preview-content/question/12",
+      );
+      expect(startedBodies()).toEqual([
+        JSON.stringify({ user_id: 2 }),
+        JSON.stringify({ user_id: 2 }),
+      ]);
+      expect(
+        screen.queryByText("This preview ended after 10 minutes."),
+      ).not.toBeInTheDocument();
+    });
   });
 
   describe("the person's token", () => {
