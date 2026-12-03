@@ -305,6 +305,20 @@
   (cond-> value
     (not (string? value)) json/encode))
 
+(defn- encode-composite-values
+  "Wrap `formatter` so that, with formatting, a map or a list value becomes JSON text, as in the app, whatever the type
+  of its column. A column can have such values without a type that [[dictionary-formatter]] handles, e.g. a ClickHouse
+  `Tuple`, or a `Variant` that holds an array. `str` of a map or a list is not JSON, and it is ambiguous, e.g.
+  `{s a, n 1, n 2}`."
+  [apply-formatting? formatter]
+  (if apply-formatting?
+    (fn [value]
+      (if (or (instance? java.util.Map value)
+              (instance? java.util.List value))
+        (json/encode value)
+        (formatter value)))
+    formatter))
+
 (mu/defn create-formatter
   "Create a formatter for a column based on its timezone, column metadata, and visualization-settings"
   ([timezone-id            :- [:maybe :string]
@@ -315,37 +329,39 @@
     col                    :- [:maybe [:or :metabase.legacy-mbql.schema/legacy-column-metadata :metabase.lib.schema.metadata/lib-or-legacy-column]]
     visualization-settings :- [:maybe ::lib.schema.visualization/visualization-settings]
     apply-formatting?      :- :boolean]
-   (cond
-     ;; for numbers, return a format function that has already computed the differences.
-     ;; todo: do the same for temporal strings
-     (and apply-formatting?
-          #_{:clj-kondo/ignore [:deprecated-var]} (types/temporal-field? (select-keys col [:base_type :effective_type]))) ; legacy usage -- do not use going forward
-     (datetime/make-temporal-str-formatter timezone-id col visualization-settings)
+   (encode-composite-values
+    apply-formatting?
+    (cond
+      ;; for numbers, return a format function that has already computed the differences.
+      ;; todo: do the same for temporal strings
+      (and apply-formatting?
+           #_{:clj-kondo/ignore [:deprecated-var]} (types/temporal-field? (select-keys col [:base_type :effective_type]))) ; legacy usage -- do not use going forward
+      (datetime/make-temporal-str-formatter timezone-id col visualization-settings)
 
-     (and apply-formatting? (isa? (:semantic_type col) :type/Coordinate))
-     (partial format-geographic-coordinates (:semantic_type col))
+      (and apply-formatting? (isa? (:semantic_type col) :type/Coordinate))
+      (partial format-geographic-coordinates (:semantic_type col))
 
-     ;; todo integer columns with a unit
-     (and apply-formatting?
-          (or (isa? (:effective_type col) :type/Number)
-              (isa? (:base_type col) :type/Number)))
-     (number-formatter col visualization-settings)
+      ;; todo integer columns with a unit
+      (and apply-formatting?
+           (or (isa? (:effective_type col) :type/Number)
+               (isa? (:base_type col) :type/Number)))
+      (number-formatter col visualization-settings)
 
-     (or (isa? (:semantic_type col) :type/SerializedJSON)
-         (isa? ((some-fn :effective_type :base_type) col) :type/Dictionary))
-     dictionary-formatter
+      (or (isa? (:semantic_type col) :type/SerializedJSON)
+          (isa? ((some-fn :effective_type :base_type) col) :type/Dictionary))
+      dictionary-formatter
 
-     (and apply-formatting? (isa? ((some-fn :effective_type :base_type) col) :type/JSON))
-     (fn [value]
-       (if (instance? java.util.Map value)
-         (json/encode value)
-         (->TextWrapper (str value) value)))
+      (and apply-formatting? (isa? ((some-fn :effective_type :base_type) col) :type/JSON))
+      (fn [value]
+        (if (instance? java.util.Map value)
+          (json/encode value)
+          (->TextWrapper (str value) value)))
 
-     :else
-     (if apply-formatting?
-       (fn [value]
-         (->TextWrapper (str value) value))
-       identity))))
+      :else
+      (if apply-formatting?
+        (fn [value]
+          (->TextWrapper (str value) value))
+        identity)))))
 
 (defn get-formatter
   "Returns a memoized fn that builds a column formatter (via [[create-formatter]]) for a column."
