@@ -3101,6 +3101,15 @@
             (let [db (t2/select-one :model/Database :id db-id)]
               (is (= "new-write-host" (get-in db [:write_data_details :host])))
               (is (= "original-pass" (get-in db [:write_data_details :password]))))))))
+    (testing "Pro and Enterprise plans can set write_data_details with :writable-connection-basic"
+      (mt/with-premium-features #{:writable-connection-basic}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2
+                                                    :details {:host "localhost"}}]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                  {:write_data_details {:host "write-host" :write-data-connection true}})
+            (is (= {:host "write-host" :write-data-connection true}
+                   (t2/select-one-fn :write_data_details :model/Database :id db-id)))))))
     (testing "Returns 402 without :writable-connection feature"
       (mt/with-dynamic-fn-redefs [premium-features/has-feature? (constantly false)]
         (mt/with-temp [:model/Database {db-id :id} {:engine :h2

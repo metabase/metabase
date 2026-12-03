@@ -743,6 +743,7 @@ export function getTimeSeriesXAxisModel(
   const { timezone, offsetMinutes } = getTimezoneOrOffset(
     rawSeries,
     showWarning,
+    dimensionModel.columns,
   );
   const localize = (value: RowValue) =>
     ensureResultsTimezone(value, timezone, offsetMinutes);

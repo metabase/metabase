@@ -1087,10 +1087,6 @@
     (into (replace-pulse-cards! changed (or existing {}))
           (replace-pulse-channels! (into {} (comp (filter #(contains? % :channels)) (map (juxt :id :channels))) rows)))))
 
-(defmethod collection/shift-positions-in-collection! :model/Pulse
-  [_model collection-id positions direction]
-  (pulse.db/shift-pulse-positions! collection-id positions direction))
-
 (defmethod collection/positioned-rows-in-collections :model/Pulse
   [_model collection-ids]
   (pulse.db/positioned-pulses-in-collections (vec collection-ids)))
