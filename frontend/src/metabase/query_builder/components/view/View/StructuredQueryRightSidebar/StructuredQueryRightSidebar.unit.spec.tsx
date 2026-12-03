@@ -221,11 +221,7 @@ describe("StructuredQueryRightSidebar", () => {
         },
       });
       openSummary();
-      await userEvent.click(
-        await screen.findByRole("button", {
-          name: `Edit the formula of ${chip}`,
-        }),
-      );
+      await userEvent.click(await screen.findByRole("group", { name: chip }));
       const editor = await screen.findByTestId("formula-editor");
       const view = await waitFor(() => {
         const view = EditorView.findFromDOM(editor);
