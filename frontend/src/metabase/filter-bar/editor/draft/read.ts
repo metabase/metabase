@@ -8,6 +8,7 @@ import { match } from "ts-pattern";
 
 import { getDraftPart } from "../nodes/nodes";
 import {
+  type DraftNode,
   isColumnNode,
   isDraftInputNode,
   isDraftNode,
@@ -54,10 +55,7 @@ export const getInputRange = (draft: DraftPos) => {
   return input ?? { from: draft.pos + 1, to: draft.pos + 1 };
 };
 
-export const hasParts = (draft: PmNode) => draft.childCount > 1;
-
-export const isEmptyDraft = (draft: PmNode) =>
-  !hasParts(draft) && draft.textContent === "";
+export const hasParts = (draft: DraftNode) => draft.childCount > 1;
 
 const getStep = (before: readonly PmNode[]): DraftStep => {
   if (before.some(isOperatorNode)) {

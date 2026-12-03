@@ -6,14 +6,9 @@ import { PAREN_TEXT } from "../../../model";
 import { insertBoolOp } from "../../commands";
 import { getStageAt } from "../../document";
 import { getEditedPill, pillContent } from "../../nodes/nodes";
+import type { DraftNode } from "../../nodes/types";
 import { draftContent, insertDraft } from "../layout";
-import {
-  findDraftAt,
-  findDrafts,
-  getDraftRange,
-  hasParts,
-  isEmptyDraft,
-} from "../read";
+import { findDraftAt, findDrafts, getDraftRange, hasParts } from "../read";
 
 export const removeDraft = (
   transaction: Transaction,
@@ -66,6 +61,9 @@ const createTyping = (editor: Editor) =>
       },
     },
   });
+
+const isEmptyDraft = (draft: DraftNode) =>
+  !hasParts(draft) && draft.textContent === "";
 
 const removeLeftDrafts = (transaction: Transaction) => {
   const caretDraft = findDraftAt(transaction.selection.$from);
