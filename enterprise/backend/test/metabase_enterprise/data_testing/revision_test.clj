@@ -669,26 +669,29 @@
           (check-revert-requires-the-feature :model/SegmentTest "segment-test" segment-test-id #{} #{:transforms-testing}))))))
 
 (deftest segment-test-revision-revert-restores-now-test
-  (mt/with-premium-features #{:transforms-testing}
-    (mt/with-current-user (mt/user->id :crowberto)
-      (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/segment-on (mt/id :people) "A segment")]
-        (mt/with-model-cleanup [:model/SegmentTest]
-          (let [{segment-test-id :id} (first (data-testing.models.segment-test/create-segment-tests!
-                                              [(merge saved-test-defaults revertible
-                                                      {:segment_id segment-id
-                                                       :creator_id (mt/user->id :crowberto)
-                                                       :now        (t/offset-date-time "2026-10-13T00:00:00Z")})]))]
-            (data-testing.models.segment-test/update-segment-tests! [{:id segment-test-id :now nil}])
-            (testing "an update of `now` is recorded"
-              (is (= 2 (count (revisions/revisions :model/SegmentTest segment-test-id))))
-              (is (=? {:object {:now nil}} (first (revisions/revisions :model/SegmentTest segment-test-id)))))
-            (mt/user-http-request :crowberto :post 200 "revision/revert"
-                                  {:entity      "segment-test"
-                                   :id          segment-test-id
-                                   :revision_id (:id (last (revisions/revisions :model/SegmentTest segment-test-id)))})
-            (testing "a revert restores the moment"
-              (is (= (t/instant "2026-10-13T00:00:00Z")
-                     (some-> (t2/select-one-fn :now :model/SegmentTest :id segment-test-id) t/instant))))))))))
+  ;; Not on H2: the change that runs data-test SQL as written (#87670) refuses every data test there, and a revert
+  ;; that changes `now` is checked as the same edit would be.
+  (mt/test-drivers (disj (mt/normal-drivers-with-feature :transforms/testing) :h2)
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/segment-on (mt/id :people) "A segment")]
+          (mt/with-model-cleanup [:model/SegmentTest]
+            (let [{segment-test-id :id} (first (data-testing.models.segment-test/create-segment-tests!
+                                                [(merge saved-test-defaults revertible
+                                                        {:segment_id segment-id
+                                                         :creator_id (mt/user->id :crowberto)
+                                                         :now        (t/offset-date-time "2026-10-13T00:00:00Z")})]))]
+              (data-testing.models.segment-test/update-segment-tests! [{:id segment-test-id :now nil}])
+              (testing "an update of `now` is recorded"
+                (is (= 2 (count (revisions/revisions :model/SegmentTest segment-test-id))))
+                (is (=? {:object {:now nil}} (first (revisions/revisions :model/SegmentTest segment-test-id)))))
+              (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                    {:entity      "segment-test"
+                                     :id          segment-test-id
+                                     :revision_id (:id (last (revisions/revisions :model/SegmentTest segment-test-id)))})
+              (testing "a revert restores the moment"
+                (is (= (t/instant "2026-10-13T00:00:00Z")
+                       (some-> (t2/select-one-fn :now :model/SegmentTest :id segment-test-id) t/instant)))))))))))
 
 (deftest segment-test-revision-history-after-the-old-segment-is-deleted-test
   (mt/with-premium-features #{:transforms-testing}
