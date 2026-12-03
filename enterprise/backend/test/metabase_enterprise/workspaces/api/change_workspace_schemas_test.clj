@@ -337,20 +337,14 @@
                (is (= [] @calls))))))))))
 
 (deftest output-schema-collation-fold-is-not-added-test
-  (testing "REPRO (round 4): on SQL Server, whose default collation (SQL_Latin1_General_CP1_CI_AS) is case- AND
-            width-insensitive and folds some code points, an add of another workspace's output schema spelled so that
-            the collation folds it onto `mb__isolation_*` is refused. The round-4 fix lower-cases the name with
-            `u/lower-case-en` before the `mb__isolation_` prefix check, which folds only ASCII A-Z; it does not fold
-            the full-width Latin 'm' (U+FF4D), which SQL Server resolves to the ASCII schema. Proven end to end on
-            live SQL Server: the notify endpoint records a Table row under this spelling, the add returns 200, and the
-            workspace user then reads the other workspace's output schema (evidence 05). This test pins the core
-            refusal, the single chokepoint; on a :sqlserver-engine database the full-width spelling IS the output
-            schema, so the add must be refused."
+  (testing "an add of another workspace's output schema in a spelling that a case- and width-insensitive collation,
+            such as SQL Server's default, resolves to it is refused, also when a Table row exists under that spelling.
+            The check does not depend on the engine."
     (mt/with-premium-features #{:workspaces}
       ;; U+FF4D is the full-width Latin small letter m; the rest of the name is ASCII
       (let [fold-spelling (str (char 0xFF4D) "b__isolation_other_1")]
         (do-with-provisioned-row
-         :sqlserver ["dbo" fold-spelling] ["dbo"]
+         :postgres ["public" fold-spelling] ["public"]
          (fn [{:keys [db-id url]}]
            (let [calls (atom [])]
              (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
@@ -358,7 +352,7 @@
                  (t2/insert! :model/Table {:db_id db-id :schema "mb__isolation_other_1" :name "t_exact" :active true})
                  (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
                                                                            {:database_id db-id :add ["mb__isolation_other_1"]}))))
-               (testing "claim: the full-width-m spelling, which SQL Server folds onto the output schema, is refused too"
+               (testing "the full-width-m spelling, which SQL Server folds onto the output schema, is refused too"
                  (is (=? {:status 400} (mt/user-http-request-full-response :crowberto :post url
                                                                            {:database_id db-id :add [fold-spelling]})))
                  (is (= [] @calls)))))))))))
@@ -377,33 +371,34 @@
            (is (= ["public"] (-> response :body :databases first :input_schemas)))))))))
 
 (deftest driver-excluded-schema-is-not-an-input-schema-test
-  (testing "on ClickHouse, the `system` database, which the driver's `excluded-schemas` names, is never an input schema
-            even with an active Table row: an add of it is a 400 with no grant, and a create leaves it out"
+  (testing "a schema that the driver's `excluded-schemas` names (Postgres `pg_catalog`; ClickHouse `system` in its own
+            module's test) is never an input schema, even with an active Table row: an add of it is a 400 with no
+            grant, and a create leaves it out"
     (mt/with-premium-features #{:workspaces}
       (testing "add"
         (do-with-provisioned-row
-         :clickhouse ["default" "other" "system"] ["default"]
+         :postgres ["public" "other" "pg_catalog"] ["public"]
          (fn [{:keys [db-id wsd-id url]}]
            (let [calls (atom [])]
              (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
-               (testing "control: an add of an ordinary synced database is granted"
+               (testing "control: an add of an ordinary synced schema is granted"
                  (is (=? {:status 200} (post url {:database_id db-id :add ["other"]})))
                  (is (= [[:grant ["other"]]] @calls)))
                (reset! calls [])
-               (testing "claim: an add of system is refused and grants nothing"
-                 (is (=? {:status 400} (post url {:database_id db-id :add ["system"]})))
+               (testing "an add of pg_catalog is refused and grants nothing"
+                 (is (=? {:status 400} (post url {:database_id db-id :add ["pg_catalog"]})))
                  (is (= [] @calls))
-                 (is (= ["default" "other"] (input-schemas-of-row wsd-id)))))))))
+                 (is (= ["other" "public"] (input-schemas-of-row wsd-id)))))))))
       (testing "create"
         (do-with-created-workspace!
-         :clickhouse ["default" "system"]
+         :postgres ["public" "pg_catalog"]
          (fn [{:keys [calls response]}]
-           (testing "control: the create succeeds and grants the ordinary synced database"
+           (testing "control: the create succeeds and grants the ordinary synced schema"
              (is (=? {:status 200} response))
-             (is (contains? (granted-schemas @calls) "default")))
-           (testing "claim: system is neither granted nor listed"
-             (is (not (contains? (granted-schemas @calls) "system")))
-             (is (= ["default"] (-> response :body :databases first :input_schemas))))))))))
+             (is (contains? (granted-schemas @calls) "public")))
+           (testing "pg_catalog is neither granted nor listed"
+             (is (not (contains? (granted-schemas @calls) "pg_catalog")))
+             (is (= ["public"] (-> response :body :databases first :input_schemas))))))))))
 
 (deftest schema-unsynced-while-waiting-for-the-lock-is-not-added-test
   (testing "a schema whose Table rows become inactive after the request read the synced schemas, and before it takes
@@ -431,7 +426,7 @@
             spelling to the output schema."
     (mt/with-premium-features #{:workspaces}
       (do-with-provisioned-row
-       :sqlserver ["dbo" "MB__ISOLATION_GAP_1"] ["dbo"]
+       :postgres ["public" "MB__ISOLATION_GAP_1"] ["public"]
        (fn [{:keys [db-id wsd-id url]}]
          (t2/update! :model/WorkspaceDatabase {:id wsd-id} {:output_namespace "mb__isolation_gap_1"})
          (let [calls (atom [])]
@@ -442,7 +437,7 @@
              (testing "claim: the upper-case spelling, which has a Table row, is refused too"
                (is (=? {:status 400} (post url {:database_id db-id :remove ["MB__ISOLATION_GAP_1"]})))
                (is (= [] @calls))
-               (is (= ["dbo"] (input-schemas-of-row wsd-id)))))))))))
+               (is (= ["public"] (input-schemas-of-row wsd-id)))))))))))
 
 (defn- do-with-crashed-sibling!
   "Insert a Workspace with two Postgres Databases, each with active Tables in `public` and `raw`: row A `:provisioned`
@@ -698,67 +693,69 @@
       (ex-message e))))
 
 (deftest remove-through-the-real-provisioner-revokes-in-the-warehouse-test
-  (testing "on Postgres, with the real provisioner, a remove takes away the workspace user's read access on the removed
-            schema, running the revoke as the admin connection's login; the kept schema stays readable"
-    (mt/with-premium-features #{:workspaces}
-      (let [run         (str/replace (str (random-uuid)) #"-.*" "")
-            db-name     (str "t3_c55_" run)
-            admin       {:user (str "t3_prov_" run) :password "T3ProvisionerPassw0rd"}
-            query-login {:user (str "t3_query_" run) :password "T3QueryPassw0rd"}
-            etl         (str "t3_etl_" run)
-            ws-name     (str "t3-c55-" run)
-            maintenance (sql-jdbc.conn/connection-details->spec :postgres (pg-details "postgres"))
-            ws-user     (atom nil)
-            db-id       (atom nil)]
-        (tx/drop-if-exists-and-create-db! :postgres db-name)
-        (try
-          (exec! (sql-jdbc.conn/connection-details->spec :postgres (pg-details db-name))
-                 ["REVOKE CREATE ON SCHEMA public FROM PUBLIC"
-                  (format "CREATE ROLE %s LOGIN CREATEROLE PASSWORD '%s'" (:user admin) (:password admin))
-                  (format "GRANT CREATE ON DATABASE %s TO %s" db-name (:user admin))
-                  (format "CREATE ROLE %s LOGIN PASSWORD '%s'" (:user query-login) (:password query-login))
-                  (format "CREATE ROLE %s NOLOGIN" etl)
-                  (format "GRANT %s TO %s" etl (:user admin))
-                  (format "CREATE SCHEMA t3_keep AUTHORIZATION %s" etl)
-                  (format "CREATE SCHEMA t3_drop AUTHORIZATION %s" etl)
-                  (format (str "SET ROLE %s; CREATE TABLE t3_keep.k (id int); INSERT INTO t3_keep.k VALUES (1); "
-                               "CREATE TABLE t3_drop.d (id int); INSERT INTO t3_drop.d VALUES (2); RESET ROLE")
-                          etl)])
-          (reset! db-id (t2/insert-returning-pk! :model/Database {:name          db-name
-                                                                  :engine        :postgres
-                                                                  :details       (merge (pg-details db-name) query-login)
-                                                                  :admin_details admin
-                                                                  :settings      {:database-enable-workspaces true}}))
-          (t2/insert! :model/Table {:db_id @db-id :schema "t3_keep" :name "k" :active true})
-          (t2/insert! :model/Table {:db_id @db-id :schema "t3_drop" :name "d" :active true})
-          (with-redefs-fn {(requiring-resolve 'metabase.driver.postgres/connectable-databases) (constantly [db-name])}
-            (fn []
-              (let [{ws-id :id} (mt/user-http-request :crowberto :post 200 "ee/workspace-manager/"
-                                                      {:name ws-name :database_ids [@db-id]})
-                    wsd-details (t2/select-one-fn :database_details :model/WorkspaceDatabase :workspace_id ws-id)
-                    as-ws-user  #(query-as (merge (pg-details db-name) wsd-details) %)]
-                (reset! ws-user (:user wsd-details))
-                (testing "premise: after the create, the workspace user reads both schemas"
-                  (is (= [{:id 1}] (as-ws-user "SELECT id FROM t3_keep.k")))
-                  (is (= [{:id 2}] (as-ws-user "SELECT id FROM t3_drop.d"))))
-                (is (=? {:databases [{:input_schemas ["t3_keep"]}]}
-                        (mt/user-http-request :crowberto :post 200 (str "ee/workspace-manager/" ws-id "/schemas")
-                                              {:database_id @db-id :remove ["t3_drop"]})))
-                (testing "the removed schema is no longer readable, and the kept one is"
-                  (is (str/includes? (pr-str (as-ws-user "SELECT id FROM t3_drop.d")) "permission denied"))
-                  (is (= [{:id 1}] (as-ws-user "SELECT id FROM t3_keep.k"))))
-                (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))
-          (finally
-            (when-let [ws-ids (seq (t2/select-pks-vec :model/Workspace :name ws-name))]
-              (t2/delete! :model/WorkspaceDatabase :workspace_id [:in ws-ids])
-              (t2/delete! :model/Workspace :id [:in ws-ids]))
-            (when @db-id
-              (sql-jdbc.conn/invalidate-pool-for-db! @db-id)
-              (t2/delete! :model/Table :db_id @db-id)
-              (t2/delete! :model/Database :id @db-id))
-            (jdbc/execute! maintenance [(str "DROP DATABASE IF EXISTS " db-name " WITH (FORCE)")] {:transaction? false})
-            (doseq [role (remove nil? [@ws-user (:user admin) (:user query-login) etl])]
-              (drop-role-if-exists! maintenance role))))))))
+  ;; needs a live Postgres warehouse: runs only where Postgres is a test driver
+  (mt/test-driver :postgres
+    (testing "on Postgres, with the real provisioner, a remove takes away the workspace user's read access on the
+              removed schema, running the revoke as the admin connection's login; the kept schema stays readable"
+      (mt/with-premium-features #{:workspaces}
+        (let [run         (str/replace (str (random-uuid)) #"-.*" "")
+              db-name     (str "t3_c55_" run)
+              admin       {:user (str "t3_prov_" run) :password "T3ProvisionerPassw0rd"}
+              query-login {:user (str "t3_query_" run) :password "T3QueryPassw0rd"}
+              etl         (str "t3_etl_" run)
+              ws-name     (str "t3-c55-" run)
+              maintenance (sql-jdbc.conn/connection-details->spec :postgres (pg-details "postgres"))
+              ws-user     (atom nil)
+              db-id       (atom nil)]
+          (tx/drop-if-exists-and-create-db! :postgres db-name)
+          (try
+            (exec! (sql-jdbc.conn/connection-details->spec :postgres (pg-details db-name))
+                   ["REVOKE CREATE ON SCHEMA public FROM PUBLIC"
+                    (format "CREATE ROLE %s LOGIN CREATEROLE PASSWORD '%s'" (:user admin) (:password admin))
+                    (format "GRANT CREATE ON DATABASE %s TO %s" db-name (:user admin))
+                    (format "CREATE ROLE %s LOGIN PASSWORD '%s'" (:user query-login) (:password query-login))
+                    (format "CREATE ROLE %s NOLOGIN" etl)
+                    (format "GRANT %s TO %s" etl (:user admin))
+                    (format "CREATE SCHEMA t3_keep AUTHORIZATION %s" etl)
+                    (format "CREATE SCHEMA t3_drop AUTHORIZATION %s" etl)
+                    (format (str "SET ROLE %s; CREATE TABLE t3_keep.k (id int); INSERT INTO t3_keep.k VALUES (1); "
+                                 "CREATE TABLE t3_drop.d (id int); INSERT INTO t3_drop.d VALUES (2); RESET ROLE")
+                            etl)])
+            (reset! db-id (t2/insert-returning-pk! :model/Database {:name          db-name
+                                                                    :engine        :postgres
+                                                                    :details       (merge (pg-details db-name) query-login)
+                                                                    :admin_details admin
+                                                                    :settings      {:database-enable-workspaces true}}))
+            (t2/insert! :model/Table {:db_id @db-id :schema "t3_keep" :name "k" :active true})
+            (t2/insert! :model/Table {:db_id @db-id :schema "t3_drop" :name "d" :active true})
+            (with-redefs-fn {(requiring-resolve 'metabase.driver.postgres/connectable-databases) (constantly [db-name])}
+              (fn []
+                (let [{ws-id :id} (mt/user-http-request :crowberto :post 200 "ee/workspace-manager/"
+                                                        {:name ws-name :database_ids [@db-id]})
+                      wsd-details (t2/select-one-fn :database_details :model/WorkspaceDatabase :workspace_id ws-id)
+                      as-ws-user  #(query-as (merge (pg-details db-name) wsd-details) %)]
+                  (reset! ws-user (:user wsd-details))
+                  (testing "premise: after the create, the workspace user reads both schemas"
+                    (is (= [{:id 1}] (as-ws-user "SELECT id FROM t3_keep.k")))
+                    (is (= [{:id 2}] (as-ws-user "SELECT id FROM t3_drop.d"))))
+                  (is (=? {:databases [{:input_schemas ["t3_keep"]}]}
+                          (mt/user-http-request :crowberto :post 200 (str "ee/workspace-manager/" ws-id "/schemas")
+                                                {:database_id @db-id :remove ["t3_drop"]})))
+                  (testing "the removed schema is no longer readable, and the kept one is"
+                    (is (str/includes? (pr-str (as-ws-user "SELECT id FROM t3_drop.d")) "permission denied"))
+                    (is (= [{:id 1}] (as-ws-user "SELECT id FROM t3_keep.k"))))
+                  (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))
+            (finally
+              (when-let [ws-ids (seq (t2/select-pks-vec :model/Workspace :name ws-name))]
+                (t2/delete! :model/WorkspaceDatabase :workspace_id [:in ws-ids])
+                (t2/delete! :model/Workspace :id [:in ws-ids]))
+              (when @db-id
+                (sql-jdbc.conn/invalidate-pool-for-db! @db-id)
+                (t2/delete! :model/Table :db_id @db-id)
+                (t2/delete! :model/Database :id @db-id))
+              (jdbc/execute! maintenance [(str "DROP DATABASE IF EXISTS " db-name " WITH (FORCE)")] {:transaction? false})
+              (doseq [role (remove nil? [@ws-user (:user admin) (:user query-login) etl])]
+                (drop-role-if-exists! maintenance role)))))))))
 
 (deftest lock-taken-by-another-change-is-workspace-busy-test
   (testing "a schema change that cannot take the row's lock answers 409 workspace_busy and runs nothing"
@@ -770,13 +767,14 @@
                                                                          {:lock-names ["x"] :retries 0})))]
                              (provisioning/do-with-workspace-database-lock-or-busy
                               1 (ex-info "busy" {:status-code 409 :error-code "workspace_busy"}) #(reset! ran true)))))]
-      (is (= {:status-code 409 :error-code "workspace_busy"} (ex-data e)))
+      (is (=? {:status-code 409 :error-code "workspace_busy"} (ex-data e)))
       (is (false? @ran))))
   (testing "an error of the locked work itself passes through"
     (let [e (is (thrown? clojure.lang.ExceptionInfo
                          (provisioning/do-with-workspace-database-lock-or-busy
                           1 (ex-info "busy" {}) #(throw (ex-info "warehouse" {:status-code 412})))))]
-      (is (= {:status-code 412} (ex-data e))))))
+      ;; a non-H2 application database runs the work in a transaction, and toucan2 adds its context to the ex-data
+      (is (=? {:status-code 412} (ex-data e))))))
 
 (deftest create-refuses-input-schemas-test
   (testing "a create whose body has input_schemas is a 400 and provisions nothing: create grants every synced schema"
