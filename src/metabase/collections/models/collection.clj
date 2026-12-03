@@ -1163,6 +1163,20 @@
    :permission-level :read
    :root-namespace nil})
 
+(defn- effective-child-locations
+  "The locations of the effective children of `parent-coll`: its children location, and the locations of the visible
+  Collections below it whose ancestors below `parent-coll` the current user cannot see."
+  [parent-coll visibility-config]
+  (let [location       (children-location parent-coll)
+        visible-clause #(perms/visible-collections-filter-clause % (api/current-user-info) visibility-config)
+        below-parent   #(drop (count (location-path->ids location)) (location-path->ids %))
+        locations      (collections.db/locations-below-hidden-parents location
+                                                                      (visible-clause :collection.id)
+                                                                      (visible-clause :parent.id))
+        visible-ids    (collections.db/collection-ids-matching (mapcat below-parent locations)
+                                                               (visible-clause :collection.id))]
+    (into [location] (remove #(some visible-ids (below-parent %))) locations)))
+
 (defn- effective-child-of-filter-clause
   [parent-coll collection-table-alias visibility-config]
   (let [->col (fn [col-name]
@@ -1173,18 +1187,7 @@
      (perms/visible-collections-filter-clause (->col "id") (api/current-user-info) visibility-config)
      (if (is-trash? parent-coll)
        [:= (->col "archived_directly") true]
-       [:and
-        ;; an effective child is a descendant of the parent collection
-        [:like (->col "location") (str (children-location parent-coll) "%")]
-        ;; but NOT a child of any OTHER visible collection.
-        [:not [:exists ^:allow-subquery {:select 1
-                                         :from [[(t2/table-name :model/Collection) :c2]]
-                                         :where [:and
-                                                 (perms/visible-collections-filter-clause :c2.id (api/current-user-info)
-                                                                                          visibility-config)
-                                                 [:= (->col "location") [:concat :c2.location :c2.id [:literal "/"]]]
-                                                 (when-not (collection.root/is-root-collection? parent-coll)
-                                                   [:not= :c2.id [:inline (u/the-id parent-coll)]])]}]]])]))
+       [:in (->col "location") (effective-child-locations parent-coll visibility-config)])]))
 
 (defn visible-collection-ids
   "The ids among `collection-ids` of the Collections the current user can see at `permission-level`, `:read` or
@@ -1785,8 +1788,8 @@
   (let [remote-synced? (boolean (:is_remote_synced row))]
     (when-not (= remote-synced? (boolean (:is_remote_synced parent)))
       (let [msg (if remote-synced?
-                  (tru "A remote-synced Collection can only be placed in another remote-synced Collection or the root Collection.")
-                  (tru "A Collection placed in a remote-synced Collection must also be remote-synced."))]
+                  (tru "A synced collection can only be placed in another synced collection or the root collection.")
+                  (tru "A collection placed in a synced collection must also be synced."))]
         (throw (ex-info msg {:status-code 400, :errors {:location msg}}))))))
 
 (defn- check-placement
@@ -2426,34 +2429,9 @@
 
 (defmethod delete-in-collections! :default [model _collection-ids _opts] (not-a-follower model))
 
-(defmulti shift-positions-in-collection!
-  "Adds one to, or subtracts one from, the `collection_position` of the rows of `model` in the Collection with
-  `collection-id` whose position is in `positions`, `{:from n :to m}` with either bound left out, as `direction`, `:+` or
-  `:-`, says, and returns the number updated, which a model that has a position in its Collection implements with its own
-  write function."
-  {:arglists '([model collection-id positions direction])}
-  (fn [model _collection-id _positions _direction] model))
-
 (def ^:private positioned-models
   "The models whose rows have a position in their Collection."
   [:model/Card :model/Dashboard :model/Pulse :model/Document])
-
-(defn position-clause
-  "The HoneySQL condition on `collection_position` for `positions`, `{:from n :to m}` with either bound left out, which
-  is any position when both are."
-  [{:keys [from to]}]
-  (cond
-    (and from to) [:between from to]
-    from          [:>= from]
-    to            [:<= to]
-    :else         [:not= nil]))
-
-(defn- shift-positions!
-  "Shifts the positions in `positions` of each of [[positioned-models]] in the Collection with `collection-id` by one."
-  [collection-id positions direction]
-  (doseq [model positioned-models]
-    (t2/resolve-model model)
-    (shift-positions-in-collection! model collection-id positions direction)))
 
 (defn position-updates
   "The `{:id :collection_position}` of each of `rows`, with an `:id` and a `:collection_position`, whose position
@@ -2482,6 +2460,24 @@
   Collection implements with its own write function."
   {:arglists '([model id->position])}
   (fn [model _id->position] model))
+
+(defn- shift-positions!
+  "Shifts by one, as `direction`, `:+` or `:-`, says, the positions in `positions`, `{:from n :to m}` with either bound
+  left out, of each of [[positioned-models]] in the Collection with `collection-id`, through their write functions,
+  leaving out a row the shift would take below 1, the row being moved, which its caller positions."
+  [collection-id {:keys [from to]} direction]
+  (doseq [model positioned-models]
+    (t2/resolve-model model)
+    (let [shift        ({:+ inc :- dec} direction)
+          id->position (into {}
+                             (keep (fn [{:keys [id collection_position]}]
+                                     (when (and (or (nil? from) (>= collection_position from))
+                                                (or (nil? to) (<= collection_position to))
+                                                (pos? (shift collection_position)))
+                                       [id (shift collection_position)])))
+                             (positioned-rows-in-collections model [collection-id]))]
+      (when (seq id->position)
+        (update-positions! model id->position)))))
 
 (defn collection-ids-clause
   "The HoneySQL condition that `:collection_id` is one of `collection-ids`, nil for the root."

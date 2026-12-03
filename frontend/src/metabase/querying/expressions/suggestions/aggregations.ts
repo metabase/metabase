@@ -11,7 +11,7 @@ import {
   expressionClauseCompletion,
   fuzzyMatcher,
   isFieldReference,
-  isIdentifier,
+  isPotentialFunctionPrefix,
 } from "./util";
 
 export type Options = {
@@ -33,7 +33,11 @@ export function suggestAggregations({ expressionMode, database }: Options) {
   return function (context: CompletionContext) {
     const source = context.state.doc.toString();
     const token = tokenAtPos(source, context.pos);
-    if (!token || !isIdentifier(token) || isFieldReference(token)) {
+    if (
+      !token ||
+      !isPotentialFunctionPrefix(token) ||
+      isFieldReference(token)
+    ) {
       // Cursor is inside a field reference tag
       return null;
     }

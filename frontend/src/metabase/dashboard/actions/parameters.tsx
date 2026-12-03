@@ -785,7 +785,9 @@ export const setParameterType = createThunkAction(
         );
       }
 
-      restoreValueConfigIfNeeded(getState, dispatch, parameterId, sectionId);
+      if (parameter.sectionId !== sectionId) {
+        restoreValueConfigIfNeeded(getState, dispatch, parameterId, sectionId);
+      }
 
       return { id: parameterId, type };
     },

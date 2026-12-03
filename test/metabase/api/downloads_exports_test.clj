@@ -22,6 +22,8 @@
    [clojure.test :refer :all]
    [dk.ative.docjure.spreadsheet :as spreadsheet]
    [metabase.formatter.impl :as formatter]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.pulse.send :as pulse.send]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
@@ -448,6 +450,28 @@
                                          vec)))]
             (is (every? #(str/includes? % "[$$]") measure-formats))
             (is (seq measure-formats))))))))
+
+(deftest pivot-export-of-filter-only-stage-test
+  (testing "Pivoted exports of a pivot card whose last stage only filters export its rows as a table (#79651)"
+    (mt/dataset test-data
+      (let [mp      (mt/metadata-provider)
+            query   (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                        (lib/aggregate (lib/sum (lib.metadata/field mp (mt/id :products :price))))
+                        (lib/breakout (lib.metadata/field mp (mt/id :products :category)))
+                        (lib/append-stage))
+            sum-col (some #(when (= "sum" (:name %)) %) (lib/filterable-columns query))]
+        (mt/with-temp [:model/Card card {:display                :pivot
+                                         :visualization_settings {:pivot_table.column_split {:rows    ["CATEGORY"]
+                                                                                             :columns []
+                                                                                             :values  ["sum"]}}
+                                         :dataset_query          (lib/filter query (lib/> sum-col 0))}]
+          (doseq [export-format [:csv :xlsx]]
+            (testing export-format
+              (is (= [["Category" "Sum of Price"] 4]
+                     (let [[header & rows] (card-download card {:export-format export-format
+                                                                :format-rows   false
+                                                                :pivot         true})]
+                       [header (count rows)]))))))))))
 
 (deftest ^:mb/driver-tests simple-pivot-with-sum-and-average-export-test
   (testing "Pivot table exports look pivoted and can have multiple measures aggregated properly."

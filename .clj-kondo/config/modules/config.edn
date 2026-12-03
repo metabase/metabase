@@ -968,6 +968,7 @@
            lib.schema
            models
            premium-features
+           serialization
            util}}
 
   data-studio
@@ -4270,8 +4271,7 @@
            system
            util
            util.graph
-           enterprise/dependencies
-           enterprise/serialization}
+           enterprise/dependencies}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
@@ -4385,7 +4385,12 @@
   {:team       "Data Apps"
    :codeowners true
    :module-exports #{enterprise/dependencies.replacement}
-   :api  #{metabase-enterprise.dependencies.api metabase-enterprise.dependencies.findings metabase-enterprise.dependencies.init metabase-enterprise.dependencies.models.dependency}
+   :api  #{metabase-enterprise.dependencies.api
+           metabase-enterprise.dependencies.findings
+           metabase-enterprise.dependencies.init
+           metabase-enterprise.dependencies.models.dependency
+           metabase-enterprise.dependencies.remote-sync-object
+           metabase-enterprise.dependencies.task.remote-sync-object}
    :uses #{actions
            api
            app-db
@@ -4409,14 +4414,17 @@
            premium-features
            queries
            query-processor
+           remote-sync
            request
            revisions
            segments.schema
+           serialization
            settings
            sql-tools
            task
            transforms.schema
            util
+           util.config
            util.graph
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
@@ -4429,7 +4437,8 @@
                     :model/Document
                     :model/Field
                     :model/FieldUserSettings
-                    :model/FieldValues}}
+                    :model/FieldValues
+                    :model/Table}}
 
   enterprise/dependencies.replacement
   {:team "Data Apps"
@@ -4530,8 +4539,8 @@
            analytics.interface
            driver
            models
-           util
-           enterprise/serialization}}
+           serialization
+           util}}
 
   enterprise/metabot
   {:team           "Metabot"
@@ -4800,7 +4809,7 @@
            util
            warehouses.schema
            enterprise/data-testing
-           enterprise/serialization
+           enterprise/dependencies
            enterprise/transforms.python}
    :model-imports #{:model/Action
                     :model/Card
@@ -4934,14 +4943,12 @@
    :api #{metabase-enterprise.serialization.api
            metabase-enterprise.serialization.cmd
            metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.dump
            metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db
            appearance
            collections
-           lib
            lib.schema
            logger
            plugins

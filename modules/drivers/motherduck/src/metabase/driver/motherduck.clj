@@ -631,6 +631,10 @@
         table-name (first (sql.qp/format-honeysql driver (keyword output-table)))]
     [(str "CREATE OR REPLACE TABLE " table-name " AS " sql-query) sql-params]))
 
+(defmethod driver/supported-index-methods :motherduck
+  [_driver _database]
+  {})
+
 ;; Python transforms create their target table from Metabase types. Three of the inherited Postgres type names mean
 ;; something else on the endpoint, or don't exist there: Postgres's `float` is double precision, but DuckDB's FLOAT
 ;; is 4 bytes; `jsonb` doesn't exist; and `inet` needs an extension the endpoint doesn't load. Everything else maps

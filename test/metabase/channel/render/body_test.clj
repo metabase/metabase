@@ -647,11 +647,11 @@
                              :display_name "DIMENSION"}],
                            :columnValuesMapping
                            {:COLUMN_1
-                            [{:sourceId "card:abc", :originalName "count", :name "COLUMN_1"}
-                             {:sourceId "card:def", :originalName "count", :name "COLUMN_2"}
-                             {:sourceId "card:ghi", :originalName "count", :name "COLUMN_3"}],
+                            [{:sourceId "card:192", :originalName "count", :name "COLUMN_1"}
+                             {:sourceId "card:191", :originalName "count", :name "COLUMN_2"}
+                             {:sourceId "card:190", :originalName "count", :name "COLUMN_3"}],
                             :DIMENSION
-                            ["$_card:abc_name" "$_card:def_name" "$_card:ghi_name"]},
+                            ["$_card:192_name" "$_card:191_name" "$_card:190_name"]},
                            :settings
                            {:card.title "My new visualization",
                             :funnel.metric "COLUMN_1",
@@ -1647,6 +1647,45 @@
                            "background-color")))
       (testing "no conditional formatting means no cell background colors"
         (is (not (str/includes? (render-with nil) "background-color")))))))
+
+(deftest render-pivot-empty-cell-conditional-formatting-test
+  (testing "is-null rule colors pivot cells without data (#41708)"
+    (let [settings {:pivot_table.column_split pivot-test-split
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     (update pivot-test-data :rows pop)
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
+
+(deftest render-pivot-null-column-header-conditional-formatting-test
+  (testing "is-null rule leaves null numeric column headers uncolored (#41708)"
+    (let [settings {:pivot_table.column_split {:rows ["R"] :columns ["C1" "C2"] :values ["m"]}
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     {:cols                 [{:name "R" :display_name "R" :base_type :type/Text}
+                                           {:name "C1" :display_name "C1" :base_type :type/Integer}
+                                           {:name "C2" :display_name "C2" :base_type :type/Integer}
+                                           {:name "pivot-grouping" :display_name "pivot-grouping" :base_type :type/Integer}
+                                           {:name "m" :display_name "m" :base_type :type/Integer}]
+                    :rows                 [["a" 1 nil 0 10] ["a" 1 5 0 20] ["b" 1 5 0 30]]
+                    :format-rows?         true
+                    :pivot-export-options {:pivot-rows [0] :pivot-cols [1 2] :pivot-measures [3]}}
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
 
 (deftest render-pivot-multi-measure-conditional-formatting-test
   (testing "with multiple measures, conditional formatting maps to the correct measure column"

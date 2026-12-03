@@ -30,10 +30,13 @@
                                        (seq db-settings) (assoc :settings db-settings))
                   :model/Table table (assoc table :db_id (u/the-id db))]
      (let [update-operations (atom [])]
-       (mt/with-dynamic-fn-redefs [t2/update! (fn [model _pk-column id updates]
-                                                (doseq [id (updated-ids id)]
-                                                  (swap! update-operations conj [(name model) id updates]))
-                                                (count updates))]
+       (mt/with-dynamic-fn-redefs [t2/update! (fn
+                                                ([model _pk-column id updates]
+                                                 (doseq [id (updated-ids id)]
+                                                   (swap! update-operations conj [(name model) id updates]))
+                                                 (count updates))
+                                                ([_model _k1 _v1 _k2 _v2 & _more]
+                                                 0))]
          (sync-metadata/update-metadata!
           (driver.u/lib-database (:id db))
           table

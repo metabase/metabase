@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
@@ -6,13 +7,14 @@ import {
   setupDatabaseEndpoints,
   setupDatabaseNotFoundEndpoint,
   setupDatabaseUsageInfoEndpoint,
+  setupDeleteDatabaseEndpointError,
   setupEnginesEndpoint,
   setupListTransformsEndpoint,
   setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import type { Database, DatabaseId, TokenFeatures } from "metabase-types/api";
@@ -116,6 +118,32 @@ const renderDatabaseEditApp = (
         settings,
       }),
     },
+  );
+};
+
+const openDatabaseRemoval = async () => {
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Remove this database" }),
+  );
+  return screen.findByRole("dialog");
+};
+
+const submitDatabaseRemoval = async (databaseName: string) => {
+  const modal = await openDatabaseRemoval();
+  await userEvent.type(
+    within(modal).getByPlaceholderText("Are you completely sure?"),
+    databaseName,
+  );
+  await userEvent.click(within(modal).getByRole("button", { name: "Delete" }));
+  return modal;
+};
+
+const cancelDatabaseRemoval = async () => {
+  await userEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
 };
 
@@ -325,6 +353,49 @@ describe("DatabaseEditApp", () => {
     });
 
     expect(await screen.findByLabelText("Data actions")).toBeChecked();
+  });
+
+  it("shows removal error in open modal and clears it on reopen (metabase#69309)", async () => {
+    const database = createMockDatabase({ name: "Test Database" });
+    setup({ database });
+    setupDeleteDatabaseEndpointError({
+      databaseId: database.id,
+      status: 400,
+      body: { message: "Cannot remove this database" },
+    });
+
+    const modal = await submitDatabaseRemoval(database.name);
+    expect(
+      await within(modal).findByText("Cannot remove this database"),
+    ).toBeInTheDocument();
+
+    await cancelDatabaseRemoval();
+    expect(
+      within(await openDatabaseRemoval()).queryByText(
+        "Cannot remove this database",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show removal error on reopen when removal fails after cancel (metabase#69309)", async () => {
+    const database = createMockDatabase({ name: "Test Database" });
+    setup({ database });
+    setupDeleteDatabaseEndpointError({
+      databaseId: database.id,
+      status: 400,
+      body: { message: "Cannot remove this database" },
+      delay: 300,
+    });
+
+    await submitDatabaseRemoval(database.name);
+    await cancelDatabaseRemoval();
+    await fetchMock.callHistory.flush(true);
+
+    expect(
+      within(await openDatabaseRemoval()).queryByText(
+        "Cannot remove this database",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("shows an error instead of the database sections when the database does not exist (metabase#11037)", async () => {

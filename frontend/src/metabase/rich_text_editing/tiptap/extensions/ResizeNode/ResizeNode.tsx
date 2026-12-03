@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import { Node, type NodeViewProps, mergeAttributes } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -26,6 +28,7 @@ export const ResizeNode: Node<{
   content: "(flexContainer|cardEmbed)",
   draggable: false,
   selectable: false,
+  isolating: true,
   disableDropCursor: true,
 
   addAttributes() {
@@ -73,7 +76,50 @@ export const ResizeNode: Node<{
   addNodeView() {
     return ReactNodeViewRenderer(ResizeNodeView);
   },
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey("removeEmptyResizeNodes"),
+        appendTransaction: (transactions, _oldState, newState) => {
+          if (!transactions.some((tr) => tr.docChanged)) {
+            return null;
+          }
+          const emptyResizeNodes: { pos: number; nodeSize: number }[] = [];
+          newState.doc.descendants((node, pos) => {
+            if (node.type.name !== ResizeNode.name) {
+              return !node.isTextblock;
+            }
+            if (isEmptyResizeNode(node)) {
+              emptyResizeNodes.push({ pos, nodeSize: node.nodeSize });
+            }
+            return false;
+          });
+          if (emptyResizeNodes.length === 0) {
+            return null;
+          }
+          const tr = newState.tr;
+          emptyResizeNodes.reverse().forEach(({ pos, nodeSize }) => {
+            tr.delete(pos, pos + nodeSize);
+          });
+          return tr;
+        },
+      }),
+    ];
+  },
 });
+
+const isEmptyResizeNode = (node: ProseMirrorNode) => {
+  const flexContainer = node.firstChild;
+  const supportingText = flexContainer?.firstChild;
+  return (
+    flexContainer?.type.name === "flexContainer" &&
+    flexContainer.childCount === 1 &&
+    supportingText?.type.name === "supportingText" &&
+    supportingText.childCount === 1 &&
+    supportingText.firstChild?.content.size === 0
+  );
+};
 
 const ResizeNodeView = ({
   node: { attrs },

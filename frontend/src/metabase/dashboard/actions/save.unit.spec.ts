@@ -9,12 +9,18 @@ import {
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { Api } from "metabase/api";
-import type { ClickBehavior, VisualizationSettings } from "metabase-types/api";
+import type {
+  ClickBehavior,
+  ClickBehaviorParameterMapping,
+  Parameter,
+  VisualizationSettings,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboard,
   createMockDashboardCard,
   createMockDashboardQueryMetadata,
+  createMockParameter,
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
@@ -29,9 +35,13 @@ const CARD_ID = 1;
 
 type SetupOpts = {
   dashcardVisualizationSettings?: VisualizationSettings;
+  parameters?: Parameter[];
 };
 
-function setup({ dashcardVisualizationSettings = {} }: SetupOpts = {}) {
+function setup({
+  dashcardVisualizationSettings = {},
+  parameters = [],
+}: SetupOpts = {}) {
   const database = createSampleDatabase();
 
   // The card the user added during editing only exists locally, with a
@@ -65,6 +75,7 @@ function setup({ dashcardVisualizationSettings = {} }: SetupOpts = {}) {
           id: 1,
           name: "Edited",
           dashcards: [NEW_DASHCARD_TEMP_ID],
+          parameters,
         }),
       },
       dashcards: {
@@ -157,6 +168,84 @@ describe("updateDashboardAndCards", () => {
         visualization_settings: { "card.title": "" },
       }),
     ]);
+  });
+
+  it("drops click behavior mappings from removed filters (metabase#84278)", async () => {
+    const parameterMapping: ClickBehaviorParameterMapping = {
+      kept: {
+        id: "kept",
+        source: { id: "kept", name: "Kept", type: "parameter" },
+        target: { id: "kept", type: "parameter" },
+      },
+      removed: {
+        id: "removed",
+        source: { id: "removed", name: "Removed", type: "parameter" },
+        target: { id: "removed", type: "parameter" },
+      },
+      column: {
+        id: "column",
+        source: { id: "TOTAL", name: "Total", type: "column" },
+        target: { id: "column", type: "parameter" },
+      },
+    };
+    const clickBehavior: ClickBehavior = {
+      type: "link",
+      linkType: "dashboard",
+      targetId: 2,
+      parameterMapping,
+    };
+    const { store } = setup({
+      dashcardVisualizationSettings: {
+        click_behavior: clickBehavior,
+        column_settings: {
+          '["name","TOTAL"]': { click_behavior: clickBehavior },
+        },
+      },
+      parameters: [createMockParameter({ id: "kept" })],
+    });
+
+    await store.dispatch(updateDashboardAndCards());
+
+    const request = fetchMock.callHistory.lastCall("path:/api/dashboard/1", {
+      method: "PUT",
+    });
+    const body = JSON.parse(String(request?.options.body));
+    const savedClickBehavior = {
+      ...clickBehavior,
+      parameterMapping: {
+        kept: parameterMapping.kept,
+        column: parameterMapping.column,
+      },
+    };
+    expect(body.dashcards[0].visualization_settings).toEqual({
+      click_behavior: savedClickBehavior,
+      column_settings: {
+        '["name","TOTAL"]': { click_behavior: savedClickBehavior },
+      },
+    });
+  });
+
+  it("saves click behaviors stored without mapping sources (metabase#84278)", async () => {
+    const clickBehavior: ClickBehavior = JSON.parse(
+      '{"type":"link","linkType":"dashboard","targetId":2,"parameterMapping":{"legacy":{"id":"legacy"}}}',
+    );
+    const { store } = setup({
+      dashcardVisualizationSettings: {
+        click_behavior: clickBehavior,
+        column_settings: JSON.parse('{"[\\"name\\",\\"TOTAL\\"]":null}'),
+      },
+    });
+
+    await store.dispatch(updateDashboardAndCards());
+
+    const request = fetchMock.callHistory.lastCall("path:/api/dashboard/1", {
+      method: "PUT",
+    });
+    const body = JSON.parse(String(request?.options.body));
+    expect(body.dashcards[0].visualization_settings).toEqual({
+      click_behavior: clickBehavior,
+      column_settings: { '["name","TOTAL"]': null },
+    });
   });
 
   describe("invalid click behavior", () => {
