@@ -49,7 +49,6 @@ import {
 
 import { LineChart } from "../Sparkline";
 import T from "../tree/MetricTreeHiFi.module.css";
-import M from "../tree/MetricsMap.module.css";
 
 import { ExplorerModal } from "./ExplorerModal";
 import S from "./Investigation.module.css";
@@ -623,10 +622,7 @@ function NodeCard({ data }: NodeProps<CardNode>) {
 
   return (
     <Stack
-      className={cx(T.card, {
-        [M.metricCard]: node.kind === "metric",
-        [M.measureCard]: node.kind === "measure",
-      })}
+      className={T.card}
       w={NODE_W}
       gap={0}
       style={{
