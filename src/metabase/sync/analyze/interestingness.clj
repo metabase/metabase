@@ -145,9 +145,8 @@
                       (let [room (- budget attempted)]
                         (if-not (pos? room)
                           (truncated-stats database budget stats)
-                          ;; ids arrive lowest first, so the cursor moves past every id this group looked at,
-                          ;; failures included -- a Field that cannot be scored costs one attempt per run rather
-                          ;; than stalling the pass on itself
+                          ;; The query returns IDs in ascending order, so the last ID is the largest.
+                          ;; Advancing past that ID also moves past any fields that failed to score.
                           (if-let [field-ids (not-empty (sync.db/unscored-field-ids-for-database
                                                          database-id after-id (min room leftovers-group-size)))]
                             (recur (long (last field-ids))
