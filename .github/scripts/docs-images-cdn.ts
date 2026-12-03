@@ -202,14 +202,10 @@ function main() {
     }
   }
   for (const f of candidates.filter((f) => !used.has(f))) {
-    if (process.env.SKIP_UNLINKED) {
-      console.log(`Skipping ${f}: no page links to it inline`);
-    } else {
-      fail(
-        f,
-        "No page links to this image inline, like ![alt](./images/x.png). Link it that way or remove it.",
-      );
-    }
+    fail(
+      f,
+      "No page links to this image inline, like ![alt](./images/x.png). Link it that way or remove it.",
+    );
   }
   for (const [md, f] of missed.filter(([, f]) => used.has(f))) {
     fail(
