@@ -1,4 +1,4 @@
-import type { Editor, Range } from "@tiptap/core";
+import type { Editor, JSONContent, Range } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
@@ -13,7 +13,6 @@ import {
   rangeAndContent,
   valueContent,
 } from "../nodes/nodes";
-import type { DraftNode } from "../nodes/types";
 
 import { findDraftAt, getInputs, readDraft } from "./read";
 import {
@@ -92,9 +91,10 @@ const layoutDraft = (parts: DraftParts, step: DraftStep): DraftLayout => {
 const insertDraft = (
   editor: Editor,
   range: Range,
-  node: DraftNode,
+  draftContent: JSONContent[],
   targetStage: number,
 ): void => {
+  const node = draftNode(editor.state.schema, draftContent);
   const transaction = editor.state.tr;
   const pos = insertAtStage(transaction, range, node, targetStage);
   const inputs = getInputs({ node, pos });
@@ -112,7 +112,7 @@ export const insertDraftWithColumn = (
   insertDraft(
     editor,
     range,
-    draftNode(editor.state.schema, [columnContent(column), inputContent()]),
+    [columnContent(column), inputContent()],
     column.targetStage,
   );
 
@@ -124,7 +124,7 @@ export const insertDraftWithText = (
   insertDraft(
     editor,
     range,
-    draftNode(editor.state.schema, [inputContent(null, text)]),
+    [inputContent(null, text)],
     getStageAt(editor.state.doc, range.from),
   );
 
