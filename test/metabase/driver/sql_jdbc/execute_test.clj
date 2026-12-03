@@ -19,7 +19,7 @@
    [metabase.util.malli.registry :as mr])
   (:import
    (java.sql Connection DatabaseMetaData ResultSet SQLException SQLNonTransientConnectionException SQLRecoverableException
-             SQLTimeoutException SQLTransientConnectionException)
+             SQLTimeoutException SQLTransientConnectionException Statement)
    (javax.sql DataSource)
    (org.sqlite SQLiteErrorCode SQLiteException)))
 
@@ -434,70 +434,114 @@
         {:keys [query params]} (qp.compile/compile (lib/query mp (lib.metadata/table mp (mt/id :venues))))]
     (into [query] params)))
 
+(defn- counting-cancel-stub
+  "A stand-in for [[sql-jdbc.execute/cancel-statement!]] that issues no cancelation, counts its calls in `cancels`, and
+  records in `open-at-cancel` whether each Statement was still open, since canceling a closed Statement does nothing."
+  [cancels open-at-cancel]
+  (fn [_driver ^Statement stmt]
+    (swap! cancels inc)
+    (swap! open-at-cancel conj (not (.isClosed stmt)))
+    false))
+
 (deftest reducible-query-cancels-statement-when-rows-remain-test
-  (testing "reducible-query cancels the statement only when reduction stopped before the ResultSet ran out of rows"
+  (testing "reducible-query cancels the open statement only when reduction stopped before the ResultSet ran out of rows"
     (mt/test-drivers (mt/normal-driver-select
                       {:+parent :sql-jdbc
                        :-fns    [#'sql-jdbc.execute/drivers-exempt-from-cancelation]})
-      (let [database (lib.metadata/database (mt/metadata-provider))
-            rows     (sql-jdbc.execute/reducible-query database (venues-sql))
-            cancels  (atom 0)]
-        (mt/with-dynamic-fn-redefs [sql-jdbc.execute/cancel-statement! (fn [_driver _stmt]
-                                                                         (swap! cancels inc)
-                                                                         false)]
+      (let [database       (lib.metadata/database (mt/metadata-provider))
+            rows           (sql-jdbc.execute/reducible-query database (venues-sql))
+            cancels        (atom 0)
+            open-at-cancel (atom [])]
+        (mt/with-dynamic-fn-redefs [sql-jdbc.execute/cancel-statement! (counting-cancel-stub cancels open-at-cancel)]
           (testing "rows ran out, so there is nothing left to cancel"
             (reset! cancels 0)
             (is (= 100 (count (into [] rows))))
             (is (zero? @cancels)))
           (testing "reduction stopped with `reduced`"
             (reset! cancels 0)
+            (reset! open-at-cancel [])
             (is (= 4 (count (into [] (take 4) rows))))
-            (is (= 1 @cancels)))
+            (is (= 1 @cancels))
+            (is (= [true] @open-at-cancel)))
           (testing "reduction stopped with an exception"
             (reset! cancels 0)
+            (reset! open-at-cancel [])
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stop here"
                                   (reduce (fn [_ _] (throw (ex-info "stop here" {}))) nil rows)))
-            (is (= 1 @cancels))))
-        (testing "after a real cancelation, the pool's Connections still read every row"
-          ;; a fetch size below the row count leaves rows on the server when the reduction stops, so drivers that only
-          ;; cancel a statement with rows outstanding really cancel it; a full read follows each early stop, so it is
-          ;; likely to get the Connection that was just canceled back from the pool
-          (mt/with-temporary-setting-values [sql-jdbc-fetch-size 10]
+            (is (= 1 @cancels))
+            (is (= [true] @open-at-cancel))))))))
+
+(deftest reducible-query-pool-reads-every-row-after-cancel-test
+  (testing "after real cancelations, the pool's Connections still read every row"
+    (mt/test-drivers (mt/normal-driver-select
+                      {:+parent :sql-jdbc
+                       :-fns    [#'sql-jdbc.execute/drivers-exempt-from-cancelation]})
+      ;; a fetch size below the row count leaves rows on the server when the reduction stops, so drivers that only
+      ;; cancel a statement with rows outstanding really cancel it; a full read follows each early stop, so it is
+      ;; likely to get the Connection that was just canceled back from the pool
+      (let [database (lib.metadata/database (mt/metadata-provider))
+            rows     (sql-jdbc.execute/reducible-query database (venues-sql))
+            cancels  (atom 0)
+            cancel!  (mt/original-fn #'sql-jdbc.execute/cancel-statement!)]
+        (mt/with-temporary-setting-values [sql-jdbc-fetch-size 10]
+          (mt/with-dynamic-fn-redefs [sql-jdbc.execute/cancel-statement! (fn [driver stmt]
+                                                                           (swap! cancels inc)
+                                                                           (cancel! driver stmt))]
             (dotimes [_ 5]
-              (is (= 4 (count (into [] (take 4) rows))))
-              (is (= 100 (count (into [] rows)))))))))))
+              (testing "stopped with `reduced`"
+                (is (= 4 (count (into [] (take 4) rows))))
+                (is (= 100 (count (into [] rows)))))
+              (testing "stopped with an exception, which the cancel and the closes that follow it do not replace"
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stop here"
+                                      (reduce (fn [_ _] (throw (ex-info "stop here" {}))) nil rows)))
+                (is (= 100 (count (into [] rows))))))
+            (is (= 10 @cancels))))))))
 
 (deftest reducible-query-discards-connection-poisoned-by-cancel-test
-  (testing "a Connection that a cancelation poisons is discarded, as for a QP query"
+  (testing "a Connection that a cancelation poisons is discarded after its Statement closes, as for a QP query"
     (mt/test-driver :h2
-      (let [database   (lib.metadata/database (mt/metadata-provider))
-            discarded  (atom 0)]
+      (let [database          (lib.metadata/database (mt/metadata-provider))
+            canceled-stmt     (atom nil)
+            closed-at-discard (atom [])]
         ;; `with-redefs`, since a multimethod can't be proxied by `with-dynamic-fn-redefs`
-        (with-redefs [sql-jdbc.execute/cancel-statement!                (fn [_driver _stmt] true)
+        (with-redefs [sql-jdbc.execute/cancel-statement!                (fn [_driver stmt]
+                                                                          (reset! canceled-stmt stmt)
+                                                                          true)
                       sql-jdbc.execute/cancelation-poisons-connection? (constantly true)
-                      sql-jdbc.conn/discard-pooled-connection!          (fn [_conn] (swap! discarded inc))]
-          (testing "stopped early"
+                      sql-jdbc.conn/discard-pooled-connection!          (fn [_conn]
+                                                                          (swap! closed-at-discard conj
+                                                                                 (.isClosed ^Statement @canceled-stmt)))]
+          (testing "stopped with `reduced`"
             (is (= 4 (count (into [] (take 4) (sql-jdbc.execute/reducible-query database (venues-sql))))))
-            (is (= 1 @discarded)))
+            (is (= [true] @closed-at-discard)))
+          (testing "stopped with an exception"
+            (reset! closed-at-discard [])
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stop here"
+                                  (reduce (fn [_ _] (throw (ex-info "stop here" {})))
+                                          nil
+                                          (sql-jdbc.execute/reducible-query database (venues-sql)))))
+            (is (= [true] @closed-at-discard)))
           (testing "rows ran out"
-            (reset! discarded 0)
+            (reset! closed-at-discard [])
             (is (= 100 (count (into [] (sql-jdbc.execute/reducible-query database (venues-sql))))))
-            (is (zero? @discarded))))))))
+            (is (empty? @closed-at-discard))))))))
 
-(deftest reducible-query-leaves-caller-connection-alone-test
-  (testing "reducible-query does not cancel on a Connection that the caller owns when that would poison it"
+(deftest reducible-query-never-cancels-caller-connection-test
+  (testing "reducible-query never cancels on a Connection that the caller owns, whether or not canceling poisons it"
     (mt/test-driver :h2
-      (let [cancels (atom 0)]
-        (sql-jdbc.execute/do-with-connection-with-options
-         :h2 (mt/id) nil
-         (fn [^Connection conn]
-           (with-redefs [sql-jdbc.execute/cancel-statement!                (fn [_driver _stmt]
-                                                                             (swap! cancels inc)
-                                                                             true)
-                         sql-jdbc.execute/cancelation-poisons-connection? (constantly true)]
-             (is (= 4 (count (into [] (take 4) (sql-jdbc.execute/reducible-query {:engine :h2 :connection conn}
-                                                                                 (venues-sql))))))
-             (is (zero? @cancels)))))))))
+      (doseq [poisons? [true false]]
+        (testing (str "cancelation-poisons-connection? " poisons?)
+          (let [cancels (atom 0)]
+            (sql-jdbc.execute/do-with-connection-with-options
+             :h2 (mt/id) nil
+             (fn [^Connection conn]
+               (with-redefs [sql-jdbc.execute/cancel-statement!                (fn [_driver _stmt]
+                                                                                 (swap! cancels inc)
+                                                                                 true)
+                             sql-jdbc.execute/cancelation-poisons-connection? (constantly poisons?)]
+                 (is (= 4 (count (into [] (take 4) (sql-jdbc.execute/reducible-query {:engine :h2 :connection conn}
+                                                                                     (venues-sql))))))
+                 (is (zero? @cancels)))))))))))
 
 (deftest error-while-reading-rows-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
