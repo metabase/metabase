@@ -72,11 +72,11 @@ describe("DataAppListPage", () => {
     setup({ apps: [] });
 
     expect(
-      await screen.findByRole("heading", { name: "How to make a data app" }),
+      await screen.findByRole("heading", { name: "How to build a data app" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
-        name: "1. Install the Metabase CLI and log in",
+        name: "1. Install the Metabase CLI and log in:",
       }),
     ).toBeInTheDocument();
     expect(

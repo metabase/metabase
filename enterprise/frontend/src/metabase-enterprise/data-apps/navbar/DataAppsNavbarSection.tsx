@@ -12,6 +12,7 @@ import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
 
+import { getDataAppGuideTitle } from "../guide/DataAppGuideContent";
 import { useCrossOriginDataAppHref } from "../host/lib/get-cross-origin-data-app-href";
 import {
   useSimulatedDataApps,
@@ -55,12 +56,12 @@ export function DataAppsNavbarSection({
         aria-label={t`Data apps`}
         rightAction={
           isAdmin && dataApps.length > 0 ? (
-            <Tooltip label={t`How to make a data app`}>
+            <Tooltip label={getDataAppGuideTitle()}>
               <ActionIcon
                 component={ForwardRefLink}
                 to={Urls.dataAppsGuide()}
                 variant="subtle"
-                aria-label={t`How to make a data app`}
+                aria-label={getDataAppGuideTitle()}
                 onClick={onItemSelect}
               >
                 <Icon name="book_open" />

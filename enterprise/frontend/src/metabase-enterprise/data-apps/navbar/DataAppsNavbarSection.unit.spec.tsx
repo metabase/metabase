@@ -139,7 +139,7 @@ describe("DataAppsNavbarSection", () => {
       "/data-apps",
     );
     expect(
-      screen.queryByRole("link", { name: "How to make a data app" }),
+      screen.queryByRole("link", { name: "How to build a data app" }),
     ).not.toBeInTheDocument();
   });
 
@@ -153,7 +153,7 @@ describe("DataAppsNavbarSection", () => {
       await screen.findByRole("link", { name: /Gizmo/ }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "How to make a data app" }),
+      screen.getByRole("link", { name: "How to build a data app" }),
     ).toHaveAttribute("href", "/data-apps");
     expect(
       screen.queryByRole("link", { name: /Guide/ }),
@@ -170,7 +170,7 @@ describe("DataAppsNavbarSection", () => {
       await screen.findByRole("link", { name: /Gizmo/ }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: "How to make a data app" }),
+      screen.queryByRole("link", { name: "How to build a data app" }),
     ).not.toBeInTheDocument();
   });
 });

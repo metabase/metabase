@@ -19,7 +19,7 @@ const ADD_SKILL_COMMAND =
 const CLONE_COMMANDS =
   "git clone https://github.com/your-org/your-repo\ncd your-repo";
 
-export const getDataAppGuideTitle = () => t`How to make a data app`;
+export const getDataAppGuideTitle = () => t`How to build a data app`;
 
 const Heading = ({ children }: { children: ReactNode }) => (
   <Title order={2} fz="xl" mt="lg">
@@ -59,74 +59,68 @@ export function DataAppGuideContent() {
         bdrs="sm"
       />
       <Paragraph>
-        {t`Data apps are highly customizable interactive dashboards that your AI coding agent builds using your data in Metabase. Here's how to make one.`}
+        {t`A data app is a custom app, with its own pages and layout, that your AI coding agent builds on your Metabase data.`}
+      </Paragraph>
+      <Paragraph>
+        {t`Your agent builds the app on your computer and pushes it to a Git repository. Then Metabase pulls the app from that repository.`}
       </Paragraph>
 
       <Heading>{t`Set up your tools`}</Heading>
 
-      <Subheading>{t`1. Install the Metabase CLI and log in`}</Subheading>
+      <Subheading>{t`1. Install the Metabase CLI and log in:`}</Subheading>
       <Snippet
         code={`${INSTALL_CLI_COMMAND}\nmb auth login --url ${siteUrl}`}
       />
 
-      <Subheading>{t`2. Add the skill to your agent`}</Subheading>
+      <Subheading>
+        {t`2. Add the skill to your agent. For example, for Claude Code:`}
+      </Subheading>
       <Snippet code={ADD_SKILL_COMMAND} />
 
-      <Subheading>{t`3. Publish the tables your app needs`}</Subheading>
+      <Subheading>{t`3. Publish the tables that your app needs.`}</Subheading>
       <Paragraph>
-        {jt`An app can only read the tables and metrics in your ${(
-          <Link
-            key="semantic-layer"
-            className={CS.link}
-            to={Urls.dataStudioLibrary()}
-          >
-            {t`semantic layer`}
-          </Link>
-        )}.`}
+        {t`An app can read only the tables and metrics that you publish to your semantic layer. Your agent can publish what it needs.`}
       </Paragraph>
 
-      <Subheading>{t`4. Connect a Git repository`}</Subheading>
+      <Subheading>{t`4. Connect a Git repository.`}</Subheading>
       <Paragraph>
-        {jt`Metabase gets your app from a repository. Connect one in ${(
+        {jt`In ${(
           <Link
             key="remote-sync"
             className={CS.link}
             to={REMOTE_SYNC_SETTINGS_URL}
           >
-            {t`Remote sync settings`}
+            {t`Remote sync`}
           </Link>
-        )}, then clone it:`}
+        )}, connect a repository. Then clone the repository locally:`}
       </Paragraph>
       <Snippet code={CLONE_COMMANDS} />
 
       <Heading>{t`Build the app`}</Heading>
 
-      <Subheading>{t`5. Ask your agent`}</Subheading>
+      <Subheading>{t`5. Prompt your agent.`}</Subheading>
       <Paragraph>
-        {t`Start your agent in the clone, and describe the app:`}
+        {t`Start your agent in your local clone, and describe the app you want:`}
       </Paragraph>
       <Snippet
         code={t`Create a Metabase data app that shows our orders by month, and a table of the latest orders.`}
       />
       <Paragraph>
-        {t`The agent starts a preview on your computer. Ask for changes until the app looks right.`}
+        {t`The agent builds the app and opens a local preview in your browser. Ask for changes until the app looks right.`}
       </Paragraph>
 
-      <Subheading>{t`6. Ship it`}</Subheading>
-      <Snippet code={t`Ship the app to my Metabase.`} />
+      <Subheading>{t`6. Ship the app.`}</Subheading>
       <Paragraph>
-        {jt`Then open the app at ${(
-          <Code key="url">{`${siteUrl}${Urls.DATA_APP_ROOT_URL}/<slug>`}</Code>
+        {jt`Tell your agent "Ship the app to my Metabase." The agent pushes the app to your repository, then imports it into Metabase with remote sync. The agent gives you the app's URL: ${(
+          <Code key="url">{`${siteUrl}${Urls.DATA_APP_ROOT_URL}/<app-slug>`}</Code>
         )}.`}
       </Paragraph>
 
       <Heading>{t`Share the app`}</Heading>
 
-      <Subheading>{t`7. Add groups`}</Subheading>
+      <Subheading>{t`7. Add groups.`}</Subheading>
       <Paragraph>
-        {jt`Only admins can open the app until you add groups on its ${(
-          <strong key="permissions">{t`Permissions`}</strong>
-        )} tab in ${(
+        {jt`At first, only admins can open the app. To share the app, go to ${(
           <Link
             key="data-apps"
             className={CS.link}
@@ -134,14 +128,20 @@ export function DataAppGuideContent() {
           >
             {t`Data apps`}
           </Link>
-        )}.`}
+        )}, click your app, and add groups on the ${(
+          <strong key="permissions">{t`Permissions`}</strong>
+        )} tab. If ${(
+          <strong key="data-access">{t`Data access`}</strong>
+        )} shows ${(
+          <strong key="missing-tables">{t`Missing N tables`}</strong>
+        )}, give the group access to those tables.`}
       </Paragraph>
 
       {showMetabaseLinks && (
         <>
           <Heading>{t`Stuck?`}</Heading>
           <Paragraph>
-            {jt`Take a look at ${(
+            {jt`See ${(
               <ExternalLink key="docs" href={gettingStartedUrl}>
                 {t`Getting started with data apps`}
               </ExternalLink>
