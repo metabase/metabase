@@ -644,16 +644,20 @@
       (is (= [{"type" "oauth2" "scopes" ["agent:sql:run"]}]
              (get published "execute_sql"))))))
 
-(deftest json-string-object-arguments-test
-  (let [query {:stages  [{:aggregation [["count" {}]]
-                          :filters     [["=" {} ["field" {} 5] nil]]}]
-               :literal {:Value ["leave" "alone"]}}
-        calls (atom [])]
+(def ^:private object-probe-value
+  {:stages  [{:aggregation [["count" {}]]
+              :filters     [["=" {} ["field" {} 5] nil]]}]
+   :literal {:Value ["leave" "alone"]}})
+
+(defn- do-with-json-object-probe!
+  "Call `f` with an atom of arguments received by a temporary tool with opaque and typed object arguments."
+  [f]
+  (let [calls (atom [])]
     (v2.tu/do-with-temp-tool!
      {:name           "json_object_probe"
       :scope          "agent:query:run"
       :default-access :allowed
-      :description    "Echo arguments for the Copilot Studio regression."
+      :description    "Echo object arguments."
       :args           [:map {:closed true}
                        [:query [:map {:description "A structured query."}]]
                        [:label {:optional true} [:maybe :string]]
@@ -661,40 +665,69 @@
       :handler        (fn [args _]
                         (swap! calls conj args)
                         (common/success-content args args))}
-     (fn []
-       (testing "Copilot gets JSON text for free-form objects; typed records stay records"
-         (let [schema (->> (registry/list-tools {:json-string-objects? true})
-                           (some #(when (= "json_object_probe" (:name %)) (:inputSchema %))))]
-           (is (= [:query] (:required schema)))
-           (is (= "string" (get-in schema [:properties :query :type])))
-           (is (str/includes? (get-in schema [:properties :query :description]) "JSON"))
-           (is (= "object" (get-in schema [:properties :options :type])))))
-       (testing "other clients retain their schemas"
-         (doseq [[options expected] [[{} "object"]
-                                     [{:standard-input-schemas? true} "object"]]]
-           (is (= expected (->> (registry/list-tools options)
-                                (some #(when (= "json_object_probe" (:name %))
-                                         (get-in % [:inputSchema :properties :query :type]))))))))
-       (testing "objects and JSON text reach the same handler unchanged"
-         (doseq [value [query (json/encode query)]]
-           (is (= {:query query, :label "{not JSON}"}
-                  (get-in (registry/call-tool #{"agent:query:run"} nil "json_object_probe"
-                                              {:query value, :label "{not JSON}"})
-                          [:result :structuredContent])))))
-       (testing "invalid JSON and non-object JSON are caller errors, never handler inputs"
-         (reset! calls [])
-         (doseq [value ["{" "[]" "42" "null" "\"text\"" "{} {}" "{} trailing"]]
-           (let [outcome (registry/call-tool #{"agent:query:run"} nil "json_object_probe" {:query value})]
-             (is (true? (get-in outcome [:result :isError])))
-             (is (str/includes? (or (get-in outcome [:result :content 0 :text]) "") "query"))))
-         (is (empty? @calls)))
-       (testing "scope checks precede decoding, and typed records do not accept JSON text"
-         (is (= common/error-code-invalid-request
-                (get-in (registry/call-tool #{} nil "json_object_probe" {:query "{"}) [:error :code])))
-         (is (= common/error-code-invalid-params
-                (get-in (registry/call-tool #{"agent:query:run"} nil "json_object_probe"
-                                            {:query query, :options "{\"limit\":1}"})
-                        [:error :code]))))))))
+     #(f calls))))
+
+(deftest json-string-object-manifest-test
+  (do-with-json-object-probe!
+   (fn [_]
+     (let [schema (->> (registry/list-tools {:json-string-objects? true})
+                       (some #(when (= "json_object_probe" (:name %)) (:inputSchema %))))]
+       (is (= [:query] (:required schema)))
+       (is (= "string" (get-in schema [:properties :query :type])))
+       (is (str/includes? (get-in schema [:properties :query :description]) "JSON"))
+       (is (= "object" (get-in schema [:properties :options :type])))))))
+
+(deftest object-input-schemas-without-compatibility-test
+  (do-with-json-object-probe!
+   (fn [_]
+     (doseq [options [{} {:standard-input-schemas? true}]]
+       (is (= "object" (->> (registry/list-tools options)
+                            (some #(when (= "json_object_probe" (:name %))
+                                     (get-in % [:inputSchema :properties :query :type]))))))))))
+
+(deftest object-and-json-text-arguments-roundtrip-test
+  (do-with-json-object-probe!
+   (fn [_]
+     (doseq [value [object-probe-value (json/encode object-probe-value)]]
+       (is (= {:query object-probe-value, :label "{not JSON}"}
+              (get-in (registry/call-tool #{"agent:query:run"} nil "json_object_probe"
+                                          {:query value, :label "{not JSON}"})
+                      [:result :structuredContent])))))))
+
+(deftest json-object-arguments-reject-invalid-json-test
+  (do-with-json-object-probe!
+   (fn [calls]
+     (doseq [value ["{" "{} {}" "{} trailing"]]
+       (testing (pr-str value)
+         (let [outcome (registry/call-tool #{"agent:query:run"} nil "json_object_probe" {:query value})]
+           (is (true? (get-in outcome [:result :isError])))
+           (is (str/includes? (get-in outcome [:result :content 0 :text] "") "query")))))
+     (is (empty? @calls)))))
+
+(deftest json-object-arguments-reject-non-object-json-test
+  (do-with-json-object-probe!
+   (fn [calls]
+     (doseq [value ["[]" "42" "null" "\"text\""]]
+       (testing (pr-str value)
+         (is (true? (get-in (registry/call-tool #{"agent:query:run"} nil "json_object_probe" {:query value})
+                            [:result :isError])))))
+     (is (empty? @calls)))))
+
+(deftest object-arguments-check-scope-before-decoding-test
+  (do-with-json-object-probe!
+   (fn [calls]
+     (is (= common/error-code-invalid-request
+            (get-in (registry/call-tool #{} nil "json_object_probe" {:query "{"}) [:error :code])))
+     (is (empty? @calls)))))
+
+(deftest typed-object-arguments-reject-json-text-test
+  (do-with-json-object-probe!
+   (fn [calls]
+     (is (= common/error-code-invalid-params
+            (get-in (registry/call-tool #{"agent:query:run"} nil "json_object_probe"
+                                        {:query object-probe-value, :options "{\"limit\":1}"})
+                    [:error :code])))
+     (is (empty? @calls)))))
 
 (deftest copilot-numeric-array-results-test
   (let [payload {:rows [[18760]]}]
@@ -705,7 +738,7 @@
         (let [text (get-in (registry/call-tool #{"agent:content:read"} nil "test_echo" {} options)
                            [:result :content 0 :text])]
           (is (str/includes? text fragment))
-          (is (= payload (json/decode+kw (second (re-find #"(?s)<data boundary=\"[^\"]+\">\n(.*?)\n</data" text))))))))))
+          (is (= payload (json/decode+kw (v2.tu/strip-data-boundary text)))))))))
 
 (deftest json-string-object-schema-eligibility-test
   ;; Only opaque objects need the classic Copilot representation.
