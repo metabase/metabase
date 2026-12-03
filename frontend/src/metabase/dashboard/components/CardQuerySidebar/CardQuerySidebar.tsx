@@ -19,7 +19,7 @@ import type { DashboardCard, QuestionDashboardCard } from "metabase-types/api";
 
 import { useDashboardContext } from "../../context";
 import { getDashCardById } from "../../selectors";
-import { useDashboardMode } from "../DashboardMode";
+import { useDashboardMode, useIsNotebookCardBuilder } from "../DashboardMode";
 
 import { AddSeriesView } from "./AddSeriesView";
 import S from "./CardQuerySidebar.module.css";
@@ -29,6 +29,7 @@ import {
   ViewBar,
 } from "./CardSeriesEditor";
 import { DisplayTab, type StyleSection, isStyleSection } from "./DisplayTab";
+import { NotebookSeriesEditor } from "./NotebookSeriesEditor";
 import { LINKED_CARD_IDS_SETTING, applyCardDraft } from "./actions";
 import { type CardDraft, EMPTY_DRAFT, hasTimeBreakout } from "./card-draft";
 import { useRememberedCardDraft } from "./card-drafts";
@@ -93,6 +94,8 @@ function CardPanel({
   const isStyling = useDashboardMode() === "style";
   const isAdding = isAddingSeries && !isStyling;
   const isQuestionCard = isQuestionDashCard(dashcard);
+  const isNotebook = useIsNotebookCardBuilder();
+  const SeriesEditor = isNotebook ? NotebookSeriesEditor : CardSeriesEditor;
 
   const handleChange = (nextDraft: CardDraft) =>
     dispatch(applyCardDraft({ dashcardId: dashcard.id, draft: nextDraft }));
@@ -106,7 +109,7 @@ function CardPanel({
         onChange={handleChange}
       />
     ) : (
-      <CardSeriesEditor
+      <SeriesEditor
         draft={draft}
         colors={colors}
         onChange={handleChange}
@@ -151,7 +154,8 @@ function CardPanel({
           )}
         </ScrollArea>
       )}
-      {!isStyling && !isAdding && hasTimeBreakout(draft) && (
+      {/* the Notebook variant has these under its time grouping */}
+      {!isStyling && !isAdding && !isNotebook && hasTimeBreakout(draft) && (
         <ViewBar draft={draft} onChange={handleChange} />
       )}
     </Box>

@@ -10,5 +10,14 @@ import {
  */
 export function useIsCardBuilder() {
   const [layout] = usePrototypeSetting(VISUALIZATION_EDITOR_LAYOUT);
-  return layout === "card-builder";
+  return layout === "card-builder" || layout === "notebook";
+}
+
+/**
+ * PROTOTYPE: the "Notebook" variant: the card builder, with another look for
+ * the series and groupings of a card.
+ */
+export function useIsNotebookCardBuilder() {
+  const [layout] = usePrototypeSetting(VISUALIZATION_EDITOR_LAYOUT);
+  return layout === "notebook";
 }
