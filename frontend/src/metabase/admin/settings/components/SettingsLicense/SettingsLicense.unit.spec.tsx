@@ -21,7 +21,10 @@ describe("SettingsLicense", () => {
         .getByRole("link", { name: "Explore our paid plans" })
         .getAttribute("href") ?? "",
     );
-    expect(url.pathname).toBe("/upgrade");
+    expect(url.origin + url.pathname).toBe(
+      "https://store.staging.metabase.com/upgrade",
+    );
     expect(url.searchParams.get("utm_content")).toBe("license");
+    expect(url.searchParams.get("email")).toBe("user@metabase.test");
   });
 });
