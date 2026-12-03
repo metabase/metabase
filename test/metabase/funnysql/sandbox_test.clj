@@ -192,7 +192,7 @@
        {:select [:id], :from [:sbx_a], :for :update})
      (case (mdb/db-type)
        :postgres (are [query] (apply = (read-results! conn query))
-                   {:select [:id], :from [:public.sbx_a]})
+                   {:select [:id], :from [(keyword (str (.getSchema ^java.sql.Connection conn) ".sbx_a"))]})
        :mysql    nil
        :h2       (are [query] (apply = (read-results! conn query))
                    {:select [:id], :from [:public.sbx_a]}
