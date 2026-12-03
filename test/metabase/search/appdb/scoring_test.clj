@@ -18,6 +18,7 @@
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
@@ -719,6 +720,9 @@
                                                  :offset               1})]
             (testing "The query returns the candidate window, independent of the requested page"
               (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
+            (testing "The database query itself applies the cap"
+              (is (= 3 (count (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
+                                                            (scoring/scorers ctx {}))))))
             (testing "The cap does not affect a later query on the same connection"
               (is (= 4 (count (t2/query {:select [:model_id]
                                          :from   [(search.index/active-table)]
@@ -733,7 +737,9 @@
                 (is (empty? (:data response)))))
             (testing "The raw candidate cap can be zero"
               (binding [search.config/*db-max-results* 0]
-                (is (empty? (search.engine/results ctx)))))))))))
+                (is (empty? (search.engine/results ctx)))
+                (is (empty? (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
+                                                          (scoring/scorers ctx {}))))))))))))
 
 (deftest candidate-window-precedes-post-query-permissions-test
   (search.tu/with-temp-index-table
