@@ -25,7 +25,8 @@
    [metabase.util.malli :as mu]
    [toucan2.core :as t2])
   (:import
-   (java.time Instant LocalDateTime OffsetDateTime ZoneOffset)))
+   (java.time Instant LocalDateTime OffsetDateTime ZoneOffset)
+   (java.time.temporal ChronoUnit Temporal)))
 
 (set! *warn-on-reflection* true)
 
@@ -306,13 +307,15 @@
      surfaces as the unique-constraint violation from the insert.
 
   Returns `{:assistant-msg-id <pk> :assistant-external-id <uuid-str> :user-external-id <uuid-str>
-  :assistant-created-at <the placeholder's created_at>}`."
+  :assistant-created-at <the placeholder's created_at> :turn-timer <timer>}`. `:turn-timer` starts
+  with the turn; [[turn-elapsed-ms]] reads it."
   [conversation-id profile-id user-message
    & {:keys [hostname pii-info
              channel-id slack-msg-id slack-team-id slack-thread-ts
              user-id ai-proxy? delete-message-ids
              user-external-id assistant-external-id]}]
-  (let [;; Originator: explicit `:user-id` wins; otherwise fall back to the
+  (let [turn-timer             (u/start-timer)
+        ;; Originator: explicit `:user-id` wins; otherwise fall back to the
         ;; auth-bound dynamic. Used for both the conversation `user_id` (on
         ;; first insert) and the user-message row's `user_id`.
         originator-id          (or user-id api/*current-user-id*)
@@ -367,7 +370,8 @@
         {:assistant-msg-id      (:id row)
          :assistant-external-id assistant-external-id
          :user-external-id      user-external-id
-         :assistant-created-at  (:created_at row)}))))
+         :assistant-created-at  (:created_at row)
+         :turn-timer            turn-timer}))))
 
 (defn retry-turn!
   "Regenerate the response for `retry-message-external-id`, the conversation's last live
@@ -380,9 +384,10 @@
   placeholder; minted server-side when omitted.
 
   Returns `{:assistant-msg-id <pk> :assistant-external-id <uuid-str> :user-external-id <uuid-str>
-  :assistant-created-at <the placeholder's created_at>}`."
+  :assistant-created-at <the placeholder's created_at> :turn-timer <timer>}`, as [[start-turn!]] does."
   [conversation-id profile-id retry-message-external-id & {:keys [assistant-external-id delete-message-ids]}]
-  (let [ai-proxy?             (llm.provider/managed-model-ref? (metabot.settings/llm-metabot-provider))
+  (let [turn-timer            (u/start-timer)
+        ai-proxy?             (llm.provider/managed-model-ref? (metabot.settings/llm-metabot-provider))
         assistant-external-id (or assistant-external-id (str (random-uuid)))]
     (analytics/inc! :metabase-metabot/turn-started
                     {:profile-id (or profile-id "unknown")})
@@ -393,7 +398,24 @@
         {:assistant-msg-id      (:id row)
          :assistant-external-id assistant-external-id
          :user-external-id      retry-message-external-id
-         :assistant-created-at  (:created_at row)}))))
+         :assistant-created-at  (:created_at row)
+         :turn-timer            turn-timer}))))
+
+(defn turn-elapsed-ms
+  "How long a turn has run, in whole milliseconds: the time since `turn-timer`, which [[start-turn!]] or
+  [[retry-turn!]] returned. This server's monotonic clock gives both ends, so a difference between the clock of
+  the app database and the clock of this server has no part in the number. Nil with no timer."
+  [turn-timer]
+  (when turn-timer
+    (long (u/since-ms turn-timer))))
+
+(defn- turn-finished-at
+  "The `finished_at` of a reply whose row has `created-at` as its `created_at` and that took `elapsed-ms`:
+  `created-at` plus `elapsed-ms`, as the type of `created-at`. `finished_at` is then a time of the app database's
+  clock, as `created_at` is, and [[elapsed-ms]] of the row is `elapsed-ms`. Nil when either is missing."
+  [created-at elapsed-ms]
+  (when (and elapsed-ms (instance? Temporal created-at))
+    (.plus ^Temporal created-at (long elapsed-ms) ChronoUnit/MILLIS)))
 
 ;;; ---------------------------------------- Conversation state ----------------------------------------
 
@@ -435,9 +457,9 @@
   is captured into the `error` column via the `:error` kwarg; why the turn
   stopped early, if it did, is derived from those same parts into the
   `finish_reason` column, and whether a `length` stop filled the context window
-  into `context_window_full`. `finished_at` gets `:finished-at`, or else the time of this call, which
-  is when the agent loop ended, and the turn's LLM call and tool call records that are still open are
-  set to `aborted` (see [[metabase.metabot.call-records]]).
+  into `context_window_full`. `finished_at` gets `:created-at` plus `:elapsed-ms`, or else the time of
+  this call, which is when the agent loop ended, and the turn's LLM call and tool call records that are
+  still open are set to `aborted` (see [[metabase.metabot.call-records]]).
 
   Keyword args:
   - `:profile-id` — same value passed to [[start-turn!]]; tags the
@@ -463,18 +485,22 @@
      the user's message. They are stored before the first `step-start`, after the
      `<context>` part, so that [[history]] replays them at the same position (see
      [[replayed-skill-preloads]]).
-  - `:finished-at` — when the agent loop ended. A caller that told the client how long the turn took
-     passes the time it measured to, so [[elapsed-ms]] of the stored row gives the client the same
-     number again."
+  - `:created-at`, `:elapsed-ms` — the `created_at` of the row, as [[start-turn!]] returned it, and how
+     long the turn took, from [[turn-elapsed-ms]]. `finished_at` is their sum, so that one clock, this
+     server's, measures the reply's duration, and [[elapsed-ms]] of the stored row gives `:elapsed-ms`
+     again. With either missing, `finished_at` is this server's time now, and the duration then holds
+     the difference between the two clocks."
   [assistant-msg-id parts
    & {:keys [profile-id finished? error slack-msg-id channel-id turn-state context-window-tokens context-block
-             full-context? preload-parts finished-at]
+             full-context? preload-parts created-at elapsed-ms]
       :or   {finished? true}}]
   (let [turn-state     (not-empty turn-state)
         usage          (extract-usage parts)
         context-tokens (extract-context-tokens parts)
         finish-reason  (self.core/parts->incomplete-finish-reason parts)
-        finished-at    (or finished-at (OffsetDateTime/now))
+        ;; This server's time. The open call records end at it, because this server stamped their starts.
+        now            (OffsetDateTime/now)
+        finished-at    (or (turn-finished-at created-at elapsed-ms) now)
         ;; used-table extraction needs the raw internal parts before conversion trims
         ;; tool outputs, so it can see keys the stored format discards, e.g. `:transform`
         kept-parts     (->> parts
@@ -488,7 +514,7 @@
                         (u/string-byte-count (json/encode content)))
     ;; Before the message UPDATE, so a reader that sees `finished_at` set on the message sees no open record that this
     ;; turn will still close here. A tool that is still running writes its own end later, over `aborted`.
-    (call-records/abort-open-calls! assistant-msg-id finished-at)
+    (call-records/abort-open-calls! assistant-msg-id now)
     (metabot-message/update-metabot-messages! [(cond-> {:id             assistant-msg-id
                                                         :data           content
                                                         :data_version   schema.v2/current-data-version
@@ -917,7 +943,9 @@
 (defn elapsed-ms
   "How long the server worked on a reply, in milliseconds: from `created-at`, the `created_at` of its
   MetabotMessage, which [[start-turn!]] stamps, to `finished-at`, its `finished_at`. Nil when either is
-  missing. Never negative: `created_at` is the app database's time and `finished_at` is this server's.
+  missing. [[finalize-assistant-turn!]] stores `finished_at` as `created_at` plus the time this server
+  measured, so this is that time. Never negative: on a row from before that, and on one finalized with
+  no measured time, `created_at` is the app database's time and `finished_at` is this server's.
 
   The live stream sends this number as `finish.messageMetadata.elapsedMs`, and a reply read back from the
   app database gets it as `elapsedMs`."
