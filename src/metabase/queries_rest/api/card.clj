@@ -489,7 +489,7 @@
    [:size                   {:optional true} [:maybe [:map {:closed true}
                                                       [:size_x ms/PositiveInt]
                                                       [:size_y ms/PositiveInt]]]]
-   [:product_analysis       {:optional true} [:maybe {:decode/api u/kebab-keys}
+   [:product_analysis       {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
                                               ::lib.schema/product-analysis]]
    [:source_card_id         {:optional true} [:maybe ms/PositiveInt]]])
 
@@ -618,7 +618,7 @@
    [:cache_ttl              {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_id           {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]
-   [:product_analysis {:optional true} [:maybe {:decode/api u/kebab-keys}
+   [:product_analysis {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
                                         ::lib.schema/product-analysis]]])
 
 (defn- populate-collection-id

@@ -6716,9 +6716,9 @@
                       response (mt/user-http-request :crowberto :put 200
                                                      (str "card/" (:id response)) card2)
                       db-card3 (t2/select-one :model/Card :id id)]
-                  (is (=? ["expression" {:effective-type "type/Boolean"} "something"]
+                  (is (=? ["expression" {:effective-type "type/Boolean"} "habit.active"]
                           (-> (:dataset_query response) :stages first :filters second)))
-                  (is (=? [:expression {:effective-type :type/Boolean} "something"]
+                  (is (=? [:expression {:effective-type :type/Boolean} "habit.active"]
                           (-> (:dataset_query db-card3) :stages first :filters second)))))))
           (testing "creating a bogus card"
             (mt/user-http-request :rasta :post 400 "card"

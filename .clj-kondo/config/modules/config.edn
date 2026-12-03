@@ -2484,6 +2484,7 @@
            lib
            lib.analysis
            lib.be
+           lib.metadata
            lib.schema
            models
            parameters
