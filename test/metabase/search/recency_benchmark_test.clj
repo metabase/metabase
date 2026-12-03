@@ -77,10 +77,13 @@
         db-type        (mdb/db-type)
         explain-prefix (case db-type
                          :postgres "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
-                         :mysql "EXPLAIN FORMAT=JSON ")
+                         :mysql "EXPLAIN FORMAT=JSON "
+                         :h2 "EXPLAIN ")
         raw            (val (first (first (t2/query (into [(str explain-prefix sql)] params)))))
-        decoded        (json/decode+kw (str raw))
-        plan           (if (= :postgres db-type) (first decoded) decoded)]
+        plan           (case db-type
+                         :h2 {:plan (str raw)}
+                         :postgres (first (json/decode+kw (str raw)))
+                         :mysql (json/decode+kw (str raw)))]
     (spit file (json/encode plan))
     (cond-> {:plan-file (str file)}
       (= :postgres db-type) (assoc :execution-ms (get plan (keyword "Execution Time"))))))
@@ -166,7 +169,7 @@
                   :view_count (mod i 101))))))
 
 (defn benchmark!
-  "Compare appdb searches against `base-ref` on a PostgreSQL or MySQL test app DB.
+  "Compare appdb searches against `base-ref` on a test app DB.
   Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results.
   Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false.
   MySQL samples use a fixed session clock."
@@ -177,7 +180,7 @@
            analyze?   true}}]
   (assert (and base-ref (<= 20 cards) (pos? repeats)))
   (mt/initialize-if-needed! :db :test-users)
-  (assert (contains? #{:postgres :mysql} (mdb/db-type)))
+  (assert (contains? #{:postgres :mysql :h2} (mdb/db-type)))
   (let [analyze? (and analyze? (= :postgres (mdb/db-type)))]
     (io/make-parents (io/file output-dir "results.edn"))
     (mu/disable-enforcement
