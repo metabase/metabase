@@ -31,8 +31,7 @@ select
     b.transform_target,
     b.unique_table_helper,
     b.updated_at,
-    b.view_count,
-    case when u.visibility_type_set then u.visibility_type else b.visibility_type end as visibility_type
+    b.view_count
 from metabase_table b
 cross join remote_sync_worktree w
 left join metabase_table_user_settings u on u.table_id = b.id and u.worktree_id = w.id;
