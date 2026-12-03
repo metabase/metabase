@@ -84,16 +84,19 @@
           (analytics/observe! :metabase-sync/catalog-read-duration-ms labels (u/since-ms timer)))))))
 
 (mu/defn db-metadata :- i/DatabaseMetadata
-  "Get basic Metadata about a `database` and its Tables. Doesn't include information about the Fields."
+  "Get basic Metadata about a `database` and its Tables. Doesn't include information about the Fields.
+
+  Not a [[do-catalog-read]]: `:tables` can be a reducible that the sync-tables step reads while it writes, so the time
+  of this call is not the time of the read."
   [database :- i/DatabaseInstance]
   (log-if-error "db-metadata"
     (let [driver (driver.u/database->driver database)]
-      (do-catalog-read driver "describe-database" {:db/id (:id database)}
-                       #(driver/describe-database driver database)))))
+      (driver/describe-database driver database))))
 
 (defn searches-nested-fields?
-  "Whether [[include-nested-fields-for-table]] searches the tables of `database` for nested field columns."
-  [database]
+  "Whether [[include-nested-fields-for-table]] searches a table of `database` whose columns are `_fields` for nested
+  field columns. Callers that count the searches use this, so that the count and the searches agree."
+  [database _fields]
   (driver.u/supports? (driver.u/database->driver database) :nested-field-columns database))
 
 (defn include-nested-fields-for-table
@@ -105,7 +108,7 @@
      (fn [{effective-schema :schema effective-name :name}]
        (let [effective-table (assoc table :schema effective-schema :name effective-name)]
          (cond-> fields
-           (searches-nested-fields? database)
+           (searches-nested-fields? database fields)
            (set/union (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
                                        #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
 
