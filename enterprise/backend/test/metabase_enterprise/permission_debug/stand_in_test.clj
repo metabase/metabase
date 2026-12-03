@@ -7,7 +7,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
-   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.session.core :as session]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
@@ -213,36 +212,6 @@
                (map #(select-keys % [:user_id :model])
                     (t2/select :model/AuditLog :topic :permission-preview-start :model_id group-id))))))))
 
-(deftest tenant-group-stand-in-test
-  (mt/with-temporary-setting-values [use-tenants true]
-    (mt/with-temp [:model/Tenant {big-tenant-id :id} {:name "Big tenant" :slug "big-tenant"}
-                   :model/Tenant {small-tenant-id :id} {:name "Small tenant" :slug "small-tenant"}
-                   :model/PermissionsGroup {group-id :id} {:is_tenant_group true}
-                   :model/User {first-member :id} {:tenant_id big-tenant-id}
-                   :model/User {second-member :id} {:tenant_id big-tenant-id}
-                   :model/User {third-member :id} {:tenant_id small-tenant-id}]
-      (let [session-key (admin-session-key)]
-        (try
-          (testing "a tenant group with no member has no tenant to preview in"
-            (is (= "This tenant group can't be previewed until it has at least one user."
-                   (start-group-preview! session-key group-id nil 400))))
-          (doseq [member [first-member second-member third-member]]
-            (perms-group-membership/add-users-to-groups! [{:user member :group group-id}]))
-          (let [stand-in (stand-in-of (:id (start-group-preview! session-key group-id nil)))]
-            (testing "the stand-in joins its members' most common tenant"
-              (is (= big-tenant-id (:tenant_id stand-in))))
-            (testing "and is in the group and All tenant users only"
-              (is (= #{group-id (:id (perms/all-external-users-group))}
-                     (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id (:id stand-in)))))
-            (testing "when the members change, the reused stand-in follows the most common tenant"
-              (perms-group-membership/remove-users-from-groups! [first-member] [group-id])
-              (perms-group-membership/remove-users-from-groups! [second-member] [group-id])
-              (let [later (stand-in-of (:id (start-group-preview! session-key group-id nil)))]
-                (is (= [(:id stand-in) small-tenant-id] [(:id later) (:tenant_id later)])))))
-          ;; a tenant can't be deleted while its stand-in belongs to it, which the temp tenants do first
-          (finally
-            (t2/delete! :model/User :type :permission-preview)))))))
-
 (deftest group-preview-refusals-test
   (let [session-key (admin-session-key)
         refusal     (fn [body]
@@ -251,12 +220,11 @@
       (is (= "Admins can't be previewed: they see everything."
              (refusal {:group_id (:id (perms/admin-group))})))
       (is (not (t2/exists? :model/User :type :permission-preview :is_superuser true))))
-    (testing "All tenant users is refused: a tenant is previewed through its users"
+    (testing "All tenant users and any other tenant group are refused: a tenant is previewed through its users"
       (is (= "Preview a tenant through one of its users."
-             (refusal {:group_id (:id (perms/all-external-users-group))}))))
-    (testing "a tenant group is refused while tenants are off"
+             (refusal {:group_id (:id (perms/all-external-users-group))})))
       (mt/with-temp [:model/PermissionsGroup {group-id :id} {:is_tenant_group true}]
-        (is (= "Tenants are off, so a tenant group can't be previewed."
+        (is (= "Preview a tenant through one of its users."
                (refusal {:group_id group-id})))))
     (testing "a group that doesn't exist is a 404"
       (start-group-preview! session-key Integer/MAX_VALUE nil 404))

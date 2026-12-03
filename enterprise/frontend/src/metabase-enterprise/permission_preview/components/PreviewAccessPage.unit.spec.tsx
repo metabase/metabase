@@ -239,7 +239,7 @@ describe("PreviewAccessPage", () => {
       screen.getByRole("button", { name: "How it works: group preview" }),
     );
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "A stand-in, not a real userIn Sales and All Users only. Where a rule reads an attribute, it uses the value you pick.Real members may see more through their other groups.",
+      "A stand-in, not a real userIn this group and All internal users only. Where a rule reads an attribute, it uses the value you pick.Real members may see more through their other groups.",
     );
 
     await userEvent.click(screen.getByRole("radio", { name: "User" }));

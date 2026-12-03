@@ -2,22 +2,10 @@ import { useMedia } from "react-use";
 import { t } from "ttag";
 
 import { Icon, Stack, Text, Tooltip, UnstyledButton } from "metabase/ui";
-import type { GroupInfo } from "metabase-types/api";
-
-import { formatList } from "../utils/format-list";
-import { useMagicGroup } from "../utils/use-magic-group";
-
-interface GroupPreviewInfoProps {
-  group: GroupInfo;
-}
 
 /** What a group preview is, on hover or focus: it runs as a stand-in member. */
-export function GroupPreviewInfo({ group }: GroupPreviewInfoProps) {
-  const magicGroup = useMagicGroup(group);
+export function GroupPreviewInfo() {
   const isWide = useMedia("(min-width: 80rem)");
-  const groupNames = formatList([
-    ...new Set([group.name, magicGroup?.name ?? group.name]),
-  ]);
 
   return (
     <Tooltip
@@ -29,7 +17,7 @@ export function GroupPreviewInfo({ group }: GroupPreviewInfoProps) {
         <Stack gap="xs" py="xs">
           <Text fw="bold" c="inherit">{t`A stand-in, not a real user`}</Text>
           <Text c="inherit">
-            {t`In ${groupNames} only.`}{" "}
+            {t`In this group and All internal users only.`}{" "}
             {t`Where a rule reads an attribute, it uses the value you pick.`}
           </Text>
           <Text c="inherit">{t`Real members may see more through their other groups.`}</Text>
