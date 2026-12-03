@@ -2933,7 +2933,12 @@
 
 (deftest http-parameter-coverage-test
   (let [context-keys (set (map first (drop 2 search.config/SearchContext)))
-        vector-keys #{:strategy :ef-search :max-scan-tuples :explain? :force-index? :allow-missing-index?}]
+        vector-keys  #{:allow-missing-index?
+                       :ef-search
+                       :explain?
+                       :force-index?
+                       :max-scan-tuples
+                       :strategy}]
     (doseq [[param] (drop 2 @#'search.api/search-debug-request-schema)]
       (testing (str param)
         (if (@#'search.api/http-only-params param)

@@ -151,20 +151,20 @@
       (mt/as-admin
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (testing "Filter for cards only"
-            (let [card-results (semantic.tu/query-index {:search-string "avian"
-                                                         :models        ["card"]})
+            (let [card-results     (semantic.tu/query-index {:search-string "avian"
+                                                             :models        ["card"]})
                   filtered-results (semantic.tu/filter-for-mock-embeddings card-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(= "card" (:model %)) card-results))))
           (testing "Filter for dashboards only"
             (let [dashboard-results (semantic.tu/query-index {:search-string "marine mammal"
                                                               :models        ["dashboard"]})
-                  filtered-results (semantic.tu/filter-for-mock-embeddings dashboard-results)]
+                  filtered-results  (semantic.tu/filter-for-mock-embeddings dashboard-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(= "dashboard" (:model %)) dashboard-results))))
           (testing "Filter for multiple model types"
-            (let [mixed-results (semantic.tu/query-index {:search-string "predator"
-                                                          :models        ["card" "dashboard"]})
+            (let [mixed-results    (semantic.tu/query-index {:search-string "predator"
+                                                             :models        ["card" "dashboard"]})
                   filtered-results (semantic.tu/filter-for-mock-embeddings mixed-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(contains? #{"card" "dashboard"} (:model %)) mixed-results)))))))))
@@ -197,12 +197,14 @@
           (testing "Filter by single creator"
             (let [crowberto-results (semantic.tu/query-index {:search-string "aquatic"
                                                               :filters       {:creator-id [(mt/user->id :crowberto)]}})
-                  filtered-results (semantic.tu/filter-for-mock-embeddings crowberto-results)]
+                  filtered-results  (semantic.tu/filter-for-mock-embeddings crowberto-results)]
               (is (pos? (count filtered-results)))
               (is (every? #(= (mt/user->id :crowberto) (:creator_id %)) crowberto-results))))
           (testing "Filter by multiple creators"
             (let [multi-creator-results (semantic.tu/query-index {:search-string "endangered species"
-                                                                  :filters       {:creator-id [(mt/user->id :crowberto) (mt/user->id :rasta)]}})]
+                                                                  :filters
+                                                                  {:creator-id [(mt/user->id :crowberto)
+                                                                                (mt/user->id :rasta)]}})]
               (is (pos? (count multi-creator-results)))
               (is (every? #(contains? #{(mt/user->id :crowberto) (mt/user->id :rasta)} (:creator_id %)) multi-creator-results)))))))))
 
@@ -244,7 +246,9 @@
                   (let [results (q {:search-string "Antarctic wildlife"
                                     :models        ["dashboard"]
                                     :archived?     true
-                                    :filters       {:creator-id [(mt/user->id :crowberto) (mt/user->id :rasta)]}})
+                                    :filters
+                                    {:creator-id [(mt/user->id :crowberto)
+                                                  (mt/user->id :rasta)]}})
                         filtered-results (semantic.tu/filter-for-mock-embeddings results)]
                     (is (pos? (count filtered-results)))
                     (is (every? #(and (= "dashboard" (:model %))

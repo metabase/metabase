@@ -1,14 +1,7 @@
 (ns metabase.search.in-place.filter
-  "Namespace that defines the filters that are applied to the search results.
-
-  There are required filters and optional filters.
-  Archived is an required filters and is always applied, the reason because by default we want to hide archived/inactive entities.
-
-  But there are OPTIONAL FILTERS like :creator-id, :created-at, when these filters are provided, the results will return only
-  results of models that have these filters.
-
-  The multi method for optional filters should have the default implementation to throw for unsupported models, and then each model
-  that supports the filter should define its own method for the filter."
+  "Build in-place search predicates for each searchable model.
+  Every search applies the archive predicate.
+  Optional filters restrict results to models that implement them."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -134,7 +127,7 @@
   (throw (ex-info (format "%s filter for %s is not supported" filter model) {:filter filter :model model})))
 
 ;; Created by filters
-(defn- default-created-by-filter-clause
+(defn- creator-filter-clause
   [model creator-ids]
   (if (= 1 (count creator-ids))
     [:= (search.config/column-with-model-alias model :creator_id) (first creator-ids)]
@@ -143,7 +136,7 @@
 (doseq [model ["card" "dataset" "metric" "dashboard" "action" "document" "measure" "segment" "exploration"]]
   (defmethod build-optional-filter-query [:creator-id model]
     [_filter model query creator-ids]
-    (sql.helpers/where query (default-created-by-filter-clause model creator-ids))))
+    (sql.helpers/where query (creator-filter-clause model creator-ids))))
 
 (doseq [model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
   (defmethod build-optional-filter-query [:id model]
@@ -347,12 +340,8 @@
     ;; These models don't have collection_id, so they never match
     (sql.helpers/where query false-clause)))
 
-(defn- feature->supported-models
-  "Return A map of filter to its support models.
-
-  E.g: {:creator-id #{\"card\" \"dataset\" \"dashboard\" \"action\"}}
-
-  This is function instead of a def so that optional-filter-clause can be defined anywhere in the codebase."
+(defn- supported-filter-models
+  "The in-place models that implement each optional filter."
   []
   (-> (merge
        ;; models support search-native-query if there are additional columns to search when the `search-native-query`
@@ -377,13 +366,13 @@
 (defn search-context->applicable-models
   "Restrict in-place models to those supporting the requested registry filters."
   [search-context]
-  (let [supported (feature->supported-models)
-        values (dissoc (search.filter/filter-values search-context) :archived :id :database-id)
-        models (into #{} (filter #(search.filter/visible-to? search-context (search.spec/search-model-spec %)))
-                     (:models search-context))
-        models (if (and (:is-superuser? search-context) (seq (:enabled-transform-source-types search-context)))
-                 models
-                 (disj models "transform"))]
+  (let [supported (supported-filter-models)
+        values    (dissoc (search.filter/filter-values search-context) :archived :id :database-id)
+        models    (into #{} (filter #(search.filter/visible-to? search-context (search.spec/search-model-spec %)))
+                        (:models search-context))
+        models    (if (and (:is-superuser? search-context) (seq (:enabled-transform-source-types search-context)))
+                    models
+                    (disj models "transform"))]
     (reduce (fn [models k] (set/intersection models (get supported k #{}))) models (keys values))))
 
 (mu/defn build-filters :- :map
@@ -401,7 +390,9 @@
                 (some? archived?)
                 (sql.helpers/where (archived-clause model archived?))
                 (= "table" model)
-                (sql.helpers/where [:not [:= (search.config/column-with-model-alias "table" :db_id) audit/audit-db-id]]))]
+                (sql.helpers/where
+                 [:not [:= (search.config/column-with-model-alias "table" :db_id)
+                        audit/audit-db-id]]))]
     (reduce-kv (fn [query k value] (build-optional-filter-query k model query value))
                query
                (dissoc (:filters search-context) :database-id))))

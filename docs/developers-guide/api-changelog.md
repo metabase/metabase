@@ -7,7 +7,7 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
-- Search endpoints no longer accept `model_ancestors` or add `collection_effective_ancestors` to model results.
+- Search endpoints no longer accept `model_ancestors` or add `collection.effective_ancestors` to model results.
 
 - The search parameter `ids` is deprecated. It and `display_type` remain supported while usage is measured before
   a future removal release.

@@ -40,18 +40,16 @@
         (:attrs spec)))
 
 (defn search-context->applicable-models
-  "Returns a set of models that are applicable given the search context.
-
-  If the context has optional filters, the models will be restricted for the set of supported models only."
+  "Search models visible to the user that support every active filter."
   [search-ctx]
-  (let [values (filter-values search-ctx)
+  (let [values   (filter-values search-ctx)
         required (keys (dissoc (if (:archived values) values (dissoc values :archived)) :curated :id))
-        models (into #{}
-                     (filter (fn [model]
-                               (let [spec (search.spec/search-model-spec model)]
-                                 (and (visible-to? search-ctx spec)
-                                      (every? (spec-supported-attr-keys spec) required)))))
-                     (:models search-ctx))]
+        models   (into #{}
+                       (filter (fn [model]
+                                 (let [spec (search.spec/search-model-spec model)]
+                                   (and (visible-to? search-ctx spec)
+                                        (every? (spec-supported-attr-keys spec) required)))))
+                       (:models search-ctx))]
     (if (:curated values)
       (set/intersection models search.config/curated-search-models)
       models)))

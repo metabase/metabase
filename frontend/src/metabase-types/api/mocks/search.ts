@@ -11,13 +11,8 @@ import { createMockCollection } from "./collection";
 export const createMockSearchResult = (
   options: Partial<SearchResult> = {},
 ): SearchResult => {
-  const collection =
-    options.collection === null
-      ? null
-      : _.omit(
-          options.collection ?? createMockCollection(),
-          "effective_ancestors",
-        );
+  const collection = createMockCollection(options.collection);
+  delete collection.effective_ancestors;
 
   return {
     id: 1,

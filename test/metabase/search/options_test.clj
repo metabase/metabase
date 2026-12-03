@@ -64,13 +64,13 @@
   [thunk]
   (search.tu/with-appdb-search-if-available-otherwise-legacy
     (binding [search.ingestion/*force-sync* true]
-      (let [search-term (mt/random-name)
-            query-term (mt/random-name)
-            first-date #t "2023-05-04T10:30Z[UTC]"
-            second-date (t/plus first-date (t/days 1))
-            creator (mt/user->id :rasta)
+      (let [search-term   (mt/random-name)
+            query-term    (mt/random-name)
+            first-date    #t "2023-05-04T10:30Z[UTC]"
+            second-date   (t/plus first-date (t/days 1))
+            creator       (mt/user->id :rasta)
             other-creator (mt/user->id :crowberto)
-            db-id (mt/id)]
+            db-id         (mt/id)]
         (mt/with-temp [:model/Database {other-db-id :id} {}
                        :model/Collection {collection-id :id} {}
                        :model/Collection {other-collection-id :id} {}
@@ -90,7 +90,8 @@
                                                     :updated_at    second-date
                                                     :display       :bar
                                                     :dataset_query (lib/native-query
-                                                                    (lib-be/application-database-metadata-provider other-db-id)
+                                                                    (lib-be/application-database-metadata-provider
+                                                                     other-db-id)
                                                                     "select 2")}
                        :model/Card {archived-id :id} {:name search-term}]
           (mt/user-http-request :crowberto :put 200 (str "card/" archived-id) {:archived true})
@@ -118,7 +119,8 @@
                            :display-type   {:value #{"table"}, :expected #{first-id}}}]
                 (thunk
                  {:cases          cases
-                  :base           (assoc params :current-user-id other-creator :search-string search-term :models #{"card"})
+                  :base
+                  (assoc params :current-user-id other-creator :search-string search-term :models #{"card"})
                   :boundary-cases (for [k [:created-at :last-edited-at]
                                         value ["2023-05-04~" "2023-05-04T10:30:00~"]]
                                     [[k value] {:options {:filters {k value}}, :expected #{second-id}}])
@@ -165,6 +167,11 @@
                                     :name             search-term
                                     :native-content   "select 3"}]})))))))))
 
+(defn filter-options
+  "Search options for one case from the shared filter fixture."
+  [filter-key {:keys [value options]}]
+  (or options {:filters {filter-key value}}))
+
 (deftest registered-filters-narrow-results-test
   (do-with-filter-fixture!
    (fn [{:keys [cases boundary-cases base rows]}]
@@ -176,9 +183,9 @@
                                :data (map :id) set))]
          (is (= (into #{} (comp (remove :archived) (map (comp parse-long :model_id))) rows)
                 (run-search {})))
-         (doseq [[filter-key {:keys [value options expected]}] (concat cases boundary-cases)]
+         (doseq [[filter-key {:keys [expected], :as filter-case}] (concat cases boundary-cases)]
            (testing (str engine " " filter-key)
-             (is (= expected (run-search (or options {:filters {filter-key value}})))))))))))
+             (is (= expected (run-search (filter-options filter-key filter-case)))))))))))
 
 (deftest database-filter-scopes-tables-test
   (search.tu/with-appdb-search-if-available-otherwise-legacy

@@ -36,6 +36,7 @@
   - The sawtooth pattern seen in bench-ingestion-profile! output is expected and correct for
     streaming pipelines. A flat or gently-rising post-GC floor is the sign that streaming works."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [dev.add-load :as add-load]
    [metabase.api.common :as api]
@@ -1135,7 +1136,7 @@
          pid    (first (str/split pid #"@"))
          ^Process result (-> (Runtime/getRuntime)
                              (.exec ^"[Ljava.lang.String;" (into-array String ["jcmd" pid "GC.class_histogram"])))]
-     (with-open [rdr (clojure.java.io/reader (.getInputStream result))]
+     (with-open [rdr (io/reader (.getInputStream result))]
        (let [lines (vec (line-seq rdr))
              ;; Skip header lines (first 3), take top N
              data-lines (take n (drop 3 lines))]

@@ -103,7 +103,7 @@
 (defn serialize
   "Massage the raw result from the DB and match data into something more useful for the client"
   [{:as result :keys [all-scores relevant-scores name display_name collection_id collection_name
-                      collection_authority_level collection_type collection_effective_ancestors effective_parent
+                      collection_authority_level collection_type effective_parent
                       archived_directly model]}]
   (let [matching-columns    (into #{} (keep :column relevant-scores))
         match-context-thunk (some :match-context-thunk relevant-scores)
@@ -131,9 +131,7 @@
                                    :authority_level collection_authority_level
                                    :type            collection_type}
                                   ;; for non-root collections, override :collection with the values for its effective parent
-                                  effective_parent
-                                  (when collection_effective_ancestors
-                                    {:effective_ancestors collection_effective_ancestors})))
+                                  effective_parent))
          :scores          (remove-thunks all-scores))
         (dissoc
          :all-scores
@@ -141,7 +139,6 @@
          :document
          :document_id
          :relevant-scores
-         :collection_effective_ancestors
          :collection_id
          :collection_location
          :collection_name
@@ -221,22 +218,24 @@
   (when (:verified filters)
     (premium-features/assert-has-feature :content-verification (deferred-tru "Content Management")))
   (let [context (some-> context search.config/normalized-context)
-        engine (parse-engine (some-> search-engine u/qualified-name))
-        models (if (seq models) models search.config/all-models)
+        engine  (parse-engine (some-> search-engine u/qualified-name))
+        models  (if (seq models) models search.config/all-models)
         filters (nonempty-options filters)
-        ctx (merge (nonempty-options
-                    (assoc options
-                           :vector-search (nonempty-options vector-search)
-                           :search-native-query (when (true? (:search-native-query options)) true)))
-                   {:archived?                           (boolean (or (:archived? options) (search.config/filter-default engine context :archived)))
-                    :context                             (or context :unknown)
-                    :search-engine                       engine
-                    :models                              models
-                    :filters                             filters
-                    :calculate-available-models?         (boolean (:calculate-available-models? options))
-                    :enabled-transform-source-types      (transforms.gating/enabled-source-types)
-                    :filter-items-in-personal-collection (or (:filter-items-in-personal-collection options)
-                                                             (search.config/filter-default engine context :filter-items-in-personal-collection))})]
+        ctx     (merge (nonempty-options
+                        (assoc options
+                               :vector-search (nonempty-options vector-search)
+                               :search-native-query (when (true? (:search-native-query options)) true)))
+                       {:archived?
+                        (boolean (or (:archived? options) (search.config/filter-default engine context :archived)))
+                        :context                             (or context :unknown)
+                        :search-engine                       engine
+                        :models                              models
+                        :filters                             filters
+                        :calculate-available-models?         (boolean (:calculate-available-models? options))
+                        :enabled-transform-source-types      (transforms.gating/enabled-source-types)
+                        :filter-items-in-personal-collection
+                        (or (:filter-items-in-personal-collection options)
+                            (search.config/filter-default engine context :filter-items-in-personal-collection))})]
     (when (and (seq (:id filters)) (not= (count models) 1))
       (throw (ex-info (tru "Filtering by ids work only when you ask for a single model") {:status-code 400})))
     (assoc ctx :models

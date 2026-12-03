@@ -33,10 +33,10 @@
 (defn- vector-search-sql
   "Format the private vector subquery for `strategy` against a stub index, returning the SQL string."
   [strategy]
-  (let [index   {:table-name "idx_tbl"}
-        ctx     (cond-> {:search-string "pasta"
-                         :archived?     false}
-                  strategy (assoc-in [:vector-search :strategy] strategy))
+  (let [index     {:table-name "idx_tbl"}
+        ctx       (cond-> {:search-string "pasta"
+                           :archived?     false}
+                    strategy (assoc-in [:vector-search :strategy] strategy))
         embedding [0.1 0.2 0.3]]
     (first (sql/format (#'semantic.index/semantic-search-query index embedding ctx) :quoted true))))
 
@@ -855,8 +855,8 @@
                 found (fn [context]
                         (->> (semantic.index/query-index (semantic.env/get-pgvector-datasource!)
                                                          semantic.tu/mock-index
-                                                         {:search-string          "puppy"
-                                                          :context                context
+                                                         {:search-string "puppy"
+                                                          :context       context
                                                           :vector-search {:strategy :brute-force}})
                              :results
                              (map :id)))]

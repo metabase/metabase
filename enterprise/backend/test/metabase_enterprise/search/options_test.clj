@@ -26,13 +26,15 @@
     (options.tu/do-with-filter-fixture!
      (fn [{:keys [cases boundary-cases base rows]}]
        (is (= (set (keys search.config/filters)) (set (keys cases))))
-       (doseq [[filter-key {:keys [value options expected]}] (concat cases boundary-cases)]
+       (doseq [[filter-key {:keys [expected], :as filter-case}] (concat cases boundary-cases)]
          (testing (str "semantic " filter-key)
-           (let [ctx (search.impl/search-context (merge base (or options {:filters {filter-key value}})))
+           (let [ctx   (search.impl/search-context (merge base (options.tu/filter-options filter-key filter-case)))
                  query (-> (#'semantic.index/keyword-search-query {:table-name "fixture"} ctx)
                            (dissoc :order-by)
                            (assoc :with [[:fixture {:union-all (mapv fixture-select rows)}]]
                                   :select [:model_id :collection_id]))
-                 hits (#'semantic.index/apply-collection-id-filter ctx (jdbc/execute! (mdb/data-source) (semantic.index/sql-format-quoted query)
-                                                                                      {:builder-fn jdbc.rs/as-unqualified-lower-maps}))]
+                 matches (jdbc/execute! (mdb/data-source)
+                                        (semantic.index/sql-format-quoted query)
+                                        {:builder-fn jdbc.rs/as-unqualified-lower-maps})
+                 hits  (#'semantic.index/apply-collection-id-filter ctx matches)]
              (is (= expected (into #{} (map (comp parse-long :model_id)) hits))))))))))

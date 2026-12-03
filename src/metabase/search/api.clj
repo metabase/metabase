@@ -226,7 +226,8 @@
    [:vector_search_explain               {:optional true, :openapi/hidden true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
    [:verified                            {:optional true} [:maybe true?]]
-   [:ids                                 {:optional true} [:maybe {:json-schema/deprecated true} (ms/QueryVectorOf ms/PositiveInt)]]
+   [:ids {:optional true}
+    [:maybe {:json-schema/deprecated true} (ms/QueryVectorOf ms/PositiveInt)]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
    [:include_metadata                    {:default false} [:maybe :boolean]]])
@@ -315,13 +316,7 @@
   - `ids`: search for items with those ids, works iff single value passed to `models`
   - `display_type`: search for cards/models with specific display types
 
-  Note that not all item types support all filters, and the results will include only models that support the provided
-  filters. For example:
-
-  - The `created-by` filter supports dashboards, models, actions, and cards.
-  - The `verified` filter supports models and cards.
-
-  A search query that has both filters applied will only return models and cards."
+  Supported item types vary by filter."
   {:scope api-scope/data-app}
   [_route-params
    query-params :- search-request-schema]

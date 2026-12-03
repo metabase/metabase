@@ -445,9 +445,10 @@
                                                          lens
                                                          {:search-string                       search-string
                                                           :models                              search-models
-                                                          :filters                             {:database-id    database-id
-                                                                                                :created-at     created-at
-                                                                                                :last-edited-at last-edited-at}
+                                                          :filters
+                                                          {:database-id    database-id
+                                                           :created-at     created-at
+                                                           :last-edited-at last-edited-at}
                                                           :current-user-id                     api/*current-user-id*
                                                           :is-superuser?                       api/*is-superuser?*
                                                           :filter-items-in-personal-collection "exclude-others"

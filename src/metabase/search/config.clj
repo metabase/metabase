@@ -233,8 +233,7 @@
 (defn- build-filters [definitions]
   (into {}
         (map (fn [[k definition]]
-               [k (merge {:key              k
-                          :field            (u/->snake_case_en (name k))
+               [k (merge {:field            (u/->snake_case_en (name k))
                           :supported-value? (constantly true)}
                          definition
                          {:type (keyword "metabase.search.filter" (name (:type definition)))})]))

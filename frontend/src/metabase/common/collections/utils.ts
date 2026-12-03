@@ -404,14 +404,19 @@ export const getCollectionName = (
   return collection?.name || t`Untitled collection`;
 };
 
-export const getCollectionPath = (collection: CollectionEssentials) => {
+type CollectionWithAncestors = CollectionEssentials &
+  Partial<Pick<Collection, "effective_ancestors">>;
+
+export const getCollectionPath = (collection: CollectionWithAncestors) => {
   const ancestors: CollectionEssentials[] =
     collection.effective_ancestors || [];
   const collections = ancestors.concat(collection);
   return collections;
 };
 
-export const getCollectionPathAsString = (collection: CollectionEssentials) => {
+export const getCollectionPathAsString = (
+  collection: CollectionWithAncestors,
+) => {
   const collections = getCollectionPath(collection);
   return collections
     .map((coll) => getCollectionName(coll))

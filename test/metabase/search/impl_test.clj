@@ -19,7 +19,6 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
-   [metabase.transforms.feature-gating :as transforms.gating]
    [toucan2.core :as t2]))
 
 (deftest ^:parallel parse-engine-test
@@ -48,7 +47,6 @@
   (let [ctx (search.impl/search-context {:current-user-id       1
                                          :is-superuser?         true
                                          :data-lens-restricted? false
-
                                          :models                nil
                                          :search-string         "x"})]
     (is (not (contains? ctx :vector-search)))))
@@ -103,20 +101,18 @@
         (mt/with-current-user (mt/user->id :crowberto)
           (let [counted (fn [search-string]
                           (binding [config/*request-id* (random-uuid)]
-                            (t2/with-call-count [call-count]
-                              (let [results (search.impl/search {:search-string               search-string
-                                                                 :search-engine               :search.engine/in-place
-                                                                 :filters {}
-                                                                 :archived?                   false
-                                                                 :models                      search.config/all-models
-                                                                 :current-user-id             (mt/user->id :crowberto)
-                                                                 :is-superuser?               true
-                                                                 :data-lens-restricted? false
-
-                                                                 :limit-int                   100
-                                                                 :calculate-available-models? false
-                                                                 :enabled-transform-source-types (transforms.gating/enabled-source-types)})]
-                                [(count (:data results)) (call-count)]))))]
+                            (let [ctx (search.impl/search-context
+                                       {:search-string         search-string
+                                        :search-engine         :search.engine/in-place
+                                        :archived?             false
+                                        :models                search.config/all-models
+                                        :current-user-id       (mt/user->id :crowberto)
+                                        :is-superuser?         true
+                                        :data-lens-restricted? false
+                                        :limit-int             100})]
+                              (t2/with-call-count [call-count]
+                                (let [results (search.impl/search ctx)]
+                                  [(count (:data results)) (call-count)])))))]
             (search/init-index!)
             (counted small)
             (counted large)
@@ -188,7 +184,6 @@
                                                                   :current-user-id       (mt/user->id :crowberto)
                                                                   :is-superuser?         true
                                                                   :data-lens-restricted? false
-
                                                                   :filters               {:created-at created-at}}))
                                             :data
                                             (map (juxt :model :id))
@@ -275,15 +270,15 @@
                                                                   :current-user-id       (mt/user->id :crowberto)
                                                                   :is-superuser?         true
                                                                   :data-lens-restricted? false
-
-                                                                  :filters               {:last-edited-at last-edited-at}}))
+                                                                  :filters
+                                                                  {:last-edited-at last-edited-at}}))
                                             :data
                                             (map (juxt :model :id))
                                             set))))))
               new-result  #{["action"    action-new]
                             ["card"      card-new]
-                            ["dataset"   model-new]
                             ["dashboard" dashboard-new]
+                            ["dataset"   model-new]
                             ["metric"    metric-new]}
               old-result  #{["action"    action-old]
                             ["card"      card-old]
@@ -321,12 +316,12 @@
                 (testing "Initially finds the question"
                   (is (= #{["card" card-id]}
                          (->> (search.impl/search (search.impl/search-context
-                                                   {:search-string      search-term
-                                                    :search-engine      "appdb"
-                                                    :archived?          false
-                                                    :models             search.config/all-models
-                                                    :current-user-id    (mt/user->id :crowberto)
-                                                    :is-superuser?      true
+                                                   {:search-string         search-term
+                                                    :search-engine         "appdb"
+                                                    :archived?             false
+                                                    :models                search.config/all-models
+                                                    :current-user-id       (mt/user->id :crowberto)
+                                                    :is-superuser?         true
                                                     :data-lens-restricted? false}))
                               :data
                               (map (juxt :model :id))
@@ -335,12 +330,12 @@
                   (api.card/update-card! card-id {:type :model} true)
                   (is (= #{["dataset" card-id]}
                          (->> (search.impl/search (search.impl/search-context
-                                                   {:search-string      search-term
-                                                    :search-engine      "appdb"
-                                                    :archived?          false
-                                                    :models             search.config/all-models
-                                                    :current-user-id    (mt/user->id :crowberto)
-                                                    :is-superuser?      true
+                                                   {:search-string         search-term
+                                                    :search-engine         "appdb"
+                                                    :archived?             false
+                                                    :models                search.config/all-models
+                                                    :current-user-id       (mt/user->id :crowberto)
+                                                    :is-superuser?         true
                                                     :data-lens-restricted? false}))
                               :data
                               (map (juxt :model :id))
@@ -390,7 +385,8 @@
   (testing "An indexed entity that `hydrate-checks` did not tag is denied, and the denial is logged"
     (mt/with-log-messages-for-level [messages [metabase.search.impl :warn]]
       (is (false? (#'search.impl/check-permissions-for-model
-                   {:current-user-id (mt/user->id :crowberto), :is-superuser? true
+                   {:current-user-id       (mt/user->id :crowberto)
+                    :is-superuser?         true
                     :data-lens-restricted? false}
                    {:model "indexed-entity", :id 1, :database_id (mt/id)})))
       (is (=? [{:message #"Denying an indexed entity search result that was not tagged by hydrate-checks"}]
@@ -399,7 +395,8 @@
 (deftest indexed-entity-without-database-is-denied-quietly-test
   (testing "An indexed entity with no database is tagged by `hydrate-checks`, so its denial is not logged"
     (mt/with-log-messages-for-level [messages [metabase.search.impl :warn]]
-      (let [search-ctx {:current-user-id (mt/user->id :crowberto), :is-superuser? true
+      (let [search-ctx {:current-user-id       (mt/user->id :crowberto)
+                        :is-superuser?         true
                         :data-lens-restricted? false}
             [row]      (#'search.impl/hydrate-checks search-ctx :read [{:model "indexed-entity", :id 1, :database_id nil}])]
         (is (false? (#'search.impl/check-permissions-for-model search-ctx row)))
@@ -435,10 +432,8 @@
     (let [ctx (search.impl/search-context {:current-user-id       1
                                            :is-superuser?         true
                                            :data-lens-restricted? false
-
                                            :models                nil
                                            :search-string         "x"
-
                                            :vector-search         {:allow-missing-index? allow-missing?}})]
       (is (= allow-missing? (get-in ctx [:vector-search :allow-missing-index?]))))))
 
@@ -449,8 +444,10 @@
         (let [params {:current-user-id       1
                       :is-superuser?         true
                       :data-lens-restricted? false
-
-                      :models                #{"card" "dashboard" "collection" "table"}
+                      :models                #{"card"
+                                               "collection"
+                                               "dashboard"
+                                               "table"}
                       :search-string         "x"
                       :search-engine         engine}]
           (is (= (search.impl/search-context params)

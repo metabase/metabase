@@ -4,7 +4,6 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
-import { createMockModelResult } from "metabase/browse/models/test-utils";
 import {
   createMockCollection,
   createMockTokenFeatures,
@@ -155,21 +154,21 @@ describe("Collections plugin utils", () => {
       setupEnterprisePlugins();
     });
 
-    it("should filter out items directly in an instance analytics collection", () => {
+    it("should filter out items in an instance analytics collection and its descendants", () => {
       renderWithProviders(<></>, {
         storeInitialState: state,
       });
       // Ids must be distinct because we cache based on id
       const items = [
-        createMockModelResult({
+        {
           id: 0,
           name: "filter this out",
           collection: createMockCollection({
             id: 1,
             type: "instance-analytics",
           }),
-        }),
-        createMockModelResult({
+        },
+        {
           id: 2,
           name: "filter this out",
           collection: createMockCollection({
@@ -181,8 +180,8 @@ describe("Collections plugin utils", () => {
               }),
             ],
           }),
-        }),
-        createMockModelResult({
+        },
+        {
           id: 5,
           name: "filter this out",
           collection: createMockCollection({
@@ -192,12 +191,12 @@ describe("Collections plugin utils", () => {
               createMockCollection({ id: 8, type: "instance-analytics" }),
             ],
           }),
-        }),
-        createMockModelResult({
+        },
+        {
           id: 9,
           name: "keep this",
           collection: createMockCollection({ id: 10 }),
-        }),
+        },
       ];
 
       const result = filterOutItemsFromInstanceAnalytics(items);
