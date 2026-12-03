@@ -128,7 +128,7 @@
       (mt/with-temporary-setting-values [slack-app-token    "test-token"
                                          slack-token-valid? true]
         (let [published (atom [])]
-          (mt/with-dynamic-fn-redefs [events/publish-event! (fn [topic _] (swap! published conj topic))]
+          (with-redefs [events/publish-event! (fn [topic _] (swap! published conj topic))]
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"invalid_auth" (slack/auth-test))))
           (is (empty? @published))
           (is (true? (channel.settings/slack-token-valid?))))))))
