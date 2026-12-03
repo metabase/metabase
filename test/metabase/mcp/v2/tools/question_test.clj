@@ -291,12 +291,23 @@
     (mt/with-current-user (mt/user->id :crowberto)
       (mu/disable-enforcement
         (let [card-name "Unknown order count"
-              result    (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
-                                   {:method "create"
-                                    :name   card-name
-                                    :query  (reaggregate-orders-query "unknown_count")})]
-          (is (:isError result))
-          (is (str/includes? (-> result :content first :text) "unknown_count"))
+              args      {:method "create"
+                         :name   card-name
+                         :query  (reaggregate-orders-query "unknown_count")}
+              write     #{"agent:content:write"}]
+          (testing "write-only callers get a teaching error without metadata"
+            (let [result (call-tool write (str (random-uuid)) "question_write" args)
+                  text   (-> result :content first :text)]
+              (is (:isError result))
+              (is (str/includes? text "Check its column names and types"))
+              (is (not (str/includes? text "Available column names")))))
+          (testing "callers who can read content or run queries get column details"
+            (doseq [scope ["agent:content:read" "agent:query:run"]]
+              (let [result (call-tool (conj write scope) (str (random-uuid)) "question_write" args)
+                    text   (-> result :content first :text)]
+                (is (:isError result))
+                (is (str/includes? text "unknown_count"))
+                (is (str/includes? text "Available column names")))))
           (is (not (t2/exists? :model/Card :name card-name))))))))
 
 (deftest update-inline-query-rejects-unknown-previous-stage-column-test
@@ -309,6 +320,7 @@
                                  :query  (reaggregate-orders-query "unknown_count")})
               after  (t2/select-one-fn :dataset_query :model/Card :id card-id)]
           (is (:isError result))
+          (is (str/includes? (-> result :content first :text) "Check its column names and types"))
           (is (= (lib/prepare-for-serialization before)
                  (lib/prepare-for-serialization after))))))))
 

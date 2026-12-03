@@ -158,14 +158,29 @@
                                      (contains? opts "base-type")))))
           #'string?] true)))
 
+(defn- repair-inline-query
+  "Resolve an inline query through the agent pipeline, with diagnostics limited by `token-scopes`."
+  [query token-scopes]
+  (try
+    (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
+    (catch clojure.lang.ExceptionInfo e
+      ;; The repair pipeline can list real columns in a teaching error.
+      (if (and (:agent-error? (ex-data e))
+               (not (or (mcp.scope/matches? token-scopes metabot.scope/agent-content-read)
+                        (mcp.scope/matches? token-scopes metabot.scope/agent-query-run))))
+        (common/throw-teaching-error
+         (message/msg [(str "Could not resolve the inline query. Check its column names and types, "
+                            "or call learn(\"query-dialect\") for the query format.")]))
+        (throw e)))))
+
 (defn- resolve-inline-query
   "Return normalized, schema-valid MBQL 5 for an inline query.
    Throw a teaching error for invalid input."
-  [query]
+  [query token-scopes]
   (let [query    (ensure-pmbql-type query)
         ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
         resolved (if (needs-by-name-field-types? query)
-                   (let [resolved (get-in (v2.queries/execute-representations-query query) [:structured-output :query])]
+                   (let [resolved (repair-inline-query query token-scopes)]
                      (when-not (= (:database query) (:database resolved))
                        (common/throw-teaching-error
                         (message/msg ["The inline query's database must match the first stage's source."])))
@@ -212,7 +227,7 @@
         resolved)
 
       query
-      (let [resolved (resolve-inline-query query)]
+      (let [resolved (resolve-inline-query query token-scopes)]
         ;; `native` on the source arg is not the same thing as native in the resolved query: an inline
         ;; `query` can carry a native stage (`ensure-pmbql-type` stamps `:mbql.stage/native` on any stage
         ;; with `:native`), and that stored card is raw SQL a later run_saved_question executes. Gate on
