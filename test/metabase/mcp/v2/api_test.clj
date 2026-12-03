@@ -1781,4 +1781,4 @@
             (is (nil? (get-in response [:body :error])))
             (is (str/includes? text (if classic? "[ 18760 ]" "[[18760]]")))
             (is (= {:query query, :rows [[18760]]}
-                   (json/decode+kw (second (re-find #"(?s)<data boundary=\"[^\"]+\">\n(.*?)\n</data" text))))))))))))
+                   (json/decode+kw (v2.tu/strip-data-boundary text)))))))))))
