@@ -2,10 +2,6 @@
 ## hash of the preview's token, the person it runs as, the admin and the admin's session it belongs to, and its expiry.
 ## It is no core_session row, so no sign-in accepts the token. Deleting the user, the admin or the admin's session
 ## deletes the row.
-##
-## MySQL, MariaDB and H2 index a foreign key's column themselves; Postgres doesn't, so the last three changesets index
-## the three foreign key columns there only (a second index on MySQL would take over the constraint and refuse to be
-## dropped on rollback).
 
 databaseChangeLog:
   - changeSet:
@@ -38,7 +34,6 @@ databaseChangeLog:
                   constraints:
                     nullable: false
                     unique: true
-                    uniqueConstraintName: uq_permission_preview_session_token_hash
               - column:
                   name: admin_user_id
                   type: int
@@ -64,6 +59,42 @@ databaseChangeLog:
                   defaultValueComputed: current_timestamp
                   constraints:
                     nullable: false
+
+  - changeSet:
+      id: q4m7zd
+      author: WiNloSt
+      comment: Index permission_preview_session.user_id
+      changes:
+        - createIndex:
+            tableName: permission_preview_session
+            indexName: idx_permission_preview_session_user_id
+            columns:
+              - column:
+                  name: user_id
+
+  - changeSet:
+      id: hu3c8e
+      author: WiNloSt
+      comment: Index permission_preview_session.admin_user_id
+      changes:
+        - createIndex:
+            tableName: permission_preview_session
+            indexName: idx_permission_preview_session_admin_user_id
+            columns:
+              - column:
+                  name: admin_user_id
+
+  - changeSet:
+      id: t9v2ra
+      author: WiNloSt
+      comment: Index permission_preview_session.admin_session_id
+      changes:
+        - createIndex:
+            tableName: permission_preview_session
+            indexName: idx_permission_preview_session_admin_session_id
+            columns:
+              - column:
+                  name: admin_session_id
 
   - changeSet:
       id: ejacx3
@@ -103,54 +134,3 @@ databaseChangeLog:
             referencedColumnNames: id
             constraintName: fk_permission_preview_session_admin_session_id
             onDelete: CASCADE
-
-  - changeSet:
-      id: q4m7zd
-      author: WiNloSt
-      comment: Index permission_preview_session.user_id (PostgreSQL)
-      dbms: postgresql
-      changes:
-        - createIndex:
-            tableName: permission_preview_session
-            indexName: idx_permission_preview_session_user_id
-            columns:
-              - column:
-                  name: user_id
-      rollback:
-        - dropIndex:
-            tableName: permission_preview_session
-            indexName: idx_permission_preview_session_user_id
-
-  - changeSet:
-      id: hu3c8e
-      author: WiNloSt
-      comment: Index permission_preview_session.admin_user_id (PostgreSQL)
-      dbms: postgresql
-      changes:
-        - createIndex:
-            tableName: permission_preview_session
-            indexName: idx_permission_preview_session_admin_user_id
-            columns:
-              - column:
-                  name: admin_user_id
-      rollback:
-        - dropIndex:
-            tableName: permission_preview_session
-            indexName: idx_permission_preview_session_admin_user_id
-
-  - changeSet:
-      id: t9v2ra
-      author: WiNloSt
-      comment: Index permission_preview_session.admin_session_id (PostgreSQL)
-      dbms: postgresql
-      changes:
-        - createIndex:
-            tableName: permission_preview_session
-            indexName: idx_permission_preview_session_admin_session_id
-            columns:
-              - column:
-                  name: admin_session_id
-      rollback:
-        - dropIndex:
-            tableName: permission_preview_session
-            indexName: idx_permission_preview_session_admin_session_id
