@@ -1172,6 +1172,35 @@
             (is (= ["Price"]
                    (map :name (:top_level_parameters payload))))))))))
 
+(deftest skip-if-empty-keeps-tab-without-question-cards-test
+  (testing "Tab with only text cards is kept with its title when empty results are skipped (#57098)"
+    (let [mp     (mt/metadata-provider)
+          venues (lib.metadata/table mp (mt/id :venues))
+          id-col (lib.metadata/field mp (mt/id :venues :id))]
+      (mt/with-temp
+        [:model/Card          {empty-card-id :id} {:name          "Empty card"
+                                                   :dataset_query (-> (lib/query mp venues)
+                                                                      (lib/filter (lib/= id-col -1)))}
+         :model/Dashboard     {dashboard-id :id}  {:name "Dashboard"}
+         :model/DashboardTab  {text-tab-id :id}   {:name "Text tab" :position 0 :dashboard_id dashboard-id}
+         :model/DashboardTab  {empty-tab-id :id}  {:name "Empty tab" :position 1 :dashboard_id dashboard-id}
+         :model/DashboardCard _                   {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       text-tab-id
+                                                   :visualization_settings {:virtual_card {:display "heading"}
+                                                                            :text         "Text tab heading"}}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id empty-tab-id
+                                                   :card_id          empty-card-id}]
+        (is (= [[:tab-title "Text tab"] [:heading "Text tab heading"]]
+               (->> (notification.payload/payload
+                     {:payload_type           :notification/dashboard
+                      :creator_id             (mt/user->id :rasta)
+                      :handlers               []
+                      :dashboard_subscription {:dashboard_id  dashboard-id
+                                               :skip_if_empty true}})
+                    :dashboard_parts
+                    (map (juxt :type :text)))))))))
+
 (deftest render-dashboard-with-tabs-test
   (tests!
    {:pulse     {:skip_if_empty false}

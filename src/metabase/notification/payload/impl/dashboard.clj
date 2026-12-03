@@ -52,21 +52,23 @@
     (remove (comp inline-param-ids :id) parameters)))
 
 (defn- remove-empty-parts
-  "Removes cards without rows, then each tab, with its title and text, that has no card left."
+  "Removes cards without rows, and each tab, with its title and text, whose cards all had no rows."
   [parts]
-  (let [tab-title? #(= :tab-title (:type %))
-        card?      #(= :card (:type %))]
+  (let [tab-title?  #(= :tab-title (:type %))
+        card?       #(= :card (:type %))
+        empty-card? #(and (card? %) (zero? (get-in % [:result :row_count] 0)))]
     (->> parts
-         (remove #(and (card? %) (zero? (get-in % [:result :row_count] 0))))
          (reduce (fn [sections part]
                    (if (tab-title? part)
                      (conj sections [part])
                      (update sections (dec (count sections)) conj part)))
                  [[]])
-         (filter (fn [[first-part :as section]]
-                   (or (not (tab-title? first-part))
-                       (some card? section))))
-         (apply concat))))
+         (remove (fn [[first-part :as section]]
+                   (and (tab-title? first-part)
+                        (some card? section)
+                        (every? empty-card? (filter card? section)))))
+         (apply concat)
+         (remove empty-card?))))
 
 (mu/defmethod notification.payload/payload :notification/dashboard
   [{:keys [creator_id dashboard_subscription handlers] :as _notification-info} :- ::notification.payload/Notification]
