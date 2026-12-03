@@ -16,6 +16,8 @@ export interface MetricUrls {
   dependencies: (cardId: CardId) => string;
   /** Only where the Metric tree prototype tab is shown. */
   metricTree?: (cardId: CardId) => string;
+  /** Where the floating bar picks the definition prototype, which can hide Dimensions. */
+  hasDefinitionPrototypes?: boolean;
   history: (cardId: CardId) => string;
   database?: (databaseId: DatabaseId) => string;
   table?: (databaseId: DatabaseId, tableId: TableId) => string;

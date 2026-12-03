@@ -2,6 +2,7 @@
 import cx from "classnames";
 import {
   type CSSProperties,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -95,6 +96,7 @@ import {
   expandSegments,
   toSegments,
 } from "../explorer_v3/segments";
+import { SessionStore, useSessionState } from "../sessionStore";
 
 import { DefinitionEditor } from "./DefinitionEditor";
 import { DimensionsPanel } from "./DimensionsPanel";
@@ -444,6 +446,75 @@ export function ExtendedMappingPrototype() {
   );
 }
 
+const DRAFTS = new SessionStore<MetricDraft>();
+const MATCHINGS = new SessionStore<Matching>();
+const REVISIONS = new SessionStore<number>();
+const SEGMENT_CATALOG = new SessionStore<Segment[]>();
+
+/**
+ * The Definition tab of a real metric, in Data Studio: this prototype's
+ * editor, started from the example of the same name or from the measure the
+ * metric is named after. Edits are kept for the session under `sessionKey`.
+ */
+export function ExtendedMappingDefinition({
+  card,
+  exampleId,
+  sessionKey,
+  renderHeader,
+}: {
+  card: CardType;
+  /** The example to start from; by default the one named like the metric. */
+  exampleId?: string;
+  sessionKey: string;
+  renderHeader: (actions: ReactNode) => ReactNode;
+}) {
+  const sources = useSourceItems();
+  const [segments, setSegments] = useSessionState(
+    SEGMENT_CATALOG,
+    "catalog",
+    SEGMENTS,
+  );
+  const example = EXAMPLES.find(({ id, name }) =>
+    exampleId ? id === exampleId : name === card.name,
+  );
+  const missingMeasures = example ? sources.missingFor(example) : [];
+
+  if (sources.isLoading) {
+    return <Loader m="xl" />;
+  }
+  return missingMeasures.length > 0 ? (
+    <PageContainer>
+      {renderHeader(null)}
+      <MissingMeasures names={missingMeasures} />
+    </PageContainer>
+  ) : (
+    <MetricEditorPage
+      key={sessionKey}
+      cardId={card.id}
+      collection={card.collection?.name ?? "Our analytics"}
+      isNew={false}
+      initial={
+        example
+          ? toSegments(
+              exampleDraft(example, sources.idOf),
+              segments,
+              (id) => TABLES[sources.nameOf(id)],
+            )
+          : initialDraftFor(card, sources.measures)
+      }
+      items={sources.items}
+      nameOf={sources.nameOf}
+      resolver={sources.resolver}
+      onSave={() => undefined}
+      onCancelNew={() => undefined}
+      segments={segments}
+      onCreateSegment={(segment) => setSegments([...segments, segment])}
+      sessionKey={sessionKey}
+      renderHeader={renderHeader}
+    />
+  );
+}
+
 function MetricEditorPage({
   cardId,
   collection,
@@ -456,7 +527,13 @@ function MetricEditorPage({
   onCancelNew,
   segments,
   onCreateSegment,
+  sessionKey,
+  renderHeader,
 }: {
+  /** Keeps the edits for the session; without it they live as long as the page. */
+  sessionKey?: string;
+  /** Replaces the prototype's own header, given the Save and Cancel buttons. */
+  renderHeader?: (actions: ReactNode) => ReactNode;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
   cardId: CardType["id"] | undefined;
@@ -469,13 +546,23 @@ function MetricEditorPage({
   onSave: (draft: MetricDraft) => void;
   onCancelNew: () => void;
 }) {
-  const [base, setBase] = useState(initial);
-  const [draft, setDraft] = useState(initial);
+  const [localKey] = useState(newKey);
+  const key = sessionKey ?? localKey;
+  const [base, setBase] = useSessionState(DRAFTS, `${key}:base`, initial);
+  const [draft, setDraft] = useSessionState(DRAFTS, `${key}:draft`, initial);
   // Remounts the name field and the bar on Cancel, so they show `base` again.
-  const [revision, setRevision] = useState(0);
+  const [revision, setRevision] = useSessionState(REVISIONS, key, 0);
   const [tab, setTab] = useState("Definition");
-  const [baseMatching, setBaseMatching] = useState<Matching>(EMPTY_MATCHING);
-  const [matching, setMatching] = useState<Matching>(EMPTY_MATCHING);
+  const [baseMatching, setBaseMatching] = useSessionState(
+    MATCHINGS,
+    `${key}:base`,
+    EMPTY_MATCHING,
+  );
+  const [matching, setMatching] = useSessionState(
+    MATCHINGS,
+    `${key}:draft`,
+    EMPTY_MATCHING,
+  );
   const tabs = isNew ? NEW_TABS : TABS;
 
   const isDirty =
@@ -500,7 +587,7 @@ function MetricEditorPage({
     }
     setDraft(base);
     setMatching(baseMatching);
-    setRevision((r) => r + 1);
+    setRevision(revision + 1);
   };
 
   const handleSave = () => {
@@ -509,64 +596,70 @@ function MetricEditorPage({
     onSave(draft);
   };
 
+  const actions = (
+    <PaneHeaderActions
+      isDirty={isDirty}
+      isValid={problem == null}
+      errorMessage={problem}
+      onSave={handleSave}
+      onCancel={handleCancel}
+    />
+  );
+
   return (
-    <PageContainer pt="md" h="auto">
-      <PaneHeader
-        icon="metric"
-        breadcrumbs={
-          <Breadcrumbs
-            separator={<Icon size={12} name="chevronright" />}
-            fz="sm"
-            c="text-secondary"
-          >
-            <Text size="sm" c="inherit">
-              {collection}
-            </Text>
-          </Breadcrumbs>
-        }
-        title={
-          isNew ? (
-            <PaneHeaderInput
-              key={revision}
-              initialValue={draft.name}
-              placeholder="New metric"
-              onContentChange={(name) => setDraft((d) => ({ ...d, name }))}
+    <PageContainer {...(renderHeader ? {} : { pt: "md", h: "auto" })}>
+      {renderHeader ? (
+        renderHeader(actions)
+      ) : (
+        <PaneHeader
+          icon="metric"
+          breadcrumbs={
+            <Breadcrumbs
+              separator={<Icon size={12} name="chevronright" />}
+              fz="sm"
+              c="text-secondary"
+            >
+              <Text size="sm" c="inherit">
+                {collection}
+              </Text>
+            </Breadcrumbs>
+          }
+          title={
+            isNew ? (
+              <PaneHeaderInput
+                key={revision}
+                initialValue={draft.name}
+                placeholder="New metric"
+                onContentChange={(name) => setDraft({ ...draft, name })}
+              />
+            ) : (
+              <PanelHeaderTitle>{base.name}</PanelHeaderTitle>
+            )
+          }
+          tabs={
+            <PillTabNavigation
+              tabs={tabs.map((label) => ({
+                label,
+                onClick: () => setTab(label),
+                isSelected: label === tab,
+              }))}
             />
-          ) : (
-            <PanelHeaderTitle>{base.name}</PanelHeaderTitle>
-          )
-        }
-        tabs={
-          <PillTabNavigation
-            tabs={tabs.map((label) => ({
-              label,
-              onClick: () => setTab(label),
-              isSelected: label === tab,
-            }))}
-          />
-        }
-        menu={
-          isNew ? undefined : (
-            <Group gap="xs" wrap="nowrap">
-              <ActionIcon variant="subtle" c="text-secondary">
-                <Icon name="bookmark" />
-              </ActionIcon>
-              <ActionIcon variant="subtle" c="text-secondary">
-                <Icon name="ellipsis" />
-              </ActionIcon>
-            </Group>
-          )
-        }
-        actions={
-          <PaneHeaderActions
-            isDirty={isDirty}
-            isValid={problem == null}
-            errorMessage={problem}
-            onSave={handleSave}
-            onCancel={handleCancel}
-          />
-        }
-      />
+          }
+          menu={
+            isNew ? undefined : (
+              <Group gap="xs" wrap="nowrap">
+                <ActionIcon variant="subtle" c="text-secondary">
+                  <Icon name="bookmark" />
+                </ActionIcon>
+                <ActionIcon variant="subtle" c="text-secondary">
+                  <Icon name="ellipsis" />
+                </ActionIcon>
+              </Group>
+            )
+          }
+          actions={actions}
+        />
+      )}
       {isRealTab(tab) && !isNew && (
         <MetricTabContent tab={tab} cardId={cardId} />
       )}

@@ -31,6 +31,7 @@ import {
   within,
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
+import { setDefinitionVariant } from "metabase/common/metrics/definition-prototype";
 import { getMetricRoutes } from "metabase/metrics/routes";
 import { Route, toRouteObjects } from "metabase/router";
 import { registerVisualizations } from "metabase/visualizations/register";
@@ -478,6 +479,9 @@ describe("metric pages (EE)", () => {
   });
 
   describe("Data Studio library", () => {
+    // The real editor, not the DSN-785 definition prototypes.
+    beforeEach(() => setDefinitionVariant("current"));
+
     it("creates a metric in the Metrics collection, opens its page, and runs its definition", async () => {
       const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
       setupPickerEndpoints();
