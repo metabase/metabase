@@ -6,7 +6,8 @@
    [metabase.server.middleware.log :as mw.log]
    [metabase.server.middleware.route-template-carrier :as mw.route-template-carrier]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
 
@@ -159,10 +160,36 @@
         (is (= 42 (deref logged-user-id 1000 :timed-out)))))))
 
 (deftest ^:parallel route-label-test
-  (testing "route labels for the app DB statements metric replace IDs with :id and keep four path segments"
+  (testing "route labels for the app DB statements metric use the matched route template"
+    (is (= "POST /api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query"
+           (#'mw.log/route-label {:request-method                       :post
+                                  :uri                                  "/api/dashboard/1/dashcard/2/card/3/query"
+                                  api.macros/route-template-carrier-key (volatile! "/api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query")}))))
+  (testing "without a route template, route labels replace IDs with :id and keep four path segments"
     (are [request expected] (= expected (#'mw.log/route-label request))
       {:request-method :post :uri "/api/dashboard/1/dashcard/2/card/3/query"}             "POST /api/dashboard/:id/dashcard"
       {:request-method :get :uri "/api/dashboard/22185"}                                  "GET /api/dashboard/:id"
       {:request-method :get :uri "/api/embed/dashboard/aaa.bbb.ccc/dashcard/1/card/2"}    "GET /api/embed/dashboard/:id"
       {:request-method :get :uri "/api/public/card/3fa85f64-5717-4562-b3fc-2c963f66afa6"} "GET /api/public/card/:id"
       {:request-method :get :uri "/api/user/current"}                                     "GET /api/user/current")))
+
+(defn- look-up-a-database-id
+  "An app DB lookup in a named function, as the call site the request log should name."
+  []
+  (t2/select-one-pk :model/Database))
+
+(deftest call-sites-logged-past-threshold-test
+  (testing "a request making more app DB statements than the threshold logs where the ones past it came from"
+    (let [handler (fn [n]
+                    (mw.log/log-api-call
+                     (fn [_request respond _raise]
+                       (dotimes [_ n] (look-up-a-database-id))
+                       (respond {:status 200 :body "ok"}))))
+          logged  (fn [n]
+                    (mt/with-log-messages-for-level [messages [metabase.server.middleware.log :info]]
+                      ((handler n) {:request-method :get :uri "/api/database/1"} identity identity)
+                      (filter #(re-find #"top call sites" %) (map :message (messages)))))]
+      (is (=? [#"GET /api/database/1 made 250 app DB statements; top call sites past the first 200: 50 x metabase\.server\.middleware\.log_test\$look_up_a_database_id:\d+.*"]
+              (logged 250)))
+      (testing "and a request within the threshold logs nothing extra"
+        (is (= [] (logged 50)))))))

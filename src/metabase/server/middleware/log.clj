@@ -18,7 +18,8 @@
    [metabase.util :as u]
    [metabase.util.async :as async.u]
    [metabase.util.log :as log]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline])
   (:import
    (clojure.core.async.impl.channels ManyToManyChannel)
    (com.mchange.v2.c3p0 PoolBackedDataSource)
@@ -138,14 +139,18 @@
     :include-stats? true}])
 
 (defn- route-label
-  "A bounded label for the route of `request`: the method and the first four path segments, with IDs, UUIDs and tokens
-  replaced by `:id`, e.g. `POST /api/dashboard/:id/dashcard`."
-  [{:keys [request-method ^String uri]}]
-  (let [segments (->> (str/split (or uri "") #"/")
-                      (remove str/blank?)
-                      (take 4)
-                      (map #(if (re-matches #"\d+|[0-9a-fA-F-]{32,36}|[^.]+\.[^.]+\.[^.]+" %) ":id" %)))]
-    (str (u/upper-case-en (name (or request-method :unknown))) " /" (str/join "/" segments))))
+  "A bounded label for the route of `request`: the method and the route template routing matched, such as
+  `GET /api/card/:id`. A request that no `defendpoint` handled has no template, and gets its first four path segments
+  with IDs, UUIDs and tokens replaced by `:id` instead, such as `GET /api/embed/dashboard/:id`."
+  [{:keys [request-method ^String uri], :as request}]
+  (str (u/upper-case-en (name (or request-method :unknown)))
+       " "
+       (or (some-> (get request api.macros/route-template-carrier-key) deref)
+           (let [segments (->> (str/split (or uri "") #"/")
+                               (remove str/blank?)
+                               (take 4)
+                               (map #(if (re-matches #"\d+|[0-9a-fA-F-]{32,36}|[^.]+\.[^.]+\.[^.]+" %) ":id" %)))]
+             (str "/" (str/join "/" segments))))))
 
 (defn- record-app-db-statements!
   "Record how many app DB statements the request made, by route. 404s are skipped so that requests to made-up paths
@@ -157,9 +162,66 @@
       (catch Throwable e
         (log/debugf "Error recording app DB statements for API request: %s" (ex-message e))))))
 
+(def ^:private call-site-threshold
+  "Past this many app DB statements, a request records where each further statement comes from, and its log line is
+  followed by the top call sites. A request that makes this many statements is almost always repeating one lookup."
+  200)
+
+(def ^:private skipped-frame-prefixes
+  "Frames that are the machinery of running a statement rather than the code asking for it."
+  ["metabase.app_db." "metabase.util." "metabase.util$" "metabase.models.interface$" "metabase.server.middleware.log$"
+   "metabase.premium_features.defenterprise$" "metabase.driver.sql_jdbc.execute.diagnostic$"])
+
+(defn- frame-fn-name
+  "`metabase.foo.bar$baz` for a stack frame: its class without the compiler's suffixes, such as `fn__123`, and the
+  wrapper that `mu/defn` adds."
+  [^StackTraceElement frame]
+  (-> (.getClassName frame)
+      (str/replace #"\$(fn|eval|mufn)__\d+|\$mufn|_AMPERSAND_|__\d+" "")))
+
+(defn- app-db-call-site
+  "The first two Metabase functions on the current stack outside the statement machinery: the lookup and its caller,
+  as `metabase.foo.db$lookup:12 <- metabase.foo.core$caller:34`."
+  []
+  (->> (.getStackTrace (Thread/currentThread))
+       (filter (fn [^StackTraceElement frame]
+                 (let [cls (.getClassName frame)]
+                   (and (or (str/starts-with? cls "metabase.") (str/starts-with? cls "metabase_enterprise."))
+                        (not-any? #(str/starts-with? cls %) skipped-frame-prefixes)))))
+       ;; a class without `$fn` is a namespace-level wrapper, such as the outer function `mu/defn` generates
+       (filter #(str/includes? (frame-fn-name %) "$"))
+       (partition-by frame-fn-name)
+       (take 2)
+       (map (fn [[^StackTraceElement frame]] (str (frame-fn-name frame) ":" (.getLineNumber frame))))
+       (str/join " <- ")))
+
+(defn- do-with-call-site-sampling
+  "Calls `f` with a function returning the call sites, with counts, of the app DB statements made past the first
+  [[call-site-threshold]] of them. Must run inside [[t2/with-call-count]], whose counter this chains to."
+  [f]
+  (let [statements (atom 0)
+        call-sites (atom {})
+        outer      t2.pipeline/*call-count-thunk*]
+    (binding [t2.pipeline/*call-count-thunk* (fn []
+                                               (when outer
+                                                 (outer))
+                                               (when (> (swap! statements inc) call-site-threshold)
+                                                 (swap! call-sites update (app-db-call-site) (fnil inc 0))))]
+      (f (fn [] @call-sites)))))
+
+(defn- log-call-sites!
+  "When the request made more than [[call-site-threshold]] app DB statements, log where the ones past it came from."
+  [{:keys [request call-count-fn call-sites-fn]}]
+  (when-let [call-sites (some-> call-sites-fn (#(%)) not-empty)]
+    (log/infof "%s %s made %d app DB statements; top call sites past the first %d: %s"
+               (u/upper-case-en (name (:request-method request))) (:uri request) (call-count-fn) call-site-threshold
+               (str/join ", " (for [[site n] (take 5 (sort-by val > call-sites))]
+                                (str n " x " site))))))
+
 (defn- log-info
   [{{:keys [status] :or {status -1}} :response, :as info}]
   (record-app-db-statements! info)
+  (log-call-sites! info)
   (try
     (let [{:keys [color log-fn]
            :or {color  :default-color
@@ -294,18 +356,21 @@
         ;; neither concern applies — skip the wrapping entirely
         (handler request respond raise)
         (t2/with-call-count [call-count-fn]
-          (sql-jdbc.execute.diagnostic/capturing-diagnostic-info [diag-info-fn]
-            (let [start-time (u/start-timer)
-                  respond*   (fn [response]
-                               (when api-key?
-                                 (record-api-key-usage! request response start-time))
-                               (when should-log?
-                                 (logged-response {:request       request
-                                                   :response      response
-                                                   :start-time    start-time
-                                                   :call-count-fn call-count-fn
-                                                   :diag-info-fn  diag-info-fn
-                                                   :log-context   {:metabase-user-id (or (:metabase-user-id (meta response))
-                                                                                         api/*current-user-id*)}}))
-                               (respond response))]
-              (handler request respond* raise))))))))
+          (do-with-call-site-sampling
+           (fn [call-sites-fn]
+             (sql-jdbc.execute.diagnostic/capturing-diagnostic-info [diag-info-fn]
+               (let [start-time (u/start-timer)
+                     respond*   (fn [response]
+                                  (when api-key?
+                                    (record-api-key-usage! request response start-time))
+                                  (when should-log?
+                                    (logged-response {:request       request
+                                                      :response      response
+                                                      :start-time    start-time
+                                                      :call-count-fn call-count-fn
+                                                      :call-sites-fn call-sites-fn
+                                                      :diag-info-fn  diag-info-fn
+                                                      :log-context   {:metabase-user-id (or (:metabase-user-id (meta response))
+                                                                                            api/*current-user-id*)}}))
+                                  (respond response))]
+                 (handler request respond* raise))))))))))
