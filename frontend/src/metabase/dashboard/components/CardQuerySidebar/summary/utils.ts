@@ -50,14 +50,14 @@ export function getItemKey(
   { query, stageIndex }: SummaryBase,
   item: Lib.ColumnMetadata | Lib.MetricMetadata,
 ): string {
-  return JSON.stringify(
-    Lib.legacyRef(
-      query,
-      stageIndex,
-      // the cljs `legacy_ref` takes a metric too; its type on master doesn't
-      item as Lib.ColumnMetadata,
-    ),
-  );
+  // `legacyRef` on master takes only a column: a metric throws there
+  if (Lib.isMetricMetadata(item)) {
+    return JSON.stringify([
+      "metric",
+      Lib.displayInfo(query, stageIndex, item).name,
+    ]);
+  }
+  return JSON.stringify(Lib.legacyRef(query, stageIndex, item));
 }
 
 export function getColumnLabel(
