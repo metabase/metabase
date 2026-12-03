@@ -9,6 +9,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver.sql-jdbc.execute.diagnostic :as sql-jdbc.execute.diagnostic]
    [metabase.request.core :as request]
    [metabase.server.instance :as server]
@@ -162,10 +163,21 @@
       (catch Throwable e
         (log/debugf "Error recording app DB statements for API request: %s" (ex-message e))))))
 
+(defn- parse-call-site-threshold
+  "The call-site threshold from the value of `MB_APP_DB_CALL_SITE_THRESHOLD`, or `default` when it is unset or not a
+  whole number."
+  [s default]
+  (if (str/blank? s)
+    default
+    (or (parse-long (str/trim s))
+        (do (log/warnf "Ignoring MB_APP_DB_CALL_SITE_THRESHOLD %s: not a whole number. Using %d." (pr-str s) default)
+            default))))
+
 (def ^:private call-site-threshold
-  "Past this many app DB statements, a request records where each further statement comes from, and its log line is
-  followed by the top call sites. A request that makes this many statements is almost always repeating one lookup."
-  200)
+  "Past this many app DB statements, a request records where each further statement comes from, and the top call
+  sites are logged just before its log line. A request that makes this many statements is almost always repeating one
+  lookup. `MB_APP_DB_CALL_SITE_THRESHOLD` lowers it to investigate a smaller repeat on one instance."
+  (parse-call-site-threshold (config/config-str :mb-app-db-call-site-threshold) 200))
 
 (def ^:private skipped-frame-prefixes
   "Frames that are the machinery of running a statement rather than the code asking for it."

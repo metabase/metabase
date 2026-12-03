@@ -193,3 +193,10 @@
               (logged 250)))
       (testing "and a request within the threshold logs nothing extra"
         (is (= [] (logged 50)))))))
+
+(deftest ^:parallel parse-call-site-threshold-test
+  (testing "A value that is not a whole number falls back to the default rather than stopping startup"
+    (is (= 200 (#'mw.log/parse-call-site-threshold nil 200)))
+    (is (= 200 (#'mw.log/parse-call-site-threshold "" 200)))
+    (is (= 50 (#'mw.log/parse-call-site-threshold " 50 " 200)))
+    (is (= 200 (#'mw.log/parse-call-site-threshold "fifty" 200)))))
