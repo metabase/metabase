@@ -78,12 +78,6 @@ export function timelineEventMarkerLine() {
     });
 }
 
-export function chartGridLines() {
-  return echartsContainer().find(
-    "path[stroke='var(--mb-color-chart-axis)'][fill='none']:not([stroke-linecap='round'])",
-  );
-}
-
 export function splitPanelSeparators() {
   const borderStrong = getColor("border-neutral-strong");
   return echartsContainer().find(`path[stroke="${borderStrong}"]`);
@@ -95,10 +89,6 @@ export function chartPathWithFillColor(color) {
 
 export function sankeyEdge(color) {
   return echartsContainer().find(`path[fill="${color}"][fill-opacity="0.2"]`);
-}
-
-export function chartPathsWithFillColors(colors) {
-  return colors.map((color) => chartPathWithFillColor(color));
 }
 
 const CIRCLE_PATH = "M1 0A1 1 0 1 1 1 -0.0001";
@@ -124,10 +114,6 @@ export function cartesianChartCircleWithColors(colors) {
 
 export function otherSeriesChartPaths() {
   return chartPathWithFillColor("#949AAB");
-}
-
-export function scatterBubbleWithColor(color) {
-  return echartsContainer().find(`path[d="${CIRCLE_PATH}"][fill="${color}"]`);
 }
 
 export function getValueLabels() {

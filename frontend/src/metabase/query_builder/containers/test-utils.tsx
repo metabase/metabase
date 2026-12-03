@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import type { ComponentPropsWithoutRef } from "react";
 
+import { TestAppBarLayout } from "__support__/app-bar";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupAdhocQueryMetadataEndpoint,
@@ -267,6 +268,10 @@ interface SetupOpts {
    */
   syncWindowLocation?: boolean;
   hasEnterprisePlugins?: boolean;
+  /**
+   * Renders the app bar above the query builder, as the app does.
+   */
+  withAppBar?: boolean;
 }
 
 export const setup = async ({
@@ -299,6 +304,7 @@ export const setup = async ({
   tokenFeatures,
   syncWindowLocation = false,
   hasEnterprisePlugins = false,
+  withAppBar = false,
 }: SetupOpts) => {
   const instanceSettings = mockSettings({
     "site-url": "http://localhost:3000",
@@ -355,7 +361,7 @@ export const setup = async ({
 
   const { container, router, store } = renderWithProviders(
     <>
-      <Route>
+      <Route element={withAppBar ? <TestAppBarLayout /> : undefined}>
         <Route path="/" element={<TestHome />} />
         <Route path="/model">
           <Route path="query" element={<TestQueryBuilder />} />
@@ -381,6 +387,7 @@ export const setup = async ({
     {
       withRouter: true,
       withUndos,
+      withKBar: withAppBar,
       initialRoute,
       storeInitialState: createMockState({
         currentUser,
@@ -419,6 +426,29 @@ export const setup = async ({
 
   return result;
 };
+
+/**
+ * True when `actual` has every key of `expected`, recursively. Arrays must have
+ * the same length, so an extra clause in the request does not match.
+ */
+export function matchesShape(actual: unknown, expected: unknown): boolean {
+  if (Array.isArray(expected)) {
+    return (
+      Array.isArray(actual) &&
+      actual.length === expected.length &&
+      expected.every((item, index) => matchesShape(actual[index], item))
+    );
+  }
+  if (typeof expected === "object" && expected !== null) {
+    if (typeof actual !== "object" || actual === null) {
+      return false;
+    }
+    return Object.entries(expected).every(([key, value]) =>
+      matchesShape(Object.getOwnPropertyDescriptor(actual, key)?.value, value),
+    );
+  }
+  return actual === expected;
+}
 
 /**
  * QueryBuilder starts running a question from a timer, after its loader is gone.
@@ -549,3 +579,60 @@ export const waitForFaviconReady = async (container: HTMLElement) => {
     expect(faviconLink).toHaveAttribute("href", LOAD_COMPLETE_FAVICON);
   });
 };
+
+/** Closes the open drill popover, as a user does before the next click */
+export async function closeDrillPopover() {
+  if (screen.queryByTestId("click-actions-view")) {
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("click-actions-view"),
+      ).not.toBeInTheDocument(),
+    );
+  }
+}
+
+/**
+ * Clicks the cell with the text. With `rowId` and `column`, clicks the cell of
+ * that column, by header name, in the row whose first cell is `rowId`.
+ */
+export async function clickCell(
+  text: string,
+  { rowId, column }: { rowId?: string; column?: string } = {},
+) {
+  await closeDrillPopover();
+  await screen.findAllByTestId("cell-data");
+  const rows = screen
+    .getAllByRole("row")
+    .map((row) => within(row).queryAllByRole("gridcell"))
+    .filter((cells) => cells.length > 0);
+  // the row index column has a header but no grid cells
+  const headers = screen
+    .getAllByRole("columnheader")
+    .map((header) => header.textContent)
+    .filter((name) => name !== "");
+  const cell =
+    rowId !== undefined && column !== undefined
+      ? rows.find((cells) => cells[0].textContent === rowId)?.[
+          headers.indexOf(column)
+        ]
+      : rows.flat().find((cell) => cell.textContent === text);
+  expect(cell).toBeDefined();
+  expect(cell?.textContent).toBe(text);
+  await userEvent.click(checkNotNull(cell));
+  return screen.findByTestId("click-actions-view");
+}
+
+export function expectTexts(container: HTMLElement, texts: string[]) {
+  texts.forEach((text) => {
+    expect(within(container).getByText(text)).toBeInTheDocument();
+  });
+}
+
+export function expectHeaderIcons(container: HTMLElement) {
+  ["arrow_down", "arrow_up", "gear"].forEach((icon) => {
+    expect(
+      within(container).getByLabelText(`${icon} icon`),
+    ).toBeInTheDocument();
+  });
+}

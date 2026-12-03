@@ -311,7 +311,7 @@ describe("ConversationsPage", () => {
 
       await findTable();
       await selectFilterOption(
-        "conversation-filters-user-select",
+        "monitor-filters-user-select",
         "Robert Tableton",
       );
 
@@ -327,7 +327,7 @@ describe("ConversationsPage", () => {
       setup();
 
       await findTable();
-      await selectFilterOption("conversation-filters-group-select", "data");
+      await selectFilterOption("monitor-filters-group-select", "data");
 
       await assertRequestedWithParams({ group_id: String(DATA_GROUP.id) });
     });
@@ -336,10 +336,7 @@ describe("ConversationsPage", () => {
       setup();
 
       await findTable();
-      await selectFilterOption(
-        "conversation-filters-date-select",
-        "Last 7 days",
-      );
+      await selectFilterOption("monitor-filters-date-select", "Last 7 days");
 
       await assertRequestedWithParams({ date: "past6days~" });
     });
@@ -351,7 +348,7 @@ describe("ConversationsPage", () => {
         await screen.findByDisplayValue("All tenants"),
       ).toBeInTheDocument();
       await selectFilterOption(
-        "conversation-filters-tenant-select",
+        "monitor-filters-tenant-select",
         ROBERT_TENANT.name,
       );
 
@@ -368,7 +365,7 @@ describe("ConversationsPage", () => {
 
       await findTable();
       expect(
-        screen.queryByTestId("conversation-filters-tenant-select"),
+        screen.queryByTestId("monitor-filters-tenant-select"),
       ).not.toBeInTheDocument();
     });
   });

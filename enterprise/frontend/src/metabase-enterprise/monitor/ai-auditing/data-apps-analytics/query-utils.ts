@@ -4,6 +4,7 @@ import {
   applyIdFilter,
   breakoutByColumn,
   findColumn,
+  joinGroupMembers,
 } from "metabase-enterprise/monitor/query-utils";
 import * as Lib from "metabase-lib";
 import type { SortDirection, SortingOptions } from "metabase-types/api";
@@ -23,6 +24,7 @@ export const DATA_APP_LOG_COLUMNS = [
   "started_at",
   "embedding_client_identifier",
   "user_id",
+  "tenant_id",
   // Only an action run records an action, so this tells the entity type.
   "action_id",
   "card_qualified_id",
@@ -46,9 +48,19 @@ const PII_COLUMNS: ReadonlySet<DataAppLogColumn> = new Set([
   "ip_address",
 ]);
 
-export function dataAppLogColumnKeys(hasPii: boolean): DataAppLogColumn[] {
+export type DataAppLogColumnOpts = {
+  hasPii: boolean;
+  hasTenants: boolean;
+};
+
+export function dataAppLogColumnKeys({
+  hasPii,
+  hasTenants,
+}: DataAppLogColumnOpts): DataAppLogColumn[] {
   return DATA_APP_LOG_COLUMNS.filter(
-    (column) => hasPii || !PII_COLUMNS.has(column),
+    (column) =>
+      (hasPii || !PII_COLUMNS.has(column)) &&
+      (hasTenants || column !== "tenant_id"),
   );
 }
 
@@ -70,14 +82,23 @@ export function parseDataAppEntityType(
 export type DataAppLogFilters = {
   dateFilter: DateFilterValue;
   userId?: number;
+  groupId?: number;
+  tenantId?: number;
   /** The data app's slug. */
   dataAppName?: string;
   entityType?: DataAppEntityType;
 };
 
+export type AuditTable = Lib.TableMetadata | Lib.CardMetadata;
+
 type DataAppLogSource = {
   provider: Lib.MetadataProvider;
-  table: Lib.TableMetadata | Lib.CardMetadata;
+  table: AuditTable;
+};
+
+/** The group members view, joined in to scope the log to a group. */
+type GroupMembersSource = {
+  groupMembersTable: AuditTable;
 };
 
 const DATA_APP_LOG_FILTER_COLUMNS = [
@@ -86,6 +107,7 @@ const DATA_APP_LOG_FILTER_COLUMNS = [
   "action_id",
   TIMESTAMP_COLUMN,
   "user_id",
+  "tenant_id",
 ];
 
 export function getMissingDataAppLogColumns({
@@ -156,18 +178,36 @@ function orderByColumn(
   return column ? Lib.orderBy(query, 0, column, direction) : query;
 }
 
+function applyNumberFilter(
+  query: Lib.Query,
+  columnName: string,
+  value: number | undefined,
+): Lib.Query {
+  if (value === undefined) {
+    return query;
+  }
+  const column = findFilterColumn(query, columnName);
+  return Lib.filter(
+    query,
+    0,
+    Lib.numberFilterClause({ operator: "=", column, values: [value] }),
+  );
+}
+
 function buildBaseQuery({
   provider,
   table,
   dateFilter,
   userId,
+  tenantId,
   dataAppName,
   entityType,
-}: DataAppLogSource & DataAppLogFilters): Lib.Query {
+}: DataAppLogSource & Omit<DataAppLogFilters, "groupId">): Lib.Query {
   let query = Lib.queryFromTableOrCardMetadata(provider, table);
   query = scopeToDataApps(query);
   query = applyDateFilter(query, dateFilter, TIMESTAMP_COLUMN);
   query = applyIdFilter(query, "user_id", userId);
+  query = applyNumberFilter(query, "tenant_id", tenantId);
   query =
     dataAppName === undefined
       ? query
@@ -188,28 +228,48 @@ export function buildLoggedDataAppsQuery({
   );
 }
 
-export function buildDataAppLogCountQuery(
-  opts: DataAppLogSource & DataAppLogFilters,
-): Lib.Query {
-  return Lib.aggregateByCount(buildBaseQuery(opts), 0);
+type FilteredQueryOpts = DataAppLogSource &
+  GroupMembersSource &
+  DataAppLogFilters;
+
+function buildFilteredQuery({
+  groupMembersTable,
+  groupId,
+  ...opts
+}: FilteredQueryOpts): Lib.Query {
+  const query = buildBaseQuery(opts);
+  return groupId === undefined
+    ? query
+    : applyNumberFilter(
+        joinGroupMembers(query, groupMembersTable),
+        "group_id",
+        groupId,
+      );
 }
 
-type RowsQueryOpts = DataAppLogSource &
-  DataAppLogFilters & {
+export function buildDataAppLogCountQuery(opts: FilteredQueryOpts): Lib.Query {
+  return Lib.aggregateByCount(buildFilteredQuery(opts), 0);
+}
+
+type RowsQueryOpts = FilteredQueryOpts &
+  DataAppLogColumnOpts & {
     sorting: SortingOptions<DataAppLogColumn>;
-    hasPii: boolean;
   };
 
 export function buildDataAppLogRowsQuery({
   sorting,
   hasPii,
+  hasTenants,
   ...opts
 }: RowsQueryOpts): Lib.Query {
-  let query = buildBaseQuery(opts);
+  let query = buildFilteredQuery(opts);
   query = orderByColumn(query, sorting.sort_column, sorting.sort_direction);
   // Breaks ties, so pages can't skip or repeat rows.
   query = orderByColumn(query, DATA_APP_LOG_ID_COLUMN, "desc");
-  const fields = [...dataAppLogColumnKeys(hasPii), DATA_APP_LOG_ID_COLUMN]
+  const fields = [
+    ...dataAppLogColumnKeys({ hasPii, hasTenants }),
+    DATA_APP_LOG_ID_COLUMN,
+  ]
     .map((name) => findColumn(query, name, Lib.fieldableColumns))
     .filter((column): column is Lib.ColumnMetadata => column !== undefined);
   return Lib.withFields(query, 0, fields);

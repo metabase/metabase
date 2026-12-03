@@ -1,7 +1,6 @@
 (ns metabase.lib.binning
   (:refer-clojure :exclude [mapv select-keys get-in])
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [metabase.lib.binning.util :as lib.binning.util]
    [metabase.lib.dispatch :as lib.dispatch]
@@ -14,7 +13,6 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.util :as lib.util]
-   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [mapv select-keys get-in]]))
@@ -256,12 +254,6 @@
            :min-value value
            :max-value (+ value bin-width)})))))
 
-(defn- binning-info->binning-options
-  [binning-info]
-  (-> binning-info
-      u/normalize-map
-      (set/rename-keys {:binning-strategy :strategy})))
-
 (defn ends-with-binning?
   "Decide whether string `s` has binning suffix based on `binning-options`."
   [s binning-options semantic-type]
@@ -275,15 +267,3 @@
           (ends-with-binning? s binning-options semantic-type))
     s
     (lib.util/format "%s: %s" s (binning-display-name binning-options semantic-type))))
-
-;;; TODO (Cam 6/13/25) -- only used outside of Lib; Lib doesn't use `snake_cased` keys. We should reconsider if this
-;;; belongs in Lib in its current shape.
-(defn ensure-binning-in-display-name
-  "Update results column so binning is contained in its display_name."
-  {:deprecated "0.57.0"}
-  [column]
-  (if (:binning_info column)
-    (update column :display_name #(ensure-ends-with-binning %1
-                                                            (binning-info->binning-options (:binning_info column))
-                                                            (:semantic_type column)))
-    column))

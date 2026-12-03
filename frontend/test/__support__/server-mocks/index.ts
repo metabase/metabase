@@ -4,6 +4,7 @@ export * from "./advanced-config";
 export * from "./alert";
 export * from "./analytics";
 export * from "./api-key";
+export * from "./application-permissions";
 export * from "./audit";
 export * from "./automagic-dashboards";
 export * from "./bookmark";

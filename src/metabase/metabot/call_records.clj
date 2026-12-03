@@ -59,6 +59,7 @@
   - `:result`: what the tool returned. A failed call stores, as `output`, the error text that the tool part in
     `metabot_message.data` stores.
   - `:error-class`: the class of a failure that `:result` does not hold
+  - `:trace-id`: the id of the trace the tool ran in, when tracing is on
 
   The update has no condition on the row's state, so a call that ends after its turn replaces `aborted`.
 

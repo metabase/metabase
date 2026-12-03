@@ -892,11 +892,11 @@
 
 (deftest a-seed-queues-the-new-tables-for-the-search-index-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
-    (let [queued (atom [])
-          update (mt/original-fn #'search/bulk-update!)]
+    (let [queued   (atom [])
+          original (mt/original-fn #'search/bulk-update!)]
       (mt/with-dynamic-fn-redefs [search/bulk-update! (fn [instances]
                                                         (swap! queued into instances)
-                                                        (update instances))]
+                                                        (original instances))]
         (receive/apply-response! receiver-id (one-table-answer receiver-id)))
       (is (= [[:model/Table (t2/select-one-pk :model/Table :db_id receiver-id)]]
              (map (juxt t2/model :id) @queued))))))

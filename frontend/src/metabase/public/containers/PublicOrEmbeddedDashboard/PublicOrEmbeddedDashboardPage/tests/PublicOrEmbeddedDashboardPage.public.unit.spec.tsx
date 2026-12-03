@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { setupLastDownloadFormatEndpoints } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
+import { useListItemWidths } from "metabase/dashboard/components/CollapsibleParametersRow/use-list-item-widths";
 import * as embeddingConfig from "metabase/embedding/config";
 import type { Parameter, TimelineEvent } from "metabase-types/api";
 import {
@@ -33,6 +34,11 @@ jest.mock("metabase/static-viz/register", () => ({
   registerStaticVisualizations: jest.fn(),
 }));
 
+// jsdom has no layout, so tests set the widths
+jest.mock(
+  "metabase/dashboard/components/CollapsibleParametersRow/use-list-item-widths",
+);
+
 const DASHBOARD_TITLE = "Actions Dashboard";
 
 const TEXT_FILTER = createMockParameter({
@@ -42,6 +48,14 @@ const TEXT_FILTER = createMockParameter({
   type: "string/=",
   sectionId: "string",
   values_query_type: "none",
+});
+
+const SECOND_TEXT_FILTER = createMockParameter({
+  id: "3",
+  name: "Second text",
+  slug: "second_text",
+  type: "string/=",
+  sectionId: "string",
 });
 
 const UNUSED_FILTER = createMockParameter({
@@ -140,6 +154,7 @@ async function addTextFilterValue(value: string) {
 describe("PublicOrEmbeddedDashboardPage (public link)", () => {
   beforeEach(() => {
     setupLastDownloadFormatEndpoints();
+    jest.mocked(useListItemWidths).mockReturnValue(null);
   });
 
   it("should hide action buttons on a public dashboard (metabase#34395)", async () => {
@@ -284,6 +299,41 @@ describe("PublicOrEmbeddedDashboardPage (public link)", () => {
       expect(new URLSearchParams(router?.location.search).get("text")).toBe(
         "002",
       );
+    });
+
+    it("should offer to collapse filters that don't fit on one row", async () => {
+      jest.mocked(useListItemWidths).mockReturnValue({
+        itemWidths: [100, 100],
+        availableWidth: 150,
+        gap: 8,
+      });
+      await setup({
+        dashboardTitle: DASHBOARD_TITLE,
+        accessType: "public",
+        dashboard: { parameters: [TEXT_FILTER, SECOND_TEXT_FILTER] },
+        getTabDashcard: () => ({
+          card: createMockCard({
+            id: CARD_ID,
+            display: "scalar",
+            can_write: false,
+          }),
+          parameter_mappings: [TEXT_FILTER, SECOND_TEXT_FILTER].map(
+            (filter) => ({
+              parameter_id: filter.id,
+              card_id: CARD_ID,
+              target: ["dimension", ["template-tag", "c"]],
+            }),
+          ),
+        }),
+      });
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Show fewer filters" }),
+      );
+
+      expect(
+        screen.getByRole("button", { name: "Show 1 more filter" }),
+      ).toHaveAttribute("aria-expanded", "false");
     });
   });
 
