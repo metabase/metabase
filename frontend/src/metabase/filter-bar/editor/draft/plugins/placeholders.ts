@@ -4,11 +4,11 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { findDraftAt, getInputs, getValueKind, readDraft } from "../read";
+import { findDraftAt, getInputs, readDraft } from "../read";
 import type { DraftPos } from "../types";
 
 const getPlaceholders = (draft: DraftPos): (string | null)[] => {
-  const { step, edited, valuesPart } = readDraft(draft);
+  const { step, edited, operator, valuesPart } = readDraft(draft);
   if (edited?.type === "column") {
     return [edited.column.label];
   }
@@ -18,7 +18,7 @@ const getPlaceholders = (draft: DraftPos): (string | null)[] => {
   if (step !== "value") {
     return [];
   }
-  return match(getValueKind(draft))
+  return match(operator?.operator.valueKind)
     .with("range", () => [t`Min`, t`Max`])
     .with("multi", () => [valuesPart ? t`Add more` : t`Value`])
     .with("single", () => [t`Value`])

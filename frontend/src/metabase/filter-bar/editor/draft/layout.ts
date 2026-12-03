@@ -18,13 +18,7 @@ import {
   isValueNode,
 } from "../nodes/types";
 
-import {
-  findDraftAt,
-  findValueKind,
-  getCaretInput,
-  getInputs,
-  readDraft,
-} from "./read";
+import { findDraftAt, getCaretInput, getInputs, readDraft } from "./read";
 import type {
   ColumnPart,
   DraftLayout,
@@ -114,7 +108,7 @@ const layoutDraft = (parts: DraftParts, step: DraftStep): DraftLayout => {
       caretIndex: column.length,
     }))
     .with("value", () =>
-      match(findValueKind(parts.operator))
+      match(parts.operator?.operator.valueKind)
         .with("single", () => ({
           content: [...fixed, inputContent(null, texts.at(-1) ?? "")],
           caretIndex: fixed.length,

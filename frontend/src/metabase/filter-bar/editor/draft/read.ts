@@ -15,13 +15,7 @@ import {
   isValueNode,
 } from "../nodes/types";
 
-import type {
-  DraftPart,
-  DraftPos,
-  DraftState,
-  DraftStep,
-  OperatorPart,
-} from "./types";
+import type { DraftPart, DraftPos, DraftState, DraftStep } from "./types";
 
 const asColumnPart = (part: DraftPart | null) =>
   part?.type === "column" ? part : null;
@@ -31,9 +25,6 @@ const asOperatorPart = (part: DraftPart | null) =>
 
 const asValuesPart = (part: DraftPart | null) =>
   part?.type === "values" ? part : null;
-
-export const findValueKind = (operator: OperatorPart | null) =>
-  operator?.operator.valueKind ?? null;
 
 export const findDraftAt = ($pos: ResolvedPos): DraftPos | undefined => {
   const found = findParentNodeClosestToPos($pos, isDraftNode);
@@ -94,7 +85,7 @@ const getFieldValues = (fields: DraftFields) => {
   if (fields.step !== "value" || isEmpty) {
     return [];
   }
-  return match(findValueKind(fields.operator))
+  return match(fields.operator?.operator.valueKind)
     .with("single", () => texts.slice(0, 1))
     .with("range", () => texts.slice(0, 2))
     .otherwise(() => []);
@@ -125,9 +116,6 @@ export const readDraft = (draft: DraftPos): DraftState => {
   };
   return { ...fields, values: getValues(fields) };
 };
-
-export const getValueKind = (draft: DraftPos) =>
-  findValueKind(readDraft(draft).operator);
 
 export const getDraftRange = (draft: DraftPos) => ({
   from: draft.pos,
