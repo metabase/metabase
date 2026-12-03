@@ -47,9 +47,9 @@
   (let [identifier "dot-path-viz"
         files      (bundle-files {:name identifier :icon "./icon.svg"})
         bundle     (cv.tu/make-tgz-bytes (map (fn [[path content]] [(str "./" path) content]) files))
-        export     (bundle-transform :export)]
+        export-fn  (bundle-transform :export)]
     (is (some? (cache/validate-bundle! bundle)))
-    (let [exported (export {:identifier identifier} bundle)]
+    (let [exported (export-fn {:identifier identifier} bundle)]
       (is (= (as-text files) exported))
       (when (map? exported)
         (mt/with-temp [:model/CustomVizPlugin _ {:identifier   identifier
@@ -180,17 +180,17 @@
       (is (contains? (set (:skip spec)) :enabled) "enabled is an admin's choice on each instance, as for data apps")
       (is (= :serdes/resources (get-in spec [:transform :bundle :as])))))
   (testing "bundle transforms export no files for a missing bundle and pack resources deterministically"
-    (let [export (bundle-transform :export)
-          import (bundle-transform :import)
-          files  (bundle-files {:name "my-viz"})
-          texts  (as-text files)]
-      (is (nil? (export {:identifier "my-viz"} nil)))
+    (let [export-fn (bundle-transform :export)
+          import-fn (bundle-transform :import)
+          files     (bundle-files {:name "my-viz"})
+          texts     (as-text files)]
+      (is (nil? (export-fn {:identifier "my-viz"} nil)))
       (testing "a file that isn't there is left out of the archive"
         (is (= {"dist/index.js" (seq (get files "dist/index.js"))}
-               (update-vals (cache/bundle->files (import {} (assoc texts "metabase-plugin.json" nil "dist/assets/icon.svg" nil)))
+               (update-vals (cache/bundle->files (import-fn {} (assoc texts "metabase-plugin.json" nil "dist/assets/icon.svg" nil)))
                             seq))))
       (testing "the same files always pack to the same bytes, so the hash is stable across imports"
-        (is (= (seq (import {} texts)) (seq (import {} texts)))))))
+        (is (= (seq (import-fn {} texts)) (seq (import-fn {} texts)))))))
   (testing "a bundle that can't be unpacked fails the export, naming the plugin"
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"The bundle of custom viz plugin \"broken\" can't be unpacked"
                           ((bundle-transform :export) {:identifier "broken"} (.getBytes "not a tgz" "UTF-8")))))
