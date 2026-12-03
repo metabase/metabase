@@ -23,15 +23,6 @@ export function getIsRemoteSyncReadOnly(state: State): boolean {
   );
 }
 
-export function getIsSyncedContentReadOnly(state: State): boolean {
-  return (
-    getIsRemoteSyncReadOnly(state) ||
-    (Boolean(getSetting(state, "remote-sync-enabled")) &&
-      Boolean(getSetting(state, "remote-sync-protect-main-branch")) &&
-      getCurrentWorktree(state) == null)
-  );
-}
-
 function getIsRemoteSyncConfigured(state: State): boolean {
   return (
     getUserIsAdmin(state) &&
@@ -40,6 +31,19 @@ function getIsRemoteSyncConfigured(state: State): boolean {
   );
 }
 
-export function getIsRemoteSyncVisible(state: State): boolean {
+export function getIsSyncUiVisible(state: State): boolean {
   return getIsRemoteSyncConfigured(state) && !getIsRemoteSyncReadOnly(state);
+}
+
+export function getIsSyncedContentReadOnly(state: State): boolean {
+  const isEnabled = Boolean(getSetting(state, "remote-sync-enabled"));
+  const isMainBranchProtected = Boolean(
+    getSetting(state, "remote-sync-protect-main-branch"),
+  );
+  const currentWorktree = getCurrentWorktree(state);
+
+  return (
+    getIsRemoteSyncReadOnly(state) ||
+    (isEnabled && isMainBranchProtected && currentWorktree == null)
+  );
 }

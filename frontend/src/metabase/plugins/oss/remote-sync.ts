@@ -30,8 +30,8 @@ type PluginRemoteSync = {
   WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
   getDataStudioRoutes: () => ReactNode;
   AppBarControls: ComponentType;
+  getIsSyncUiVisible: (state: State) => boolean;
   getIsSyncedContentReadOnly: (state: State) => boolean;
-  getIsRemoteSyncVisible: (state: State) => boolean;
   getCurrentWorktree: (state: State) => RemoteSyncWorktree | null;
 };
 
@@ -44,8 +44,8 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   WorktreesNavItem: PluginPlaceholder,
   getDataStudioRoutes: () => null,
   AppBarControls: PluginPlaceholder,
+  getIsSyncUiVisible: () => false,
   getIsSyncedContentReadOnly: () => false,
-  getIsRemoteSyncVisible: () => false,
   getCurrentWorktree: () => null,
 });
 

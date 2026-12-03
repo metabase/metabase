@@ -11,7 +11,7 @@ import {
 } from "metabase-enterprise/api";
 
 import { trackPullChanges } from "../../analytics";
-import { getCurrentWorktree, getIsRemoteSyncVisible } from "../../selectors";
+import { getCurrentWorktree, getIsSyncUiVisible } from "../../selectors";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { PullModal } from "./PullModal";
@@ -25,7 +25,7 @@ type ControlsModal =
   | { type: "task"; task: SyncTask };
 
 export function AppBarControls() {
-  const isVisible = useSelector(getIsRemoteSyncVisible);
+  const isVisible = useSelector(getIsSyncUiVisible);
   const worktree = useSelector(getCurrentWorktree);
   const settingBranch = useSetting("remote-sync-branch");
   const branch = worktree != null ? worktree.branch : settingBranch;
