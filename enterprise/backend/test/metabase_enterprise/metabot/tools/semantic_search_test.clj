@@ -174,9 +174,12 @@
                                                     {:name dashboard-name :creator_id (mt/user->id :rasta)}))]
                 (semantic.tu/index-all!)
                 (let [test-entity? (every-pred (comp #{"dashboard"} :type) (comp #{id-1 id-2 id-3 id-4 id-5 id-6} :id))
+                      ;; The floor rule tops a semantic query up with its nearest weak hits, flagged `weak_match`.
+                      ;; This test is about close matches, so it leaves the weak ones out.
                       query        (fn [base-query]
                                      (->> (search/search base-query)
                                           (filter test-entity?)
+                                          (remove :weak_match)
                                           (map :name)
                                           set))]
                   (testing "Semantic results are only returned for semantic terms"
