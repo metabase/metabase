@@ -1025,12 +1025,15 @@
             ;; again (see `metabase.metabot.persistence/replayed-skill-preloads`).
             [:preloaded-skill-ids {:optional true} [:maybe [:set :string]]]
             ;; Receives a value when the request this turn serves is canceled, so a tool can cancel the query it runs.
-            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]]]
+            [:request-canceled-chan {:optional true} [:maybe [:fn async.u/promise-chan?]]]
+            ;; The Metabot permissions of the current user, when the caller has resolved them already, so the turn
+            ;; does not read them again. Otherwise the turn resolves them (`scope/current-user-metabot-permissions`).
+            [:metabot-permissions {:optional true} [:maybe [:map-of :keyword :keyword]]]]]
   (let [opts               (m/update-existing-in opts [:context :capabilities] capabilities/enforce-permissions)
         profile-id         (:profile-id opts)
         debug?             (:debug? opts)
         labels             {:profile-id (name profile-id)}
-        perms              (scope/current-user-metabot-permissions)
+        perms              (or (:metabot-permissions opts) (scope/current-user-metabot-permissions))
         scopes             (if api/*is-superuser?*
                              api-scope/unrestricted
                              (scope/user-metabot-perms->scopes perms))]
