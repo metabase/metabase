@@ -7,6 +7,7 @@
    [metabase-enterprise.metabot.models.metabot-instance-limit :as instance-limit]
    [metabase-enterprise.metabot.settings :as metabot.settings]
    [metabase.api.common :as api]
+   [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.core :as metabot]
    [metabase.metabot.models.ai-usage-log :as ai-usage-log]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -20,8 +21,9 @@
 ;; Keep these in sync with the CASE branches in the LATEST version of:
 ;;   resources/migrations/instance_analytics_views/ai_usage_log/v7/{h2,mysql,postgres}-ai_usage_log.sql
 ;;   resources/migrations/instance_analytics_views/metabot_conversations/v9/{h2,mysql,postgres}-metabot_conversations.sql
-;; When adding a value here, create a new view version (vN+1) with the extra CASE branches plus a migration
-;; that reinstalls the views, so users see a nicer name in ai analytics. Parity is enforced by
+;; When adding a value here, or registering a new Metabot profile (see `known-profile-ids`), create a new view version
+;; (vN+1) with the extra CASE branches plus a migration that reinstalls the views, so users see a nicer name in ai
+;; analytics. Parity is enforced by
 ;; `metabase-enterprise.metabot.usage-test/known-sources-and-profiles-have-view-case-branches-test`.
 (def ^:private known-sources
   #{"metabot_agent"
@@ -44,22 +46,28 @@
   limit check but never adds to the count."
   #{"metabot_agent" "slackbot" "document_generate_content" "custom_expression_generate"})
 
-(def ^:private known-profile-ids
-  #{"internal"
-    "embedding_next"
-    "explorations"
-    "nlq"
-    "sql"
-    "slackbot"
-    "transforms_codegen"
-    "document-generate-content"
-    "doctor"})
+(def ^:private retired-profile-ids
+  "Profile ids that `ai_usage_log` rows hold, but that no registered profile has any more."
+  #{"transforms_codegen"})
+
+(def ^:private unlogged-profile-ids
+  "Registered profiles whose ids `ai_usage_log` does not hold: `internal-sql` exists only for evals, and
+  `nlq-fallback` serves `:nlq` requests under the id `nlq`."
+  #{"internal-sql" "nlq-fallback"})
+
+(defn- known-profile-ids
+  "The profile ids that `ai_usage_log` can hold: each registered profile, Enterprise profiles included, and the
+  retired ones. It reads the registry at call time, because Enterprise modules register their profiles at init."
+  []
+  (into retired-profile-ids
+        (comp (map name) (remove unlogged-profile-ids))
+        (profiles/registered-profile-ids)))
 
 (defenterprise valid-usage-profile-id
   "Return `profile-id` when it can be persisted to `ai_usage_log`, otherwise nil."
   :feature :none
   [profile-id]
-  (when (contains? known-profile-ids (some-> profile-id name))
+  (when (contains? (known-profile-ids) (some-> profile-id name))
     profile-id))
 
 (defenterprise log-ai-usage!
@@ -74,7 +82,7 @@
     (throw (ex-info (str "Unknown ai_usage_log source " (pr-str source))
                     {:source source})))
   (when-let [pid (some-> profile-id name)]
-    (when-not (contains? known-profile-ids pid)
+    (when-not (contains? (known-profile-ids) pid)
       (throw (ex-info (str "Unknown ai_usage_log profile-id " (pr-str pid))
                       {:profile-id pid}))))
   (when-not (= "user-intent-classification" source)

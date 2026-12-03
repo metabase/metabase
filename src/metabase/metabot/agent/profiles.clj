@@ -82,7 +82,10 @@
     Research plan). Keeps feature context out of the generic agent — only the profiles that need it
     opt in.
   - :superusers-only? - Optional boolean (default false). When true, only a superuser can use the profile, whatever
-    Metabot permissions the user has (see [[check-superuser-profile!]]).
+    Metabot permissions the user has (see [[check-profile-access!]]).
+  - :required-permission - Optional Metabot permission (one of `metabase.metabot.scope/perm-types`) that must be
+    `:yes`, next to `:permission/metabot`, for a user to use the profile (see [[check-profile-access!]]). The agent
+    loop also tracks each turn under it.
 
   Tool vars are validated at registration time to ensure they have required metadata; any
   `:always-on-skills` are validated to refer to registered skills, and any `:terminal-tools` to
@@ -98,7 +101,8 @@
                [:required-tool-call? {:optional true} :boolean]
                [:terminal-tools {:optional true} [:set :string]]
                [:system-prompt-context {:optional true} [:fn ifn?]]
-               [:superusers-only? {:optional true} :boolean]]]
+               [:superusers-only? {:optional true} :boolean]
+               [:required-permission {:optional true} (into [:enum] scope/perm-types)]]]
   (let [tool-vars     (:tools profile)
         ;; The declaration, not the var's metadata: a converted tool is a record held by a var and
         ;; carries no `:tool-name` meta, so reading meta made every converted tool in a profile
@@ -181,15 +185,17 @@
 ;; Its run_query runs SQL only, and needs the scope Metabot's SQL permission grants, not the NLQ one, so a user with
 ;; only the SQL permission can read what they run. That is the one thing the profile grants that :internal doesn't.
 (register-profile!
- {:name            :internal-sql
-  :prompt-template "internal.selmer"
-  :max-iterations  20
-  :tools           (into []
-                         ;; run_dashboard_card runs a card whether it holds SQL or not, so it has no place here
-                         (comp (remove #{#'tools/construct-notebook-query-tool #'tools/run-dashboard-card-tool})
-                               (replace {#'tools/run-query-tool     #'tools/run-sql-query-tool
-                                         #'tools/analyze-chart-tool #'tools/analyze-chart-sql-tool}))
-                         internal-tools)})
+ {:name                :internal-sql
+  :prompt-template     "internal.selmer"
+  :max-iterations      20
+  ;; This profile queries in SQL only.
+  :required-permission :permission/metabot-sql-generation
+  :tools               (into []
+                             ;; run_dashboard_card runs a card whether it holds SQL or not, so it has no place here
+                             (comp (remove #{#'tools/construct-notebook-query-tool #'tools/run-dashboard-card-tool})
+                                   (replace {#'tools/run-query-tool     #'tools/run-sql-query-tool
+                                             #'tools/analyze-chart-tool #'tools/analyze-chart-sql-tool}))
+                             internal-tools)})
 
 ;; SQL responses are rendered from tool results in the native port, so this
 ;; profile must always end with a tool call rather than free-form assistant text.
@@ -197,6 +203,7 @@
  {:name                :sql
   :prompt-template     "sql-querying-only.selmer"
   :max-iterations      20
+  :required-permission :permission/metabot-sql-generation
   :required-tool-call? true
   ;; The SQL editor is a focused, tool-heavy flow: this guidance is relevant on essentially every
   ;; turn, so inline it rather than make the model spend iterations loading it. Other profiles that
@@ -226,35 +233,39 @@
 ;; falls back to the general nlq search. They differ only in the discovery tool and the prompt that explains
 ;; it. The redirect keeps the external profile-id :nlq, so telemetry / recent-views / skills are unaffected.
 (register-profile!
- {:name            :nlq
-  :prompt-template "natural-language-querying-only.selmer"
-  :max-iterations  20
-  :tools           [#'tools/retrieve-library-entities-tool
-                    #'tools/read-resource-tool
-                    #'tools/construct-notebook-query-tool
-                    #'tools/run-query-tool
-                    #'tools/create-chart-tool
-                    #'tools/edit-chart-tool
-                    #'tools/save-entity-tool
-                    #'tools/write-dashboard-tool]})
+ {:name                :nlq
+  :prompt-template     "natural-language-querying-only.selmer"
+  :max-iterations      20
+  :required-permission :permission/metabot-nlq
+  :tools               [#'tools/retrieve-library-entities-tool
+                        #'tools/read-resource-tool
+                        #'tools/construct-notebook-query-tool
+                        #'tools/run-query-tool
+                        #'tools/create-chart-tool
+                        #'tools/edit-chart-tool
+                        #'tools/save-entity-tool
+                        #'tools/write-dashboard-tool]})
 
 (register-profile!
- {:name            :nlq-fallback
-  :prompt-template "natural-language-querying-fallback.selmer"
-  :max-iterations  20
-  :tools           [#'tools/nlq-search-tool
-                    #'tools/read-resource-tool
-                    #'tools/construct-notebook-query-tool
-                    #'tools/run-query-tool
-                    #'tools/create-chart-tool
-                    #'tools/edit-chart-tool
-                    #'tools/save-entity-tool
-                    #'tools/write-dashboard-tool]})
+ {:name                :nlq-fallback
+  :prompt-template     "natural-language-querying-fallback.selmer"
+  :max-iterations      20
+  ;; The same gate as :nlq, for a request that names this profile.
+  :required-permission :permission/metabot-nlq
+  :tools               [#'tools/nlq-search-tool
+                        #'tools/read-resource-tool
+                        #'tools/construct-notebook-query-tool
+                        #'tools/run-query-tool
+                        #'tools/create-chart-tool
+                        #'tools/edit-chart-tool
+                        #'tools/save-entity-tool
+                        #'tools/write-dashboard-tool]})
 
 (register-profile!
- {:name            :document-generate-content
-  :prompt-template "document-generate-content.selmer"
-  :max-iterations  20
+ {:name                :document-generate-content
+  :prompt-template     "document-generate-content.selmer"
+  :max-iterations      20
+  :required-permission :permission/metabot-other-tools
   :required-tool-call? true
   ;; Producing a chart draft is the answer; a successful construct ends the turn (schema collection
   ;; is a non-terminal preparatory step). Failed constructs don't terminate, so the model retries.
@@ -282,10 +293,11 @@
                     #'tools/slackbot-create-dashboard-subscription-tool]})
 
 (register-profile!
- {:name            :explorations
-  :prompt-template "explorations.selmer"
-  :max-iterations  20
-  :temperature     0.3
+ {:name                :explorations
+  :prompt-template     "explorations.selmer"
+  :max-iterations      20
+  :required-permission :permission/metabot-nlq
+  :temperature         0.3
   :system-prompt-context #'tools.explorations/research-plan-system-context
   :skills?         false
   :tools           [#'tools/search-tool
@@ -346,6 +358,16 @@
   [profile-id]
   (contains? @*profiles profile-id))
 
+(mu/defn registered-profile-ids :- [:set :keyword]
+  "The ids of all registered profiles, Enterprise profiles included once their module has loaded."
+  []
+  (set (keys @*profiles)))
+
+(mu/defn required-permission :- [:maybe :keyword]
+  "The Metabot permission, next to `:permission/metabot`, that a user needs for the profile `profile-id`, or nil."
+  [profile-id :- :keyword]
+  (get-in @*profiles [profile-id :required-permission]))
+
 (def ^:private eval-profile-ids
   "Profiles that exist only for evals.
   `:internal-sql` lets a user run SQL with only the SQL generation permission, which no other profile allows."
@@ -359,15 +381,32 @@
        (or (not (contains? eval-profile-ids profile-id))
            (metabot.settings/metabot-eval-profiles-enabled?))))
 
-(mu/defn check-superuser-profile! :- :nil
-  "Throw a 403 when only a superuser can use the profile `profile-id` and the current user is not one.
-  A user can name any profile in a request, so this check is the gate, not the UI."
-  [profile-id :- :keyword]
-  (when (and (:superusers-only? (get @*profiles profile-id))
-             (not api/*is-superuser?*))
-    (throw (ex-info (tru "Only admins can use this assistant.")
-                    {:status-code 403
-                     :type        :metabot/permission-denied}))))
+(mu/defn check-profile-access! :- :nil
+  "Throw when the current user cannot use the profile `profile-id` with the Metabot permissions `perms`:
+
+  - a 400 when the profile is not available on this instance. It has the message of an unknown profile, so an
+    eval-only profile refused here looks like one that does not exist;
+  - a 403 when only a superuser can use the profile and the current user is not one;
+  - a 403 when `perms` do not grant `:permission/metabot` or the profile's `:required-permission`.
+
+  A user can name any profile in a request, so this check is the gate, not the UI. The streaming API runs it before
+  it saves a turn, and the agent loop runs it again."
+  [profile-id :- :keyword
+   perms      :- [:maybe :map]]
+  (when-not (profile-available? profile-id)
+    (throw (ex-info (tru "Unknown profile") {:status-code 400 :profile-id profile-id})))
+  (let [{:keys [superusers-only? required-permission]} (get @*profiles profile-id)]
+    (when (and superusers-only? (not api/*is-superuser?*))
+      (throw (ex-info (tru "Only admins can use this assistant.")
+                      {:status-code 403
+                       :type        :metabot/permission-denied})))
+    (when-let [missing (scope/missing-permission perms required-permission)]
+      (throw (ex-info (if (= missing :permission/metabot)
+                        "You do not have permission to use the AI assistant."
+                        (format "You do not have permission to use the %s assistant." (name profile-id)))
+                      {:status-code 403
+                       :type        :metabot/permission-denied}))))
+  nil)
 
 (defn get-profile
   "Get profile configuration by profile-id keyword.
