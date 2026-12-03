@@ -631,7 +631,7 @@
 
 (defn- strip-internal-remaps
   "Remove `:lib/internal-remap` from result `cols`. It lists every value of the column, including rows the user can't
-  see; the added remap column carries the labels the rows need. Runs even when remaps are disabled."
+  see; the added remap column carries the labels the rows need."
   [cols]
   (some->> cols (mapv #(dissoc % :lib/internal-remap))))
 

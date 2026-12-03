@@ -1,6 +1,7 @@
 (ns metabase.query-processor.middleware.add-remaps-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.add-remaps-test]}}}}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -612,22 +613,66 @@
                   [2 "Stout Burgers & Beers" 11 34.0996 -118.329 2 "Burger"]]
                  (mt/rows results))))))))
 
+(defn- venues-id-and-category-query
+  "The first two Venues by ID, with their ID and CATEGORY_ID."
+  [mp]
+  (let [id (lib.metadata/field mp (mt/id :venues :id))]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/with-fields [id (lib.metadata/field mp (mt/id :venues :category_id))])
+        (lib/order-by id :asc)
+        (lib/limit 2))))
+
 (deftest ^:parallel internal-remap-values-not-in-result-cols-test
   (testing "Result cols do not carry the column's whole FieldValues remap; the rows already hold the labels"
-    (qp.store/with-metadata-provider (lib.tu/remap-metadata-provider
-                                      (mt/metadata-provider)
-                                      (mt/id :venues :category_id)
-                                      {4 "Asian", 11 "Burger", 50 "HIDDEN"})
-      (let [query   (mt/mbql-query venues {:fields [$id $category_id], :order-by [[:asc $id]], :limit 2})
-            results (qp/process-query query)]
-        (is (= [[1 4 "Asian"] [2 11 "Burger"]]
-               (mt/rows results)))
-        (is (=? [{:remapped_to "Category ID [internal remap]"}]
-                (filter :remapped_to (mt/cols results))))
-        (is (not-any? :lib/internal-remap (mt/cols results)))
-        (is (not-any? :lib/internal-remap (get-in results [:data :results_metadata :columns])))
-        (testing "expected cols"
-          (is (not-any? :lib/internal-remap (qp.preprocess/query->expected-cols query))))))))
+    (let [mp      (lib.tu/remap-metadata-provider (mt/metadata-provider)
+                                                  (mt/id :venues :category_id)
+                                                  {4 "Asian", 11 "Burger", 50 "HIDDEN"})
+          query   (venues-id-and-category-query mp)
+          results (qp/process-query query)]
+      (is (= [[1 4 "Asian"] [2 11 "Burger"]]
+             (mt/rows results)))
+      (is (=? [{:remapped_to "Category ID [internal remap]"}]
+              (filter :remapped_to (mt/cols results))))
+      (is (not-any? :lib/internal-remap (mt/cols results)))
+      (is (seq (get-in results [:data :results_metadata :columns])))
+      (is (not-any? :lib/internal-remap (get-in results [:data :results_metadata :columns])))
+      (is (not (str/includes? (pr-str results) "HIDDEN")))
+      (testing "expected cols"
+        (is (not-any? :lib/internal-remap (qp.preprocess/query->expected-cols query)))))))
+
+(deftest ^:parallel source-card-internal-remap-uses-field-values-test
+  (testing "A query on a saved question or model is remapped with the labels of the Field's FieldValues"
+    (let [mp         (lib.tu/remap-metadata-provider (mt/metadata-provider)
+                                                     (mt/id :venues :category_id)
+                                                     {4 "Asian", 11 "Burger"})
+          card-query (venues-id-and-category-query mp)
+          cols       (qp.preprocess/query->expected-cols card-query)
+          stale      {:lib/type              :metadata.column.remapping/internal
+                      :id                    1
+                      :name                  "Category ID [internal remap]"
+                      :values                [4 11]
+                      :human-readable-values ["STALE-4" "STALE-11"]}]
+      (doseq [[stored-desc result-metadata] {"stored metadata without an internal remap"
+                                             cols
+                                             "stored metadata with a stale internal remap"
+                                             (mapv #(cond-> %
+                                                      (= (:name %) "CATEGORY_ID") (assoc :lib/internal-remap stale))
+                                                   cols)}
+              card-type                     [:question :model]]
+        (testing (str card-type ", " stored-desc)
+          (let [mp      (lib.tu/merged-mock-metadata-provider mp {:cards [{:id              1
+                                                                           :name            "Venues"
+                                                                           :type            card-type
+                                                                           :database-id     (mt/id)
+                                                                           :dataset-query   card-query
+                                                                           :result-metadata result-metadata}]})
+                results (qp/process-query (lib/query mp (lib.metadata/card mp 1)))]
+            (is (= [[1 4 "Asian"] [2 11 "Burger"]]
+                   (mt/rows results)))
+            (is (=? [{:name "CATEGORY_ID", :remapped_to "Category ID [internal remap]"}]
+                    (filter :remapped_to (mt/cols results))))
+            (is (not-any? :lib/internal-remap (mt/cols results)))
+            (is (not (str/includes? (pr-str results) "STALE")))))))))
 
 (deftest ^:parallel disable-remaps-still-strips-internal-remap-test
   (testing "With remaps disabled, result cols still do not carry the column's whole FieldValues remap"
