@@ -10,7 +10,6 @@ import {
   getCurrentDashcards,
   getDashCardById,
   getDashboard,
-  getDashcards,
   getTabs,
 } from "../selectors";
 import { hasInlineParameters } from "../utils";
@@ -44,7 +43,7 @@ export const duplicateTab =
   (dispatch: Dispatch, getState: GetState) => {
     const newTabId = takeTempTabId();
 
-    const sourceTabDashCards = Object.values(getDashcards(getState())).filter(
+    const sourceTabDashCards = getCurrentDashcards(getState()).filter(
       (dashcard) => dashcard.dashboard_tab_id === sourceTabId,
     );
     const sourceParameters = sourceTabDashCards.flatMap((dashcard) =>

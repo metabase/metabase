@@ -465,7 +465,7 @@
 (defmulti describe-database
   "Return a map containing information that describes all of the tables in a `database`, an instance of the `Database`
   model. It is expected that this function will be performant and avoid draining meaningful resources of the database.
-  Results should match the [[metabase.sync.interface/DatabaseMetadata]] schema.
+  Results should match the `:metabase.sync.schema/database-metadata` schema.
   Multimethod for backwards compatibility, but should not be extended directly, should instead implement [[describe-database*]].
   Default impl invokes [[describe-database*]] wrapped in [[do-with-resilient-connection]]"
   {:added "0.32.0" :arglists '([driver database])}
@@ -481,7 +481,7 @@
   "Return a map containing a single field `:fields` that describes the fields in a `table`. `database` will be an
   instance of the `Database` model; and `table`, an instance of the `Table` model. It is expected that this function
   will be performant and avoid draining meaningful resources of the database. The value of `:fields` should be a set of
-  values matching the [[metabase.sync.interface/TableMetadataField]] schema."
+  values matching the `:metabase.sync.schema/table-metadata-field` schema."
   {:added "0.32.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -493,7 +493,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldMetadataEntry]].
+  Results match `:metabase.sync.schema/field-metadata-entry`.
   Results are optionally filtered by `schema-names` and `table-names` provided.
   Results are ordered by `table-schema`, `table-name`, and `database-position` in ascending order."
   {:added    "0.49.1"
@@ -504,7 +504,7 @@
 (defmulti describe-table-indexes
   "Returns a set of map containing information about the indexes of a table.
   Currently we only sync single column indexes or the first column of a composite index.
-  Results should match the [[metabase.sync.interface/TableIndexMetadata]] schema."
+  Results should match the `:metabase.sync.schema/table-index-metadata` schema."
   {:added "0.49.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -517,7 +517,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldIndexMetadata]].
+  Results match `:metabase.sync.schema/field-index-metadata`.
   Results are optionally filtered by `schema-names` and `table-names` provided."
   {:added "0.51.4" :arglists '([driver database & {:keys [schema-names table-names]}])}
   dispatch-on-initialized-driver
@@ -584,7 +584,7 @@
   ascending order."
   [:maybe
    [:or
-    [:sequential [:ref :metabase.sync.interface/FKMetadataEntry]]
+    [:sequential [:ref :metabase.sync.schema/fk-metadata-entry]]
     ;; reducible sequence of FK metadata entries
     (lib.schema.common/instance-of-class clojure.lang.IReduceInit)]])
 
@@ -721,12 +721,15 @@
      :qp/original-stages <original MBQL stages if this was compiled from MBQL>
      :info               ...}
 
-  Otherwise `query` is in a Legacy MBQL shape:
+  Otherwise `query` is the same native query in the Legacy MBQL shape:
 
-    {:native {:query  \"SELECT * FROM table WHERE id = ?\"
-              :params [1]}
-     :query  <original legacy MBQL 'inner query' if this was compiled from MBQL>
-     :info   ...}
+    {:type               :native
+     :native             {:query  \"SELECT * FROM table WHERE id = ?\"
+                          :params [1]}
+     :qp/original-stages <original MBQL stages if this was compiled from MBQL>
+     :info               ...}
+
+  In both shapes `:qp/original-stages` are MBQL 5 stages; the original MBQL is not converted to Legacy MBQL.
 
   Note that in 69 or later `query` will always be in an MBQL 5 shape as legacy shapes will be unsupported.
 
@@ -957,6 +960,10 @@
     ;; Does the driver support editing data within database tables.
     :actions/data-editing
     ;;
+    ;; Can a single row action (`:model.row/*`, `:table.row/*`) act on several rows at once? Drivers that support this
+    ;; should make the whole batch atomic.
+    :actions/bulk
+    ;;
     ;; Does changing the JVM timezone allow producing correct results? (See #27876 for details.)
     :test/jvm-timezone-setting
     ;;
@@ -1155,14 +1162,14 @@
     ;; Does this driver support compiling multi-stage queries to CTEs instead of nested subselects?
     ;; The driver should support putting a CTE at the start of a statement, or after `CREATE TABLE`
     ;; or `INSERT INTO`, or the driver should change these statements so they are valid
-    ;; (e.g. `driver/compile-insert :sqlserver`). See also `:stage-ctes/nested`.
+    ;; (e.g. `driver/compile-insert :sqlserver`). Queries with a native stage that has its own CTE, and cards that a
+    ;; native query references with `{{#123}}`, always compile with nested subselects.
     :stage-ctes
     ;;
-    ;; Does this driver support CTEs inside another query, e.g. in the body of another CTE or in a subquery?
-    ;; This is necessary to compile queries with native stages that have their own CTEs, and native queries that
-    ;; reference a card with `{{#123}}`. If not, Metabase compiles these queries with nested subselects. By default,
-    ;; this has the same value as `:stage-ctes`.
-    :stage-ctes/nested
+    ;; Should an aggregation with no breakouts over a previous stage go in its own stage CTE? This is for databases
+    ;; like Postgres that do not use an index for MIN/MAX when the aggregation is in a SELECT that has a WITH clause.
+    ;; Only applies to queries compiled with `:stage-ctes`.
+    :stage-ctes/nest-single-row-aggregation
     ;;
     ;; Added in 66; this can be removed in 69 when we make this the default and only supported option.
     ;;
@@ -1242,11 +1249,6 @@
 (defmethod database-supports? [::driver :regex/lookaheads-and-lookbehinds]
   [driver _feature database]
   (database-supports? driver :regex database))
-
-;; by default a driver supports `:stage-ctes/nested` if it supports `:stage-ctes`
-(defmethod database-supports? [::driver :stage-ctes/nested]
-  [driver _feature database]
-  (database-supports? driver :stage-ctes database))
 
 (defmulti ^String escape-alias
   "Escape a `column-or-table-alias` string in a way that makes it valid for your database. This method is used for
@@ -1352,25 +1354,6 @@
   behavior accordingly."
   false)
 
-(defmulti splice-parameters-into-native-query
-  "Deprecated and unused in 0.51.0+; multimethod declaration left here so drivers implementing it can still compile
-  until we remove this method completely in 0.54.0 or later.
-
-  Instead of implementing this method, you should instead look at the value
-  of [[metabase.driver/*compile-with-inline-parameters*]] in your implementation of [[metabase.driver/mbql->native]]
-  and adjust behavior accordingly."
-  {:added "0.32.0", :arglists '([driver inner-query]), :deprecated "0.51.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
-
-;; default impl of the deprecated multimethod; throws to point implementers at the replacement
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod splice-parameters-into-native-query ::driver
-  [_driver _query]
-  (throw (ex-info (str "metabase.driver/splice-parameters-into-native-query is deprecated, bind"
-                       " metabase.driver/*compile-with-inline-parameters* during query compilation instead.")
-                  {:type ::qp.error-type/driver})))
-
 ;; TODO -- shouldn't this be called `notify-database-updated!`, since the expectation is that it is done for side
 ;; effects? issue: https://github.com/metabase/metabase/issues/39367
 (defmulti notify-database-updated
@@ -1399,7 +1382,7 @@
 
 (defmulti table-rows-seq
   "Return a sequence of *all* the rows in a given `table`, which is guaranteed to have at least `:name` and `:schema`
-  keys. (It is guaranteed to satisfy the `DatabaseMetadataTable` schema in `metabase.sync.interface`.) Currently, this
+  keys. (It is guaranteed to satisfy the `:metabase.sync.schema/database-metadata-table` schema.) Currently, this
   is only used for iterating over the values in a `_metabase_metadata` table. As such, the results are not expected to
   be returned lazily. There is no expectation that the results be returned in any given order.
 
@@ -1432,12 +1415,6 @@
 (defmethod db-default-timezone ::driver
   [_driver _database]
   nil)
-
-(defmulti substitute-native-parameters
-  "DEPRECATED: Implement [[substitute-native-parameters-method]] going forward."
-  {:added "0.34.0" :arglists '([driver legacy-mbql-native-inner-query]), :deprecated "0.62.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
 
 (defmulti substitute-native-parameters-in-stage-method
   "Implementation for [[substitute-native-parameters-in-stage]]; avoid calling this directly and
@@ -1587,6 +1564,44 @@
 (defmethod superseded-by :default
   [_]
   nil)
+
+;;; The row actions -- the implicit actions of models and Data Apps, and table editing -- act on one row at a time
+;;; through these three methods. Drivers that support `:actions` implement all three.
+;;;
+;;; Rows and primary keys are maps of column name to value, using the names of the Table's Fields. `pk` holds a value
+;;; for every primary key column of the Table, which Metabase knows from the Fields with `:semantic-type :type/PK`.
+;;; Values come as the user entered them: the driver converts them to the column's type. The rows a method returns
+;;; also use the Field names.
+;;;
+;;; Each call changes at most one row, or nothing. A driver whose database has transactions makes each call atomic; a
+;;; driver whose database lacks them must check before it writes, and should document that the check can race with
+;;; other writers. Errors are `ex-info`s with `:status-code 400`, and the error types in `metabase.actions.error` where
+;;; they apply.
+
+(defmulti action-create-row!
+  "Insert `row` into the Table with `table-id` of `database`, and return the row as the database stored it.
+
+  `pk-columns` are the names of the Table's primary key columns."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk-columns row]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti action-update-row!
+  "Set the columns in `row` on the one row of the Table with `table-id` of `database` whose primary key is `pk`, and
+  return `{:before row, :after row}`.
+
+  Throw a 400 if no row has that primary key, or if more than one does; in that case nothing may have changed."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk row]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmulti action-delete-row!
+  "Delete the one row of the Table with `table-id` of `database` whose primary key is `pk`, and return `{:before row}`.
+
+  Throw a 400 if no row has that primary key, or if more than one does; in that case nothing may have changed."
+  {:added "0.66.0", :arglists '([driver database {:keys [table-id pk]}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
 
 (defmulti execute-write-query!
   "Execute a writeback query e.g. one powering a custom `QueryAction` (see [[metabase.actions.models]]).

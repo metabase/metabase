@@ -7,6 +7,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.model-persistence.schema :as model-persistence.schema]
    [metabase.tracing.core :as tracing]
+   [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -35,10 +36,10 @@
                                     [:db.name :database_name]
                                     [:col.id :collection_id] [:col.name :collection_name]
                                     [:col.authority_level :collection_authority_level]]
-                        :from      [[:persisted_info :p]]
-                        :left-join [[:metabase_database :db] [:= :db.id :p.database_id]
-                                    [:report_card :c]        [:= :c.id :p.card_id]
-                                    [:collection :col]       [:= :c.collection_id :col.id]]
+                        :from      [[(t2/table-name :model/PersistedInfo) :p]]
+                        :left-join [[(t2/table-name :model/Database) :db] [:= :db.id :p.database_id]
+                                    [(t2/table-name :model/Card) :c]        [:= :c.id :p.card_id]
+                                    [(t2/table-name :model/Collection) :col]       [:= :c.collection_id :col.id]]
                         :where     [:and
                                     [:= :c.type "model"]
                                     [:= :c.archived false]]
@@ -54,15 +55,15 @@
   Card has been deleted — the records [[metabase.model-persistence.task.persist-refresh]] may unpersist."
   [states :- [:set :string]]
   (let [hsql {:select    [:p.*]
-              :from      [[:persisted_info :p]]
-              :left-join [[:report_card :c] [:= :c.id :p.card_id]]
+              :from      [[(t2/table-name :model/PersistedInfo) :p]]
+              :left-join [[(t2/table-name :model/Card) :c] [:= :c.id :p.card_id]]
               :where     [:or
                           [:and
                            [:in :state states]
                            ;; Buffer deletions for an hour if the prune job happens soon after setting
                            ;; state: 1. so people have a chance to change their mind, 2. so a query
                            ;; running against the cache doesn't get ripped out.
-                           [:< :state_change_at (h2x/add-interval-honeysql-form (mdb/db-type) :%now -1 :hour)]]
+                           [:< :state_change_at [:date-add [:now] -1 :hour]]]
                           [:= :c.type "question"]
                           [:= :c.archived true]
                           ;; card_id is set to null when the corresponding card is deleted
@@ -76,8 +77,8 @@
   [database-id :- ::lib.schema.id/database
    states      :- [:set :string]]
   (let [hsql {:select    [:p.* :c.type :c.archived :c.name]
-              :from      [[:persisted_info :p]]
-              :left-join [[:report_card :c] [:= :c.id :p.card_id]]
+              :from      [[(t2/table-name :model/PersistedInfo) :p]]
+              :left-join [[(t2/table-name :model/Card) :c] [:= :c.id :p.card_id]]
               :where     [:and
                           [:= :p.database_id database-id]
                           [:in :p.state states]
@@ -133,8 +134,8 @@
   [database-ids :- [:or [:set ::lib.schema.id/database] [:sequential ::lib.schema.id/database]]]
   (if (empty? database-ids)
     0
-    (transduce (map #(t2/count :model/PersistedInfo {:from [[:persisted_info :p]]
-                                                     :join [[:report_card :c] [:= :c.id :p.card_id]]
+    (transduce (map #(t2/count :model/PersistedInfo {:from [[(t2/table-name :model/PersistedInfo) :p]]
+                                                     :join [[(t2/table-name :model/Card) :c] [:= :c.id :p.card_id]]
                                                      :where [:and
                                                              [:in :p.database_id %]
                                                              [:= :c.type "model"]
@@ -179,7 +180,7 @@
   [:map {:closed true}
    [:active          {:optional true} :boolean]
    [:state           {:optional true} :string]
-   [:state_change_at {:optional true} [:= :%now]]])
+   [:state_change_at {:optional true} [:= [:now]]]])
 
 (defn- update-persisted-info-rows!
   "Apply `changes` to the PersistedInfos `rows`, each with its `:id`, with one plain update through the model."
@@ -206,6 +207,17 @@
   [changes :- persisted-info-changes]
   (update-persisted-info-rows! (t2/select [:model/PersistedInfo :id :state :active]) changes))
 
+(mu/defn update-persisted-infos-for-cards-in-states!
+  "Apply `changes` to the PersistedInfos of the Cards with `card-ids` that are in one of `states`."
+  [card-ids :- [:sequential ::lib.schema.id/card]
+   states   :- [:set :string]
+   changes  :- persisted-info-changes]
+  (update-persisted-info-rows! (mdb/select-batched #(t2/select [:model/PersistedInfo :id :state :active]
+                                                               :card_id [:in %]
+                                                               :state [:in states])
+                                                   card-ids)
+                               changes))
+
 (mu/defn update-active-persisted-infos-for-cards!
   "Apply `changes` to the active PersistedInfos of the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]
@@ -217,20 +229,20 @@
 (mu/defn reset-persisted-info-to-creating!
   "Deactivate the PersistedInfo with `id` and move it back to creating, returning the number updated."
   [id :- ms/PositiveInt]
-  (t2/update! :model/PersistedInfo :id id {:active false, :state "creating", :state_change_at :%now}))
+  (t2/update! :model/PersistedInfo :id id {:active false, :state "creating", :state_change_at [:now]}))
 
 (mu/defn ready-deletable-persisted-infos!
   "Move the deletable PersistedInfos of the Database with `database-id` to `state`, returning the number updated."
   [database-id :- ::lib.schema.id/database
    state       :- :string]
   (t2/query-one
-   {:update [:persisted_info]
+   {:update [(t2/table-name :model/PersistedInfo)]
     :where [:and
             [:= :database_id database-id]
             [:= :state "deletable"]]
     :set {:active false,
           :state state,
-          :state_change_at :%now}}))
+          :state_change_at [:now]}}))
 
 (mu/defn unpersisted-models-for-database
   "The model Cards of the Database with `database-id` that have no PersistedInfo."
@@ -241,8 +253,8 @@
                       [:= :type "model"]
                       [:not [:exists ^:allow-subquery
                              {:select [1]
-                              :from [:persisted_info]
-                              :where [:= :persisted_info.card_id :report_card.id]}]]]}))
+                              :from [(t2/table-name :model/PersistedInfo)]
+                              :where [:= (u/qualified-key (t2/table-name :model/PersistedInfo) :card_id) (u/qualified-key (t2/table-name :model/Card) :id)]}]]]}))
 
 (mu/defn card
   "The Card with `card-id`, or nil."

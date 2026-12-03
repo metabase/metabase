@@ -62,6 +62,8 @@ runs:
   steps:
     - name: Prepare back-end environment
       uses: ./.github/actions/prepare-backend
+      with:
+        restore-app-db-snapshots: "true"
     - name: Resolve current job id
       # Resolve JOB_ID early (before the long test step) so the ci-conductor
       # reporter below can link failures to this exact job. Best-effort.

@@ -551,7 +551,7 @@
           (let [password {:old "password"
                           :new "whateverUP12!!"}]
             (mt/with-temp [:model/User {:keys [id]} {}]
-              (t2/update! :model/User :id id {:last_login :%now})
+              (t2/update! :model/User :id id {:last_login [:now]})
               (let [token       (auth-identity/create-password-reset! id)
                     reset-token (auth-identity/reset-token-hash id)]
                 (mt/client :post 200 "session/reset_password" {:token    token
@@ -622,7 +622,7 @@
         ;; read core_session directly: auth_identity_id is the column session listing joins the provider on
         (let [password-identity-id (t2/select-one-pk :model/AuthIdentity :user_id (:id user) :provider "password")
               sessions             (t2/query {:select [:id :auth_identity_id]
-                                              :from   [:core_session]
+                                              :from   [(t2/table-name :model/Session)]
                                               :where  [:and [:= :user_id (:id user)] [:= :ended_at nil]]})]
           (is (=? {:end_reason "password-change", :key_hashed nil}
                   (t2/select-one :model/Session :id (:id stale-session)))
@@ -1094,10 +1094,10 @@
           (is (=? {:errors {:username #"Too many attempts!.*"}}
                   (mt/client :post 401 "session" {:username "sbrown20", :password "1234"})))
           (testing "refused login creates no user"
-            (is (not (t2/exists? :model/User :%lower.email "sally.brown@metabase.com"))))
+            (is (not (t2/exists? :model/User {:where [:= [:lower :email] "sally.brown@metabase.com"]}))))
           (finally
             (api.session/reset-throttlers-for-testing!)
-            (t2/delete! :model/User :%lower.email "sally.brown@metabase.com")))))))
+            (t2/delete! :model/User {:where [:= [:lower :email] "sally.brown@metabase.com"]})))))))
 
 (deftest ldap-login-deactivated-user-test
   (testing "LDAP login - deactivated user cannot login"
@@ -1207,3 +1207,10 @@
     (testing "Should be a valid password"
       (is (= {:valid true}
              (mt/client :post 200 "session/password-check" {:password "something123"}))))))
+
+(deftest deactivated-user-reset-token-is-not-valid-test
+  (testing "GET /session/password_reset_token_valid returns false for a valid token of a deactivated user"
+    (mt/with-temp [:model/User {user-id :id} {:is_active false}]
+      (let [token (auth-identity/create-password-reset! user-id)]
+        (is (= {:valid false}
+               (mt/client :get 200 "session/password_reset_token_valid" :token token)))))))

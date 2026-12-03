@@ -11,6 +11,7 @@
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.indexed-entities.models.model-index :as model-index]
@@ -23,6 +24,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.util :as perms-util]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.revisions.test-util :as revisions.tu]
    [metabase.search.api :as search.api]
    [metabase.search.appdb.core :as search.engines.appdb]
@@ -106,11 +108,9 @@
   (cond-> (dissoc (u/remove-nils result) :database_id :table_id :last_editor_id :last_edited_at
                   :creator_common_name :creator_id
                   ;; Metabot curation signals now ride in search results: curated on every model, and
-                  ;; table data_authority/data_layer (DB-specific defaults, e.g. data_authority
-                  ;; "unconfigured" on H2/Postgres vs NULL on MySQL; data_layer nil on H2 vs "internal" on
-                  ;; MySQL/MariaDB) — all incidental to these assertions.
+                  ;; table data_layer (a DB-specific default: nil on H2 vs "internal" on MySQL/MariaDB) —
+                  ;; both incidental to these assertions.
                   :curated
-                  :data_authority
                   :data_layer
                   ;; false for new search segments... not sure why
                   :created_at)
@@ -610,7 +610,7 @@
         (is (= #{"dashboard" "table" "dataset" "segment" "measure" "collection" "database" "action" "metric" "card"}
                (get-available-models :q search-term))))
       (testing "return a subset of model for created-by filter"
-        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure"}
+        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure" "segment"}
                (get-available-models :q search-term :created_by (mt/user->id :rasta)))))
       (testing "return a subset of model for verified filter"
         (mt/with-model-cleanup [:model/Card]
@@ -1213,7 +1213,7 @@
   (testing "You should not see hidden tables"
     (mt/with-model-cleanup [:model/Table]
       (table/create-tables! [(assoc (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) :name "Foo Visible")
-                             (assoc (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) :name "Foo Hidden", :visibility_type :hidden)])
+                             (assoc (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) :name "Foo Hidden", :data_layer :hidden)])
       (do-test-users [user [:crowberto :rasta]]
         (is (= [(assoc (default-table-search-row "Foo Visible") :can_write (= user :crowberto))]
                (search-request-data user :q "Foo")))))))
@@ -2657,22 +2657,31 @@
           [{other-card :id}]      (card/create-cards! [(assoc card-row :collection_id nil :name "No Collection Card")])]
       (testing "Filter by parent collection returns parent and all descendants"
         (let [results (mt/user-http-request :crowberto :get 200 "search" :collection parent-coll)]
-          (is (= #{parent-card parent-dash child-card grandchild-card parent-coll child-coll grandchild-coll}
-                 (set (map :id (:data results)))))))
+          (is (= #{["card" child-card]
+                   ["card" grandchild-card]
+                   ["card" parent-card]
+                   ["collection" child-coll]
+                   ["collection" grandchild-coll]
+                   ["collection" parent-coll]
+                   ["dashboard" parent-dash]}
+                 (set (map (juxt :model :id) (:data results)))))))
       (testing "Filter by child collection returns child and descendants only"
         (let [results (mt/user-http-request :crowberto :get 200 "search" :collection child-coll)]
-          (is (= #{child-card grandchild-card child-coll grandchild-coll}
-                 (set (map :id (:data results)))))))
+          (is (= #{["card" child-card]
+                   ["card" grandchild-card]
+                   ["collection" child-coll]
+                   ["collection" grandchild-coll]}
+                 (set (map (juxt :model :id) (:data results)))))))
       (testing "Filter by leaf collection returns only that collection's items"
         (let [results (mt/user-http-request :crowberto :get 200 "search" :collection grandchild-coll)]
-          (is (= #{grandchild-card grandchild-coll}
-                 (set (map :id (:data results)))))))
+          (is (= #{["card" grandchild-card] ["collection" grandchild-coll]}
+                 (set (map (juxt :model :id) (:data results)))))))
       (testing "Filter by non-existent collection returns no results"
         (let [results (mt/user-http-request :crowberto :get 200 "search" :collection 99999)]
           (is (empty? (:data results)))))
       (testing "Items with no collection are not included when filtering by collection"
         (let [results (mt/user-http-request :crowberto :get 200 "search" :collection parent-coll)]
-          (is (not (some #{other-card} (map :id (:data results))))))))))
+          (is (not-any? #{["card" other-card]} (map (juxt :model :id) (:data results)))))))))
 
 (deftest collection-filter-with-search-string-test
   (mt/with-temp [:model/Collection {coll-1 :id} {:name "Collection 1"} :model/Collection _ {:name "Collection 2"}]
@@ -2709,10 +2718,11 @@
             (mt/with-temp [:model/Table {table-id :id} {:name "OSS Published Table"}
                            :model/TableUserSettings _ {:table_id table-id :is_published true :collection_id parent-coll}]
               (testing "Collection-filtered search should NOT include published tables in OSS"
-                (let [result-ids (into #{} (map :id) (:data (mt/user-http-request :crowberto :get 200 "search" :collection parent-coll)))]
-                  (is (contains? result-ids card-id)
+                (let [results (mt/user-http-request :crowberto :get 200 "search" :collection parent-coll)
+                      found   (set (map (juxt :model :id) (:data results)))]
+                  (is (contains? found ["card" card-id])
                       "Card in collection should be included")
-                  (is (not (contains? result-ids table-id))
+                  (is (not (contains? found ["table" table-id]))
                       "Published table should NOT be included in collection search in OSS"))))))))))
 
 (deftest collection-filter-respects-permissions-test
@@ -2728,8 +2738,9 @@
                                                     :collection_id coll-id :name "scoped one"}])]
           (is (empty? (:data (mt/user-http-request :rasta :get 200 "search" :collection coll-id))))
           (perms/grant-collection-read-permissions! (perms/all-users-group) coll-id)
-          (is (= #{card-id coll-id}
-                 (set (map :id (:data (mt/user-http-request :rasta :get 200 "search" :collection coll-id)))))))))))
+          (is (= #{["card" card-id] ["collection" coll-id]}
+                 (set (map (juxt :model :id)
+                           (:data (mt/user-http-request :rasta :get 200 "search" :collection coll-id)))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                         Measure Search Tests (Phase 4)                                         |
@@ -2861,3 +2872,41 @@
                                            :creator_id  (mt/user->id :crowberto)}]
         (is (=? [{:model "exploration" :name "desc-probe-exploration"}]
                 (search-request-data :crowberto :q description :search_engine "in-place")))))))
+
+(deftest search-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-model-cleanup [:model/Card]
+        (let [search-term "Worktree search endpoint card"
+              opts        (worktree.tu/worktree-request-options worktree-id)
+              mp          (mt/metadata-provider)
+              card        {:name                   search-term
+                           :display                "table"
+                           :visualization_settings {}
+                           :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
+              main-id     (:id (mt/user-http-request :crowberto :post 200 "card" card))
+              wt-card-id  (:id (mt/user-http-request :crowberto :post 200 "card" opts card))
+              found       (fn [& args]
+                            (->> (apply mt/user-http-request :crowberto :get 200 "search" args)
+                                 :data
+                                 (filter (comp #{search-term} :name))
+                                 (into #{} (map :id))))]
+          (testing "search in worktree finds its content and not main app's"
+            (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
+          (testing "search in main app finds its content and not worktree's"
+            (is (= #{main-id} (found :q search-term :models "card")))))))))
+
+(deftest ^:synchronized segment-created-by-filter-test
+  (testing "Segments are filtered by their creator"
+    (let [segment-name "Creator Filter Segment Probe"
+          search       (fn [user-id]
+                         (search-request-data :crowberto :q segment-name :models "segment" :created_by user-id))]
+      (search.tu/with-appdb-search-and-legacy-search
+        (mt/with-model-cleanup [:model/Segment]
+          (segment/create-segments! [(assoc (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
+                                            :name       segment-name
+                                            :creator_id (mt/user->id :rasta))])
+          (is (=? [{:model "segment" :name segment-name}]
+                  (search (mt/user->id :rasta))))
+          (is (= []
+                 (search (mt/user->id :crowberto)))))))))

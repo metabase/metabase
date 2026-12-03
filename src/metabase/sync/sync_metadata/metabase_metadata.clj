@@ -10,9 +10,10 @@
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.db :as sync.db]
    [metabase.sync.fetch-metadata :as fetch-metadata]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
    [metabase.util :as u]
@@ -49,7 +50,7 @@
 
 (mu/defn- set-property! :- :boolean
   "Set a property for a Field or Table in `database`. Returns `true` if a property was successfully set."
-  [database                          :- i/DatabaseInstance
+  [database                          :- ::lib.schema.metadata/database
    {:keys [table-name field-name k]} :- KeypathComponents
    value                             :- [:maybe :string]]
   (boolean
@@ -87,8 +88,8 @@
   This functionality is currently only used by the Sample Database. In order to use this functionality, drivers *must*
   implement optional fn `:table-rows-seq`."
   [driver                  :- :keyword
-   database                :- i/DatabaseInstance
-   metabase-metadata-table :- i/DatabaseMetadataTable]
+   database                :- ::lib.schema.metadata/database
+   metabase-metadata-table :- ::sync.schema/database-metadata-table]
   (let [unmatched (volatile! [])]
     (doseq [{:keys [keypath value]} (driver/table-rows-seq driver database metabase-metadata-table)]
       (sync-util/with-error-handling (format "Error handling metabase metadata entry: set %s -> %s" keypath value)
@@ -101,14 +102,14 @@
 
 (mu/defn is-metabase-metadata-table?
   "Is this TABLE the special `_metabase_metadata` table?"
-  [table :- i/DatabaseMetadataTable]
+  [table :- ::sync.schema/database-metadata-table]
   (= "_metabase_metadata" (u/lower-case-en (:name table))))
 
 (mu/defn sync-metabase-metadata!
   "Sync the `_metabase_metadata` table, a special table with Metabase metadata, if present.
    This table contains information about type information, descriptions, and other properties that
    should be set for Metabase objects like Tables and Fields."
-  ([database :- i/DatabaseInstance]
+  ([database :- ::lib.schema.metadata/database]
    ;; Standalone entry point: no `sync-tables` step ran to capture the `_metabase_metadata` table(s),
    ;; so scan the freshly fetched metadata here and hand the 2-arity the same `:metabase-metadata-tables`
    ;; holder it gets during a full sync. (`:tables` may be a reduce-only reducible, so reduce, don't `seq`.)
@@ -116,8 +117,8 @@
          captured    (into [] (filter is-metabase-metadata-table?) (:tables db-metadata))]
      (sync-metabase-metadata! database (assoc db-metadata :metabase-metadata-tables (volatile! captured)))))
 
-  ([database    :- i/DatabaseInstance
-    db-metadata :- i/DatabaseMetadata]
+  ([database    :- ::lib.schema.metadata/database
+    db-metadata :- ::sync.schema/database-metadata]
    (sync-util/with-error-handling (format "Error syncing _metabase_metadata table for %s"
                                           (sync-util/name-for-logging database))
      (let [driver (driver.u/database->driver database)]

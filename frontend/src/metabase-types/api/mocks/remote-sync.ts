@@ -35,10 +35,25 @@ import type {
   RemoteSyncTransformTagData,
   RemoteSyncTransformTestData,
   RemoteSyncUnsyncedDependenciesErrorData,
+  RemoteSyncWorktree,
   StashChangesResponse,
   TestRemoteSyncConnectionResponse,
   UpdateRemoteSyncSettingsResponse,
 } from "../remote-sync";
+
+export function createMockRemoteSyncWorktree(
+  opts?: Partial<RemoteSyncWorktree>,
+): RemoteSyncWorktree {
+  return {
+    id: 2,
+    branch: "feature-branch",
+    is_default: false,
+    creator_id: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    ...opts,
+  };
+}
 
 export function createMockRemoteSyncActionData(
   opts?: Partial<RemoteSyncActionData>,

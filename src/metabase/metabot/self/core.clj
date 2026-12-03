@@ -9,11 +9,14 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.llm.settings :as llm]
+   [metabase.metabot.call-records :as call-records]
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as tools.shared]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
+   [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
    [metabase.util.i18n :refer [tru]]
@@ -26,6 +29,7 @@
    [metabase.util.performance :as perf])
   (:import
    (java.io BufferedReader Closeable FilterInputStream InputStream IOException)
+   (java.time OffsetDateTime)
    (java.util.concurrent CompletableFuture Executor Executors ThreadPoolExecutor)
    (java.util.function BiFunction Supplier)))
 
@@ -111,7 +115,7 @@
    [:data-parts        {:optional true} [:sequential DataPart]]
    [:non-terminal?     {:optional true} :boolean]
    [:error             {:optional true} [:map {:closed true}
-                                         [:class        [:enum :validation :recoverable :unrecoverable]]
+                                         [:class        ::tools.error/error-class]
                                          [:code         :keyword]
                                          [:user-message {:optional true} :string]]]])
 
@@ -210,31 +214,36 @@
    [:type    :string]
    [:display {:optional true} [:maybe :string]]])
 
-(def ^:private JSONSchemaLeaf
-  "A leaf JSON Schema node: no `:properties` of its own, one further leaf level of `:items` for
-  an array-typed leaf."
-  [:map {:closed true}
-   [:type        {:optional true} [:maybe :string]]
-   [:description {:optional true} [:maybe :string]]
-   [:items       {:optional true} [:map {:closed true}
-                                   [:type        {:optional true} [:maybe :string]]
-                                   [:description {:optional true} [:maybe :string]]]]
-   [:minimum     {:optional true} number?]
-   [:maximum     {:optional true} number?]])
+(mr/def ::json-schema-node
+  "A JSON Schema node, sent verbatim to an LLM provider as the structured-output schema, or one of its children.
 
-(def ^:private JSONSchemaProperties
-  "The `:properties` of a JSON Schema node, keyed by the field names the caller's structured-output schema declares:
-  string keys off the wire, keyword keys when built in Clojure."
-  [:map-of [:or :string :keyword] JSONSchemaLeaf])
-
-(def ^:private JSONSchemaNode
-  "A JSON Schema node, sent verbatim to an LLM provider as the structured-output schema.
-  `:properties` keys are the field names the schema itself declares, not ours to enumerate."
+  Recursive, so a schema can hold arrays of objects and objects nested in objects. Closed to the keywords
+  [[metabase.metabot.ai]] gets from `malli.json-schema/transform` for the usual Malli schemas (maps, sequences,
+  enums, strings with a pattern or format, unions, intersections and constants), so a keyword an adapter would pass on
+  without understanding fails here. `:properties` keys are the field names the schema itself declares: string keys
+  off the wire, keyword keys when built in Clojure."
   [:map {:closed true}
-   [:type                 {:optional true} [:maybe :string]]
-   [:properties           {:optional true} JSONSchemaProperties]
-   [:required             {:optional true} [:vector :string]]
-   [:additionalProperties {:optional true} :boolean]])
+   [:type                 {:optional true} [:maybe [:or :string [:sequential :string]]]]
+   [:description          {:optional true} [:maybe :string]]
+   [:title                {:optional true} [:maybe :string]]
+   [:properties           {:optional true} [:map-of [:or :string :keyword] [:ref ::json-schema-node]]]
+   [:required             {:optional true} [:sequential :string]]
+   [:additionalProperties {:optional true} [:or :boolean [:ref ::json-schema-node]]]
+   [:items                {:optional true} [:ref ::json-schema-node]]
+   [:enum                 {:optional true} [:sequential [:or :string number? :boolean :nil]]]
+   [:minimum              {:optional true} number?]
+   [:maximum              {:optional true} number?]
+   [:minItems             {:optional true} :int]
+   [:maxItems             {:optional true} :int]
+   [:minLength            {:optional true} :int]
+   [:maxLength            {:optional true} :int]
+   [:exclusiveMinimum     {:optional true} number?]
+   [:exclusiveMaximum     {:optional true} number?]
+   [:pattern              {:optional true} :string]
+   [:format               {:optional true} :string]
+   [:const                {:optional true} [:or :string number? :boolean :nil]]
+   [:anyOf                {:optional true} [:sequential [:ref ::json-schema-node]]]
+   [:allOf                {:optional true} [:sequential [:ref ::json-schema-node]]]])
 
 (def LLMRequestOpts
   "Canonical schema for the opts map passed to every LLM provider adapter.
@@ -265,7 +274,9 @@
                         supports it (Anthropic Opus fast mode); adapters without one
                         ignore it
     :prompt-cache-key - prompt-cache affinity hint (the conversation id); adapters whose
-                        provider caches opt-in per key forward it (Mistral), others ignore it"
+                        provider caches opt-in per key forward it (Mistral), others ignore it
+    :deadline-nanos   - `System/nanoTime` by which the call must finish; the request's
+                        timeouts are clamped to the time left (see [[clamp-to-deadline]])"
   [:map {:closed true}
    [:model            {:optional true} :string]
    [:system           {:optional true} [:maybe :string]]
@@ -274,13 +285,14 @@
    [:tool_choice      {:optional true} [:maybe [:enum "auto" "required" "none"]]]
    [:temperature      {:optional true} [:maybe number?]]
    [:max-tokens       {:optional true} [:maybe :int]]
-   [:schema           {:optional true} [:maybe JSONSchemaNode]]
+   [:schema           {:optional true} [:maybe ::json-schema-node]]
    [:credentials      {:optional true} [:maybe LLMCredentials]]
    [:ai-proxy?        {:optional true} [:maybe :boolean]]
    [:reasoning?       {:optional true} [:maybe :boolean]]
    [:reasoning-config {:optional true} [:maybe ReasoningConfig]]
    [:fast?            {:optional true} [:maybe :boolean]]
-   [:prompt-cache-key {:optional true} [:maybe :string]]])
+   [:prompt-cache-key {:optional true} [:maybe :string]]
+   [:deadline-nanos   {:optional true} [:maybe :int]]])
 
 (def chat-max-output-tokens
   "The output-token cap for Metabot chat, sent when the caller passes no `:max-tokens` — only the agent loop does.
@@ -638,6 +650,32 @@
                                metadata (assoc :provider-metadata metadata))])
                           group))))
         parts))
+
+(def failed-tool-result-text
+  "The text of a failed tool call whose result text is missing, empty or only whitespace."
+  "Tool execution failed")
+
+(defn tool-result-text
+  "The text that a provider adapter sends to the model for the `:result` of a `:tool-output` part.
+
+  History replays the same text (see [[metabase.metabot.persistence/history]]), so the next turn's request starts
+  with the bytes that this turn sent. [[metabase.metabot.persistence/tool-part->llm-messages]] names the cases that
+  replay other text.
+
+  The text is the `str` of the `:output` of a map result, and the `str` of any other result. So a successful map
+  without `:output` gets `\"\"`. The other keys of a map, such as `:structured-output` and `:data-parts`, do not go
+  to the model. `ToolResult` requires a map with a string `:output`, but `mu/defn` checks its schemas only in dev and
+  test.
+
+  A failed call whose text is blank (empty or only whitespace) gets [[failed-tool-result-text]]. The model must read
+  that the call failed, and whitespace does not tell it that. Also, the Anthropic API rejects a failed result with
+  empty content: it answers HTTP 400 \"content cannot be empty if `is_error` is true\". It accepts whitespace-only
+  content. No Anthropic doc page states this rule; we observed it on the live API on 2026-11-24."
+  [result]
+  (let [text (str (if (map? result) (:output result) result))]
+    (if (and (str/blank? text) (:error result))
+      failed-tool-result-text
+      text)))
 
 (defn stamp-tool-titles-xf
   "Stamp a client-facing `:title` onto `:tool-input` parts via each tool's
@@ -1094,7 +1132,8 @@
   A call to a tool outside `tools` gets an error listing the ones it can call. Its name is model
   output, so logs and span data record it as \"unknown\".
 
-  Chunks have a ::duration-ms key added for internal use which is not part of the aisdk spec."
+  Chunks have a ::duration-ms key added for internal use which is not part of the aisdk spec, and a ::trace-id key,
+  the id of the trace the tool ran in, when tracing is on."
   [tool-call-id tool-name tools chunks]
   (let [tool      (get tools tool-name)
         safe-name (if tool tool-name "unknown")]
@@ -1104,10 +1143,14 @@
                         :tool-name    safe-name
                         :tool-call-id tool-call-id}
         (let [start-ms (u/start-timer)
+              ;; Read inside the span: the tool's thread has no trace once the span ends.
+              trace-id (tracing/current-trace-id)
               assoc-ms (fn [duration-ms]
                          (fn [chunk]
                            (cond-> chunk
-                             (= (:type chunk) :tool-output-available) (assoc ::duration-ms duration-ms))))
+                             (= (:type chunk) :tool-output-available) (assoc ::duration-ms duration-ms)
+                             (and trace-id
+                                  (= (:type chunk) :tool-output-available)) (assoc ::trace-id trace-id))))
               outcome  (let [{:keys [arguments]} (into {} (aisdk-xf) chunks)
                              raw                 (::raw-arguments arguments)]
                          ;; Valid JSON can set `::raw-arguments` too, to a value that isn't a string.
@@ -1130,7 +1173,8 @@
                               (when (ait/capture-active?)
                                 (ait/record! {:ai/tool-args arguments}))
                               (try
-                                ((:fn tool) arguments)
+                                (binding [tools.shared/*tool-call-id* tool-call-id]
+                                  ((:fn tool) arguments))
                                 (catch Throwable e
                                   ;; `invoke` does not throw. If something gets past it, pairing the
                                   ;; call with a result still matters more than the diagnosis, so
@@ -1144,6 +1188,26 @@
           (mapv (assoc-ms (u/since-ms start-ms))
                 results))))))
 
+(defn- run-recorded-tool
+  "[[run-tool]], with the end of the call recorded on the MetabotToolCall with `record-id`: when the tool started,
+  its last result, and the trace it ran in. `run-tool` does not throw; if it does, the record ends with `error` and
+  the exception goes on."
+  [record-id tool-call-id tool-name tools chunks]
+  (let [started-at (OffsetDateTime/now)]
+    (try
+      (u/prog1 (run-tool tool-call-id tool-name tools chunks)
+        (let [output (last (filter #(= :tool-output-available (:type %)) <>))]
+          (call-records/record-tool-call-end!
+           record-id
+           {:started-at started-at
+            :result     (:result output)
+            :trace-id   (::trace-id output)})))
+      (catch Throwable e
+        (call-records/record-tool-call-end!
+         record-id
+         {:started-at started-at :status "error" :error-class (.getSimpleName (class e))})
+        (throw e)))))
+
 (defn tool-executor-xf
   "Transducer that executes tool calls in parallel on virtual threads.
 
@@ -1156,9 +1220,12 @@
   - Once an :error chunk comes through, starts no more tools, the calls already waiting to start included, and drops
     the tool-input chunks after it
   - At completion, waits for all tools and appends their results in call order
+  - Records each call whose input is complete as one MetabotToolCall (see [[call-records]]): at its submit here, and
+    its end on the tool's thread. `record-opts` names what the records belong to: `:llm-call-id`, the record of the
+    LLM call attempt that made the calls, and `:message-id`, the assistant MetabotMessage of the turn.
 
   Tools can return: plain values, IReduceInit (reducible), or channels (legacy)."
-  [tools]
+  [tools & [record-opts]]
   (fn [rf]
     (let [active   (volatile! {}) ;; tool-call-id -> {:chunks [...]} or {:task derefable}
           errored? (volatile! false)
@@ -1191,9 +1258,17 @@
                (when-let [{:keys [chunks]} (get @active toolCallId)]
                  (let [runs-alone? (:runs-alone? (get tools toolName))
                        after       (if runs-alone? @started (some-> @alone list))
+                       record-id   (call-records/record-tool-call-submit!
+                                    (assoc record-opts
+                                           :tool-call-id toolCallId
+                                           :tool-name    toolName
+                                           :input        (delay (:arguments (into {} (aisdk-xf) chunks)))))
                        task        (submit-virtual after (bound-fn* #(if @errored?
-                                                                       []
-                                                                       (run-tool toolCallId toolName tools chunks))))]
+                                                                       (do (call-records/record-tool-call-end!
+                                                                            record-id {:status "skipped"})
+                                                                           [])
+                                                                       (run-recorded-tool record-id toolCallId toolName
+                                                                                          tools chunks))))]
                    (vswap! started conj task)
                    (when runs-alone?
                      (vreset! alone task))
@@ -1468,6 +1543,26 @@
       (or auth
           (throw (missing-api-key-ex llm-type))))))
 
+(defn deadline-remaining-ms
+  "The milliseconds left before `deadline-nanos`, a `System/nanoTime` value, at least 0, or nil when it is nil."
+  [deadline-nanos]
+  (when deadline-nanos
+    (max 0 (quot (- (long deadline-nanos) (System/nanoTime)) 1000000))))
+
+(defn clamp-to-deadline
+  "`request-options`, the [[request]] opts of one request, with its connection and socket timeouts no longer than the
+  time left before `deadline-nanos`. Unchanged when `deadline-nanos` is nil. Throws once the deadline has passed, so
+  no request is sent after it."
+  [request-options deadline-nanos]
+  (if-let [left (deadline-remaining-ms deadline-nanos)]
+    (do
+      (when-not (pos? (long left))
+        (throw (ex-info "The deadline of this LLM call has passed" {:error-code :deadline-passed})))
+      (assoc request-options
+             :connection-timeout (min (long (or (:connection-timeout request-options) (llm/llm-connection-timeout-ms))) left)
+             :socket-timeout     (min (long (or (:socket-timeout request-options) (llm/llm-request-timeout-ms))) left)))
+    request-options))
+
 (defn request
   "Perform an LLM HTTP request with the given auth (a map of `:url` and `:headers`).
   Forces a connection + socket timeout on every request so a hung upstream can
@@ -1476,16 +1571,20 @@
   [[metabase.llm.settings/llm-request-timeout-ms]] settings (read
   at call time). Callers can
   override either timeout per request by passing `:connection-timeout` /
-  `:socket-timeout` in `req`.
+  `:socket-timeout` in `req`. With `:deadline-nanos` in `req`, both are clamped to
+  the time left, and once the deadline has passed nothing is sent (see [[clamp-to-deadline]]).
 
   The connection resolves DNS through a resolver that enforces
   [[metabase.llm.settings/llm-allowed-networks]] on the addresses it actually
   opens; see [[metabase.llm.settings/llm-request-opts]]. Auth returned by
   [[resolve-auth]] may supply `:network-policy-floor` for a
   deployment-controlled service."
-  [{:keys [url headers network-policy-floor]} req]
+  [{:keys [url headers network-policy-floor]} {:keys [deadline-nanos] :as req}]
   (llm/assert-llm-host-allowed! url)
-  (let [policy-opts (llm/llm-request-opts network-policy-floor url)]
+  (let [policy-opts (llm/llm-request-opts network-policy-floor url)
+        ;; here and not earlier, since resolving the auth can take a network round trip of its own
+        req         (cond-> (dissoc req :deadline-nanos)
+                      deadline-nanos (clamp-to-deadline deadline-nanos))]
     (try
       (http/request (-> {:connection-timeout (llm/llm-connection-timeout-ms)
                          :socket-timeout     (llm/llm-request-timeout-ms)}

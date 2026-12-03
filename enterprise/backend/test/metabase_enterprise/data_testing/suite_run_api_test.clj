@@ -125,7 +125,7 @@
             (is (not-any? #(or (contains? % :result) (contains? % :name) (contains? % :test_id))
                           (:members (first data))))))
         (testing "a suite that does not exist is a 404"
-          (let [no-suite (inc (t2/select-one-fn :max-id [:model/TestSuite [:%max.id :max-id]]))]
+          (let [no-suite (inc (t2/select-one-fn :max-id [:model/TestSuite [[:max :id] :max-id]]))]
             (mt/user-http-request :crowberto :post 404 (run-path no-suite))
             (mt/user-http-request :crowberto :get 404 (runs-path no-suite))))))))
 
@@ -258,7 +258,7 @@
             reaped    (atom nil)]
         (mt/with-dynamic-fn-redefs [data-testing.runner/run-test! (fn [& args]
                                                                     (when (= 2 (swap! calls inc))
-                                                                      (t2/query {:update :test_suite_run
+                                                                      (t2/query {:update (t2/table-name :model/TestSuiteRun)
                                                                                  :set    {:last_heartbeat (t/minus (t/offset-date-time) (t/minutes 10))}
                                                                                  :where  [:and [:= :suite_id suite-id] [:= :status "started"]]})
                                                                       (reset! reaped (mapv :id (data-testing.run-tracking/reap-orphaned-suite-runs! 5))))

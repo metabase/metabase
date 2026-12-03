@@ -46,7 +46,8 @@
 
 (task/defjob CleanupExpiredOAuthTokens
   "Delete expired and revoked OAuth tokens and authorization codes."
-  {:saved-class "metabase.oauth_server.task.cleanup_expired_tokens.CleanupExpiredOAuthTokens"}
+  {:saved-class "metabase.oauth_server.task.cleanup_expired_tokens.CleanupExpiredOAuthTokens"
+   :worktree-scope :main}
   [_]
   (log/debug "Cleaning up expired/revoked OAuth tokens")
   (tracing/with-span :tasks "task.oauth-server.cleanup-expired-tokens.delete" {}

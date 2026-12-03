@@ -1294,7 +1294,6 @@
                (is (instance? Throwable result))
                (is (re-find #"(?i)cancel" (str (ex-message result) (some-> result ex-cause ex-message))))))
            (finally
-             (jdbc/execute! admin [(format "KILL QUERY WHERE user = '%s' SYNC" user)])
              (driver/destroy-workspace-isolation! :clickhouse (mt/db) workspace))))))))
 
 (deftest ^:synchronized init-workspace-isolation-refuses-objects-created-after-the-check-test
@@ -1732,3 +1731,66 @@
                (is (some? e))
                (is (false? (:workspace/cleanup? (ex-data e)))
                    (ex-message e))))))))))
+
+(deftest previous-month-filter-uses-report-timezone-boundaries-test
+  (mt/test-driver :clickhouse
+    (let [pacific        (java.time.ZoneId/of "US/Pacific")
+          this-month     (-> (java.time.ZonedDateTime/now pacific)
+                             (.withDayOfMonth 1)
+                             .toLocalDate
+                             (.atStartOfDay pacific))
+          previous-month (.minusMonths this-month 1)
+          utc-of         (fn [^java.time.ZonedDateTime zdt]
+                           (.toLocalDateTime (.withZoneSameInstant zdt java.time.ZoneOffset/UTC)))
+          hour-before    (fn [^java.time.ZonedDateTime zdt] (.minusHours zdt 1))
+          hour-after     (fn [^java.time.ZonedDateTime zdt] (.plusHours zdt 1))]
+      (mt/dataset (mt/dataset-definition
+                   "previous_month_report_tz"
+                   [["events"
+                     [{:field-name "label",       :base-type :type/Text}
+                      {:field-name "happened_at", :base-type {:native "DateTime('UTC')"}}]
+                     [["before-previous-month" (utc-of (hour-before previous-month))]
+                      ["start-of-previous-month" (utc-of (hour-after previous-month))]
+                      ["end-of-previous-month" (utc-of (hour-before this-month))]
+                      ["start-of-this-month" (utc-of (hour-after this-month))]]]])
+        (mt/with-report-timezone-id! "US/Pacific"
+          (let [mp     (mt/metadata-provider)
+                column (lib.metadata/field mp (mt/id :events :happened_at))
+                query  (-> (lib/query mp (lib.metadata/table mp (mt/id :events)))
+                           (lib/filter (lib/time-interval column -1 :month))
+                           (lib/with-fields [(lib.metadata/field mp (mt/id :events :label))]))]
+            (is (= #{"start-of-previous-month" "end-of-previous-month"}
+                   (into #{} (map first) (mt/rows (qp/process-query query)))))))))))
+
+(deftest next-hundred-years-filter-with-report-timezone-test
+  (mt/test-driver :clickhouse
+    (let [next-year (-> (java.time.LocalDateTime/now java.time.ZoneOffset/UTC)
+                        (.plusYears 1)
+                        (.withDayOfYear 100)
+                        (.truncatedTo java.time.temporal.ChronoUnit/DAYS))]
+      (mt/dataset (mt/dataset-definition
+                   "next_hundred_years_report_tz"
+                   [["events"
+                     [{:field-name "label",       :base-type :type/Text}
+                      {:field-name "happened_at", :base-type {:native "DateTime('UTC')"}}]
+                     [["next-year" next-year]]]])
+        (mt/with-report-timezone-id! "US/Pacific"
+          (let [mp     (mt/metadata-provider)
+                column (lib.metadata/field mp (mt/id :events :happened_at))
+                query  (-> (lib/query mp (lib.metadata/table mp (mt/id :events)))
+                           (lib/filter (lib/time-interval column 100 :year))
+                           (lib/with-fields [(lib.metadata/field mp (mt/id :events :label))]))]
+            (is (= [["next-year"]]
+                   (mt/rows (qp/process-query query))))))))))
+
+(deftest features-of-unreachable-database-need-no-connection-test
+  (testing "Checking the features of a ClickHouse database that cannot be reached does not wait on connections (#52188)"
+    (let [database {:lib/type     :metadata/database
+                    :id           1
+                    :engine       :clickhouse
+                    :details      {:host "192.0.2.1", :port 8123, :user "default", :password "", :dbname "default"}
+                    :dbms-version {:cloud false, :single-node true, :semantic-version {:major 24, :minor 8}}}
+          timer    (u/start-timer)
+          features (driver.u/features :clickhouse database)]
+      (is (contains? features :left-join))
+      (is (< (u/since-ms timer) 2000)))))

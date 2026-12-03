@@ -80,7 +80,7 @@
     (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                    :model/Segment     {other-id :id}   (data-testing.test-util/from-google-segment)
                    :model/SegmentTest {test-id :id}    (body segment-id)]
-      (let [missing-id (inc (t2/select-one-fn :max-id [:model/Segment [:%max.id :max-id]]))
+      (let [missing-id (inc (t2/select-one-fn :max-id [:model/Segment [[:max :id] :max-id]]))
             before     (segment-tests-state)]
         (testing "even for an admin, the permission check refuses a segment that does not exist"
           (mt/user-http-request :crowberto :post 403 "ee/segment-test" (body missing-id))
@@ -183,7 +183,7 @@
                   (is (= before (t2/select-one :model/SegmentTest :id test-id)))))))
           (testing "a segment whose definition names no table"
             ;; A raw write: the model refuses a definition with no source table.
-            (t2/query-one {:update :segment
+            (t2/query-one {:update (t2/table-name :model/Segment)
                            :set    {:definition (str "{\"lib/type\":\"mbql/query\",\"database\":" (mt/id) ","
                                                      "\"stages\":[{\"lib/type\":\"mbql.stage/native\","
                                                      "\"native\":\"SELECT 1\"}]}")}

@@ -34,6 +34,7 @@
    [metabase.metabot.tools.create-alert :as tools.create-alert]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as tools.shared]
    [metabase.metabot.usage :as usage]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -687,6 +688,24 @@
                  :toolName   "get-time"
                  :result     string?}
                 tool-result))))))
+
+(deftest ^:parallel tool-executor-xf-binds-the-tool-call-id-test
+  (testing "a tool runs with the id of its own call bound, so a query it runs can name the call (BOT-2381)"
+    (let [seen   (atom {})
+          tools  {"note" {:tool-name "note"
+                          :doc       "Note the id of the running call."
+                          :schema    [:=> [:cat [:map {:closed true} [:n :int]]] :any]
+                          :fn        (fn [{:keys [n]}]
+                                       (swap! seen assoc n tools.shared/*tool-call-id*)
+                                       "ok")}}
+          chunks (test-util/parts->aisdk-chunks
+                  [{:type :start :id "msg-1"}
+                   {:type :tool-input :id "call-1" :function "note" :arguments {:n 1}}
+                   {:type :tool-input :id "call-2" :function "note" :arguments {:n 2}}])]
+      (is (= 2 (count (filter #(= :tool-output-available (:type %))
+                              (into [] (self.core/tool-executor-xf tools) chunks)))))
+      (is (= {1 "call-1", 2 "call-2"} @seen))
+      (is (nil? tools.shared/*tool-call-id*)))))
 
 (deftest ^:parallel tool-executor-xf-test-3
   (testing "tool-executor-xf handles multiple concurrent tool calls"
@@ -1785,14 +1804,14 @@
       (let [calls (atom 0)]
         (is (= :ok (#'self/with-retries
                     {:model "test-model" :tag "agent"}
-                    (fn [] (swap! calls inc) :ok))))
+                    (fn [_call] (swap! calls inc) :ok))))
         (is (= 1 @calls))))
     (testing "retries on retryable error and succeeds"
       (let [calls (atom 0)]
         (is (= :ok (mt/with-log-level [metabase.metabot.self :fatal]
                      (#'self/with-retries
                       {:model "test-model" :tag "agent"}
-                      (fn []
+                      (fn [_call]
                         (when (< (swap! calls inc) 3)
                           (throw (ex-info "rate limited" {:status 429})))
                         :ok)))))
@@ -1803,7 +1822,7 @@
              clojure.lang.ExceptionInfo #"unauthorized"
              (#'self/with-retries
               {:model "test-model" :tag "agent"}
-              (fn []
+              (fn [_call]
                 (swap! calls inc)
                 (throw (ex-info "unauthorized" {:status 401}))))))
         (is (= 1 @calls))))
@@ -1814,7 +1833,7 @@
              (mt/with-log-level [metabase.metabot.self :fatal]
                (#'self/with-retries
                 {:model "test-model" :tag "agent"}
-                (fn []
+                (fn [_call]
                   (swap! calls inc)
                   (throw (ex-info "overloaded" {:status 529})))))))
         (is (= 3 @calls))))
@@ -1823,7 +1842,7 @@
         (is (= :ok (mt/with-log-level [metabase.metabot.self :fatal]
                      (#'self/with-retries
                       {:model "test-model" :tag "agent"}
-                      (fn []
+                      (fn [_call]
                         (when (< (swap! calls inc) 2)
                           (throw (java.net.ConnectException. "refused")))
                         :ok)))))
@@ -3598,16 +3617,12 @@
                     "so does the text written for the reader"))))
           (testing (str "persistence stores it as a failed step, keeping the MODEL's text: "
                         "`tool-part->llm-messages` replays `:errorText` to the model, so a generic "
-                        "sentence here would lose the authored failure on every replay. Only an exception "
-                        "nothing classified is stored as one neutral sentence, because its live text tells "
-                        "the model not to retry in a turn that will have ended")
+                        "sentence here would lose the authored failure on every replay")
             (let [stored   (#'persistence/internal-parts->storable
                             [{:type :tool-input :id "c1" :function "failer" :arguments {}}
                              part])
                   entry    (first (filter #(= "tool-failer" (:type %)) stored))
-                  replayed (if (= "internal" expected-code)
-                             "This call failed with an unexpected error."
-                             (:output outcome))]
+                  replayed (:output outcome)]
               (is (= "output-error" (:state entry)) (pr-str entry))
               (is (= replayed (:errorText entry)))
               (is (nil? (:output entry))

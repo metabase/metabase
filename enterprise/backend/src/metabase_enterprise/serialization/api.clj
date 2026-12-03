@@ -122,7 +122,8 @@
     (try
       (v2.protocols/store-log! writer (.toByteArray log-output))
       (v2.protocols/finish! writer)
-      (catch Exception _))
+      (catch Exception e
+        (log/error e "Error finishing serialization export archive")))
     {:report        report
      :success       (nil? @error)
      :error-message (when @error
@@ -134,7 +135,7 @@
   ^File [^File parent]
   (let [check-dir (fn [^File f]
                     (and (.isDirectory f)
-                         (some v2.ingest/legal-top-level-paths (.list f))))]
+                         (some serialization/legal-top-level-paths (.list f))))]
     (if (check-dir parent)
       parent
       (->> (.listFiles parent)
