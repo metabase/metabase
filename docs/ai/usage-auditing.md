@@ -119,6 +119,12 @@ The detail view is a full audit of a single conversation. It includes:
 - **Conversation transcript**: the full message-by-message exchange. Tool calls (search calls, query construction, etc.) are inlined. You can click "View" to open a modal with the info.
 - **Queries generated**: every SQL or [query builder](../questions/query-builder/editor.md) (MBQL) query Metabot wrote during the conversation, with the referenced tables listed underneath. Hit **Visit** on a query to open the item in a new tab and run it yourself.
 
+### Download a conversation as JSON
+
+To save a conversation to a file, for example to debug it with support, click **Download JSON** at the top right of the detail view. Metabase saves the conversation detail as `metabot-conversation-<id>.json`.
+
+The file may contain personal data about the people in the conversation, and rows from your connected databases. Share it only with people who should see that data.
+
 ### The `/inspect` shortcut
 
 If you're an admin chatting with Metabot, type `/inspect` in the chat to jump straight from the current conversation to its detail page in Usage auditing.
