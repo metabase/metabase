@@ -1,0 +1,38 @@
+name: Maven Central probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/maven-central-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: github
+            runner: ${{ vars.DEFAULT_RUNNER_KEY }}
+          - name: blacksmith
+            runner: ${{ vars.DEFAULT_RUNNER_KEY_DYNAMIC }}
+    steps:
+      - name: Show runner
+        run: |
+          echo "Runner name: $RUNNER_NAME"
+          echo "Egress IP: $(curl -s --max-time 10 https://checkip.amazonaws.com || echo unknown)"
+
+      - name: Curl Maven Central
+        run: |
+          url="https://repo1.maven.org/maven2/org/clojure/java.jmx/1.1.0/java.jmx-1.1.0.pom"
+          status=$(curl -sS -o /dev/null -D headers.txt -w '%{http_code}' --max-time 30 "$url")
+          cat headers.txt
+          echo "HTTP status: $status"
+          echo "### ${{ matrix.name }}: HTTP $status" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" = "200" ]
