@@ -222,7 +222,7 @@ export function VerdictView({ verdict }: { verdict: Verdict }) {
   const icon = VERDICT_ICONS[verdict.kind];
   return (
     <Flex gap="sm" align="flex-start" wrap="nowrap">
-      <Icon name={icon.name} c={icon.color} mt="xs" flex="none" />
+      <Icon name={icon.name} c={icon.color} mt="0.125rem" flex="none" />
       <Box miw={0}>
         <BodyText fw="bold" style={{ overflowWrap: "anywhere" }}>
           {verdict.kind === "unknown" ? (
