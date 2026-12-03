@@ -623,16 +623,22 @@ describe("DataSourceSelector", () => {
 
     it("should open the saved questions when reopened on a card whose request fails", async () => {
       const cardId = 140;
-      fetchMock.get(
-        `path:/api/card/${cardId}`,
-        { status: 500 },
-        { delay: 500 },
-      );
+      const cardPath = `path:/api/card/${cardId}`;
+      const response = defer<{ status: number }>();
+      fetchMock.get(cardPath, () => response.promise);
 
-      setup({
-        ...setupOpts,
-        selectedCardId: cardId,
-      });
+      try {
+        setup({
+          ...setupOpts,
+          selectedCardId: cardId,
+        });
+        await waitFor(() => {
+          expect(fetchMock.callHistory.called(cardPath)).toBe(true);
+        });
+        expect(screen.queryByText("Saved Questions")).not.toBeInTheDocument();
+      } finally {
+        response.resolve({ status: 500 });
+      }
 
       expect(await screen.findByText("Saved Questions")).toBeInTheDocument();
     });

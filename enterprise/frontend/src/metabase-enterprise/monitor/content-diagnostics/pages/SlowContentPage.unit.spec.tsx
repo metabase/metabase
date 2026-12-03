@@ -8,6 +8,8 @@ import {
 } from "__support__/server-mocks";
 import {
   type TestRouter,
+  act,
+  cleanup,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -19,6 +21,7 @@ import { MonitorContent } from "metabase/monitor/components/MonitorLayout/Monito
 import { Route, queryToSearch } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { parseSearchQuery } from "metabase/utils/browser";
+import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import type {
   ContentDiagnosticsSlowFinding,
   ContentDiagnosticsSlowUserParams,
@@ -233,23 +236,47 @@ describe("SlowContentPage", () => {
   });
 
   it("sends the query parameter to the server when searching", async () => {
-    setup({
-      getResponse: (url) =>
-        createMockListSlowFindingsResponse({
-          data: url.includes("query=sales") ? [FINDINGS[0]] : FINDINGS,
-          total: url.includes("query=sales") ? 1 : FINDINGS.length,
-        }),
-    });
-    await waitForListToLoad();
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup({
+        getResponse: (url) =>
+          createMockListSlowFindingsResponse({
+            data: url.includes("query=sales") ? [FINDINGS[0]] : FINDINGS,
+            total: url.includes("query=sales") ? 1 : FINDINGS.length,
+          }),
+      });
+      await waitForListToLoad();
 
-    const input = screen.getByLabelText("Search");
-    await userEvent.type(input, "sales");
+      const input = screen.getByLabelText("Search");
+      expect(screen.getByText("Marketing funnel")).toBeVisible();
+      expect(screen.getByText("Sales overview")).toBeVisible();
+      expect(getLastRequestUrl().searchParams.get("query")).toBeNull();
+      await user.type(input, "sales");
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_DURATION - 1);
+      });
+      expect(getLastRequestUrl().searchParams.get("query")).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+        await fetchMock.callHistory.flush(true);
+      });
+      await waitFor(() => {
+        expect(getLastRequestUrl().searchParams.get("query")).toBe("sales");
+      });
 
-    await waitFor(() => {
-      expect(screen.queryByText("Marketing funnel")).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("Sales overview")).toBeInTheDocument();
-    expect(getLastRequestUrl().searchParams.get("query")).toBe("sales");
+      await waitFor(() => {
+        expect(screen.queryByText("Marketing funnel")).not.toBeInTheDocument();
+      });
+      expect(screen.getByText("Sales overview")).toBeInTheDocument();
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("sends the selected entity types to the server via the Filter popover", async () => {

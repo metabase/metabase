@@ -17,6 +17,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  cleanup,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -534,27 +535,61 @@ describe("LibraryPage sections", () => {
   });
 
   it("hides the empty states while searching and shows them again when the search is cleared", async () => {
-    setupSections();
+    jest.useFakeTimers();
+    try {
+      const { type: typeSearch, clear: clearSearch } = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      setupSections();
 
-    await findEmptyStateRow(DATA_EMPTY_TEXT);
-    const searchInput = screen.getByPlaceholderText("Search...");
-    await userEvent.type(searchInput, "Publish");
+      await findEmptyStateRow(DATA_EMPTY_TEXT);
+      expect(await findEmptyStateRow(METRICS_EMPTY_TEXT)).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(0);
+      const searchInput = screen.getByPlaceholderText("Search...");
+      await typeSearch(searchInput, "Publish");
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(299);
+      });
+      expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(0);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+        await fetchMock.callHistory.flush(true);
+      });
 
-    await waitFor(() => {
-      const call = fetchMock.callHistory.lastCall("path:/api/search");
-      expect(call).toBeDefined();
-      const params = new URL(String(call?.url)).searchParams;
-      expect(params.get("q")).toBe("Publish");
-      expect(params.get("collection")).toBe(String(SECTION_LIBRARY_ID));
-    });
-    expect(
-      await screen.findByText('No results for "Publish"'),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(DATA_EMPTY_TEXT)).not.toBeInTheDocument();
-    expect(screen.queryByText(METRICS_EMPTY_TEXT)).not.toBeInTheDocument();
+      await waitFor(() => {
+        const call = fetchMock.callHistory.lastCall("path:/api/search");
+        expect(call).toBeDefined();
+        const params = new URL(String(call?.url)).searchParams;
+        expect(params.get("q")).toBe("Publish");
+        expect(params.get("collection")).toBe(String(SECTION_LIBRARY_ID));
+        expect(params.get("context")).toBe("library");
+        expect(params.getAll("models")).toEqual(["table", "metric"]);
+      });
+      expect(
+        await screen.findByText('No results for "Publish"'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(DATA_EMPTY_TEXT)).not.toBeInTheDocument();
+      expect(screen.queryByText(METRICS_EMPTY_TEXT)).not.toBeInTheDocument();
 
-    await userEvent.clear(searchInput);
-    expect(await findEmptyStateRow(DATA_EMPTY_TEXT)).toBeInTheDocument();
+      await clearSearch(searchInput);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(299);
+      });
+      expect(screen.queryByText(DATA_EMPTY_TEXT)).not.toBeInTheDocument();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(await findEmptyStateRow(DATA_EMPTY_TEXT)).toBeInTheDocument();
+      expect(await findEmptyStateRow(METRICS_EMPTY_TEXT)).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(1);
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("keeps the Metrics empty state expanded when the Data section has tables", async () => {

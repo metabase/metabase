@@ -4,7 +4,7 @@ import {
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import { cleanup, renderWithProviders, screen } from "__support__/ui";
 import type { DependencyEntry, SearchResult } from "metabase-types/api";
 import { createMockSearchResult } from "metabase-types/api/mocks";
 
@@ -48,23 +48,34 @@ function setup({ searchResults = [BIRD_CARD, BIRD_APP] }: SetupOpts = {}) {
 
 describe("EntrySearchInput", () => {
   it("finds data apps in the search index, and picks one as the entry", async () => {
-    const { onEntryChange } = setup();
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const { onEntryChange } = setup();
 
-    await userEvent.type(
-      screen.getByPlaceholderText("Pick an item to see its dependencies"),
-      "bird",
-    );
+      await user.type(
+        screen.getByPlaceholderText("Pick an item to see its dependencies"),
+        "bird",
+      );
 
-    await screen.findByRole("option", { name: /Bird sightings/ });
-    expect(
-      screen.getAllByRole("option").map((option) => option.textContent?.trim()),
-    ).toEqual(["Bird counts", "Bird sightings", "Browse all"]);
+      await screen.findByRole("option", { name: /Bird sightings/ });
+      expect(
+        screen
+          .getAllByRole("option")
+          .map((option) => option.textContent?.trim()),
+      ).toEqual(["Bird counts", "Bird sightings", "Browse all"]);
 
-    await userEvent.click(
-      screen.getByRole("option", { name: /Bird sightings/ }),
-    );
-    expect(onEntryChange).toHaveBeenCalledTimes(1);
-    expect(onEntryChange).toHaveBeenCalledWith({ id: 7, type: "data-app" });
+      await user.click(screen.getByRole("option", { name: /Bird sightings/ }));
+      expect(onEntryChange).toHaveBeenCalledTimes(1);
+      expect(onEntryChange).toHaveBeenCalledWith({ id: 7, type: "data-app" });
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("offers a data apps filter when the search finds data apps", async () => {

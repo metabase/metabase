@@ -9,7 +9,7 @@ import {
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, waitFor } from "__support__/ui";
+import { act, renderWithProviders, waitFor } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Palette } from "metabase/palette/components/Palette";
 import { PLUGIN_DATA_APPS } from "metabase/plugins";
@@ -50,11 +50,8 @@ const setup = async ({ isAdmin = true }: SetupOpts = {}) => {
     }),
   });
 
-  // The palette registers its actions from an effect fed by /api/search. A
-  // keystroke dispatched before that registration lands is lost.
-  await waitFor(() =>
-    expect(fetchMock.callHistory.called("path:/api/search")).toBe(true),
-  );
+  // Let the palette's initial requests and action registration effects settle.
+  await act(() => fetchMock.callHistory.flush(true));
 
   return view;
 };
@@ -81,28 +78,18 @@ describe("global keyboard shortcuts", () => {
     ])("%s navigates to %s", async (_name, keys, pathname) => {
       const { router } = await setup();
 
-      // The shortcut handler registers in an effect that runs after setup
-      // resolves, so under load the first keystroke can land before it is
-      // listening and is dropped. Re-send until the navigation takes, but never
-      // after it has, so we don't fire the shortcut on the destination page.
-      await waitFor(async () => {
-        if (router?.location.pathname !== pathname) {
-          await userEvent.keyboard(keys);
-        }
-        expect(router?.location.pathname).toBe(pathname);
-      });
+      await userEvent.keyboard(keys);
+      await waitFor(() => expect(router?.location.pathname).toBe(pathname));
     });
 
     it("navigates to Data Studio's data apps when data apps are enabled", async () => {
       jest.replaceProperty(PLUGIN_DATA_APPS, "isEnabled", true);
       const { router } = await setup();
 
-      await waitFor(async () => {
-        if (router?.location.pathname !== "/data-studio/apps") {
-          await userEvent.keyboard("g{Shift>}a{/Shift}");
-        }
-        expect(router?.location.pathname).toBe("/data-studio/apps");
-      });
+      await userEvent.keyboard("g{Shift>}a{/Shift}");
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe("/data-studio/apps"),
+      );
     });
 
     it("does not navigate to data apps when they are not enabled", async () => {
@@ -118,7 +105,7 @@ describe("global keyboard shortcuts", () => {
     it("does not navigate to Data Studio for users without access", async () => {
       const { router } = await setup({ isAdmin: false });
 
-      await waitForShortcutHandler(router);
+      await navigateToTrash(router);
 
       await userEvent.keyboard("gs");
       expect(router?.location.pathname).toBe("/trash");
@@ -127,7 +114,7 @@ describe("global keyboard shortcuts", () => {
     it("does not navigate to admin settings for non-admins", async () => {
       const { router } = await setup({ isAdmin: false });
 
-      await waitForShortcutHandler(router);
+      await navigateToTrash(router);
 
       await userEvent.keyboard("ga");
       expect(router?.location.pathname).toBe("/trash");
@@ -141,15 +128,8 @@ describe("global keyboard shortcuts", () => {
     ])("%s opens the %s modal", async (_name, keys, modalId) => {
       const { store } = await setup();
 
-      // The shortcut handler may not be listening yet when setup resolves, so the
-      // first keystroke can be dropped. Re-send until the modal opens, but never
-      // after it has.
-      await waitFor(async () => {
-        if (store.getState().modal.id !== modalId) {
-          await userEvent.keyboard(keys);
-        }
-        expect(store.getState().modal.id).toBe(modalId);
-      });
+      await userEvent.keyboard(keys);
+      await waitFor(() => expect(store.getState().modal.id).toBe(modalId));
     });
   });
 
@@ -157,7 +137,7 @@ describe("global keyboard shortcuts", () => {
     it("ignores shortcuts while a text input holds focus", async () => {
       const { router } = await setup();
 
-      await waitForShortcutHandler(router);
+      await navigateToTrash(router);
 
       const input = document.createElement("input");
       document.body.appendChild(input);
@@ -179,33 +159,22 @@ describe("global keyboard shortcuts", () => {
   describe("analytics", () => {
     it("reports the shortcut that was performed", async () => {
       const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
-      const { router } = await setup();
+      await setup();
 
-      await waitFor(async () => {
-        if (router?.location.pathname !== "/trash") {
-          await userEvent.keyboard("gt");
-        }
+      await userEvent.keyboard("gt");
+      await waitFor(() =>
         expect(trackSimpleEvent).toHaveBeenCalledWith({
           event: "keyboard_shortcut_performed",
           event_detail: "navigate-trash",
-        });
-      });
+        }),
+      );
     });
   });
 });
 
-/**
- * Waits until the global shortcut handler is listening by pressing `g t` until
- * it navigates to `/trash`. The handler registers in an effect after `setup`
- * resolves, so keystrokes sent before then are dropped.
- */
-async function waitForShortcutHandler(
+async function navigateToTrash(
   router: Awaited<ReturnType<typeof setup>>["router"],
 ) {
-  await waitFor(async () => {
-    if (router?.location.pathname !== "/trash") {
-      await userEvent.keyboard("gt");
-    }
-    expect(router?.location.pathname).toBe("/trash");
-  });
+  await userEvent.keyboard("gt");
+  await waitFor(() => expect(router?.location.pathname).toBe("/trash"));
 }

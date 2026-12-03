@@ -1,5 +1,4 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
@@ -107,15 +106,6 @@ function setup({
   });
   [TENANT_COLLECTION, dashboardCollection].forEach((collection) =>
     setupCollectionItemsEndpoint({ collection, collectionItems: [] }),
-  );
-
-  fetchMock.modifyRoute("collection-tree", { delay: 300 });
-  fetchMock.modifyRoute("tenants", { delay: 300 });
-  [TENANT_SUBCOLLECTION, TENANT_COLLECTION, dashboardCollection].forEach(
-    (collection) =>
-      fetchMock.modifyRoute(`collection-${collection.id}-items`, {
-        delay: 300,
-      }),
   );
 
   setupEnterprisePlugins();

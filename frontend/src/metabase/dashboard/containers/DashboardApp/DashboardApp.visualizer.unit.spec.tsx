@@ -1143,22 +1143,30 @@ async function addDataset(name: string) {
   const search = within(modal).getByPlaceholderText("Search for something");
   // the picker stays mounted while hidden, so check that users can see it
   expect(search).toBeVisible();
-  await userEvent.clear(search);
-  await userEvent.type(search, name);
-  // The list searches after a debounce and keys its buttons by position. Wait
-  // until it shows only the search results, so that the click lands on them.
   const datasetsList = within(modal).getByTestId("datasets-list");
   const getItems = () =>
     within(datasetsList).queryAllByTestId("swap-dataset-button");
-  await waitFor(() => {
-    const items = getItems();
-    expect(items.length).toBeGreaterThan(0);
-    expect(
-      items.every((item) =>
-        item.textContent?.toLowerCase().includes(name.toLowerCase()),
-      ),
-    ).toBe(true);
-  });
+
+  jest.useFakeTimers({ doNotFake: ["queueMicrotask"] });
+  try {
+    const { clear, type } = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    });
+    await clear(search);
+    await type(search, name);
+    // The list keys its buttons by position, so wait until the results match.
+    await waitFor(() => {
+      const items = getItems();
+      expect(items.length).toBeGreaterThan(0);
+      expect(
+        items.every((item) =>
+          item.textContent?.toLowerCase().includes(name.toLowerCase()),
+        ),
+      ).toBe(true);
+    });
+  } finally {
+    jest.useRealTimers();
+  }
   const getItem = () => getItemWithText(getItems(), name);
   expect(getItem()).toBeVisible();
   expect(getItem()).toHaveAttribute("aria-pressed", "false");

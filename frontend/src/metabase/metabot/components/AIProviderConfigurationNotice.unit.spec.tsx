@@ -4,6 +4,7 @@ import { setupUserMetabotPermissionsEndpoint } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import { createMockUser } from "metabase-types/api/mocks";
 import { createMockUserMetabotPermissions } from "metabase-types/api/mocks/metabot";
 
@@ -12,21 +13,20 @@ import { AIProviderConfigurationNotice } from "./AIProviderConfigurationNotice";
 function setup({
   hasFeatureAccess,
   isAdmin = false,
-  permissionsPending = false,
+  permissionsResponse,
 }: {
   hasFeatureAccess?: boolean;
   isAdmin?: boolean;
-  permissionsPending?: boolean;
+  permissionsResponse?: Promise<
+    ReturnType<typeof createMockUserMetabotPermissions>
+  >;
 } = {}) {
   const onConfigureAi = jest.fn();
 
-  if (permissionsPending) {
-    // A delayed response keeps the hook in its loading state long enough to
-    // observe it, then settles so test teardown doesn't hang.
+  if (permissionsResponse) {
     fetchMock.get(
       "path:/api/metabot/permissions/user-permissions",
-      createMockUserMetabotPermissions(),
-      { delay: 300 },
+      () => permissionsResponse,
     );
   } else {
     setupUserMetabotPermissionsEndpoint();
@@ -98,11 +98,20 @@ describe("AIProviderConfigurationNotice", () => {
   });
 
   it("renders nothing while the permission query is loading (no denied-message flash)", async () => {
-    setup({ hasFeatureAccess: false, permissionsPending: true });
+    const permissions =
+      defer<ReturnType<typeof createMockUserMetabotPermissions>>();
+    setup({
+      hasFeatureAccess: false,
+      permissionsResponse: permissions.promise,
+    });
 
-    expect(
-      screen.queryByText(/permission|connect|admin/),
-    ).not.toBeInTheDocument();
+    try {
+      expect(
+        screen.queryByText(/permission|connect|admin/),
+      ).not.toBeInTheDocument();
+    } finally {
+      permissions.resolve(createMockUserMetabotPermissions());
+    }
 
     // After the query settles the real message appears.
     expect(

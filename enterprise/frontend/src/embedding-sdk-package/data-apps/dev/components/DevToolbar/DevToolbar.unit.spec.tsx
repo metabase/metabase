@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { fireEvent, render, screen, waitFor } from "__support__/ui";
+import { act, fireEvent, render, screen, waitFor } from "__support__/ui";
 
 import { DEV_SESSION_ID } from "../../lib/dev-session";
 import type {
@@ -466,15 +466,23 @@ describe("DevToolbar data source", () => {
       return () => listeners.delete(onChange);
     };
 
-    render(<DevToolbar subscribe={subscribe} />);
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
+    jest.useFakeTimers();
+    let unmount: (() => void) | undefined;
+    try {
+      unmount = render(<DevToolbar subscribe={subscribe} />).unmount;
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
 
-    // Left alone it must stay quiet: there is no timer, so a second read without
-    // a nudge would mean it is polling when it should only be pushed.
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      // Within this window, changes should come from the push, not a poll.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1200);
+      });
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 
-    listeners.forEach((listener) => listener());
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+      listeners.forEach((listener) => listener());
+      await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+    } finally {
+      unmount?.();
+      jest.useRealTimers();
+    }
   });
 });

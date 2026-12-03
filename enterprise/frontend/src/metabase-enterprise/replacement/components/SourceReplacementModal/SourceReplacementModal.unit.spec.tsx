@@ -18,12 +18,15 @@ import {
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import {
+  act,
+  cleanup,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import { SEARCH_DEBOUNCE_MS } from "metabase/common/components/Pickers/EntityPicker/constants";
 import type {
   DependencyNode,
   SourceReplacementCheckInfo,
@@ -273,8 +276,11 @@ async function getModal() {
   return modal;
 }
 
-async function openTargetPicker(modal: HTMLElement) {
-  await userEvent.click(
+async function openTargetPicker(
+  modal: HTMLElement,
+  user: Pick<typeof userEvent, "click"> = userEvent,
+) {
+  await user.click(
     within(modal).getByRole("button", {
       name: /Pick a table, model, or saved question/,
     }),
@@ -296,14 +302,46 @@ async function waitForPickerToClose() {
   });
 }
 
-async function pickTarget(modal: HTMLElement, name: string) {
-  const picker = await openTargetPicker(modal);
-  await userEvent.type(
-    await within(picker).findByPlaceholderText("Search…"),
-    name,
-  );
+async function pickTarget(
+  modal: HTMLElement,
+  name: string,
+  {
+    user = userEvent,
+    afterTyping,
+    verifySearch = false,
+  }: {
+    user?: Pick<typeof userEvent, "click" | "type">;
+    afterTyping?: () => Promise<void>;
+    verifySearch?: boolean;
+  } = {},
+) {
+  const picker = await openTargetPicker(modal, user);
+  await user.type(await within(picker).findByPlaceholderText("Search…"), name);
+  if (afterTyping) {
+    await afterTyping();
+  }
+  if (verifySearch) {
+    await waitFor(() => {
+      const call = fetchMock.callHistory.lastCall("path:/api/search");
+      expect(call?.request?.method).toBe("GET");
+      const params = call ? new URL(call.url).searchParams : undefined;
+      expect(params?.get("q")).toBe(name);
+      expect(params && Object.fromEntries(params)).toEqual({
+        q: name,
+        models: "table",
+        context: "entity-picker",
+        limit: "50",
+        calculate_available_models: "true",
+      });
+      expect(params?.getAll("models")).toEqual(["table"]);
+    });
+  }
   const result = await within(picker).findByTestId("result-item");
-  await userEvent.click(within(result).getByText(name));
+  const option = within(result).getByText(name);
+  if (verifySearch) {
+    expect(option).toBeVisible();
+  }
+  await user.click(option);
   await waitForPickerToClose();
 }
 
@@ -338,25 +376,59 @@ describe("SourceReplacementModal", () => {
   });
 
   it("blocks the replacement when a target column has a different type", async () => {
-    setup();
-    const modal = await getModal();
-    await pickTarget(modal, "Target Type Mismatch");
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup();
+      const modal = await getModal();
+      await pickTarget(modal, "Target Type Mismatch", {
+        verifySearch: true,
+        user,
+        afterTyping: async () => {
+          await act(async () => {
+            await jest.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS - 1);
+          });
+          expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(
+            0,
+          );
+          await act(async () => {
+            await jest.advanceTimersByTimeAsync(1);
+            await fetchMock.callHistory.flush(true);
+          });
+        },
+      });
+      await waitFor(() => {
+        expect(getLastCheckReplaceSourceRequest()).toEqual({
+          source_entity_id: SOURCE_TABLE.id,
+          source_entity_type: "table",
+          target_entity_id: TARGET_TYPE_MISMATCH.id,
+          target_entity_type: "table",
+        });
+      });
 
-    expect(
-      await within(modal).findByRole("tab", { name: "Column comparison" }),
-    ).toBeInTheDocument();
-    expect(
-      await within(modal).findByText(
-        "This column has a different data type than the original column.",
-      ),
-    ).toBeInTheDocument();
-    expect(getReplaceButton(modal)).toBeDisabled();
-    expect(getLastCheckReplaceSourceRequest()).toEqual({
-      source_entity_id: SOURCE_TABLE.id,
-      source_entity_type: "table",
-      target_entity_id: TARGET_TYPE_MISMATCH.id,
-      target_entity_type: "table",
-    });
+      expect(
+        await within(modal).findByRole("tab", { name: "Column comparison" }),
+      ).toBeInTheDocument();
+      expect(
+        await within(modal).findByText(
+          "This column has a different data type than the original column.",
+        ),
+      ).toBeInTheDocument();
+      expect(getReplaceButton(modal)).toBeDisabled();
+      expect(getLastCheckReplaceSourceRequest()).toEqual({
+        source_entity_id: SOURCE_TABLE.id,
+        source_entity_type: "table",
+        target_entity_id: TARGET_TYPE_MISMATCH.id,
+        target_entity_type: "table",
+      });
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("blocks the replacement when the target misses a column", async () => {

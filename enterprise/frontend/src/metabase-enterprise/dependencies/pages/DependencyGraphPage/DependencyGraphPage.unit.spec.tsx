@@ -16,6 +16,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  cleanup,
   fireEvent,
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -26,6 +27,7 @@ import {
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
 import { Route } from "metabase/router";
+import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
   CardType,
@@ -803,17 +805,57 @@ describe("DependencyGraphPage", () => {
       node,
       icon,
       eventDetail,
+      user = userEvent,
+      verifyTransformSearch = false,
+      afterTyping,
     }: {
       node: DependencyNode;
       icon: string;
       eventDetail: DependencyType;
+      user?: Pick<typeof userEvent, "click" | "type">;
+      verifyTransformSearch?: boolean;
+      afterTyping?: () => Promise<void>;
     }) {
       const label = getLabel(node);
-      await userEvent.type(
+      await user.type(
         screen.getByPlaceholderText("Pick an item to see its dependencies"),
         label,
       );
-      await userEvent.click(await findOption(label));
+      if (afterTyping) {
+        await afterTyping();
+      }
+      if (verifyTransformSearch) {
+        await waitFor(() => {
+          const call = fetchMock.callHistory.lastCall("path:/api/search");
+          const params = call ? new URL(call.url).searchParams : undefined;
+          expect(params?.get("q")).toBe(label);
+          expect(params?.get("context")).toBe("dependencies");
+          expect(params?.getAll("models")).toEqual([
+            "table",
+            "transform",
+            "card",
+            "dataset",
+            "metric",
+            "dashboard",
+            "document",
+            "segment",
+            "data-app",
+          ]);
+        });
+      }
+      const option = await findOption(label);
+      if (verifyTransformSearch) {
+        expect(option).toBeVisible();
+      }
+      await user.click(option);
+      if (verifyTransformSearch) {
+        await waitFor(() => {
+          expect(getLastGraphRequestParams()).toEqual({
+            id: String(node.id),
+            type: node.type,
+          });
+        });
+      }
 
       const entryButton = await findEntryButton(label);
       expect(
@@ -884,12 +926,39 @@ describe("DependencyGraphPage", () => {
     );
 
     it("should find a transform via inline search and open its graph", async () => {
-      setup();
-      await expectEntrySelectedViaInlineSearch({
-        node: TABLE_BASED_TRANSFORM,
-        icon: "transform",
-        eventDetail: "transform",
-      });
+      jest.useFakeTimers();
+      try {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        setup();
+        await expectEntrySelectedViaInlineSearch({
+          node: TABLE_BASED_TRANSFORM,
+          icon: "transform",
+          eventDetail: "transform",
+          verifyTransformSearch: true,
+          user,
+          afterTyping: async () => {
+            await act(async () => {
+              await jest.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_DURATION - 1);
+            });
+            expect(
+              fetchMock.callHistory.calls("path:/api/search"),
+            ).toHaveLength(0);
+            await act(async () => {
+              await jest.advanceTimersByTimeAsync(1);
+              await fetchMock.callHistory.flush(true);
+            });
+          },
+        });
+      } finally {
+        try {
+          cleanup();
+          await jest.runOnlyPendingTimersAsync();
+        } finally {
+          jest.useRealTimers();
+        }
+      }
     });
   });
 

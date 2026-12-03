@@ -93,7 +93,7 @@ const setup = async ({
   settingDefinitions = [],
   updateDelay,
   readDelay,
-  groupsDelay,
+  groupsResponse,
   groupsStatus,
   withRouter = false,
   disabled = false,
@@ -102,7 +102,7 @@ const setup = async ({
   settingDefinitions?: SettingDefinition[];
   updateDelay?: number;
   readDelay?: number;
-  groupsDelay?: number;
+  groupsResponse?: Promise<typeof GROUPS>;
   groupsStatus?: number;
   withRouter?: boolean;
   disabled?: boolean;
@@ -121,8 +121,9 @@ const setup = async ({
   });
   fetchMock.get(
     "path:/api/permissions/group",
-    groupsStatus == null ? GROUPS : { status: groupsStatus },
-    { delay: groupsDelay },
+    groupsStatus == null
+      ? () => groupsResponse ?? GROUPS
+      : { status: groupsStatus },
   );
 
   const onToggle = jest.fn();
@@ -169,33 +170,98 @@ const setup = async ({
 
 describe("SettingsGroupMappingSection", () => {
   it("shows the new value and holds the switch while the write is in flight", async () => {
-    const { onToggle } = await setup({ updateDelay: 200 });
+    const { onToggle, settingsStore } = await setup();
+    const write = defer<void>();
+    fetchMock.removeRoute("update-setting");
+    fetchMock.put("path:/api/setting/ldap-group-sync", async ({ options }) => {
+      await write.promise;
+      const body: unknown = JSON.parse(String(options.body));
+      if (body == null || typeof body !== "object" || !("value" in body)) {
+        return { status: 400 };
+      }
+      settingsStore["ldap-group-sync"] = body.value;
+      return { status: 204 };
+    });
 
-    await userEvent.click(groupMappingSwitch());
+    try {
+      await userEvent.click(groupMappingSwitch());
 
-    expect(groupMappingSwitch()).toBeChecked();
-    expect(groupMappingSwitch()).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByText("Manual group mappings")).toBeInTheDocument();
+      expect(groupMappingSwitch()).toBeChecked();
+      expect(groupMappingSwitch()).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByText("Manual group mappings")).toBeInTheDocument();
+      await waitFor(() => {
+        const writes = fetchMock.callHistory.calls(
+          "path:/api/setting/ldap-group-sync",
+          { method: "PUT" },
+        );
+        expect(writes).toHaveLength(1);
+        expect(JSON.parse(String(writes[0].options.body))).toEqual({
+          value: true,
+        });
+        expect(writes[0].response).toBeUndefined();
+      });
+    } finally {
+      write.resolve();
+      await act(() => fetchMock.callHistory.flush(true));
+    }
+    expect(await screen.findByText("Changes saved")).toBeInTheDocument();
     await waitFor(() =>
       expect(groupMappingSwitch()).not.toHaveAttribute("aria-disabled"),
     );
     expect(groupMappingSwitch()).toBeChecked();
-    expect(await findRequests("PUT")).toHaveLength(1);
+    const writes = await findRequests("PUT");
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toEqual({ value: true });
     expect(onToggle).toHaveBeenCalledWith(true);
   });
 
   it("holds the switch until the settings refetch after the write lands", async () => {
-    await setup({ readDelay: 200 });
+    const { settingsStore } = await setup({ readDelay: 200 });
+    await act(() => fetchMock.callHistory.flush(true));
 
-    await userEvent.click(groupMappingSwitch());
-    expect(await screen.findByText("Changes saved")).toBeInTheDocument();
+    const reads = () =>
+      fetchMock.callHistory.calls("path:/api/session/properties", {
+        method: "GET",
+      });
+    const writes = () =>
+      fetchMock.callHistory.calls("path:/api/setting/ldap-group-sync", {
+        method: "PUT",
+      });
+    const [bootstrap] = reads();
+    expect(reads()).toHaveLength(1);
+    expect(bootstrap.response?.status).toBe(200);
+    expect(groupMappingSwitch()).not.toBeChecked();
 
-    expect(groupMappingSwitch()).toBeChecked();
-    expect(groupMappingSwitch()).toHaveAttribute("aria-disabled", "true");
+    const releaseReadback = holdSettingsReads(settingsStore);
+    try {
+      await userEvent.click(groupMappingSwitch());
+      expect(await screen.findByText("Changes saved")).toBeInTheDocument();
+
+      expect(writes()).toHaveLength(1);
+      const [write] = writes();
+      expect(JSON.parse(String(write.options.body))).toEqual({ value: true });
+      expect(write.response?.status).toBe(204);
+      await waitFor(() => expect(reads()).toHaveLength(2));
+      const [, readback] = reads();
+      const calls = fetchMock.callHistory.calls();
+      expect(calls.indexOf(bootstrap)).toBeLessThan(calls.indexOf(write));
+      expect(calls.indexOf(write)).toBeLessThan(calls.indexOf(readback));
+      expect(readback.response).toBeUndefined();
+      expect(groupMappingSwitch()).toBeChecked();
+      expect(groupMappingSwitch()).toHaveAttribute("aria-disabled", "true");
+    } finally {
+      releaseReadback();
+      await act(() => fetchMock.callHistory.flush(true));
+    }
+
     await waitFor(() =>
       expect(groupMappingSwitch()).not.toHaveAttribute("aria-disabled"),
     );
     expect(groupMappingSwitch()).toBeChecked();
+    expect(screen.getByText("Manual group mappings")).toBeInTheDocument();
+    expect(reads()).toHaveLength(2);
+    expect(reads()[1].response?.status).toBe(200);
+    expect(writes()).toHaveLength(1);
   });
 
   it("says how to unlock the card", async () => {
@@ -441,23 +507,39 @@ describe("SettingsGroupMappingSection", () => {
   });
 
   it("holds the mapping controls until the groups have loaded", async () => {
-    await setup({
-      settingValues: {
-        "ldap-group-sync": true,
-        "ldap-group-mappings": { [DEVS_DN]: [3] },
-      },
-      groupsDelay: 200,
-    });
+    const groups = defer<typeof GROUPS>();
     const newButton = () => screen.getByRole("button", { name: "New" });
     const editButton = () => getRowButton(DEVS_DN, "Edit mapping");
-    expect(newButton()).toBeDisabled();
-    expect(editButton()).toBeDisabled();
-    const row = getMappingRow(DEVS_DN);
-    expect(within(row).queryByText("No groups")).not.toBeInTheDocument();
+
+    try {
+      await setup({
+        settingValues: {
+          "ldap-group-sync": true,
+          "ldap-group-mappings": { [DEVS_DN]: [3] },
+        },
+        groupsResponse: groups.promise,
+      });
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.called("path:/api/permissions/group"),
+        ).toBe(true),
+      );
+      expect(newButton()).toBeDisabled();
+      expect(editButton()).toBeDisabled();
+      expect(
+        within(getMappingRow(DEVS_DN)).queryByText("No groups"),
+      ).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        groups.resolve(GROUPS);
+      });
+    }
 
     await waitFor(() => expect(newButton()).toBeEnabled());
     expect(editButton()).toBeEnabled();
-    expect(await within(row).findByText("Engineering")).toBeInTheDocument();
+    expect(
+      await within(getMappingRow(DEVS_DN)).findByText("Engineering"),
+    ).toBeInTheDocument();
   });
 
   it("says No groups for a mapping without groups", async () => {

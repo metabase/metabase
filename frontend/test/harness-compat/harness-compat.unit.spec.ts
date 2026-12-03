@@ -30,6 +30,7 @@ type FileSummary = {
 
 const ROOT = path.resolve(__dirname, "../../..");
 const FIXTURES = path.join(__dirname, "fixtures");
+const DOM_FIXTURES = path.join(__dirname, "dom-fixtures");
 const JEST = path.join(ROOT, "node_modules/jest/bin/jest.js");
 const RUNNER = path.join(ROOT, "frontend/test/harness/jest-runner.ts");
 const RUN_TIMEOUT_MS = 120_000;
@@ -144,6 +145,8 @@ function runJest(runner: Runner, args: string[]): JestJson {
       "--selectProjects",
       "harness-compat",
       "harness-compat-dom",
+      `--roots=${FIXTURES}`,
+      `--roots=${DOM_FIXTURES}`,
       ...runnerArgs,
       ...args,
       "--json",
@@ -171,6 +174,8 @@ function runJestOutput(runner: Runner, args: string[]): string {
       "--selectProjects",
       "harness-compat",
       "harness-compat-dom",
+      `--roots=${FIXTURES}`,
+      `--roots=${DOM_FIXTURES}`,
       "--maxWorkers=2",
       ...runnerArgs,
       ...args,

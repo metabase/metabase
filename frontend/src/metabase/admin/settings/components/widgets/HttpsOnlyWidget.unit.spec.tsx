@@ -7,8 +7,9 @@ import {
   setupSettingsEndpoints,
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
+import { defer } from "metabase/utils/promise";
 import {
   createMockSettingDefinition,
   createMockSettings,
@@ -121,15 +122,33 @@ describe("HttpsOnlyWidget", () => {
   });
 
   it("should display a message while checking", async () => {
-    // Use a longer delay to ensure we can catch the "checking" state
-    mockAccessible(300);
-    setup();
+    const healthUrl = "https://mysite.biz/api/health";
+    const response = defer<{ status: number }>();
+    fetchMock.get(healthUrl, () => response.promise);
 
-    // Wait for the checking status to appear
-    expect(await screen.findByText("Checking HTTPS...")).toBeInTheDocument();
+    try {
+      setup();
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(healthUrl)).toHaveLength(1),
+      );
+      const [call] = fetchMock.callHistory.calls(healthUrl);
+      const request = call.request ?? new Request(call.url, call.options);
+      expect(request).toMatchObject({
+        url: healthUrl,
+        method: "GET",
+        body: null,
+      });
+      expect(await screen.findByText("Checking HTTPS...")).toBeInTheDocument();
+      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        response.resolve({ status: 200 });
+      });
+    }
 
-    // Then wait for it to complete to maintain test flow
     expect(await screen.findByText("Redirect to HTTPS")).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toBeInTheDocument();
+    expect(screen.queryByText("Checking HTTPS...")).not.toBeInTheDocument();
   });
 
   it("should display the setting if the https site is reachable", async () => {

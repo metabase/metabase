@@ -39,6 +39,7 @@ import { deserializeCardFromUrl } from "metabase/common/utils/card";
 import { DashboardApp } from "metabase/dashboard/containers/DashboardApp/DashboardApp";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
 import { Route } from "metabase/router";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -1733,23 +1734,33 @@ describe("DashboardApp > filters", () => {
         type: "string/=",
         sectionId: "location",
       });
+      const response = defer<ParameterValues>();
       fetchMock.get(
         `path:/api/dashboard/${DASHBOARD_ID}/params/${parameter.id}/values`,
-        { values: [["AK"], ["AL"], ["AR"]], has_more_values: false },
-        { delay: 300 },
+        () => response.promise,
       );
-      await setup({
-        parameters: [parameter],
-        targets: { [parameter.id]: STATE_TARGET },
-        paramFields: { [parameter.id]: [createPeopleStateField()] },
-      });
 
-      const dropdown = await openFilterWidget("Location");
-
-      expect(
-        within(dropdown).getByTestId("loading-indicator"),
-      ).toBeInTheDocument();
-      expect(within(dropdown).queryByText("AL")).not.toBeInTheDocument();
+      const openPendingFilter = async () => {
+        try {
+          await setup({
+            parameters: [parameter],
+            targets: { [parameter.id]: STATE_TARGET },
+            paramFields: { [parameter.id]: [createPeopleStateField()] },
+          });
+          const dropdown = await openFilterWidget("Location");
+          expect(
+            within(dropdown).getByTestId("loading-indicator"),
+          ).toBeInTheDocument();
+          expect(within(dropdown).queryByText("AL")).not.toBeInTheDocument();
+          return dropdown;
+        } finally {
+          response.resolve({
+            values: [["AK"], ["AL"], ["AR"]],
+            has_more_values: false,
+          });
+        }
+      };
+      const dropdown = await openPendingFilter();
       expect(await within(dropdown).findByText("AL")).toBeInTheDocument();
       expect(
         within(dropdown).queryByTestId("loading-indicator"),

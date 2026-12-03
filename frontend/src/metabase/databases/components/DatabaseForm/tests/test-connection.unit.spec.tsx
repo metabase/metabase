@@ -2,7 +2,8 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { findRequests } from "__support__/server-mocks";
-import { screen, waitFor } from "__support__/ui";
+import { act, screen, waitFor } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import type { ValidateDatabaseResponse } from "metabase-types/api";
 
 import { type SetupOpts, setup } from "./setup";
@@ -78,24 +79,52 @@ describe("DatabaseForm > test connection", () => {
   });
 
   it("should show the result until the form is edited or re-tested", async () => {
-    await setupTestConnection({
-      initialValues: POSTGRES_VALUES,
-      validateDelayMs: 200,
-    });
+    const first = defer<ValidateDatabaseResponse>();
+    const second = defer<ValidateDatabaseResponse>();
+    const pending = [first, second];
+    const validateRoute = "path:/api/database/validate";
+    fetchMock.post(
+      validateRoute,
+      () => pending.shift()?.promise ?? { status: 500 },
+    );
 
-    await clickTestConnection();
-    expect(
-      await screen.findByLabelText("Connection successful"),
-    ).toBeInTheDocument();
+    try {
+      await setup({ initialValues: POSTGRES_VALUES });
 
-    await clickTestConnection();
-    expect(
-      screen.queryByLabelText("Connection successful"),
-    ).not.toBeInTheDocument();
-    expect(
-      await screen.findByLabelText("Connection successful"),
-    ).toBeInTheDocument();
-    expect(await findValidateRequests()).toHaveLength(2);
+      for (const [index, response] of [first, second].entries()) {
+        await clickTestConnection();
+        await waitFor(() =>
+          expect(fetchMock.callHistory.calls(validateRoute)).toHaveLength(
+            index + 1,
+          ),
+        );
+        expect(
+          screen.queryByLabelText("Connection successful"),
+        ).not.toBeInTheDocument();
+
+        await act(async () => {
+          response.resolve({ valid: true });
+        });
+        expect(
+          await screen.findByLabelText("Connection successful"),
+        ).toBeInTheDocument();
+      }
+
+      const requests = await findValidateRequests();
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        expect(request.body.details).toMatchObject({
+          engine: "postgres",
+          details: VALID_DETAILS,
+        });
+        expect(request.body.details.id).toBeUndefined();
+      }
+    } finally {
+      await act(async () => {
+        first.resolve({ valid: true });
+        second.resolve({ valid: true });
+      });
+    }
 
     await userEvent.type(screen.getByLabelText("Host"), "x");
     expect(
@@ -136,18 +165,33 @@ describe("DatabaseForm > test connection", () => {
   );
 
   it("should delay the loader and ignore clicks while a test is running", async () => {
-    await setupTestConnection({
-      initialValues: POSTGRES_VALUES,
-      validateDelayMs: 800,
-    });
+    const validateRoute = "path:/api/database/validate";
+    const response = defer<ValidateDatabaseResponse>();
+    fetchMock.post(validateRoute, () => response.promise);
 
-    await clickTestConnection();
-    expect(getTestConnectionButton()).not.toHaveAttribute("data-loading");
+    try {
+      await setup({ initialValues: POSTGRES_VALUES });
+      await clickTestConnection();
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(validateRoute)).toHaveLength(1),
+      );
+      expect(getTestConnectionButton()).not.toHaveAttribute("data-loading");
 
-    await clickTestConnection();
-    await waitFor(() =>
-      expect(getTestConnectionButton()).toHaveAttribute("data-loading", "true"),
-    );
+      await clickTestConnection();
+      await waitFor(() =>
+        expect(getTestConnectionButton()).toHaveAttribute(
+          "data-loading",
+          "true",
+        ),
+      );
+      expect(
+        screen.queryByLabelText("Connection successful"),
+      ).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        response.resolve({ valid: true });
+      });
+    }
 
     expect(
       await screen.findByLabelText("Connection successful"),
@@ -156,5 +200,11 @@ describe("DatabaseForm > test connection", () => {
       expect(getTestConnectionButton()).not.toHaveAttribute("data-loading"),
     );
     expect(await findValidateRequests()).toHaveLength(1);
+    const [request] = await findValidateRequests();
+    expect(request.body.details).toMatchObject({
+      engine: "postgres",
+      details: VALID_DETAILS,
+    });
+    expect(request.body.details.id).toBeUndefined();
   });
 });

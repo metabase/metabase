@@ -612,18 +612,26 @@ describe("AggregationPicker", () => {
         name: /Orders metric with filter/,
       });
       const moreInfo = within(option).getByLabelText("More info");
-      await userEvent.hover(moreInfo);
+      jest.useFakeTimers({ doNotFake: ["queueMicrotask"] });
+      try {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        await user.hover(moreInfo);
 
-      const description = await screen.findByText(/This is a description/);
-      expect(description).toBeInTheDocument();
-      expect(screen.getByText("with markdown").tagName).toBe("EM");
+        const description = await screen.findByText(/This is a description/);
+        expect(description).toBeInTheDocument();
+        expect(screen.getByText("with markdown").tagName).toBe("EM");
 
-      await userEvent.unhover(moreInfo);
-      await waitFor(() =>
-        expect(
-          screen.queryByText(/This is a description/),
-        ).not.toBeInTheDocument(),
-      );
+        await user.unhover(moreInfo);
+        await waitFor(() =>
+          expect(
+            screen.queryByText(/This is a description/),
+          ).not.toBeInTheDocument(),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it("should search metrics", async () => {

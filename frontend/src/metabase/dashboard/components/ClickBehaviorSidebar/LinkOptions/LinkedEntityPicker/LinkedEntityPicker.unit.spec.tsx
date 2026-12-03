@@ -12,12 +12,14 @@ import {
 } from "__support__/server-mocks";
 import { createMockDashboardState } from "__support__/state";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
 } from "__support__/ui";
 import { getNextId } from "__support__/utils";
 import { ROOT_COLLECTION as ROOT } from "metabase/common/collections/constants";
+import { SEARCH_DEBOUNCE_MS } from "metabase/common/components/Pickers/EntityPicker/constants";
 import type { StoreDashboard } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import type {
@@ -159,6 +161,24 @@ function createDashboardState(dashboard: Dashboard): StoreDashboard {
   return { ...dashboard, dashcards: [] };
 }
 
+async function typeSearch(text: string) {
+  const input = await screen.findByPlaceholderText(/search/i);
+  jest.useFakeTimers({ doNotFake: ["queueMicrotask"] });
+  try {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await user.type(input, text);
+    await act(async () => {
+      jest.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1);
+    });
+    expect(fetchMock.callHistory.calls("path:/api/search")).toHaveLength(0);
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+}
+
 describe("LinkedEntityPicker", () => {
   describe("link to a dashboard", () => {
     const clickBehavior: DashboardCustomDestinationClickBehavior = {
@@ -215,10 +235,7 @@ describe("LinkedEntityPicker", () => {
           });
           expect(screen.getByText(/Pick a dashboard/i)).toBeInTheDocument();
           const typedText = "dashboard";
-          await userEvent.type(
-            await screen.findByPlaceholderText(/search/i),
-            typedText,
-          );
+          await typeSearch(typedText);
 
           expect(
             await screen.findByText(dashboardSearchResult.name),
@@ -278,10 +295,7 @@ describe("LinkedEntityPicker", () => {
             await screen.findByText(/Pick a dashboard/),
           ).toBeInTheDocument();
           const typedText = "dashboard";
-          await userEvent.type(
-            await screen.findByPlaceholderText(/search/i),
-            typedText,
-          );
+          await typeSearch(typedText);
 
           expect(
             await screen.findByText(dashboardSearchResult.name),
@@ -357,10 +371,7 @@ describe("LinkedEntityPicker", () => {
             await screen.findByText(/Pick a question/),
           ).toBeInTheDocument();
           const typedText = "question";
-          await userEvent.type(
-            await screen.findByPlaceholderText(/search/i),
-            typedText,
-          );
+          await typeSearch(typedText);
           await userEvent.click(await screen.findByText("Everywhere"));
 
           expect(
@@ -425,10 +436,7 @@ describe("LinkedEntityPicker", () => {
             searchResults: [questionSearchResult],
           });
           const typedText = "question";
-          await userEvent.type(
-            await screen.findByPlaceholderText(/search/i),
-            typedText,
-          );
+          await typeSearch(typedText);
           await userEvent.click(await screen.findByText("Everywhere"));
 
           expect(
