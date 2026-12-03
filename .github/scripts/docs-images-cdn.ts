@@ -129,7 +129,7 @@ function main() {
     if (process.env.FORK) {
       fail(
         f,
-        "Images can't be uploaded from a fork. Ask a maintainer to push this branch to metabase/metabase.",
+        "Images can't be uploaded from a fork. Ask a maintainer to push this branch to metabase/metabase and open a new PR.",
       );
     } else if (!candidates.includes(f)) {
       fail(f, "Only PNG and GIF images are supported. Use PNG.");
