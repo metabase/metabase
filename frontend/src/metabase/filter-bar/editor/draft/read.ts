@@ -77,9 +77,9 @@ const readPart = (
   return isEdited ? edited : null;
 };
 
-type DraftFields = Omit<DraftState, "values">;
-
-const getFieldValues = (fields: DraftFields) => {
+const getFieldValues = (
+  fields: Pick<DraftState, "texts" | "operator" | "step">,
+) => {
   const texts = fields.texts.map((text) => text.trim());
   const isEmpty = texts.every((text) => text === "");
   if (fields.step !== "value" || isEmpty) {
@@ -90,9 +90,6 @@ const getFieldValues = (fields: DraftFields) => {
     .with("range", () => texts.slice(0, 2))
     .otherwise(() => []);
 };
-
-const getValues = (fields: DraftFields): readonly unknown[] =>
-  fields.valuesPart ? fields.valuesPart.parts.values : getFieldValues(fields);
 
 export const readDraft = (draft: DraftPos): DraftState => {
   const children = Array.from({ length: draft.node.childCount }, (_, index) =>
@@ -105,7 +102,7 @@ export const readDraft = (draft: DraftPos): DraftState => {
   const column = children.find(isColumnNode);
   const operator = children.find(isOperatorNode);
   const values = children.find(isValueNode);
-  const fields: DraftFields = {
+  const fields = {
     step,
     edited,
     column: asColumnPart(readPart(column, step === "column", edited)),
@@ -114,7 +111,12 @@ export const readDraft = (draft: DraftPos): DraftState => {
     texts: children.filter(isDraftInputNode).map((node) => node.textContent),
     text: draft.node.textContent,
   };
-  return { ...fields, values: getValues(fields) };
+  return {
+    ...fields,
+    values: fields.valuesPart
+      ? fields.valuesPart.parts.values
+      : getFieldValues(fields),
+  };
 };
 
 export const getDraftRange = (draft: DraftPos) => ({
