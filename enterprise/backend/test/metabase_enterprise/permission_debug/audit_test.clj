@@ -233,7 +233,19 @@
              {:keys [token]} (start-preview! (admin-session-key!) {:user_id person-id})
              view-log-from (last-id :model/ViewLog)
              query-from    (last-id :model/QueryExecution)]
-         (read-everything! (partial session.tu/as-preview token) items)
+         (read-everything! (fn [method status endpoint & args]
+                             (apply client/client method status endpoint
+                                    {:request-options {:headers {"x-metabase-preview-token" token
+                                                                 "x-metabase-client"        "embedding-sdk-react"
+                                                                 "x-metabase-client-version" "1.2.3"}}}
+                                    args))
+                           items)
+         (testing "neither log names the preview frame's embedding client"
+           (is (= #{[nil nil]}
+                  (into #{}
+                        (map (juxt :embedding_client :embedding_version))
+                        (concat (t2/select :model/ViewLog :id [:> view-log-from])
+                                (t2/select :model/QueryExecution :id [:> query-from]))))))
          (testing "the view log has each view and the refused open, all under the admin with Auth Method preview"
            (let [rows (t2/select :model/ViewLog :id [:> view-log-from])]
              (is (set/subset? #{["card" card-id true]
