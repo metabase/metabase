@@ -31,14 +31,14 @@ jobs:
     name: Create test plan
     if: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 10
     outputs:
       # The artifact is uploaded before the planner's last steps, so a later failure would otherwise
       # hand the suites a plan from a run that errored. Anything short of a clean run means no plan.
       artifact-id: ${{ steps.compute.outcome == 'success' && steps.compute.outputs.artifact-id || '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Create test plan
         id: compute
         uses: ./.github/actions/create-test-plan
@@ -98,10 +98,10 @@ jobs:
     name: Compile CLJS for e2e
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       - name: Prepare back-end environment

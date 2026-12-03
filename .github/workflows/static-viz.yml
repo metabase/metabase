@@ -18,13 +18,13 @@ on:
 jobs:
   build:
     name: Build static viz (${{ matrix.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
     strategy:
       matrix:
         edition: ${{ fromJSON(inputs.editions) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@v1
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
       # Needed for shadow-cljs.

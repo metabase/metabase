@@ -74,7 +74,7 @@ on:
 jobs:
   containerize:
     name: containerize (${{ inputs.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
     outputs:
       full_image: ${{ steps.image.outputs.full_image }}
@@ -84,7 +84,7 @@ jobs:
     env:
       AWS_REGION: us-east-1
     steps:
-    - uses: actions/checkout@v7
+    - uses: useblacksmith/checkout@v1
       with:
         fetch-depth: 1
 
@@ -180,7 +180,7 @@ jobs:
       inputs.release &&
       inputs.registry != 'ecr'
     name: verify-docker-pull-amd64 (${{ inputs.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
     steps:
     - name: Login to Docker Hub
