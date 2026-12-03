@@ -13,6 +13,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
   `data_authority`.
 
+- `POST /api/metabot/agent-streaming` uses `context.first_day_of_week` again, or "Sunday" when the request does not
+  have the key. Metabot no longer reads the first day of the week from the `start-of-week` setting.
+
 ## Metabase 0.66.0
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,

@@ -111,7 +111,8 @@
                                                          "unknown_function")
                                            ;; Gemini reads a failure under `error` and a result under `output`.
                                            :response {(if (get-in part [:result :error]) :error :output)
-                                                      (core/tool-result-text (:result part))}}}]}
+                                                      (or (get-in part [:result :output])
+                                                          (pr-str (:result part)))}}}]}
                    ;; Reasoning is display-only: thought summaries never go back to Gemini. The
                    ;; model keeps its reasoning continuity through the functionCall
                    ;; thoughtSignatures replayed above. The empty :parts vector is dropped by

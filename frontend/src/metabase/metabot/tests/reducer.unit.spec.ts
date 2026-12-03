@@ -505,11 +505,7 @@ describe("metabot reducer", () => {
         metabotActions.reasoningDelta({ conversationId, text: "hmm" }),
       );
       store.dispatch(
-        metabotActions.addAgentTextDelta({
-          conversationId,
-          text: "hi",
-          blockId: "t1",
-        }),
+        metabotActions.addAgentTextDelta({ conversationId, text: "hi" }),
       );
 
       // the chain message stays in history, and its id is released
@@ -534,11 +530,7 @@ describe("metabot reducer", () => {
         }),
       );
       store.dispatch(
-        metabotActions.addAgentTextDelta({
-          conversationId,
-          text: "hi",
-          blockId: "t1",
-        }),
+        metabotActions.addAgentTextDelta({ conversationId, text: "hi" }),
       );
       store.dispatch(
         metabotActions.toolCallSearchResults({
@@ -565,11 +557,7 @@ describe("metabot reducer", () => {
         }),
       );
       store.dispatch(
-        metabotActions.addAgentTextDelta({
-          conversationId,
-          text: "hi",
-          blockId: "t1",
-        }),
+        metabotActions.addAgentTextDelta({ conversationId, text: "hi" }),
       );
       // the saved card's link only exists once the tool finishes
       store.dispatch(

@@ -20,7 +20,6 @@
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
-   [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.agent.user-context :as user-context]
    [metabase.metabot.api :as metabot.api]
    [metabase.metabot.config :as metabot.config]
@@ -84,40 +83,6 @@
     (is (not (#'agent/has-tool-calls? [{:type :text :text "hello"}])))
     (is (#'agent/has-tool-calls? [{:type :text :text "hi"}
                                   {:type :tool-input :id "t1"}]))))
-
-(deftest step-parts-test
-  (testing "memory keeps each text block as one part, blank text too: the request builder drops the blank text"
-    (let [tool-input {:type :tool-input :id "c1" :function "search" :arguments {}}]
-      (is (= [{:type :text :id "t1" :text "Hello world"} tool-input {:type :text :id "t2" :text "\n\n"}]
-             (#'agent/step-parts [{:type :text :id "t1" :text "Hello"}
-                                  {:type :text :id "t1" :text " "}
-                                  {:type :text :id "t1" :text "world"}
-                                  tool-input
-                                  {:type :text :id "t2" :text "\n"}
-                                  {:type :text :id "t2" :text "\n"}])))))
-  (testing "two text blocks next to each other stay two parts"
-    (let [parts [{:type :text :id "t1" :text "First."}
-                 {:type :text :id "t2" :text "Second."}]]
-      (is (= parts (#'agent/step-parts parts))))))
-
-(deftest collect-text-from-parts-test
-  (testing "the deltas of one text block join with nothing, and two text blocks join as two paragraphs"
-    (is (= "First point.\n\nSecond point."
-           (#'agent/collect-text-from-parts [{:type :text :id "t1" :text "First "}
-                                             {:type :text :id "t1" :text "point."}
-                                             {:type :reasoning :id "r1" :text "Next."}
-                                             {:type :text :id "t2" :text "Second point."}
-                                             {:type :tool-input :id "c1" :function "search" :arguments {}}]))))
-  (testing "a text block that is only whitespace adds no blank line"
-    (is (= "a\n\nb"
-           (#'agent/collect-text-from-parts [{:type :text :id "t1" :text "a"}
-                                             {:type :text :id "t2" :text "\n"}
-                                             {:type :text :id "t3" :text "b"}])))
-    (is (= "Let me check.\n\nDone."
-           (#'agent/collect-text-from-parts [{:type :text :id "t1" :text "Let me check."}
-                                             {:type :text :id "t2" :text "\n\n"}
-                                             {:type :tool-input :id "c1" :function "search" :arguments {}}
-                                             {:type :text :id "t3" :text "Done."}])))))
 
 (deftest should-continue-test
   (let [max-iter 3
@@ -722,52 +687,6 @@
               (is (= :terminal-error (:finish-reason (last parts))))
               (is (some #(= "Something went wrong." (:text %)) parts)))))))))
 
-(deftest replayed-failures-end-no-turn-and-send-no-event-test
-  (testing (str "failures that history replays with their class and code end no later turn and are not reported "
-                "again, even in a profile that requires a tool call")
-    (let [requests (atom [])
-          history  [{:role :user :content "Which snippets can I use?"}
-                    {:role :assistant :tool_calls [{:id "old-1" :name "list_snippets" :arguments "{}"}]}
-                    {:role :tool :tool_call_id "old-1" :content "This call failed with an unexpected error."
-                     :is_error true :error {:class :unrecoverable :code :internal}}
-                    {:role :assistant :tool_calls [{:id "old-2" :name "list_snippets" :arguments "{}"}]}
-                    {:role :tool :tool_call_id "old-2" :content "The change may have been saved."
-                     :is_error true :error {:class :unrecoverable :code :unconfirmed-write}}
-                    {:role :user :content "And now?"}]]
-      (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
-                                         llm-metabot-provider test-provider]
-        (mt/with-dynamic-fn-redefs [openrouter/openrouter
-                                    (fn [request]
-                                      (mut/mock-llm-response
-                                       (if (= 1 (count (swap! requests conj request)))
-                                         [{:type :start :id "msg-1"}
-                                          {:type :tool-input :id "new-1" :function "list_snippets" :arguments {}}]
-                                         [{:type :start :id "msg-2"}
-                                          {:type :text :text "There are no snippets."}])))]
-          (mt/with-current-user (mt/user->id :rasta)
-            (snowplow-test/with-fake-snowplow-collector
-              (let [parts       (mt/as-admin
-                                  (into [] (run-agent-loop {:messages      history
-                                                            :state         {}
-                                                            :context       {}
-                                                            :profile-id    :sql
-                                                            :tracking-opts {:session-id
-                                                                            "00000000-0000-0000-0000-000000000001"}})))
-                    tool-events (filter #(= "agent_used_tool" (get-in % [:data "event"]))
-                                        (snowplow-test/pop-event-data-and-user-id!))]
-                (testing "the history reaches the model with the class and the code of both failures"
-                  (is (=? [{:result {:error {:class :unrecoverable :code :internal}}}
-                           {:result {:error {:class :unrecoverable :code :unconfirmed-write}}}]
-                          (filter #(= :tool-output (:type %)) (:input (first @requests))))))
-                (testing "the turn makes its new call and answers"
-                  (is (= 2 (count @requests)))
-                  (is (not= :terminal-error (:finish-reason (last parts)))))
-                (testing "only the new call is reported"
-                  (is (=? [{:data {"event"         "agent_used_tool"
-                                   "result"        "success"
-                                   "event_details" {"tool_name" "list_snippets"}}}]
-                          tool-events)))))))))))
-
 (deftest a-jvm-error-or-an-interrupt-ends-the-turn-at-once-test
   (mt/with-current-user (mt/user->id :crowberto)
     (doseq [throwable [(StackOverflowError.) (InterruptedException.)]]
@@ -1205,28 +1124,6 @@
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))))))))
 
-(deftest step-limit-reply-input-test
-  (mt/as-admin
-    (testing "the last call of a turn at its step limit sends what the previous call sent, then the new step and the
-             instruction, and does not build the history again"
-      (let [build-history (mt/original-fn #'messages/build-message-history)
-            builds        (atom 0)
-            {:keys [requests]}
-            (mt/with-dynamic-fn-redefs [messages/build-message-history (fn [& args]
-                                                                         (swap! builds inc)
-                                                                         (apply build-history args))]
-              (step-limit-turn! :document-generate-content
-                                #(mut/mock-llm-response [{:type :text :text "The orders table has no revenue."}])))
-            [_ {input-2 :input} {input-3 :input}] requests
-            added (drop (count input-2) input-3)]
-        (is (= [1 3] [@builds (count requests)]))
-        (is (= input-2 (take (count input-2) input-3)))
-        (is (= 3 (count added)))
-        (is (=? [{:type :tool-input :id "t2"}
-                 {:type :tool-output :id "t2"}
-                 {:role :user :content #(str/includes? % "step limit")}]
-                added))))))
-
 (deftest step-limit-reply-fallback-test
   (mt/as-admin
     (testing "a last call that fails, throws or answers with no text leaves the fixed reply"
@@ -1358,27 +1255,21 @@
           (is (not-any? #(= :error (:type %)) parts))
           (is (= {:type :finish :finish-reason :max-iterations} (last parts))))))))
 
-(deftest step-limit-reply-input-failure-test
-  (testing "a failure while the last call's input is built leaves the fixed reply and the earlier usage"
+(deftest step-limit-reply-history-failure-test
+  (testing "a failure while the last call's history is built leaves the fixed reply and the earlier usage"
     (mt/as-admin
       (let [build-history (mt/original-fn #'messages/build-message-history)
-            steps->parts  (mt/original-fn #'messages/steps->parts)
             builds        (atom 0)
-            conversions   (atom 0)
+            third-fails   (fn [& args]
+                            (if (= 3 (swap! builds inc))
+                              (throw (ex-info "The viewing context is gone" {}))
+                              (apply build-history args)))
             {:keys [parts requests]}
-            (mt/with-dynamic-fn-redefs [messages/build-message-history (fn [& args]
-                                                                         (swap! builds inc)
-                                                                         (apply build-history args))
-                                        ;; The first call converts the steps of the history it builds, the second
-                                        ;; the step added since, and the third, the call at the step limit, fails.
-                                        messages/steps->parts           (fn [steps]
-                                                                          (if (= 3 (swap! conversions inc))
-                                                                            (throw (ex-info "A step can't be converted" {}))
-                                                                            (steps->parts steps)))]
+            (mt/with-dynamic-fn-redefs [messages/build-message-history third-fails]
               (mt/with-log-level [metabase.metabot.agent.core :fatal]
                 (step-limit-turn! :document-generate-content
                                   #(mut/mock-llm-response [{:type :text :text "Unexpected"}]))))]
-        (is (= [1 3 2] [@builds @conversions (count requests)]))
+        (is (= [3 2] [@builds (count requests)]))
         (is (=? [{:type :text :text step-limit-text}
                  {:type :data :data-type "state"}
                  {:type :finish :finish-reason :max-iterations}]
@@ -1654,7 +1545,7 @@
                                       :charts  map?}}
                          {:type :finish :finish-reason :stop}]
                         (mt/with-log-level [metabase.metabot.agent.core :warn]
-                          (into [] (streaming/combine-text-parts-xf)
+                          (into [] (metabot.persistence/combine-text-parts-xf)
                                 (run-agent-loop
                                  {:messages   [{:role    :user
                                                 :content "Show me the first 10 orders"}]
@@ -1824,71 +1715,6 @@
                   (is (=? [{:role "assistant" :content [{:type "tool_use" :name "load_skill"}]}
                            {:role "user" :content [{:type "tool_result"}]}]
                           (drop (count messages-1) messages-2))))))))))))
-
-(deftest later-calls-do-not-render-the-context-again-test
-  (testing "only the first call of a turn renders the context, and each later call sends what the previous call sent,
-           then the new steps"
-    (doseq [[case-name context preload?]
-            [["without a SQL dialect"
-              {:current_user_time "2026-10-05T12:00:00Z"}
-              false]
-             ["with a SQL dialect preload"
-              {:current_user_time "2026-10-05T12:00:00Z"
-               :capabilities      ["permission:write_sql_queries"]
-               :user_is_viewing   [{:type       "adhoc"
-                                    :sql_engine "postgres"
-                                    :query      (lib/native-query (mt/metadata-provider) "SELECT 1")}]}
-              true]]]
-      (testing case-name
-        (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
-                                           llm-metabot-provider test-provider]
-          (let [inputs      (atom [])
-                renders     (atom 0)
-                orig-render (mt/original-fn #'user-context/enrich-context-for-template)]
-            (mt/with-dynamic-fn-redefs [user-context/enrich-context-for-template
-                                        (fn [ctx] (swap! renders inc) (orig-render ctx))
-                                        openrouter/openrouter
-                                        (fn [{:keys [input]}]
-                                          (mut/mock-llm-response
-                                           ;; The links fill the registry, so the tails of calls 2 and 3 go
-                                           ;; through a real inversion.
-                                           (case (count (swap! inputs conj input))
-                                             1 [{:type :text :text "See [Orders](metabase://model/1)."}
-                                                {:type      :tool-input
-                                                 :id        "call-1"
-                                                 :function  "search"
-                                                 :arguments {:keyword_queries ["orders"]}}]
-                                             2 [{:type :text :text "See [Ops](metabase://dashboard/2)."}
-                                                {:type      :tool-input
-                                                 :id        "call-2"
-                                                 :function  "search"
-                                                 :arguments {:keyword_queries ["people"]}}]
-                                             [{:type :text :text "Found them."}])))
-                                        metabot-search/search (constantly [])]
-              (run-agent-loop! {:messages   [{:role :user :content "Show me orders and people"}]
-                                :state      {}
-                                :profile-id :internal
-                                :context    context})
-              (let [[input-1 input-2 input-3] @inputs]
-                (is (= 3 (count @inputs)))
-                (is (= 1 @renders))
-                (is (= preload? (boolean (some #(= "load_skill" (:function %)) input-1))))
-                (is (= input-1 (take (count input-1) input-2)))
-                (is (= input-2 (take (count input-2) input-3)))
-                (is (=? [{:type :text :text "See [Orders](metabase://model/1)."}
-                         {:type :tool-input :id "call-1" :function "search" :arguments {:keyword_queries ["orders"]}}
-                         {:type     :tool-output
-                          :id       "call-1"
-                          :function "search"
-                          :result   {:structured-output {:result-type :search}}}]
-                        (drop (count input-1) input-2)))
-                (is (=? [{:type :text :text "See [Ops](metabase://dashboard/2)."}
-                         {:type :tool-input :id "call-2" :function "search" :arguments {:keyword_queries ["people"]}}
-                         {:type     :tool-output
-                          :id       "call-2"
-                          :function "search"
-                          :result   {:structured-output {:result-type :search}}}]
-                        (drop (count input-2) input-3)))))))))))
 
 (deftest eval-tracing-nesting-test
   (testing "capture-reducible over the real agent loop builds a turn -> llm -> tool span tree"
@@ -2061,7 +1887,7 @@
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :stop}]
                     (mt/with-log-level [metabase.metabot.self :fatal]
-                      (into [] (streaming/combine-text-parts-xf)
+                      (into [] (metabot.persistence/combine-text-parts-xf)
                             (run-agent-loop
                              {:messages   [{:role :user :content "Hi"}]
                               :state      {}

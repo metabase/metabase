@@ -3617,12 +3617,16 @@
                     "so does the text written for the reader"))))
           (testing (str "persistence stores it as a failed step, keeping the MODEL's text: "
                         "`tool-part->llm-messages` replays `:errorText` to the model, so a generic "
-                        "sentence here would lose the authored failure on every replay")
+                        "sentence here would lose the authored failure on every replay. Only an exception "
+                        "nothing classified is stored as one neutral sentence, because its live text tells "
+                        "the model not to retry in a turn that will have ended")
             (let [stored   (#'persistence/internal-parts->storable
                             [{:type :tool-input :id "c1" :function "failer" :arguments {}}
                              part])
                   entry    (first (filter #(= "tool-failer" (:type %)) stored))
-                  replayed (:output outcome)]
+                  replayed (if (= "internal" expected-code)
+                             "This call failed with an unexpected error."
+                             (:output outcome))]
               (is (= "output-error" (:state entry)) (pr-str entry))
               (is (= replayed (:errorText entry)))
               (is (nil? (:output entry))

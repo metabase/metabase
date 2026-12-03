@@ -784,12 +784,11 @@ export const sendAgentRequest = createAsyncThunk<
           onStart: function handleStart() {
             serverStarted = true;
           },
-          onTextPart: function handleTextPart(delta, blockId) {
+          onTextPart: function handleTextPart(delta) {
             dispatch(
               addAgentTextDelta({
                 conversationId,
                 text: delta,
-                blockId,
                 nowMs: Date.now(),
               }),
             );

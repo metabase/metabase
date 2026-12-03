@@ -214,6 +214,22 @@
                    :finished_at some?}]
                  (tool-calls tracking-opts))))))))
 
+(deftest undeclared-tool-error-test
+  (do-with-turn!
+   (fn [tracking-opts]
+     (let [sentence "This call failed with an unexpected error."
+           failing  (assoc (get test-util/TOOLS "get-time")
+                           :fn (constantly test-util/internal-failure))
+           parts    (call-llm! #(test-util/mock-llm-response [get-time-call usage-part])
+                               {"get-time" failing}
+                               tracking-opts)]
+       (testing "the row of a failure that no tool declared keeps one sentence, without the advice for the live turn"
+         (is (=? [{:status "error" :error_class "unrecoverable" :output {:output sentence}}]
+                 (tool-calls tracking-opts))))
+       (testing "the tool part of the message stores the same text"
+         (is (=? [{:type "tool-get-time" :state "output-error" :errorText sentence}]
+                 (metabot.persistence/parts->storable-content parts))))))))
+
 (deftest llm-call-end-excludes-tool-time-test
   (testing "an LLM call ends when the provider's stream ends, before the tools it called end"
     (do-with-turn!

@@ -305,9 +305,7 @@ describe("processChatResponse", () => {
       id: "r1",
       delta: "let me check the orders table ",
     });
-    expect(config.onTextPart.mock.calls).toEqual([
-      ["Here is the answer.", "t1"],
-    ]);
+    expect(config.onTextPart.mock.calls).toEqual([["Here is the answer."]]);
     const pacingWaits = setTimeoutSpy.mock.calls.filter(
       ([, delayMs]) => delayMs === 10,
     );

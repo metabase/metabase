@@ -207,34 +207,22 @@ export const metabot = createSlice({
       },
     ),
     addAgentTextDelta: convoReducer(
-      (
-        convo,
-        action: ConvoPayloadAction<{
-          text: string;
-          blockId: string;
-          nowMs?: number;
-        }>,
-      ) => {
-        const { text, blockId, nowMs } = action.payload;
+      (convo, action: ConvoPayloadAction<{ text: string; nowMs?: number }>) => {
         const hasToolCalls = convo.activeToolCalls.length > 0;
         const message = openAgentMessage(convo);
         const last = message.parts.at(-1);
         const canAppend =
-          !hasToolCalls &&
-          last?.role === "agent" &&
-          last.type === "text" &&
-          last.blockId === blockId;
+          !hasToolCalls && last?.role === "agent" && last.type === "text";
 
         if (canAppend) {
-          last.message = last.message + text;
+          last.message = last.message + action.payload.text;
         } else {
-          closeChain(convo, nowMs);
+          closeChain(convo, action.payload.nowMs);
           message.parts.push({
             id: createMessageId(),
             role: "agent",
             type: "text",
-            message: text,
-            blockId,
+            message: action.payload.text,
           });
         }
 
