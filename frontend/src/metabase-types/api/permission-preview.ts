@@ -124,6 +124,24 @@ export type PermissionDebugDownload =
   | { kind: "query-builder"; value: string }
   | { kind: "sql"; value: string; groups: PermissionDebugSqlDownloadGroup[] };
 
+/** What exporting a dashboard's cards gets */
+export type PermissionDebugDownloads = {
+  /** The cards the query builder's rule covers */
+  cards: {
+    "card-id": CardId;
+    name: string;
+    value: string;
+    "table-ids": TableId[];
+  }[];
+  /** The SQL cards, per database; `cards` counts them */
+  databases: {
+    "db-id": DatabaseId;
+    cards: number;
+    value: string;
+    groups: PermissionDebugSqlDownloadGroup[];
+  }[];
+};
+
 export type PermissionDebugReasons = {
   collection?: PermissionDebugCollection;
   /** A query check only: the questions whose query uses SQL */
@@ -133,6 +151,8 @@ export type PermissionDebugReasons = {
   routes?: PermissionDebugRoute[];
   /** A download check of a question only */
   download?: PermissionDebugDownload;
+  /** A run check of a dashboard only */
+  downloads?: PermissionDebugDownloads;
 };
 
 export type PermissionDebugAnswer = {
