@@ -12,7 +12,8 @@
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
-   ;; Registers execute_sql, whose policy entry the native source gates read.
+   ;; Register the tools whose group policies question_write checks.
+   [metabase.mcp.v2.tools.browse]
    [metabase.mcp.v2.tools.query]
    [metabase.mcp.v2.tools.question :as v2.question]
    [metabase.permissions.core :as perms]
@@ -322,6 +323,29 @@
           (is (str/includes? (-> result :content first :text) "Check its column names and types"))
           (is (= (lib/prepare-for-serialization before)
                  (lib/prepare-for-serialization after))))))))
+
+(deftest inline-query-error-respects-group-tool-policy-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [card-name "Unknown order count with group policy"
+            args      {:method "create"
+                       :name   card-name
+                       :query  (reaggregate-orders-query "unknown_count")}
+            scopes    #{"agent:content:read" "agent:content:write" "agent:query:run"}
+            denied    {"browse_data" "no", "execute_query" "no"}]
+        (doseq [[label policy details?]
+                [["both tools denied" denied false]
+                 ["Browse Data allowed" (assoc denied "browse_data" "yes") true]
+                 ["Execute Query allowed" (assoc denied "execute_query" "yes") true]]]
+          (testing label
+            (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy (constantly [policy])]
+              (let [result (call-tool scopes (str (random-uuid)) "question_write" args)
+                    text   (-> result :content first :text)]
+                (is (:isError result))
+                (is (= details? (str/includes? text "Available column names")))
+                (when-not details?
+                  (is (= "Could not resolve the inline query. Check its column names and types." text)))))))
+        (is (not (t2/exists? :model/Card :name card-name)))))))
 
 (deftest create-inline-query-rejects-schema-invalid-normalized-query-test
   (mt/with-model-cleanup [:model/Card]

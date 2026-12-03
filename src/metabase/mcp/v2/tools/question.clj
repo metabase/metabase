@@ -159,15 +159,19 @@
           #'string?] true)))
 
 (defn- repair-inline-query
-  "Resolve an inline query through the agent pipeline, with diagnostics limited by `token-scopes`."
+  "Resolve an inline query through the agent pipeline.
+   Include metadata in teaching errors only when scope and group policy allow the relevant read tool."
   [query token-scopes]
   (try
     (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
     (catch clojure.lang.ExceptionInfo e
       ;; The repair pipeline can list real columns in a teaching error.
       (if (and (:agent-error? (ex-data e))
-               (not (or (mcp.scope/matches? token-scopes metabot.scope/agent-content-read)
-                        (mcp.scope/matches? token-scopes metabot.scope/agent-query-run))))
+               (not (some (fn [[scope tool]]
+                            (and (mcp.scope/matches? token-scopes scope)
+                                 (nil? (registry/tool-denial tool (message/raw "Showing query metadata")))))
+                          [[metabot.scope/agent-content-read "browse_data"]
+                           [metabot.scope/agent-query-run "execute_query"]])))
         (common/throw-teaching-error
          (message/msg ["Could not resolve the inline query. Check its column names and types."]))
         (throw e)))))
