@@ -134,18 +134,16 @@
       (is (= {:select [:some :stuff],
               :from :somewhere,
               :where
-              #{[:in :search_index.last_editor_id [321]]
-                [:in :search_index.creator_id [123]]
-                [:or [:= :search_index.collection_id 5] [:like :collection.location "%/5/%"]]
-                [:not= :search_index.model "table"]
+              #{:and
+                [:< [:cast :search_index.last_edited_at :date] #t "2024-10-03"]
+                [:< [:cast :search_index.model_created_at :date] #t "2024-10-02"]
                 [:= :search_index.archived true]
-                [:= :search_index.verified true]
                 [:= :search_index.curated true]
-                [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
-                [:or
-                 [:= nil :search_index.dashboard_id]
-                 [:not= [:inline 0] [:coalesce :search_index.dashboardcard_count [:inline 0]]]]
+                [:= :search_index.database_id 231]
+                [:= :search_index.verified true]
                 [:= nil :search_index.exploration_id]
+                [:>= [:cast :search_index.last_edited_at :date] #t "2024-10-02"]
+                [:>= [:cast :search_index.model_created_at :date] #t "2024-10-01"]
                 [:in
                  :search_index.model
                  (cond-> #{"dashboard"
@@ -162,14 +160,16 @@
                            "metric"
                            "card"}
                    config/ee-available? (conj "data-app"))]
-                [:< [:cast :search_index.model_created_at :date] #t "2024-10-02"]
-                [:in :search_index.model_id ["1" "2" "3" "4"]]
-                [:< [:cast :search_index.last_edited_at :date] #t "2024-10-03"]
-                [:>= [:cast :search_index.model_created_at :date] #t "2024-10-01"]
-                :and
-                [:= :search_index.database_id 231]
+                [:in :search_index.creator_id [123]]
                 [:in :search_index.display_type ["line"]]
-                [:>= [:cast :search_index.last_edited_at :date] #t "2024-10-02"]}}
+                [:in :search_index.last_editor_id [321]]
+                [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
+                [:in :search_index.model_id ["1" "2" "3" "4"]]
+                [:not= :search_index.model "table"]
+                [:or
+                 [:= nil :search_index.dashboard_id]
+                 [:not= [:inline 0] [:coalesce :search_index.dashboardcard_count [:inline 0]]]]
+                [:or [:= :search_index.collection_id 5] [:like :collection.location "%/5/%"]]}}
              (-> (search.filter/with-filters kitchen-sink-filter-context {:select [:some :stuff], :from :somewhere})
                  (update :where set)))))))
 

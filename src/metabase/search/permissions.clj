@@ -32,10 +32,11 @@
   (if archived? :write :read))
 
 (mu/defn permitted-collections-clause
-  "Build the WHERE clause corresponding to which collections the given user has access to.
-  `model-expr` is the HoneySQL expression for each row's search model; outside broad search, it drops the audit app's
-  analytics cards (see [[search.config/analytics-card-contexts]])."
-  [{:keys [context current-user-id is-superuser? is-data-analyst?] :as search-ctx} :- SearchContext
+  "Collection predicate for the user in `search-ctx`.
+  The clause requires write access for archived content.
+  The model expression identifies the search model of each row.
+  The clause excludes analytics cards outside [[search.config/analytics-card-contexts]]."
+  [{:keys [context current-user-id is-superuser? is-data-analyst?], :as search-ctx} :- SearchContext
    collection-id-col :- :keyword
    model-expr        :- [:or :keyword vector?]]
   [:and

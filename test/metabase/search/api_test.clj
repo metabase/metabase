@@ -2974,7 +2974,7 @@
 
 (deftest after-date-boundary-test
   (let [search-term (mt/random-name)
-        boundary #t "2023-05-04T10:30Z[UTC]"]
+        boundary    #t "2023-05-04T10:30Z[UTC]"]
     (mt/with-temp [:model/Card {on-boundary-id :id} {:name search-term, :created_at boundary}
                    :model/Card {after-id :id} {:name search-term, :created_at (t/plus boundary (t/days 1))}]
       (doseq [[card-id timestamp] [[on-boundary-id boundary] [after-id (t/plus boundary (t/days 1))]]]

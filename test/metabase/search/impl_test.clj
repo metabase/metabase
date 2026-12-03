@@ -446,9 +446,9 @@
   (doseq [allow-missing? [false true]]
     (let [ctx (search.impl/search-context {:current-user-id                    1
                                            :is-superuser?                      true
-                                           :is-impersonated-user?               false
-                                           :is-sandboxed-user?                  false
-                                           :is-routed-user?                     false
+                                           :is-impersonated-user?              false
+                                           :is-sandboxed-user?                 false
+                                           :is-routed-user?                    false
                                            :models                             nil
                                            :search-string                      "x"
                                            :vector-search-allow-missing-index? allow-missing?})]
@@ -463,7 +463,10 @@
                       :is-impersonated-user? false
                       :is-sandboxed-user?    false
                       :is-routed-user?       false
-                      :models                #{"card" "dashboard" "collection" "table"}
+                      :models                #{"card"
+                                               "collection"
+                                               "dashboard"
+                                               "table"}
                       :search-string         "x"
                       :search-engine         engine}]
           (is (= (search.impl/search-context params)
