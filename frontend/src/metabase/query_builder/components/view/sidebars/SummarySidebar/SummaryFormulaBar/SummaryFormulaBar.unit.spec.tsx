@@ -1589,10 +1589,13 @@ describe("editing a formula chip", () => {
     await expectFormula("Sum([Total])");
   });
 
-  it("opens the bar at once from the keyboard", async () => {
+  it.each([
+    { keyName: "Enter", key: "{Enter}" },
+    { keyName: "Space", key: " " },
+  ])("opens the bar at once with $keyName", async ({ key }) => {
     await setupFormulaQuery();
     getFormulaChip("Sum total").focus();
-    await userEvent.keyboard(" ");
+    await userEvent.keyboard(key);
 
     expect(screen.getByTestId("formula-editor")).toBeInTheDocument();
     await expectFormula("Sum([Total])");

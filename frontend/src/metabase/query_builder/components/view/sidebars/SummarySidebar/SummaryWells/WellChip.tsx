@@ -24,7 +24,7 @@ type WellChipProps = {
   rename?: WellChipRename;
   /** True while the chip's formula is open in the formula bar. */
   isSelected?: boolean;
-  /** When set, a click or Space opens the chip's formula, and the chip is a tab stop. */
+  /** When set, a click, Enter, or Space opens the chip's formula, and the chip is a tab stop. */
   onEditFormula?: () => void;
   onRemove: () => void;
 };
@@ -52,7 +52,11 @@ export function WellChip({
     if (rename && event.key === "F2") {
       event.preventDefault();
       setIsRenaming(true);
-    } else if (onEditFormula && isChipFocused && event.key === " ") {
+    } else if (
+      onEditFormula &&
+      isChipFocused &&
+      (event.key === "Enter" || event.key === " ")
+    ) {
       event.preventDefault();
       onEditFormula();
     }
@@ -85,7 +89,7 @@ export function WellChip({
       aria-label={onEditFormula ? label : undefined}
       aria-description={
         onEditFormula
-          ? t`Press Space to open the formula in the formula bar`
+          ? t`Press Enter or Space to open the formula in the formula bar`
           : undefined
       }
       aria-current={onEditFormula && isSelected ? "true" : undefined}
