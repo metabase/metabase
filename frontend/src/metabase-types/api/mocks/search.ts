@@ -11,7 +11,13 @@ import { createMockCollection } from "./collection";
 export const createMockSearchResult = (
   options: Partial<SearchResult> = {},
 ): SearchResult => {
-  const collection = createMockCollection(options?.collection ?? undefined);
+  const collection =
+    options.collection === null
+      ? null
+      : _.omit(
+          options.collection ?? createMockCollection(),
+          "effective_ancestors",
+        );
 
   return {
     id: 1,
@@ -22,7 +28,6 @@ export const createMockSearchResult = (
     model_index_id: null,
     model_id: null,
     archived: null,
-    collection,
     collection_position: null,
     can_write: true,
     table_id: 1,
@@ -49,6 +54,7 @@ export const createMockSearchResult = (
     last_editor_common_name: "Bobby Tables",
     last_editor_id: 1,
     ...options,
+    collection,
   };
 };
 

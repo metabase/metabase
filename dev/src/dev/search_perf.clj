@@ -43,7 +43,6 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.logger.core :as logger]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.util :as perms-util]
    [metabase.request.core :as request]
    [metabase.search.config :as search.config]
    [metabase.search.engine :as search.engine]
@@ -586,14 +585,11 @@
     (search.impl/search-context
      {:current-user-id       api/*current-user-id*
       :is-superuser?         api/*is-superuser?*
-      :is-data-analyst       api/*is-data-analyst?*
-      :is-impersonated-user? (perms-util/impersonated-user?)
-      :is-sandboxed-user?    (perms-util/impersonated-user?)
-      :archived              false
+      :data-lens-restricted? (perms/data-lens-restricted?)
+      :archived?            false
       :context               :default
       :search-string         search-string
-      :models                models
-      :model-ancestors?      false})))
+      :models               models})))
 
 (defn search!
   "Execute a search and return the results.
