@@ -85,10 +85,8 @@ const DisplaySettings = ({
 }: DisplaySettingsProps) => {
   const handleChange = useCallback(
     (newSettings: VisualizationSettings) =>
-      onChangeSettings(
-        getDisplaySettings(series, newSettings, derivedSettings),
-      ),
-    [series, derivedSettings, onChangeSettings],
+      onChangeSettings(getDisplaySettings(newSettings, derivedSettings)),
+    [derivedSettings, onChangeSettings],
   );
   const { chartSettings, handleChangeSettings, transformedSeries } =
     useChartSettingsState({ series, settings, onChange: handleChange });

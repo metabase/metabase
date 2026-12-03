@@ -133,7 +133,7 @@ describe("DisplayPanel", () => {
     });
   });
 
-  it("shows the settings the chart is drawn with, not the result's own", () => {
+  it("shows an option the user turned on as on", () => {
     setup({
       chart: createChart({ displaySettings: { "graph.show_values": true } }),
     });
@@ -141,7 +141,7 @@ describe("DisplayPanel", () => {
     expect(getShowValuesToggle()).toBeChecked();
   });
 
-  it("reports nothing once the user's only change is undone", async () => {
+  it("reports an option the user turned back off", async () => {
     const { onChangeSettings } = setup({
       chart: createChart({ displaySettings: { "graph.show_values": true } }),
     });
@@ -149,7 +149,9 @@ describe("DisplayPanel", () => {
     await userEvent.click(getShowValuesToggle());
 
     expect(onChangeSettings).toHaveBeenCalledTimes(1);
-    expect(onChangeSettings).toHaveBeenCalledWith({});
+    expect(onChangeSettings).toHaveBeenCalledWith({
+      "graph.show_values": false,
+    });
   });
 
   it("reports a picked color by its slot", async () => {

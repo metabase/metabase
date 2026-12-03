@@ -56,7 +56,6 @@ export const AnalysisResult = ({
         <Tooltip label={displayLabel}>
           <ActionIcon
             ml="auto"
-            variant="subtle"
             aria-label={displayLabel}
             aria-pressed={isDisplayOpen}
             // The panel's options come from the chart's result. Once it's

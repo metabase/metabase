@@ -1,11 +1,6 @@
 import _ from "underscore";
 
-import {
-  extractRemappings,
-  getComputedSettingsForSeries,
-  getVisualizationTransformed,
-} from "metabase/viz-core";
-import type { RawSeries, VisualizationSettings } from "metabase-types/api";
+import type { VisualizationSettings } from "metabase-types/api";
 import { isRecord } from "metabase-types/guards";
 
 /** Whether a stored value can be the `display.settings` setting. */
@@ -26,47 +21,11 @@ export const applyDisplaySettings = (
   displaySettings: VisualizationSettings,
 ): VisualizationSettings => ({ ...displaySettings, ...derivedSettings });
 
-/** What the chart uses for a setting when `settings` doesn't set it. */
-const getDefaultSetting = (
-  series: RawSeries,
-  settings: VisualizationSettings,
-  key: string,
-): unknown => {
-  const seriesWithoutSetting = series.map((single) => ({
-    ...single,
-    card: { ...single.card, visualization_settings: _.omit(settings, key) },
-  }));
-  const { series: transformedSeries } = getVisualizationTransformed(
-    extractRemappings(seriesWithoutSetting),
-  );
-  const defaultValue: unknown =
-    getComputedSettingsForSeries(transformedSeries)[key];
-  return defaultValue;
-};
-
 /**
  * The user's display settings, from the chart's settings after a change: the
- * settings the analysis doesn't derive, whose values differ from what the
- * chart uses without them. So undoing a change leaves nothing behind.
+ * settings the analysis doesn't derive.
  */
 export const getDisplaySettings = (
-  series: RawSeries,
   settings: VisualizationSettings,
   derivedSettings: VisualizationSettings,
-): VisualizationSettings => {
-  const ownSettings: VisualizationSettings = _.omit(
-    settings,
-    Object.keys(derivedSettings),
-  );
-  return Object.keys(ownSettings).reduce((displaySettings, key) => {
-    const value: unknown = displaySettings[key];
-    const defaultValue = getDefaultSetting(
-      series,
-      applyDisplaySettings(derivedSettings, displaySettings),
-      key,
-    );
-    return _.isEqual(value, defaultValue)
-      ? _.omit(displaySettings, key)
-      : displaySettings;
-  }, ownSettings);
-};
+): VisualizationSettings => _.omit(settings, Object.keys(derivedSettings));

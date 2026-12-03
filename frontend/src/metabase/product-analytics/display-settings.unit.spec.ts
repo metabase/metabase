@@ -1,9 +1,4 @@
-import { registerVisualizations } from "metabase/visualizations/register";
-import type { RawSeries, VisualizationSettings } from "metabase-types/api";
-import {
-  createMockCard,
-  createMockHabitDatasetData,
-} from "metabase-types/api/mocks";
+import type { VisualizationSettings } from "metabase-types/api";
 
 import {
   applyDisplaySettings,
@@ -11,8 +6,6 @@ import {
   isDisplayColors,
   isDisplaySettings,
 } from "./display-settings";
-
-registerVisualizations();
 
 describe("isDisplaySettings", () => {
   it.each([
@@ -76,31 +69,22 @@ describe("applyDisplaySettings", () => {
 });
 
 describe("getDisplaySettings", () => {
-  const SERIES: RawSeries = [
-    {
-      card: createMockCard({ display: "bar", visualization_settings: DERIVED }),
-      data: createMockHabitDatasetData(),
-    },
-  ];
-
   it("gives nothing when the settings are the derived ones", () => {
-    expect(getDisplaySettings(SERIES, { ...DERIVED }, DERIVED)).toEqual({});
+    expect(getDisplaySettings({ ...DERIVED }, DERIVED)).toEqual({});
   });
 
-  it("gives a setting the user changed", () => {
+  it("gives the settings the user changed", () => {
     expect(
       getDisplaySettings(
-        SERIES,
-        { ...DERIVED, "graph.show_values": true },
+        { ...DERIVED, "graph.show_values": true, "graph.show_goal": false },
         DERIVED,
       ),
-    ).toEqual({ "graph.show_values": true });
+    ).toEqual({ "graph.show_values": true, "graph.show_goal": false });
   });
 
   it("leaves out a change to a setting the analysis derives", () => {
     expect(
       getDisplaySettings(
-        SERIES,
         {
           ...DERIVED,
           "graph.y_axis.title_text": "Users",
@@ -109,30 +93,5 @@ describe("getDisplaySettings", () => {
         DERIVED,
       ),
     ).toEqual({ "graph.show_values": true });
-  });
-
-  it.each<[string, VisualizationSettings]>([
-    ["an option turned back off", { "graph.show_values": false }],
-    ["a goal line turned back off", { "graph.show_goal": false }],
-    ["a goal set back to the chart's own value", { "graph.goal_value": 0 }],
-  ])("leaves out a change that's undone: %s", (_description, undone) => {
-    expect(
-      getDisplaySettings(SERIES, { ...DERIVED, ...undone }, DERIVED),
-    ).toEqual({});
-  });
-
-  it("keeps the other changes when one is undone", () => {
-    expect(
-      getDisplaySettings(
-        SERIES,
-        {
-          ...DERIVED,
-          "graph.show_goal": true,
-          "graph.goal_value": 5,
-          "graph.show_values": false,
-        },
-        DERIVED,
-      ),
-    ).toEqual({ "graph.show_goal": true, "graph.goal_value": 5 });
   });
 });

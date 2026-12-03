@@ -419,21 +419,6 @@ describe("SavedAnalysisPage", () => {
       expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     });
 
-    it("has no unsaved changes once a display change is undone", async () => {
-      const { router } = setup({ dataset: HABIT_DATASET });
-      await openDisplayPanel();
-
-      await userEvent.click(await findShowValuesToggle());
-      await waitFor(() => expect(router.location.hash).not.toBe(""));
-      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-
-      await userEvent.click(await findShowValuesToggle());
-
-      await waitFor(() => expect(router.location.hash).toBe(""));
-      expect(await findShowValuesToggle()).not.toBeChecked();
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    });
-
     it("keeps the display changes, and the last result's chart and options, while the analysis reruns", async () => {
       const rerun = defer<Dataset>();
       const { router } = setup({
