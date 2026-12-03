@@ -1,5 +1,6 @@
 (ns metabase.lib.analysis
   (:require
+   [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
@@ -30,6 +31,7 @@
    [:kind         [:ref ::lib.schema.common/keyword]]
    [:granularity  [:ref ::lib.schema.common/keyword]]
    [:drill        {:optional true} [:maybe [:ref ::drill]]]
+   [:breakout     {:optional true} [:maybe [:ref ::lib.schema/breakout]]]
    [:habit.values {:optional true} [:ref ::lib.schema.common/keyword]]
    [:habit.active {:optional true} [:maybe [:map {:decode/normalize lib.schema.common/normalize-map}
                                             [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]]]]])
@@ -79,7 +81,9 @@
   (reduce (fn [query {column-key :column, :keys [value]}]
             (let [col (or (column/column-with-unique-key query column-key)
                           (throw (ex-info "A drill names a column the analysis doesn't have" {:column column-key})))]
-              (lib/filter query (lib/= col value))))
+              (lib/filter query (if (nil? value)
+                                  (lib/is-null col)
+                                  (lib/= col value)))))
           actors-query
           dimensions))
 
@@ -102,27 +106,59 @@
     :actors (-> (filter-to-cell actors-query dimensions) project-visible-columns)
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
+(def ^:private breakout-column-name "breakout")
+
+(defn- breakoutable-column
+  "The column named `column-name` that the last stage of `query` can break out by."
+  [query column-name]
+  (m/find-first #(= column-name (:lib/original-name %))
+                (lib/breakoutable-columns query -1)))
+
+(defn- first-touch
+  "A window expression: on each of an actor's rows, the actor's first non-null value of `breakout`, ordered by
+  `timestamp-column`."
+  [breakout person-column timestamp-column]
+  ;; Each use of the clause needs its own `:lib/uuid`.
+  (let [value #(lib/fresh-uuids breakout)]
+    (lib/window (lib/first-value (value))
+                {:partition-by [(lib/ref person-column)]
+                 :order-by     [[(lib/case [[(lib/is-null (value)) 1]] 0) :asc]
+                                [(lib/ref timestamp-column) :asc]]})))
+
+(defn- with-first-touch-breakout
+  "Adds `breakout`'s first-touch value to the last stage of `query`, and appends a stage that can group by it. The
+  window runs after the stage's filters, so it only sees the events the analysis reads."
+  [query breakout person-column-key timestamp-column-key]
+  (-> query
+      (lib/expression breakout-column-name
+                      (first-touch breakout
+                                   (column/column-with-unique-key query person-column-key)
+                                   (column/column-with-unique-key query timestamp-column-key)))
+      lib/append-stage))
+
 (defmethod ->mbql :habit
-  [{:keys [base-query granularity drill]
+  [{:keys [base-query granularity drill breakout]
     habit-values :habit.values
     habit-active :habit.active
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
   (let [base-query (add-events base-query
                                (cond-> {}
                                  habit-active (assoc "habit.active" (:conditions habit-active))))
-        timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
-        person-column (column/column-with-unique-key base-query person-column-key)
-        actors-query (-> base-query
-                         (cond-> habit-active
-                           (lib/filter (lib/expression-ref base-query "habit.active")))
+        events-query (cond-> base-query
+                       habit-active (lib/filter (lib/expression-ref base-query "habit.active"))
+                       breakout     (with-first-touch-breakout breakout person-column-key timestamp-column-key))
+        timestamp-column (column/column-with-unique-key events-query timestamp-column-key)
+        person-column (column/column-with-unique-key events-query person-column-key)
+        actors-query (-> events-query
                          (lib/aggregate (named (lib/distinct
                                                 (lib/with-temporal-bucket timestamp-column granularity))
                                                "periods"))
                          (lib/breakout person-column)
+                         (cond-> breakout
+                           (lib/breakout (breakoutable-column events-query breakout-column-name)))
                          lib/append-stage)]
     (if drill
       (drill->mbql actors-query drill)
-      (let [query (lib/aggregate actors-query (named (habit-period-aggregation habit-values) "people"))
-            [periods-col] (filter #(= "periods" (:lib/original-name %))
-                                  (lib/breakoutable-columns query -1))]
-        (lib/breakout query periods-col)))))
+      (let [query (lib/aggregate actors-query (named (habit-period-aggregation habit-values) "people"))]
+        (cond-> (lib/breakout query (breakoutable-column query "periods"))
+          breakout (lib/breakout (breakoutable-column query breakout-column-name)))))))

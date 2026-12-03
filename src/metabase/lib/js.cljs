@@ -2827,6 +2827,23 @@
                (mr/validate ::lib.schema.expression/boolean a-filter-clause))
       a-filter-clause)))
 
+(defn ^:export to-js-breakout-clause
+  "Serialize a breakout clause to a plain JS value."
+  [a-breakout-clause]
+  (->> a-breakout-clause
+       (lib.core/prepare-for-serialization ::lib.schema/breakout)
+       mbql5->js))
+
+(defn ^:export from-js-breakout-clause
+  "Deserialize a breakout clause from a plain JS value. Returns nil when the value isn't a breakout clause."
+  [js-breakout-clause]
+  (let [a-breakout-clause (try
+                            (lib.normalize/normalize ::lib.schema/breakout (js->clj js-breakout-clause))
+                            (catch :default _
+                              nil))]
+    (when (mr/validate ::lib.schema/breakout a-breakout-clause)
+      a-breakout-clause)))
+
 ;;; TODO (Cam 10/8/25) -- I'm starting to think that we should just have this be a Cljs-specific implementation
 ;;; of [[metabase.lib.query/query-method]], then you can just use the normal `lib/query` with a JS map and things will
 ;;; work as expected.

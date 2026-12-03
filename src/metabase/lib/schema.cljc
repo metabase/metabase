@@ -856,4 +856,5 @@
                                             [:conditions [:sequential {:min 1}
                                                           ::expression/boolean]]]]]
    [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]])
+   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
+   [:breakout {:optional true} [:maybe ::breakout]]])
