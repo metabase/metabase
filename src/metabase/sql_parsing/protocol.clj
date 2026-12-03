@@ -38,9 +38,9 @@
     as identifiers: callers must ensure they are system-generated.")
   (ambiguous-comment [parser dialect sql]
     "The name of a comment form in the SQL that sqlglot and some database read differently, so that text is a comment
-    to one and SQL to the other, as a string, or nil when the SQL holds none: `\"lone-carriage-return\"` in every
-    dialect, `\"executable-comment\"` and `\"bare-dash-comment\"` in the MySQL family, and `\"nested-comment\"` in
-    the `\"postgres\"` dialect. A form inside a string literal or a quoted name does not count.")
+    to one and SQL to the other, as a string, or nil when the SQL holds none: `\"lone-carriage-return\"` and
+    `\"nested-comment\"` in every dialect, and `\"executable-comment\"` and `\"bare-dash-comment\"` in the MySQL
+    family. A form inside a string literal or a quoted name does not count.")
   (unparsed-commands [parser dialect sql]
     "The command word of each unparsed command in the SQL, in order, as a vector of strings; empty when the SQL holds
     none. An unparsed command is a statement, or a part of one, that sqlglot keeps as text and lists no table for,

@@ -1247,6 +1247,43 @@
                    :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
                   (client/client :get 202 (card-goal-values-url card)))))))))
 
+(def ^:private source-col-keys
+  "The keys each column of a goal source result carries."
+  #{:name})
+
+(defn- source-col-key-sets
+  "The key set of each column of the `source-type` source with `id` in goal values `response`."
+  [response source-type id]
+  (map #(set (keys %)) (get-in response [source-type id :data :cols])))
+
+(defn- price-goal-settings
+  "Scalar viz settings with a goal on the `PRICE` column of card `card-id` and on measure `measure-id`."
+  [card-id measure-id]
+  (scalar-goal-settings {:id card-id :type "card" :column "PRICE"} (goal-ref "measure" measure-id)))
+
+(deftest public-goal-values-source-columns-test
+  (testing "GET /api/public/.../goal-values gives each source column its name only"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card    {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
+                                                                                            :order-by [[:asc $id]]
+                                                                                            :limit    1})}
+                     :model/Measure {measure-id :id} {:name       "Venue count"
+                                                      :table_id   (mt/id :venues)
+                                                      :definition (venues-count-measure)}]
+        (with-temp-public-dashboard-and-card [dash card dashcard]
+          (t2/update! :model/Card :id (u/the-id card)
+                      {:display                :scalar
+                       :visualization_settings (price-goal-settings goal-id measure-id)})
+          (doseq [[label url] {"card"     (card-goal-values-url card)
+                               "dashcard" (dashcard-goal-values-url dash card dashcard)}]
+            (testing label
+              (let [response (client/client :get 202 url)]
+                (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[3]]}}}
+                         :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                        response))
+                (is (= [source-col-keys] (source-col-key-sets response :card goal-id)))
+                (is (= [source-col-keys] (source-col-key-sets response :measure measure-id)))))))))))
+
 (deftest public-card-goal-values-runs-saved-sources-only-test
   (testing "GET /api/public/card/:uuid/goal-values ignores a request that names other goal sources"
     (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -1293,6 +1330,12 @@
                         {:visualization_settings (scalar-goal-settings (goal-ref "card" goal-id))})
             (let [response (client/client :get 202 (dashcard-goal-values-url dash card dashcard))]
               (is (=? {:card {goal-id {:status "completed" :data {:rows [[1000]]}}}} response))
+              (is (not (contains? response :measure)))))
+          (testing "skips the card's goals that the dashcard overrides"
+            (t2/update! :model/Card :id (u/the-id card)
+                        {:visualization_settings (scalar-goal-settings (goal-ref "measure" measure-id))})
+            (let [response (client/client :get 202 (dashcard-goal-values-url dash card dashcard))]
+              (is (=? {:card {goal-id {:status "completed"}}} response))
               (is (not (contains? response :measure))))))))))
 
 (deftest public-dashcard-series-card-goal-values-test

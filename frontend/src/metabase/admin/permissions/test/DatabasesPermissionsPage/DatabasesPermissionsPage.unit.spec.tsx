@@ -20,11 +20,20 @@ import { delay } from "__support__/utils";
 import { DataPermissionsPage } from "metabase/admin/permissions/pages/DataPermissionsPage/DataPermissionsPage";
 import { DatabasesPermissionsPage } from "metabase/admin/permissions/pages/DatabasePermissionsPage/DatabasesPermissionsPage";
 import { getBeforeUnloadUnsavedMessage } from "metabase/common/hooks/use-before-unload";
-import { PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES } from "metabase/plugins";
+import {
+  PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES,
+  reinitialize,
+} from "metabase/plugins";
 import { Route } from "metabase/router";
 import { setLocalization } from "metabase/utils/i18n";
 import { defer } from "metabase/utils/promise";
-import type { Database, Group } from "metabase-types/api";
+import {
+  DataPermission,
+  DataPermissionValue,
+  type Database,
+  type EnterpriseSettings,
+  type Group,
+} from "metabase-types/api";
 import {
   createMockDatabase,
   createMockTokenFeatures,
@@ -51,6 +60,8 @@ interface SetupOpts {
   databases?: Database[];
   initialRoute?: string;
   groups?: Omit<Group, "members">[];
+  permissionsByGroupId?: Parameters<typeof setupPermissionsGraphEndpoints>[2];
+  settings?: Partial<EnterpriseSettings>;
 }
 
 const setup = async ({
@@ -60,9 +71,11 @@ const setup = async ({
   databases = [TEST_DATABASE],
   initialRoute = `/admin/permissions/data/database/${databases[0].id}`,
   groups = TEST_GROUPS,
+  permissionsByGroupId,
+  settings,
 }: SetupOpts = {}) => {
   setupDatabasesEndpoints(databases);
-  setupPermissionsGraphEndpoints(groups, databases);
+  setupPermissionsGraphEndpoints(groups, databases, permissionsByGroupId);
   setupGroupsEndpoint(groups);
 
   const databaseMetadata = defer<Database>();
@@ -103,6 +116,7 @@ const setup = async ({
       storeInitialState: {
         settings: mockSettings({
           "show-updated-permission-modal": showUpdatedPermissionModal,
+          ...settings,
         }),
       },
     },
@@ -274,6 +288,187 @@ describe("DatabasesPermissionsPage", () => {
     });
   });
 
+  describe("transforms permission", () => {
+    const ALL_USERS_GROUP = createMockGroup({
+      id: 1,
+      name: "All Users",
+      magic_group_type: "all-internal-users",
+    });
+    const MARKETING_GROUP = createMockGroup({ id: 3, name: "Marketing" });
+    const GROUPS = [
+      ALL_USERS_GROUP,
+      createMockGroup({
+        id: 2,
+        name: "Administrators",
+        magic_group_type: "admin",
+      }),
+      MARKETING_GROUP,
+    ];
+    const TOKEN_FEATURES = createMockTokenFeatures({
+      advanced_permissions: true,
+      "transforms-basic": true,
+    });
+
+    beforeEach(() => {
+      mockSettings({ "token-features": TOKEN_FEATURES });
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+    });
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    const setupTransforms = (initialRoute: string) =>
+      setup({
+        initialRoute,
+        groups: GROUPS,
+        settings: {
+          "transforms-enabled": true,
+          "token-features": TOKEN_FEATURES,
+        },
+        permissionsByGroupId: {
+          // All Users can't write queries yet, so transforms are out of reach
+          [ALL_USERS_GROUP.id]: {
+            [DataPermission.CREATE_QUERIES]: DataPermissionValue.NO,
+            [DataPermission.TRANSFORMS]: DataPermissionValue.NO,
+          },
+          [MARKETING_GROUP.id]: {
+            [DataPermission.TRANSFORMS]: DataPermissionValue.NO,
+          },
+        },
+      });
+
+    function getPermissionSelect(groupName: string, columnName: string) {
+      const table = screen.getByTestId("permission-table");
+      const columnIndex = within(table)
+        .getAllByRole("columnheader")
+        .findIndex((header) => header.textContent?.startsWith(columnName));
+      const row = within(table).getByRole("row", {
+        name: new RegExp(groupName),
+      });
+      const cell = within(row).getAllByRole("cell")[columnIndex];
+      return within(cell).getByTestId("permissions-select");
+    }
+
+    async function changePermission(
+      groupName: string,
+      columnName: string,
+      value: string,
+    ) {
+      await userEvent.click(getPermissionSelect(groupName, columnName));
+      await userEvent.click(
+        await within(await screen.findByRole("dialog")).findByText(value),
+      );
+    }
+
+    it("shows the Transforms column at the database level only", async () => {
+      await setupTransforms(
+        `/admin/permissions/data/database/${TEST_DATABASE.id}/schema/PUBLIC`,
+      );
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Create queries/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("columnheader", { name: /Transforms/ }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("enables the transforms permission once the group can write native queries, and saves it", async () => {
+      fetchMock.put("path:/api/permissions/graph", (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          typeof body !== "object" ||
+          body === null ||
+          !("revision" in body) ||
+          typeof body.revision !== "number"
+        ) {
+          throw new Error("The saved permissions graph has no revision");
+        }
+        return { ...body, revision: body.revision + 1 };
+      });
+      await setupTransforms(
+        `/admin/permissions/data/database/${TEST_DATABASE.id}`,
+      );
+
+      expect(
+        await screen.findByRole("columnheader", { name: /Create queries/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("columnheader", { name: /Transforms/ }),
+      ).toBeInTheDocument();
+
+      const allUsersTransforms = getPermissionSelect("All Users", "Transforms");
+      expect(allUsersTransforms).toHaveTextContent("No");
+      expect(allUsersTransforms).toHaveAttribute("aria-disabled", "true");
+      expect(getPermissionSelect("Marketing", "Transforms")).toHaveAttribute(
+        "aria-disabled",
+        "false",
+      );
+
+      await changePermission(
+        "All Users",
+        "Create queries",
+        "Query builder and native",
+      );
+      expect(getPermissionSelect("All Users", "Transforms")).toHaveAttribute(
+        "aria-disabled",
+        "false",
+      );
+
+      await changePermission("All Users", "Transforms", "Yes");
+      expect(getPermissionSelect("All Users", "Transforms")).toHaveTextContent(
+        "Yes",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save changes" }),
+      );
+      await userEvent.click(
+        await within(await screen.findByRole("dialog")).findByRole("button", {
+          name: "Yes",
+        }),
+      );
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.called("path:/api/permissions/graph", {
+            method: "PUT",
+          }),
+        ).toBe(true),
+      );
+      const [saveCall] = fetchMock.callHistory.calls(
+        "path:/api/permissions/graph",
+        { method: "PUT" },
+      );
+      const savedGraph: unknown = JSON.parse(String(saveCall.options.body));
+      expect(savedGraph).toEqual(
+        expect.objectContaining({
+          groups: {
+            [ALL_USERS_GROUP.id]: expect.objectContaining({
+              [TEST_DATABASE.id]: expect.objectContaining({
+                [DataPermission.CREATE_QUERIES]:
+                  DataPermissionValue.QUERY_BUILDER_AND_NATIVE,
+                [DataPermission.TRANSFORMS]: DataPermissionValue.YES,
+              }),
+            }),
+          },
+        }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Save changes" }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(getPermissionSelect("All Users", "Transforms")).toHaveTextContent(
+        "Yes",
+      );
+      expect(getPermissionSelect("Marketing", "Transforms")).toHaveTextContent(
+        "No",
+      );
+    });
+  });
+
   // Initializing the plugin is global for this file, so this block runs last
   describe("instance analytics database (metabase#44856)", () => {
     const AUDIT_DATABASE = createMockDatabase({
@@ -302,6 +497,89 @@ describe("DatabasesPermissionsPage", () => {
       expect(
         within(sidebar).queryByText(AUDIT_DATABASE.name),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  // Initializing the plugin is global for this file, so this block runs last
+  describe("table metadata permission (pro self-hosted)", () => {
+    const GROUPS = [
+      ...TEST_GROUPS,
+      createMockGroup({ id: 3, name: "Marketing" }),
+    ];
+    const MARKETING_GROUP_ID = 3;
+
+    beforeEach(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      });
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+    });
+
+    function getPermissionCell(groupName: RegExp, columnName: string) {
+      const columnIndex = screen
+        .getAllByRole("columnheader")
+        .findIndex((header) => header.textContent?.startsWith(columnName));
+      expect(columnIndex).toBeGreaterThan(0);
+      const row = screen.getByRole("row", { name: groupName });
+      return within(row).getAllByRole("cell")[columnIndex];
+    }
+
+    it("saves the table metadata permission for a whole database", async () => {
+      // Stands in for the backend: it stores the groups it receives and
+      // answers with the next revision.
+      fetchMock.put("path:/api/permissions/graph", (call) => {
+        const body = JSON.parse(String(call.options.body));
+        return { groups: body.groups, revision: body.revision + 1 };
+      });
+      await setup({ groups: GROUPS });
+
+      const marketingCell = getPermissionCell(
+        /Marketing/,
+        "Manage table metadata",
+      );
+      expect(marketingCell).toHaveTextContent("No");
+      await userEvent.click(
+        within(marketingCell).getByTestId("permissions-select"),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("listbox")).getByRole("option", {
+          name: /Yes$/,
+        }),
+      );
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save changes" }),
+      );
+      const modal = await screen.findByRole("dialog", {
+        name: "Save permissions?",
+      });
+      expect(
+        within(modal).getByText("Are you sure you want to do this?"),
+      ).toBeInTheDocument();
+      await userEvent.click(within(modal).getByRole("button", { name: "Yes" }));
+
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("button", { name: "Save changes" }),
+        ).not.toBeInTheDocument();
+      });
+      const call = fetchMock.callHistory.lastCall(
+        "path:/api/permissions/graph",
+        { method: "PUT" },
+      );
+      const body = JSON.parse(String(call?.options.body));
+      expect(Object.keys(body.groups)).toEqual([String(MARKETING_GROUP_ID)]);
+      expect(
+        body.groups[MARKETING_GROUP_ID][TEST_DATABASE.id]["data-model"],
+      ).toEqual({ schemas: "all" });
+      expect(
+        getPermissionCell(/Marketing/, "Manage table metadata"),
+      ).toHaveTextContent("Yes");
+      expect(
+        getPermissionCell(/All internal users/, "Manage table metadata"),
+      ).toHaveTextContent("No");
     });
   });
 });

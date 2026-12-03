@@ -2138,7 +2138,6 @@
      :boolean]
     [:fk-field-name              {:optional true} [:maybe :string]]
     [:fk-join-alias              {:optional true} [:maybe ::lib.schema.join/alias]]
-    [:qp/keep-default-join-alias {:optional true} :boolean]
     [:qp/stage-is-from-source-card {:optional true} [:ref ::lib.schema.id/card]]
     [:parameters                 {:optional true} [:maybe [:ref ::lib.schema.parameter/parameters]]]]
    ;; additional constraints

@@ -50,6 +50,7 @@
 (defn mock-execute-reducible-query [query respond]
   (respond
    {}
-   (let [fields-count (count (get-in query [:query :fields]))]
+   ;; `query` is a legacy native query; the MBQL stages it was compiled from are in `:qp/original-stages`
+   (let [fields-count (count (:fields (last (:qp/original-stages query))))]
      (for [i (range 500)]
        (repeat fields-count i)))))

@@ -96,11 +96,53 @@ summary: Changes to the Metabase driver interface, listed by release.
 
   See notes in `metabase.driver/execute-reducible-query`'s docstring on the differences between the two shapes.
 
+- A driver that does not support `:mbql-5-native-query-execution` is now handed only the native query in the legacy
+  MBQL shape, `{:type :native, :native {:query ..., :params ...}}`. A query that was compiled from MBQL no longer has
+  `:type :query` or the legacy MBQL inner query under `:query`. The MBQL 5 stages it was compiled from are under
+  `:qp/original-stages`, the same as in the MBQL 5 shape.
+
 - Various legacy MBQL utility functions that were deprecated in 57 have been removed from `driver-api`:
   `aggregation-at-index`, `assoc-field-options`, `expression-with-name`, `field-options`, `normalize-token`,
   `query->source-table-id`, and `update-field-options`.
 
-- `->legacy-MBQL` has been removed from the `driver-api`. Converting queries to Legacy MBQL is no longer supported.
+- `metabase.driver-api.core/query->max-rows-limit` and `metabase.legacy-mbql.util/query->max-rows-limit`, deprecated
+  in 0.57.0, have been removed. Use `metabase.lib.limit/max-rows-limit` instead, which is the MBQL 5 equivalent.
+
+- `->legacy-MBQL` has been removed from the `driver-api`, and `metabase.lib.core/->legacy-MBQL` and
+  `metabase.lib.convert/->legacy-MBQL` no longer exist. Converting queries to Legacy MBQL is no longer supported.
+
+- `metabase.driver/substitute-native-parameters`, deprecated in 0.62.0, has been removed. Implement
+  `metabase.driver/substitute-native-parameters-in-stage-method` instead.
+
+- `metabase.driver/splice-parameters-into-native-query`, deprecated in 0.51.0, has been removed. To compile a query
+  with its parameters inline, check `metabase.driver/*compile-with-inline-parameters*` in your implementation of
+  `metabase.driver/mbql->native`.
+
+- The `metabase.driver.sql.util.unprepare` namespace and its `unprepare-value` method, deprecated in 0.51.0, have been
+  removed. Implement `metabase.driver.sql.query-processor/inline-value` instead.
+
+- `metabase.driver.sql-jdbc.execute/connection-with-timezone`, deprecated in 0.47.0, has been removed, and Metabase no
+  longer calls implementations of it. Implement `metabase.driver.sql-jdbc.execute/do-with-connection-with-options`
+  instead.
+
+- `metabase.driver.sql/set-role-statement`, deprecated in 0.61.0, has been removed, and Metabase no longer calls
+  implementations of it. Implement `metabase.driver.sql-jdbc/set-role-statement` instead, which also takes the
+  `java.sql.Connection`.
+
+- `metabase.driver.sql-jdbc.sync.interface/alter-columns-sql`, deprecated in 0.54.0, has been removed, along with its
+  re-export in `metabase.driver.sql-jdbc.sync`. Metabase no longer calls implementations of it. Implement
+  `metabase.driver.sql-jdbc.sync/alter-table-columns-sql` instead. The SQL that `alter-columns-sql` generated for
+  `:sql-jdbc` now comes from the `:sql-jdbc` method of `alter-table-columns-sql`.
+
+- The legacy MBQL schemas `mbql.schema.DateTimeValue`, `mbql.schema.Aggregation`, `mbql.schema.OrderBy`,
+  `mbql.schema.Query`, `mbql.schema.field`, `mbql.schema.value`, `mbql.schema.FieldOrExpressionDef`, `MBQLQuery`, and
+  `Join`, deprecated in 0.63.0, have been removed from `metabase.driver-api.core`. They were aliases for schemas in
+  `metabase.legacy-mbql.schema`.
+
+- `metabase.driver-api.core/current-user`, which was deprecated, has been removed.
+
+- `metabase.driver-api.core/->legacy-metadata` and `metabase.query-processor.store/->legacy-metadata`, deprecated in
+  0.48.0, have been removed. Use Lib metadata directly; its keys are `kebab-case`.
 
 - `driver-api/add-alias-info` now only supports MBQL 5 queries.
 

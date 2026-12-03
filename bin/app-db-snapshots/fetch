@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+
+root=$(snapshot_root)
+cache=$(cache_dir)
+cdn=https://d3rmfk6uwjyg5s.cloudfront.net
+
+unreachable() {
+  echo "$*" >&2
+  exit 2
+}
+
+fetch_one() (
+  name=$1
+  digest=$2
+  key=$(object_key "$name" "$digest")
+  path="$cache/$digest/$name"
+  if [[ ! -f $path || $(checksum < "$path") != "$digest" ]]; then
+    [[ ${MB_APP_DB_SNAPSHOT_OFFLINE:-false} != true ]] || unreachable "$name is not in $cache, and downloads are off"
+    mkdir -p "${path%/*}" || die "Could not create the snapshot cache directory ${path%/*}"
+    temp=$(mktemp -d "${path%/*}/download.XXXXXX")
+    trap 'rm -rf "$temp"' EXIT
+    status=0
+    code=$(curl -fsS --max-time 10 -w '%{http_code}' -o "$temp/snapshot.gz" "$cdn/$key" 2> "$temp/curl-error") \
+      || status=$?
+    case $status:$code in
+      0:*) ;;
+      *:408|*:429|*:5??) unreachable "The CDN could not serve $cdn/$key (HTTP $code): $(cat "$temp/curl-error")" ;;
+      *:4??) die "The CDN refused $cdn/$key (HTTP $code): $(cat "$temp/curl-error")" ;;
+      *) unreachable "Could not download $cdn/$key (curl exit $status): $(cat "$temp/curl-error")" ;;
+    esac
+    gzip -dc "$temp/snapshot.gz" > "$temp/snapshot.sql" || die "$cdn/$key is not a valid gzip file"
+    actual=$(checksum < "$temp/snapshot.sql")
+    [[ $actual == "$digest" ]] || die "Checksum mismatch for $name: SHA256SUMS pins $digest, the CDN served $actual"
+    mv "$temp/snapshot.sql" "$path"
+  fi
+  printf '%s\n' "$path"
+)
+
+manifest="$root/test_resources/app_db_snapshots/SHA256SUMS"
+[[ -f $manifest ]] || die "Missing $manifest"
+case $# in
+  0)
+    while read -r digest name; do
+      fetch_one "$name" "$digest"
+    done < "$manifest"
+    ;;
+  1)
+    digest=$(awk -v name="$1" '$2 == name { print $1 }' "$manifest")
+    [[ -n $digest ]] || die "No snapshot pin for $1 in $manifest"
+    fetch_one "$1" "$digest"
+    ;;
+  *) die "Usage: $0 [version/flavor.sql]" ;;
+esac

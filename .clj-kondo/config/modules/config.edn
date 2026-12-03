@@ -1723,7 +1723,6 @@
               metabase.metabot.schema
               metabase.metabot.schema.v2
               metabase.metabot.scope
-              metabase.metabot.self
               metabase.metabot.settings
               metabase.metabot.tools
               metabase.metabot.tools.construct
@@ -1783,6 +1782,7 @@
               system
               task
               timeline
+              tracing
               transforms
               util
               util.config
@@ -1792,7 +1792,9 @@
                     :model/Metabot
                     :model/MetabotConversation
                     :model/MetabotFeedback
-                    :model/MetabotMessage}
+                    :model/MetabotLlmCall
+                    :model/MetabotMessage
+                    :model/MetabotToolCall}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -2616,7 +2618,6 @@
    :ns-prefix "metabase.driver-api"
    :api  #{metabase.driver-api.core}
    :uses #{actions
-           api
            app-db
            appearance
            connection-pool
@@ -2624,7 +2625,6 @@
            events
            lib
            lib.be
-           lib.legacy-mbql
            lib.metadata
            lib.schema
            logger
@@ -4098,6 +4098,8 @@
    :model-imports #{:model/CacheConfig
                     :model/Card
                     :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
                     :model/DatabaseRouter
                     :model/Query
                     :model/QueryCache
@@ -4559,6 +4561,7 @@
                      premium-features
                      settings
                      task
+                     tracing
                      util
                      enterprise/cloud.add-ons}
    :model-imports #{:model/AiUsageLog :model/PermissionsGroup :model/PermissionsGroupMembership}}
@@ -4593,7 +4596,9 @@
    :model-imports #{:model/AiUsageLog
                     :model/MetabotConversation
                     :model/MetabotFeedback
+                    :model/MetabotLlmCall
                     :model/MetabotMessage
+                    :model/MetabotToolCall
                     :model/PermissionsGroupMembership
                     :model/User}}
 
@@ -4923,6 +4928,7 @@
            core.initialization-status
            driver
            events
+           global-system
            lib.schema
            models
            notification

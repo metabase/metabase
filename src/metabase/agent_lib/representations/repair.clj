@@ -1646,11 +1646,11 @@
 ;;;   aggregation: [[sum, {}, [field, {}, [..., TOTAL]]]]
 ;;;   order-by:    [[desc, {}, [sum, {}, [field, {}, [..., TOTAL]]]]]   # <-- inline copy
 ;;;
-;;; In MBQL 5 / legacy MBQL the `order-by` direction must wrap an aggregation **reference**,
-;;; not the aggregation expression itself. The `lib.normalize` step accepts the inline form
-;;; structurally, but `lib/->legacy-MBQL` produces a query that fails legacy-schema validation
-;;; the moment something downstream re-loads it (e.g. when the chart is opened, the QP
-;;; round-trips through legacy MBQL and explodes with `Invalid output: {:query {:order-by ...}}`).
+;;; The query builder writes an aggregation **reference** in `order-by`, not the aggregation
+;;; expression itself. MBQL 5 accepts the inline form, but legacy MBQL allows only an
+;;; `aggregation`, `expression` or `field` ref there, so this matters only to a consumer that
+;;; converts the query to legacy MBQL: the converted query fails to load, with
+;;; `Invalid output: {:query {:order-by ...}}`.
 ;;;
 ;;; This pass detects the pattern, structurally matches each `order-by` inner clause against
 ;;; the stage's `aggregation` list (ignoring options-map differences), and:
@@ -3089,7 +3089,8 @@
   [problems]
   ;; Only the advice that applies: a ref to another table through a plain table join has nothing to do with display
   ;; labels or grouped joins. Outside the join, repair routes that ref through a foreign key once `join-alias` goes, or
-  ;; lib does when given both `source-field` options. A join's own `fields` can't take another table's column at all:
+  ;; lib does when both `source-field` options replace it: a ref that keeps `join-alias` gets no implicit join, and
+  ;; Pass 4.7 skips refs with `source-field`. A join's own `fields` can't take another table's column at all:
   ;; repair puts the alias back, and lib rejects an implicitly joined column there.
   (ex-info
    (str (format "Some join column references name a column their join doesn't return: %s."
@@ -3107,9 +3108,9 @@
         (when (some #(or (:other-table? %) (:other-table-in-fields? %)) problems)
           " A join of a single table returns only that table's columns.")
         (when (some :other-table? problems)
-          (str " To use another table's column, drop `join-alias` so the table is reached through a foreign key, or set"
-               " both `source-field` (the foreign key column on the joined table) and `source-field-join-alias` (the"
-               " join's alias)."))
+          (str " To use another table's column, drop `join-alias` so the table is reached through a foreign key, or"
+               " replace `join-alias` with both `source-field` (the foreign key column on the joined table) and"
+               " `source-field-join-alias` (the join's alias)."))
         (when (some :other-table-in-fields? problems)
           " To show another table's column, add a join on that table and list the column in that join's `fields`."))
    {:agent-error? true
