@@ -34,6 +34,7 @@ export * from "./oauth";
 export * from "./parameters";
 export * from "./performance";
 export * from "./permissions";
+export * from "./product-analytics";
 export * from "./public-link";
 export * from "./pulse";
 export * from "./query";

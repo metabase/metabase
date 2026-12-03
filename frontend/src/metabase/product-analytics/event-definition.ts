@@ -1,7 +1,7 @@
 import { c } from "ttag";
 
 import * as Lib from "metabase-lib";
-import type { JsFilterClause } from "metabase-types/api";
+import type { ProductAnalysisEvent } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 const STAGE_INDEX = -1;
@@ -13,12 +13,6 @@ const STAGE_INDEX = -1;
 export type EventDefinition = {
   name: string | null;
   conditions: Lib.FilterClause[];
-};
-
-/** An event definition as JSON, the way a setting stores it. */
-export type JsEventDefinition = {
-  name: string | null;
-  conditions: JsFilterClause[];
 };
 
 const isName = (value: unknown): value is string | null =>
@@ -43,12 +37,12 @@ export const readEventDefinition = (value: unknown): EventDefinition | null => {
 
 export const isJsEventDefinition = (
   value: unknown,
-): value is JsEventDefinition => readEventDefinition(value) !== null;
+): value is ProductAnalysisEvent => readEventDefinition(value) !== null;
 
 export const toJsEventDefinition = ({
   name,
   conditions,
-}: EventDefinition): JsEventDefinition => ({
+}: EventDefinition): ProductAnalysisEvent => ({
   name,
   conditions: conditions.map(Lib.toJsFilterClause),
 });

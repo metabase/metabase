@@ -3,11 +3,11 @@ import { useMemo, useState } from "react";
 import { Box } from "metabase/ui";
 import { getChartSettingLabelId } from "metabase/visualizations/components/settings/get-chart-setting-label-id";
 import type * as Lib from "metabase-lib";
+import type { ProductAnalysisEvent } from "metabase-types/api";
 
 import type { AnalysisSettingWidgetProps } from "../../analyses/with-widget-props";
 import {
   type EventDefinition,
-  type JsEventDefinition,
   getConditionsName,
   getEventQuery,
   readEventDefinition,
@@ -18,7 +18,7 @@ import { EventDefinitionEditor } from "./EventDefinitionEditor";
 import { EventDefinitionSummary } from "./EventDefinitionSummary";
 
 type EventDefinitionWidgetProps =
-  AnalysisSettingWidgetProps<JsEventDefinition | null> & {
+  AnalysisSettingWidgetProps<ProductAnalysisEvent | null> & {
     /** The event table's query, which the event's conditions filter. */
     tableQuery: Lib.Query;
     /** What having no event means. */
@@ -42,7 +42,7 @@ export const EventDefinitionWidget = ({
   // The value the editor opened on. Editing ends when the value changes some
   // other way, like browser back, rather than keep a draft of the old one.
   const [editing, setEditing] = useState<{
-    value: JsEventDefinition | null;
+    value: ProductAnalysisEvent | null;
   } | null>(null);
   const isEditing = editing !== null && editing.value === value;
   const event = useMemo(() => readEventDefinition(value), [value]);
