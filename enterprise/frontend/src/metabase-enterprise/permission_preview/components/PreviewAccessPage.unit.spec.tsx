@@ -294,6 +294,41 @@ describe("PreviewAccessPage", () => {
     );
   });
 
+  it("keeps a group's preview running when Apply leaves an attribute value as it was", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(await screen.findByText("Sales"));
+    await getFrame("Sales");
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "region No value" }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "region No value" }),
+    );
+    await userEvent.type(
+      await screen.findByLabelText("region"),
+      "north{Enter}",
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "region north" }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+    await userEvent.click(screen.getByRole("button", { name: "region north" }));
+    const input = await screen.findByLabelText("region");
+    await userEvent.clear(input);
+    await userEvent.type(input, "south{Enter}");
+
+    await waitFor(() =>
+      expect(startedBodies()).toEqual([
+        JSON.stringify({ group_id: 4 }),
+        JSON.stringify({ group_id: 4, attributes: { region: "north" } }),
+        JSON.stringify({ group_id: 4, attributes: { region: "south" } }),
+      ]),
+    );
+  });
+
   it("also shows chips for the rules of All Users, which the group's stand-in is in too", async () => {
     setup({ hasAllUsersRules: true });
     await userEvent.click(screen.getByRole("radio", { name: "Group" }));
