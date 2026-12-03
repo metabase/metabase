@@ -732,9 +732,10 @@
 (deftest copilot-numeric-array-results-test
   (let [payload {:rows [[18760]]}]
     (mt/with-dynamic-fn-redefs [v2.tu/test-echo (fn [_ _] (common/success-content payload))]
-      (doseq [[options fragment] [[{} "[[18760]]"]
-                                  [{:classic-copilot-studio? true} "[ 18760 ]"]
-                                  [{} "[[18760]]"]]]
+      ;; Default output, classic formatting, then an explicit switch back to compact output.
+      (doseq [[options fragment] [[{}                               "[[18760]]"]
+                                  [{:classic-copilot-studio? true}  "[ 18760 ]"]
+                                  [{:classic-copilot-studio? false} "[[18760]]"]]]
         (let [text (get-in (registry/call-tool #{"agent:content:read"} nil "test_echo" {} options)
                            [:result :content 0 :text])]
           (is (str/includes? text fragment))
@@ -762,12 +763,12 @@
            (is (= expected-type (get-in schema [:properties :value :type])))))))))
 
 (deftest argument-schemas-follow-reregistration-test
-  (let [tool {:name           "reregistered_object_probe"
-              :scope          "agent:query:run"
-              :default-access :allowed
-              :description    "Echo an object argument."
-              :args           [:map {:closed true} [:value [:map]]]
-              :handler        (fn [args _] (common/success-content args args))}
+  (let [tool        {:name           "reregistered_object_probe"
+                     :scope          "agent:query:run"
+                     :default-access :allowed
+                     :description    "Echo an object argument."
+                     :args           [:map {:closed true} [:value [:map]]]
+                     :handler        (fn [args _] (common/success-content args args))}
         listed-type (fn []
                       (->> (registry/list-tools {:json-string-objects? true})
                            (some #(when (= (:name tool) (:name %))

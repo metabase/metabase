@@ -555,16 +555,16 @@
           "the arithmetic prediction must not appear anywhere in the text"))))
 
 (deftest ^:parallel render-content-preserves-response-channels-test
-  (let [payload {:rows [[18760]]}
-        result  (assoc (common/success-content payload payload) :_meta {:consumer "test"})
-        pretty  (common/render-content result {:pretty-json? true})
-        [boundary _ after] (v2.tu/data-parts (get-in result [:content 0 :text]))
-        [pretty-boundary text pretty-after] (v2.tu/data-parts (get-in pretty [:content 0 :text]))]
+  (let [payload       {:rows [[18760]]}
+        result        (assoc (common/success-content payload payload) :_meta {:consumer "test"})
+        pretty        (common/render-content result {:pretty-json? true})
+        compact-parts (v2.tu/data-parts (get-in result [:content 0 :text]))
+        pretty-parts  (v2.tu/data-parts (get-in pretty [:content 0 :text]))]
     (is (= (dissoc result :content) (dissoc pretty :content)))
-    (is (= payload (json/decode+kw text)))
-    (is (str/includes? text "[ 18760 ]"))
-    (is (= boundary pretty-boundary))
-    (is (= after pretty-after))))
+    (is (= payload (json/decode+kw (second pretty-parts))))
+    (is (str/includes? (second pretty-parts) "[ 18760 ]"))
+    (is (= (first compact-parts) (first pretty-parts)))
+    (is (= (nth compact-parts 2) (nth pretty-parts 2)))))
 
 (deftest ^:parallel render-content-preserves-error-classification-test
   (let [result (common/error-content (message/msg ["Rejected: %s"] (message/data {:rows [[18760]]}))
