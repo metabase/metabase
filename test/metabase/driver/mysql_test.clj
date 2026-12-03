@@ -727,6 +727,21 @@
                               #"Invalid database type for MySQL CONVERT"
                               (sql.qp/json-query :mysql boop-identifier evil-field)))))))
 
+(deftest ^:parallel json-query-timestamp-version-test
+  (testing "JSON datetimes are parsed with REGEXP_REPLACE only on MySQL versions that have it"
+    (let [identifier (h2x/identifier :field "boop" "bleh -> meh")
+          field      {:nfc-path [:bleh :meh] :database-type "timestamp"}
+          sql-for    (fn [semantic-version]
+                       (qp.store/with-metadata-provider (lib.tu/mock-metadata-provider
+                                                         {:database {:id           1
+                                                                     :engine       :mysql
+                                                                     :dbms-version {:flavor           "MySQL"
+                                                                                    :semantic-version semantic-version}}})
+                         (first (sql.qp/format-honeysql :mysql (sql.qp/json-query :mysql identifier field)))))]
+      (is (str/includes? (sql-for [5 7 44]) "STR_TO_DATE("))
+      (is (not (str/includes? (sql-for [5 7 44]) "REGEXP_REPLACE(")))
+      (is (str/includes? (sql-for [8 4 0]) "REGEXP_REPLACE(")))))
+
 (tx/defdataset json-unquote-test
   [["json_test"
     [{:field-name "data", :base-type :type/JSON}]
