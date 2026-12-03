@@ -168,5 +168,18 @@ export type Notification = NotificationPayload & {
 };
 
 export type UnsubscribeResponse = {
+  status?: string;
   title: string;
+  undo_token: string;
+};
+
+export type UndoUnsubscribeRequest = { undo_token: string };
+
+export type UndoUnsubscribeResponse = Omit<UnsubscribeResponse, "undo_token">;
+
+export type UnsubscribeRequest = {
+  hash: string;
+  email: string;
+  "pulse-id"?: string;
+  "notification-handler-id"?: string;
 };

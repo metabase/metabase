@@ -11,6 +11,8 @@
    [metabase.channel.settings :as channel.settings]
    [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -1206,24 +1208,28 @@
                  (first (:message email)))))))))
 
 (deftest send-test-pulse-to-non-user-test
-  (testing "sending test email to non user won't include unsubscribe link (#43391)"
+  (testing "a test email omits the unsubscribe link even when the request names another user's subscription"
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-fake-inbox
         (mt/dataset sad-toucan-incidents
           (mt/with-temp [:model/Collection collection {}
                          :model/Dashboard {dashboard-id :id} {:name       "Unsaved Subscription Test"
+                                                              :collection_id (:id collection)
                                                               :parameters [{:name    "X"
                                                                             :slug    "x"
                                                                             :id      "__X__"
                                                                             :type    "category"
                                                                             :default 3}]}
-                         :model/Card       card  {:dataset_query (mt/mbql-query incidents {:aggregation [[:count]]})}]
+                         :model/Card       card  {:dataset_query (mt/mbql-query incidents {:aggregation [[:count]]})}
+                         :model/Pulse      {pulse-id :id} {:creator_id (mt/user->id :crowberto)
+                                                           :dashboard_id dashboard-id}]
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
             (api.card-test/with-cards-in-readable-collection! [card]
               (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
                                        (is (= {:ok true}
                                               (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                                    {:name          (mt/random-name)
+                                                                    {:id            pulse-id
+                                                                     :name          (mt/random-name)
                                                                      :dashboard_id  dashboard-id
                                                                      :cards         [{:id                (:id card)
                                                                                       :include_csv       false
@@ -1513,3 +1519,20 @@
         (mt/with-temp [:model/PulseChannelRecipient _ {:pulse_channel_id channel-id :user_id (mt/user->id :rasta)}]
           (is (= "Not found."
                  (mt/user-http-request :lucky :delete 404 (str "pulse/" pulse-id "/subscription")))))))))
+
+(deftest send-test-pulse-requires-dashboard-read-access-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Confidential dashboard"}
+                   :model/Card       card             {:dataset_query (lib/query (mt/metadata-provider)
+                                                                                 (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (api.card-test/with-cards-in-readable-collection! [card]
+        (is (empty?
+             (pulse.test-util/with-captured-channel-send-messages!
+               (mt/user-http-request :rasta :post 403 "pulse/test"
+                                     {:name         "Preview"
+                                      :dashboard_id dashboard-id
+                                      :cards        [{:id                (:id card)
+                                                      :include_csv       false
+                                                      :include_xls       false
+                                                      :dashboard_card_id nil}]
+                                      :channels     [daily-email-channel]}))))))))
