@@ -19,8 +19,11 @@
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema :as lib.schema]
+   [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
+   [metabase.model-persistence.models.persisted-info :as persisted-info]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -48,7 +51,10 @@
    [metabase.test.util :as tu]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -2629,27 +2635,75 @@
         (is (seq (mt/cols result)))
         (is (every? nil? (vals (col-fingerprints result))))))))
 
-(deftest ^:synchronized card-id->underlying-query-persisted-card-test
+(deftest ^:parallel card-id->underlying-query-persisted-card-test
   (testing "The query of a sandbox Card that is a persisted Model is a valid query"
     (let [mp (lib.tu/mock-metadata-provider
-              (mt/metadata-provider)
+              meta/metadata-provider
               {:cards [{:id                 1
                         :type               :model
-                        :database-id        (mt/id)
-                        :dataset-query      (lib/query (mt/metadata-provider)
-                                                       (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))
+                        :database-id        (meta/id)
+                        :dataset-query      (lib/query meta/metadata-provider (meta/table-metadata :venues))
                         :lib/persisted-info {:active     true
                                              :state      "persisted"
                                              :table-name "model_1_venues"
                                              :definition {:table-name        "model_1_venues"
                                                           :field-definitions []}
                                              :query-hash "hash"}}]})]
+      ;; treat the cache as usable, so that the query would carry the cache if this function still added it
       (mt/with-dynamic-fn-redefs [qp.persisted/can-substitute? (constantly true)]
-        (let [query (sandboxing/card-id->underlying-query mp 1)]
-          (is (=? {:stages [{:source-table (mt/id :venues)}]} query))
-          (testing "persistence is never substituted into a sandbox, so the query does not ask for it"
-            (is (not (contains? query :persisted-info/native)))
-            (is (not-any? :persisted-info/native (:stages query)))))))))
+        (driver/with-driver :h2
+          ;; no output check, so that an invalid query reaches the assertions below
+          (let [query (mu/disable-enforcement
+                        (sandboxing/card-id->underlying-query mp 1))]
+            (is (=? {:stages [{:source-table (meta/id :venues)}]} query))
+            (is (mr/validate ::lib.schema/query query))
+            (testing "the query does not ask for the persisted cache"
+              (is (not (contains? query :persisted-info/native)))
+              (is (not-any? :persisted-info/native (:stages query))))))))))
+
+(defn- fake-persist-card!
+  "Make `card` look persisted, with a cache whose table does not exist. H2 cannot persist models."
+  [card]
+  (let [persisted-info (persisted-info/turn-on-model! (mt/user->id :rasta) card)]
+    (t2/update! :model/PersistedInfo {:card_id (u/the-id card)}
+                {:definition (json/encode
+                              (persisted-info/metadata->definition
+                               (:result_metadata card)
+                               (:table_name persisted-info)))
+                 :active     true
+                 :state      "persisted"
+                 :query_hash (persisted-info/query-hash (:dataset_query card))})))
+
+(deftest sandbox-card-is-persisted-model-test
+  (mt/test-drivers #{:h2}
+    (mt/with-model-cleanup [:model/PersistedInfo]
+      (met/with-gtaps! {:gtaps      {:venues {:query      (mt/mbql-query venues)
+                                              :remappings {:cat ["variable" [:field (mt/id :venues :category_id) nil]]}}}
+                        :attributes {"cat" 50}}
+        (let [card-id (t2/select-one-fn :card_id :model/Sandbox :group_id (u/the-id &group) :table_id (mt/id :venues))]
+          (t2/update! :model/Card :id card-id {:type :model})
+          (fake-persist-card! (t2/select-one :model/Card :id card-id))
+          (testing "control: an admin querying the model reads the cache"
+            (is (str/includes? (:query (mt/with-test-user :crowberto
+                                         (qp.compile/compile (mt/mbql-query nil {:source-table (str "card__" card-id)}))))
+                               "metabase_cache")))
+          (let [pivot-query (merge (mt/mbql-query venues {:aggregation [[:count]]
+                                                          :breakout    [$price $category_id]})
+                                   {:pivot-rows [0] :pivot-cols [1]})]
+            ;; pivot sub-queries skip the strip of internal keys, so query validation sees every key, also in production
+            (testing "a sandboxed user can run a pivot query with schema checks off, as in production"
+              (is (=? {:status :completed}
+                      (mu/disable-enforcement
+                        (qp.pivot/run-pivot-query pivot-query)))))
+            (testing "a sandboxed user can run a pivot query"
+              (is (=? {:status :completed}
+                      (qp.pivot/run-pivot-query pivot-query)))))
+          (testing "a sandboxed user reads the sandboxed table, not the cache"
+            (let [query (mt/mbql-query venues {:aggregation [[:count]]})
+                  sql   (:query (qp.compile/compile query))]
+              (is (not (str/includes? sql "metabase_cache")))
+              (is (str/includes? sql "CATEGORY_ID"))
+              (is (= [[10]] (mt/rows (qp/process-query query)))))))))))
 
 (deftest explicit-fields-not-exposed-by-sandbox-card-test
   (testing "a query selecting a field that the sandbox card does not expose still runs (#66617)"

@@ -172,9 +172,8 @@
                       e)))))
 
 (mu/defn card-id->underlying-query :- ::lib.schema/query
-  "Return the source query info for Card with `card-id`. A persisted Model's cached table is never substituted: the
-  sandboxed query always carries the sandbox marker, for which [[metabase.query-processor.middleware.persistence]]
-  skips persistence."
+  "Return the query of the Card with `card-id`, with its stages inline (no `:source-card`) and its result metadata on
+  the last stage. Throws if the Card does not exist."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card-id               :- ::lib.schema.id/card]
   (let [;; todo: we need to cache this. We are running this in preprocess, compile, and then again
