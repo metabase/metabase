@@ -833,20 +833,28 @@
                       [:result :structuredContent])))))))
 
 (deftest json-string-object-leaves-string-unions-unchanged-test
-  (v2.tu/do-with-temp-tool!
-   {:name           "object_string_probe"
-    :scope          "agent:query:run"
-    :default-access :allowed
-    :description    "Echo an object or literal string."
-    :args           [:map {:closed true} [:value [:or [:map] :string]]]
-    :handler        (fn [args _] (common/success-content args args))}
-   (fn []
-     (let [schema-for (fn [options]
-                        (->> (registry/list-tools options)
-                             (some #(when (= "object_string_probe" (:name %)) (:inputSchema %)))))]
-       (is (= (schema-for {:standard-input-schemas? true})
-              (schema-for {:json-string-objects? true}))))
-     (doseq [value ["literal text" "{\"limit\":3}"]]
-       (is (= {:value value}
-              (get-in (registry/call-tool #{"agent:query:run"} nil "object_string_probe" {:value value})
-                      [:result :structuredContent])))))))
+  ;; String alternatives include typed strings, enums, constants, and unconstrained values.
+  (doseq [[string-schema values]
+          [[:string ["literal text" "{\"limit\":3}"]]
+           [[:enum "literal text" "{\"limit\":3}"] ["literal text" "{\"limit\":3}"]]
+           [[:enum "literal text" "{\"limit\":3}" 42] ["literal text" "{\"limit\":3}" 42]]
+           [[:= "{\"limit\":3}"] ["{\"limit\":3}"]]
+           [:any ["literal text" "{\"limit\":3}"]]]]
+    (testing (pr-str string-schema)
+      (v2.tu/do-with-temp-tool!
+       {:name           "object_string_probe"
+        :scope          "agent:query:run"
+        :default-access :allowed
+        :description    "Echo an object or literal string."
+        :args           [:map {:closed true} [:value [:or [:map] string-schema]]]
+        :handler        (fn [args _] (common/success-content args args))}
+       (fn []
+         (let [schema-for (fn [options]
+                            (->> (registry/list-tools options)
+                                 (some #(when (= "object_string_probe" (:name %)) (:inputSchema %)))))]
+           (is (= (schema-for {:standard-input-schemas? true})
+                  (schema-for {:json-string-objects? true}))))
+         (doseq [value values]
+           (is (= {:value value}
+                  (get-in (registry/call-tool #{"agent:query:run"} nil "object_string_probe" {:value value})
+                          [:result :structuredContent])))))))))
