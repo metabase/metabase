@@ -205,11 +205,6 @@ export function usesSql(reasons: PermissionDebugReasons) {
   return (reasons["sql-cards"] ?? []).length > 0;
 }
 
-/** The value every one of `values` has, or null when they differ */
-export function getSharedValue(values: string[]) {
-  return new Set(values).size === 1 ? values[0] : null;
-}
-
 /** Whether a table is one that holds a question's download at `level` */
 export function setsDownloadLimit(
   table: PermissionDebugTable,
