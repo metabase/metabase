@@ -66,16 +66,16 @@
               (merge default-search-ctx
                      {:models  #{"dashboard" "dataset" "table"}
                       :filters {:created-at "past3days"}})))))
-    (testing "verified"
-      (is (= #{"dashboard" "dataset" "card" "metric"}
+    (testing "curated"
+      (is (= #{"dashboard" "dataset" "card" "metric" "table" "measure" "segment"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
-                     {:filters {:verified true}}))))
-      (is (= #{"dashboard" "dataset"}
+                     {:filters {:curated true}}))))
+      (is (= #{"dashboard" "dataset" "table"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:models  #{"dashboard" "dataset" "table"}
-                      :filters {:verified true}})))))
+                      :filters {:curated true}})))))
     (testing "last edited by"
       (is (= #{"dashboard" "dataset" "card" "metric"}
              (search.filter/search-context->applicable-models
@@ -283,38 +283,6 @@
             base-search-query "dataset"
             (merge default-search-ctx
                    {:filters {:last-editor-id #{1 2}}}))))))
-
-(deftest ^:parallel build-verified-filter-test
-  (testing "verified filter"
-    (mt/with-premium-features #{:content-verification}
-      (testing "for cards"
-        (is (= (merge
-                base-search-query
-                {:where  [:and
-                          [:= :card.archived false]
-                          [:= :vmr.status "verified"]
-                          [:= :vmr.moderated_item_type "card"]
-                          [:= :vmr.most_recent true]]
-                 :join   [[(t2/table-name :model/ModerationReview) :vmr] [:= :vmr.moderated_item_id :card.id]]})
-               (search.filter/build-filters
-                base-search-query "card"
-                (merge default-search-ctx {:filters {:verified true}}))))))))
-
-(deftest ^:parallel build-verified-filter-test-1b
-  (testing "verified filter"
-    (mt/with-premium-features #{:content-verification}
-      (testing "for models"
-        (is (= (merge
-                base-search-query
-                {:where  [:and
-                          [:= :card.archived false]
-                          [:= :vmr.status "verified"]
-                          [:= :vmr.moderated_item_type "card"]
-                          [:= :vmr.most_recent true]]
-                 :join   [[(t2/table-name :model/ModerationReview) :vmr] [:= :vmr.moderated_item_id :card.id]]})
-               (search.filter/build-filters
-                base-search-query "dataset"
-                (merge default-search-ctx {:filters {:verified true}}))))))))
 
 (deftest ^:parallel build-filter-throw-error-for-unsuported-filters-test
   (testing "throw error for filtering with unsupport models"

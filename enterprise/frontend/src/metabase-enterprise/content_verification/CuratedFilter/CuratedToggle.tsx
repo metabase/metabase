@@ -1,26 +1,26 @@
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 
-export const VerifiedToggle = ({
-  verified,
-  handleVerifiedFilterChange,
+export const CuratedToggle = ({
+  curated,
+  handleCuratedFilterChange,
   labelWhenOn,
   labelWhenOff,
 }: {
-  verified?: boolean;
-  handleVerifiedFilterChange: (val: boolean) => void;
+  curated?: boolean;
+  handleCuratedFilterChange: (val: boolean) => void;
   labelWhenOn: string;
   labelWhenOff: string;
 }) => {
-  const buttonLabel = verified ? labelWhenOn : labelWhenOff;
+  const buttonLabel = curated ? labelWhenOn : labelWhenOff;
   return (
     <Tooltip label={buttonLabel} position="bottom">
       <ActionIcon
         variant="subtle"
         aria-label={buttonLabel}
-        aria-selected={verified}
+        aria-selected={curated}
         role="switch"
-        onClick={() => handleVerifiedFilterChange(!verified)}
-        c={verified ? "core-brand" : "text-primary"}
+        onClick={() => handleCuratedFilterChange(!curated)}
+        c={curated ? "core-brand" : "text-primary"}
       >
         <Icon name="verified" />
       </ActionIcon>

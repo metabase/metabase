@@ -145,40 +145,6 @@
 
 ;; Verified filters
 
-(defmethod build-optional-filter-query [:verified "card"]
-  [_filter model query verified]
-  (assert (true? verified) "filter for non-verified cards is not supported")
-  (if (premium-features/has-feature? :content-verification)
-    (-> query
-        (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
-                          [:= :vmr.moderated_item_id
-                           (search.config/column-with-model-alias model :id)])
-        (sql.helpers/where [:= :vmr.status "verified"]
-                           [:= :vmr.moderated_item_type "card"]
-                           [:= :vmr.most_recent true]))
-    (sql.helpers/where query false-clause)))
-
-(defmethod build-optional-filter-query [:verified "dataset"]
-  [filter _model query verified]
-  (build-optional-filter-query filter "card" query verified))
-
-(defmethod build-optional-filter-query [:verified "metric"]
-  [filter _model query verified]
-  (build-optional-filter-query filter "card" query verified))
-
-(defmethod build-optional-filter-query [:verified "dashboard"]
-  [_filter model query verified]
-  (assert (true? verified) "filter for non-verified dashboards is not supported")
-  (if (premium-features/has-feature? :content-verification)
-    (-> query
-        (sql.helpers/join [(t2/table-name :model/ModerationReview) :vmr]
-                          [:= :vmr.moderated_item_id
-                           (search.config/column-with-model-alias model :id)])
-        (sql.helpers/where [:= :vmr.status "verified"]
-                           [:= :vmr.moderated_item_type "dashboard"]
-                           [:= :vmr.most_recent true]))
-    (sql.helpers/where query false-clause)))
-
 ;; Curated filters — the "verified or curated content" setting for Metabot.
 ;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
 ;; a precomputed `curated` index column.

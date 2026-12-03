@@ -15,18 +15,18 @@ const setupPremium = async (opts?: SearchSidebarSetupOptions) => {
 };
 
 describe("SearchFilterSidebar", () => {
-  it("renders `Verified` filter", async () => {
+  it("renders `Curated` filter", async () => {
     await setupPremium();
 
-    expect(screen.getByTestId("verified-search-filter")).toBeInTheDocument();
+    expect(screen.getByTestId("curated-search-filter")).toBeInTheDocument();
   });
 
-  it("should turn on the `Verified` filter", async () => {
+  it("should turn on the `Curated` filter", async () => {
     const onChange = jest.fn<void, [URLSearchFilterQueryParams]>();
     await setupPremium({ value: { search_native_query: "true" }, onChange });
 
     const toggle = within(
-      screen.getByTestId("verified-search-filter"),
+      screen.getByTestId("curated-search-filter"),
     ).getByRole("switch");
     expect(toggle).not.toBeChecked();
 
@@ -34,19 +34,19 @@ describe("SearchFilterSidebar", () => {
 
     expect(onChange).toHaveBeenCalledWith({
       search_native_query: "true",
-      verified: "true",
+      curated: "true",
     });
   });
 
-  it("should hydrate the `Verified` filter from the URL and turn it off", async () => {
+  it("should hydrate the `Curated` filter from the URL and turn it off", async () => {
     const onChange = jest.fn<void, [URLSearchFilterQueryParams]>();
     await setupPremium({
-      value: { search_native_query: "true", verified: "true" },
+      value: { search_native_query: "true", curated: "true" },
       onChange,
     });
 
     const toggle = within(
-      screen.getByTestId("verified-search-filter"),
+      screen.getByTestId("curated-search-filter"),
     ).getByRole("switch");
     expect(toggle).toBeChecked();
 
@@ -55,3 +55,14 @@ describe("SearchFilterSidebar", () => {
     expect(onChange).toHaveBeenCalledWith({ search_native_query: "true" });
   });
 });
+
+it.each(["official_collections", "library"] as const)(
+  "shows curated search with %s alone",
+  (feature) => {
+    setup({
+      tokenFeatures: createMockTokenFeatures({ [feature]: true }),
+      enterprisePlugins: ["content_verification"],
+    });
+    expect(screen.getByText("Curated content only")).toBeInTheDocument();
+  },
+);

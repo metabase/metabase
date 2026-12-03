@@ -690,24 +690,24 @@ describe("SearchApp", () => {
       await waitFor(() => expectLastSearchRequestParam("offset", ["0"]));
     });
   });
-  describe("verified filter", () => {
-    it("should hydrate the verified filter from the URL and turn it off", async () => {
+  describe("curated filter", () => {
+    it("should hydrate the curated filter from the URL and turn it off", async () => {
       const { router } = await setup({
         searchText: "e",
-        searchFilters: { verified: true },
+        searchFilters: { curated: true },
         hasContentVerification: true,
       });
-      const getVerifiedSwitch = () => getFilter("verified").getByRole("switch");
+      const getCuratedSwitch = () => getFilter("curated").getByRole("switch");
 
-      expect(getVerifiedSwitch()).toBeChecked();
-      expectLastSearchRequestParam("verified", ["true"]);
+      expect(getCuratedSwitch()).toBeChecked();
+      expectLastSearchRequestParam("curated", ["true"]);
       expect(screen.getByText('Results for "e"')).toBeInTheDocument();
 
-      await userEvent.click(getVerifiedSwitch());
+      await userEvent.click(getCuratedSwitch());
 
-      expectLocationParam(router, "verified", []);
-      await waitFor(() => expectLastSearchRequestParam("verified", []));
-      expect(getVerifiedSwitch()).not.toBeChecked();
+      expectLocationParam(router, "curated", []);
+      await waitFor(() => expectLastSearchRequestParam("curated", []));
+      expect(getCuratedSwitch()).not.toBeChecked();
     });
   });
 });

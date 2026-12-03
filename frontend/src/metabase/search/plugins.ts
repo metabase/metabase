@@ -3,7 +3,7 @@ import { definePluginSlot } from "metabase/plugins";
 
 const getDefaultSearchFilters = () => ({
   // Leaving type unset hides the filter.
-  VerifiedFilter: {} as SearchFilterComponent<"verified">,
+  CuratedFilter: {} as SearchFilterComponent<"curated">,
 });
 
 export const PLUGIN_SEARCH_FILTERS = definePluginSlot(getDefaultSearchFilters);

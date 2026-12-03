@@ -78,3 +78,21 @@ describe("getFiltersFromLocation", () => {
     });
   });
 });
+
+describe("curated search URL compatibility", () => {
+  it("maps the legacy verified key to the curated filter", () => {
+    const location = createMockLocation({
+      pathname: "/search",
+      search: "?verified=true",
+    });
+    expect(getFiltersFromLocation(location)).toEqual({ curated: "true" });
+  });
+
+  it("prefers an explicit curated value over the legacy key", () => {
+    const location = createMockLocation({
+      pathname: "/search",
+      search: "?verified=true&curated=false",
+    });
+    expect(getFiltersFromLocation(location)).toEqual({ curated: "false" });
+  });
+});

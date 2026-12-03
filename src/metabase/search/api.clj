@@ -224,6 +224,7 @@
    [:vector_search_max_scan_tuples       {:optional true, :openapi/hidden true} [:maybe [:int {:min 1 :max 2147483647}]]]
    [:vector_search_explain               {:optional true, :openapi/hidden true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
+   [:curated                             {:optional true} [:maybe true?]]
    [:verified                            {:optional true} [:maybe true?]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
@@ -245,6 +246,7 @@
    :table_db_id                 [:filters :database-id]
    :created_by                  [:filters :creator-id]
    :last_edited_by              [:filters :last-editor-id]
+   :verified                    [:filters :curated]
    :search_native_query         [:search-native-query]
    :calculate_available_models  [:calculate-available-models?]
    :include_dashboard_questions [:include-dashboard-questions?]
@@ -275,7 +277,7 @@
   [params]
   (search/search-context
    (reduce-kv (fn [options param value]
-                (if (http-only-params param)
+                (if (or (http-only-params param) (nil? value))
                   options
                   (let [path (http-param->context-path param)]
                     (assoc-in options path (http-param-value path value)))))
@@ -314,7 +316,8 @@
   - `last_edited_at`: search for items last edited at a specific timestamp
   - `last_edited_by`: search for items last edited by a specific user
   - `search_native_query`: set to true to search the content of native queries
-  - `verified`: set to true to search for verified items only (requires the Content Management premium feature)
+  - `curated`: set to true to search verified items, official-collection content, and qualifying Library content
+  - `verified`: compatibility alias for `curated`; includes the same curation categories
 
   Supported item types vary by filter."
   {:scope api-scope/data-app}

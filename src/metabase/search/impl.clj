@@ -6,7 +6,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :as premium-features]
    [metabase.search.config :as search.config :refer [SearchContext]]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
@@ -17,7 +16,7 @@
    [metabase.tracing.core :as tracing]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -218,8 +217,6 @@
     :as   options} :- ::search-context.input]
   {:pre [(pos-int? current-user-id)
          (every? boolean? [is-impersonated-user? is-sandboxed-user? is-routed-user?])]}
-  (when (:verified filters)
-    (premium-features/assert-has-feature :content-verification (deferred-tru "Content Management")))
   (let [context (some-> context search.config/normalized-context)
         engine  (parse-engine (some-> search-engine u/qualified-name))
         models  (if (seq models) models search.config/all-models)

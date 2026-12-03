@@ -1,7 +1,7 @@
-import { VerifiedFilter } from "./VerifiedFilter";
+import { CuratedFilter } from "./CuratedFilter";
 
-const fromUrl = VerifiedFilter.fromUrl;
-const toUrl = VerifiedFilter.toUrl;
+const fromUrl = CuratedFilter.fromUrl;
+const toUrl = CuratedFilter.toUrl;
 
 describe("fromUrl", () => {
   it('should convert "true" string to boolean true', () => {

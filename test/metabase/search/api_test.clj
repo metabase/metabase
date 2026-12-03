@@ -1694,11 +1694,9 @@
                            (->> (:data resp)
                                 (map (juxt :id :model :name))
                                 set)))))))
-            (testing "error if doesn't have premium-features"
+            (testing "the compatibility alias accepts requests without content verification"
               (mt/with-premium-features #{}
-                (mt/assert-has-premium-feature-error
-                 "Content Management"
-                 (mt/user-http-request :crowberto :get 402 "search" :q search-term :verified true))))))))))
+                (is (map? (mt/user-http-request :crowberto :get 200 "search" :q search-term :verified true)))))))))))
 
 (deftest created-at-api-test
   (let [search-term "created-at-filtering"]
@@ -2821,25 +2819,6 @@
                    (search!)
                    (search! :search_native_query false)))))))))
 
-(deftest verified-feature-consistency-test
-  (let [search-term (mt/random-name)]
-    (mt/with-temp [:model/Card {verified-id :id} {:name search-term}
-                   :model/Card _ {:name search-term}]
-      (mt/with-verified! {:card [verified-id]}
-        (doseq [engine (keyword-engines)]
-          (testing (name engine)
-            (mt/with-premium-features #{:content-verification}
-              (is (= #{verified-id}
-                     (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
-                                                :search_engine (name engine) :verified true)
-                          :data (map :id) set))))
-            (doseq [features [#{} #{:official-collections}]]
-              (mt/with-premium-features features
-                (mt/assert-has-premium-feature-error
-                 "Content Management"
-                 (mt/user-http-request :crowberto :get 402 "search" :q search-term
-                                       :search_engine (name engine) :verified true))))))))))
-
 (deftest archived-available-models-requires-write-test
   (let [search-term (mt/random-name)]
     (mt/with-temp [:model/Collection {read-only-id :id} {}
@@ -2944,3 +2923,18 @@
         (is (some? operation))
         (is (not (contains? operation :requestBody)))
         (is (not-any? #{"ids" "display_type" "model_ancestors"} (map :name (:parameters operation))))))))
+
+(deftest curated-filter-and-verified-alias-test
+  (let [search-term (mt/random-name)]
+    (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
+                   :model/Card {curated-id :id} {:name search-term, :collection_id official-id}
+                   :model/Card _ {:name search-term}]
+      (mt/with-premium-features #{:official-collections}
+        (search/reindex! {:async? false, :in-place? true})
+        (doseq [engine (keyword-engines)
+                param [:curated :verified]]
+          (testing (str engine " " param)
+            (is (= #{curated-id}
+                   (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
+                                              :search_engine (name engine) param true)
+                        :data (map :id) set)))))))))

@@ -57,9 +57,9 @@
                       (is (every? :archived archived))))
                   (testing "verified filter"
                     (let [results (q {:search-string "puppy"
-                                      :filters       {:verified true}})]
+                                      :filters       {:curated true}})]
                       (is (pos? (count (semantic.tu/filter-for-mock-embeddings results))))
-                      (is (every? :verified results))))
+                      (is (every? :curated results))))
                   (testing "creator filter"
                     (let [results (q {:search-string "aquatic"
                                       :filters       {:creator-id [(mt/user->id :crowberto)]}})]
@@ -215,10 +215,10 @@
         (semantic.tu/with-test-db! {:mode :mock-indexed}
           (testing "Include only verified items"
             (let [verified-results (semantic.tu/query-index {:search-string "puppy"
-                                                             :filters       {:verified true}})
+                                                             :filters       {:curated true}})
                   filtered-results (semantic.tu/filter-for-mock-embeddings verified-results)]
               (is (pos? (count filtered-results)))
-              (is (every? :verified verified-results))))
+              (is (every? :curated verified-results))))
           (testing "Include all items regardless of verified status when filter not specified"
             (let [all-results (semantic.tu/query-index {:search-string "puppy"})
                   filtered-results (semantic.tu/filter-for-mock-embeddings all-results)]
@@ -260,10 +260,10 @@
                   (let [results (q {:search-string "puppy"
                                     :models        ["card"]
                                     :archived?     false
-                                    :filters       {:verified true}})]
+                                    :filters       {:curated true}})]
                     (is (pos? (count (semantic.tu/filter-for-mock-embeddings results))))
                     (is (every? #(and (= "card" (:model %))
-                                      (:verified %)
+                                      (:curated %)
                                       (not (:archived %))) results))))))))))))
 
 (deftest permissions-test

@@ -36,15 +36,12 @@ import { trackNewMetricInitiated } from "./analytics";
 import type { MetricFilterSettings, MetricResult } from "./types";
 import { useFetchMetrics } from "./use-fetch-metrics";
 
-const {
-  contentVerificationEnabled,
-  MetricFilterControls,
-  getDefaultMetricFilters,
-} = PLUGIN_CONTENT_VERIFICATION;
+const { curatedSearchEnabled, MetricFilterControls, getDefaultMetricFilters } =
+  PLUGIN_CONTENT_VERIFICATION;
 
 export function BrowseMetrics() {
   const [metricFilters, setMetricFilters] = useMetricFilterSettings();
-  const { isLoading, error, metrics, hasVerifiedMetrics } =
+  const { isLoading, error, metrics, hasCuratedMetrics } =
     useFilteredMetrics(metricFilters);
 
   const isEmpty = !isLoading && !error && !metrics?.length;
@@ -110,7 +107,7 @@ export function BrowseMetrics() {
                   </ActionIcon>
                 </Tooltip>
               )}
-              {hasVerifiedMetrics && (
+              {hasCuratedMetrics && (
                 <MetricFilterControls
                   metricFilters={metricFilters}
                   setMetricFilters={setMetricFilters}
@@ -197,18 +194,18 @@ function useMetricFilterSettings() {
   return useState(defaultMetricFilters);
 }
 
-function useHasVerifiedMetrics() {
+function useHasCuratedMetrics() {
   const result = useFetchMetrics(
-    contentVerificationEnabled
+    curatedSearchEnabled
       ? {
           filter_items_in_personal_collection: "exclude",
           limit: 0,
-          verified: true,
+          curated: true,
         }
       : skipToken,
   );
 
-  if (!contentVerificationEnabled) {
+  if (!curatedSearchEnabled) {
     return {
       isLoading: false,
       error: null,
@@ -226,12 +223,12 @@ function useHasVerifiedMetrics() {
 }
 
 function useFilteredMetrics(metricFilters: MetricFilterSettings) {
-  const hasVerifiedMetrics = useHasVerifiedMetrics();
+  const hasCuratedMetrics = useHasCuratedMetrics();
 
-  const filters = cleanMetricFilters(metricFilters, hasVerifiedMetrics.result);
+  const filters = cleanMetricFilters(metricFilters, hasCuratedMetrics.result);
 
   const metricsResult = useFetchMetrics(
-    hasVerifiedMetrics.isLoading || hasVerifiedMetrics.error
+    hasCuratedMetrics.isLoading || hasCuratedMetrics.error
       ? skipToken
       : {
           filter_items_in_personal_collection: "exclude",
@@ -239,28 +236,28 @@ function useFilteredMetrics(metricFilters: MetricFilterSettings) {
         },
   );
 
-  const isLoading = hasVerifiedMetrics.isLoading || metricsResult.isLoading;
-  const error = hasVerifiedMetrics.error || metricsResult.error;
+  const isLoading = hasCuratedMetrics.isLoading || metricsResult.isLoading;
+  const error = hasCuratedMetrics.error || metricsResult.error;
   // Unjustified type cast. FIXME
   const metrics = metricsResult.data?.data as MetricResult[] | undefined;
 
   return {
     isLoading,
     error,
-    hasVerifiedMetrics: hasVerifiedMetrics.result,
+    hasCuratedMetrics: hasCuratedMetrics.result,
     metrics,
   };
 }
 
 function cleanMetricFilters(
   metricFilters: MetricFilterSettings,
-  hasVerifiedMetrics: boolean,
+  hasCuratedMetrics: boolean,
 ) {
   const filters = { ...metricFilters };
-  if (!hasVerifiedMetrics || !filters.verified) {
+  if (!hasCuratedMetrics || !filters.curated) {
     // we cannot pass false or undefined to the backend
     // delete the key instead
-    delete filters.verified;
+    delete filters.curated;
   }
   return filters;
 }

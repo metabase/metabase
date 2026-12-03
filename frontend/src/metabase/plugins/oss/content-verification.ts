@@ -5,16 +5,17 @@ import { definePluginSlot } from "../slot";
 
 export type ModelFilterControlsProps = any;
 export type ModelFilterSettings = {
-  verified: boolean;
+  curated: boolean;
 };
 
 export type MetricFilterControlsProps = any;
 export type MetricFilterSettings = {
-  verified: boolean;
+  curated: boolean;
 };
 
 const getDefaultPluginContentVerification = () => ({
   contentVerificationEnabled: false,
+  curatedSearchEnabled: false,
   sortCollectionsByVerification: (
     _a: CollectionEssentials,
     _b: CollectionEssentials,
@@ -22,11 +23,11 @@ const getDefaultPluginContentVerification = () => ({
 
   ModelFilterControls: (_props: ModelFilterControlsProps) => null,
   getDefaultModelFilters: (_state: State): ModelFilterSettings => ({
-    verified: false,
+    curated: false,
   }),
 
   getDefaultMetricFilters: (_state: State): MetricFilterSettings => ({
-    verified: false,
+    curated: false,
   }),
   MetricFilterControls: (_props: MetricFilterControlsProps) => null,
 });
