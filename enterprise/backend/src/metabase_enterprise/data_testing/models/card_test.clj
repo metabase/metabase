@@ -72,12 +72,16 @@
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/CardTest :can_query]
-  "Add whether the current user may run each card test: they read it and may run its card, as its `:can_query`
-  says, loading the cards at once."
+  "Add whether the current user may run each card test: they may run its card, as its `:can_query` says, and native
+  SQL against the Database of its query, loading the cards at once."
   [_model k card-tests]
-  (vec (data-testing.models/assoc-can-query
-        card-tests k :card_id
-        (data-testing.db/cards-by-ids (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests)))))
+  (let [cards (data-testing.db/cards-by-ids (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))]
+    (vec (data-testing.models/assoc-subject-answers
+          card-tests k
+          {:subject-key   :card_id
+           :subjects      cards
+           :subject-k     :can_query
+           :subject-check (every-pred mi/can-query? (data-testing.models/native-check cards card-database-id))}))))
 
 (defmethod mi/can-create? :model/CardTest
   [_model instance]

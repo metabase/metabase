@@ -316,10 +316,10 @@
                                                                             :perms/create-queries :query-builder}
                 (is (some #{test-id} (map :id (mt/user-http-request :lucky :get 200 "ee/transform-test"))))
                 (mt/user-http-request :lucky :get 200 path)
-                (testing "and run them without native access to source database"
+                (testing "but not run them without native access to source database"
                   (let [runs-before (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)]
-                    (is (= "passed" (:status (mt/user-http-request :lucky :post 200 (str path "/run")))))
-                    (is (= (inc runs-before) (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)))))))
+                    (mt/user-http-request :lucky :post 403 (str path "/run"))
+                    (is (= runs-before (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)))))))
             (testing "data analysts who can read transform and write native queries on its source database can run its tests"
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :no
                                                                             :perms/create-queries :query-builder-and-native}

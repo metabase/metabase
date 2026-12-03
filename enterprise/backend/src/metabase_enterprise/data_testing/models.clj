@@ -158,16 +158,17 @@
       (when saved-test
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
-(defn assoc-can-query
-  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user reads the test, as its
-  `:can_read` says, and may run its subject, the one its `subject-key` names among `subjects`, as the subject's
-  `:can_query` says, all answered at once."
-  [tests k subject-key subjects]
-  (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))]
-    (for [saved-test (t2/hydrate tests :can_read)]
-      (when saved-test
-        (assoc saved-test k (boolean (and (mi/can-read? saved-test)
-                                          (some-> (get id->subject (subject-key saved-test)) mi/can-query?))))))))
+(defn native-check
+  "A check of each of `subjects`: whether the current user, unless a superuser, may run native SQL against the Database
+  that `db-id` gives for it, which a subject with none needs not, answered for all `subjects` at once."
+  [subjects db-id]
+  (if (mi/superuser?)
+    (constantly true)
+    (let [native-ids (query-perms/native-query-database-ids (into [] (comp (keep db-id) (distinct)) subjects))]
+      (fn [subject]
+        (if-let [subject-db-id (db-id subject)]
+          (contains? native-ids subject-db-id)
+          true)))))
 
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
@@ -198,11 +199,16 @@
                             :subject-check #(and (not read-only?) (mi/can-write? %))})))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTest :can_query]
-  "Add whether the current user may run each transform test: they read it and may run its transform, as its
-  `:can_query` says, loading the transforms at once."
+  "Add whether the current user may run each transform test: they may run its transform, as its `:can_query` says, and
+  native SQL against its source Database, loading the transforms at once."
   [_model k transform-tests]
-  (assoc-can-query transform-tests k :transform_id
-                   (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))))
+  (let [transforms (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))]
+    (assoc-subject-answers transform-tests k
+                           {:subject-key   :transform_id
+                            :subjects      transforms
+                            :subject-k     :can_query
+                            :subject-check (every-pred mi/can-query?
+                                                       (native-check transforms transforms-base.i/source-db-id))})))
 
 (defmethod mi/can-create? :model/TransformTest
   [_model instance]

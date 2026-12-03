@@ -351,7 +351,7 @@
               (is (= (all :create :update-inputs :update-name :move-runnable :run)
                      (answers :rasta true :query-builder-and-native))))
             (testing "permission to run the card without native queries"
-              (is (= (all :update-name :move-runnable :run)
+              (is (= (all :update-name :move-runnable)
                      (answers :rasta true :query-builder))))
             (testing "native queries without permission to run the card"
               (is (= (all) (answers :rasta false :query-builder-and-native))))

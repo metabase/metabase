@@ -141,12 +141,12 @@
     (is (= (allowed) (permissions-of-lucky! :blocked :no false))))
   (testing "a user who may read the segment and write native queries: read, run and create"
     (is (= (allowed :read :read-pk :run :create) (permissions-of-lucky! :unrestricted :query-builder-and-native false))))
-  (testing "a user who may read the segment, without native queries: read and run"
-    (is (= (allowed :read :read-pk :run) (permissions-of-lucky! :unrestricted :query-builder false))))
+  (testing "a user who may read the segment, without native queries: read only"
+    (is (= (allowed :read :read-pk) (permissions-of-lucky! :unrestricted :query-builder false))))
   (testing "a data analyst who may edit the segment and write native queries: everything"
     (is (= (allowed :read :read-pk :run :create :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder-and-native true))))
-  (testing "a data analyst who may edit the segment, without native queries: everything but create"
-    (is (= (allowed :read :read-pk :run :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
+  (testing "a data analyst who may edit the segment, without native queries: everything but run and create"
+    (is (= (allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
 
 (deftest moving-a-segment-test-to-a-missing-segment-is-refused-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
@@ -326,7 +326,7 @@
                          (beyond-own k subject-ks 1)
                          (is (= (beyond-own k subject-ks 2) (beyond-own k subject-ks 6))))))
                    (is (= [true true true true true true] (:values (hydrate :can_write 6))))
-                   (is (= [true true true true true true] (:values (hydrate :can_query 6))))
+                   (is (= [true true true true true false] (:values (hydrate :can_query 6))))
                    (testing "each test gets the answer the per-test check gave"
                      (is (= (mapv #(boolean (some-> (data-testing.db/segment (:segment_id %)) (t2/hydrate :can_write) mi/can-write?)) tests)
                             (:values (hydrate :can_write 6)))))))))))))))

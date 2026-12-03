@@ -316,11 +316,11 @@
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder}
               (mt/with-data-analyst-role! (mt/user->id :lucky)
-                (testing "no native queries on the segment's database: 403 on create, and the run is allowed"
+                (testing "no native queries on the segment's database: 403 on create and on run"
                   (let [before (segment-tests-state)]
                     (mt/user-http-request :lucky :post 403 "ee/segment-test" (body segment-id))
                     (is (= before (segment-tests-state))))
-                  (is (= "passed" (:status (mt/user-http-request :lucky :post 200 (str path "/run")))))
+                  (mt/user-http-request :lucky :post 403 (str path "/run"))
                   (is (= test-id (:id (mt/user-http-request :lucky :get 200 path)))))))
             (finally
               (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
