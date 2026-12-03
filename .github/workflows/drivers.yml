@@ -2,6 +2,16 @@ name: Driver Tests
 
 on:
   workflow_call:
+    inputs:
+      gate-verdict:
+        type: string
+        default: ''
+      gate-matched:
+        type: string
+        default: '[]'
+      gate-diff-base:
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-drivers
@@ -19,6 +29,7 @@ env:
 
 jobs:
   gate:
+    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: backend_all
@@ -27,7 +38,11 @@ jobs:
   # All decision logic is consolidated in mage driver-decisions.
   determine-driver-skips:
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'backend_all'))
+      || (inputs.gate-verdict == '' && needs.gate.outputs.run == 'true')) }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
@@ -63,7 +78,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref != ''
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
+          DIFF_BASE: ${{ inputs.gate-verdict != '' && inputs.gate-diff-base || needs.gate.outputs.diff-base }}
         run: |
           # Fetch what we diff against so its tree is available: the gate's diff-base on the top of
           # a stack, the base branch otherwise.
@@ -93,8 +108,8 @@ jobs:
           # Second call: output only key=value lines for GITHUB_OUTPUT
           ./bin/mage -driver-decisions "${MAGE_ARGS[@]}" --github-output-only >> "$GITHUB_OUTPUT"
         env:
-          BASE_REF: ${{ needs.gate.outputs.diff-base || github.event.pull_request.base.ref || github.ref_name }}
-          FORCE_RUN: ${{ needs.gate.outputs.force-run == 'true' }}
+          BASE_REF: ${{ (inputs.gate-verdict != '' && inputs.gate-diff-base || needs.gate.outputs.diff-base) || github.event.pull_request.base.ref || github.ref_name }}
+          FORCE_RUN: ${{ inputs.gate-verdict == 'force-run' || (inputs.gate-verdict == '' && needs.gate.outputs.force-run == 'true') }}
         shell: bash
 
   be-tests-athena-ee:

@@ -2,6 +2,16 @@ name: App DB Tests
 
 on:
   workflow_call:
+    inputs:
+      gate-verdict:
+        type: string
+        default: ''
+      gate-matched:
+        type: string
+        default: '[]'
+      gate-diff-base:
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-app-db
@@ -19,14 +29,21 @@ env:
 
 jobs:
   gate:
+    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: backend_all app_db_snapshot
 
   app-db-matrix:
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer'
+        && (contains(fromJSON(inputs.gate-matched), 'backend_all')
+        || contains(fromJSON(inputs.gate-matched), 'app_db_snapshot')))
+      || (inputs.gate-verdict == '' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
@@ -40,14 +57,14 @@ jobs:
         id: versions
         uses: actions/github-script@v9
         env:
-          RUN_ALL: ${{ needs.gate.outputs.force-run }}
-          MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
+          RUN_ALL: ${{ inputs.gate-verdict == 'force-run' || (inputs.gate-verdict == '' && needs.gate.outputs.force-run == 'true') }}
+          MATCHED_FILTERS: ${{ inputs.gate-verdict != '' && inputs.gate-matched || needs.gate.outputs.matched }}
         with:
           script: | # js
             const runAll = process.env.RUN_ALL === 'true';
             // The app DB snapshot drift comparison replays the whole changelog twice, so the migrations shard turns
             // it on only when something that decides the migrated DB changed (see metabase.app-db.snapshot-test).
-            const snapshotDrift = JSON.parse(process.env.MATCHED_FILTERS || '[]').includes('app_db_snapshot');
+            const snapshotDrift = runAll || JSON.parse(process.env.MATCHED_FILTERS || '[]').includes('app_db_snapshot');
 
             const versions = {
               mariadb: [

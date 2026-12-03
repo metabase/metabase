@@ -2,6 +2,16 @@ name: Backend
 
 on:
   workflow_call:
+    inputs:
+      gate-verdict:
+        type: string
+        default: ''
+      gate-matched:
+        type: string
+        default: '[]'
+      gate-diff-base:
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-backend
@@ -16,19 +26,26 @@ env:
 
 jobs:
   gate:
+    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
+      filters: backend_all frontend_sources cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
 
   # Generated static-viz output can shift without any backend source changing, so the suite follows
-  # it too. Only worth probing when nothing else has already decided the suite.
+  # it too. Only worth probing when frontend sources changed and backend_all has not already decided the suite.
   static-viz-files-changed:
     name: Check whether static-viz files changed
     needs: gate
     if: >-
-      ${{ needs.gate.outputs.verdict == 'defer'
-      && !contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && ((inputs.gate-verdict == 'defer'
+        && !contains(fromJSON(inputs.gate-matched), 'backend_all')
+        && contains(fromJSON(inputs.gate-matched), 'frontend_sources'))
+      || (inputs.gate-verdict == ''
+        && needs.gate.outputs.verdict == 'defer'
+        && !contains(fromJSON(needs.gate.outputs.matched || '[]'), 'backend_all')
+        && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'frontend_sources'))) }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
       static_viz: ${{ steps.static_viz.outputs.static_viz }}
@@ -44,17 +61,26 @@ jobs:
         id: static_viz
         with:
           # An empty token switches paths-filter to git, which is the only way to honor `base`.
-          token: ${{ needs.gate.outputs.diff-base == '' && github.token || '' }}
-          base: ${{ needs.gate.outputs.diff-base }}
+          token: ${{ (inputs.gate-verdict != '' && inputs.gate-diff-base || needs.gate.outputs.diff-base) == '' && github.token || '' }}
+          base: ${{ inputs.gate-verdict != '' && inputs.gate-diff-base || needs.gate.outputs.diff-base }}
           filters: .github/static-viz-sources.yaml
 
   project-checks:
     name: 'Project tests: Suites'
     needs: gate
     if: >-
-      ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
-      || contains(fromJSON(needs.gate.outputs.matched), 'project_migration_checks')
-      || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer'
+        && (contains(fromJSON(inputs.gate-matched), 'project_backend_checks')
+        || contains(fromJSON(inputs.gate-matched), 'project_migration_checks')
+        || contains(fromJSON(inputs.gate-matched), 'project_ratchet_checks')
+        || contains(fromJSON(inputs.gate-matched), 'project_codeowners_checks')))
+      || (inputs.gate-verdict == ''
+        && (contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_backend_checks')
+        || contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_migration_checks')
+        || contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_ratchet_checks')
+        || contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_codeowners_checks')))) }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
@@ -66,23 +92,44 @@ jobs:
         run: ./bin/mage
       - parallel:
         - name: Run backend checks
-          if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks') }}
+          if: >-
+            ${{ inputs.gate-verdict == 'force-run'
+            || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'project_backend_checks'))
+            || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_backend_checks')) }}
           run: ./bin/mage project-tests backend
         - name: Run migration checks
-          if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_migration_checks') }}
+          if: >-
+            ${{ inputs.gate-verdict == 'force-run'
+            || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'project_migration_checks'))
+            || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_migration_checks')) }}
           run: ./bin/mage project-tests migrations
         # Babashka plus a scoped clj-kondo run, not a JVM test run, so it is cheap enough to run alongside the
         # backend checks. It needs the JDK and Clojure CLI prepare-backend installs.
         - name: Run ratchet checks
           if: >-
-            ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
-            || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
+            ${{ inputs.gate-verdict == 'force-run'
+            || (inputs.gate-verdict == 'defer'
+              && (contains(fromJSON(inputs.gate-matched), 'project_backend_checks')
+              || contains(fromJSON(inputs.gate-matched), 'project_ratchet_checks')))
+            || (inputs.gate-verdict == ''
+              && (contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_backend_checks')
+              || contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_ratchet_checks'))) }}
           run: ./bin/mage kondo-ratchets
+        - name: Check the generated CODEOWNERS block
+          if: >-
+            ${{ inputs.gate-verdict == 'force-run'
+            || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'project_codeowners_checks'))
+            || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'project_codeowners_checks')) }}
+          run: ./bin/mage update-codeowners --check
 
   mage-tests:
     name: Mage
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'mage_tests') }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'mage_tests'))
+      || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'mage_tests'))) }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
@@ -94,21 +141,9 @@ jobs:
       - name: Run mage tests
         run: ./bin/mage -test
 
-  # Only a checkout is needed: bin/mage fetches babashka, and the runner's Java resolves bb.edn's deps.
-  codeowners-check:
-    name: 'Project tests: CODEOWNERS'
-    needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_codeowners_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - name: Check the generated CODEOWNERS block
-        run: ./bin/mage update-codeowners --check
-
   project-tests:
     name: Project tests
-    needs: [project-checks, codeowners-check, mage-tests]
+    needs: [project-checks, mage-tests]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
@@ -166,28 +201,67 @@ jobs:
 
             process.exit(1);
 
-  be-linter-clj-kondo:
+  be-lint:
     needs: &backend-gate-needs [gate, static-viz-files-changed]
-    # `!cancelled()` so a skipped static-viz probe -- the suite was already decided -- does not skip
-    # this job; its failure still does.
-    if: &backend-gate >-
-      ${{ !cancelled() && needs.gate.result == 'success'
+    # `!cancelled()` so a skipped gate or static-viz probe does not skip this job; failures still do.
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
       && needs.static-viz-files-changed.result != 'failure'
-      && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer'
+        && (contains(fromJSON(inputs.gate-matched), 'backend_all')
+        || contains(fromJSON(inputs.gate-matched), 'cljfmt_config')))
+      || (inputs.gate-verdict == ''
+        && (contains(fromJSON(needs.gate.outputs.matched || '[]'), 'backend_all')
+        || contains(fromJSON(needs.gate.outputs.matched || '[]'), 'cljfmt_config')))
       || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 10
-    name: Clj-Kondo
+    timeout-minutes: 15
+    name: Clj-Kondo & Cljfmt
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ (inputs.gate-verdict != '' && inputs.gate-diff-base || needs.gate.outputs.diff-base) != '' && '0' || '2' }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
-      - name: Run clj-kondo
-        run: ./bin/mage kondo
+      # Bootstrap the shared Mage runtime before concurrent commands try to install it themselves.
+      - name: Prepare Mage
+        run: ./bin/mage
+      - parallel:
+        - name: Run clj-kondo
+          if: >-
+            ${{ inputs.gate-verdict == 'force-run'
+            || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'backend_all'))
+            || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'backend_all'))
+            || needs.static-viz-files-changed.outputs.static_viz == 'true' }}
+          run: ./bin/mage kondo
+        - name: Run cljfmt
+          env:
+            DIFF_BASE: ${{ inputs.gate-verdict != '' && inputs.gate-diff-base || needs.gate.outputs.diff-base }}
+            CHECK_CHANGED: ${{ github.event_name == 'pull_request' && (inputs.gate-verdict || needs.gate.outputs.verdict) == 'defer' }}
+          run: |
+            if [[ "$CHECK_CHANGED" == true ]]; then
+              exec ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
+            fi
+            exec ./bin/mage cljfmt check
+      # Reuse Mage's Babashka to test the launcher on formatter tooling changes.
+      - name: Test cljfmt CI launcher
+        if: >-
+          ${{ github.event_name == 'pull_request'
+          && (inputs.gate-verdict || needs.gate.outputs.verdict) == 'defer'
+          && ((inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'cljfmt_config'))
+          || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'cljfmt_config'))) }}
+        run: ./bin/bb -m mage.cljfmt-check-integration
 
   be-tests:
     needs: *backend-gate-needs
-    if: *backend-gate
+    if: &backend-gate >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && needs.static-viz-files-changed.result != 'failure'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'backend_all'))
+      || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'backend_all'))
+      || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
@@ -409,46 +483,12 @@ jobs:
       - name: Check namespaces
         run: clojure -M:ee:drivers:load-namespaces
 
-  be-cljfmt:
-    needs: *backend-gate-needs
-    if: >-
-      ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.static-viz-files-changed.result != 'failure'
-      && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
-      || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
-      || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 10
-    name: Cljfmt
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: ${{ needs.gate.outputs.diff-base != '' && '0' || '2' }}
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-      - name: Run cljfmt
-        env:
-          DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
-          CHECK_CHANGED: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
-        run: |
-          if [[ "$CHECK_CHANGED" == true ]]; then
-            exec ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
-          fi
-          exec ./bin/mage cljfmt check
-      # Reuse Mage's Babashka to test the launcher on formatter tooling changes.
-      - name: Test cljfmt CI launcher
-        if: >-
-          ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
-          && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
-        run: ./bin/bb -m mage.cljfmt-check-integration
-
   be-tests-result:
     needs:
       - gate
       - static-viz-files-changed
       - project-tests
-      - be-linter-clj-kondo
-      - be-cljfmt
+      - be-lint
       - be-check
       - be-tests
     if: ${{ !cancelled() }}

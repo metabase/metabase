@@ -2,6 +2,16 @@ name: SDK
 
 on:
   workflow_call:
+    inputs:
+      gate-verdict:
+        type: string
+        default: ''
+      gate-matched:
+        type: string
+        default: '[]'
+      gate-diff-base:
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
@@ -10,17 +20,27 @@ concurrency:
 jobs:
   # Each job below maps to its own filter, so they read `matched` rather than `run`.
   gate:
+    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: >-
         frontend_sources embedding_documentation embedding_sdk_components
         embedding_sdk_host_sample_apps
 
-  embedding-sdk-cli-snippets-type-check:
+  embedding-sdk-type-check-and-docs:
+    name: "SDK snippets type-check and API docs validation"
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer'
+        && (contains(fromJSON(inputs.gate-matched), 'frontend_sources')
+        || contains(fromJSON(inputs.gate-matched), 'embedding_documentation')))
+      || (inputs.gate-verdict == ''
+        && (contains(fromJSON(needs.gate.outputs.matched || '[]'), 'frontend_sources')
+        || contains(fromJSON(needs.gate.outputs.matched || '[]'), 'embedding_documentation')))) }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - name: Prepare front-end environment
@@ -30,44 +50,24 @@ jobs:
         with:
           name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ github.workspace }}/resources/embedding-sdk
-      - name: Run frontend embedding SDK snippets type check
+      - name: Run frontend embedding SDK CLI snippets type check
+        if: >-
+          ${{ inputs.gate-verdict == 'force-run'
+          || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'frontend_sources'))
+          || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'frontend_sources')) }}
         run: bun run embedding-sdk:cli-snippets:type-check
-
-  embedding-sdk-docs-snippets-type-check:
-    needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_documentation') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-      - name: Retrieve Embedding SDK dist artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ github.workspace }}/resources/embedding-sdk
-      - name: Run frontend embedding SDK snippets type check
+      - name: Run frontend embedding SDK docs snippets type check
+        if: >-
+          ${{ inputs.gate-verdict == 'force-run'
+          || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'embedding_documentation'))
+          || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'embedding_documentation')) }}
         run: bun run embedding-sdk:docs-snippets:type-check
-
-  embedding-sdk-api-documentation-generation-validation:
-    needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-      - name: Prepare front-end environment
-        uses: ./.github/actions/prepare-frontend
-      - name: Retrieve Embedding SDK dist artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: embedding-sdk-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ github.workspace }}/resources/embedding-sdk
       - name: Generate documentation to check for generation errors
         id: docs-generation
+        if: >-
+          ${{ inputs.gate-verdict == 'force-run'
+          || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'frontend_sources'))
+          || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'frontend_sources')) }}
         continue-on-error: true
         shell: bash
         run: |
@@ -82,6 +82,7 @@ jobs:
                    >> "$GITHUB_OUTPUT" )
           exit "${PIPESTATUS[0]}"
       - name: Comment on PR if 'not included in the documentation' error happens
+        if: steps.docs-generation.outcome == 'failure'
         uses: ./.github/actions/notify-pull-request
         with:
           remove-previous-comment: true
@@ -89,6 +90,7 @@ jobs:
           message: "📝 Some exported types from `@metabase/embedding-sdk-react` reference other types that are not exported, i.e. internal types.<br><br>The internal type reference breaks API documentation generation for the SDK and also may unexpectedly increase the output size of the type declaration file.<br><br>Please check the CI logs to find the name of such type.<br><br>- If a type should be publicly available in the SDK, add a description to it or a TypeDoc annotation and export it from SDK.<br>- If a type is internal and should _not_ be publicly exposed, refactor types to prevent referencing other types that are not exported from SDK.<br><br>You can run `bun run embedding-sdk:docs:generate` locally to  verify that the issue has been resolved."
           include-log: true
       - name: Comment on PR if 'Failed to resolve link' error happens
+        if: steps.docs-generation.outcome == 'failure'
         uses: ./.github/actions/notify-pull-request
         with:
           remove-previous-comment: true
@@ -103,23 +105,29 @@ jobs:
   embedding-sdk-component-tests:
     name: "SDK component tests"
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_components') }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'embedding_sdk_components'))
+      || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'embedding_sdk_components'))) }}
     uses: ./.github/workflows/embedding-sdk-component-tests.yml
     secrets: inherit
 
   not-required-embedding-sdk-apps-compatibility-tests:
     name: "SDK e2e tests for compatibility with (host/sample) apps"
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_host_sample_apps') }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'embedding_sdk_host_sample_apps'))
+      || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'embedding_sdk_host_sample_apps'))) }}
     uses: ./.github/workflows/embedding-sdk-host-sample-apps-tests.yml
     secrets: inherit
 
   embedding-sdk-tests-result:
     needs:
       - gate
-      - embedding-sdk-cli-snippets-type-check
-      - embedding-sdk-docs-snippets-type-check
-      - embedding-sdk-api-documentation-generation-validation
+      - embedding-sdk-type-check-and-docs
       - embedding-sdk-component-tests
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}

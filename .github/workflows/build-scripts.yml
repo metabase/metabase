@@ -2,16 +2,35 @@ name: Build scripts
 
 on:
   workflow_call:
+    inputs:
+      gate-verdict:
+        type: string
+        default: ''
+      gate-matched:
+        type: string
+        default: '[]'
+      gate-diff-base:
+        type: string
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-build-scripts
+  cancel-in-progress: true
 
 jobs:
   gate:
+    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: build_scripts embedder_plugin
 
   test-embedder-plugin:
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedder_plugin') }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'embedder_plugin'))
+      || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'embedder_plugin'))) }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     permissions:
@@ -62,7 +81,11 @@ jobs:
 
   test-build-scripts:
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_scripts') }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'build_scripts'))
+      || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'build_scripts'))) }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     steps:

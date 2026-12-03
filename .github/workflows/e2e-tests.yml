@@ -8,6 +8,15 @@ on:
         type: string
         required: false
         default: ""
+      gate-verdict:
+        type: string
+        default: ''
+      gate-matched:
+        type: string
+        default: '[]'
+      gate-diff-base:
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-e2e
@@ -15,13 +24,18 @@ concurrency:
 
 jobs:
   gate:
+    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: e2e_all
 
   e2e-matrix-builder:
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'e2e_all'))
+      || (inputs.gate-verdict == '' && needs.gate.outputs.run == 'true')) }}
     uses: ./.github/workflows/e2e-matrix-builder.yml
     with:
       chunks: 50
@@ -212,11 +226,14 @@ jobs:
       MATRIX_RESULT: ${{ needs.e2e-matrix-builder.result }}
       HAS_TESTS: ${{ needs.e2e-matrix-builder.outputs.hasTests }}
       GATE_RESULT: ${{ needs.gate.result }}
-      RUN: ${{ needs.gate.outputs.run }}
+      RUN: >-
+        ${{ inputs.gate-verdict == 'force-run'
+        || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'e2e_all'))
+        || (inputs.gate-verdict == '' && needs.gate.outputs.run == 'true') }}
     steps:
       - name: Test results
         run: | # sh
-          if [ "$GATE_RESULT" != "success" ]; then
+          if [ "$GATE_RESULT" != "success" ] && [ "$GATE_RESULT" != "skipped" ]; then
             echo "The test gate failed, so the suite never ran"
             exit 1
           elif [ "$RUN" != "true" ]; then

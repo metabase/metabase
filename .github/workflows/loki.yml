@@ -7,6 +7,15 @@ on:
         description: "ID of this run's test-plan.json artifact, or '' to run the full suite."
         type: string
         default: ""
+      gate-verdict:
+        type: string
+        default: ''
+      gate-matched:
+        type: string
+        default: '[]'
+      gate-diff-base:
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-loki
@@ -14,6 +23,7 @@ concurrency:
 
 jobs:
   gate:
+    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: frontend_loki_all
@@ -21,7 +31,12 @@ jobs:
   # Without a plan there is nothing to narrow, so this is skipped and every story runs.
   story-selection:
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' && inputs.test-plan-artifact-id != '' }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
+      && inputs.test-plan-artifact-id != ''
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'frontend_loki_all'))
+      || (inputs.gate-verdict == '' && needs.gate.outputs.run == 'true')) }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
@@ -54,9 +69,12 @@ jobs:
     # compares equal to '0' in GitHub expressions, so an empty selection is marked with a
     # non-numeric value.
     if: >-
-      ${{ !cancelled() && needs.gate.outputs.run == 'true'
+      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
       && needs.story-selection.result != 'failure'
-      && needs.story-selection.outputs.selection != 'empty' }}
+      && needs.story-selection.outputs.selection != 'empty'
+      && (inputs.gate-verdict == 'force-run'
+      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'frontend_loki_all'))
+      || (inputs.gate-verdict == '' && needs.gate.outputs.run == 'true')) }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     services:
