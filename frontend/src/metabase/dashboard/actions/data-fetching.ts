@@ -335,7 +335,10 @@ export const fetchCardDataAction = createAsyncThunk<
         getDatasetQueryParams(datasetQuery),
       );
 
-    if (clearCache || hasParametersChanged) {
+    // Only clear when there is previous data to discard; on initial load
+    // `lastResult` is absent and dispatching `clearCardData` triggers a
+    // redundant DashCard re-render before the query returns.
+    if (lastResult != null && (clearCache || hasParametersChanged)) {
       // clears the card data to indicate the card is reloading
       dispatch(clearCardData(card.id, dashcard.id));
     }
@@ -520,12 +523,31 @@ export const fetchDashboardCardData =
     }
 
     const selectedTabId = getSelectedTabId(getState());
-    const dashboardLoadId = uuid();
+    // Reuse the dashboardLoadId from the preceding fetchDashboard call on
+    // initial load so dashcard queries share the backend's 10s dashboard_load_id
+    // metadata/dashboard cache.
+    const pendingLoad = pendingDashboardLoadId;
+    const reusedLoadId =
+      !isRefreshing &&
+      !reload &&
+      pendingLoad != null &&
+      pendingLoad.dashboardId === dashboard.id
+        ? pendingLoad.loadId
+        : null;
+    if (reusedLoadId != null) {
+      pendingDashboardLoadId = null;
+    }
+    const dashboardLoadId = reusedLoadId ?? uuid();
     const loadingIds = getLoadingDashCards(getState()).loadingIds;
     const nonVirtualDashcards = getCurrentTabDashboardCards(
       dashboard,
       selectedTabId,
-    ).filter(({ dashcard }) => !isVirtualDashCard(dashcard));
+    )
+      .filter(({ dashcard }) => !isVirtualDashCard(dashcard))
+      .sort(
+        (a, b) =>
+          a.dashcard.row - b.dashcard.row || a.dashcard.col - b.dashcard.col,
+      );
 
     let nonVirtualDashcardsToFetch = [];
     if (isRefreshing) {
@@ -760,10 +782,15 @@ function copyVirtualCardsToCards(dashboard: Dashboard): Dashboard {
 }
 
 let fetchDashboardCancellation: AbortController | null;
+let pendingDashboardLoadId: {
+  dashboardId: DashboardId;
+  loadId: string;
+} | null = null;
 
 export function cancelFetchDashboard() {
   fetchDashboardCancellation?.abort();
   fetchDashboardCancellation = null;
+  pendingDashboardLoadId = null;
 }
 
 const EMPTY_LINK_TARGETS: DashboardLinkTargets = {
@@ -978,6 +1005,10 @@ export const fetchDashboard = createAsyncThunk(
       // can outlive a newer fetch or an unmount, so its result is dropped here
       throwIfSignalAborted(signal);
       fetchDashboardCancellation = null;
+      pendingDashboardLoadId = {
+        dashboardId: result.id,
+        loadId: dashboardLoadId,
+      };
 
       const isUsingCachedResults = entities != null;
       if (!isUsingCachedResults) {

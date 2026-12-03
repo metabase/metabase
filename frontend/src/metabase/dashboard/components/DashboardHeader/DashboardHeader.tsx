@@ -10,7 +10,7 @@ import {
   fetchDashboard,
   setSidebar,
 } from "metabase/dashboard/actions";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import {
   getIsAdditionalInfoVisible,
   getIsDirty,
@@ -39,7 +39,7 @@ export const DashboardHeaderInner = ({ dashboard }: DashboardHeaderProps) => {
   const dispatch = useDispatch();
   // The SDK renders the dashboard header outside the app router.
   const location = useMaybeLocation() ?? undefined;
-  const { isGuestEmbed } = useDashboardContext();
+  const { isGuestEmbed } = useDashboardStableContext();
   const canManageSubscriptions = useSelector(canManageSubscriptionsSelector);
 
   useMount(() => {
@@ -53,7 +53,7 @@ export const DashboardHeaderInner = ({ dashboard }: DashboardHeaderProps) => {
   const isAdditionalInfoVisible = useSelector(getIsAdditionalInfoVisible);
 
   const { dashboardBeforeEditing, parameterQueryParams, isFullscreen } =
-    useDashboardContext();
+    useDashboardStableContext();
 
   const isHomepageDashboard = useSelector(
     (state) =>
@@ -152,7 +152,7 @@ export const DashboardHeaderInner = ({ dashboard }: DashboardHeaderProps) => {
 };
 
 export const DashboardHeader = () => {
-  const { dashboard, dashboardId, titled } = useDashboardContext();
+  const { dashboard, dashboardId, titled } = useDashboardStableContext();
 
   if (!dashboard) {
     return (

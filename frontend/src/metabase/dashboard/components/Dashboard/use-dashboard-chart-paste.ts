@@ -5,7 +5,7 @@ import { useCreateCardMutation } from "metabase/api";
 import { useChartPasteListener } from "metabase/common/hooks/use-chart-paste-listener";
 import type { ChartClipboardPayload } from "metabase/common/utils/chart-clipboard";
 import { addCardToDashboard } from "metabase/dashboard/actions";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { useDispatch } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 
@@ -14,7 +14,7 @@ const PASTE_TOAST_ID = "dashboard-chart-paste";
 export function useDashboardChartPaste() {
   const dispatch = useDispatch();
   const [createCard] = useCreateCardMutation();
-  const { dashboard, isEditing, selectedTabId } = useDashboardContext();
+  const { dashboard, isEditing, selectedTabId } = useDashboardStableContext();
   const isPastingRef = useRef(false);
 
   const dashboardId = dashboard?.id ?? null;

@@ -4,7 +4,7 @@ import { t } from "ttag";
 
 import { QuestionDownloadWidget } from "metabase/common/components/QuestionDownloadWidget";
 import { useDownloadData } from "metabase/common/components/QuestionDownloadWidget/use-download-data";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { getParameterValuesBySlugMap } from "metabase/dashboard/selectors";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import { useStore } from "metabase/redux";
@@ -29,7 +29,7 @@ export const PublicOrEmbeddedDashCardMenu = ({
   const store = useStore();
   const token = getDashcardTokenId(dashcard);
   const uuid = getDashcardUuid(dashcard);
-  const { dashboard, dashboardId } = useDashboardContext();
+  const { dashboard, dashboardId } = useDashboardStableContext();
 
   const [menuView, setMenuView] = useState<string | null>(null);
   const [isOpen, { close, toggle }] = useDisclosure(false, {

@@ -51,8 +51,7 @@ import { getDocumentTitle, getFavicon, getIsEditing } from "../../selectors";
 import { useDashboardLocationSync } from "./use-dashboard-location-sync";
 import { useSlowCardNotification } from "./use-slow-card-notification";
 
-function DashboardAppInner({ location }: { location: Location }) {
-  useDashboardLocationSync({ location });
+function DashboardPageMetadata() {
   const pageFavicon = useSelector(getFavicon);
   useFavicon({ favicon: pageFavicon });
   useSlowCardNotification();
@@ -66,8 +65,15 @@ function DashboardAppInner({ location }: { location: Location }) {
   });
   usePageTitle("Dashboard", { titleIndex: 1 });
 
+  return null;
+}
+
+function DashboardAppInner({ location }: { location: Location }) {
+  useDashboardLocationSync({ location });
+
   return (
     <>
+      <DashboardPageMetadata />
       <div className={cx(CS.shrinkBelowContentSize, CS.fullHeight)}>
         <DashboardLeaveConfirmationModal />
         <Dashboard />

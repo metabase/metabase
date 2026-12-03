@@ -12,7 +12,7 @@ import {
   resetParameters,
 } from "metabase/dashboard/actions";
 import { DashboardHeaderButtonRow } from "metabase/dashboard/components/DashboardHeader/DashboardHeaderButtonRow/DashboardHeaderButtonRow";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import {
   getCanResetFilters,
   getIsEditing,
@@ -56,7 +56,7 @@ export function DashboardHeaderView({
   isLastEditInfoVisible,
   onLastEditInfoClick,
 }: DashboardHeaderViewProps) {
-  const { titled } = useDashboardContext();
+  const { titled } = useDashboardStableContext();
 
   const isEditing = useSelector(getIsEditing);
 
