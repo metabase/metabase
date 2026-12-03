@@ -1330,6 +1330,19 @@
                                                (when where [where]))})
                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})))
 
+(defn- vector-arm-rank
+  [db index embedding search-context model id]
+  (let [{:keys [ctes query]} (flatten-ctes (semantic-search-query index embedding search-context))
+        sql (sql-format-quoted
+             {:with   (conj ctes [:ranked_vectors query])
+              :select [:semantic_rank]
+              :from   [:ranked_vectors]
+              :where  [:and [:= :model model] [:= :model_id (str id)]]})]
+    (run-in-vector-session!
+     db search-context
+     (fn [conn]
+       (:semantic_rank (jdbc/execute-one! conn sql {:builder-fn jdbc.rs/as-unqualified-lower-maps}))))))
+
 (defn diagnose-row
   "Engine-owned diagnostic stages for the semantic index: returns `{:type ..., :details ...}` for the first of
   `:missing-from-index` / `:filtered` / `:not-matching` that drops `(model, id)`, or `:candidate` if it survives
@@ -1368,22 +1381,27 @@
                                                           :where  [:and [:= :model model] [:= :model_id (str id)]]})
                                                      {:builder-fn jdbc.rs/as-unqualified-lower-maps})
                                   :distance)
-                    ;; Where the row ranks among the rows the search's filters leave, before the permission checks,
-                    ;; and how many of those rows fall within the cutoff. A collection scope is applied after the SQL,
-                    ;; so a scoped search counts rows outside its collection too.
                     filters   (search-filters search-context)
-                    counted   (fn [op bound] [:filter :%count.* {:where [op [:raw distance-sql] bound]}])
+                    ;; Keep the exact rank for cutoff analysis. The configured vector arm can use a different pool.
+                    precedes  [:< [:composite [:raw distance-sql] :model :model_id]
+                               [:composite distance model (str id)]]
                     {:keys [closer within]} (when distance
                                               (jdbc/execute-one!
                                                db
                                                (sql-format-quoted
-                                                (cond-> {:select [[(counted :< distance) :closer]
-                                                                  [(counted :<= max-cosine-distance) :within]]
+                                                (cond-> {:select [[[:filter :%count.* {:where precedes}] :closer]
+                                                                  [[:filter :%count.* {:where [:<= [:raw distance-sql]
+                                                                                               max-cosine-distance]}]
+                                                                   :within]]
                                                          :from   [table]}
                                                   filters (assoc :where filters)))
                                                {:builder-fn jdbc.rs/as-unqualified-lower-maps}))
                     details   (cond-> {:distance distance}
-                                closer (assoc :vector-rank (inc closer) :within-cutoff within))]
+                                closer (assoc :vector-rank (inc closer)
+                                              :within-cutoff within
+                                              :vector-strategy (vector-search-strategy search-context)
+                                              :vector-results-limit (semantic-settings/semantic-search-results-limit)
+                                              :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))]
                 ;; A row beyond the cosine cutoff is dropped by the vector arm; the keyword arm may still surface it
                 ;; via RRF, so treat it as a candidate within the cutoff and only call it not-matching past it.
                 (if (and distance (> distance max-cosine-distance))

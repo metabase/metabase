@@ -127,22 +127,22 @@
            (score ["rasta" "the" "toucan"]
                   (result-row "Crowberto the toucan"))))))
 
-(deftest ^:parallel compare-score-ties-test
-  (testing "equal scores are ordered by model and id, whatever order the results arrive in"
-    (let [results [{:score [1] :result {:model "table" :id 1}}
-                   {:score [1] :result {:model "card" :id 2}}
-                   {:score [1] :result {:model "card" :id 1}}
-                   {:score [2] :result {:model "table" :id 9}}]]
-      (is (= [[1 "card" 1] [1 "card" 2] [1 "table" 1] [2 "table" 9]]
-             (map (fn [{[s] :score {:keys [model id]} :result}] [s model id])
-                  (sort scoring/compare-score (shuffle results))))))))
+(deftest ^:parallel top-results-ties-test
+  (testing "equal scores are ordered by model and string id, including at the limit"
+    (let [results [{:score [1], :result {:model "table", :id 1}}
+                   {:score [1], :result {:model "card", :id 2}}
+                   {:score [1], :result {:model "card", :id 10}}
+                   {:score [2], :result {:model "table", :id 9}}]]
+      (doseq [rows [results (reverse results)]]
+        (is (= [["table" 9] ["card" 10] ["card" 2]]
+               (map (juxt :model :id) (scoring/top-results rows 3 identity))))))))
 
-(deftest ^:parallel compare-score-indexed-entity-ties-test
+(deftest ^:parallel top-results-indexed-entity-ties-test
   (testing "indexed entities of two model indexes that share an id still come out in one order"
-    (let [results [{:score [1] :result {:model "indexed-entity" :id 5 :model_index_id 2}}
-                   {:score [1] :result {:model "indexed-entity" :id 5 :model_index_id 1}}]]
-      (is (= [1 2] (map (comp :model_index_id :result) (sort scoring/compare-score results))))
-      (is (= [1 2] (map (comp :model_index_id :result) (sort scoring/compare-score (reverse results))))))))
+    (let [results [{:score [1], :result {:model "indexed-entity", :id 5, :model_index_id 2}}
+                   {:score [1], :result {:model "indexed-entity", :id 5, :model_index_id 1}}]]
+      (doseq [rows [results (reverse results)]]
+        (is (= [1 2] (map :model_index_id (scoring/top-results rows 2 identity))))))))
 
 (deftest ^:parallel top-results-test
   (let [xf (map identity)
