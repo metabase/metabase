@@ -4,9 +4,9 @@
   A model that has a spec is audited: the writes that a user makes to its rows record rows in the Audit Log. A spec is
   a map of:
 
-  - `:track`, the columns whose values the row of a write stores in its details, an update storing the previous and
-    the new value of those that it changed. It may name `:id`, which no other key lists.
-  - `:track-redacted`, the columns whose change records a row that does not store the value.
+  - `:track`, the columns whose values the row of a write stores in its details, an update also storing the previous
+    and the new value of those that it changed. It may name `:id`, which no other key lists.
+  - `:track-redacted`, the columns whose change records a row that names the column but does not store the value.
   - `:skip`, the columns whose change alone records nothing: usage stats that reads update, and what Metabase works
     out for its own use.
 

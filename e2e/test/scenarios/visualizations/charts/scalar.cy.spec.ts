@@ -357,16 +357,16 @@ describe("scenarios > visualizations > trend chart on dashboards and public ques
       .should("have.focus")
       .then(($link) => {
         const styles = getComputedStyle($link[0]);
-        const brandColor = getComputedStyle(
+        const focusColor = getComputedStyle(
           $link[0].ownerDocument.documentElement,
         )
-          .getPropertyValue("--mb-color-core-brand")
+          .getPropertyValue("--mb-color-input-focus")
           .trim();
 
         expect(styles.outlineStyle).to.equal("solid");
         expect(parseFloat(styles.outlineWidth)).to.be.greaterThan(0);
         expect(Color(styles.outlineColor).hex()).to.equal(
-          Color(brandColor).hex(),
+          Color(focusColor).hex(),
         );
       });
   });

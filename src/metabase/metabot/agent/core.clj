@@ -728,10 +728,12 @@
 
   A `message` goes to the user as assistant text before the final state, and the status is `:reduced` instead when the
   consumer has stopped. Tool results are not rendered in the conversation, so a turn that ends on a terminal error or
-  at the step limit would otherwise show no reply."
+  at the step limit would otherwise show no reply. The text part has `:origin :agent-loop`, so that history replays it
+  after the results of the last step (see [[metabase.metabot.persistence/history]])."
   [{:keys [agent rf iteration] :as loop-state} result reason message]
   (let [result (cond-> result
-                 (and message (not (reduced? result))) (rf {:type :text, :id (str (random-uuid)), :text message}))]
+                 (and message (not (reduced? result)))
+                 (rf {:type :text, :id (str (random-uuid)), :text message, :origin :agent-loop}))]
     (if (reduced? result)
       (assoc loop-state :status :reduced :finish-reason :reduced :result @result)
       (do (if (= reason :length)
