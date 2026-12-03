@@ -68,17 +68,20 @@
         segment-tests k
         {:subject-key   :segment_id
          :subjects      (data-testing.db/segments-by-ids
-                         (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))
+                         (into [] (comp (keep :segment_id) (distinct)) segment-tests))
          :subject-k     :can_write
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/SegmentTest :can_query]
-  "Add whether the current user may run each segment test: they read it and may run its segment, as its `:can_query`
-  says, loading the segments at once."
+  "Add whether the current user may run each segment test, as [[data-testing.models/assoc-can-query]] answers it for the
+  Database of its segment's definition, loading the segments at once."
   [_model k segment-tests]
   (vec (data-testing.models/assoc-can-query
-        segment-tests k :segment_id
-        (data-testing.db/segments-by-ids (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests)))))
+        segment-tests k
+        {:subject-key    :segment_id
+         :subjects       (data-testing.db/segments-by-ids
+                          (into [] (comp (keep :segment_id) (distinct)) segment-tests))
+         :subject->db-id segment-database-id})))
 
 (defmethod mi/can-create? :model/SegmentTest
   [_model instance]
@@ -87,10 +90,10 @@
 (defmethod mi/can-update? :model/SegmentTest
   [instance changes]
   (data-testing.models/can-update-test? instance changes
-                                        {:subject-key  :segment_id
-                                         :load-subject data-testing.db/segment
-                                         :db-id        segment-database-id
-                                         :writable?    (mi/can-write? instance)}))
+                                        {:subject-key    :segment_id
+                                         :load-subject   data-testing.db/segment
+                                         :subject->db-id segment-database-id
+                                         :writable?      (mi/can-write? instance)}))
 
 ;;; -------------------------------------------------- Validation --------------------------------------------------
 

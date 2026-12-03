@@ -20,10 +20,9 @@
 
   (ensure-backend-running!)
 
-  (println "Enabling analytics-dev-mode setting...")
-  (be-dev/nrepl-eval
-   "metabase.audit-app.settings"
-   "(analytics-dev-mode! true)")
+  (when-not (= "true" (be-dev/nrepl-eval "metabase.audit-app.settings" "(analytics-dev-mode)"))
+    (println (c/red "Error: start the backend with MB_ANALYTICS_DEV_MODE=true"))
+    (u/exit 1))
 
   (println "\nTriggering analytics dev setup...")
   (let [result (be-dev/nrepl-eval
@@ -123,11 +122,6 @@
        (format "(delete! :model/Collection :id %s)" collection-id))
       (println (c/green "  ✓ Collection deleted")))
 
-    (println "\nDisabling analytics-dev-mode setting...")
-    (be-dev/nrepl-eval
-     "metabase.audit-app.settings"
-     "(analytics-dev-mode! false)")
-    (println (c/green "  ✓ Setting disabled"))
 
     (println "\nResetting up normal analytics database...")
     (be-dev/nrepl-eval
