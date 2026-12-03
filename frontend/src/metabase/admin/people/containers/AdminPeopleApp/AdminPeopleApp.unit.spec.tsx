@@ -67,7 +67,12 @@ const setup = async (inputSetupOpts?: Partial<SetupOpts>) => {
   );
 };
 
-const setupTenantRoute = async (initialRoute: string) => {
+const setupTenantRoute = async (
+  initialRoute: string,
+  {
+    setupEmbeddingAutoenabled = true,
+  }: { setupEmbeddingAutoenabled?: boolean } = {},
+) => {
   const state = createMockState({
     admin: createMockAdminState({
       app: createMockAdminAppState({
@@ -80,7 +85,7 @@ const setupTenantRoute = async (initialRoute: string) => {
       is_superuser: true,
     }),
     settings: createMockSettingsState({
-      "setup-embedding-autoenabled": true,
+      "setup-embedding-autoenabled": setupEmbeddingAutoenabled,
       "use-tenants": false,
       "token-features": createMockTokenFeatures({
         tenants: false,
@@ -90,8 +95,9 @@ const setupTenantRoute = async (initialRoute: string) => {
 
   const TenantsRouteGuard = createTenantsRouteGuard();
 
-  renderWithProviders(
+  const { router } = renderWithProviders(
     <Route path="/admin/people" element={<AdminPeopleApp />}>
+      <Route index element={<>internal people</>} />
       <Route path="tenants" element={<TenantsRouteGuard />}>
         <Route path="groups" element={<UpsellTenants />} />
         <Route path="people" element={<UpsellTenants />} />
@@ -104,6 +110,8 @@ const setupTenantRoute = async (initialRoute: string) => {
       withRouter: true,
     },
   );
+
+  return { router };
 };
 
 describe("AdminPeopleApp", () => {
@@ -157,13 +165,32 @@ describe("AdminPeopleApp", () => {
         await screen.findByText("Use a multi-tenant user strategy"),
       ).toBeInTheDocument();
     });
+
+    it.each([
+      "/admin/people/tenants",
+      "/admin/people/tenants/groups",
+      "/admin/people/tenants/people",
+    ])(
+      "should send %s back to the internal people page without the tenants feature",
+      async (initialRoute) => {
+        const { router } = await setupTenantRoute(initialRoute, {
+          setupEmbeddingAutoenabled: false,
+        });
+
+        expect(await screen.findByText("internal people")).toBeInTheDocument();
+        expect(router?.location.pathname).toBe("/admin/people");
+        expect(
+          screen.queryByText("Use a multi-tenant user strategy"),
+        ).not.toBeInTheDocument();
+      },
+    );
   });
 
   describe("nudge to pro", () => {
     const nudgeText = /tired of manually managing people/i;
 
-    it("should be visible when user is admin, has 50 active users, and SSO is not available", () => {
-      setup();
+    it("should be visible when user is admin, has 50 active users, and SSO is not available", async () => {
+      await setup();
       expect(screen.getByText(nudgeText)).toBeInTheDocument();
       const link = screen.getByRole("link", { name: /try metabase pro/i });
       expect(link).toBeInTheDocument();
@@ -173,18 +200,18 @@ describe("AdminPeopleApp", () => {
       );
     });
 
-    it("should not be visible with less than 50 users", () => {
-      setup({ activeUsersCount: 10 });
+    it("should not be visible with less than 50 users", async () => {
+      await setup({ activeUsersCount: 10 });
       expect(screen.queryByText(nudgeText)).not.toBeInTheDocument();
     });
 
-    it("should not be visible when user is not admin", () => {
-      setup({ isSuperUser: false });
+    it("should not be visible when user is not admin", async () => {
+      await setup({ isSuperUser: false });
       expect(screen.queryByText(nudgeText)).not.toBeInTheDocument();
     });
 
-    it("should not be visible when SSO is already available", () => {
-      setup({ ssoEnabled: true });
+    it("should not be visible when SSO is already available", async () => {
+      await setup({ ssoEnabled: true });
       expect(screen.queryByText(nudgeText)).not.toBeInTheDocument();
     });
   });

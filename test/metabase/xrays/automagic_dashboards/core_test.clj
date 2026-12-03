@@ -191,8 +191,7 @@
 (deftest ^:parallel source-root-segment-test
   (testing "Demonstrate the stated methods in which ->root computes the source of a :model/Segment"
     (testing "The source of a segment is its underlying table."
-      (mt/with-temp [:model/Segment segment {:table_id   (mt/id :venues)
-                                             :definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
+      (mt/with-temp [:model/Segment segment {:definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
         (let [{:keys [entity source]} (#'magic/->root segment)]
           (is (= entity segment))
           (is (= source (t2/select-one :model/Table :id (mt/id :venues)))))))))
@@ -201,17 +200,18 @@
 
 (defn- test-automagic-analysis
   ([entity card-count] (test-automagic-analysis entity nil card-count))
-  ([entity cell-query card-count]
+  ([entity legacy-cell-query card-count]
    ;; We want to both generate as many cards as we can to catch all aberrations, but also make sure
    ;; that size limiting works.
-   (testing (u/pprint-to-str (list 'automagic-analysis entity {:cell-query cell-query, :show :all}))
-     (automagic-dashboards.test/test-dashboard-is-valid (magic/automagic-analysis entity {:cell-query cell-query, :show :all}) card-count))
-   (when (or (and (not (mi/instance-of? :model/Query entity))
-                  (not (mi/instance-of? :model/Card entity)))
-             (#'magic/table-like? entity))
-     (testing (u/pprint-to-str (list 'automagic-analysis entity {:cell-query cell-query, :show 1}))
-       ;; 1 for the actual card returned + 1 for the visual display card = 2
-       (automagic-dashboards.test/test-dashboard-is-valid (magic/automagic-analysis entity {:cell-query cell-query, :show 1}) 2)))))
+   (let [cell-query (some-> legacy-cell-query automagic-dashboards.test/mbql5-cell-query)]
+     (testing (u/pprint-to-str (list 'automagic-analysis entity {:cell-query cell-query, :show :all}))
+       (automagic-dashboards.test/test-dashboard-is-valid (magic/automagic-analysis entity {:cell-query cell-query, :show :all}) card-count))
+     (when (or (and (not (mi/instance-of? :model/Query entity))
+                    (not (mi/instance-of? :model/Card entity)))
+               (#'magic/table-like? entity))
+       (testing (u/pprint-to-str (list 'automagic-analysis entity {:cell-query cell-query, :show 1}))
+         ;; 1 for the actual card returned + 1 for the visual display card = 2
+         (automagic-dashboards.test/test-dashboard-is-valid (magic/automagic-analysis entity {:cell-query cell-query, :show 1}) 2))))))
 
 ;; These test names were named by staring at them for a while, so they may be misleading
 
@@ -378,6 +378,40 @@
             (automagic-dashboards.test/with-rollback-only-transaction
               (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
               (test-automagic-analysis (t2/select-one :model/Card :id card-id) 6))))))))
+
+(deftest model-joining-on-deselected-column-generates-runnable-cards-test
+  (testing "X-ray of a model whose join column is not selected and that has a custom column only generates queries that run (#46337)"
+    (mt/dataset test-data
+      (let [mp        (mt/metadata-provider)
+            orders    (lib.metadata/table mp (mt/id :orders))
+            people    (lib.metadata/table mp (mt/id :people))
+            user-id   (lib.metadata/field mp (mt/id :orders :user_id))
+            people-id (lib.metadata/field mp (mt/id :people :id))
+            query     (-> (lib/query mp orders)
+                          (lib/join (lib/join-clause people [(lib/= user-id people-id)]))
+                          (lib/with-fields (for [field-name [:id :product_id :subtotal :tax :total :created_at :quantity]]
+                                             (lib.metadata/field mp (mt/id :orders field-name))))
+                          (lib/expression "Tax Rate" (lib// (lib.metadata/field mp (mt/id :orders :tax))
+                                                            (lib.metadata/field mp (mt/id :orders :subtotal)))))]
+        (mt/with-temp [:model/Collection {collection-id :id} {}
+                       :model/Card {model-id :id} {:type            :model
+                                                   :collection_id   collection-id
+                                                   :dataset_query   query
+                                                   :result_metadata (-> query
+                                                                        qp/process-query
+                                                                        (get-in [:data :results_metadata :columns]))}]
+          (let [dashboard (mt/with-test-user :crowberto
+                            (magic/automagic-analysis (t2/select-one :model/Card :id model-id) {}))
+                cards     (into [] (comp (keep :card) (filter :dataset_query)) (:dashcards dashboard))]
+            (is (some #(str/includes? (:name %) "Tax Rate") cards))
+            (doseq [card cards]
+              (is (= :completed
+                     (try
+                       (mt/with-test-user :crowberto
+                         (:status (qp/process-query (lib-be/normalize-query (:dataset_query card)))))
+                       (catch Exception e
+                         (ex-message e))))
+                  (:name card)))))))))
 
 (deftest ensure-field-dimension-bindings-test
   (testing "A very simple card with two plain fields should return the singe assigned dimension for each field."
@@ -610,8 +644,7 @@
                                                                        (result-metadata-for-query
                                                                         source-query))
                                                     :type            :model}]
-            (let [dashboard       (mt/with-test-user :rasta (magic/automagic-analysis card nil))
-                  binned-field-id (mt/id :products :price)]
+            (let [dashboard (mt/with-test-user :rasta (magic/automagic-analysis card nil))]
               (ensure-single-table-sourced (mt/id :products) dashboard)
               ;; Count of records
               ;; Distributions:
@@ -620,16 +653,16 @@
               (is (= 3 (->> dashboard :dashcards (filter :card) count)))
               (ensure-dashboard-sourcing card dashboard)
               ;; This ensures we get a card that does binning on price
-              (is (= binned-field-id
+              (is (= "PRICE"
                      (first
                       (for [dashcard (:dashcards dashboard)
                             :let     [query (get-in dashcard [:card :dataset_query])]
                             :when    query
                             :let     [breakouts (lib/breakouts query)]
-                            id       (match/match-many breakouts
-                                       [:field {:binning &truthy} (id :guard pos-int?)]
-                                       id)]
-                        id)))))))))))
+                            column-name (match/match-many breakouts
+                                          [:field {:binning &truthy} (column-name :guard string?)]
+                                          column-name)]
+                        column-name)))))))))))
 
 (deftest basic-root-model-test-2
   (testing "Simple model with a temporal dimension detected"
@@ -656,20 +689,20 @@
                                                                         source-query))
                                                     :type            :model}]
             (let [dashboard          (mt/with-test-user :rasta (magic/automagic-analysis card nil))
-                  temporal-field-ids (for [dashcard (:dashcards dashboard)
+                  temporal-columns   (for [dashcard (:dashcards dashboard)
                                            :let     [query (get-in dashcard [:card :dataset_query])]
                                            :when    query
                                            :let     [breakouts (lib/breakouts query)]
-                                           id       (match/match-many breakouts
-                                                      [:field {:temporal-unit &truthy} (id :guard pos-int?)]
-                                                      id)]
-                                       id)]
+                                           column-name (match/match-many breakouts
+                                                         [:field {:temporal-unit &truthy} (column-name :guard string?)]
+                                                         column-name)]
+                                       column-name)]
               (ensure-single-table-sourced (mt/id :products) dashboard)
               (ensure-dashboard-sourcing card dashboard)
               ;; We want to produce at least one temporal axis card
-              (is (pos? (count temporal-field-ids)))
+              (is (pos? (count temporal-columns)))
               ;; We only have one temporal field, so ensure that's what's used for the temporal cards
-              (is (every? #{temporal-field-id} temporal-field-ids)))))))))
+              (is (every? #{"CREATED_AT"} temporal-columns)))))))))
 
 (deftest basic-root-model-test-3
   (testing "A simple model with longitude and latitude dimensions should generate a card with a map."
@@ -782,7 +815,6 @@
           measure-definition (-> (lib/query mp venues-table)
                                  (lib/aggregate (lib/sum price-field)))]
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "Total Price"
-                                                      :table_id   (mt/id :venues)
                                                       :definition measure-definition}]
         (let [mp' (lib-be/application-database-metadata-provider (mt/id))
               measure-meta (lib.metadata/measure mp' measure-id)
@@ -806,7 +838,6 @@
           measure-definition (-> (lib/query mp venues-table)
                                  (lib/aggregate (lib/sum price-field)))]
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "Total Price"
-                                                      :table_id   (mt/id :venues)
                                                       :definition measure-definition}]
         (let [mp' (lib-be/application-database-metadata-provider (mt/id))
               measure-meta (lib.metadata/measure mp' measure-id)
@@ -838,14 +869,14 @@
 (deftest test-table-title-test
   (testing "Given the current automagic_dashboards/field/GenericTable.yaml template, produce the expected dashboard title"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Table {table-name :name :as table} {:name "FOO"}]
+      (mt/with-temp [:model/Table {table-name :name :as table} {:name "FOO" :display_name "Foo"}]
         (is (= (format "A look at %s" (u/capitalize-en table-name))
                (:name (mt/with-test-user :rasta (magic/automagic-analysis table nil)))))))))
 
 (deftest test-field-title-test
   (testing "Given the current automagic_dashboards/field/GenericField.yaml template, produce the expected dashboard title"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Field {field-name :name :as field} {:name "TOTAL"}]
+      (mt/with-temp [:model/Field {field-name :name :as field} {:name "TOTAL" :display_name "Total"}]
         (is (= (format "A look at the %s fields" (u/capitalize-en field-name))
                (:name (mt/with-test-user :rasta (magic/automagic-analysis field nil)))))))))
 
@@ -855,8 +886,7 @@
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Segment {table-id    :table_id
                                      segment-name :name
-                                     :as          segment} {:table_id   (mt/id :venues)
-                                                            :definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
+                                     :as          segment} {:definition (mbql5-segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]
         (is (= (format "A look at %s in the %s segment"
                        (u/capitalize-en (t2/select-one-fn :name :model/Table :id table-id))
                        segment-name)
@@ -968,7 +998,7 @@
                                                                 :type     :query
                                                                 :database (mt/id)}}]
         (let [entity     (t2/select-one :model/Card :id card-id)
-              cell-query [:= [:field (mt/id :venues :category_id) nil] 2]]
+              cell-query (automagic-dashboards.test/mbql5-cell-query [:= [:field (mt/id :venues :category_id) nil] 2])]
           (mt/with-test-user :rasta
             (automagic-dashboards.test/with-rollback-only-transaction
               (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id) =
@@ -1095,19 +1125,30 @@
           (is (=? [{:tables [{:table {:id table-id}}]}]
                   (magic/candidate-tables (t2/select-one :model/Database :id db-id)))))))))
 
-(deftest ^:parallel call-count-test
-  (mt/with-temp [:model/Database {db-id :id} {}
-                 :model/Table    {table-id :id} {:db_id db-id}
-                 :model/Field    _ {:table_id table-id}
-                 :model/Field    _ {:table_id table-id}]
-    (mt/with-test-user :rasta
-      (automagic-dashboards.test/with-rollback-only-transaction
-        (let [database (t2/select-one :model/Database :id db-id)]
-          (t2/with-call-count [call-count]
-            (magic/candidate-tables database)
-            ;; 1. load the tables, 2. their permissions in one primed load however many there are, 3. the databases'
-            ;; own grants, which `table-permission-for-user` coalesces in and which loads once per request.
-            (is (<= (call-count) 3))))))))
+(deftest call-count-test
+  (testing "finding the candidate Tables of a Database takes the same number of queries for 2 Tables and for 6"
+    (mt/with-temp [:model/Database database {}]
+      (mt/with-test-user :rasta
+        (automagic-dashboards.test/with-rollback-only-transaction
+          (let [counted (fn [n]
+                          (let [table-ids (t2/insert-returning-pks! :model/Table
+                                                                    (for [i (range n)]
+                                                                      (assoc (mt/with-temp-defaults :model/Table)
+                                                                             :db_id (:id database)
+                                                                             :name (str "T" n "_" i))))]
+                            (t2/insert! :model/Field (for [table-id table-ids
+                                                           field-name ["A" "B"]]
+                                                       (assoc (mt/with-temp-defaults :model/Field)
+                                                              :table_id table-id
+                                                              :name field-name)))
+                            (t2/with-call-count [call-count]
+                              (let [candidates (magic/candidate-tables database)]
+                                [(count (mapcat :tables candidates)) (call-count)]))))
+                _                          (counted 1)
+                [small-tables small-calls] (counted 2)
+                [large-tables large-calls] (counted 6)]
+            (is (= [3 9] [small-tables large-tables]))
+            (is (= small-calls large-calls))))))))
 
 (deftest ^:parallel empty-table-test
   (testing "candidate-tables should work with an empty Table (no Fields)"
@@ -1422,7 +1463,7 @@
     (is (= #{1 2 "TOTAL"}
            (#'magic/singular-cell-dimension-field-ids
             {:database   1
-             :cell-query (lib/normalize
+             :cell-query (automagic-dashboards.test/mbql5-cell-query
                           [:and
                            [:= [:field 1 nil] 5]
                            [:= [:field 2 nil] 6]
@@ -1478,9 +1519,10 @@
                                        :aggregation  [[:avg $tax]]
                                        :breakout     [&Products.products.title]}))
               right                (t2/select-one :model/Table :id (mt/id :orders))
-              cell-query           [:= [:field (mt/id :products :title)
-                                        {:base-type :type/Text :join-alias "Products"}]
-                                    "Intelligent Granite Hat"]
+              cell-query           (automagic-dashboards.test/mbql5-cell-query
+                                    [:= [:field (mt/id :products :title)
+                                         {:base-type :type/Text :join-alias "Products"}]
+                                     "Intelligent Granite Hat"])
               dashboard            (magic/automagic-analysis left {:show         nil
                                                                    :query-filter nil
                                                                    :comparison?  true})
@@ -1528,11 +1570,12 @@
                                                      [:field (mt/id :orders :created_at)
                                                       {:temporal-unit :month}]]}})
               right                (t2/select-one :model/Table :id (mt/id :orders))
-              cell-query           [:and
-                                    [:= [:expression "TestColumn"] 2]
-                                    [:= [:field (mt/id :orders :created_at)
-                                         {:temporal-unit :month}]
-                                     "2019-02-01T00:00:00Z"]]
+              cell-query           (automagic-dashboards.test/mbql5-cell-query
+                                    [:and
+                                     [:= [:expression "TestColumn"] 2]
+                                     [:= [:field (mt/id :orders :created_at)
+                                          {:temporal-unit :month}]
+                                      "2019-02-01T00:00:00Z"]])
               dashboard            (magic/automagic-analysis left {:show         nil
                                                                    :query-filter nil
                                                                    :comparison?  true})
@@ -1636,7 +1679,7 @@
                                                                   :name            "15655"})
          ;; a wrong table_id used to be part of this repro (set by the FE, see #15655); table_id is now always
          ;; derived from the query, so this card gets table_id nil (its source is a native card)
-         :model/Card card {:table_id      (mt/id :orders) ; ignored: cleared since the query has no source table
+         :model/Card card {:table_id      nil
                            :dataset_query {:query    {:source-table (format "card__%s" native-card-id)
                                                       :aggregation  [[:count]]
                                                       :breakout     [[:field "SOURCE" {:base-type :type/Text}]]}
@@ -1657,7 +1700,8 @@
                              {:group-name (get-in dashcard [:visualization_settings :text])
                               :card-name  (get-in dashcard [:card :name])})
                            dashcards)))))
-          (let [cell-query ["=" ["field" "SOURCE" {:base-type "type/Text"}] "Affiliate"]
+          (let [cell-query (automagic-dashboards.test/mbql5-cell-query
+                            ["=" ["field" "SOURCE" {:base-type "type/Text"}] "Affiliate"])
                 {comparison-description :description
                  comparison-dashcards   :dashcards
                  transient_name         :transient_name} (comparison/comparison-dashboard
@@ -1706,7 +1750,8 @@
                                                                  (m/find-first #(= (:name %) "SOURCE")
                                                                                (lib/breakoutable-columns query))))]
                                       (qp.test-util/card-with-source-metadata-for-query query))]
-      (let [cell-query ["=" ["field" "SOURCE" {"base-type" "type/Text"}] "Affiliate"]]
+      (let [cell-query (automagic-dashboards.test/mbql5-cell-query
+                        ["=" ["field" "SOURCE" {"base-type" "type/Text"}] "Affiliate"])]
         (is (= ["Over time"
                 "Number of 15655 per day of the week"
                 "Number of 15655 per hour of the day"

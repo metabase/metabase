@@ -89,7 +89,7 @@
                           :metadata/table
                           #(and
                             (not (false? (:active %)))
-                            (not (#{:hidden :technical :cruft} (:visibility-type %))))
+                            (not (#{:hidden "hidden"} (:data-layer %))))
 
                           :metadata/column
                           (active-column-pred {:include-sensitive? include-sensitive?})
@@ -157,7 +157,8 @@
 (mr/def ::metadata-provider
   "Schema for something that satisfies the [[metabase.lib.metadata.protocols/MetadataProvider]] protocol."
   [:fn
-   {:error/message "Valid MetadataProvider"}
+   {:error/message "Valid MetadataProvider"
+    :json-schema   {:not {}}}
    #'metadata-provider?])
 
 (defn metadata-providerable?

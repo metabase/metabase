@@ -1,22 +1,20 @@
 import { useClipboard, useDisclosure } from "@mantine/hooks";
 import cx from "classnames";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 import { noop } from "underscore";
 
-import {
-  skipToken,
-  useGetAdhocQueryQuery,
-  useGetCardQuery,
-} from "metabase/api";
+import { skipToken, useGetAdhocQueryQuery } from "metabase/api";
 import type { GeneratedCard } from "metabase/api/ai-streaming/schemas";
+import type { MetabotChartRun } from "metabase/api/dataset";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
 import { serializeChartClipboard } from "metabase/common/utils/chart-clipboard";
-import { getSavedChartCardId, markChartSaved } from "metabase/metabot/state";
-import { useDispatch, useSelector } from "metabase/redux";
+import { markChartSaved } from "metabase/metabot/state";
+import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
+import { useDispatch } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import { useNavigate } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -31,16 +29,23 @@ import {
   Tooltip,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { isResourceNotFoundError } from "metabase/utils/errors";
 import Visualization from "metabase/visualizations/components/Visualization";
 import { ErrorView } from "metabase/visualizations/components/Visualization/ErrorView";
 import { getDatasetError, getGenericErrorMessage } from "metabase/viz-core";
-import Question from "metabase-lib/v1/Question";
+import type Question from "metabase-lib/v1/Question";
 import type { DashboardTabId } from "metabase-types/api";
 
 import { useSaveMetabotEntityMutation } from "../../api";
+import { useSavedChartCardId } from "../../hooks";
 
 import S from "./MetabotInlineChart.module.css";
+
+/**
+ * The charts whose query ran since the page loaded. A chart that mounts again,
+ * as after the Metabot sidebar closes and opens, runs its query again; that
+ * run is a rerun.
+ */
+const CHART_RUN_KEYS = new Set<string>();
 
 /**
  * Renders a Metabot-generated `card` entity as a live, read-only chart inline in
@@ -52,41 +57,35 @@ export function MetabotInlineChart({
   value,
   readonly = false,
   conversationId,
+  messageId,
+  isRerun = false,
   size,
 }: {
   value: GeneratedCard;
   readonly?: boolean;
   conversationId: string;
+  /** The external id of the assistant message that holds the chart. */
+  messageId?: string;
+  /** Whether the chart is drawn again, not for the reply that made it. */
+  isRerun?: boolean;
   size: "md" | "lg";
 }) {
   const { id: chartId, title, description, display, query } = value;
   const datasetQuery = query.query;
   const clipboard = useClipboard();
-  const recordedCardId = useSelector((state) =>
-    getSavedChartCardId(state, chartId),
-  );
+  const savedCardId = useSavedChartCardId(chartId);
   const siteUrl = useSetting("site-url");
 
-  const { data: savedCard, error: savedCardError } = useGetCardQuery(
-    recordedCardId != null
-      ? { id: recordedCardId, ignore_error: true }
-      : skipToken,
-  );
-  const isLinkSevered =
-    isResourceNotFoundError(savedCardError) ||
-    (savedCard != null && savedCard.metabot_chart_id !== chartId);
-  const savedCardId = isLinkSevered ? undefined : recordedCardId;
-
+  const buildQuestion = useQuestionFromOptsBuilder();
   const question = useMemo(() => {
-    const base = new Question({
+    const base = buildQuestion({
       dataset_query: datasetQuery,
       visualization_settings: {},
       name: title,
-      description,
-      ...(display != null ? { display, displayIsLocked: true } : {}),
-    });
-    return display != null ? base : base.setDefaultDisplay();
-  }, [datasetQuery, title, description, display]);
+      display: display ?? undefined,
+    }).setDescription(description ?? null);
+    return display != null ? base.lockDisplay() : base.setDefaultDisplay();
+  }, [buildQuestion, datasetQuery, title, description, display]);
 
   const card = useMemo(() => question.card(), [question]);
 
@@ -115,8 +114,21 @@ export function MetabotInlineChart({
 
   const [isRunRequested, { open: requestRun }] = useDisclosure(false);
   const shouldRunQuery = !readonly || isRunRequested;
+  const chartRunKey = `${conversationId}:${messageId ?? ""}:${chartId}`;
+  // Fixed at mount: a later change of the message's state must not start
+  // another run of the query.
+  const [metabotRun] = useState<MetabotChartRun>(() => ({
+    conversation_id: conversationId,
+    message_id: messageId,
+    rerun: isRerun || CHART_RUN_KEYS.has(chartRunKey),
+  }));
+  useEffect(() => {
+    if (shouldRunQuery) {
+      CHART_RUN_KEYS.add(chartRunKey);
+    }
+  }, [shouldRunQuery, chartRunKey]);
   const { data: dataset, error } = useGetAdhocQueryQuery(
-    shouldRunQuery ? datasetQuery : skipToken,
+    shouldRunQuery ? { ...datasetQuery, metabot_run: metabotRun } : skipToken,
   );
 
   const rawSeries = useMemo(

@@ -76,6 +76,48 @@ describe("file-paths.yaml", () => {
     },
   );
 
+  it.each([
+    "frontend/ui-package/package.json",
+    "frontend/fonts/Lato/lato-v16-latin-regular.woff2",
+    "LICENSE-AGPL.txt",
+    "frontend/src/metabase/ui/components/icons/Icon/icons/close.svg",
+  ])(
+    "selects the UI package check without other jobs in frontend.yml for %s",
+    (file) => {
+      expect(matches("ui_package", file)).toBe(true);
+      for (const filter of [
+        "frontend_all",
+        "e2e_all",
+        "custom_viz_all",
+        "ci_scripts",
+      ]) {
+        expect({ filter, matches: matches(filter, file) }).toEqual({
+          filter,
+          matches: false,
+        });
+      }
+    },
+  );
+
+  it("checks the package when only the Mantine core patch changes", () => {
+    const file = "patches/@mantine+core+8.3.18.patch";
+    expect(matches("ui_package", file)).toBe(true);
+    expect(matches("frontend_all", file)).toBe(false);
+  });
+
+  it("checks the package when an included app stylesheet changes", () => {
+    expect(
+      matches(
+        "frontend_all",
+        "frontend/src/metabase/css/core/layout.module.css",
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps unrelated app files out of the UI package filter", () => {
+    expect(matches("ui_package", "frontend/src/metabase/App.tsx")).toBe(false);
+  });
+
   it("treats frontend/lint/OXLINT.md as a documentation-only change", () => {
     expect(matches("frontend_all", "frontend/lint/OXLINT.md")).toBe(false);
     expect(matches("documentation", "frontend/lint/OXLINT.md")).toBe(true);
@@ -139,6 +181,10 @@ describe("file-paths.yaml", () => {
     // The SDK component and host-app suites boot a Metabase instance, so their CI entry points
     // have to build one.
     ".github/workflows/embedding-sdk.yml",
+    "cross-version/test.sh",
+    "cross-version/docker-compose.head.yml",
+    ".github/scripts/build-cross-version-matrix.js",
+    "release/src/cross-version-helpers.ts",
   ])("builds the uberjar for %s", (path) => {
     expect(matches("build_uberjar", path)).toBe(true);
   });
@@ -246,7 +292,7 @@ describe("file-paths.yaml", () => {
     "patches/@loki+browser+0.35.0.patch",
     "frontend/src/metabase/css/index.module.css",
     "frontend/src/metabase/css/core/base.module.css",
-    "resources/frontend_client/app/fonts/Lato/lato-v16-latin-regular.woff2",
+    "frontend/fonts/Lato/lato-v16-latin-regular.woff2",
     "resources/frontend_client/app/assets/img/no_results.svg",
     "frontend/src/metabase/ui/components/icons/Icon/icons/warning.svg",
     "enterprise/frontend/src/metabase-enterprise/google_drive/database-error.svg",
@@ -326,5 +372,36 @@ describe("file-paths.yaml", () => {
         ".clj-kondo/config/modules/cycle-clusters.edn",
       ),
     ).toBe(true);
+  });
+
+  it.each([
+    "bb.edn",
+    "bin/mage",
+    "deps.edn",
+    "mage/src/mage/modules.clj",
+    "mage/test/mage/module_explorer_state_test.js",
+    ".clj-kondo/config/modules/config.edn",
+    ".clj-kondo/ratchets.edn",
+    "src/metabase/queries/core.clj",
+    "resources/migrations/001_update_migrations.yaml",
+    ".github/workflows/backend.yml",
+    ".github/CODEOWNERS",
+  ])("runs the Mage tests when %s changes", (file) => {
+    expect(matches("mage_tests", file)).toBe(true);
+  });
+
+  it.each([
+    "frontend/src/metabase/App.tsx",
+    "docs/README.md",
+    "e2e/test/scenarios/a.cy.spec.ts",
+  ])("skips the Mage tests when only %s changes", (file) => {
+    expect(matches("mage_tests", file)).toBe(false);
+  });
+
+  it.each([
+    ".github/actions/create-backport/kondo-ratchets.sh",
+    ".github/actions/create-backport/create-backport-test.sh",
+  ])("lints and tests %s", (file) => {
+    expect(matches("ci_scripts", file)).toBe(true);
   });
 });

@@ -13,6 +13,7 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.metabot.tools.core :as tools]
@@ -147,6 +148,30 @@
    [:validation-result ::metabot.tools.sql.validation/validation-result]
    [:action-result {:optional true} ::action-result]])
 
+(defn- quoted-snippet-names
+  [snippet-names]
+  (str/join ", " (map quoting/quoted snippet-names)))
+
+(tools/defrecoverable missing-references!
+  "The proposed SQL references a model, question, or snippet that does not exist or that the user cannot read."
+  {:payload [:map {:closed true}
+             [:card-ids [:sequential :int]]
+             [:snippet-names [:sequential :string]]]
+   :quoted  {:snippet-names quoted-snippet-names}}
+  [{:keys [card-ids snippet-names]}]
+  ;; One message for "missing", "on another database" and "not readable", so it does not tell which card exists.
+  {:message  (str/join " " (concat
+                            (when (seq card-ids)
+                              [(str "Card " (str/join ", " card-ids)
+                                    " does not exist, is on another database, or you cannot read it.")])
+                            (when (seq snippet-names)
+                              [(str "Snippet " (quoted-snippet-names snippet-names)
+                                    " does not exist, or you cannot read it.")])
+                            ["No changes were saved."]))
+   :recovery [{:uses #{} :text (str "Use `{{#id}}` only with the ID of a model or question on this database, and "
+                                    "`{{snippet: name}}` only with a snippet that exists. Refer to tables by their "
+                                    "`fully_qualified_name` from the metadata. Then retry.")}]})
+
 (defn validated-sql-action!
   "Return the action result from an operation result, or raise the recoverable error for SQL that failed validation.
 
@@ -158,7 +183,15 @@
       (= :multiple-statements reason)     (multiple-sql-statements! {})
       (= :invalid-template-syntax reason) (invalid-template-syntax! {:error-message error-message
                                                                      :edit?         (boolean edit?)})
+      (= :missing-references reason)      (missing-references!
+                                           {:card-ids      (:missing-card-ids validation-result)
+                                            :snippet-names (:missing-snippet-names validation-result)})
       :else                               (sql-syntax-error! {:dialect dialect :error-message error-message}))))
+
+(def notebook-instead-step
+  "The recovery step after a refusal to write SQL against a database: build the question in the notebook instead."
+  {:uses #{"construct_notebook_query"}
+   :text "Build the question with `construct_notebook_query` instead. Don't write SQL against this database again."})
 
 (defn native-query-access?
   "Whether the current user may write and run native queries against `database-id`.
@@ -169,24 +202,31 @@
        (some? api/*current-user-id*)
        ;; The check the QP makes before it runs SQL. Native permission alone is not enough: the user also needs
        ;; unrestricted data access, and no sandbox on the database from any of their groups.
-       (query-perms/can-run-query? {:database database-id
-                                    :type     :native
-                                    :native   {:query "SELECT 1"}})))
+       (first (query-perms/query-run-answers [{:database database-id
+                                               :type     :native
+                                               :native   {:query "SELECT 1"}}]))))
 
 (defn check-native-query-access!
-  "Throw an unrecoverable error unless the user may write native queries against `database-id`."
+  "Throw an unrecoverable error for the audit database or a user without native query permission on `database-id`."
   [database-id]
+  (when (= audit/audit-db-id database-id)
+    (tools/unrecoverable! ::sql-on-audit-database
+                          {:user-message (tru "Metabase does not run SQL on the Internal Metabase Database, for any user.")}))
   (when-not (native-query-access? database-id)
     (tools/unrecoverable! ::no-native-permission
                           {:user-message (tru "You do not have permission to write SQL queries against this database. Native query permissions are required.")
                            :data {:database-id database-id}})))
 
 (defn query-for-sql-edit!
-  "Return a stored SQL query, checking its ID, native query permission, and format."
+  "Return a stored SQL query, checking its ID, database, native query permission, and format."
   [queries-state query-id]
   (let [available (sort (for [[id query] queries-state :when (metabot.u/extract-sql-content query)] id))
         query (or (get queries-state query-id)
                   (recoverable/unknown-query-id! {:query-id query-id :available available}))]
+    (when-not (:database query)
+      (tools/unrecoverable!
+       ::no-database
+       {:user-message (tru "No database is selected for this query. Select a database and try again.")}))
     (check-native-query-access! (:database query))
     (when-not (metabot.u/extract-sql-content query)
       (not-sql! {:query-id query-id :available available}))
@@ -198,6 +238,13 @@
     (lib-be/normalize-query query)
     (catch Exception _
       nil)))
+
+(defn stored-template-tags
+  "The template tags of the stored native `query`, or nil when it has none or is not a native query."
+  [query]
+  (when-let [normalized (maybe-normalize-query query)]
+    (when (lib/native-only-query? normalized)
+      (not-empty (lib/template-tags normalized)))))
 
 (defn update-query-sql
   "Update a dataset_query map with new SQL content.

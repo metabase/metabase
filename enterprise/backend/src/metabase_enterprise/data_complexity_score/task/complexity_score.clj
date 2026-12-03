@@ -223,7 +223,8 @@
 (task/defjob DataComplexityScoring
   "Compute and publish the Data Complexity Score."
   {:saved-class "metabase_enterprise.data_complexity_score.task.complexity_score.DataComplexityScoring"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (with-scoring-claim! {:cooldown-hours cron-cooldown-hours} run-claim!))
 

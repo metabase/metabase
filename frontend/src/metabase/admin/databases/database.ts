@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import { createAction, createReducer } from "@reduxjs/toolkit";
 
 import { databaseApi } from "metabase/api";
@@ -56,8 +57,8 @@ export const deleteDatabase = function (databaseId: DatabaseId) {
 
       dispatch(DELETE_DATABASE({ databaseId }));
     } catch (error) {
-      console.error("error deleting database", error);
       dispatch(DELETE_DATABASE_FAILED({ databaseId, error }));
+      throw error;
     }
   };
 };

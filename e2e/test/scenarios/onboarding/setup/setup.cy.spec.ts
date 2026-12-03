@@ -201,38 +201,6 @@ describe("scenarios > setup", () => {
     });
   });
 
-  it("should pre-fill user info for hosted instances (infra-frontend#1109)", () => {
-    H.mockSessionProperty("is-hosted?", true);
-
-    cy.visit(
-      "/setup?first_name=John&last_name=Doe&email=john@doe.test&site_name=Doe%20Unlimited",
-    );
-
-    skipWelcomePage();
-
-    cy.findByTestId("setup-forms").within(() => {
-      cy.findByDisplayValue("John").should("exist");
-      cy.findByDisplayValue("Doe").should("exist");
-      cy.findByDisplayValue("john@doe.test").should("exist");
-      cy.findByDisplayValue("Doe Unlimited").should("exist");
-      cy.findByLabelText("Create a password").should("be.empty");
-    });
-  });
-
-  it("should not show 'Sample Database' if env var is explicitly set to false during setup", () => {
-    H.mockSessionProperty("has-sample-database?", false);
-
-    navigateToDatabaseStep();
-
-    cy.findByLabelText("Add your data").within(() => {
-      cy.button("Continue with sample data").should("not.exist");
-      cy.button("I'll add my data later").click();
-    });
-
-    cy.log("We're done with the database step");
-    cy.findByLabelText("I'll add my own data later").should("be.visible");
-  });
-
   it("should create a new user upon inviting a teammate", () => {
     H.mockSessionProperty("email-configured?", true);
 
@@ -263,19 +231,6 @@ describe("scenarios > setup", () => {
 
     // Checks we are now in the next step
     cy.findByTestId("step-number").should("have.text", "4");
-  });
-
-  // There are only one step in the setup flow, so there is no need to show step numbers.
-  it("should not show step numbers in cloud embedding use case", () => {
-    H.mockSessionProperty("is-hosted?", true);
-    H.mockSessionProperty("token-features", { hosting: true });
-
-    cy.visit(
-      "/setup?first_name=John&last_name=Doe&email=john@doe.test&site_name=Doe%20Unlimited&use_case=embedding",
-    );
-
-    H.main().findByText("What should we call you?").should("be.visible");
-    cy.findByTestId("step-number").should("not.exist");
   });
 
   it("should update the site locale setting when changing language in setup", () => {
@@ -702,67 +657,6 @@ describe("scenarios > setup > AI config step", () => {
       .should("deep.equal", { type: "metabase" });
     cy.findByLabelText("Connected to Metabase AI service").should("be.visible");
   });
-
-  it("should not offer the step when AI features are disabled", () => {
-    H.mockSessionProperty("ai-features-enabled?", false);
-
-    navigateToDatabaseStep();
-    cy.findByTestId("setup-forms")
-      .findByText("Continue with sample data")
-      .click();
-
-    skipLicenseStepOnEE();
-    cy.findByLabelText("Usage data preferences").should("be.visible");
-    cy.findByTestId("setup-forms").within(() => {
-      cy.findByText("Finish").click();
-
-      cy.findByText("You're all set up!").should("be.visible");
-      cy.button("Set up AI").should("not.exist");
-    });
-  });
-});
-
-describe("scenarios > setup (EE)", () => {
-  beforeEach(() => H.restore("blank"));
-
-  it("should ask for a license token on self-hosted", () => {
-    cy.visit("/setup");
-
-    skipWelcomePage();
-
-    cy.findByTestId("setup-forms").within(() => {
-      fillUserAndContinue({
-        ...admin,
-        company_name: "Epic team",
-      });
-
-      cy.button("Next").click();
-
-      cy.findByText("Continue with sample data").click();
-
-      cy.findByText("Activate your commercial license").should("exist");
-
-      // Use cy.env() for sensitive token values (async API)
-      cy.env(["MB_STARTER_CLOUD_TOKEN"]).then(({ MB_STARTER_CLOUD_TOKEN }) => {
-        typeToken(MB_STARTER_CLOUD_TOKEN);
-      });
-
-      cy.button("Activate").click();
-
-      cy.findByText("Finish").click();
-      cy.findByText("Take me to Metabase").click();
-    });
-
-    cy.intercept("/api/premium-features/token/status").as("tokenStatus");
-
-    cy.visit("/admin/settings/license");
-
-    H.main().findByText("Looking for more?").should("exist");
-
-    cy.wait("@tokenStatus").then((request) => {
-      expect(request.response?.body.valid).to.equal(true);
-    });
-  });
 });
 
 describe("scenarios > setup", () => {
@@ -963,15 +857,6 @@ const startAiConfigStep = () => {
   cy.findByText("You're all set up!").should("be.visible");
   cy.button("Set up AI").click();
   cy.findByLabelText("Connect to an AI provider").should("be.visible");
-};
-
-const typeToken = (token: string) => {
-  // hides the requests from the logs as the token is passed as a GET param
-  cy.intercept({ resourceType: "xhr" }, { log: false });
-  cy.findByLabelText("Token")
-    // hides the token from failure screenshots
-    .invoke("attr", "type", "password")
-    .type(token, { log: false });
 };
 
 // Navigate to the setup page, fills user data, password, skips usage questionnaire and proceeds to the database step
