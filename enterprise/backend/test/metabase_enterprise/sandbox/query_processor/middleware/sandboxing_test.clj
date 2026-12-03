@@ -1503,9 +1503,11 @@
 (deftest model-metadata-lib-names-do-not-move-values-under-column-sandbox-test
   (testing (str "Lib name keys in a model's saved metadata that disagree with its query do not put another column's "
                 "values under a column that a column sandbox hides")
-    (met/with-gtaps! {:gtaps      {:venues {:query (mt/mbql-query venues
-                                                     {:fields   [$id $name $category_id $longitude]
-                                                      :order-by [[:asc $id]]})}}
+    (met/with-gtaps! {:gtaps      {:venues {:query (let [mp    (mt/metadata-provider)
+                                                         field #(lib.metadata/field mp (mt/id :venues %))]
+                                                     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                         (lib/with-fields (map field [:id :name :category_id :longitude]))
+                                                         (lib/order-by (field :id))))}}
                       :attributes {}}
       (let [mp          (mt/metadata-provider)
             model-query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))

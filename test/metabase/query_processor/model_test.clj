@@ -195,7 +195,7 @@
             (= (:name col) col-name) (merge forged)))
         cols))
 
-(deftest model-metadata-lib-names-disagree-with-query-test
+(deftest ^:parallel model-metadata-lib-names-disagree-with-query-test
   (testing "Lib name keys in a model's saved metadata that disagree with its query do not move values between columns"
     (let [mp          (mt/metadata-provider)
           model-query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
@@ -254,9 +254,10 @@
   [driver query]
   (let [{sql :query, params :params} (driver/with-driver driver
                                        (qp.compile/compile query))]
-    (mt/rows (qp/process-query {:database (mt/id), :type :native, :native {:query sql, :params params}}))))
+    (mt/rows (qp/process-query (cond-> (lib/native-query (mt/metadata-provider) sql)
+                                 (seq params) (assoc-in [:stages 0 :params] params))))))
 
-(deftest model-metadata-lib-names-on-every-compilation-path-test
+(deftest ^:parallel model-metadata-lib-names-on-every-compilation-path-test
   (testing "Lib name keys in a model's saved metadata do not move values between columns, whether stages compile to
             subselects or to CTEs"
     (let [mp          (mt/metadata-provider)
