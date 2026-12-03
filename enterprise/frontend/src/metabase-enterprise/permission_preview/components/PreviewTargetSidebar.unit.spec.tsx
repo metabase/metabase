@@ -38,12 +38,6 @@ const USERS = [
     email: "ada@example.com",
     is_superuser: true,
   }),
-  createMockUser({
-    id: 5,
-    common_name: "Gone Person",
-    email: "gone@example.com",
-    is_active: false,
-  }),
 ];
 
 interface SetupOpts {
@@ -72,7 +66,7 @@ function setup({ users = USERS, selectedUserId }: SetupOpts = {}) {
 }
 
 describe("PreviewTargetSidebar", () => {
-  it("asks for every user and lists those who can be previewed under their headings, with their emails, never admins, deactivated users or tenant users who can't sign in", async () => {
+  it("asks for every user and lists those who can be previewed under their headings, with their emails, never admins or tenant users who can't sign in", async () => {
     setup({
       users: [
         ...USERS,
@@ -92,11 +86,11 @@ describe("PreviewTargetSidebar", () => {
     expect(screen.getByText("Tina Tenant")).toBeInTheDocument();
     expect(screen.getByText("Acme · tina@acme.example")).toBeInTheDocument();
     expect(screen.queryByText("Ada Admin")).not.toBeInTheDocument();
-    expect(screen.queryByText("Gone Person")).not.toBeInTheDocument();
     expect(screen.queryByText("Lost Tenant")).not.toBeInTheDocument();
-    expect(fetchMock.callHistory.lastCall("path:/api/user")?.url).toContain(
-      "tenancy=all",
-    );
+    const userListUrl = fetchMock.callHistory.lastCall("path:/api/user")?.url;
+    expect(userListUrl).toContain("tenancy=all");
+    // The server leaves deactivated users out unless it's asked for them.
+    expect(userListUrl).not.toMatch(/status=|include_deactivated=/);
   });
 
   it("marks and scrolls to the selected person, and picks another with the keyboard", async () => {
