@@ -122,16 +122,16 @@
       (let [tests #(t2/select :model/CardTest :card_id card-id)
             runs  #(t2/count :model/DataTestRun :test_type "card" :test_id test-id)
             before (tests)]
-        (testing "premise: card has no query"
+        (testing "premise: the card has no query"
           (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id))))
-        (testing "admin may not create, run or edit inputs of test of it: its query names no database"
+        (testing "an admin may not create a test of it, run one, or edit its inputs: its query names no database"
           (mt/user-http-request :crowberto :post 403 "ee/card-test" (body card-id))
           (let [runs-before (runs)]
             (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))
             (is (= runs-before (runs))))
           (mt/user-http-request :crowberto :put 403 (str "ee/card-test/" test-id)
                                 {:inputs [(assoc (first inputs) :rows [{"ID" 2 "NAME" "def"}])]})
-          (testing "and refused requests created and changed no test"
+          (testing "and the refused requests created and changed no test"
             (is (= before (tests)))))))))
 
 (deftest archived-card-with-no-query-refusals-test
@@ -141,15 +141,15 @@
       (let [path  (str "ee/card-test/" test-id)
             tests #(t2/select :model/CardTest :card_id card-id)
             before (tests)]
-        (testing "premise: card is archived and has no query"
+        (testing "premise: the card is archived and has no query"
           (is (=? {:archived true :dataset_query {}} (t2/select-one :model/Card :id card-id))))
-        (testing "create and edit of inputs are forbidden: its query names no database"
+        (testing "creating a test and editing its inputs are forbidden: the query names no database"
           (mt/user-http-request :crowberto :post 403 "ee/card-test" (body card-id))
           (mt/user-http-request :crowberto :put 403 path {:inputs [(assoc (first inputs) :rows [{"ID" 2 "NAME" "def"}])]}))
-        (testing "edit of name is refused for having no query"
+        (testing "an edit of the name is refused because the card has no query"
           (is (=? {:error-code "card-test.uncompilable-subject"}
                   (mt/user-http-request :crowberto :put 422 path {:name "Renamed"}))))
-        (testing "refused requests created and changed no test"
+        (testing "the refused requests created and changed no test"
           (is (= before (tests))))))))
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
@@ -318,15 +318,15 @@
             (try
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder}
-                (testing "premise: user may run card itself"
+                (testing "premise: the user may run the card itself"
                   (is (true? (mt/with-current-user (mt/user->id :rasta)
                                (mi/can-query? (t2/hydrate (t2/select-one :model/Card :id card-id) :can_query))))))
-                (testing "without native queries on card's database, run is refused and records no run"
+                (testing "without native queries on the card's database, the run is refused and records no run"
                   (let [before (runs)]
                     (is (= "You don't have permissions to do that."
                            (mt/user-http-request :rasta :post 403 path)))
                     (is (= before (runs))))))
-              (testing "control: with native queries, same user runs it and run is recorded"
+              (testing "control: with native queries, the same user runs it and the run is recorded"
                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                               :perms/create-queries :query-builder-and-native}
                   (let [before (runs)]

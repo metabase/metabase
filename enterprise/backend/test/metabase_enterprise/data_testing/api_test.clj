@@ -315,12 +315,12 @@
                                                                       :perms/create-queries :query-builder-and-native}
           (mt/with-db-perms-for-group! (perms-group/all-users) other-db {:perms/view-data      :unrestricted
                                                                          :perms/create-queries :query-builder}
-            (testing "premise: analyst may edit test and run other transform"
+            (testing "premise: the analyst may edit the test and run the other transform"
               (mt/with-current-user (mt/user->id :lucky)
                 (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/TransformTest :id test-id)
                                                                :can_write)))))
                 (is (true? (boolean (mi/can-query? (t2/hydrate other-transform :can_query)))))))
-            (testing "PUT moving test to transform on database without native queries is refused"
+            (testing "a PUT that moves the test to a transform on a database without native queries is refused"
               (mt/user-http-request :lucky :put 403 (str "ee/transform-test/" test-id)
                                     {:transform_id (:id other-transform)})
               (is (= transform-id (t2/select-one-fn :transform_id :model/TransformTest :id test-id))))))))))
@@ -349,7 +349,7 @@
                                                                             :perms/create-queries :query-builder}
                 (is (some #{test-id} (map :id (mt/user-http-request :lucky :get 200 "ee/transform-test"))))
                 (mt/user-http-request :lucky :get 200 path)
-                (testing "but not run them without native access to source database"
+                (testing "but may not run them without native access to the source database"
                   (let [runs-before (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)]
                     (mt/user-http-request :lucky :post 403 (str path "/run"))
                     (is (= runs-before (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)))))))

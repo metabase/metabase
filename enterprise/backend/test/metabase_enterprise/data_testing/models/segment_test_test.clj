@@ -141,11 +141,11 @@
     (is (= (allowed) (permissions-of-lucky! :blocked :no false))))
   (testing "a user who may read the segment and write native queries: read, run and create"
     (is (= (allowed :read :read-pk :run :create) (permissions-of-lucky! :unrestricted :query-builder-and-native false))))
-  (testing "segment reader without native queries: read only"
+  (testing "a reader of the segment without native queries: read only"
     (is (= (allowed :read :read-pk) (permissions-of-lucky! :unrestricted :query-builder false))))
   (testing "a data analyst who may edit the segment and write native queries: everything"
     (is (= (allowed :read :read-pk :run :create :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder-and-native true))))
-  (testing "data analyst who may edit segment, without native queries: everything but run and create"
+  (testing "a data analyst who may edit the segment, without native queries: everything but run and create"
     (is (= (allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
 
 (deftest moving-a-segment-test-to-a-missing-segment-is-refused-test
@@ -191,7 +191,7 @@
                       (is (false? (boolean (mi/can-create? :model/SegmentTest {:segment_id other-id})))))
                     (testing "control: the analyst may rename the test of the first segment"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:name "renamed"})))))
-                    (testing "analyst without native queries on other segment's database cannot move test there"
+                    (testing "an analyst without native queries on the other segment's database cannot move the test there"
                       (is (false? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:segment_id other-id})))))
                     (testing "a test can move away from a segment whose database the analyst has no native queries on"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:segment_id writable-id})))))

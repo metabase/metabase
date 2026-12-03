@@ -203,12 +203,12 @@
           (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (try
-              (testing "control: with native queries on card's database, member runs"
+              (testing "control: with native queries on the card's database, the member runs"
                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                               :perms/create-queries :query-builder-and-native}
                   (is (=? {:members [{:status "passed"}]}
                           (mt/user-http-request :lucky :post 200 (run-path suite-id))))))
-              (testing "without native queries on card's database, member is forbidden and not run"
+              (testing "without native queries on the card's database, the member is forbidden and not run"
                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                               :perms/create-queries :query-builder}
                   (let [runs-before (t2/count :model/DataTestRun :test_type "card" :test_id test-id)]

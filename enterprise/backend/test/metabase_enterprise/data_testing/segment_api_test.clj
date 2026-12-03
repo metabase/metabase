@@ -126,14 +126,14 @@
       (let [tests  #(t2/select :model/SegmentTest :segment_id segment-id)
             runs   #(t2/count :model/DataTestRun :test_type "segment" :test_id test-id)
             before (tests)]
-        (testing "admin may not create, run or edit inputs of test of it: its definition names no database"
+        (testing "an admin may not create a test of it, run one, or edit its inputs: its definition names no database"
           (mt/user-http-request :crowberto :post 403 "ee/segment-test" (body segment-id))
           (let [runs-before (runs)]
             (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" test-id "/run"))
             (is (= runs-before (runs))))
           (mt/user-http-request :crowberto :put 403 (str "ee/segment-test/" test-id)
                                 {:inputs [(assoc (first data-testing.test-util/google-segment-inputs) :rows [{"ID" 3 "SOURCE" "Google"}])]})
-          (testing "and refused requests created and changed no test"
+          (testing "and the refused requests created and changed no test"
             (is (= before (tests)))))))))
 
 (deftest a-test-of-a-segment-with-no-table-to-read-is-refused-test
@@ -293,7 +293,7 @@
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder}
               (mt/with-data-analyst-role! (mt/user->id :lucky)
-                (testing "no native queries on segment's database: 403 on create and on run"
+                (testing "no native queries on the segment's database: 403 on create and on run"
                   (let [before (segment-tests-state)]
                     (mt/user-http-request :lucky :post 403 "ee/segment-test" (body segment-id))
                     (is (= before (segment-tests-state))))

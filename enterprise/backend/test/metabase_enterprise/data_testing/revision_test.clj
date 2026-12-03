@@ -411,7 +411,7 @@
 
 (deftest card-test-revert-without-native-queries-is-refused-test
   (mt/with-premium-features #{:transforms-testing}
-    (testing "user without native queries on card's database may not revert card test to another card"
+    (testing "a user without native queries on the card's database may not revert a card test to another card"
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
           (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
@@ -424,7 +424,7 @@
                 (let [{card-test-id :id} (card-test! (assoc revertible :card_id old-card))]
                   (data-testing.models.card-test/update-card-tests! [{:id card-test-id :card_id new-card}])
                   (let [creation (last (revisions/revisions :model/CardTest card-test-id))]
-                    (testing "premise: rasta may edit test as it is now"
+                    (testing "premise: rasta may edit the test as it is now"
                       (mt/with-current-user (mt/user->id :rasta)
                         (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/CardTest :id card-test-id)
                                                                        :can_write)))))))

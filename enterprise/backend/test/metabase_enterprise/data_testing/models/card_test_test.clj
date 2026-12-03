@@ -197,7 +197,7 @@
                  :model/CardTest card-test     {:card_id card-id}]
     (testing "premise: the card has no query"
       (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id))))
-    (testing "admin may write but not run or create it: its query names no database"
+    (testing "an admin may write the test but not run it or create one: its query names no database"
       (mt/with-current-user (mt/user->id :crowberto)
         (is (= {:run false :create false :write true}
                {:run    (boolean (mi/can-query? (t2/hydrate card-test :can_query)))
