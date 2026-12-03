@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import {
   skipToken,
@@ -10,6 +10,7 @@ import {
 import {
   Box,
   Button,
+  Ellipsified,
   Flex,
   Icon,
   Popover,
@@ -117,6 +118,9 @@ function AttributeChip({ attribute, value, onApply }: AttributeChipProps) {
     onApply(draft.trim());
   }
 
+  const nameAndValue = c("{0} is a user attribute's name, {1} is its value")
+    .t`${attribute.name}: ${value ?? t`No value`}`;
+
   return (
     <Popover
       opened={isOpen}
@@ -129,19 +133,24 @@ function AttributeChip({ attribute, value, onApply }: AttributeChipProps) {
           className={S.chip}
           aria-expanded={isOpen}
           aria-haspopup="dialog"
+          aria-label={nameAndValue}
           onClick={toggle}
         >
-          <Text component="span" fw="bold" c="text-primary">
-            {attribute.name}
-          </Text>{" "}
-          <Text
-            component="span"
-            ml="xxs"
-            c={value ? "text-primary" : "text-secondary"}
-          >
-            {value ?? t`No value`}
-          </Text>
+          <Ellipsified tooltip={nameAndValue}>
+            <Text component="span" fw="bold" c="text-primary">
+              {c("{0} is a user attribute's name, shown before its value")
+                .t`${attribute.name}:`}
+            </Text>
+            <Text
+              component="span"
+              ml="xxs"
+              c={value ? "text-primary" : "text-secondary"}
+            >
+              {value ?? t`No value`}
+            </Text>
+          </Ellipsified>
           <Icon
+            className={S.chevron}
             name="chevrondown"
             size={12}
             ml="sm"

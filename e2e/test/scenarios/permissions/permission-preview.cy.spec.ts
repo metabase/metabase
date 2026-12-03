@@ -163,13 +163,13 @@ describe("scenarios > admin > permissions > preview access", () => {
 
     cy.get("@questionId").then((id) => openInAddressBox(`/question/${id}`));
 
-    cy.findByRole("button", { name: "user_id No value" }).click();
+    cy.findByRole("button", { name: "user_id: No value" }).click();
     cy.findByRole("textbox", { name: "user_id" }).type("1{enter}");
 
     cy.wait("@startPreview")
       .its("request.body.attributes")
       .should("deep.equal", { user_id: "1" });
-    cy.findByRole("button", { name: "user_id 1" }).should("be.visible");
+    cy.findByRole("button", { name: "user_id: 1" }).should("be.visible");
     cy.get("@questionId").then((id) => {
       previewFrameBody(`question/${id}`, "collection")
         .findByTestId("scalar-value")
