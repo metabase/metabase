@@ -636,8 +636,6 @@
          (some #(when (= tool-name (:name %)) (:inputSchema %))))))
 
 (deftest tools-list-input-schemas-follow-the-client-test
-  ;; Copilot Studio asks the user for every required argument it can't fill and truncates an input schema at a type
-  ;; array, while OpenAI's strict tool rules need every argument listed.
   (v2.tu/do-with-bearer-token!
    v2.tu/all-scopes
    (fn [auth]
@@ -649,7 +647,7 @@
              (is (=? {:required   ["id"]
                       :properties {:row_limit {:type "integer"}}}
                      (listed-input-schema auth client-name "run_saved_question"))))))
-       (testing "Copilot Studio's agents are sent a `query` without a type array, at which they truncate the schema"
+       (testing "Copilot Studio clients receive an object type for `query`"
          (doseq [client-name copilot-studio-clients]
            (testing client-name
              (is (=? {:properties {:query {:type "object"}}}
