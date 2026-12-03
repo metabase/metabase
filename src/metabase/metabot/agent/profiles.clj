@@ -18,6 +18,7 @@
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.explorations :as tools.explorations]
    [metabase.metabot.tools.legacy :as tools.legacy]
+   [metabase.premium-features.core :as premium-features]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -86,6 +87,8 @@
   - :required-permission - Optional Metabot permission (one of `metabase.metabot.scope/perm-types`) that must be
     `:yes`, next to `:permission/metabot`, for a user to use the profile (see [[check-profile-access!]]). The agent
     loop also tracks each turn under it.
+  - :required-feature - Optional token feature. Without it, the instance refuses the profile as an unknown one
+    (see [[profile-available?]]).
 
   Tool vars are validated at registration time to ensure they have required metadata; any
   `:always-on-skills` are validated to refer to registered skills, and any `:terminal-tools` to
@@ -102,7 +105,8 @@
                [:terminal-tools {:optional true} [:set :string]]
                [:system-prompt-context {:optional true} [:fn ifn?]]
                [:superusers-only? {:optional true} :boolean]
-               [:required-permission {:optional true} (into [:enum] scope/perm-types)]]]
+               [:required-permission {:optional true} (into [:enum] scope/perm-types)]
+               [:required-feature {:optional true} :keyword]]]
   (let [tool-vars     (:tools profile)
         ;; The declaration, not the var's metadata: a converted tool is a record held by a var and
         ;; carries no `:tool-name` meta, so reading meta made every converted tool in a profile
@@ -375,11 +379,15 @@
 
 (defn profile-available?
   "Whether `profile-id` is registered and may run on this instance.
-  An eval-only profile may run only where `metabot-eval-profiles-enabled?` is set."
+  An eval-only profile may run only where `metabot-eval-profiles-enabled?` is set, and a profile with a
+  `:required-feature` only where the token has that feature."
   [profile-id]
   (and (profile-registered? profile-id)
        (or (not (contains? eval-profile-ids profile-id))
-           (metabot.settings/metabot-eval-profiles-enabled?))))
+           (metabot.settings/metabot-eval-profiles-enabled?))
+       (if-let [feature (get-in @*profiles [profile-id :required-feature])]
+         (premium-features/has-feature? feature)
+         true)))
 
 (mu/defn check-profile-access! :- :nil
   "Throw when the current user cannot use the profile `profile-id` with the Metabot permissions `perms`:
