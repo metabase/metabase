@@ -17,8 +17,10 @@
    [metabase.util.i18n :refer [tru trun]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr])
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms])
   (:import
+   (java.time OffsetDateTime)
    (javax.mail AuthenticationFailedException)))
 
 (set! *warn-on-reflection* true)
@@ -188,7 +190,8 @@
 (mu/defn items :- [:sequential {:min 1} ::security-center.schema/health-check-item]
   "Per configured channel, the item of `stored`, the last [[refresh]] result (nil before the first one) taken at
   `checked-at`, and a failing item when open advisories couldn't be delivered through it."
-  [stored :- [:maybe ::stored] checked-at]
+  [stored     :- [:maybe ::stored]
+   checked-at :- [:maybe (ms/InstanceOfClass OffsetDateTime)]]
   (if-let [channels (seq (configured-channels))]
     (let [undelivered (undelivered-counts)]
       (vec (for [{:keys [channel] :as c} channels
