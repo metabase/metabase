@@ -262,7 +262,9 @@
                   (when (and (quoted-token-types token-type)
                              (>= (- (long end) (long start)) (+ (count text) 2)))
                     [start end])))
-          (ast/tokenize sql dialect))
+          ;; For a nil dialect the tokenizer throws on a literal that holds a space. The empty name is the same
+          ;; dialect.
+          (ast/tokenize sql (or dialect "")))
     (catch Exception _
       [])))
 
@@ -471,16 +473,31 @@
                                        (recur (long end))
                                        false)))))))
 
+(def ^:private nested-comment-pattern
+  "A `/*` with another `/*` before the next `*/`. The match is the first `/*`."
+  #"(?s)/\*(?=(?:(?!\*/).)*?/\*)")
+
+(defn- nested-comment?
+  "Whether `sql` holds a `/* ... */` comment that holds a `/*`. For `\"postgres\"` the comment is looked for as
+  Postgres reads `sql`, with `standard_conforming_strings` on and with it off. For any other dialect, any `/*` outside
+  the string literals and quoted names sqlglot reads starts a comment, and the comment holds a `/*` when one comes
+  before the next `*/`. A `/*` in a line comment starts a comment too. Port of `_nested_comment`."
+  [dialect ^String sql]
+  (if (= dialect "postgres")
+    (or (postgres-nested-comment? sql true) (postgres-nested-comment? sql false))
+    ;; sqlglot's reading of a comment that holds a `/*` does not make the spans wrong for this: before the first such
+    ;; comment every comment ends at its first `*/`, for sqlglot and for the database, whether or not either nests.
+    (boolean (and (re-find nested-comment-pattern sql)
+                  (outside? nested-comment-pattern sql (quoted-spans sql dialect))))))
+
 (defn ambiguous-comment
   "The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some database
-  read differently, else nil. The forms are those of [[comment-form]] for `dialect`, and for `\"postgres\"` also
-  `\"nested-comment\"`: a `/* ... */` comment that holds a `/*`. Postgres nests comments, and sqlglot does not end
-  every such comment where Postgres does. The comment is looked for as Postgres reads `sql`, with
-  `standard_conforming_strings` on and with it off. Port of `ambiguous_comment`."
+  read differently, else nil. The forms are those of [[comment-form]] for `dialect`, and in every dialect
+  `\"nested-comment\"`: a `/* ... */` comment that holds a `/*` ([[nested-comment?]]). Some databases nest comments,
+  and sqlglot does not end every such comment where they do. Port of `ambiguous_comment`."
   [dialect ^String sql]
   (or (comment-form dialect sql false)
-      (when (and (= dialect "postgres")
-                 (or (postgres-nested-comment? sql true) (postgres-nested-comment? sql false)))
+      (when (nested-comment? dialect sql)
         "nested-comment")))
 
 (defn- unbracketed

@@ -2350,16 +2350,29 @@ def _ambiguous_comment(sql: str, dialect: str, in_quotes: bool = False):
     return None
 
 
+# A `/*` with another `/*` before the next `*/`. The match is the first `/*`.
+_NESTED_COMMENT = re.compile(r"/\*(?=(?:(?!\*/).)*?/\*)", re.DOTALL)
+
+
+def _nested_comment(sql: str, dialect: str) -> bool:
+    """Whether `sql` holds a `/* ... */` comment that holds a `/*`. For "postgres" the comment is looked for as
+    Postgres reads `sql`, with `standard_conforming_strings` on and with it off. For any other dialect, any `/*`
+    outside the string literals and quoted names sqlglot reads starts a comment, and the comment holds a `/*` when
+    one comes before the next `*/`. A `/*` in a line comment starts a comment too."""
+    if dialect == "postgres":
+        return _postgres_nested_comment(sql, True) or _postgres_nested_comment(sql, False)
+    # sqlglot's reading of a comment that holds a `/*` does not make the spans wrong for this: before the first such
+    # comment every comment ends at its first `*/`, for sqlglot and for the database, whether or not either nests.
+    return _NESTED_COMMENT.search(sql) is not None and _outside(_NESTED_COMMENT, sql, _quoted_spans(sql, dialect))
+
+
 def ambiguous_comment(sql: str, dialect: str = None) -> str:
     """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some
-    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`, and for
-    "postgres" also "nested-comment": a `/* ... */` comment that holds a `/*`. Postgres nests comments, and sqlglot
-    does not end every such comment where Postgres does. The comment is looked for as Postgres reads `sql`, with
-    `standard_conforming_strings` on and with it off."""
+    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`, and in
+    every dialect "nested-comment": a `/* ... */` comment that holds a `/*` (`_nested_comment`). Some databases nest
+    comments, and sqlglot does not end every such comment where they do."""
     form = _ambiguous_comment(sql, dialect)
-    if form is None and dialect == "postgres" and (
-        _postgres_nested_comment(sql, True) or _postgres_nested_comment(sql, False)
-    ):
+    if form is None and _nested_comment(sql, dialect):
         form = "nested-comment"
     return json.dumps(form)
 

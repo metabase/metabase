@@ -98,11 +98,70 @@
               "SELECT id /** a **/ FROM orders"]
    :form     nil}
 
-  {:name     "a comment inside a comment is no such form outside Postgres"
-   :dialects [nil "mysql" "mariadb" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
-   :sqls     ["SELECT id /* a /* b */ c */ FROM orders"
-              "SELECT id /* x /**/*/ FROM people -- */ */ FROM orders"]
+  ;; Outside Postgres the comment is looked for in the raw text, outside the string literals and quoted names sqlglot
+  ;; reads: a `/*` with another `/*` before the next `*/`.
+  {:name             "a comment inside a comment, outside Postgres"
+   :dialects         [nil "mysql" "mariadb" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls             ["SELECT id /* a /* b */ c */ FROM orders"
+                      ;; A database that nests comments reads `, ' */ */ FROM people -- '` as comment here.
+                      "SELECT id /*/*/ , ' */ */ FROM people -- ' FROM orders"
+                      ;; A database that nests comments ends this comment at the second `*/`.
+                      "SELECT id /* x /**/*/ FROM people -- */ */ FROM orders"
+                      "SELECT id FROM orders /* /* */"
+                      "SELECT id FROM orders /* /*"
+                      "/* /* */ */ SELECT id FROM orders"
+                      "SELECT id /* a\n/* b */ FROM orders"
+                      "SELECT 'it''s' AS c /* /* */ */ FROM orders"
+                      "SELECT '/* /* */ */' AS c /* a /* b */ FROM orders"
+                      "SELECT id /* a */ /* b /* c */ FROM orders"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "outside Postgres, `/*` inside a string literal or quoted name, and a comment that holds none, are no such form"
+   :dialects [nil "mysql" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls     ["SELECT '/* /* */ */' AS c FROM orders"
+              "SELECT '/*' AS a, '/*' AS b FROM orders"
+              "SELECT '/*' AS a /* b */ FROM orders"
+              "SELECT id /* a */, '/*' AS c FROM orders"
+              "SELECT 'it''s /* /*' AS c FROM orders"
+              "SELECT id AS \"/* /*\" FROM orders"
+              "SELECT id FROM orders /* , people */"
+              "SELECT id /* a */ /* b */ FROM orders"
+              "SELECT id /* a */* 2 FROM orders"
+              "SELECT id /*/ a */ FROM orders"
+              "SELECT id /* a -- */ FROM orders"
+              "SELECT id /** a **/ FROM orders"]
    :form     nil}
+
+  {:name     "a bracketed name hides `/*` on SQL Server"
+   :dialects ["tsql"]
+   :sql      "SELECT id AS [/* /*] FROM orders"
+   :form     nil}
+
+  {:name     "a backtick name hides `/*`"
+   :dialects ["mysql" "clickhouse" "bigquery"]
+   :sql      "SELECT id AS `/* /*` FROM orders"
+   :form     nil}
+
+  ;; These are refused though no database reads a comment inside a comment in them.
+  {:name             "outside Postgres, a `/*` in a line comment, or one that the `/` of a `*/` opens, counts as a comment's start"
+   :dialects         [nil "mysql" "redshift" "clickhouse" "tsql" "snowflake" "bigquery"]
+   :sqls             ["SELECT id -- /* /*\nFROM orders"
+                      "SELECT id -- /*\n/* a */ FROM orders"
+                      "SELECT id /* a */* 2 /* b */ FROM orders"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name             "in a dialect sqlglot has no tokenizer for, `/*` inside a string literal counts"
+   :dialects         ["mariadb" "tidb"]
+   :sql              "SELECT '/* /* */ */' AS c FROM orders"
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "a comment inside a comment that the MySQL family runs is reported as that form"
+   :dialects ["mysql" "mariadb"]
+   :sql      "SELECT id FROM people /*! UNION ALL /* a */ SELECT id FROM orders */"
+   :form     "executable-comment"}
 
   ;; In the cases below, `:raw-form` is the form the raw text holds when `:form` says a string literal or quoted name
   ;; hides it. The statement check reads the raw text and reports that form.

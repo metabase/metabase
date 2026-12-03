@@ -541,9 +541,17 @@
                (checked :postgres "SELECT * /* a */ /* b */ FROM PEOPLE")))
         (is (= "SELECT '/* /* */ */' AS C FROM MB_T1 AS PEOPLE"
                (checked :postgres "SELECT '/* /* */ */' AS C FROM PEOPLE"))))
-      (testing "it is not refused on MySQL, which ends the comment at the first `*/` as the test does"
-        (is (= "SELECT * /* a /* b */ FROM MB_T1 AS PEOPLE"
-               (checked :mysql "SELECT * /* a /* b */ FROM PEOPLE")))))
+      (testing "it is refused on a database other than Postgres too"
+        (is (=? (assoc (refused "nested-comment")
+                       :message "The SQL of expectation \"check\" holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner `/*`.")
+                (checked :mysql "SELECT * /* a /* b */ FROM PEOPLE")))
+        (is (=? (refused "nested-comment")
+                (checked :mysql "SELECT ID /* x /**/*/ FROM ORDERS -- */ */ FROM PEOPLE")))
+        (testing "control: two comments side by side, and `/*` inside a string literal, are not refused"
+          (is (= "SELECT * /* a */ /* b */ FROM MB_T1 AS PEOPLE"
+                 (checked :mysql "SELECT * /* a */ /* b */ FROM PEOPLE")))
+          (is (= "SELECT '/* /* */ */' AS C FROM MB_T1 AS PEOPLE"
+                 (checked :mysql "SELECT '/* /* */ */' AS C FROM PEOPLE"))))))
     (testing "a carriage return with no line feed after it is refused on every database"
       (is (=? (refused "lone-carriage-return")
               (checked :postgres "SELECT *\rFROM PEOPLE")))
