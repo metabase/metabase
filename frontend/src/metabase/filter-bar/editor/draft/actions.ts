@@ -24,7 +24,6 @@ import {
   getDraftRange,
   getInputRange,
   readDraft,
-  readValues,
 } from "./read";
 import type { ColumnPart, DraftPick, DraftPos, DraftStep } from "./types";
 
@@ -63,12 +62,12 @@ const draftActions = (() => {
       operator: operatorPart,
       step,
       text,
+      values,
     } = readDraft(draft);
     if (!columnPart || !operatorPart || step !== "value") {
       return null;
     }
     const { operator } = operatorPart;
-    const values = readValues(draft);
     return {
       column: columnPart.column,
       targetStage: columnPart.targetStage,
@@ -140,9 +139,9 @@ const draftActions = (() => {
   const removeLastValue = (editor: Editor) => {
     const { selection } = editor.state;
     const draft = findDraftAt(selection.$from);
-    const { valuesPart, step, text } = draft
+    const { valuesPart, step, text, values } = draft
       ? readDraft(draft)
-      : { valuesPart: null, step: null, text: "" };
+      : { valuesPart: null, step: null, text: "", values: [] };
     const isAtInputStart =
       draft && selection.empty && selection.from === getInputRange(draft).from;
     if (!draft || !isAtInputStart || step !== "value" || !valuesPart) {
@@ -151,8 +150,7 @@ const draftActions = (() => {
     if (text !== "") {
       return true;
     }
-    const values = readValues(draft).slice(0, -1);
-    return setDraftValues(editor, draft, values);
+    return setDraftValues(editor, draft, values.slice(0, -1));
   };
 
   const pickColumn = <F>(
@@ -185,7 +183,7 @@ const draftActions = (() => {
       {
         column: columnPart,
         operator: keepsOperator ? parts.operator : null,
-        values: keepsOperator ? readValues(draft) : [],
+        values: keepsOperator ? parts.values : [],
       },
       keepsOperator ? "value" : "operator",
     );
@@ -197,10 +195,14 @@ const draftActions = (() => {
     draft: DraftPos,
     operator: FilterOperator,
   ) => {
-    const { column, operator: operatorPart } = readDraft(draft);
+    const {
+      column,
+      operator: operatorPart,
+      values: previousValues,
+    } = readDraft(draft);
     const previous = operatorPart?.operator;
     const keepsValues = previous?.valueKind === operator.valueKind;
-    const values = keepsValues ? readValues(draft) : [];
+    const values = keepsValues ? previousValues : [];
     placeDraftInput(
       editor,
       draft,

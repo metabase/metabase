@@ -37,6 +37,7 @@ export type DraftState = {
   column: ColumnPart | null;
   operator: OperatorPart | null;
   valuesPart: ValuesPart | null;
+  values: readonly unknown[];
   texts: string[];
   text: string;
 };

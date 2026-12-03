@@ -11,7 +11,6 @@ import {
   getInputs,
   hasParts,
   readDraft,
-  readParts,
 } from "../read";
 import type { DraftPos, DraftState, DraftStep } from "../types";
 
@@ -19,7 +18,7 @@ import { removeDraft } from "./lifecycle";
 
 const finishPartEdit = (editor: Editor, draft: DraftPos) =>
   readDraft(draft).edited !== null &&
-  placeDraftInput(editor, draft, readParts(draft), "value");
+  placeDraftInput(editor, draft, readDraft(draft), "value");
 
 export const finishPartEditAtCaret = (editor: Editor) => {
   const draft = findDraftAt(editor.state.selection.$from);
@@ -55,7 +54,7 @@ const tabToPart = (editor: Editor, isBackward: boolean) => {
   if (!step) {
     return false;
   }
-  return placeDraftInput(editor, caret.draft, readParts(caret.draft), step);
+  return placeDraftInput(editor, caret.draft, readDraft(caret.draft), step);
 };
 
 const removeEditedPart = (editor: Editor, draft: DraftPos) => {
@@ -146,7 +145,7 @@ const moveByArrow = (editor: Editor, isBackward: boolean) => {
     );
   }
   const step = getNextStep(readDraft(draft), isBackward);
-  if (step && placeDraftInput(editor, draft, readParts(draft), step)) {
+  if (step && placeDraftInput(editor, draft, readDraft(draft), step)) {
     return true;
   }
   const edge = isBackward ? draft.pos : draft.pos + draft.node.nodeSize;

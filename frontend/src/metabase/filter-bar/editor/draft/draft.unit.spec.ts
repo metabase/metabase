@@ -22,7 +22,7 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { findPartStep, getInputs, readDraft, readValues } from "./read";
+import { findPartStep, getInputs, readDraft } from "./read";
 import type { ColumnPart, OperatorPart } from "./types";
 
 const A = pill("A");
@@ -84,7 +84,7 @@ const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
   );
   const read = () => {
     const draft = getCaretDraft(editor);
-    return { ...readDraft(draft), values: readValues(draft) };
+    return readDraft(draft);
   };
   const inputs = () => getInputs(getCaretDraft(editor));
   return { editor, operatorPart, read, inputs };

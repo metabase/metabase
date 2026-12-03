@@ -22,7 +22,7 @@ import type {
 import { tokensToContent } from "../document";
 
 import { addListValues, editPill, onPickSuggestion } from "./actions";
-import { getDraftRange, getInputRange, readDraft, readValues } from "./read";
+import { getDraftRange, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
 describe("addListValues", () => {
@@ -123,7 +123,7 @@ const setup = (
   onPickSuggestion(context, editor, START, { type: "operator", operator });
   const read = () => {
     const draft = getCaretDraft(editor);
-    return { ...readDraft(draft), values: readValues(draft) };
+    return readDraft(draft);
   };
   return { ...testEditor, read };
 };
@@ -132,7 +132,7 @@ const setupPill = (filter: MockFilter) => {
   const testEditor = setupEditor({ stages: [[mockPill(filter)]] });
   const read = () => {
     const draft = getCaretDraft(testEditor.editor);
-    return { ...readDraft(draft), values: readValues(draft) };
+    return readDraft(draft);
   };
   return { ...testEditor, read };
 };

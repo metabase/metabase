@@ -23,7 +23,7 @@ import {
   findValueKind,
   getCaretInput,
   getInputs,
-  readParts,
+  readDraft,
 } from "./read";
 import type {
   ColumnPart,
@@ -200,7 +200,7 @@ export const setDraftValues = (
   placeDraftInput(
     editor,
     draft,
-    { ...readParts(draft), values, valuesPart: null },
+    { ...readDraft(draft), values, valuesPart: null },
     "value",
   );
 
@@ -226,7 +226,7 @@ export const editClickedPart = (
   if (!step || !draft) {
     return false;
   }
-  return placeDraftInput(editor, draft, readParts(draft), step);
+  return placeDraftInput(editor, draft, readDraft(draft), step);
 };
 
 export const placeCaretInField = (editor: Editor, index: number) => {

@@ -17,7 +17,6 @@ import {
 
 import type {
   DraftPart,
-  DraftParts,
   DraftPos,
   DraftState,
   DraftStep,
@@ -87,6 +86,23 @@ const readPart = (
   return isEdited ? edited : null;
 };
 
+type DraftFields = Omit<DraftState, "values">;
+
+const getFieldValues = (fields: DraftFields) => {
+  const texts = fields.texts.map((text) => text.trim());
+  const isEmpty = texts.every((text) => text === "");
+  if (fields.step !== "value" || isEmpty) {
+    return [];
+  }
+  return match(findValueKind(fields.operator))
+    .with("single", () => texts.slice(0, 1))
+    .with("range", () => texts.slice(0, 2))
+    .otherwise(() => []);
+};
+
+const getValues = (fields: DraftFields): readonly unknown[] =>
+  fields.valuesPart ? fields.valuesPart.parts.values : getFieldValues(fields);
+
 export const readDraft = (draft: DraftPos): DraftState => {
   const children = Array.from({ length: draft.node.childCount }, (_, index) =>
     draft.node.child(index),
@@ -98,7 +114,7 @@ export const readDraft = (draft: DraftPos): DraftState => {
   const column = children.find(isColumnNode);
   const operator = children.find(isOperatorNode);
   const values = children.find(isValueNode);
-  return {
+  const fields: DraftFields = {
     step,
     edited,
     column: asColumnPart(readPart(column, step === "column", edited)),
@@ -107,37 +123,11 @@ export const readDraft = (draft: DraftPos): DraftState => {
     texts: children.filter(isDraftInputNode).map((node) => node.textContent),
     text: draft.node.textContent,
   };
+  return { ...fields, values: getValues(fields) };
 };
 
 export const getValueKind = (draft: DraftPos) =>
   findValueKind(readDraft(draft).operator);
-
-const getFieldValues = (info: DraftState) => {
-  const texts = info.texts.map((text) => text.trim());
-  const isEmpty = texts.every((text) => text === "");
-  if (info.step !== "value" || isEmpty) {
-    return [];
-  }
-  return match(findValueKind(info.operator))
-    .with("single", () => texts.slice(0, 1))
-    .with("range", () => texts.slice(0, 2))
-    .otherwise(() => []);
-};
-
-const getValues = (info: DraftState): readonly unknown[] =>
-  info.valuesPart ? info.valuesPart.parts.values : getFieldValues(info);
-
-export const readValues = (draft: DraftPos) => getValues(readDraft(draft));
-
-export const readParts = (draft: DraftPos): DraftParts => {
-  const info = readDraft(draft);
-  return {
-    column: info.column,
-    operator: info.operator,
-    values: getValues(info),
-    valuesPart: info.valuesPart,
-  };
-};
 
 export const getDraftRange = (draft: DraftPos) => ({
   from: draft.pos,
