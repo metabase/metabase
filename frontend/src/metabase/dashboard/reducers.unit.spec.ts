@@ -1,7 +1,10 @@
 import { createMockStoreDashboard } from "__support__/state";
 import { INITIALIZE, initialize, reset } from "metabase/redux/dashboard";
 import { LOCATION_CHANGE } from "metabase/router";
-import type { DashCardVisualizationSettings } from "metabase-types/api";
+import type {
+  DashCardVisualizationSettings,
+  DashboardId,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboard,
@@ -30,11 +33,7 @@ import {
 } from "./actions";
 import { SIDEBAR_NAME } from "./constants";
 import { dashboardReducers as reducer } from "./reducers";
-import {
-  linkTargets,
-  prefetchedDashboard,
-  timelineEvents,
-} from "./reducers-typed";
+import { linkTargets, timelineEvents } from "./reducers-typed";
 
 const TEST_DASHBOARD = createMockDashboard();
 
@@ -611,14 +610,55 @@ describe("dashboard reducers", () => {
       expect(state.prefetchedDashboard).toBeNull();
     });
 
-    it.each([
-      { name: "succeeds", type: fetchDashboard.fulfilled.type },
-      { name: "fails", type: fetchDashboard.rejected.type },
-    ])("forgets it when a dashboard load $name", ({ type }) => {
-      const state = prefetchedDashboard(handedOverState().prefetchedDashboard, {
-        type,
-      });
-      expect(state).toBeNull();
+    describe("at the end of a load", () => {
+      const loadArg = (dashId: DashboardId) => ({ dashId, queryParams: {} });
+      const loadEnds = (dashId: DashboardId) => {
+        const loadedDashboard = createMockDashboard({
+          id: dashId,
+          name: "Orders overview",
+        });
+        return [
+          {
+            name: "succeeds",
+            action: fetchDashboard.fulfilled(
+              {
+                entities: {},
+                linkTargets: { questions: {}, dashboards: {} },
+                dashboard: loadedDashboard,
+                dashboardId: dashId,
+                parameterValues: {},
+                preserveParameters: false,
+              },
+              "load-request",
+              loadArg(dashId),
+            ),
+          },
+          {
+            name: "fails",
+            action: fetchDashboard.rejected(
+              new Error("Not found"),
+              "load-request",
+              loadArg(dashId),
+            ),
+          },
+        ];
+      };
+
+      it.each(loadEnds(7))(
+        "keeps it when a load of another dashboard $name",
+        ({ action }) => {
+          const state = reducer(handedOverState(), action);
+          expect(state.prefetchedDashboard?.dashboard).toEqual(dashboard);
+        },
+      );
+
+      it.each(loadEnds(dashboard.id))(
+        "forgets it when a load of the handed-over dashboard $name",
+        ({ action }) => {
+          const state = reducer(handedOverState(), action);
+          expect(state.prefetchedDashboard).toBeNull();
+        },
+      );
     });
   });
 

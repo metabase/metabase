@@ -87,11 +87,13 @@ export const dashboardApi = Api.injectEndpoints({
         onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
           handleLoadedByEntityId(id, queryFulfilled, (dashboard) =>
             dispatch(
-              dashboardApi.util.upsertQueryData(
-                "getDashboard",
-                { ...params, id: dashboard.id },
-                dashboard,
-              ),
+              dashboardApi.util.upsertQueryEntries([
+                {
+                  endpointName: "getDashboard",
+                  arg: { ...params, id: dashboard.id },
+                  value: dashboard,
+                },
+              ]),
             ),
           ),
       }),

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
 import { NotFound } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -13,8 +13,6 @@ import {
 export type EntityQueryResult<Entity> = {
   data?: Entity;
   error?: unknown;
-  /** True while a request is on its way. */
-  isFetching: boolean;
 };
 
 export type SearchAndHash = {
@@ -23,6 +21,10 @@ export type SearchAndHash = {
 };
 
 type EntityRedirectProps<Entity> = {
+  /**
+   * Loads the entity with a request of its own, and returns the entity or the error once that request is answered.
+   * It must not return a copy or an error that the cache kept from an earlier visit.
+   */
   useEntityQuery: (entityId: BaseEntityId) => EntityQueryResult<Entity>;
   /**
    * Returns the entity's regular path, without a query string or a hash.
@@ -53,22 +55,6 @@ type LoadAndRedirectProps<Entity> = EntityRedirectProps<Entity> & {
   subPath: string;
 };
 
-/**
- * Returns the error of a query, without one that the cache kept from an earlier visit.
- * Such an error shows up before the request is sent again, so an error counts only after a request.
- */
-function useErrorAfterRequest(error: unknown, isFetching: boolean): unknown {
-  const [hasRequested, setHasRequested] = useState(false);
-
-  useEffect(() => {
-    if (isFetching) {
-      setHasRequested(true);
-    }
-  }, [isFetching]);
-
-  return hasRequested && !isFetching ? error : undefined;
-}
-
 function LoadAndRedirect<Entity>({
   entityId,
   subPath,
@@ -81,12 +67,7 @@ function LoadAndRedirect<Entity>({
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { search, hash } = useLocation();
-  const {
-    data: entity,
-    error: queryError,
-    isFetching,
-  } = useEntityQuery(entityId);
-  const error = useErrorAfterRequest(queryError, isFetching);
+  const { data: entity, error } = useEntityQuery(entityId);
   const entityUrl = useMemo(
     () => (entity === undefined ? undefined : getUrl(entity)),
     [entity, getUrl],
@@ -138,14 +119,14 @@ function LoadAndRedirect<Entity>({
   return <LoadingAndErrorWrapper loading />;
 }
 
-/** Captures what follows the entity ID in the path of an entity ID route. */
-const SUB_PATH_REGEX = /\/entity\/[^/]+(.*)$/i;
+// Captures what follows the third segment, the entity ID, in the path of an entity ID route.
+const SUB_PATH_REGEX = /^\/[^/]+\/[^/]+\/[^/]+(.*)$/;
 
 function EntityRedirect<Entity>(props: EntityRedirectProps<Entity>) {
   const { entityId } = useParams();
   const { pathname, search, hash } = useLocation();
   // The route parameter for the rest of the path is decoded, so the rest is cut from the address itself.
-  // The address can spell the route in another letter case or encode the entity ID, so the entity ID is not searched for.
+  // The address can encode any character of the route and of the entity ID, so the rest is cut by position.
   const subPathMatch = pathname.match(SUB_PATH_REGEX);
 
   if (!isBaseEntityID(entityId) || !subPathMatch) {

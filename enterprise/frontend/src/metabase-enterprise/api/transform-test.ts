@@ -41,11 +41,9 @@ export const transformTestApi = EnterpriseApi.injectEndpoints({
       onQueryStarted: (id, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (test) =>
           dispatch(
-            transformTestApi.util.upsertQueryData(
-              "getTransformTest",
-              test.id,
-              test,
-            ),
+            transformTestApi.util.upsertQueryEntries([
+              { endpointName: "getTransformTest", arg: test.id, value: test },
+            ]),
           ),
         ),
     }),
@@ -70,5 +68,6 @@ export const transformTestApi = EnterpriseApi.injectEndpoints({
 export const {
   useListTransformTestsQuery,
   useGetTransformTestQuery,
+  useLazyGetTransformTestQuery,
   useRunTransformTestMutation,
 } = transformTestApi;

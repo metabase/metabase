@@ -51,11 +51,13 @@ export const timelineApi = Api.injectEndpoints({
       onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (timeline) =>
           dispatch(
-            timelineApi.util.upsertQueryData(
-              "getTimeline",
-              { ...params, id: timeline.id },
-              timeline,
-            ),
+            timelineApi.util.upsertQueryEntries([
+              {
+                endpointName: "getTimeline",
+                arg: { ...params, id: timeline.id },
+                value: timeline,
+              },
+            ]),
           ),
         ),
     }),
@@ -100,6 +102,7 @@ export const {
   useListCollectionTimelinesQuery,
   useListTimelinesQuery,
   useGetTimelineQuery,
+  useLazyGetTimelineQuery,
   useCreateTimelineMutation,
   useUpdateTimelineMutation,
   useDeleteTimelineMutation,

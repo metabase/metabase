@@ -41,7 +41,9 @@ export const measureApi = Api.injectEndpoints({
       onQueryStarted: (id, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (measure) =>
           dispatch(
-            measureApi.util.upsertQueryData("getMeasure", measure.id, measure),
+            measureApi.util.upsertQueryEntries([
+              { endpointName: "getMeasure", arg: measure.id, value: measure },
+            ]),
           ),
         ),
     }),

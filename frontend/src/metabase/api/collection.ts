@@ -114,11 +114,13 @@ export const collectionApi = Api.injectEndpoints({
       onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (collection) =>
           dispatch(
-            collectionApi.util.upsertQueryData(
-              "getCollection",
-              { ...params, id: collection.id },
-              collection,
-            ),
+            collectionApi.util.upsertQueryEntries([
+              {
+                endpointName: "getCollection",
+                arg: { ...params, id: collection.id },
+                value: collection,
+              },
+            ]),
           ),
         ),
     }),
@@ -243,6 +245,7 @@ export const {
   useListCollectionItemsQuery,
   useGetCollectionItemsMetadataQuery,
   useGetCollectionQuery,
+  useLazyGetCollectionQuery,
   useGetCollectionPermissionsGraphQuery,
   useUpdateCollectionPermissionsGraphMutation,
   useCreateCollectionMutation,

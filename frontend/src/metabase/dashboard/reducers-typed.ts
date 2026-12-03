@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import type { UnknownAction } from "@reduxjs/toolkit";
-import { createReducer } from "@reduxjs/toolkit";
+import { createReducer, isAnyOf } from "@reduxjs/toolkit";
 import _ from "underscore";
 
 import {
@@ -146,14 +146,18 @@ export const prefetchedDashboard = createReducer<
       dashboard: payload,
       isNavigationPending: true,
     }))
-    // It is for one load only, so a later visit requests the dashboard again.
-    .addCase(fetchDashboard.fulfilled, () => null)
-    .addCase(fetchDashboard.rejected, () => null)
     // It lasts through the navigation that opens the page, and the next one ends it if no load took it.
     .addCase(LOCATION_CHANGE, (state) =>
       state?.isNavigationPending
         ? { ...state, isNavigationPending: false }
         : null,
+    )
+    // It is for one load only, so a later visit requests the dashboard again.
+    // The load of another dashboard can end late, and that end leaves it for the page that is about to open.
+    .addMatcher(
+      isAnyOf(fetchDashboard.fulfilled, fetchDashboard.rejected),
+      (state, { meta }) =>
+        state?.dashboard.id === meta.arg.dashId ? null : state,
     );
 });
 

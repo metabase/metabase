@@ -73,11 +73,13 @@ export const transformApi = Api.injectEndpoints({
       onQueryStarted: (id, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (transform) =>
           dispatch(
-            transformApi.util.upsertQueryData(
-              "getTransform",
-              transform.id,
-              transform,
-            ),
+            transformApi.util.upsertQueryEntries([
+              {
+                endpointName: "getTransform",
+                arg: transform.id,
+                value: transform,
+              },
+            ]),
           ),
         ),
     }),

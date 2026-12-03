@@ -42,7 +42,9 @@ export const snippetApi = Api.injectEndpoints({
       onQueryStarted: (id, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (snippet) =>
           dispatch(
-            snippetApi.util.upsertQueryData("getSnippet", snippet.id, snippet),
+            snippetApi.util.upsertQueryEntries([
+              { endpointName: "getSnippet", arg: snippet.id, value: snippet },
+            ]),
           ),
         ),
     }),
@@ -70,6 +72,7 @@ export const snippetApi = Api.injectEndpoints({
 export const {
   useListSnippetsQuery,
   useGetSnippetQuery,
+  useLazyGetSnippetQuery,
   useCreateSnippetMutation,
   useUpdateSnippetMutation,
 } = snippetApi;

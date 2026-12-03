@@ -27,11 +27,13 @@ export const documentApi = Api.injectEndpoints({
       onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (doc) =>
           dispatch(
-            documentApi.util.upsertQueryData(
-              "getDocument",
-              { ...params, id: doc.id },
-              doc,
-            ),
+            documentApi.util.upsertQueryEntries([
+              {
+                endpointName: "getDocument",
+                arg: { ...params, id: doc.id },
+                value: doc,
+              },
+            ]),
           ),
         ),
     }),
@@ -154,6 +156,7 @@ export const documentApi = Api.injectEndpoints({
 
 export const {
   useGetDocumentQuery,
+  useLazyGetDocumentQuery,
   useCreateDocumentMutation,
   useUpdateDocumentMutation,
   useDeleteDocumentMutation,

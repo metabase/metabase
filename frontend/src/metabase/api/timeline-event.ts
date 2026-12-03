@@ -30,11 +30,13 @@ export const timelineEventApi = Api.injectEndpoints({
       onQueryStarted: (id, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (timelineEvent) =>
           dispatch(
-            timelineEventApi.util.upsertQueryData(
-              "getTimelineEvent",
-              timelineEvent.id,
-              timelineEvent,
-            ),
+            timelineEventApi.util.upsertQueryEntries([
+              {
+                endpointName: "getTimelineEvent",
+                arg: timelineEvent.id,
+                value: timelineEvent,
+              },
+            ]),
           ),
         ),
     }),
@@ -87,6 +89,7 @@ export const timelineEventApi = Api.injectEndpoints({
 
 export const {
   useGetTimelineEventQuery,
+  useLazyGetTimelineEventQuery,
   useCreateTimelineEventMutation,
   useUpdateTimelineEventMutation,
   useDeleteTimelineEventMutation,

@@ -87,11 +87,13 @@ export const cardApi = Api.injectEndpoints({
         onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
           handleLoadedByEntityId(id, queryFulfilled, (card) =>
             dispatch(
-              cardApi.util.upsertQueryData(
-                "getCard",
-                { ...params, id: card.id },
-                card,
-              ),
+              cardApi.util.upsertQueryEntries([
+                {
+                  endpointName: "getCard",
+                  arg: { ...params, id: card.id },
+                  value: card,
+                },
+              ]),
             ),
           ),
       }),

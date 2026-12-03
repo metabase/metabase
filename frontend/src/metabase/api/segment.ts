@@ -35,7 +35,9 @@ export const segmentApi = Api.injectEndpoints({
       onQueryStarted: (id, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (segment) =>
           dispatch(
-            segmentApi.util.upsertQueryData("getSegment", segment.id, segment),
+            segmentApi.util.upsertQueryEntries([
+              { endpointName: "getSegment", arg: segment.id, value: segment },
+            ]),
           ),
         ),
     }),
@@ -67,6 +69,7 @@ export const segmentApi = Api.injectEndpoints({
 export const {
   useListSegmentsQuery,
   useGetSegmentQuery,
+  useLazyGetSegmentQuery,
   useCreateSegmentMutation,
   useUpdateSegmentMutation,
 } = segmentApi;

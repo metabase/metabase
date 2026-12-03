@@ -39,6 +39,7 @@ import {
   cardApi,
   collectionApi,
   dashboardApi,
+  documentApi,
   measureApi,
   segmentApi,
   snippetApi,
@@ -343,6 +344,34 @@ describe("dashboard entity-id deep links", () => {
     expect(router?.location.search).toBe(`?category=Gizmo&tab=${TAB_ID}`);
   });
 
+  it.each([
+    {
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}/move`,
+      expectedPathname: `/dashboard/${DASHBOARD_ID}/move`,
+    },
+    {
+      initialRoute: `/dashboard/entity/${DASHBOARD_EID}/entity/anything/move`,
+      expectedPathname: `/dashboard/${DASHBOARD_ID}/entity/anything/move`,
+    },
+    {
+      initialRoute: `/dashboard/%65ntity/${DASHBOARD_EID}/move`,
+      expectedPathname: `/dashboard/${DASHBOARD_ID}/move`,
+    },
+    {
+      initialRoute: `/dashboard/%65ntity/${DASHBOARD_EID}/entity/anything/move`,
+      expectedPathname: `/dashboard/${DASHBOARD_ID}/entity/anything/move`,
+    },
+  ])(
+    "opens the dashboard and keeps the sub-path for $initialRoute",
+    async ({ initialRoute, expectedPathname }) => {
+      const { router } = setup({ initialRoute });
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(expectedPathname),
+      );
+    },
+  );
+
   it("swaps the tab and the scrollTo dashcard entity_ids for their numeric ids", async () => {
     const { router } = setup({
       initialRoute: `/dashboard/entity/${DASHBOARD_EID}?tab=${TAB_EID}#scrollTo=${DASHCARD_EID}`,
@@ -589,6 +618,80 @@ describe("entity ID routes", () => {
       await waitFor(() =>
         expect(router?.location.pathname).toBe(`/document/${DOCUMENT.id}`),
       );
+    });
+
+    it("opens the entity when another address of it is opened while its request is on its way", async () => {
+      const response = defer<Document>();
+      setupDocumentByEntityIdEndpoint(DOCUMENT_ENTITY_ID, response.promise);
+      const { router, store } = setup({
+        initialRoute: DOCUMENT_ENTITY_ID_ROUTE,
+      });
+      // The app shows its error page in place of the redirect as soon as an error is reported.
+      const reportedErrors: unknown[] = [];
+      store.subscribe(() => {
+        const { errorPage } = store.getState().app;
+        if (errorPage) {
+          reportedErrors.push(errorPage);
+        }
+      });
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls(
+            `path:/api/document/${DOCUMENT_ENTITY_ID}`,
+          ),
+        ).toHaveLength(1),
+      );
+
+      act(() => {
+        router?.navigate(`${DOCUMENT_ENTITY_ID_ROUTE}/comments`);
+      });
+      response.resolve(DOCUMENT);
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(
+          `/document/${DOCUMENT.id}/comments`,
+        ),
+      );
+      expect(reportedErrors).toHaveLength(0);
+    });
+
+    it("does not overwrite a newer copy under the numeric ID with a late answer by entity ID", async () => {
+      const renamedDocument = { ...DOCUMENT, name: "Annual planning notes" };
+      const lateResponse = defer<Document>();
+      fetchMock.removeRoutes();
+      setupDocumentEndpoints(renamedDocument);
+      setupDocumentByEntityIdEndpoint(DOCUMENT_ENTITY_ID, lateResponse.promise);
+      const { router, store } = setup({
+        initialRoute: DOCUMENT_ENTITY_ID_ROUTE,
+      });
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls(
+            `path:/api/document/${DOCUMENT_ENTITY_ID}`,
+          ),
+        ).toHaveLength(1),
+      );
+
+      act(() => {
+        router?.navigate("/start");
+      });
+      act(() => {
+        router?.navigate(`/document/${DOCUMENT.id}`);
+      });
+      expect(await screen.findByText(renamedDocument.name)).toBeInTheDocument();
+
+      lateResponse.resolve(DOCUMENT);
+      await act(() => fetchMock.callHistory.flush(true));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(
+        documentApi.endpoints.getDocument.select({ id: DOCUMENT.id })(
+          store.getState(),
+        ).data?.name,
+      ).toBe(renamedDocument.name);
+      expect(screen.getByText(renamedDocument.name)).toBeInTheDocument();
     });
   });
 
@@ -1076,6 +1179,30 @@ describe("entity ID routes", () => {
         ).toHaveLength(1);
       },
     );
+
+    it("has the card under its numeric ID at the moment the address changes", async () => {
+      setupCardByEntityIdEndpoints(CARD);
+      const { router, store } = setup({ initialRoute: "/start" });
+      // The query builder reads the cache once, and a copy that is still being written gives it no card.
+      const statusesOnThePage: string[] = [];
+      store.subscribe(() => {
+        if (router?.location.pathname === `/question/${CARD.id}`) {
+          const { status } = cardApi.endpoints.getCard.select({ id: CARD.id })(
+            store.getState(),
+          );
+          statusesOnThePage.push(status);
+        }
+      });
+
+      act(() => {
+        router?.navigate(`/question/entity/${CARD.entity_id}`);
+      });
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe(`/question/${CARD.id}`),
+      );
+
+      expect(statusesOnThePage[0]).toBe("fulfilled");
+    });
   });
 
   it("opens a collection by its entity ID and caches it under its numeric ID", async () => {
@@ -1176,6 +1303,43 @@ describe("entity ID routes", () => {
     await waitFor(() =>
       expect(router?.location.pathname).toBe("/model/7-orders-people/columns"),
     );
+  });
+
+  it("requests the card again and opens it as it is now when the same address is opened again", async () => {
+    const model = createMockCard({
+      id: 7,
+      name: "Orders + People",
+      type: "model",
+      entity_id: createMockEntityId("_GiVL6zYmsnBb1oqLCp4u"),
+    });
+    setupCardByEntityIdEndpoints(model);
+    const { router } = setup({
+      initialRoute: `/model/entity/${model.entity_id}/query`,
+    });
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/model/7-orders-people/query"),
+    );
+    fetchMock.removeRoutes();
+    setupCardByEntityIdEndpoints({
+      ...model,
+      type: "question",
+      name: "Order lines",
+    });
+
+    act(() => {
+      router?.navigate("/start");
+    });
+    expect(await screen.findByText("start page")).toBeInTheDocument();
+    act(() => {
+      router?.navigate(`/model/entity/${model.entity_id}/query`);
+    });
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/question/7-order-lines"),
+    );
+    expect(
+      fetchMock.callHistory.calls(`path:/api/card/${model.entity_id}`),
+    ).toHaveLength(2);
   });
 
   it.each<{

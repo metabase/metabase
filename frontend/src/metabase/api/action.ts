@@ -46,11 +46,13 @@ export const actionApi = Api.injectEndpoints({
       onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
         handleLoadedByEntityId(id, queryFulfilled, (action) =>
           dispatch(
-            actionApi.util.upsertQueryData(
-              "getAction",
-              { ...params, id: action.id },
-              action,
-            ),
+            actionApi.util.upsertQueryEntries([
+              {
+                endpointName: "getAction",
+                arg: { ...params, id: action.id },
+                value: action,
+              },
+            ]),
           ),
         ),
     }),
@@ -212,6 +214,7 @@ export const actionApi = Api.injectEndpoints({
 
 export const {
   useGetActionQuery,
+  useLazyGetActionQuery,
   useListActionsQuery,
   useListPublicActionsQuery,
   useCreateActionMutation,
