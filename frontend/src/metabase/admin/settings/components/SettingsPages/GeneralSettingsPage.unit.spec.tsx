@@ -9,6 +9,7 @@ import {
   setupUpdateSettingEndpoint,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { PLUGIN_EMBEDDING_SDK } from "metabase/plugins";
@@ -19,6 +20,7 @@ import {
   createMockSettingDefinition,
   createMockSettings,
   createMockTokenFeatures,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { GeneralSettingsPage } from "./GeneralSettingsPage";
@@ -49,11 +51,15 @@ const setup = async ({
   hasAuditApp,
   isHosted,
   hasEmbeddingSdk,
+  isAdmin = false,
+  hasDismissedDevInstancesUpsell = true,
 }: {
   isCloudPlan?: boolean;
   hasAuditApp?: boolean;
   isHosted?: boolean;
   hasEmbeddingSdk?: boolean;
+  isAdmin?: boolean;
+  hasDismissedDevInstancesUpsell?: boolean;
 } = {}) => {
   // Direct control, bypassing hasPremiumFeature/MetabaseSettings singleton
   // timing -- deterministic regardless of what earlier tests in this worker
@@ -92,7 +98,7 @@ const setup = async ({
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",
     key: "upsell-dev_instances",
-    value: true,
+    value: hasDismissedDevInstancesUpsell,
   });
 
   renderWithProviders(
@@ -105,7 +111,13 @@ const setup = async ({
         </>
       }
     />,
-    { withRouter: true, initialRoute: "/admin/settings/general" },
+    {
+      withRouter: true,
+      initialRoute: "/admin/settings/general",
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      }),
+    },
   );
 
   await screen.findByText("Site name");
@@ -228,6 +240,19 @@ describe("GeneralSettingsPage", () => {
     expect(
       screen.queryByText("Collect user data to display in usage analytics"),
     ).not.toBeInTheDocument();
+  });
+
+  it("links admins to the store to set up a development instance", async () => {
+    await setup({ isAdmin: true, hasDismissedDevInstancesUpsell: false });
+
+    const url = new URL(
+      (await screen.findByRole("link", { name: "Set up" })).getAttribute(
+        "href",
+      ) ?? "",
+    );
+    expect(url.pathname).toBe("/account/new-dev-instance");
+    expect(url.searchParams.get("utm_campaign")).toBe("dev_instances");
+    expect(url.searchParams.get("utm_content")).toBe("settings-general");
   });
 
   describe("Usage tracking section visibility", () => {

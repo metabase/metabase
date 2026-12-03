@@ -1,16 +1,16 @@
 import { jt, t } from "ttag";
 
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { useHasTokenFeature } from "metabase/common/hooks/use-has-token-feature";
 import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Box } from "metabase/ui";
 
 export const UpsellCacheConfig = ({ location }: { location: string }) => {
   const campaign = "cache-granular-controls";
-  const { triggerUpsellFlow } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
+    feature: "cache_granular_controls",
   });
   const hasCache = useHasTokenFeature("cache_granular_controls");
 
@@ -21,12 +21,9 @@ export const UpsellCacheConfig = ({ location }: { location: string }) => {
   return (
     <Box>
       <UpsellCard
+        {...cta}
         title={t`Control your caching`}
-        campaign={campaign}
         buttonText={t`Try Metabase Pro`}
-        buttonLink={UPGRADE_URL}
-        location={location}
-        onClick={triggerUpsellFlow}
       >
         {jt`Get granular caching controls for each database, dashboard, and query with ${(
           <strong key="label">{t`Metabase Pro.`}</strong>

@@ -13,7 +13,7 @@ const args = {
     "Find and fix issues fast, with an overview of all errors and model caching logs.",
   buttonText: "Try for free",
   campaign: "upsell-big-card",
-  source: "storybook",
+  location: "storybook",
   title: "Troubleshoot faster",
   illustrationSrc: upsellPerformanceToolsImage,
 } as const;
@@ -28,7 +28,7 @@ const argTypes = {
   campaign: {
     control: { type: "text" },
   },
-  source: {
+  location: {
     control: { type: "text" },
   },
   title: {
@@ -39,19 +39,19 @@ const argTypes = {
 const DefaultTemplate = (args: Omit<UpsellBigCardProps, "onClick">) => (
   <ReduxProvider>
     <Box>
-      <UpsellBigCardInner {...args} buttonLink="https://www.metabase.com" />
+      <UpsellBigCardInner {...args} url="https://www.metabase.com" />
     </Box>
   </ReduxProvider>
 );
 
 const SecondaryTemplate = ({
   children,
-  buttonLink,
+  url,
   ...args
 }: Omit<UpsellBigCardProps, "onClick">) => (
   <ReduxProvider>
     <Box>
-      <UpsellBigCardInner {...args} buttonLink="https://www.metabase.com">
+      <UpsellBigCardInner {...args} url="https://www.metabase.com">
         {children}
         <ExternalLink
           className={S.SecondaryCTALink}
@@ -67,7 +67,7 @@ const SecondaryTemplate = ({
 const ModalTemplate = ({
   children,
   ...args
-}: Omit<UpsellBigCardProps, "buttonLink">) => {
+}: Omit<UpsellBigCardProps, "url">) => {
   const [opened, setOpened] = useState(false);
   return (
     <ReduxProvider>

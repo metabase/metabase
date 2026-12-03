@@ -2,26 +2,26 @@ import { t } from "ttag";
 
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
-import { useUpgradeAction } from "metabase/common/components/upsells/components/UpgradeModal";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { useHasTokenFeature } from "metabase/common/hooks";
+import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 import { Stack } from "metabase/ui";
 
 export const UpsellTenants = ({
   align = "center",
-  source: location = "people-tenants",
+  location = "people-tenants",
 }: {
   align?: "center" | "flex-start";
-  source?: string;
+  location?: string;
 }) => {
   const hasTenants = useHasTokenFeature("tenants");
   const campaign = "tenants";
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: UPGRADE_URL,
-    campaign,
-    location,
-  });
+  const { onClick: upgradeOnClick, url: upgradeUrl } =
+    PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+      campaign,
+      location,
+      feature: "tenants",
+    });
 
   if (hasTenants) {
     return null;

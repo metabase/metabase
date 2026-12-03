@@ -1,15 +1,15 @@
 import { t } from "ttag";
 
 import { UpsellBanner } from "metabase/common/components/upsells/components";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { useHasTokenFeature } from "metabase/common/hooks";
 import { PLUGIN_ADMIN_SETTINGS } from "metabase/plugins";
 
 export const UpsellPermissions = ({ location }: { location: string }) => {
   const campaign = "advanced-permissions";
-  const { triggerUpsellFlow } = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
+  const cta = PLUGIN_ADMIN_SETTINGS.useUpsellFlow({
     campaign,
     location,
+    feature: "advanced_permissions",
   });
 
   const hasAdvancedPermissions = useHasTokenFeature("advanced_permissions");
@@ -20,12 +20,9 @@ export const UpsellPermissions = ({ location }: { location: string }) => {
 
   return (
     <UpsellBanner
-      campaign="advanced-permissions"
+      {...cta}
       buttonText={t`Try for free`}
-      buttonLink={UPGRADE_URL}
-      location={location}
       title={t`Get advanced permissions`}
-      onClick={triggerUpsellFlow}
     >
       {t`Granular control down to the row- and column-level security. Manage advanced permissions per user group, or even at the database level.`}
     </UpsellBanner>

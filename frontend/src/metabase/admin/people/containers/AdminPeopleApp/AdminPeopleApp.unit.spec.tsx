@@ -194,9 +194,10 @@ describe("AdminPeopleApp", () => {
       expect(screen.getByText(nudgeText)).toBeInTheDocument();
       const link = screen.getByRole("link", { name: /try metabase pro/i });
       expect(link).toBeInTheDocument();
-      expect(link).toHaveAttribute(
-        "href",
-        expect.stringMatching(/^https:\/\/www.metabase.com\/upgrade/),
+      const url = new URL(link.getAttribute("href") ?? "");
+      expect(url.pathname).toBe("/upgrade");
+      expect(url.searchParams.get("utm_content")).toBe(
+        "people-groups-settings",
       );
     });
 
