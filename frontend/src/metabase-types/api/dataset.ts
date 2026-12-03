@@ -77,6 +77,7 @@ export interface DatasetColumn {
   remapped_to?: string;
   effective_type?: string;
   binning_info?: BinningMetadata | null;
+  converted_timezone?: string;
   settings?: ColumnSettings;
   fingerprint?: FieldFingerprint | null;
 

@@ -146,6 +146,6 @@
      [group-ids])))
 
 (mu/defn tables-for-databases
-  "The id, Database id, and schema of the Tables of the Databases with `database-ids`."
+  "The id, Database id, schema, and active flag of the Tables of the Databases with `database-ids`."
   [database-ids :- [:set ::lib.schema.id/database]]
-  (mdb/select-batched #(t2/select [:model/Table :id :db_id :schema] :db_id [:in %]) database-ids))
+  (mdb/select-batched #(t2/select [:model/Table :id :db_id :schema :active] :db_id [:in %]) database-ids))

@@ -175,7 +175,6 @@ function setup(initialRoute: string) {
     createMockDataset({ data: createMockDatasetData({ rows: [] }) }),
   );
 
-  const IsAdmin = () => <Outlet />;
   return renderRoutes(
     toRouteObjects(
       <Route
@@ -186,9 +185,7 @@ function setup(initialRoute: string) {
           </>
         }
       >
-        <Route path="data-studio/library">
-          {getDataStudioTableRoutes(IsAdmin)}
-        </Route>
+        <Route path="data-studio/library">{getDataStudioTableRoutes()}</Route>
       </Route>,
     ),
     {

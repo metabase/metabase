@@ -5,7 +5,15 @@ import type * as Lib from "metabase-lib";
 
 import { getDisplayNameWithSeparator } from "../identifier";
 import { tokenAtPos } from "../position";
-import { CALL, FIELD, IDENTIFIER, type Token } from "../pratt";
+import {
+  CALL,
+  FIELD,
+  IDENTIFIER,
+  LOGICAL_AND,
+  LOGICAL_NOT,
+  LOGICAL_OR,
+  type Token,
+} from "../pratt";
 
 import type { ExpressionSuggestion } from "./types";
 
@@ -71,6 +79,12 @@ export function fuzzyMatcher(options: ExpressionSuggestion[]) {
 
 export function isIdentifier(token: Token | null) {
   return token != null && (token.type === IDENTIFIER || token.type === CALL);
+}
+
+const PREFIX_OPERATORS = new Set([LOGICAL_OR, LOGICAL_AND, LOGICAL_NOT]);
+
+export function isPotentialFunctionPrefix(token: Token) {
+  return isIdentifier(token) || PREFIX_OPERATORS.has(token.type);
 }
 
 export function isFieldReference(token: Token | null) {

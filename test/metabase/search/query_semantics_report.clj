@@ -199,9 +199,9 @@
 (defn- decode [dimensions input ^String encoded]
   (when-not (string? encoded)
     (throw (failure {:type :invalid-vector, :input input, :reason :encoding})))
-  (let [payload (try (.decode (Base64/getDecoder) encoded)
-                     (catch IllegalArgumentException _
-                       (throw (failure {:type :invalid-vector, :input input, :reason :encoding}))))]
+  (let [^bytes payload (try (.decode (Base64/getDecoder) encoded)
+                            (catch IllegalArgumentException _
+                              (throw (failure {:type :invalid-vector, :input input, :reason :encoding}))))]
     (when-not (= (alength payload) (* 4 dimensions))
       (throw (failure {:type :invalid-vector, :input input, :reason :length})))
     (let [buffer (ByteBuffer/wrap payload)

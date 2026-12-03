@@ -92,6 +92,8 @@
     :model/MetabotMessage                    metabase.metabot.models.metabot-message
     :model/MetabotSourceFeedback             metabase.metabot.models.metabot-source-feedback
     :model/MetabotUsedTable                  metabase.metabot.models.metabot-used-table
+    :model/MetabotLlmCall                    metabase.metabot.models.metabot-llm-call
+    :model/MetabotToolCall                   metabase.metabot.models.metabot-tool-call
     :model/AiUsageLog                        metabase.metabot.models.ai-usage-log
     :model/DataComplexityScore               metabase-enterprise.data-complexity-score.models.data-complexity-score
     :model/MetabotGroupLimit                 metabase-enterprise.metabot.models.metabot-group-limit
@@ -132,6 +134,7 @@
     :model/QueryField                        metabase.queries.models.query-field
     :model/QueryTable                        metabase.queries.models.query-table
     :model/RecentViews                       metabase.activity-feed.models.recent-views
+    :model/RemoteSyncObject                  metabase-enterprise.dependencies.models.remote-sync-object
     :model/RemoteSyncTask                    metabase-enterprise.remote-sync.models.remote-sync-task
     :model/RemoteSyncWorktree                metabase-enterprise.remote-sync.models.remote-sync-worktree
     :model/RemoteSyncWorktreeUser            metabase-enterprise.remote-sync.models.remote-sync-worktree-user

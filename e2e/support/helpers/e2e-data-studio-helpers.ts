@@ -1,6 +1,6 @@
 import type { MatcherOptions } from "@testing-library/cypress";
 
-import type { SegmentId, TableId, TransformId } from "metabase-types/api";
+import type { TableId, TransformId } from "metabase-types/api";
 
 import { codeMirrorHelpers } from "./e2e-codemirror-helpers";
 import { MetricPage } from "./e2e-metric-page-helpers";
@@ -60,8 +60,6 @@ export const DataStudio = {
     visitInspect: (transformId: TransformId) => {
       cy.visit(`/data-studio/transforms/${transformId}/inspect`);
     },
-    visitSettingsTab: (transformId: TransformId) =>
-      cy.visit(`/data-studio/transforms/${transformId}/settings`),
     visitIndexes: (transformId: TransformId) =>
       cy.visit(`/data-studio/transforms/${transformId}/indexes`),
     runButton: () => cy.findAllByTestId("run-button").eq(0),
@@ -69,7 +67,6 @@ export const DataStudio = {
     enableTransformPage: () => cy.findByTestId("enable-transform-page"),
   },
   Jobs: {
-    header: () => cy.findByTestId("jobs-header"),
     list: () => cy.findByTestId("transforms-job-list"),
     editor: () => cy.findByTestId("transforms-job-editor"),
   },
@@ -111,7 +108,6 @@ export const DataStudio = {
     moreMenu: () => DataStudio.Tables.header().icon("ellipsis"),
     overviewTab: () => DataStudio.Tables.header().findByText("Overview"),
     fieldsTab: () => DataStudio.Tables.header().findByText("Fields"),
-    segmentsTab: () => DataStudio.Tables.header().findByText("Segments"),
     dependenciesTab: () =>
       DataStudio.Tables.header().findByText("Dependencies"),
     visitOverviewPage: (tableId: TableId) =>
@@ -120,8 +116,6 @@ export const DataStudio = {
       cy.visit(`/data-studio/library/tables/${tableId}/fields`),
     visitSegmentsPage: (tableId: TableId) =>
       cy.visit(`/data-studio/library/tables/${tableId}/segments`),
-    visitSegmentPage: (tableId: TableId, segmentId: SegmentId) =>
-      cy.visit(`/data-studio/library/tables/${tableId}/segments/${segmentId}`),
     visitNewSegmentPage: (tableId: TableId) =>
       cy.visit(`/data-studio/library/tables/${tableId}/segments/new`),
     visitMeasuresPage: (tableId: TableId) =>
