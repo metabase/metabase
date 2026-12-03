@@ -4,6 +4,7 @@
   (:require
    [clojure.string :as str]
    [clout.core :as clout]
+   [metabase.analytics.core :as analytics]
    [metabase.util.i18n :refer [tru]]))
 
 (set! *warn-on-reflection* true)
@@ -54,4 +55,14 @@
     (if (and previewing-admin-id (not (reading-request? request)))
       (raise (ex-info (tru "This preview is read-only, so nothing can be changed.")
                       {:status-code 403, :error-code "preview-read-only"}))
+      (handler request respond raise))))
+
+(defn forget-embedding-client
+  "Middleware that runs a request of a preview with no embedding client: the preview page is built on the embedding
+  SDK, but its reads aren't embed views."
+  [handler]
+  (fn [{:keys [previewing-admin-id] :as request} respond raise]
+    (if previewing-admin-id
+      (analytics/without-embedding-client
+       (handler request respond raise))
       (handler request respond raise))))

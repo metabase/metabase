@@ -89,6 +89,7 @@
   [{:keys [cors] :as options}]
   ;; ▼▼▼ The returned `handlers` will see the requests in order from BOTTOM-TO-TOP, but the middleware is CONSTRUCTED/WRAPPED from TOP-TO-BOTTOM. ▼▼▼
   (->> [        ;; Inside of the middleware onion
+        #'mw.preview/forget-embedding-client         ; logs the rows of a preview's reads with no embedding client
         #'mw.preview/refuse-unless-reading           ; 403 `preview-read-only` for a request of a preview that isn't a read; inside the exception handlers so the refusal is formatted like any API error
         #'mw.session/refuse-invalid-preview-token    ; 401 for a request whose preview token is no live preview's; inside the exception handlers so the refusal is formatted like any API error
         #'mw.exceptions/catch-uncaught-exceptions    ; catch any Exceptions that weren't passed to `raise`

@@ -62,6 +62,12 @@
 
 (defn get-client-identifier "Returns [[*client-identifier*]]." [] *client-identifier*)
 
+(defmacro without-embedding-client
+  "Runs `body` with no embedding client, so the rows it logs name none."
+  [& body]
+  `(binding [*client* nil, *client-identifier* nil, *version* nil]
+     ~@body))
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *route* "Used to track the API route for the current request (e.g. \"public\", \"guest-embed\")." nil)
 
