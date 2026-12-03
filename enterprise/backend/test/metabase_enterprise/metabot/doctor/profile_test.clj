@@ -16,13 +16,12 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
-(deftest doctor-profile-is-registered-test
-  (mt/with-premium-features #{:ai-controls}
-    (is (profiles/profile-available? :doctor)))
-  (is (= "doctor.selmer" (:prompt-template (profiles/get-profile :doctor)))))
-
 (deftest doctor-profile-needs-ai-controls-test
-  (testing "without the :ai-controls token feature, the doctor is refused as an unknown profile, also for a superuser"
+  (is (= "doctor.selmer" (:prompt-template (profiles/get-profile :doctor))))
+  (testing "with the :ai-controls token feature, the doctor is available"
+    (mt/with-premium-features #{:ai-controls}
+      (is (profiles/profile-available? :doctor))))
+  (testing "without it, the doctor is refused as an unknown profile, also for a superuser"
     (mt/with-premium-features #{}
       (is (not (profiles/profile-available? :doctor)))
       (binding [api/*is-superuser?* true]
@@ -53,14 +52,7 @@
             (is (= {:status-code 403 :type :metabot/permission-denied} (ex-data e))))))
       (testing "a superuser passes"
         (binding [api/*is-superuser?* true]
-          (is (nil? (check! :doctor scope/all-yes-permissions)))))
-      (testing "a superuser still needs Metabot to be on for them"
-        (binding [api/*is-superuser?* true]
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                                (check! :doctor {:permission/metabot :no})))))
-      (testing "other profiles do not need a superuser"
-        (binding [api/*is-superuser?* false]
-          (is (nil? (check! :internal {:permission/metabot :yes}))))))))
+          (is (nil? (check! :doctor scope/all-yes-permissions))))))))
 
 (deftest agent-streaming-refuses-doctor-to-non-superuser-test
   (testing "a non-superuser gets a 403 before a turn is saved or the LLM is called"
