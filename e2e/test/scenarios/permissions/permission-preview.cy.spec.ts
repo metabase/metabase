@@ -152,7 +152,7 @@ describe("scenarios > admin > permissions > preview access", () => {
 
     openPreviewAccessTab();
     cy.findByRole("radio", { name: "Group" }).click({ force: true });
-    cy.findByRole("menuitem", { name: /^collection/ }).click();
+    cy.findByRole("button", { name: "collection" }).click();
     cy.wait("@startPreview")
       .its("request.body")
       .should("not.have.property", "attributes");
