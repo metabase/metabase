@@ -1382,6 +1382,21 @@
               {:query        {:query "SELECT * FROM products"}
                :output-table "PRODUCTS_COPY"}))))))
 
+(deftest ^:parallel compile-insert-leading-semicolon-test
+  (mt/test-driver :sqlserver
+    (testing "compile-insert, the compile step of an append run (compiled SQL only: nothing runs on SQL Server)"
+      (let [compile! (fn [sql]
+                       (driver/compile-insert :sqlserver {:query        {:query sql :params [1]}
+                                                          :output-table "PRODUCTS_COPY"}))
+            query    "WITH c AS (SELECT id AS product_id FROM products WHERE id > ?) SELECT product_id FROM c"
+            expected [(str "WITH c AS (SELECT id AS product_id FROM products WHERE id > ?)"
+                           " INSERT INTO [PRODUCTS_COPY] SELECT product_id FROM c")
+                      [1]]]
+        (testing "control: a query that begins with WITH"
+          (is (= expected (compile! query))))
+        (testing "the same query after a leading semicolon compiles to the same INSERT INTO"
+          (is (= expected (compile! (str ";" query)))))))))
+
 (deftest table-privileges-test
   (mt/test-driver :sqlserver
     (testing "`current-user-table-privileges` returns correct structure and privileges"

@@ -11,9 +11,46 @@
    :table-name "\"t_out\""
    :expected   "WITH c AS (SELECT 1 AS x) INSERT INTO [t_out] SELECT x FROM c"}
 
+  ;; Queries with no empty statement: skipping empty statements leaves their output as it was.
+  {:name       "control: one trailing semicolon ends the query and is not kept"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a;"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a"}
+
+  {:name       "control: a comment after the query, with no semicolon, is kept"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a -- trailing comment"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a /* trailing comment */"}
+
+  {:name       "control: a comment before the query is kept"
+   :dialect    "tsql"
+   :sql        "-- lead\nSELECT id FROM a"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] /* lead */ SELECT id FROM a"}
+
+  {:name       "control: a semicolon inside a string literal is not a statement end"
+   :dialect    "tsql"
+   :sql        "SELECT 'a;b' AS s FROM a"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT 'a;b' AS s FROM a"}
+
+  {:name       "control: a set operation becomes the query of an INSERT INTO"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a UNION ALL SELECT id FROM b"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a UNION ALL SELECT id FROM b"}
+
+  {:name       "control: a parameter marker is kept"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a WHERE id = ?"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT id FROM a WHERE id = ?"}
+
   ;; A stray `;` leaves an empty statement. SQL Server accepts `;WITH ...` (a CTE after another statement needs the
-  ;; semicolon), so empty statements are skipped and the one real statement is inserted.
-  {:name       "a CTE query after a leading semicolon gives the same INSERT"
+  ;; semicolon), so empty statements are skipped and the one real statement becomes the query of the INSERT INTO.
+  {:name       "a leading semicolon before a CTE query is skipped"
    :dialect    "tsql"
    :sql        ";WITH c AS (SELECT 1 AS x) SELECT x FROM c"
    :table-name "\"t_out\""
@@ -44,7 +81,7 @@
    :table-name "\"t_out\""
    :error      "ValueError: SQL must be a SELECT statement"}
 
-  {:name       "a second statement after a leading semicolon fails the same way"
+  {:name       "a second statement after a leading semicolon fails"
    :dialect    "tsql"
    :sql        ";SELECT id FROM a; SELECT id FROM b"
    :table-name "\"t_out\""
