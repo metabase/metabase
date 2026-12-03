@@ -502,6 +502,7 @@
     (let [standby? (.isInStandbyMode (task/scheduler))]
       (try
         (task/add-job! (blocking-job))
+        (is (true? (:concurrent-execution-disallowed? (task/job-info blocking-job-key))))
         (qs/start (task/scheduler))
         (test-schedule-once!)
         (finally

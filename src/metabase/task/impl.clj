@@ -16,7 +16,7 @@
 
   ## Quartz JavaDoc
 
-  Find the JavaDoc for Quartz here: http://www.quartz-scheduler.org/api/2.3.0/index.html"
+  See the [Quartz JavaDoc](https://javadoc.io/doc/org.quartz-scheduler/quartz/2.5.2/)."
   (:require
    [clojure.string :as str]
    [clojurewerkz.quartzite.scheduler :as qs]
@@ -620,8 +620,8 @@
                                 ~(job-body-form type-name (:worktree-scope options) body))])))
 
 (defn add-job-listener!
-  "Add a [Quartz Joblistener](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-07.html). That will
-  be called turing Job activation."
+  "Register a listener for Quartz job execution events on the current scheduler.
+  See [listeners](https://www.quartz-scheduler.org/documentation/quartz-2.5.x/tutorials/tutorial-lesson-07.html)."
   [^JobListener job-listener]
   (when-let [scheduler (scheduler)]
     (.. scheduler
@@ -629,8 +629,8 @@
         (addJobListener job-listener))))
 
 (defn add-trigger-listener!
-  "Add a [Quartz Trigger listener](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-07.html). That will
-  be called turing trigger activation."
+  "Register a listener for Quartz trigger events on the current scheduler.
+  See [listeners](https://www.quartz-scheduler.org/documentation/quartz-2.5.x/tutorials/tutorial-lesson-07.html)."
   [^TriggerListener trigger-listener]
   (when-let [scheduler (scheduler)]
     (.. scheduler
