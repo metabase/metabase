@@ -1,16 +1,18 @@
-import type { ReactNode } from "react";
-import { useMemo } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { getUserCanWriteToCollections } from "metabase/current-user";
 import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
+import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setOpenModal } from "metabase/redux/ui";
 import { getSetting } from "metabase/settings";
 import { Box, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import { hasModifierKeys } from "metabase/utils/keyboard";
 import type { CollectionId } from "metabase-types/api";
 
 import { trackNewMenuItemClicked } from "./analytics";
@@ -36,29 +38,30 @@ export const NewItemMenuView = ({
   onCloseNavbar,
 }: NewItemMenuProps) => {
   const dispatch = useDispatch();
+  const buildQuestion = useQuestionFromOptsBuilder();
 
   const lastUsedDatabaseId = useSelector((state) =>
     getSetting(state, "last-used-native-database-id"),
-  );
-  const areAiFeaturesEnabled = useSelector(
-    (state) => getSetting(state, "ai-features-enabled?") !== false,
   );
 
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
 
   const { hasNlqAccess } = useUserMetabotPermissions();
 
+  const handleLinkClick = useCallback(
+    (event: MouseEvent) => {
+      if (!hasModifierKeys(event)) {
+        onCloseNavbar();
+      }
+    },
+    [onCloseNavbar],
+  );
+
   const menuItems = useMemo(() => {
     const items = [];
 
-    if (hasDataAccess && areAiFeaturesEnabled) {
-      items.push(
-        <NewMenuItemAIExploration
-          key="nlq"
-          collectionId={collectionId}
-          hasNlqAccess={hasNlqAccess}
-        />,
-      );
+    if (hasDataAccess && hasNlqAccess) {
+      items.push(<NewMenuItemAIExploration key="nlq" />);
     }
 
     if (hasDataAccess) {
@@ -66,13 +69,11 @@ export const NewItemMenuView = ({
         <Menu.Item
           key="question"
           component={ForwardRefLink}
-          to={Urls.newQuestion({
-            mode: "notebook",
-            creationType: "custom_question",
-            collectionId,
-            cardType: "question",
-          })}
-          onClick={onCloseNavbar}
+          to={Urls.newQuestion(
+            buildQuestion({ collectionId, cardType: "question" }),
+            { mode: "notebook", creationType: "custom_question" },
+          )}
+          onClick={handleLinkClick}
           leftSection={<Icon name="insight" />}
         >
           {t`Question`}
@@ -85,14 +86,16 @@ export const NewItemMenuView = ({
         <Menu.Item
           key="native"
           component={ForwardRefLink}
-          to={Urls.newQuestion({
-            DEPRECATED_RAW_MBQL_type: "native",
-            creationType: "native_question",
-            collectionId,
-            cardType: "question",
-            DEPRECATED_RAW_MBQL_databaseId: lastUsedDatabaseId || undefined,
-          })}
-          onClick={onCloseNavbar}
+          to={Urls.newQuestion(
+            buildQuestion({
+              DEPRECATED_RAW_MBQL_type: "native",
+              collectionId,
+              cardType: "question",
+              DEPRECATED_RAW_MBQL_databaseId: lastUsedDatabaseId || undefined,
+            }),
+            { creationType: "native_question" },
+          )}
+          onClick={handleLinkClick}
           leftSection={<Icon name="sql" />}
         >
           {hasDatabaseWithJsonEngine ? t`Native query` : t`SQL query`}
@@ -120,7 +123,7 @@ export const NewItemMenuView = ({
         key="document"
         component={ForwardRefLink}
         to="/document/new"
-        onClick={onCloseNavbar}
+        onClick={handleLinkClick}
         leftSection={<Icon name="document" />}
       >
         {t`Document`}
@@ -130,7 +133,6 @@ export const NewItemMenuView = ({
     return items;
   }, [
     hasDataAccess,
-    areAiFeaturesEnabled,
     hasNativeWrite,
     collectionId,
     lastUsedDatabaseId,
@@ -138,7 +140,8 @@ export const NewItemMenuView = ({
     dispatch,
     canWriteToCollections,
     hasNlqAccess,
-    onCloseNavbar,
+    handleLinkClick,
+    buildQuestion,
   ]);
 
   if (menuItems.length === 0) {

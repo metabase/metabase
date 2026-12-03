@@ -5,7 +5,6 @@
    [clojure.test :refer [deftest is testing]]
    [medley.core :as m]
    [metabase.driver :as driver]
-   [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
@@ -245,8 +244,8 @@
 
 (driver/register! ::h2-with-stage-ctes, :parent :h2)
 
-(defmethod sql.qp/use-ctes-for-stages? ::h2-with-stage-ctes
-  [_driver]
+(defmethod driver/database-supports? [::h2-with-stage-ctes :stage-ctes]
+  [_driver _feature _database]
   true)
 
 (defn- rows-compiled-by

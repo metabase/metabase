@@ -1,5 +1,6 @@
 ---
 title: Embedding overview
+summary: Put dashboards, charts, the query builder, and AI chat in your app with modular embedding, the SDK, full app embedding, or public embeds, and secure them.
 redirect_from:
   - /docs/latest/embedding
 ---
@@ -61,6 +62,10 @@ Every `<metabase-browser>` attribute and the `CollectionBrowser` props.
 ### [Embed an AI chat](./ai-chat.md)
 
 Embed an AI chat with web components or the React SDK, so people can ask questions of their data in natural language.
+
+### [Embed a data app](./data-app.md)
+
+Embed a data app with web components or the React SDK, and give people access with groups.
 
 ### [Embedding parameters](./parameters.md)
 

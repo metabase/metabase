@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import type { Node } from "@tiptap/pm/model";
 
 import {
@@ -6,6 +7,7 @@ import {
 } from "../../ResizeNode/ResizeNode";
 import {
   type DroppedCardEmbedNodeData,
+  deleteFlexContainer,
   extractContainerSingleCardNode,
   getCardEmbedDropSide,
   getTargetCardEmbedNode,
@@ -230,10 +232,7 @@ export const handleCardDropToFlexContainer = (
           );
         }
       } else {
-        tr.deleteRange(
-          sourceFlexContainerPos,
-          sourceFlexContainerPos + sourceFlexContainer.nodeSize,
-        );
+        deleteFlexContainer(tr, sourceFlexContainer, sourceFlexContainerPos);
       }
     } else if (sourceNewChildren.length > 1) {
       // Multiple cards left in source, keep as flexContainer
@@ -248,26 +247,7 @@ export const handleCardDropToFlexContainer = (
         newSourceFlexContainer,
       );
     } else {
-      // No cards left, remove the entire source flexContainer and its wrapper
-      const sourceContainerResolvedPos = view.state.doc.resolve(
-        sourceFlexContainerPos,
-      );
-      const sourceContainerParent = sourceContainerResolvedPos.parent;
-
-      if (sourceContainerParent.type.name === "resizeNode") {
-        // Remove the entire resizeNode wrapper
-        const sourceWrapperPos = sourceContainerResolvedPos.before();
-        tr.delete(
-          sourceWrapperPos,
-          sourceWrapperPos + sourceContainerParent.nodeSize,
-        );
-      } else {
-        // Remove just the flexContainer
-        tr.delete(
-          sourceFlexContainerPos,
-          sourceFlexContainerPos + sourceFlexContainer.nodeSize,
-        );
-      }
+      deleteFlexContainer(tr, sourceFlexContainer, sourceFlexContainerPos);
     }
 
     // Now add the item to the target flexContainer

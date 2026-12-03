@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { setupFieldsValuesEndpoints } from "__support__/server-mocks";
-import { renderWithProviders, screen, within } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -22,6 +22,7 @@ interface SetupOpts {
 
 function setup({ query, stageIndexes }: SetupOpts) {
   const onColumnSelect = jest.fn<void, [ColumnListItem]>();
+  const onExpressionSelect = jest.fn<void, [Lib.DefinedClauseName?]>();
   setupFieldsValuesEndpoints(SAMPLE_DB_FIELD_VALUES);
   renderWithProviders(
     <FilterColumnPicker
@@ -30,10 +31,10 @@ function setup({ query, stageIndexes }: SetupOpts) {
       checkItemIsSelected={() => false}
       onColumnSelect={onColumnSelect}
       onSegmentSelect={jest.fn()}
-      onExpressionSelect={jest.fn()}
+      onExpressionSelect={onExpressionSelect}
     />,
   );
-  return { onColumnSelect };
+  return { onColumnSelect, onExpressionSelect };
 }
 
 describe("FilterColumnPicker", () => {
@@ -58,6 +59,27 @@ describe("FilterColumnPicker", () => {
       await screen.findByText("The timestamp the order was created"),
     ).toBeInTheDocument();
     expect(screen.getByText("Creation timestamp")).toBeInTheDocument();
+  });
+
+  it("should show the foreign key info hovercard and hide it on unhover", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+    setup({ query, stageIndexes: [0] });
+    const infoIcon = within(screen.getByLabelText("Product ID")).getByLabelText(
+      "More info",
+    );
+
+    await userEvent.hover(infoIcon);
+    expect(
+      await screen.findByText("The unique identifier of the product"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Foreign Key")).toBeInTheDocument();
+
+    await userEvent.unhover(infoIcon);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("The unique identifier of the product"),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("should filter columns by the search text", async () => {
@@ -163,5 +185,31 @@ describe("FilterColumnPicker", () => {
     expect(
       onColumnSelect.mock.calls.map(([item]) => getColumnRef(item.column)),
     ).toEqual(expectedColumnRefs);
+  });
+
+  it("should pick a custom expression from the search results", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+    const { onExpressionSelect } = setup({ query, stageIndexes: [0] });
+
+    await userEvent.type(screen.getByPlaceholderText("Find..."), "coalesce");
+    expect(screen.getByText("Custom Expressions")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("coalesce"));
+
+    expect(onExpressionSelect).toHaveBeenCalledTimes(1);
+    expect(onExpressionSelect).toHaveBeenCalledWith("coalesce");
+  });
+
+  it("should pick a custom expression when the search ends with an opening parenthesis", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+    const { onExpressionSelect } = setup({ query, stageIndexes: [0] });
+    const search = screen.getByPlaceholderText("Find...");
+
+    await userEvent.type(search, "foo(");
+    expect(onExpressionSelect).not.toHaveBeenCalled();
+
+    await userEvent.clear(search);
+    await userEvent.type(search, "case(");
+    expect(onExpressionSelect).toHaveBeenCalledTimes(1);
+    expect(onExpressionSelect).toHaveBeenCalledWith("case");
   });
 });

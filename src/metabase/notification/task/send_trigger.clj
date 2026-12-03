@@ -115,7 +115,9 @@
       (let [trigger-key     (:key trigger)
             subscription-id (send-notification-trigger-key->subscription-id trigger-key)]
         (log/infof "Updating timezone of trigger %s to %s. Was: %s" trigger-key new-timezone (:timezone trigger))
-        (task/reschedule-trigger! (build-trigger subscription-id (get subscription-id->cron subscription-id)))))))
+        (task/reschedule-trigger! (build-trigger subscription-id (get subscription-id->cron
+                                                                      subscription-id
+                                                                      (:schedule trigger))))))))
 
 (defn init-send-notification-triggers!
   "Initialize all notification subscription triggers.

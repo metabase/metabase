@@ -11,7 +11,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.core :as qp]
-   [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.core :as sync]
    [metabase.util :as u]
    [metabase.util.queue :as queue])
   (:import
@@ -28,10 +28,8 @@
   "A layer of indirection on the actual [[field-value-invalidation-queue]], for testing."
   nil)
 
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:private ^:dynamic *invalidate-select-batch-size*
-  "Chunk size when fetching :model/Field rows for invalidation. Keeps a single SQL `IN (…)`
-  clause well under the smallest driver parameter limit (Oracle: 1000, SQL Server: 2100)."
+(def ^:private invalidate-select-batch-size
+  "Chunk size when fetching :model/Field rows for invalidation, so each app-DB `IN (…)` clause stays bounded."
   500)
 
 (defn- batch-invalidate-field-values!
@@ -41,10 +39,10 @@
   (let [field-ids (into #{} cat field-batches)
         fields    (when (seq field-ids)
                     (->> field-ids
-                         (partition-all *invalidate-select-batch-size*)
+                         (partition-all invalidate-select-batch-size)
                          (mapcat (fn [batch]
                                    (action-v2.db/fields batch)))))]
-    (sync.field-values/sync-fields-grouped-by-table! fields)))
+    (sync/sync-fields-grouped-by-table! fields)))
 
 (defmethod queue/init-listener! ::FieldValueInvalidation [_]
   (queue/listen! "field-value-invalidate" global-field-value-invalidate-queue batch-invalidate-field-values!
@@ -144,9 +142,11 @@
                       (u/group-by
                        :lower_name :id
                        (action-v2.db/category-list-field-ids-by-name table-id lower-names)))
+        id->values  (when (seq ln->ids)
+                      (u/group-by :field_id :values (action-v2.db/field-values-of-fields (vec (apply concat (vals ln->ids))))))
         stale-fields (->> (for [[lower-name field-ids] ln->ids
                                 :let [new-values (into #{} (filter some?) (ln->values lower-name))
-                                      old-values (into #{} cat (action-v2.db/field-values-of-fields field-ids))]]
+                                      old-values (into #{} (comp (mapcat id->values) cat) field-ids)]]
                             (when (seq (set/difference new-values old-values))
                               field-ids))
                           (apply concat))]

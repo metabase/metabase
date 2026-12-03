@@ -21,9 +21,10 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.permissions.core :as perms]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
+   [metabase.queries.core :as queries]
    [metabase.query-processor.test :as qp]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
@@ -359,7 +360,7 @@
                           (sql.tx/session-schema driver/*driver*))
             group-id    (u/the-id (perms-group/all-users))
             grant?      (and db
-                             (not (mi/can-read? db))
+                             (not (mi/can-read? (t2/hydrate db :can_read)))
                              grant-permission?)]
         (mt/with-restored-data-perms-for-group! group-id
           (when grant?
@@ -580,7 +581,7 @@
     (map-indexed (fn [i row] (cons (inc i) row)))))
 
 (defn- column-position [table column-name]
-  (t2/select-one-fn :database_position :model/Field :%lower.name (u/lower-case-en column-name) :table_id (:id table)))
+  (t2/select-one-fn :database_position :model/Field :table_id (:id table) {:where [:= [:lower :name] (u/lower-case-en column-name)]}))
 
 (deftest create-from-csv-test
   (doseq [[separator lines] example-files]
@@ -731,7 +732,7 @@
           (testing "Fields exists after sync"
             (testing "Check the datetime column the correct base_type"
               (is (=? :type/DateTime
-                      (t2/select-one-fn :base_type :model/Field :%lower.name "datetime" :table_id (:id table)))))
+                      (t2/select-one-fn :base_type :model/Field :table_id (:id table) {:where [:= [:lower :name] "datetime"]}))))
             (is (some? table))))))))
 
 (deftest create-from-csv-offset-datetime-test
@@ -758,7 +759,7 @@
                             :file (csv-file-with (into ["offset_datetime"] csv-strs)))]
                     (testing "Check the offset datetime column the correct base_type"
                       (is (=? :type/DateTimeWithLocalTZ
-                              (t2/select-one-fn :base_type :model/Field :%lower.name "offset_datetime" :table_id (:id table)))))
+                              (t2/select-one-fn :base_type :model/Field :table_id (:id table) {:where [:= [:lower :name] "offset_datetime"]}))))
                     (let [position (column-position table "offset_datetime")
                           values   (map #(nth % position) (rows-for-table table))]
                       (is (= expected
@@ -792,7 +793,7 @@
           (testing "Table and Fields exist after sync"
             (testing "Check the boolean column has a boolean base_type"
               (is (= :type/Boolean
-                     (t2/select-one-fn :base_type :model/Field :%lower.name "bool" :table_id (:id table)))))
+                     (t2/select-one-fn :base_type :model/Field :table_id (:id table) {:where [:= [:lower :name] "bool"]}))))
             (testing "Check the data was uploaded into the table correctly"
               (let [position    (column-position table "bool")
                     bool-column (map #(nth % position) (rows-for-table table))
@@ -1180,15 +1181,16 @@
                         :collection_id nil}
                        (t2/select-one :model/Card :table_id (:id new-table)))
                    "A new model is created")
-               (is (=? {:name      #"(?i)example(.*)"
-                        :schema    (re-pattern (str "(?i)" schema-name))
-                        :is_upload true}
+               (is (=? {:name           #"(?i)example(.*)"
+                        :schema         (re-pattern (str "(?i)" schema-name))
+                        :is_upload      true
+                        :data_authority :ingested}
                        new-table)
                    "A new table is created")
                (is (= "complete"
                       (:initial_sync_status (t2/select-one :model/Table :id (:id new-table))))
                    "The table is synced and marked as complete")
-               (is (t2/exists? :model/Field :table_id (:id new-table) :%lower.name "name" :semantic_type :type/Name)
+               (is (t2/exists? :model/Field :table_id (:id new-table) :semantic_type :type/Name {:where [:= [:lower :name] "name"]})
                    "The sync actually runs")))))
         (finally
           (t2/update! :model/Database :id db-id original-sync-values))))))
@@ -1947,12 +1949,12 @@
                 other-id    (mt/id :venues)
                 other-table (t2/select-one :model/Table :id other-id)
                 mp          (lib-be/application-database-metadata-provider (:db_id table))]
-            (mt/with-temp [:model/Card {question-id        :id} {:table_id table-id, :dataset_query (mbql mp table)}
-                           :model/Card {model-id           :id} {:table_id table-id, :type :model, :dataset_query (mbql mp table)}
-                           :model/Card {complex-model-id   :id} {:table_id table-id, :type :model, :dataset_query (join-mbql mp table other-table)}
-                           :model/Card {archived-model-id  :id} {:table_id table-id, :type :model, :archived true, :dataset_query (mbql mp table)}
-                           :model/Card {unrelated-model-id :id} {:table_id other-id, :type :model, :dataset_query (mbql mp other-table)}
-                           :model/Card {joined-model-id    :id} {:table_id other-id, :type :model, :dataset_query (join-mbql mp other-table table)}]
+            (mt/with-temp [:model/Card {question-id        :id} (mt/card-with-metadata {:table_id table-id, :dataset_query (mbql mp table)})
+                           :model/Card {model-id           :id} (mt/card-with-metadata {:table_id table-id, :type :model, :dataset_query (mbql mp table)})
+                           :model/Card {complex-model-id   :id} (mt/card-with-metadata {:table_id table-id, :type :model, :dataset_query (join-mbql mp table other-table)})
+                           :model/Card {archived-model-id  :id} (mt/card-with-metadata {:table_id table-id, :type :model, :archived true, :dataset_query (mbql mp table)})
+                           :model/Card {unrelated-model-id :id} (mt/card-with-metadata {:table_id other-id, :type :model, :dataset_query (mbql mp other-table)})
+                           :model/Card {joined-model-id    :id} (mt/card-with-metadata {:table_id other-id, :type :model, :dataset_query (join-mbql mp other-table table)})]
               (is (= #{question-id model-id complex-model-id}
                      (into #{} (map :id) (t2/select :model/Card :table_id table-id :archived false))))
               (mt/with-persistence-enabled! [persist-models!]
@@ -1976,6 +1978,28 @@
                                      (= 57 age)))
                               (rows-for-model (:db_id table) model-id)))))))
             (io/delete-file file)))))))
+
+(deftest invalidate-cached-models-statement-count-does-not-grow-with-models-test
+  (testing "refreshing the models of an appended table reads and writes them in as many statements for many as for few"
+    (mt/test-driver :h2
+      (mt/with-dynamic-fn-redefs [queries/refresh-metadata (constantly [])]
+        (let [refresh! (fn [n]
+                         (with-upload-table! [table (create-upload-table!)]
+                           (let [mp (lib-be/application-database-metadata-provider (:db_id table))]
+                             (t2/insert! :model/Card (for [_ (range n)]
+                                                       (assoc (mt/with-temp-defaults :model/Card)
+                                                              :table_id      (:id table)
+                                                              :database_id   (:db_id table)
+                                                              :type          :model
+                                                              :dataset_query (mbql mp table))))
+                             (try
+                               (t2/with-call-count [call-count]
+                                 (#'upload/invalidate-cached-models! table)
+                                 (call-count))
+                               (finally
+                                 (t2/delete! :model/Card :table_id (:id table)))))))]
+          (refresh! 1)
+          (is (= (refresh! 2) (refresh! 6))))))))
 
 (deftest update-mb-row-id-csv-and-table-test
   (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
@@ -2560,7 +2584,7 @@
               (is (= (header-with-auto-pk ["A"])
                      (column-display-names-for-table table))))
             (testing "But we can configure it"
-              (field-user-settings/upsert-user-settings
+              (field-user-settings/upsert-field-user-settings!
                {:id (t2/select-one-pk :model/Field :name "a" :table_id (:id table))}
                {:display_name bespoke-name})
               (is (= (header-with-auto-pk [bespoke-name])
@@ -2649,7 +2673,7 @@
                      :model/Table            {upload-table :id}      {:db_id db-id :schema "upload_schema" :name "UploadTable"}
                      :model/Table            {blocked-table :id}     {:db_id db-id :schema "other_schema"  :name "BlockedTable"}
                      :model/PermissionsGroup pg                      {}]
-        (perms/add-user-to-group! (mt/user->id :rasta) pg)
+        (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group pg}])
         (t2/delete! :model/DataPermissions :db_id db-id)
         ;; Set database-level defaults to blocked
         (data-perms/set-database-permission! pg db-id :perms/view-data :blocked)
@@ -2680,10 +2704,10 @@
           (try
             (sql-jdbc.conn/invalidate-pool-for-db! (mt/id))
             (testing "write pool does not exist before upload create"
-              (is (not (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+              (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (with-upload-table! [_table (create-from-csv-and-sync-with-defaults!)]
               (testing "write pool is created during upload create"
-                (is (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+                (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (finally
               (sql-jdbc.conn/invalidate-pool-for-db! (mt/id)))))))))
 
@@ -2701,9 +2725,9 @@
             (let [table (create-upload-table!)]
               (sql-jdbc.conn/invalidate-pool-for-db! (mt/id))
               (testing "write pool does not exist before upload delete"
-                (is (not (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+                (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
               (upload/delete-upload! table)
               (testing "write pool is created during upload delete"
-                (is (contains? @@#'sql-jdbc.conn/pool-cache-key->connection-pool write-cache-key))))
+                (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
             (finally
               (sql-jdbc.conn/invalidate-pool-for-db! (mt/id)))))))))
