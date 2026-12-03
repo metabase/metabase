@@ -74,7 +74,8 @@ const setup = ({
   const state = createMockState({
     settings: mockSettings({
       "site-name": "Basemeta",
-      "store-url": STORE_ORIGIN,
+      // admin-only setting
+      "store-url": isAdmin ? STORE_ORIGIN : undefined,
       "is-hosted?": isHosted,
       "token-features": createMockTokenFeatures({
         sso_jwt: hasPaidPlan,
@@ -171,7 +172,9 @@ describe("useUpsellFlow (enterprise)", () => {
     const href = new URL(
       screen.getByText("Upgrade link").getAttribute("href") ?? "",
     );
-    expect(href.origin + href.pathname).toBe(`${STORE_ORIGIN}/upgrade`);
+    expect(href.origin + href.pathname).toBe(
+      "https://store.metabase.com/upgrade",
+    );
     expect(href.searchParams.has("email")).toBe(false);
     expect(
       screen.queryByRole("button", { name: "Upgrade" }),

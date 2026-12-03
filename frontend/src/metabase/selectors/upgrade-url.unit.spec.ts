@@ -36,7 +36,8 @@ const createState = ({
       "token-features": createMockTokenFeatures(FEATURES_BY_PLAN[plan]),
       "active-users-count": users,
       "is-hosted?": hosted,
-      "store-url": "https://store.metabase.com",
+      // admin-only setting
+      "store-url": admin ? "https://store.metabase.com" : undefined,
       ...(site_name && { "site-name": site_name }),
     }),
   });

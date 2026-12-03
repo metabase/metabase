@@ -23,7 +23,13 @@ const setup = ({ isHosted, isAdmin = true }: SetupOpts) =>
           is_superuser: isAdmin,
           email: "jane@example.com",
         }),
-        settings: createMockSettingsState({ "is-hosted?": isHosted }),
+        settings: createMockSettingsState({
+          "is-hosted?": isHosted,
+          // admin-only setting
+          "store-url": isAdmin
+            ? "https://store.staging.metabase.com"
+            : undefined,
+        }),
       }),
     },
   );
@@ -76,7 +82,7 @@ describe("useDefaultUpsellFlow", () => {
 
     const url = getExternalUrl(result.current);
     expect(url.origin + url.pathname).toBe(
-      "https://store.staging.metabase.com/upgrade",
+      "https://store.metabase.com/upgrade",
     );
     expect(url.searchParams.has("email")).toBe(false);
     expect(url.searchParams.get("utm_campaign")).toBe("sso");
