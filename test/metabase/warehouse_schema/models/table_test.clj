@@ -154,6 +154,29 @@
                (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
                        [group-id db-id :perms/view-data])))))))
 
+(deftest permissions-graph-save-keeps-inactive-table-rows-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id}   {}
+                   :model/Database         {db-id :id}      {}
+                   :model/Table            _                {:db_id db-id :schema "inventory"}
+                   :model/Table            {hr-id :id}      {:db_id db-id :schema "hr"}]
+      (data-perms/set-table-permission! group-id hr-id :perms/view-data :blocked)
+      (data-perms/set-table-permission! group-id hr-id :perms/create-queries :no)
+      (t2/update! :model/Table :id hr-id {:active false})
+      (testing "Saving unchanged database permissions keeps table-level rows of inactive tables"
+        (let [db-perms (get-in (data-perms.graph/api-graph :group-id group-id :db-id db-id) [:groups group-id db-id])]
+          (data-perms.graph/update-data-perms-graph!
+           {:revision (:revision (data-perms.graph/api-graph))
+            :groups   {group-id {db-id (assoc db-perms :download {:schemas :limited})}}}))
+        (is (= :blocked
+               (get (data-perms/table-permissions-for-groups #{group-id} :perms/view-data {hr-id db-id}) hr-id))))
+      (testing "Changing database-level value replaces table-level rows of inactive tables"
+        (data-perms.graph/update-data-perms-graph!
+         {:revision (:revision (data-perms.graph/api-graph))
+          :groups   {group-id {db-id {:create-queries :query-builder-and-native}}}})
+        (is (= :query-builder-and-native
+               (get (data-perms/table-permissions-for-groups #{group-id} :perms/create-queries {hr-id db-id}) hr-id)))))))
+
 (deftest cleanup-permissions-after-delete-table-test
   (mt/with-temp
     [:model/Database {db-id :id}      {}

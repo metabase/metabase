@@ -1689,6 +1689,16 @@ databaseChangeLog:
             where: is_default = TRUE
 
   - changeSet:
+      id: qk7d1w
+      author: ranquild
+      comment: Give the default worktree id 1, which every worktree_id column defaults to, where the database gave it another one, such as MySQL with an auto_increment_offset other than 1
+      changes:
+        - sql:
+            sql: >-
+              UPDATE remote_sync_worktree SET id = 1 WHERE is_default = TRUE AND id <> 1
+      rollback:
+
+  - changeSet:
       id: u5m4rx
       author: ranquild
       comment: Add remote_sync_worktree_user, the worktree other than the default one a user has checked out

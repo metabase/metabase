@@ -1006,6 +1006,19 @@
                                                                   :visualization_settings {k invalid-ids})))
                              message)))))))
 
+(deftest update-card-keeps-funnel-rows-with-numeric-keys-test
+  (testing "PUT /api/card/:id keeps funnel rows keyed by numbers in its response and in the stored card"
+    (mt/with-temp [:model/Card {card-id :id} {:display :funnel}]
+      (let [rows [{:key 2 :name 2 :enabled true}
+                  {:key 1 :name 1 :enabled false}]]
+        (is (=? {:visualization_settings {:funnel.rows rows}}
+                (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                                      {:visualization_settings {:funnel.dimension "STEP"
+                                                                :funnel.metric    "count"
+                                                                :funnel.rows      rows}})))
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
+
 (deftest create-card-refuses-native-audit-query-test
   (testing "POST /api/card refuses a native query on the audit database, whether or not the audit database is installed"
     (let [body     (assoc (card-with-name-and-query)
