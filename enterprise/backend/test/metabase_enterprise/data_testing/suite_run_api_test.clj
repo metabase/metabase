@@ -244,7 +244,7 @@
                                                                   :expectations [{:type "empty" :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]}
                          :model/TestSuite {suite-id :id}      {}]
             (data-testing.test-util/add-members! suite-id [[:card ok-eid] [:card audit-eid]])
-            (testing "an admin's run marks the member on the audit Database forbidden, runs the other, and records no run for the audit member"
+            (testing "an admin's suite run marks the audit member forbidden with no run recorded, and runs the other"
               (is (=? {:members [{:test_entity_id ok-eid :status "passed"}
                                  {:test_entity_id audit-eid :status "forbidden"}]}
                       (mt/user-http-request :crowberto :post 200 (run-path suite-id))))
