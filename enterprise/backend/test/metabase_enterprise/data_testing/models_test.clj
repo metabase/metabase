@@ -2,7 +2,7 @@
   "Transform testing model behavior: TransformTest column transforms and deletion, plus the
   DataTestRun heartbeat and terminal-state lifecycle."
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
@@ -26,6 +26,7 @@
    [metabase.permissions.test-util :as perms.tu]
    [metabase.query-permissions.core :as query-perms]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms.models.transform :as transform]
    [toucan2.core :as t2])
@@ -33,6 +34,8 @@
    (java.time OffsetDateTime ZoneOffset)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 ;;; ------------------------------------------------ Fixtures ------------------------------------------------
 
