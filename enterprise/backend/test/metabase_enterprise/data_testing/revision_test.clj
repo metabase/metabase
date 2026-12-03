@@ -409,6 +409,31 @@
                                        :revision_id (:id creation)})
                 (is (= old-card (t2/select-one-fn :card_id :model/CardTest :id card-test-id)))))))))))
 
+(deftest card-test-revert-without-native-queries-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (testing "a user without native queries on the card's database may not revert a card test to another card"
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (perms.tu/with-no-data-perms-for-all-users!
+          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                        :perms/create-queries :query-builder}
+            (mt/with-temp [:model/Collection {writable :id} {}
+                           :model/Card       {old-card :id} (assoc (id-card) :collection_id writable)
+                           :model/Card       {new-card :id} (assoc (id-card) :collection_id writable)]
+              (perms/grant-collection-readwrite-permissions! (perms-group/all-users) writable)
+              (mt/with-current-user (mt/user->id :crowberto)
+                (let [{card-test-id :id} (card-test! (assoc revertible :card_id old-card))]
+                  (data-testing.models.card-test/update-card-tests! [{:id card-test-id :card_id new-card}])
+                  (let [creation (last (revisions/revisions :model/CardTest card-test-id))]
+                    (testing "premise: rasta may edit the test as it is now"
+                      (mt/with-current-user (mt/user->id :rasta)
+                        (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/CardTest :id card-test-id)
+                                                                       :can_write)))))))
+                    (mt/user-http-request :rasta :post 403 "revision/revert"
+                                          {:entity      "card-test"
+                                           :id          card-test-id
+                                           :revision_id (:id creation)})
+                    (is (= new-card (t2/select-one-fn :card_id :model/CardTest :id card-test-id)))))))))))))
+
 (defn- check-revert-requires-the-feature
   "Check that a revert of the saved test `test-id` of `model`, the revision entity `entity`, is refused with 402 under
   the premium features `without` and done under `with`, while both history endpoints serve its revisions under both.
