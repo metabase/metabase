@@ -29,17 +29,22 @@ import type { DrillBuild } from "../use-analysis";
 import { OpenNativeQuestionButton } from "./OpenNativeQuestionButton";
 
 const DISPLAY: CardDisplayType = "table";
-const VIZ_SETTINGS: VisualizationSettings = {};
 
 type DrillModalProps = {
   /** What the actors have in common. Null when the analysis can't say. */
   title: string | null;
   drill: DrillBuild;
+  vizSettings: VisualizationSettings;
   onClose: () => void;
 };
 
 /** A table of the actors in a clicked cell of an analysis's chart. */
-export const DrillModal = ({ title, drill, onClose }: DrillModalProps) => {
+export const DrillModal = ({
+  title,
+  drill,
+  vizSettings,
+  onClose,
+}: DrillModalProps) => {
   const { query } = drill;
   const datasetQuery = useMemo(
     () => (query !== undefined ? Lib.toJsQuery(query) : undefined),
@@ -63,14 +68,14 @@ export const DrillModal = ({ title, drill, onClose }: DrillModalProps) => {
               card: {
                 name: title ?? undefined,
                 display: DISPLAY,
-                visualization_settings: VIZ_SETTINGS,
+                visualization_settings: vizSettings,
                 dataset_query: datasetQuery,
               },
               data: dataset.data,
             },
           ]
         : null,
-    [title, datasetQuery, dataset],
+    [title, vizSettings, datasetQuery, dataset],
   );
   // A query that fails still answers 202, with its error in the body.
   const error = drill.error ?? requestError ?? dataset?.error;
@@ -107,7 +112,7 @@ export const DrillModal = ({ title, drill, onClose }: DrillModalProps) => {
           <OpenNativeQuestionButton
             query={query}
             display={DISPLAY}
-            vizSettings={VIZ_SETTINGS}
+            vizSettings={vizSettings}
           />
         )}
       </Group>

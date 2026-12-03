@@ -32,17 +32,18 @@ const MISSING_COLUMN_BREAKOUT = Lib.toJsBreakoutClause(
 );
 
 type SetupOpts = {
+  query?: Lib.Query;
   value?: JsBreakoutClause | null;
 };
 
-const setup = ({ value = null }: SetupOpts = {}) => {
+const setup = ({ query = TABLE_QUERY, value = null }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [JsBreakoutClause | null]>();
 
   const StatefulBreakoutButton = () => {
     const [breakout, setBreakout] = useState(value);
     return (
       <BreakoutButton
-        query={TABLE_QUERY}
+        query={query}
         value={breakout}
         onChange={(newValue) => {
           onChange(newValue);
@@ -88,6 +89,29 @@ describe("BreakoutButton", () => {
       "true",
     );
     expect(screen.getByRole("option", { name: /Total/ })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+  });
+
+  it("checks only the stored breakout's column of a query that breaks out by another", async () => {
+    const taxColumn = checkNotNull(
+      Lib.breakoutableColumns(TABLE_QUERY, -1).find(
+        (column) =>
+          Lib.displayInfo(TABLE_QUERY, -1, column).longDisplayName === "Tax",
+      ),
+    );
+    setup({
+      query: Lib.breakout(TABLE_QUERY, -1, taxColumn),
+      value: getJsBreakout(TABLE_QUERY, "Total"),
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "By Total" }));
+
+    expect(
+      await screen.findByRole("option", { name: /Total/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("option", { name: /Tax/ })).toHaveAttribute(
       "aria-selected",
       "false",
     );

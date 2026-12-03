@@ -28,7 +28,7 @@ export type CommonSettings = Pick<
   ProductAnalysis,
   "base_query" | "date_range" | "counting" | "granularity" | "breakout"
 > & {
-  /** A clicked cell whose actors show in a modal. */
+  /** A clicked cell, and what to show for it in a modal. */
   drill: Lib.AnalysisDrill | null;
 };
 
@@ -65,8 +65,16 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
   /**
-   * What a drill's actors have in common, e.g. "People active on 6 days",
-   * from the drill's values by column name. Null when it can't say.
+   * How a drill's result is shown, like titles for the analysis's own columns
+   * in it. `baseQuery` is the base query the settings were read from.
+   */
+  getDrillVizSettings: (
+    settings: AnalysisSettingsByKind[K],
+    baseQuery: Lib.Query,
+  ) => VisualizationSettings;
+  /**
+   * A title for what a drill shows, e.g. "People active on 6 days", from the
+   * drill's values by column name. Null when it can't say.
    */
   describeDrill: (
     settings: AnalysisSettingsByKind[K],

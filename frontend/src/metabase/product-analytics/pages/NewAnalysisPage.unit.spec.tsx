@@ -652,7 +652,7 @@ describe("NewAnalysisPage", () => {
       data: { cols: [PERIODS_COLUMN] },
     });
 
-    it("lists the drilled cell's people in a modal named for the cell", async () => {
+    it("lists the drilled cell's people in a modal named for the cell, with their days active", async () => {
       setup({
         initialRoute: DRILLED_ROUTE,
         dataset: createMockDataset({
@@ -668,6 +668,7 @@ describe("NewAnalysisPage", () => {
       const dialog = await screen.findByRole("dialog", { name: DRILL_LABEL });
 
       expect(await within(dialog).findByText("user_42")).toBeInTheDocument();
+      expect(within(dialog).getByText("Days active")).toBeInTheDocument();
     });
 
     it("says how many people it shows, and when there are more", async () => {

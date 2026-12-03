@@ -60,6 +60,36 @@ describe("HABIT_CONFIG.getVizSettings", () => {
   });
 });
 
+describe("HABIT_CONFIG.getDrillVizSettings", () => {
+  const getColumnTitle = (settings: HabitSettings, column: string) =>
+    HABIT_CONFIG.getDrillVizSettings(settings, TABLE_QUERY).column_settings?.[
+      getColumnKey({ name: column })
+    ]?.column_title;
+
+  it.each([
+    { granularity: "day", title: "Days active" },
+    { granularity: "week", title: "Weeks active" },
+  ] as const)(
+    "titles the periods column by $granularity",
+    ({ granularity, title }) => {
+      expect(getColumnTitle({ ...SETTINGS, granularity }, "periods")).toBe(
+        title,
+      );
+    },
+  );
+
+  it.each([
+    { breakout: BY_CATEGORY, title: "Product → Category" },
+    { breakout: BY_MONTH, title: "Created At: Month" },
+  ])("titles the breakout column $title", ({ breakout, title }) => {
+    expect(getColumnTitle({ ...SETTINGS, breakout }, "breakout")).toBe(title);
+  });
+
+  it("doesn't title a breakout column without a breakout", () => {
+    expect(getColumnTitle(SETTINGS, "breakout")).toBeUndefined();
+  });
+});
+
 const getPeriodsValue = (periods: RowValue): [string, DrillValue] => [
   "periods",
   { value: periods, displayValue: String(periods) },

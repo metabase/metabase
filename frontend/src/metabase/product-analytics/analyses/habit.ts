@@ -1,6 +1,7 @@
 import { msgid, ngettext, t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
+import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
   HabitAnalysisValues,
   ProductAnalysisGranularity,
@@ -8,6 +9,7 @@ import type {
 import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery } from "../base-query";
+import { getBreakout, getBreakoutName } from "../breakout";
 import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
 import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
 import { isJsEventDefinition } from "../event-definition";
@@ -37,6 +39,9 @@ const HABIT_OPTIONS: CommonSettingsOptions = {
   counting: ["person"],
   granularity: ["day", "week"],
 };
+
+const getPeriodsTitle = (granularity: ProductAnalysisGranularity) =>
+  granularity === "week" ? t`Weeks active` : t`Days active`;
 
 const describePeriods = (
   granularity: ProductAnalysisGranularity,
@@ -95,9 +100,28 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       ...getSeriesSettings(PEOPLE_COLUMN, t`People`),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
       ...getAxisTitleSettings({
-        x: settings.granularity === "week" ? t`Weeks active` : t`Days active`,
+        x: getPeriodsTitle(settings.granularity),
         y: isPercent ? t`Percent of total` : t`People`,
       }),
+    };
+  },
+  getDrillVizSettings: (
+    { granularity, breakout: storedBreakout },
+    baseQuery,
+  ) => {
+    const breakout =
+      storedBreakout !== null ? getBreakout(baseQuery, storedBreakout) : null;
+    return {
+      column_settings: {
+        [getColumnKey({ name: PERIODS_COLUMN })]: {
+          column_title: getPeriodsTitle(granularity),
+        },
+        ...(breakout !== null && {
+          [getColumnKey({ name: BREAKOUT_COLUMN })]: {
+            column_title: getBreakoutName(breakout),
+          },
+        }),
+      },
     };
   },
   describeDrill: ({ granularity }, values) => {

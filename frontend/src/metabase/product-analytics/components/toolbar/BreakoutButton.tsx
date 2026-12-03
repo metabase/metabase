@@ -6,6 +6,8 @@ import { Button, Icon, Popover, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { JsBreakoutClause } from "metabase-types/api";
 
+import { getBreakout, getBreakoutName } from "../../breakout";
+
 import S from "./BreakoutButton.module.css";
 
 const STAGE_INDEX = -1;
@@ -29,39 +31,12 @@ type BreakoutButtonProps = {
   onChange: (value: JsBreakoutClause | null) => void;
 };
 
-type Breakout = {
-  /** `query` broken out by the stored breakout. */
-  query: Lib.Query;
-  clause: Lib.BreakoutClause;
-};
-
-/**
- * The stored breakout, added to `query`. `null` when its column isn't one
- * `query` can break out by.
- */
-const getBreakout = (
-  query: Lib.Query,
-  value: JsBreakoutClause,
-): Breakout | null => {
-  const storedClause = Lib.fromJsBreakoutClause(value);
-  const column =
-    storedClause !== null
-      ? Lib.breakoutColumn(query, STAGE_INDEX, storedClause)
-      : null;
-  if (column === null) {
-    return null;
-  }
-  const queryWithBreakout = Lib.breakout(query, STAGE_INDEX, column);
-  const [clause] = Lib.breakouts(queryWithBreakout, STAGE_INDEX);
-  return clause !== undefined ? { query: queryWithBreakout, clause } : null;
-};
-
 const toJsBreakout = (
   query: Lib.Query,
   column: Lib.ColumnMetadata,
 ): JsBreakoutClause | null => {
   const [clause] = Lib.breakouts(
-    Lib.breakout(query, STAGE_INDEX, column),
+    Lib.replaceBreakouts(query, STAGE_INDEX, column),
     STAGE_INDEX,
   );
   return clause !== undefined ? Lib.toJsBreakoutClause(clause) : null;
@@ -85,9 +60,7 @@ export const BreakoutButton = ({
   );
   const isSet = value !== null;
   const label =
-    breakout !== null
-      ? t`By ${Lib.displayInfo(breakout.query, STAGE_INDEX, breakout.clause).longDisplayName}`
-      : t`Break out`;
+    breakout !== null ? t`By ${getBreakoutName(breakout)}` : t`Break out`;
 
   return (
     // Siblings in the parent's button group, so the remove button joins the
@@ -146,7 +119,7 @@ export const BreakoutButton = ({
 };
 
 type BreakoutPickerProps = {
-  /** The query, with the current breakout if there is one. */
+  /** The query, with the current breakout as its only one, if there is one. */
   query: Lib.Query;
   breakout: Lib.BreakoutClause | null;
   onSelect: (column: Lib.ColumnMetadata) => void;

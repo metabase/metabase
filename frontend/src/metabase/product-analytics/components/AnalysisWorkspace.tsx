@@ -153,6 +153,13 @@ export const AnalysisWorkspace = ({
         : null,
     [config, settings, query, rawSeries],
   );
+  const drillVizSettings = useMemo(
+    () =>
+      settings !== undefined && baseQuery !== undefined
+        ? config.getDrillVizSettings(settings, baseQuery)
+        : {},
+    [config, settings, baseQuery],
+  );
 
   const settingWidgets = useMemo(
     () =>
@@ -300,6 +307,7 @@ export const AnalysisWorkspace = ({
       {settings?.drill != null && drill !== undefined && (
         <DrillModal
           title={drillTitle}
+          vizSettings={drillVizSettings}
           drill={drill}
           onClose={() => onChangeSettings({ drill: null })}
         />
