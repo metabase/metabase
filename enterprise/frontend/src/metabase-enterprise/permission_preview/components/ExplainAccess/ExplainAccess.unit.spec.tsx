@@ -289,8 +289,9 @@ describe("ExplainAccess", () => {
     },
     {
       decision: "undecided",
-      status: "Can't be decided yet",
-      explanation: "Can't be decided yet. The result may be incorrect.",
+      status: "Unknown",
+      explanation:
+        "Download access depends on whether they can see the results.",
     },
   ] as const)(
     "shows the outcome of a download decided $decision, and explains it once opened",
@@ -335,9 +336,19 @@ describe("ExplainAccess", () => {
 
     expect(await screen.findByText("Rows filtered")).toBeInTheDocument();
     expect(
-      screen.getByText("Can't be decided yet. The result may be incorrect."),
+      screen.getByText("Can't tell if Sandy Sales can see this question."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/can see this question/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Check the preview to see what they get."),
+    ).toBeInTheDocument();
+
+    await userEvent.hover(
+      screen.getByRole("button", { name: "About unknown results" }),
+    );
+
+    expect(
+      await screen.findByText("uses another saved question, model, or metric"),
+    ).toBeInTheDocument();
     expect(screen.getByText("state")).toBeInTheDocument();
     expect(screen.getByText("No value")).toBeInTheDocument();
     expect(screen.getByText("Rules set by Sales")).toBeInTheDocument();
