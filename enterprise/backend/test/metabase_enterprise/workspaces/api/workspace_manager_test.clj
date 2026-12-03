@@ -10,6 +10,7 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
+   [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.test :as mt]
@@ -31,6 +32,7 @@
       {:schema "mb_iso_stub" :database_details {:user "stub_user" :password "stub_pass"}})
     (init! [_ _ _ _] nil)
     (grant! [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ _ _] nil)))
 
 (deftest crud-smoke-test
@@ -88,6 +90,7 @@
                          (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                          (init!    [_ _ _ _]   (deliver started true) (deref release 30000 nil) nil)
                          (grant!   [_ _ _ _ _] nil)
+                         (revoke! [_ _ _ _ _] nil)
                          (destroy! [_ _ _ _]   nil))]
           (with-redefs [provisioning/dispatching-provisioner blocking]
             (let [create (future (mt/user-http-request :crowberto :post 200 "ee/workspace-manager/"
@@ -127,6 +130,7 @@
                               (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                               (init!    [_ _ _ _]   nil)
                               (grant!   [_ _ _ _ _] nil)
+                              (revoke! [_ _ _ _ _] nil)
                               (destroy! [_ _ _ _]
                                 (swap! destroys inc)
                                 (deliver in-destroy true)
@@ -183,6 +187,7 @@
                               (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                               (init!    [_ _ _ _]   nil)
                               (grant!   [_ _ _ _ _] nil)
+                              (revoke! [_ _ _ _ _] nil)
                               (destroy! [_ _ _ _]   (throw (ex-info "Connection refused" {}))))]
             (with-redefs [provisioning/dispatching-provisioner boom]
               (is (=? {:message "Connection refused"}
@@ -214,6 +219,7 @@
                               (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                               (init!    [_ _ _ _]   nil)
                               (grant!   [_ _ _ _ _] nil)
+                              (revoke! [_ _ _ _ _] nil)
                               (destroy! [_ _ _ _]   (swap! destroys inc) (throw (ex-info "Connection refused" {}))))]
             (with-redefs [provisioning/dispatching-provisioner boom]
               (testing "force does not skip the teardown of a database that is not teardown_failed"
@@ -261,6 +267,7 @@
                             (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                             (init!    [_ _ _ _]   nil)
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (swap! destroys inc)))]
             (try
               (with-redefs [provisioning/dispatching-provisioner recording]
@@ -298,6 +305,7 @@
                             {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                           (init!    [_ _ _ _]   nil)
                           (grant!   [_ _ _ _ _] nil)
+                          (revoke! [_ _ _ _ _] nil)
                           (destroy! [_ _ _ _]   (swap! calls conj :destroy)))]
           (with-redefs [provisioning/dispatching-provisioner recording]
             (is (=? {:databases [{:database_id db-id :status "never_started"}]}
@@ -322,6 +330,7 @@
                             (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                             (init!    [_ _ _ _]   nil)
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (throw (ex-info "1 session(s) of the workspace user are still open"
                                                                   {:status-code 409}))))]
           (with-redefs [provisioning/dispatching-provisioner busy]
@@ -344,6 +353,7 @@
                     (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                     (init!    [_ _ _ _]   (throw init-error))
                     (grant!   [_ _ _ _ _] nil)
+                    (revoke! [_ _ _ _ _] nil)
                     (destroy! [_ _ _ _]   (when destroy-error (throw destroy-error)))))
                 (create! [status-code]
                   (mt/user-http-request :crowberto :post status-code "ee/workspace-manager/"
@@ -384,6 +394,7 @@
                         (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                         (init!    [_ _ _ _]   (throw (ex-info "refused" {:status-code 409})))
                         (grant!   [_ _ _ _ _] nil)
+                        (revoke! [_ _ _ _ _] nil)
                         (destroy! [_ _ _ _]   nil))]
           (with-redefs [provisioning/dispatching-provisioner failing
                         workspace/delete-workspace!          (fn [_id] (throw (ex-info "app db down" {})))]
@@ -415,6 +426,7 @@
                               (throw (ex-info "refused" {:status-code 409})))
                             (swap! inited conj (:id db)))
                           (grant!   [_ _ _ _ _] nil)
+                          (revoke! [_ _ _ _ _] nil)
                           (destroy! [_ _ db _]  (swap! destroyed conj (:id db))))]
           (with-redefs [provisioning/dispatching-provisioner failing]
             (is (=? {:message "refused" :cleanup_required false}
@@ -509,6 +521,7 @@
     (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
     (init!    [_ _ _ _]   (swap! inits inc) (on-init) nil)
     (grant!   [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ _ _]   nil)))
 
 (defn- create-with-key [expected-status idempotency-key ws-name db-id]
@@ -611,6 +624,7 @@
                       (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                       (init!    [_ _ _ _]   (swap! inits inc) (throw (ex-info "Connection refused" {})))
                       (grant!   [_ _ _ _ _] nil)
+                      (revoke! [_ _ _ _ _] nil)
                       (destroy! [_ _ _ _]   (throw (ex-info "warehouse down" {}))))]
          (with-redefs [provisioning/dispatching-provisioner wedged]
            (let [{ws-id :workspace_id :as failed} (create-with-key 500 "retry-after-failed-cleanup" "Wedged" db-id)]
@@ -655,6 +669,7 @@
                       (init!    [_ _ db _]  (when (= failing-db-id (:id db))
                                               (throw (ex-info "Connection refused" {}))))
                       (grant!   [_ _ _ _ _] nil)
+                      (revoke! [_ _ _ _ _] nil)
                       (destroy! [_ _ _ _]   nil)))
                   (create! [idempotency-key]
                     (mt/user-http-request-full-response
@@ -1042,19 +1057,19 @@
         (mt/user-http-request :rasta :delete 403 (str "ee/workspace-manager/" ws-id))))))
 
 (deftest contract-version-header-test
-  (testing "GET /api/ee/workspace-manager/ carries X-Metabase-Workspaces-Version: 2 on a 200 and on the 401, and GET of a missing workspace carries it on its 404"
+  (testing "GET /api/ee/workspace-manager/ carries X-Metabase-Workspaces-Version: 3 on a 200 and on the 401, and GET of a missing workspace carries it on its 404"
     (testing "on success"
-      (is (= "2" (get-in (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-manager/")
+      (is (= "3" (get-in (mt/user-http-request-full-response :crowberto :get 200 "ee/workspace-manager/")
                          [:headers "X-Metabase-Workspaces-Version"]))))
     (testing "on the 401 the auth wrapper answers"
-      (is (= "2" (get-in (mt/client-full-response :get 401 "ee/workspace-manager/")
+      (is (= "3" (get-in (mt/client-full-response :get 401 "ee/workspace-manager/")
                          [:headers "X-Metabase-Workspaces-Version"]))))
     (testing "on an error an endpoint throws"
-      (is (= "2" (get-in (mt/user-http-request-full-response :crowberto :get 404 "ee/workspace-manager/13371337")
+      (is (= "3" (get-in (mt/user-http-request-full-response :crowberto :get 404 "ee/workspace-manager/13371337")
                          [:headers "X-Metabase-Workspaces-Version"]))))))
 
 (deftest contract-version-header-every-route-test
-  (testing "every workspace-manager route sends X-Metabase-Workspaces-Version: 2 on its success status"
+  (testing "every workspace-manager route sends X-Metabase-Workspaces-Version: 3 on its success status"
     (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
                                                 :details  {}
                                                 :settings {:database-enable-workspaces true}}
@@ -1066,20 +1081,24 @@
                                                             {:name "Header" :database_ids [db-id]})
                 ws-id   (get-in created [:body :id])]
             (testing "POST / 200"
-              (is (= "2" (version created))))
+              (is (= "3" (version created))))
             (testing "GET /:id 200"
-              (is (= "2" (version (mt/user-http-request-full-response :crowberto :get 200 (str "ee/workspace-manager/" ws-id))))))
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :get 200 (str "ee/workspace-manager/" ws-id))))))
             (testing "PUT /:id 200"
-              (is (= "2" (version (mt/user-http-request-full-response :crowberto :put 200 (str "ee/workspace-manager/" ws-id)
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :put 200 (str "ee/workspace-manager/" ws-id)
                                                                       {:name "Renamed"})))))
             (testing "GET /:id/config 200 keeps the endpoint's own headers and adds the version"
-              (is (=? {"X-Metabase-Workspaces-Version" "2"
+              (is (=? {"X-Metabase-Workspaces-Version" "3"
                        "Content-Type"                  "application/x-yaml"
                        "Content-Disposition"           "attachment; filename=\"config.yml\""}
                       (:headers (mt/user-http-request-full-response :crowberto :get 200
                                                                     (str "ee/workspace-manager/" ws-id "/config"))))))
+            (testing "POST /:id/schemas 200"
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :post 200
+                                                                      (str "ee/workspace-manager/" ws-id "/schemas")
+                                                                      {:database_id db-id :add ["public"]})))))
             (testing "DELETE /:id 204, an endpoint that returns nil"
-              (is (= "2" (version (mt/user-http-request-full-response :crowberto :delete 204
+              (is (= "3" (version (mt/user-http-request-full-response :crowberto :delete 204
                                                                       (str "ee/workspace-manager/" ws-id))))))))))))
 
 (deftest contract-version-header-absent-outside-the-routes-test
@@ -1093,21 +1112,21 @@
                                                                "ee/workspace-manager/1/no-such-route"))))))))
 
 (deftest contract-version-header-on-thrown-errors-test
-  (testing "errors a workspace-manager endpoint throws carry X-Metabase-Workspaces-Version: 2, with the status and body they had without it"
+  (testing "errors a workspace-manager endpoint throws carry X-Metabase-Workspaces-Version: 3, with the status and body they had without it"
     (let [version (fn [resp] (get-in resp [:headers "X-Metabase-Workspaces-Version"]))
           get!    (fn [user status url] (mt/user-http-request-full-response user :get status url))]
       (testing "403"
         (let [resp (get! :rasta 403 "ee/workspace-manager/")]
           (is (= "You don't have permissions to do that." (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (testing "400 from request validation"
         (let [resp (mt/user-http-request-full-response :crowberto :post 400 "ee/workspace-manager/" {:name 1})]
           (is (=? {:errors {:name string?}} (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (testing "404 for a missing workspace"
         (let [resp (get! :crowberto 404 "ee/workspace-manager/13371337")]
           (is (= "Not found." (:body resp)))
-          (is (= "2" (version resp)))))
+          (is (= "3" (version resp)))))
       (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :details {:additional-options "user=parent_admin"}}
                      :model/Workspace {ws-id :id} {:name "Header errors"}
                      :model/WorkspaceDatabase _ {:workspace_id     ws-id
@@ -1119,17 +1138,17 @@
         (testing "422"
           (let [resp (get! :crowberto 422 (str "ee/workspace-manager/" ws-id "/config"))]
             (is (string? (:body resp)))
-            (is (= "2" (version resp)))))
+            (is (= "3" (version resp)))))
         (testing "409"
           (t2/update! :model/WorkspaceDatabase :workspace_id ws-id {:status :unprovisioned})
           (let [resp (get! :crowberto 409 (str "ee/workspace-manager/" ws-id "/config"))]
             (is (= "Cannot build config while workspace has databases that are not :provisioned" (:body resp)))
-            (is (= "2" (version resp))))))
+            (is (= "3" (version resp))))))
       (testing "500"
         (mt/with-dynamic-fn-redefs [ws/list-workspaces (fn [] (throw (ex-info "boom" {})))]
           (let [resp (get! :crowberto 500 "ee/workspace-manager/")]
             (is (=? {:message "boom"} (:body resp)))
-            (is (= "2" (version resp)))))))))
+            (is (= "3" (version resp)))))))))
 
 (deftest contract-version-header-error-keeps-standard-headers-test
   (testing "a thrown error of a workspace-manager route has the headers of any other thrown API error, CORS headers included, plus the version"
@@ -1139,7 +1158,185 @@
           standard (headers "setting")
           volatile ["Date" "Last-Modified" "Set-Cookie" "X-Metabase-Workspaces-Version"]]
       (is (= "http://localhost:3000" (get standard "Access-Control-Allow-Origin")) "premise: CORS headers are sent")
-      (is (= "2" (get ws "X-Metabase-Workspaces-Version")))
+      (is (= "3" (get ws "X-Metabase-Workspaces-Version")))
       (is (= (apply dissoc standard volatile) (apply dissoc ws volatile)))
       (is (contains? (set (str/split (get ws "Access-Control-Expose-Headers") #",\s*"))
                      "X-Metabase-Workspaces-Version")))))
+
+;;; ------------------------------------------ POST /:id/schemas ------------------------------------------
+
+(defn- recording-provisioner
+  "A stub provisioner that appends each grant! and revoke! call to the atom `calls`, as `[:grant schemas]` or
+  `[:revoke schemas]`. Its grant! then throws `grant-error` when that is non-nil."
+  [calls grant-error]
+  (reify provisioning/Provisioner
+    (details [_ _ _ _]
+      {:schema "mb_iso_stub" :database_details {:user "stub_user" :password "stub_pass"}})
+    (init! [_ _ _ _] nil)
+    (grant! [_ _ _ _ schemas]
+      (swap! calls conj [:grant (vec schemas)])
+      (when grant-error (throw grant-error)))
+    (revoke! [_ _ _ _ schemas]
+      (swap! calls conj [:revoke (vec schemas)])
+      nil)
+    (destroy! [_ _ _ _] nil)))
+
+(defn- do-with-schemas-workspace!
+  "Create a workspace on a Postgres Database whose only synced tables are in `public`, and call `(f ws-id db-id calls)`
+  with a [[recording-provisioner]] in place. `calls` starts empty: it does not hold the create's grant."
+  [f]
+  (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                              :details  {}
+                                              :settings {:database-enable-workspaces true}}
+                 :model/Table _ {:db_id db-id :schema "public" :active true}]
+    (mt/with-model-cleanup [:model/Workspace]
+      (let [calls (atom [])]
+        (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls nil)]
+          (let [{ws-id :id} (mt/user-http-request :crowberto :post 200 "ee/workspace-manager/"
+                                                  {:name "Schemas" :database_ids [db-id]})]
+            (reset! calls [])
+            (f ws-id db-id calls)))))))
+
+(defn- input-schemas-of [ws-id]
+  (t2/select-one-fn :input_schemas :model/WorkspaceDatabase :workspace_id ws-id))
+
+(deftest change-workspace-schemas-test
+  (do-with-schemas-workspace!
+   (fn [ws-id db-id calls]
+     (let [url (str "ee/workspace-manager/" ws-id "/schemas")]
+       (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
+         (testing "an add grants read access on each schema in it, and records the new list"
+           (is (=? {:id        ws-id
+                    :databases [{:database_id db-id :input_schemas ["public" "raw"] :status "provisioned"}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["raw" "public"]})))
+           (is (= [[:grant ["public" "raw"]]] @calls)))
+         (testing "a remove revokes read access, and records the new list"
+           (reset! calls [])
+           (is (=? {:databases [{:input_schemas ["raw"]}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["public"]})))
+           (is (= [[:revoke ["public"]]] @calls)))
+         (testing "a repeated remove calls revoke again, and keeps the list"
+           (reset! calls [])
+           (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["public"]})
+           (is (= [[:revoke ["public"]]] @calls))
+           (is (= ["raw"] (input-schemas-of ws-id))))
+         (testing "an add and a remove in one request revoke first"
+           (reset! calls [])
+           (is (=? {:databases [{:input_schemas ["public"]}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["public"] :remove ["raw"]})))
+           (is (= [[:revoke ["raw"]] [:grant ["public"]]] @calls)))
+         (testing "a remove of a synced schema the list does not have still calls revoke"
+           (reset! calls [])
+           (is (=? {:databases [{:input_schemas ["public"]}]}
+                   (mt/user-http-request :crowberto :post 200 url {:database_id db-id :remove ["raw"]})))
+           (is (= [[:revoke ["raw"]]] @calls))))))))
+
+(deftest change-workspace-schemas-refusals-test
+  (do-with-schemas-workspace!
+   (fn [ws-id db-id calls]
+     (let [url  (str "ee/workspace-manager/" ws-id "/schemas")
+           wsd  (t2/select-one :model/WorkspaceDatabase :workspace_id ws-id)
+           post (fn [user status body] (mt/user-http-request user :post status url body))]
+       (testing "400 for an added schema without synced tables"
+         (is (= (str "No synced tables in schema(s) nope. Check the name. A schema needs at least one table, synced in "
+                     "Metabase: if its tables were created since the last sync, sync the database, then retry.")
+                (post :crowberto 400 {:database_id db-id :add ["nope"]}))))
+       (testing "400 for an added workspace output schema, even one with an active Table row"
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "mb__isolation_other_1" :active true}]
+           (is (= "Workspace output schemas cannot be added: mb__isolation_other_1"
+                  (post :crowberto 400 {:database_id db-id :add ["mb__isolation_other_1"]})))))
+       (testing "400 for a schema both added and removed"
+         (is (= "Schemas both added and removed: public"
+                (post :crowberto 400 {:database_id db-id :add ["public"] :remove ["public"]}))))
+       (testing "400 for a remove of the workspace's output schema"
+         (is (= "Cannot remove the workspace's output schema mb_iso_stub"
+                (post :crowberto 400 {:database_id db-id :remove ["mb_iso_stub"]}))))
+       (testing "400 for a remove of a schema the workspace does not read and that has no synced tables, so a misspelled name fails and never reaches the warehouse"
+         (is (= (str "Schemas the workspace does not read and the database has no synced tables in: nope. A remove that a "
+                     "request already applied is no longer in input_schemas: leave it out of a repeat.")
+                (post :crowberto 400 {:database_id db-id :remove ["nope"]}))))
+       (testing "400 for any query parameter, such as a dry run in any spelling: there is no dry run, so nothing may change"
+         (doseq [[k value] [[:dry_run "true"] [:dry_run "false"] [:dry_run ""] [:dry-run "true"] [:dryRun "true"]
+                            [:DRY_RUN "true"] [:other "1"]]]
+           (is (= (str "This endpoint takes no query parameters and has no dry run, so nothing was changed. Send the "
+                       "request without query parameters to change the grants.")
+                  (mt/user-http-request :crowberto :post 400 url {:database_id db-id :remove ["public"]} k value)))))
+       (testing "400 for a body key other than database_id, add and remove, such as a dry_run key or a misspelled list"
+         (doseq [extra [{:dry_run true} {:removes ["public"]}]]
+           (is (= "The request contains keys or values this endpoint does not accept."
+                  (post :crowberto 400 (merge {:database_id db-id :remove ["public"]} extra))))))
+       (testing "with the database's workspaces setting off, an add is refused (400) and a remove still works"
+         (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-enable-workspaces false}}
+           (is (= "Workspaces are not enabled for this database"
+                  (post :crowberto 400 {:database_id db-id :add ["public"]})))
+           (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
+             (reset! calls [])
+             (is (=? {:databases [{:input_schemas ["public"]}]}
+                     (post :crowberto 200 {:database_id db-id :remove ["raw"]})))
+             (is (= [[:revoke ["raw"]]] @calls))
+             (reset! calls []))))
+       (testing "400 for every change on a router or destination database"
+         (mt/with-dynamic-fn-redefs [workspace-database/database-routed? (constantly true)]
+           (doseq [body [{:database_id db-id :add ["public"]} {:database_id db-id :remove ["public"]}]]
+             (is (= "This database is a router or a destination of database routing, so a workspace schema change would reach the wrong database"
+                    (post :crowberto 400 body))))))
+       (testing "400 for a change that leaves no input schema"
+         (is (= "A workspace database must keep at least one input schema"
+                (post :crowberto 400 {:database_id db-id :remove ["public"]}))))
+       (testing "404 for a database the workspace does not have"
+         (is (= "Database not found in this workspace"
+                (post :crowberto 404 {:database_id (mt/id) :add ["public"]}))))
+       (testing "404 for a workspace that does not exist"
+         (mt/user-http-request :crowberto :post 404 (str "ee/workspace-manager/" Integer/MAX_VALUE "/schemas")
+                               {:database_id db-id :add ["public"]}))
+       (testing "403 for a user who is not a superuser"
+         (post :rasta 403 {:database_id db-id :remove ["public"]}))
+       (testing "409 workspace_busy while the database is provisioning or deprovisioning"
+         (doseq [status [:provisioning :deprovisioning]]
+           (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status status})
+           (is (=? {:error-code "workspace_busy"} (post :crowberto 409 {:database_id db-id :remove ["public"]})))))
+       (testing "409 workspace_database_not_provisioned in any other status but provisioned"
+         (doseq [status [:unprovisioned :teardown_failed :never_started]]
+           (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status status})
+           (is (=? {:error-code "workspace_database_not_provisioned"}
+                   (post :crowberto 409 {:database_id db-id :remove ["public"]})))))
+       (testing "no refusal reached the warehouse or changed the list"
+         (is (= [] @calls))
+         (is (= ["public"] (input-schemas-of ws-id))))
+       (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status :provisioned})))))
+
+(deftest change-workspace-schemas-warehouse-failure-test
+  (testing "a failed grant changes no input_schemas, and answers with the driver's status"
+    (do-with-schemas-workspace!
+     (fn [ws-id db-id _calls]
+       (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
+         (let [calls (atom [])]
+           (with-redefs [provisioning/dispatching-provisioner
+                         (recording-provisioner calls (ex-info "Cannot grant" {:status-code 412}))]
+             (is (= "Cannot grant"
+                    (mt/user-http-request :crowberto :post 412 (str "ee/workspace-manager/" ws-id "/schemas")
+                                          {:database_id db-id :add ["raw"]})))
+             (is (= [[:grant ["raw"]]] @calls))
+             (is (= ["public"] (input-schemas-of ws-id))))))))))
+
+(deftest change-workspace-schemas-grant-failure-after-a-revoke-test
+  (testing "when the revoke succeeds and the grant then fails, input_schemas drops the removed schema and adds nothing"
+    ;; Committed `with-temp`: the write after the revoke uses a fresh autocommit connection, which cannot see rows
+    ;; inside the default rollback-only `with-temp` transaction.
+    (mt/test-helpers-set-global-values!
+      (do-with-schemas-workspace!
+       (fn [ws-id db-id _calls]
+         (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}
+                        :model/Table _ {:db_id db-id :schema "marts" :active true}]
+           (let [url (str "ee/workspace-manager/" ws-id "/schemas")]
+             (mt/user-http-request :crowberto :post 200 url {:database_id db-id :add ["raw"]})
+             (let [calls (atom [])]
+               (with-redefs [provisioning/dispatching-provisioner
+                             (recording-provisioner calls (ex-info "Cannot grant" {:status-code 412}))]
+                 (is (= "Cannot grant"
+                        (mt/user-http-request :crowberto :post 412 url {:database_id db-id
+                                                                        :add         ["marts"]
+                                                                        :remove      ["raw"]})))
+                 (is (= [[:revoke ["raw"]] [:grant ["marts"]]] @calls))
+                 (is (= ["public"] (input-schemas-of ws-id)))))
+             (mt/user-http-request :crowberto :delete 204 (str "ee/workspace-manager/" ws-id)))))))))

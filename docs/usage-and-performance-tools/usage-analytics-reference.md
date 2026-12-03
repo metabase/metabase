@@ -92,6 +92,7 @@ Most viewed dashboards, questions, and tables in your Metabase.
 Cards:
 
 - Most viewed dashboards
+- Most viewed documents
 - Most viewed models
 - Most viewed questions
 - Most viewed tables

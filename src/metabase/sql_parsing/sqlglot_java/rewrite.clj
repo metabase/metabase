@@ -46,8 +46,10 @@
                             "alias" (ast/create "TableAlias" {"this" table-alias})})))
 
 (defn- parse-one-nonempty
-  "[[ast/parse-one]] of `sql` without its empty statements (see [[ast/nonempty-statements]]): the statement, or a
-  Block of them when there are several. Throws a ParseError when there is none. Port of `_parse_one_nonempty`."
+  "[[ast/parse-one]] of `sql` with its empty statements dropped (stray semicolons, and a comment after the final
+  semicolon): the one statement, or a Block of the statements when several are left. Throws an [[ast/python-error]]
+  named `ParseError`, an `ExceptionInfo` and not the parser's `ParseError` class, when none is left.
+  Port of `_parse_one_nonempty`."
   [sql dialect]
   (let [stmts (ast/nonempty-statements (ast/parse sql dialect))]
     (case (count stmts)
@@ -58,8 +60,9 @@
 (defn add-into-clause
   "`sql`, a SELECT, as a SQL Server `SELECT ... INTO table-name`, with every base table read through a self-UNION
   subquery so the new table does not inherit a source column's IDENTITY property. A set operation (UNION, INTERSECT,
-  EXCEPT) takes the INTO in its first SELECT. Empty statements around the SELECT (`;WITH ...`, trailing semicolons)
-  are skipped; a second statement is an error.
+  EXCEPT) takes the INTO in its first SELECT. Empty statements around the SELECT are skipped: stray semicolons
+  (`;WITH ...`), and a comment after the final semicolon, which is dropped (`SELECT ...; -- done`). SQL with more than
+  one non-empty statement is an error.
 
   A plain `SELECT ... INTO` copies a directly-projected IDENTITY column onto the new table, which later breaks an
   incremental append with SQL Server error 8101. The UNION's second branch is always empty and SQL Server elides it,

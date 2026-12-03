@@ -94,7 +94,7 @@ These limits let you cap how much Metabot traffic Metabase allows — either acr
 ### Settings and general limits
 
 - **How do you want to limit AI usage?** Choose between:
-  - **By token usage** in millions of tokens, so `2` would be 2 million tokens.
+  - **By token usage** in millions of tokens, so `2` would be 2 million tokens. Tokens that the AI provider reads from its prompt cache don't count toward the limit. Tokens written to the cache do count.
   - **By message count**. Each message someone sends to Metabot counts as one message (not a conversation, but a single message).
 - **When should usage limits reset?** The counter resets automatically; the limit values stay put. Pick from:
   - **Daily** (resets at midnight).

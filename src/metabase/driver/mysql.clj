@@ -510,6 +510,14 @@
    "double precision" "double"
    "bigint"           "unsigned"})
 
+(defn- regexp-replace-supported?
+  "False when the query's database is a MySQL older than 8.0.4, which has no `REGEXP_REPLACE`."
+  []
+  (let [version (when (driver-api/initialized?)
+                  (-> (driver-api/database (driver-api/metadata-provider)) :dbms-version :semantic-version))]
+    (or (nil? version)
+        (driver.u/semantic-version-gte version [8 0 4]))))
+
 (defmethod sql.qp/json-query :mysql
   [_driver unwrapped-identifier stored-field]
   {:pre [(h2x/identifier? unwrapped-identifier)]}
@@ -521,11 +529,19 @@
           jsonpath-query        (format "$.%s" (str/join "." (map handle-name (rest nfc-path))))
           json-extract+jsonpath [:json_unquote [:json_extract parent-identifier jsonpath-query]]]
       (case (u/lower-case-en field-type)
-        ;; If we see JSON datetimes we expect them to be in ISO8601. However, MySQL expects them as something different.
-        ;; We explicitly tell MySQL to go and accept ISO8601, because that is JSON datetimes, although there is no real standard for JSON, ISO8601 is the de facto standard.
-        "timestamp" [:convert
-                     [:str_to_date json-extract+jsonpath "\"%Y-%m-%dT%T.%fZ\""]
-                     [:raw "DATETIME"]]
+        "timestamp" (if (regexp-replace-supported?)
+                      [:convert
+                       [:regexp_replace
+                        [:regexp_replace
+                         [:regexp_replace json-extract+jsonpath "^(.{16})([+-]|Z|$)" "$1:00$2"]
+                         "([+-][0-9]{2}:[0-9]{2}):00$"
+                         "$1"]
+                        "(Z|-00:00)$"
+                        "+00:00"]
+                       [:raw "DATETIME(6)"]]
+                      [:convert
+                       [:str_to_date json-extract+jsonpath "\"%Y-%m-%dT%T.%fZ\""]
+                       [:raw "DATETIME"]])
 
         "boolean" json-extract+jsonpath
 

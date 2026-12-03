@@ -90,17 +90,18 @@
   nil)
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
-  "Run a transform test. Needs read access to the test and its transform, and unrestricted view-data permission on
-  every table of the transform's source database, with no row and column security or connection impersonation
-  there: a test's inputs and expectations are SQL run on that database.
+  "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's
+  source database, with no connection impersonation there: a test's inputs and expectations are SQL run on that
+  database.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation
   reports what it found — including one that could not be evaluated, which comes back as that
   expectation's own `:error` rather than discarding the answers of the others.
 
   Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is
-  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none."
+  `:error-code` naming which refusal it was, as [[refusing]] describes, including the 403 for a user whose connection
+  to the database is impersonated; a missing test (404), missing read or run permission (403) or missing feature (402)
+  carries none."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [transform-test (api/read-check :model/TransformTest id)
