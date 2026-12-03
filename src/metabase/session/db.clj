@@ -251,34 +251,31 @@
 (mu/defn permission-preview-user-info
   "The person and the admin of the preview with `token-hash`, or nil when there is none, it has expired, its person is
   no longer an active user who isn't an admin (or a tenant user who can sign in), its admin's Session is no longer
-  live, or its admin is no longer an admin. The person's fields are the ones a Session's lookup returns, and
-  `:previewing-admin-id` is the admin."
-  [token-hash :- :string
-   liveness   :- ::session.schema/liveness-params]
-  ;; The lookup of an ordinary request, `session-with-id-query` in `metabase.server.db`, for the admin's Session, with
-  ;; the preview and the person it runs as joined on: the person's fields come from `person`, the admin's from `user`.
+  live or, when `mfa-required?`, lacks a second factor it needs, or its admin is no longer an admin. The person's
+  fields are the ones a Session's lookup returns, and `:previewing-admin-id` is the admin."
+  [token-hash    :- :string
+   liveness      :- ::session.schema/liveness-params
+   mfa-required? :- :boolean]
+  ;; The admin's Session as an ordinary request looks it up, with the preview and the person it runs as joined on: the
+  ;; person's fields come from `person`, the admin's from `user`.
   (t2/query-one
-   {:select    [[:person.id :metabase-user-id]
-                [:person.is_superuser :is-superuser?]
-                [:person.is_data_analyst :is-data-analyst?]
-                [:person.locale :user-locale]
-                [:preview.admin_user_id :previewing-admin-id]
-                [:pgm.is_group_manager :is-group-manager?]]
-    :from      [[(t2/table-name :model/Session) :session]]
-    :join      [[(t2/table-name :model/PermissionPreviewSession) :preview] [:= :preview.admin_session_id :session.id]]
-    :left-join (into (session.query/session-left-joins)
-                     [[(t2/table-name :model/User) :person]  [:= :person.id :preview.user_id]
-                      [:tenant :person_tenant]               [:= :person_tenant.id :person.tenant_id]
-                      [(t2/table-name :model/PermissionsGroupMembership) :pgm]
-                      [:and [:= :pgm.user_id :person.id] [:is :pgm.is_group_manager true]]])
-    :where     (into [:and
-                      [:= :preview.token_hash token-hash]
-                      [:> :preview.expires_at [:current-timestamp]]
-                      [:= :person.is_active true]
-                      [:= :person.is_superuser false]
-                      (if (:enable-tenants? liveness)
-                        [:or [:= :person_tenant.id nil] :person_tenant.is_active]
-                        [:= :person_tenant.id nil])
-                      [:= :user.is_superuser true]]
-                     (session.query/live-session-conditions liveness))
-    :limit     [:inline 1]}))
+   (session.query/select-group-manager
+    {:select    (conj (session.query/user-info-columns :person.id :person)
+                      [:preview.admin_user_id :previewing-admin-id])
+     :from      [[(t2/table-name :model/Session) :session]]
+     :join      [[(t2/table-name :model/PermissionPreviewSession) :preview] [:= :preview.admin_session_id :session.id]]
+     :left-join (into (session.query/session-left-joins)
+                      [[(t2/table-name :model/User) :person] [:= :person.id :preview.user_id]
+                       [:tenant :person_tenant]              [:= :person_tenant.id :person.tenant_id]])
+     :where     (into [:and
+                       [:= :preview.token_hash token-hash]
+                       [:> :preview.expires_at [:current-timestamp]]
+                       [:= :person.is_active true]
+                       [:= :person.is_superuser false]
+                       (session.query/tenant-allows-sign-in :person_tenant.id :person_tenant.is_active
+                                                            (:enable-tenants? liveness))
+                       [:= :user.is_superuser true]]
+                      (session.query/sign-in-conditions liveness mfa-required?))
+     :limit     [:inline 1]}
+    :person.id
+    true)))

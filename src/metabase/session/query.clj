@@ -4,6 +4,7 @@
   `session-management` enterprise module builds its listing and revocation queries on the same predicates, so a
   session that stops authenticating also stops being listed."
   (:require
+   [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.funnysql.schema :as funnysql.schema]
@@ -58,6 +59,20 @@
                                           (setting/get :use-tenants)))
    :session-timeout-seconds (request/enabled-session-timeout-seconds)})
 
+(def mfa-supported-methods
+  "The sign-in providers that support multi-factor authentication."
+  ;; Hard-coded rather than `(descendants :metabase.auth-identity.provider/supports-mfa)` so the session queries do
+  ;; not depend on load order of the provider namespaces.
+  ;; [[metabase.server.middleware.session-test/mfa-providers-list-test]] keeps this in sync with the hierarchy.
+  #{:provider/password :provider/ldap})
+
+(defn tenant-allows-sign-in
+  "The HoneySQL predicate that the tenant of a user, joined as `id-column` and `active-column`, lets them sign in."
+  [id-column active-column enable-tenants?]
+  (if enable-tenants?
+    [:or [:= id-column nil] active-column]
+    [:= id-column nil]))
+
 (mu/defn liveness-predicates :- [:map-of :keyword :any]
   "The HoneySQL predicates a `core_session` row must satisfy to be *live*, keyed by what each one checks, so that a
   caller can name which one a row fails (the nightly sweep records that as the session's end reason). Pure, for the
@@ -70,9 +85,7 @@
              ;; deactivating a user does not delete their session rows, but those rows are dead
              :user-active   [:= :user.is_active true]
              ;; when tenants are off, an external user's session is dead no matter what the tenant row says
-             :tenant-active (if enable-tenants?
-                              [:or [:= :tenant.id nil] :tenant.is_active]
-                              [:= :tenant.id nil])
+             :tenant-active (tenant-allows-sign-in :tenant.id :tenant.is_active enable-tenants?)
              ;; the session's own hard expiry and, below, the instance-wide maximum age: one end reason, `expired`
              :not-expired   (cond-> [:and [:or [:= :session.expires_at nil] [:> :session.expires_at now]]]
                               max-age-minutes
@@ -92,6 +105,39 @@
   (let [predicates (liveness-predicates liveness)]
     ;; a fixed order, so the compiled SQL is the same for the same inputs
     (into [] (keep predicates) [:not-ended :user-active :tenant-active :not-expired :not-mcp :not-timed-out])))
+
+(mu/defn sign-in-conditions :- [:sequential :any]
+  "The [[live-session-conditions]] of a Session that may still sign a request in: when `mfa-required?`, a Session of a
+  provider that supports multi-factor authentication must also have passed a second factor."
+  [liveness      :- ::session.schema/liveness-params
+   mfa-required? :- :boolean]
+  (cond-> (live-session-conditions liveness)
+    mfa-required? (conj [:or
+                         [:not= :session.mfa_auth_identity_id nil]
+                         (into [:and]
+                               (map (fn [provider]
+                                      [:not= :auth_identity.provider [:literal (name provider)]]))
+                               mfa-supported-methods)])))
+
+(defn user-info-columns
+  "The `:select` columns of the user a request runs as, whose id is `id-column` and whose row is aliased `user-alias`."
+  [id-column user-alias]
+  (letfn [(column [column-name]
+            (keyword (str (name user-alias) "." column-name)))]
+    [[id-column :metabase-user-id]
+     [(column "is_superuser") :is-superuser?]
+     [(column "is_data_analyst") :is-data-analyst?]
+     [(column "locale") :user-locale]]))
+
+(defn select-group-manager
+  "`query` also selecting whether the user with the id `user-id-column` manages a group, when
+  `enable-advanced-permissions?`."
+  [query user-id-column enable-advanced-permissions?]
+  (cond-> query
+    enable-advanced-permissions?
+    (-> (sql.helpers/select [:pgm.is_group_manager :is-group-manager?])
+        (sql.helpers/left-join [(t2/table-name :model/PermissionsGroupMembership) :pgm]
+                               [:and [:= :pgm.user_id user-id-column] [:is :pgm.is_group_manager true]]))))
 
 (mu/defn live-expr :- ::funnysql.schema/expr
   "1 when the `core_session` row is live, 0 when it has ended, whether or not the ending has been recorded yet. 1/0
