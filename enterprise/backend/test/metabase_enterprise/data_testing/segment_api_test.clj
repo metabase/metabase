@@ -1,4 +1,4 @@
-(ns metabase-enterprise.data-testing.segment-api-test
+(ns ^:mb/driver-tests metabase-enterprise.data-testing.segment-api-test
   "`/api/ee/segment-test`."
   (:require
    [clojure.test :refer :all]
@@ -380,46 +380,57 @@
             (when (seq @run-ids)
               (t2/delete! :model/DataTestRun :id [:in @run-ids]))))))))
 
+(defn- body-of-driver
+  "[[body]] with inputs under the current driver's names."
+  [segment-id]
+  (assoc (body segment-id) :inputs (data-testing.test-util/google-segment-inputs-of-driver)))
+
+;; The tests that save or run a valid segment test run on Postgres only: #87670 refuses every data test on H2.
+
 (deftest now-test
-  (mt/with-premium-features #{:transforms-testing}
-    (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
-      (mt/with-model-cleanup [:model/SegmentTest]
-        (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test"
-                                            (assoc (body segment-id) :now "2026-10-13T09:00:00+09:00"))
-              path    (str "ee/segment-test/" (:id created))]
-          (testing "POST saves `now` as the moment it names"
-            (is (= (t/instant "2026-10-13T00:00:00Z") (t/instant (:now created))))
-            (is (= (t/instant "2026-10-13T00:00:00Z")
-                   (t/instant (:now (mt/user-http-request :crowberto :get 200 path))))))
-          (testing "PUT with a null `now` returns the test to the real clock"
-            (is (=? {:now nil} (mt/user-http-request :crowberto :put 200 path {:now nil}))))
-          (testing "a date-time without an offset is refused, since it names no moment, and only for that"
-            (let [[refusal & more] (-> (mt/user-http-request :crowberto :post 400 "ee/segment-test"
-                                                             (assoc (body segment-id) :now "2026-10-13T00:00:00"))
-                                       (get-in [:specific-errors :now])
-                                       vec)]
-              (is (empty? more))
-              (is (re-find #"with an offset" refusal)))))))))
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
+        (mt/with-model-cleanup [:model/SegmentTest]
+          (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test"
+                                              (assoc (body-of-driver segment-id) :now "2026-10-13T09:00:00+09:00"))
+                path    (str "ee/segment-test/" (:id created))]
+            (testing "POST saves `now` as the moment it names"
+              (is (= (t/instant "2026-10-13T00:00:00Z") (t/instant (:now created))))
+              (is (= (t/instant "2026-10-13T00:00:00Z")
+                     (t/instant (:now (mt/user-http-request :crowberto :get 200 path))))))
+            (testing "PUT with a null `now` returns the test to the real clock"
+              (is (=? {:now nil} (mt/user-http-request :crowberto :put 200 path {:now nil}))))
+            (testing "a date-time without an offset is refused, since it names no moment, and only for that"
+              (let [[refusal & more] (-> (mt/user-http-request :crowberto :post 400 "ee/segment-test"
+                                                               (assoc (body-of-driver segment-id)
+                                                                      :now "2026-10-13T00:00:00"))
+                                         (get-in [:specific-errors :now])
+                                         vec)]
+                (is (empty? more))
+                (is (re-find #"with an offset" refusal))))))))))
 
 (deftest put-of-only-now-validates-the-test-test
-  (mt/with-premium-features #{:transforms-testing}
-    (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
-                   :model/SegmentTest {bad-id :id}     {:segment_id segment-id :inputs data-testing.test-util/google-segment-inputs :expectations data-testing.test-util/google-segment-expectations}
-                   :model/SegmentTest {good-id :id}    {:segment_id segment-id :inputs data-testing.test-util/google-segment-inputs :expectations data-testing.test-util/google-segment-expectations}]
-      ;; The API refuses to save a test that could not run, so the app DB is written directly.
-      (t2/update! :model/SegmentTest :id bad-id {:inputs []})
-      (testing "control: a PUT of only the name is not validated, so it succeeds on the test that could not run"
-        (is (=? {:name "Renamed"}
-                (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" bad-id) {:name "Renamed"}))))
-      (testing "a PUT of only `now` on the test that could not run is refused, and `now` is not saved"
-        (is (= "segment-test.missing-inputs"
-               (:error-code (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" bad-id)
-                                                  {:now "2026-10-13T00:00:00Z"}))))
-        (is (nil? (t2/select-one-fn :now :model/SegmentTest :id bad-id))))
-      (testing "control: the same PUT on a test that can run saves `now`"
-        (is (= (t/instant "2026-10-13T00:00:00Z")
-               (t/instant (:now (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" good-id)
-                                                      {:now "2026-10-13T00:00:00Z"})))))))))
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (let [runnable (select-keys (body-of-driver nil) [:inputs :expectations])]
+        (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                       :model/SegmentTest {bad-id :id}     (assoc runnable :segment_id segment-id)
+                       :model/SegmentTest {good-id :id}    (assoc runnable :segment_id segment-id)]
+          ;; The API refuses to save a test that could not run, so the app DB is written directly.
+          (t2/update! :model/SegmentTest :id bad-id {:inputs []})
+          (testing "control: a PUT of only the name is not validated, so it succeeds on the test that could not run"
+            (is (=? {:name "Renamed"}
+                    (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" bad-id) {:name "Renamed"}))))
+          (testing "a PUT of only `now` on the test that could not run is refused, and `now` is not saved"
+            (is (= "segment-test.missing-inputs"
+                   (:error-code (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" bad-id)
+                                                      {:now "2026-10-13T00:00:00Z"}))))
+            (is (nil? (t2/select-one-fn :now :model/SegmentTest :id bad-id))))
+          (testing "control: the same PUT on a test that can run saves `now`"
+            (is (= (t/instant "2026-10-13T00:00:00Z")
+                   (t/instant (:now (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" good-id)
+                                                          {:now "2026-10-13T00:00:00Z"})))))))))))
 
 (deftest put-refuses-a-now-without-an-offset-test
   (mt/with-premium-features #{:transforms-testing}

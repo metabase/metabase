@@ -143,15 +143,19 @@
                       :model/SegmentTest t           {:segment_id (:id on-synced) :name "Synced test"}
                       :model/SegmentTest t-other     {:segment_id (:id on-unsynced) :name "Unsynced test"}]
          (remote-sync.tu/with-remote-sync ["file:///nonexistent/remote-sync-segment-test" :read-only]
-           (testing "on a read-only instance, the write check of a synced segment refuses a superuser's update and delete of its test"
+           (testing (str "on a read-only instance, the write check of a synced segment refuses a superuser's update and"
+                         " delete of its test")
              (mt/user-http-request :crowberto :put 403 (str "ee/segment-test/" (:id t)) {:name "Renamed"})
-             (mt/user-http-request :crowberto :put 403 (str "ee/segment-test/" (:id t)) {:now "2026-10-13T00:00:00Z"})
+             (mt/user-http-request :crowberto :put 403 (str "ee/segment-test/" (:id t))
+                                   {:now "2026-10-13T00:00:00Z"})
              (mt/user-http-request :crowberto :delete 403 (str "ee/segment-test/" (:id t)))
              (is (=? {:name "Synced test" :now nil} (t2/select-one :model/SegmentTest :id (:id t)))))
            (testing "on a read-only instance, a superuser can update the test of a segment on an unsynced table"
              (is (=? {:name "Renamed"}
-                     (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" (:id t-other)) {:name "Renamed"})))))
+                     (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" (:id t-other))
+                                           {:name "Renamed"})))))
          (remote-sync.tu/with-remote-sync ["file:///nonexistent/remote-sync-segment-test" :read-write]
            (testing "on a read-write instance, a superuser can update the test of a segment on a synced table"
              (is (=? {:name "Renamed"}
-                     (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" (:id t)) {:name "Renamed"}))))))))))
+                     (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" (:id t))
+                                           {:name "Renamed"}))))))))))

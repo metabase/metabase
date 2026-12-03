@@ -1,4 +1,4 @@
-(ns metabase-enterprise.data-testing.revision-test
+(ns ^:mb/driver-tests metabase-enterprise.data-testing.revision-test
   (:require
    [clojure.test :refer [deftest is testing]]
    [java-time.api :as t]
@@ -669,26 +669,28 @@
           (check-revert-requires-the-feature :model/SegmentTest "segment-test" segment-test-id #{} #{:transforms-testing}))))))
 
 (deftest segment-test-revision-revert-restores-now-test
-  ;; Not on H2: the change that runs data-test SQL as written (#87670) refuses every data test there, and a revert
-  ;; that changes `now` is checked as the same edit would be.
-  (mt/test-drivers (disj (mt/normal-drivers-with-feature :transforms/testing) :h2)
+  ;; Postgres only: #87670 refuses every data test on H2, and a revert that changes `now` is checked as the same edit
+  ;; would be.
+  (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-current-user (mt/user->id :crowberto)
-        (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/segment-on (mt/id :people) "A segment")]
+        (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
           (mt/with-model-cleanup [:model/SegmentTest]
             (let [{segment-test-id :id} (first (data-testing.models.segment-test/create-segment-tests!
-                                                [(merge saved-test-defaults revertible
-                                                        {:segment_id segment-id
-                                                         :creator_id (mt/user->id :crowberto)
-                                                         :now        (t/offset-date-time "2026-10-13T00:00:00Z")})]))]
+                                                [{:segment_id   segment-id
+                                                  :name         "Test"
+                                                  :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
+                                                  :expectations (mapv #(update % :type keyword)
+                                                                      data-testing.test-util/google-segment-expectations)
+                                                  :creator_id   (mt/user->id :crowberto)
+                                                  :now          (t/offset-date-time "2026-10-13T00:00:00Z")}]))
+                  revisions             #(revisions/revisions :model/SegmentTest segment-test-id)]
               (data-testing.models.segment-test/update-segment-tests! [{:id segment-test-id :now nil}])
               (testing "an update of `now` is recorded"
-                (is (= 2 (count (revisions/revisions :model/SegmentTest segment-test-id))))
-                (is (=? {:object {:now nil}} (first (revisions/revisions :model/SegmentTest segment-test-id)))))
+                (is (= 2 (count (revisions))))
+                (is (=? {:object {:now nil}} (first (revisions)))))
               (mt/user-http-request :crowberto :post 200 "revision/revert"
-                                    {:entity      "segment-test"
-                                     :id          segment-test-id
-                                     :revision_id (:id (last (revisions/revisions :model/SegmentTest segment-test-id)))})
+                                    {:entity "segment-test" :id segment-test-id :revision_id (:id (last (revisions)))})
               (testing "a revert restores the moment"
                 (is (= (t/instant "2026-10-13T00:00:00Z")
                        (some-> (t2/select-one-fn :now :model/SegmentTest :id segment-test-id) t/instant)))))))))))
@@ -722,7 +724,8 @@
                          :model/TransformTest {transform-test-id :id} (merge revertible
                                                                              {:transform_id transform-id
                                                                               :name         "Before"})
-                         :model/Segment       {segment-id :id}        (data-testing.test-util/segment-on (mt/id :people) "A segment")
+                         :model/Segment       {segment-id :id}        (data-testing.test-util/segment-on (mt/id :people)
+                                                                                                         "A segment")
                          :model/SegmentTest   {segment-test-id :id}   (merge revertible
                                                                              {:segment_id segment-id :name "Before"})]
             (doseq [[model model-name entity id subject] [[:model/CardTest "CardTest" "card-test" card-test-id
