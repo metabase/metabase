@@ -8,7 +8,6 @@
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
-   [metabase.settings.core :as setting]
    [metabase.task.core :as task]
    [metabase.util.log :as log]))
 
@@ -18,9 +17,9 @@
   "Pulls the synced branch, when it moved on since the last sync, into a read-only instance or the main app of one that
   protects it, with auto-import on."
   []
-  (let [branch (setting/get :remote-sync-branch)]
+  (let [branch (remote-sync.settings/remote-sync-branch)]
     (when (and (or (remote-sync.settings/read-only?) (remote-sync.settings/remote-sync-protect-main-branch))
-               (setting/get :remote-sync-auto-import))
+               (remote-sync.settings/remote-sync-auto-import))
       (if (= (with-open [repo (remote-sync.settings/repository)]
                (protocol/fetch! repo)
                (protocol/version repo branch))
@@ -42,7 +41,7 @@
 (def ^:private trigger-key "metabase.task.remote-sync.auto-import.trigger")
 
 (defmethod task/init! ::AutoImport [_]
-  (let [rate (setting/get :remote-sync-auto-import-rate)]
+  (let [rate (remote-sync.settings/remote-sync-auto-import-rate)]
     (when (pos-int? rate)
       (task/schedule-task! (jobs/build (jobs/of-type AutoImport) (jobs/with-identity (jobs/key job-key)))
                            (triggers/build

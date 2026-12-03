@@ -28,7 +28,7 @@
       (collections/clear-remote-synced-collection!))
 
     (remote-sync.settings/read-only?)
-    (let [branch (setting/get :remote-sync-branch)]
+    (let [branch (remote-sync.settings/remote-sync-branch)]
       (tasks/start! {:type "import" :branch branch :event :event/remote-sync-import}
                     (fn [report]
                       (with-open [repo (remote-sync.settings/repository)]

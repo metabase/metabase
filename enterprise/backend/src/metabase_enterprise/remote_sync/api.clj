@@ -19,7 +19,6 @@
    [metabase.events.core :as events]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
-   [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
@@ -50,7 +49,7 @@
   (api/check-400 (not (remote-sync.settings/read-only?))
                  (tru "You can only push when using git-backed version control."))
   (api/check-400 (not (and (remote-sync.settings/remote-sync-protect-main-branch)
-                           (= branch (setting/get :remote-sync-branch))))
+                           (= branch (remote-sync.settings/remote-sync-branch))))
                  (tru "The branch {0} is protected. Push to another branch and open a pull request." branch)))
 
 (defn- check-worktrees-enabled
@@ -294,7 +293,9 @@
 (defn- pull-source
   "The repository URL, branch and type of the remote sync settings, which decide what a read-only instance pulls."
   []
-  (mapv setting/get [:remote-sync-url :remote-sync-branch :remote-sync-type]))
+  [(remote-sync.settings/remote-sync-url)
+   (remote-sync.settings/remote-sync-branch)
+   (remote-sync.settings/remote-sync-type)])
 
 (api.macros/defendpoint :put "/settings" :- ::remote-sync.schema/settings-update-response
   "Update the remote sync settings, and which collections are synced."
@@ -328,7 +329,7 @@
                            {:details {:remote-sync-type (:remote-sync-type settings)}
                             :user-id api/*current-user-id*})
     (if (and (remote-sync.settings/read-only?) (or (nil? (tasks/base-version)) (not= source (pull-source))))
-      (let [branch (setting/get :remote-sync-branch)
+      (let [branch (remote-sync.settings/remote-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]
                                    (with-open [repo (remote-sync.settings/repository)]
@@ -450,7 +451,7 @@
   (check-configured)
   (with-open [repo (remote-sync.settings/repository)]
     (protocol/fetch! repo)
-    (let [base-branch (setting/get :remote-sync-branch)
+    (let [base-branch (remote-sync.settings/remote-sync-branch)
           base        (api/check-400 (protocol/version repo base-branch)
                                      (tru "The synced branch {0} doesn''t exist in the repository." base-branch))]
       (api/check-400 (nil? (protocol/version repo branch-name))
