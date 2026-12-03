@@ -94,8 +94,8 @@
                             [:expires_at ms/TemporalInstant]]
   "Start a preview as the User `user-id` for the admin `admin-user-id`, whose live Session has the hashed key
   `admin-session-key-hash`, publish the audit event, and return it with its token, which is shown only here. With
-  `group-id` the User must be the stand-in user of that group's preview, and the event names the group; without it the
-  User must be a person."
+  `group-id` the User must be a stand-in user, not checked to be that group's, and the event names the group; without
+  it the User must be a person."
   [{:keys [user-id group-id admin-user-id admin-session-key-hash]} :- [:map {:closed true}
                                                                        [:user-id                ::lib.schema.id/user]
                                                                        [:group-id               {:optional true} ms/PositiveInt]
