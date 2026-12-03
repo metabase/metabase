@@ -14,6 +14,7 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import type { Database, TableId } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockField,
@@ -46,9 +47,68 @@ const TABLE = createMockTable({
 
 const DATABASE = createMockDatabase({ id: 1, tables: [TABLE] });
 
-function setup() {
-  setupDatabaseEndpoints(DATABASE);
-  fetchMock.get(`path:/api/database/${DATABASE.id}/metadata`, DATABASE);
+const PEOPLE_FIELD_NAMES = [
+  "ID",
+  "ADDRESS",
+  "EMAIL",
+  "PASSWORD",
+  "NAME",
+  "CITY",
+  "LONGITUDE",
+  "STATE",
+  "SOURCE",
+  "BIRTH_DATE",
+  "ZIP",
+  "LATITUDE",
+  "CREATED_AT",
+];
+
+const SANDBOX_VISIBLE_FIELD_NAMES = ["ID", "NAME", "EMAIL"];
+
+// What the query metadata of People holds for a user whose sandbox card only
+// selects ID, NAME and EMAIL: the backend drops every other column.
+const SANDBOXED_PEOPLE_TABLE = createMockTable({
+  id: 20,
+  db_id: 1,
+  display_name: "People",
+  fields: PEOPLE_FIELD_NAMES.map((name, position) =>
+    createMockField({
+      id: 200 + position,
+      name,
+      display_name: `${name[0]}${name.slice(1).toLowerCase()}`,
+      position,
+      table_id: 20,
+    }),
+  ).filter(({ name }) => SANDBOX_VISIBLE_FIELD_NAMES.includes(name)),
+});
+
+const SANDBOXED_DATABASE = createMockDatabase({
+  id: 1,
+  tables: [TABLE, SANDBOXED_PEOPLE_TABLE],
+});
+
+interface SetupOpts {
+  database?: Database;
+  tableId?: TableId;
+}
+
+function setup({ database = DATABASE, tableId = TABLE.id }: SetupOpts = {}) {
+  setupDatabaseEndpoints(database);
+  // The backend leaves table fields out of the database metadata when the
+  // request sets `skip_fields`, so the fields can only come from the table's
+  // query metadata.
+  fetchMock.get(`path:/api/database/${database.id}/metadata`, (call) => {
+    const skipFields =
+      new URL(call.url).searchParams.get("skip_fields") === "true";
+    return skipFields
+      ? {
+          ...database,
+          tables: database.tables?.map(
+            ({ fields: _fields, ...table }) => table,
+          ),
+        }
+      : database;
+  });
 
   return renderWithProviders(
     <Route
@@ -57,7 +117,7 @@ function setup() {
     />,
     {
       withRouter: true,
-      initialRoute: `/reference/databases/${DATABASE.id}/tables/${TABLE.id}/fields`,
+      initialRoute: `/reference/databases/${database.id}/tables/${tableId}/fields`,
     },
   );
 }
@@ -68,6 +128,33 @@ describe("FieldListContainer", () => {
 
     expect(await screen.findAllByText("Fields in Orders")).not.toHaveLength(0);
     expect(await screen.findByText("Total")).toBeInTheDocument();
+  });
+
+  it("lists only the fields the table's query metadata returns, as for a column-restricting sandbox", async () => {
+    setup({
+      database: SANDBOXED_DATABASE,
+      tableId: SANDBOXED_PEOPLE_TABLE.id,
+    });
+
+    expect(await screen.findAllByText("Fields in People")).not.toHaveLength(0);
+    expect(await screen.findByText("Email")).toBeInTheDocument();
+    const list = screen
+      .getAllByRole("list")
+      .find((element) => within(element).queryByText("Email"));
+    if (list == null) {
+      throw new Error("The field list did not render");
+    }
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(SANDBOX_VISIBLE_FIELD_NAMES.length);
+    [
+      ["Id", "ID"],
+      ["Email", "EMAIL"],
+      ["Name", "NAME"],
+    ].forEach(([displayName, name], index) => {
+      expect(within(items[index]).getByText(displayName)).toBeInTheDocument();
+      expect(within(items[index]).getByText(name)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Total")).not.toBeInTheDocument();
   });
 });
 

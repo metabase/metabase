@@ -85,11 +85,6 @@ export function DataStudioLayout() {
             to={Urls.transformList()}
             isSelected={currentTab === "transforms"}
             showLabel={isNavbarOpened}
-            rightSection={
-              <PLUGIN_REMOTE_SYNC.ChangesBadge
-                target={{ type: "area", area: "transforms" }}
-              />
-            }
           />
         )}
       </AreaTabGroup>
@@ -101,13 +96,6 @@ export function DataStudioLayout() {
           to={Urls.dataStudioLibrary()}
           isSelected={currentTab === "library"}
           showLabel={isNavbarOpened}
-          rightSection={
-            hasLibraryFeature ? (
-              <PLUGIN_REMOTE_SYNC.ChangesBadge
-                target={{ type: "area", area: "library" }}
-              />
-            ) : undefined
-          }
           isGated={!hasLibraryFeature}
         />
         <AreaTab
@@ -116,11 +104,6 @@ export function DataStudioLayout() {
           to={Urls.dataStudioSnippets()}
           isSelected={currentTab === "snippets"}
           showLabel={isNavbarOpened}
-          rightSection={
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "area", area: "snippets" }}
-            />
-          }
         />
         <AreaTab
           label={t`Data actions`}
@@ -128,11 +111,6 @@ export function DataStudioLayout() {
           to={Urls.dataStudioActions()}
           isSelected={currentTab === "actions"}
           showLabel={isNavbarOpened}
-          rightSection={
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "area", area: "data-actions" }}
-            />
-          }
         />
         {isAdmin && (
           <AreaTab
@@ -155,11 +133,6 @@ export function DataStudioLayout() {
           to={Urls.dataStudioGlossary()}
           isSelected={currentTab === "glossary"}
           showLabel={isNavbarOpened}
-          rightSection={
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "area", area: "glossary" }}
-            />
-          }
         />
       </AreaTabGroup>
 
@@ -203,7 +176,7 @@ export function DataStudioLayout() {
         </>
       ) : (
         <AreaTab
-          label={t`Remote sync`}
+          label={t`Git integration`}
           icon="git_branch"
           to={Urls.dataStudioGitSync()}
           isSelected={currentTab === "git-sync"}

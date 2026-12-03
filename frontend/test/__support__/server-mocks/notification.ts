@@ -10,6 +10,7 @@ import type {
   NotificationId,
   UndoUnsubscribeResponse,
   UnsubscribeResponse,
+  UserId,
 } from "metabase-types/api";
 import { createMockNotification } from "metabase-types/api/mocks";
 
@@ -42,6 +43,18 @@ export const setupListNotificationEndpoints = (
   fetchMock.get("path:/api/notification", notifications, {
     query: {
       card_id: card_id ? card_id.toString() : "",
+      include_inactive: false.toString(),
+    },
+  });
+};
+
+export const setupListUserNotificationsEndpoint = (
+  { creator_or_recipient_id }: { creator_or_recipient_id: UserId },
+  notifications: Notification[],
+) => {
+  fetchMock.get("path:/api/notification", notifications, {
+    query: {
+      creator_or_recipient_id: creator_or_recipient_id.toString(),
       include_inactive: false.toString(),
     },
   });

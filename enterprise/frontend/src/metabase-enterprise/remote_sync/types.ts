@@ -8,9 +8,3 @@ export type SettingsFormValues = {
   autoImport: boolean;
   collections: Record<RegularCollectionId, boolean>;
 };
-
-export type SyncableCollection = {
-  id: RegularCollectionId;
-  name: string;
-  isRemoteSynced: boolean;
-};
