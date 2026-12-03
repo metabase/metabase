@@ -24,10 +24,15 @@ describe("getItemFromLink", () => {
     window.MetabaseRoot = undefined;
   });
 
-  it.each(["", "hello", "/admin/settings", "/dashboard/abc", "/question/"])(
-    "reads %p as no item",
-    (link) => {
-      expect(getItemFromLink(link)).toBe("not-found");
-    },
-  );
+  it.each([
+    "",
+    "hello",
+    "42",
+    "abcdefghijklmnopqrstu",
+    "/admin/settings",
+    "/dashboard/abc",
+    "/question/",
+  ])("reads %p as no item", (link) => {
+    expect(getItemFromLink(link)).toBe("not-found");
+  });
 });
