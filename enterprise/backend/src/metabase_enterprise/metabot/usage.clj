@@ -50,18 +50,12 @@
   "Profile ids that `ai_usage_log` rows hold, but that no registered profile has any more."
   #{"transforms_codegen"})
 
-(def ^:private unlogged-profile-ids
-  "Registered profiles whose ids `ai_usage_log` does not hold: `internal-sql` exists only for evals, and
-  `nlq-fallback` serves `:nlq` requests under the id `nlq`."
-  #{"internal-sql" "nlq-fallback"})
-
 (defn- known-profile-ids
-  "The profile ids that `ai_usage_log` can hold: each registered profile, Enterprise profiles included, and the
-  retired ones. It reads the registry at call time, because Enterprise modules register their profiles at init."
+  "The profile ids that `ai_usage_log` can hold: the registered profiles that log under their own id, Enterprise
+  profiles included, and the retired ones. It reads the registry at call time, because Enterprise modules register
+  their profiles at init."
   []
-  (into retired-profile-ids
-        (comp (map name) (remove unlogged-profile-ids))
-        (profiles/registered-profile-ids)))
+  (into retired-profile-ids (map name) (profiles/usage-logged-profile-ids)))
 
 (defenterprise valid-usage-profile-id
   "Return `profile-id` when it can be persisted to `ai_usage_log`, otherwise nil."

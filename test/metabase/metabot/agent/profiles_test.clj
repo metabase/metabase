@@ -81,6 +81,10 @@
              (into {} (for [p [:internal :internal-sql :unknown-profile]] [p (boolean (profiles/profile-available? p))]))))
       (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
         (is (true? (boolean (profiles/profile-available? :internal-sql))))))
+    (testing "usage-logged-profile-ids leaves out the profiles with :usage-log? false"
+      (let [ids (profiles/usage-logged-profile-ids)]
+        (is (contains? ids :nlq))
+        (is (not-any? ids [:internal-sql :nlq-fallback]))))
     (testing "all profiles have required keys"
       (doseq [profile-id [:embedding_next :internal :internal-sql :sql :nlq :slackbot]]
         (let [profile (profiles/get-profile profile-id)]
