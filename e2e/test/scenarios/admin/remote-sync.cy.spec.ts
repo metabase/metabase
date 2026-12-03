@@ -172,6 +172,10 @@ describe("Remote Sync", () => {
         .clear()
         .type(LOCAL_GIT_URL);
       cy.findByLabelText("Use git-backed version control").click();
+      cy.button("Advanced").click();
+      cy.findByRole("switch", { name: /Protect the main branch/ }).click({
+        force: true,
+      });
       cy.button("Set up git integration").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
       assertLibrarySynced();
@@ -225,6 +229,10 @@ describe("Remote Sync", () => {
           scrollBehavior: "center",
         });
         cy.findByLabelText("Use git-backed version control").click();
+        cy.button("Advanced").click();
+        cy.findByRole("switch", { name: /Protect the main branch/ }).click({
+          force: true,
+        });
         cy.button("Set up git integration").click();
       });
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
