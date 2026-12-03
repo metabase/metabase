@@ -72,6 +72,15 @@
           input-schema
           object-keys))
 
+(defn- argument-schemas
+  "Derive the input schemas and JSON object keys for a tool's Malli argument schema."
+  [args]
+  (let [input-schema    (tools-manifest/malli->json-schema args)
+        standard-schema (tools-manifest/standard-tool-input-schema input-schema)]
+    {:input-schema    input-schema
+     :standard-schema standard-schema
+     :object-keys     (json-object-keys standard-schema)}))
+
 (defn register-tool!
   "Register a v2 tool definition.
 
@@ -127,8 +136,8 @@
       (when-not (= (handler-sym (:handler existing)) (handler-sym handler))
         (throw (ex-info (format "v2 MCP tool %s is already registered by a different handler" tool-name)
                         {:tool-name tool-name})))))
-  (let [input-schema (-> args tools-manifest/malli->json-schema tools-manifest/standard-tool-input-schema)]
-    (swap! tools* assoc tool-name (with-meta tool (assoc (meta tool) ::json-object-keys (json-object-keys input-schema)))))
+  (swap! tools* assoc tool-name
+         (with-meta tool (assoc (meta tool) ::argument-schemas (argument-schemas args))))
   ;; flush cache to allow for repl/test redefinition.
   (reset! manifest-cache nil)
   tool-name)
@@ -273,15 +282,14 @@
 
 (defn- tool->manifest-entry
   "The published manifest entry for `tool`; `scope-label` is as for [[with-required-permission]]."
-  [{:keys [args annotations output-schema description scope] :as tool} scope-label]
-  (let [input-schema    (tools-manifest/malli->json-schema args)
-        standard-schema (tools-manifest/standard-tool-input-schema input-schema)]
+  [{:keys [annotations output-schema description scope] :as tool} scope-label]
+  (let [{:keys [input-schema standard-schema object-keys]} (::argument-schemas (meta tool))]
     (cond-> (assoc tool
                    :description                (with-required-permission description scope scope-label)
                    :securitySchemes            (security-schemes scope)
                    :inputSchema                (tools-manifest/strict-tool-input-schema input-schema)
                    ::standard-input-schema     standard-schema
-                   ::json-string-object-schema (json-string-object-schema standard-schema (::json-object-keys (meta tool)))
+                   ::json-string-object-schema (json-string-object-schema standard-schema object-keys)
                    :annotations                (merge default-annotations annotations))
       ;; No strict transform on outputs — that rewrite exists to satisfy OpenAI's strict-tool rules
       ;; for arguments the model produces, and outputs aren't constrained by them.
@@ -422,7 +430,7 @@
                 (assoc args k value))
               args))
           arguments
-          (::json-object-keys (meta tool))))
+          (:object-keys (::argument-schemas (meta tool)))))
 
 (defn- dispatch-tool-call
   [token-scopes session-id tool-name arguments options]

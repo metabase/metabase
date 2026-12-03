@@ -706,3 +706,49 @@
                            [:result :content 0 :text])]
           (is (str/includes? text fragment))
           (is (= payload (json/decode+kw (second (re-find #"(?s)<data boundary=\"[^\"]+\">\n(.*?)\n</data" text))))))))))
+
+(deftest json-string-object-schema-eligibility-test
+  ;; Only opaque objects need the classic Copilot representation.
+  (doseq [[label arg-schema expected-type]
+          [["open map"                  [:map]                                "string"]
+           ["typed map values"          [:map-of :keyword :int]               "string"]
+           ["closed empty map"          [:map {:closed true}]                 "object"]
+           ["open map with properties"  [:map [:limit :int]]                  "object"]
+           ["closed record"             [:map {:closed true} [:limit :int]]   "object"]]]
+    (testing label
+      (v2.tu/do-with-temp-tool!
+       {:name           "object_schema_probe"
+        :scope          "agent:query:run"
+        :default-access :allowed
+        :description    "Echo an object argument."
+        :args           [:map {:closed true} [:value arg-schema]]
+        :handler        (fn [args _] (common/success-content args args))}
+       (fn []
+         (let [schema (->> (registry/list-tools {:json-string-objects? true})
+                           (some #(when (= "object_schema_probe" (:name %)) (:inputSchema %))))]
+           (is (= expected-type (get-in schema [:properties :value :type])))))))))
+
+(deftest argument-schemas-follow-reregistration-test
+  (let [tool {:name           "reregistered_object_probe"
+              :scope          "agent:query:run"
+              :default-access :allowed
+              :description    "Echo an object argument."
+              :args           [:map {:closed true} [:value [:map]]]
+              :handler        (fn [args _] (common/success-content args args))}
+        listed-type (fn []
+                      (->> (registry/list-tools {:json-string-objects? true})
+                           (some #(when (= (:name tool) (:name %))
+                                    (get-in % [:inputSchema :properties :value :type])))))]
+    (v2.tu/do-with-temp-tool!
+     tool
+     (fn []
+       (is (= "string" (listed-type)))
+       (registry/register-tool! (assoc (get @@#'registry/tools* (:name tool))
+                                       :args [:map {:closed true} [:value [:map [:limit :int]]]]))
+       (is (= "object" (listed-type)))
+       (is (= {:value {:limit 1}}
+              (get-in (registry/call-tool #{"agent:query:run"} nil (:name tool) {:value {:limit 1}})
+                      [:result :structuredContent])))
+       (is (= common/error-code-invalid-params
+              (get-in (registry/call-tool #{"agent:query:run"} nil (:name tool) {:value "{\"limit\":1}"})
+                      [:error :code])))))))
