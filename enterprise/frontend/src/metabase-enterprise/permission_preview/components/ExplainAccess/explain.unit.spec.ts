@@ -130,7 +130,7 @@ describe("getVerdict", () => {
     },
   );
 
-  it("can't tell about a dashboard with an undecided card, and says its cards are why", () => {
+  it("returns undetermined for a dashboard with an undecided card, citing the cards as the reason", () => {
     expect(
       getVerdict(
         GROUP_TARGET,
