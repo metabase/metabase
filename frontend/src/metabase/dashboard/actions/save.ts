@@ -62,8 +62,9 @@ function keepExistingParameterSources(
     ...clickBehavior,
     parameterMapping: Object.fromEntries(
       Object.entries(clickBehavior.parameterMapping).filter(
-        ([, { source }]) =>
-          source.type !== "parameter" || hasParameter(source.id),
+        ([, mapping]) =>
+          mapping?.source?.type !== "parameter" ||
+          hasParameter(mapping.source.id),
       ),
     ),
   };
@@ -90,7 +91,7 @@ function keepExistingClickBehaviorSources<T extends StoreDashcard>(
       }),
       ...(columnSettings && {
         column_settings: _.mapObject(columnSettings, (settings) =>
-          settings.click_behavior
+          settings?.click_behavior
             ? {
                 ...settings,
                 click_behavior: keepExistingParameterSources(

@@ -225,6 +225,29 @@ describe("updateDashboardAndCards", () => {
     });
   });
 
+  it("saves click behaviors stored without mapping sources (metabase#84278)", async () => {
+    const clickBehavior: ClickBehavior = JSON.parse(
+      '{"type":"link","linkType":"dashboard","targetId":2,"parameterMapping":{"legacy":{"id":"legacy"}}}',
+    );
+    const { store } = setup({
+      dashcardVisualizationSettings: {
+        click_behavior: clickBehavior,
+        column_settings: JSON.parse('{"[\\"name\\",\\"TOTAL\\"]":null}'),
+      },
+    });
+
+    await store.dispatch(updateDashboardAndCards());
+
+    const request = fetchMock.callHistory.lastCall("path:/api/dashboard/1", {
+      method: "PUT",
+    });
+    const body = JSON.parse(String(request?.options.body));
+    expect(body.dashcards[0].visualization_settings).toEqual({
+      click_behavior: clickBehavior,
+      column_settings: { '["name","TOTAL"]': null },
+    });
+  });
+
   describe("invalid click behavior", () => {
     const DASHCARD_ID = 5;
     const validClickBehavior: ClickBehavior = {
