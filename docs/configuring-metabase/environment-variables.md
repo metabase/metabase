@@ -87,13 +87,15 @@ Whether AI features are enabled.
 - [Exported as](../installation-and-operation/serialization.md): `ai-usage-max-retention-days`.
 - Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
 
-Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
+Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, metabot_llm_call, metabot_tool_call, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
 
 Sets the maximum number of days Metabase preserves rows for the following application database tables:
 
 - `ai_usage_log`
 - `metabot_conversation`
 - `metabot_message`
+- `metabot_llm_call`
+- `metabot_tool_call` (with the inputs and outputs of the tool calls)
 - `agent_api_call_log`
 - `api_key_usage_log`
 

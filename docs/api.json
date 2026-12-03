@@ -5221,7 +5221,7 @@
           "owner" : {
             "$ref" : "#/components/schemas/metabase-enterprise.erd.impl.erd-owner"
           },
-          "visibility_type" : {
+          "data_layer" : {
             "anyOf" : [ {
               "type" : "string"
             }, {
@@ -14164,7 +14164,7 @@
       },
       "metabase.data-studio.api.table.data-authorities" : {
         "type" : "string",
-        "enum" : [ "computed", "authoritative", "unconfigured", "ingested" ]
+        "enum" : [ "computed", "unconfigured", "ingested" ]
       },
       "metabase.data-studio.api.table.data-layers" : {
         "type" : "string",
@@ -20908,6 +20908,14 @@
               "type" : "null"
             } ]
           },
+          "metabot-message-id" : {
+            "anyOf" : [ {
+              "type" : "integer",
+              "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          },
           "lens-params" : {
             "anyOf" : [ {
               "type" : "object",
@@ -20935,12 +20943,33 @@
               "type" : "null"
             } ]
           },
+          "metabot-conversation-id" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+            }, {
+              "type" : "null"
+            } ]
+          },
           "metadata/own-model-query?" : {
             "type" : "boolean"
+          },
+          "metabot-rerun?" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
           },
           "pulse-id" : {
             "anyOf" : [ {
               "$ref" : "#/components/schemas/metabase.lib.schema.id.pulse"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabot-tool-call-id" : {
+            "anyOf" : [ {
+              "type" : "string"
             }, {
               "type" : "null"
             } ]
@@ -21034,9 +21063,6 @@
             "$ref" : "#/components/schemas/metabase.lib.schema.join.alias"
           },
           "qp/is-implicit-join" : {
-            "type" : "boolean"
-          },
-          "qp/keep-default-join-alias" : {
             "type" : "boolean"
           },
           "conditions" : {
@@ -30191,6 +30217,16 @@
         "required" : [ "id", "name" ],
         "additionalProperties" : false
       },
+      "metabase.metabot.schema..metabot-llm-call.status" : {
+        "description" : "The state of an LLM call attempt. `running` until it ends; `aborted` when its turn ended first, or its consumer\n  stopped reading it.",
+        "type" : "string",
+        "enum" : [ "running", "ok", "error", "aborted" ]
+      },
+      "metabase.metabot.schema..metabot-tool-call.status" : {
+        "description" : "The state of a tool call. `running` from its submit until it ends; `skipped` when a stream error came before it\n  started; `aborted` when its turn ended first.",
+        "type" : "string",
+        "enum" : [ "running", "ok", "error", "skipped", "aborted" ]
+      },
       "metabase.metabot.schema..row-value.object" : {
         "description" : "an object cell value",
         "type" : "object",
@@ -31825,7 +31861,7 @@
             "handlers" : {
               "type" : "array",
               "items" : {
-                "description" : "Schema for :model/NotificationHandler on a create request.",
+                "description" : "A notification handler. The id is absent before insertion.",
                 "type" : "object",
                 "properties" : {
                   "template_id" : {
@@ -31987,7 +32023,7 @@
             "handlers" : {
               "type" : "array",
               "items" : {
-                "description" : "Schema for :model/NotificationHandler on a create request.",
+                "description" : "A notification handler. The id is absent before insertion.",
                 "type" : "object",
                 "properties" : {
                   "template_id" : {
@@ -32169,6 +32205,7 @@
             "handlers" : {
               "type" : "array",
               "items" : {
+                "description" : "A notification handler. The id is absent before insertion.",
                 "type" : "object",
                 "properties" : {
                   "template_id" : {
@@ -32314,6 +32351,7 @@
             "handlers" : {
               "type" : "array",
               "items" : {
+                "description" : "A notification handler. The id is absent before insertion.",
                 "type" : "object",
                 "properties" : {
                   "template_id" : {
@@ -34659,111 +34697,7 @@
             "handlers" : {
               "type" : "array",
               "items" : {
-                "type" : "object",
-                "properties" : {
-                  "template_id" : {
-                    "anyOf" : [ {
-                      "description" : "value must be an integer greater than zero.",
-                      "type" : "integer",
-                      "minimum" : 1
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "channel_id" : {
-                    "anyOf" : [ {
-                      "description" : "value must be an integer greater than zero.",
-                      "type" : "integer",
-                      "minimum" : 1
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
-                  },
-                  "updated_at" : {
-                    "anyOf" : [ {
-                      "anyOf" : [ {
-                        "description" : "value must be a valid date/time/datetime",
-                        "type" : "string",
-                        "format" : "date-time"
-                      }, {
-                        "description" : "value must be a valid date string",
-                        "type" : "string"
-                      } ]
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "recipients" : {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/metabase.notification.models.NotificationRecipient"
-                    }
-                  },
-                  "template" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.channel.models.channel.ChannelTemplate"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "channel_type" : {
-                    "type" : "string"
-                  },
-                  "created_at" : {
-                    "anyOf" : [ {
-                      "anyOf" : [ {
-                        "description" : "value must be a valid date/time/datetime",
-                        "type" : "string",
-                        "format" : "date-time"
-                      }, {
-                        "description" : "value must be a valid date string",
-                        "type" : "string"
-                      } ]
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "channel" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.channel.models.channel.Channel"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "attachment_only" : {
-                    "anyOf" : [ {
-                      "type" : "boolean"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "notification_id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
-                  },
-                  "active" : {
-                    "anyOf" : [ {
-                      "type" : "boolean"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "include_pdf" : {
-                    "anyOf" : [ {
-                      "type" : "boolean"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  }
-                },
-                "required" : [ "channel_type" ],
-                "additionalProperties" : false
+                "$ref" : "#/components/schemas/metabase.notification.schema..notification-handler.hydrated"
               }
             },
             "id" : {
@@ -34865,111 +34799,7 @@
             "handlers" : {
               "type" : "array",
               "items" : {
-                "type" : "object",
-                "properties" : {
-                  "template_id" : {
-                    "anyOf" : [ {
-                      "description" : "value must be an integer greater than zero.",
-                      "type" : "integer",
-                      "minimum" : 1
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "channel_id" : {
-                    "anyOf" : [ {
-                      "description" : "value must be an integer greater than zero.",
-                      "type" : "integer",
-                      "minimum" : 1
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
-                  },
-                  "updated_at" : {
-                    "anyOf" : [ {
-                      "anyOf" : [ {
-                        "description" : "value must be a valid date/time/datetime",
-                        "type" : "string",
-                        "format" : "date-time"
-                      }, {
-                        "description" : "value must be a valid date string",
-                        "type" : "string"
-                      } ]
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "recipients" : {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/metabase.notification.models.NotificationRecipient"
-                    }
-                  },
-                  "template" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.channel.models.channel.ChannelTemplate"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "channel_type" : {
-                    "type" : "string"
-                  },
-                  "created_at" : {
-                    "anyOf" : [ {
-                      "anyOf" : [ {
-                        "description" : "value must be a valid date/time/datetime",
-                        "type" : "string",
-                        "format" : "date-time"
-                      }, {
-                        "description" : "value must be a valid date string",
-                        "type" : "string"
-                      } ]
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "channel" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.channel.models.channel.Channel"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "attachment_only" : {
-                    "anyOf" : [ {
-                      "type" : "boolean"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "notification_id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
-                  },
-                  "active" : {
-                    "anyOf" : [ {
-                      "type" : "boolean"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
-                  "include_pdf" : {
-                    "anyOf" : [ {
-                      "type" : "boolean"
-                    }, {
-                      "type" : "null"
-                    } ]
-                  }
-                },
-                "required" : [ "channel_type" ],
-                "additionalProperties" : false
+                "$ref" : "#/components/schemas/metabase.notification.schema..notification-handler.hydrated"
               }
             },
             "id" : {
@@ -35866,79 +35696,6 @@
         "required" : [ "card_id" ],
         "additionalProperties" : false
       },
-      "metabase.notification.models.NotificationHandler" : {
-        "type" : "object",
-        "properties" : {
-          "active" : {
-            "anyOf" : [ {
-              "type" : "boolean"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "channel_id" : {
-            "anyOf" : [ {
-              "description" : "value must be an integer greater than zero.",
-              "type" : "integer",
-              "minimum" : 1
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "channel_type" : {
-            "type" : "string"
-          },
-          "created_at" : {
-            "anyOf" : [ {
-              "anyOf" : [ {
-                "description" : "value must be a valid date/time/datetime",
-                "type" : "string",
-                "format" : "date-time"
-              }, {
-                "description" : "value must be a valid date string",
-                "type" : "string"
-              } ]
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "id" : {
-            "description" : "value must be an integer greater than zero.",
-            "type" : "integer",
-            "minimum" : 1
-          },
-          "notification_id" : {
-            "description" : "value must be an integer greater than zero.",
-            "type" : "integer",
-            "minimum" : 1
-          },
-          "template_id" : {
-            "anyOf" : [ {
-              "description" : "value must be an integer greater than zero.",
-              "type" : "integer",
-              "minimum" : 1
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "updated_at" : {
-            "anyOf" : [ {
-              "anyOf" : [ {
-                "description" : "value must be a valid date/time/datetime",
-                "type" : "string",
-                "format" : "date-time"
-              }, {
-                "description" : "value must be a valid date string",
-                "type" : "string"
-              } ]
-            }, {
-              "type" : "null"
-            } ]
-          }
-        },
-        "required" : [ "channel_type" ],
-        "additionalProperties" : false
-      },
       "metabase.notification.models.NotificationRecipient" : {
         "anyOf" : [ {
           "type" : "object",
@@ -36593,6 +36350,195 @@
         "description" : "One of the event topics a `:notification/system-event` notification can be triggered for.",
         "type" : "string",
         "enum" : [ "event/user-invited", "event/notification-create", "event/slack-token-invalid", "event/comment-created", "event/support-access-grant-created", "event/transform-failed", "event/transform-failure-digest", "event/security-advisory-match" ]
+      },
+      "metabase.notification.schema..notification-handler.hydrated" : {
+        "description" : "A notification handler with optional hydrated template, channel and recipients.",
+        "type" : "object",
+        "properties" : {
+          "template_id" : {
+            "anyOf" : [ {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "channel_id" : {
+            "anyOf" : [ {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "updated_at" : {
+            "anyOf" : [ {
+              "anyOf" : [ {
+                "description" : "value must be a valid date/time/datetime",
+                "type" : "string",
+                "format" : "date-time"
+              }, {
+                "description" : "value must be a valid date string",
+                "type" : "string"
+              } ]
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "subject" : {
+            "anyOf" : [ {
+              "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "recipients" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase.notification.models.NotificationRecipient"
+            }
+          },
+          "template" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.channel.models.channel.ChannelTemplate"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "channel_type" : {
+            "type" : "string"
+          },
+          "created_at" : {
+            "anyOf" : [ {
+              "anyOf" : [ {
+                "description" : "value must be a valid date/time/datetime",
+                "type" : "string",
+                "format" : "date-time"
+              }, {
+                "description" : "value must be a valid date string",
+                "type" : "string"
+              } ]
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "channel" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.channel.models.channel.Channel"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "attachment_only" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "notification_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "active" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "include_pdf" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "channel_type" ],
+        "additionalProperties" : false
+      },
+      "metabase.notification.schema.notification-handler" : {
+        "description" : "A notification handler. The id is absent before insertion.",
+        "type" : "object",
+        "properties" : {
+          "active" : {
+            "anyOf" : [ {
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "channel_id" : {
+            "anyOf" : [ {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "channel_type" : {
+            "type" : "string"
+          },
+          "created_at" : {
+            "anyOf" : [ {
+              "anyOf" : [ {
+                "description" : "value must be a valid date/time/datetime",
+                "type" : "string",
+                "format" : "date-time"
+              }, {
+                "description" : "value must be a valid date string",
+                "type" : "string"
+              } ]
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "notification_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "template_id" : {
+            "anyOf" : [ {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "updated_at" : {
+            "anyOf" : [ {
+              "anyOf" : [ {
+                "description" : "value must be a valid date/time/datetime",
+                "type" : "string",
+                "format" : "date-time"
+              }, {
+                "description" : "value must be a valid date string",
+                "type" : "string"
+              } ]
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "channel_type" ],
+        "additionalProperties" : false
       },
       "metabase.osi.schema..osi-ai-context.ai-context" : {
         "description" : "The `:ai_context` column of a OsiAiContext, decoded.",
@@ -39572,7 +39518,7 @@
       },
       "metabase.security-center.schema.health-check-id" : {
         "type" : "string",
-        "enum" : [ "supported-version", "encryption-secret-key", "session-secret-key", "legacy-startup-encryption", "https-site-url", "https-redirect", "sso-login", "scim-provisioning", "mfa-required", "read-only-connections", "all-users-permissions" ]
+        "enum" : [ "supported-version", "encryption-secret-key", "session-secret-key", "legacy-startup-encryption", "https-site-url", "https-redirect", "sso-login", "scim-provisioning", "mfa-required", "all-users-permissions" ]
       },
       "metabase.security-center.schema.health-check-item" : {
         "description" : "The `entity_` keys are named as in task runs. `entity_id` is `\"root\"` for the root collection.",
@@ -43207,7 +43153,14 @@
                   "anyOf" : [ {
                     "type" : "array",
                     "items" : {
-                      "$ref" : "#/components/schemas/metabase.legacy-mbql.schema.legacy-column-metadata"
+                      "type" : "object",
+                      "properties" : {
+                        "name" : {
+                          "type" : "string"
+                        }
+                      },
+                      "required" : [ "name" ],
+                      "additionalProperties" : false
                     }
                   }, {
                     "type" : "null"
@@ -43300,12 +43253,12 @@
       "metabase.warehouse-schema-rest.api.table.data-authority-read" : {
         "description" : "Schema for returning a table data authority type.",
         "type" : "string",
-        "enum" : [ "computed", "unknown", "authoritative", "unconfigured", "ingested" ]
+        "enum" : [ "computed", "unknown", "unconfigured", "ingested" ]
       },
       "metabase.warehouse-schema-rest.api.table.data-authority-write" : {
         "description" : "Schema for writing a valid table data authority.",
         "type" : "string",
-        "enum" : [ "computed", "authoritative", "unconfigured", "ingested" ]
+        "enum" : [ "computed", "unconfigured", "ingested" ]
       },
       "metabase.warehouse-schema-rest.api.table.data-layers" : {
         "type" : "string",
@@ -43916,18 +43869,8 @@
           "data_source_set" : {
             "type" : "boolean"
           },
-          "visibility_type_set" : {
-            "type" : "boolean"
-          },
           "points_of_interest_set" : {
             "type" : "boolean"
-          },
-          "visibility_type" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
-            }, {
-              "type" : "null"
-            } ]
           },
           "data_authority" : {
             "anyOf" : [ {
@@ -44103,13 +44046,6 @@
               "description" : "value must be a valid date/time/datetime",
               "type" : "string",
               "format" : "date-time"
-            }, {
-              "type" : "null"
-            } ]
-          },
-          "visibility_type" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
             }, {
               "type" : "null"
             } ]
@@ -44939,13 +44875,6 @@
               "type" : "null"
             } ]
           },
-          "visibility_type" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
-            }, {
-              "type" : "null"
-            } ]
-          },
           "data_authority" : {
             "anyOf" : [ {
               "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
@@ -45046,6 +44975,13 @@
           "display_name" : {
             "anyOf" : [ {
               "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "can_write" : {
+            "anyOf" : [ {
+              "type" : "boolean"
             }, {
               "type" : "null"
             } ]
@@ -45187,18 +45123,8 @@
           "data_source_set" : {
             "type" : "boolean"
           },
-          "visibility_type_set" : {
-            "type" : "boolean"
-          },
           "points_of_interest_set" : {
             "type" : "boolean"
-          },
-          "visibility_type" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
-            }, {
-              "type" : "null"
-            } ]
           },
           "data_authority" : {
             "anyOf" : [ {
@@ -54868,11 +54794,7 @@
                     "$ref" : "#/components/schemas/metabase.data-studio.api.table.data-authorities"
                   },
                   "data_layer" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.data-studio.api.table.data-layers"
-                    }, {
-                      "type" : "null"
-                    } ]
+                    "$ref" : "#/components/schemas/metabase.data-studio.api.table.data-layers"
                   },
                   "table_ids" : {
                     "type" : "array",
@@ -60572,6 +60494,9 @@
                             "type" : "string",
                             "format" : "date-time"
                           },
+                          "can_write_entity" : {
+                            "type" : "boolean"
+                          },
                           "entity_id" : {
                             "type" : "integer"
                           },
@@ -60590,9 +60515,6 @@
                             }, {
                               "type" : "null"
                             } ]
-                          },
-                          "can_write" : {
-                            "type" : "boolean"
                           },
                           "details" : {
                             "type" : "object",
@@ -60796,7 +60718,7 @@
                             "type" : "string"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duplicate_count", "details" ]
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duplicate_count", "details" ]
                       }
                     },
                     "last_scan_at" : {
@@ -60941,6 +60863,9 @@
                             "type" : "string",
                             "format" : "date-time"
                           },
+                          "can_write_entity" : {
+                            "type" : "boolean"
+                          },
                           "entity_id" : {
                             "type" : "integer"
                           },
@@ -60956,9 +60881,6 @@
                             }, {
                               "type" : "null"
                             } ]
-                          },
-                          "can_write" : {
-                            "type" : "boolean"
                           },
                           "details" : {
                             "type" : "object",
@@ -61126,7 +61048,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "content_count", "details" ]
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "content_count", "details" ]
                       }
                     },
                     "last_scan_at" : {
@@ -61330,6 +61252,9 @@
                             "type" : "string",
                             "format" : "date-time"
                           },
+                          "can_write_entity" : {
+                            "type" : "boolean"
+                          },
                           "entity_id" : {
                             "type" : "integer"
                           },
@@ -61345,9 +61270,6 @@
                             }, {
                               "type" : "null"
                             } ]
-                          },
-                          "can_write" : {
-                            "type" : "boolean"
                           },
                           "duration_ms" : {
                             "type" : "integer"
@@ -61540,7 +61462,7 @@
                             "type" : "string"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duration_ms", "details" ]
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duration_ms", "details" ]
                       }
                     },
                     "last_scan_at" : {
@@ -61678,6 +61600,9 @@
                             "type" : "string",
                             "format" : "date-time"
                           },
+                          "can_write_entity" : {
+                            "type" : "boolean"
+                          },
                           "entity_id" : {
                             "type" : "integer"
                           },
@@ -61702,9 +61627,6 @@
                             }, {
                               "type" : "null"
                             } ]
-                          },
-                          "can_write" : {
-                            "type" : "boolean"
                           },
                           "details" : {
                             "type" : "object",
@@ -61862,7 +61784,7 @@
                             "type" : "string"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "last_active_at", "details" ]
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "last_active_at", "details" ]
                       }
                     },
                     "last_scan_at" : {
@@ -65235,6 +65157,169 @@
                         "type" : "null"
                       } ]
                     },
+                    "timings" : {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "object",
+                        "properties" : {
+                          "duration_ms" : {
+                            "anyOf" : [ {
+                              "description" : "value must be an integer greater or equal to than zero.",
+                              "type" : "integer",
+                              "minimum" : 0
+                            }, {
+                              "type" : "null"
+                            } ]
+                          },
+                          "finished_at" : {
+                            "anyOf" : [ {
+                              "description" : "value must be a valid date/time/datetime",
+                              "type" : "string",
+                              "format" : "date-time"
+                            }, {
+                              "type" : "null"
+                            } ]
+                          },
+                          "llm_calls" : {
+                            "type" : "array",
+                            "items" : {
+                              "type" : "object",
+                              "properties" : {
+                                "model" : {
+                                  "anyOf" : [ {
+                                    "type" : "string"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "retry_delay_ms" : {
+                                  "anyOf" : [ {
+                                    "type" : "integer"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "started_at" : {
+                                  "description" : "value must be a valid date/time/datetime",
+                                  "type" : "string",
+                                  "format" : "date-time"
+                                },
+                                "provider" : {
+                                  "anyOf" : [ {
+                                    "type" : "string"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "status" : {
+                                  "$ref" : "#/components/schemas/metabase.metabot.schema..metabot-llm-call.status"
+                                },
+                                "trace_id" : {
+                                  "anyOf" : [ {
+                                    "type" : "string"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "iteration" : {
+                                  "anyOf" : [ {
+                                    "type" : "integer"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "error_class" : {
+                                  "anyOf" : [ {
+                                    "type" : "string"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "duration_ms" : {
+                                  "anyOf" : [ {
+                                    "description" : "value must be an integer greater or equal to than zero.",
+                                    "type" : "integer",
+                                    "minimum" : 0
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "attempt" : {
+                                  "description" : "value must be an integer greater than zero.",
+                                  "type" : "integer",
+                                  "minimum" : 1
+                                }
+                              },
+                              "required" : [ "iteration", "attempt", "provider", "model", "status", "started_at", "duration_ms", "error_class", "retry_delay_ms", "trace_id" ]
+                            }
+                          },
+                          "message_id" : {
+                            "type" : "string"
+                          },
+                          "started_at" : {
+                            "description" : "value must be a valid date/time/datetime",
+                            "type" : "string",
+                            "format" : "date-time"
+                          },
+                          "tool_calls" : {
+                            "type" : "array",
+                            "items" : {
+                              "type" : "object",
+                              "properties" : {
+                                "call_id" : {
+                                  "type" : "string"
+                                },
+                                "created_at" : {
+                                  "description" : "value must be a valid date/time/datetime",
+                                  "type" : "string",
+                                  "format" : "date-time"
+                                },
+                                "duration_ms" : {
+                                  "anyOf" : [ {
+                                    "description" : "value must be an integer greater or equal to than zero.",
+                                    "type" : "integer",
+                                    "minimum" : 0
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "error_class" : {
+                                  "anyOf" : [ {
+                                    "type" : "string"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "status" : {
+                                  "$ref" : "#/components/schemas/metabase.metabot.schema..metabot-tool-call.status"
+                                },
+                                "tool_name" : {
+                                  "type" : "string"
+                                },
+                                "trace_id" : {
+                                  "anyOf" : [ {
+                                    "type" : "string"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "wait_ms" : {
+                                  "anyOf" : [ {
+                                    "description" : "value must be an integer greater or equal to than zero.",
+                                    "type" : "integer",
+                                    "minimum" : 0
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                }
+                              },
+                              "required" : [ "call_id", "tool_name", "status", "created_at", "wait_ms", "duration_ms", "error_class", "trace_id" ]
+                            }
+                          }
+                        },
+                        "required" : [ "message_id", "started_at", "finished_at", "duration_ms", "llm_calls", "tool_calls" ]
+                      }
+                    },
                     "embedding_path" : {
                       "anyOf" : [ {
                         "type" : "string"
@@ -65407,6 +65492,15 @@
                         "type" : "null"
                       } ]
                     },
+                    "duration_ms" : {
+                      "anyOf" : [ {
+                        "description" : "value must be an integer greater or equal to than zero.",
+                        "type" : "integer",
+                        "minimum" : 0
+                      }, {
+                        "type" : "null"
+                      } ]
+                    },
                     "title" : {
                       "anyOf" : [ {
                         "type" : "string"
@@ -65432,6 +65526,15 @@
                         "properties" : {
                           "contextTokens" : {
                             "type" : "integer"
+                          },
+                          "created_at" : {
+                            "anyOf" : [ {
+                              "description" : "value must be a valid date/time/datetime",
+                              "type" : "string",
+                              "format" : "date-time"
+                            }, {
+                              "type" : "null"
+                            } ]
                           },
                           "externalId" : {
                             "type" : "string"
@@ -65460,7 +65563,7 @@
                             "$ref" : "#/components/schemas/metabase.metabot.schema.client-message-status"
                           }
                         },
-                        "required" : [ "id", "role", "parts", "status", "parent_message_id" ]
+                        "required" : [ "id", "role", "parts", "status", "parent_message_id", "created_at" ]
                       }
                     },
                     "ip_address" : {
@@ -65502,7 +65605,7 @@
                       } ]
                     }
                   },
-                  "required" : [ "conversation_id", "created_at", "title", "user", "message_count", "total_tokens", "uncached_tokens", "cache_read_tokens", "profile_id", "slack_permalink", "messages", "queries", "search_count", "query_count", "ip_address", "embedding_hostname", "embedding_path", "user_agent", "sanitized_user_agent", "forked_from_conversation_id", "fork_boundary_message_id", "feedback" ]
+                  "required" : [ "conversation_id", "created_at", "title", "user", "message_count", "total_tokens", "uncached_tokens", "cache_read_tokens", "profile_id", "slack_permalink", "messages", "queries", "search_count", "query_count", "ip_address", "embedding_hostname", "embedding_path", "user_agent", "sanitized_user_agent", "forked_from_conversation_id", "fork_boundary_message_id", "feedback", "duration_ms", "timings" ]
                 }
               }
             }
@@ -68438,7 +68541,7 @@
       "get" : {
         "operationId" : "get-api-ee-security-center-health-checks",
         "summary" : "GET /api/ee/security-center/health-checks",
-        "description" : "The health checks that apply to this instance, each with its current result.",
+        "description" : "The health checks that apply to this instance, each with its current result, and whether a refresh of the\n  background checks is running.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68459,9 +68562,12 @@
                       "items" : {
                         "$ref" : "#/components/schemas/metabase.security-center.schema.health-check"
                       }
+                    },
+                    "refreshing" : {
+                      "type" : "boolean"
                     }
                   },
-                  "required" : [ "checks" ]
+                  "required" : [ "checks", "refreshing" ]
                 }
               }
             }
@@ -68474,7 +68580,7 @@
       "post" : {
         "operationId" : "post-api-ee-security-center-health-checks-recheck",
         "summary" : "POST /api/ee/security-center/health-checks/recheck",
-        "description" : "Refresh every background health check that applies, wait for it, then run every health check that applies.",
+        "description" : "Start a refresh of every background health check that applies, in the background, and run every health check that\n  applies. Nonblocking: the background checks keep their stored result until the refresh ends.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -68495,9 +68601,12 @@
                       "items" : {
                         "$ref" : "#/components/schemas/metabase.security-center.schema.health-check"
                       }
+                    },
+                    "refreshing" : {
+                      "type" : "boolean"
                     }
                   },
-                  "required" : [ "checks" ]
+                  "required" : [ "checks", "refreshing" ]
                 }
               }
             }
@@ -71439,7 +71548,7 @@
       "delete" : {
         "operationId" : "delete-api-ee-workspace-manager-id",
         "summary" : "DELETE /api/ee/workspace-manager/{id}",
-        "description" : "Delete a Workspace: tear down each database's warehouse isolation (blocking),\n  then delete the workspace. 409 (error code `workspace_busy`, nothing changed)\n  while a create or deprovision is running on any of its databases, meaning a row\n  is `:provisioning` or `:deprovisioning` and any row of the workspace was last\n  updated within the last 15 minutes. Once every row is older, such a row is\n  treated as left by a crashed instance and is torn down. A DELETE sets every\n  database `deprovisioning` before its first warehouse call, so a second DELETE\n  and the config download answer 409 while it runs. A `never_started` row is\n  deleted without a warehouse teardown: a create that failed before that\n  database's provisioning started left it, so the warehouse has nothing of its.\n  A row whose teardown succeeds is deleted. A row whose teardown fails is kept,\n  the workspace is kept with it, and the combined failure is the error, so the delete can be retried. Only a failure of the\n  warehouse teardown itself marks the row `teardown_failed`. A failure before the\n  warehouse call (a lock timeout, a failed connection lookup) leaves the row's\n  status as it was, and the next DELETE retries it. After a successful warehouse\n  teardown, a failed row delete or remapping cleanup also restores the row's\n  previous status, so a `provisioned` row can then name dropped objects until the\n  DELETE is retried. 204 on success, no response body.\n\n  `force=true` deletes `teardown_failed` rows without a warehouse teardown and\n  logs at WARN the identifiers of what may remain. It does so after the busy\n  check, so a 409 deletes nothing. Use it only when the warehouse is gone for\n  good. Other rows are torn down as without `force`.",
+        "description" : "Delete a Workspace: tear down each database's warehouse isolation (blocking),\n  then delete the workspace. 409 (error code `workspace_busy`) while a create or\n  deprovision is running on any of its databases, meaning a row is\n  `:provisioning` or `:deprovisioning` and any row of the workspace was last\n  updated within the last 15 minutes. Once every row is older, such a row is\n  treated as left by a crashed instance and is torn down. A DELETE sets every\n  database `deprovisioning` before its first warehouse call, so a second DELETE\n  and the config download answer 409 while it runs. A DELETE that answers 409\n  changes nothing, unless it cannot set back a database it had already marked:\n  that database then counts as busy for 15 minutes. A `never_started` row is\n  deleted without a warehouse teardown: a create that failed before that\n  database's provisioning started left it, so the warehouse has nothing of its.\n  A row whose teardown succeeds is deleted. A row whose teardown fails is kept,\n  the workspace is kept with it, and the combined failure is the error, so the delete can be retried. Only a failure of the\n  warehouse teardown itself marks the row `teardown_failed`. A failure before the\n  warehouse call (a lock timeout, a failed connection lookup) leaves the row's\n  status as it was, and the next DELETE retries it. After a successful warehouse\n  teardown, a failed row delete or remapping cleanup also restores the row's\n  previous status, so a `provisioned` row can then name dropped objects until the\n  DELETE is retried. 204 on success, no response body.\n\n  `force=true` deletes `teardown_failed` rows without a warehouse teardown and\n  logs at WARN the identifiers of what may remain. It does so after the busy\n  check, so a 409 deletes nothing. Use it only when the warehouse is gone for\n  good. Other rows are torn down as without `force`.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -88695,13 +88804,6 @@
         "description" : "Get all `Tables`.\n\n  Optional filters:\n  - `can-query=true` - filter to only tables the user can execute queries against\n  - `include-editable-data-model=true` - filter to only tables the user can edit the data model of, instead of the\n    tables the user can read",
         "parameters" : [ {
           "in" : "query",
-          "name" : "visibility-type",
-          "required" : false,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "in" : "query",
           "name" : "term",
           "required" : false,
           "schema" : {
@@ -88854,23 +88956,11 @@
                       "type" : "null"
                     } ]
                   },
-                  "visibility_type" : {
-                    "anyOf" : [ {
-                      "type" : "string",
-                      "enum" : [ "technical", "hidden", "cruft" ]
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
                   "data_authority" : {
                     "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-authority-write"
                   },
                   "data_layer" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
-                    }, {
-                      "type" : "null"
-                    } ]
+                    "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
                   },
                   "show_in_getting_started" : {
                     "anyOf" : [ {
@@ -89056,23 +89146,11 @@
                       "type" : "null"
                     } ]
                   },
-                  "visibility_type" : {
-                    "anyOf" : [ {
-                      "type" : "string",
-                      "enum" : [ "technical", "hidden", "cruft" ]
-                    }, {
-                      "type" : "null"
-                    } ]
-                  },
                   "data_authority" : {
                     "$ref" : "#/components/schemas/metabase.warehouse-schema-rest.api.table.data-authority-write"
                   },
                   "data_layer" : {
-                    "anyOf" : [ {
-                      "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
-                    }, {
-                      "type" : "null"
-                    } ]
+                    "$ref" : "#/components/schemas/metabase.lib.schema.common.keyword"
                   },
                   "show_in_getting_started" : {
                     "anyOf" : [ {
@@ -91888,11 +91966,11 @@
                         "minimum" : 1
                       }
                     },
-                    "created_at" : { },
-                    "active" : {
+                    "can_execute" : {
                       "type" : "boolean"
                     },
-                    "can_query" : {
+                    "created_at" : { },
+                    "active" : {
                       "type" : "boolean"
                     },
                     "description" : {
@@ -92147,11 +92225,11 @@
                           "minimum" : 1
                         }
                       },
-                      "created_at" : { },
-                      "active" : {
+                      "can_execute" : {
                         "type" : "boolean"
                       },
-                      "can_query" : {
+                      "created_at" : { },
+                      "active" : {
                         "type" : "boolean"
                       },
                       "description" : {
@@ -92369,11 +92447,11 @@
                         "minimum" : 1
                       }
                     },
-                    "created_at" : { },
-                    "active" : {
+                    "can_execute" : {
                       "type" : "boolean"
                     },
-                    "can_query" : {
+                    "created_at" : { },
+                    "active" : {
                       "type" : "boolean"
                     },
                     "description" : {
@@ -92606,11 +92684,11 @@
                         "minimum" : 1
                       }
                     },
-                    "created_at" : { },
-                    "active" : {
+                    "can_execute" : {
                       "type" : "boolean"
                     },
-                    "can_query" : {
+                    "created_at" : { },
+                    "active" : {
                       "type" : "boolean"
                     },
                     "description" : {
@@ -92639,7 +92717,7 @@
       "post" : {
         "operationId" : "post-api-transform-job-job-id-run",
         "summary" : "POST /api/transform-job/{job-id}/run",
-        "description" : "Run a transform job manually. Returns a 202 with the created `job_run_id`, or a nil `job_run_id`\n  when nothing was run (the job is already running, or has no transforms). By default, fresh\n  pulled-in dependencies are skipped; pass `run_all` to force-refresh the whole plan.",
+        "description" : "Run a transform job manually. Returns a 403 unless the job's `can_execute` is true: the user can read the job, it\n  has tags, and the request is in the default remote sync worktree. Otherwise returns a 202 with the created\n  `job_run_id`, or a nil `job_run_id` when nothing was run (the job is already running, or its tags hold no\n  transforms). By default, fresh pulled-in dependencies are skipped; pass `run_all` to force-refresh the whole plan.",
         "parameters" : [ {
           "in" : "path",
           "name" : "job-id",
@@ -92882,7 +92960,7 @@
       "post" : {
         "operationId" : "post-api-transform-job-job-id-runs-run-id-cancel",
         "summary" : "POST /api/transform-job/{job-id}/runs/{run-id}/cancel",
-        "description" : "Cancel an in-progress job run and request cancellation of its still-running transforms.",
+        "description" : "Cancel an in-progress job run and request cancellation of its still-running transforms, refused with a 403 in a\n  remote sync worktree other than the default one.",
         "parameters" : [ {
           "in" : "path",
           "name" : "job-id",
@@ -95137,7 +95215,7 @@
       "post" : {
         "operationId" : "post-api-transform-id-cancel",
         "summary" : "POST /api/transform/{id}/cancel",
-        "description" : "Cancel the current run for a given transform.",
+        "description" : "Cancel the current run for a given transform.\n\n  A cancel is a request, which the process that executes the run acts on. With `force`, the run is finished at once,\n  with no wait for that process. That is for a run whose process is gone, which nothing else finishes on an instance\n  that runs with its scheduler disabled; until it is finished, the transform can not run again. Only a superuser may\n  force: a forced run that a live process still executes is marked canceled while its work goes on.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -95147,6 +95225,19 @@
             "minimum" : 1
           },
           "description" : "value must be an integer greater than zero."
+        }, {
+          "in" : "query",
+          "name" : "force",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "description" : "value must be a valid boolean string ('true' or 'false').",
+              "type" : "boolean"
+            }, {
+              "type" : "null"
+            } ],
+            "default" : false
+          }
         } ],
         "responses" : {
           "4XX" : {
