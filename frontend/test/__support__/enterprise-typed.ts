@@ -13,6 +13,7 @@ export const ENTERPRISE_PLUGIN_NAME_MAPPING = {
     "metabase-enterprise/monitor/content-diagnostics",
   monitor_dependency_diagnostics:
     "metabase-enterprise/monitor/dependency-diagnostics",
+  monitor_session_management: "metabase-enterprise/monitor/session-management",
   advanced_permissions: "metabase-enterprise/advanced_permissions",
   sharing: "metabase-enterprise/sharing",
   metabot: "metabase-enterprise/metabot",
@@ -30,7 +31,7 @@ export const ENTERPRISE_PLUGIN_NAME_MAPPING = {
   shared: "metabase-enterprise/shared",
   transforms: "metabase-enterprise/transforms",
   "transforms-python": "metabase-enterprise/transforms-python",
-  "transforms-testing": "metabase-enterprise/transforms-testing",
+  "data-testing": "metabase-enterprise/data-testing",
   remote_sync: "metabase-enterprise/remote_sync",
   public: "metabase-enterprise/public",
   support: "metabase-enterprise/support",
@@ -58,6 +59,8 @@ export const ENTERPRISE_PLUGIN_NAME_MAPPING = {
   moderation: "metabase-enterprise/moderation",
   multi_factor_auth: "metabase-enterprise/multi_factor_auth",
   tenants: "metabase-enterprise/tenants",
+  workspaces: "metabase-enterprise/workspaces",
+  writable_connection: "metabase-enterprise/writable_connection",
 
   // Embedding SDK specific plugins
   sdk_notifications: "embedding-sdk-ee/notifications",

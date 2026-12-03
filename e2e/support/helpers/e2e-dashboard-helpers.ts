@@ -487,25 +487,8 @@ export function applyFilterButton() {
   return applyFilterToast().button("Apply");
 }
 
-export function cancelFilterButton() {
-  return applyFilterToast().button("Cancel");
-}
-
 export function setDashboardParameterName(name: string) {
   dashboardParameterSidebar().findByLabelText("Label").clear().type(name);
-}
-
-export function setDashboardParameterType(type: string) {
-  dashboardParameterSidebar()
-    .findByText("Filter or parameter type")
-    .next()
-    .click();
-  popover().findByText(type).click();
-}
-
-export function setDashboardParameterOperator(operatorName: string) {
-  dashboardParameterSidebar().findByText("Filter operator").next().click();
-  popover().findByText(operatorName).click();
 }
 
 export function dashboardParametersDoneButton() {
@@ -601,7 +584,7 @@ export function getLinkCardDetails({
   size_x = 4,
   size_y = 1,
   url = "https://metabase.com",
-} = {}) {
+} = {}): Partial<VirtualDashboardCard> {
   return {
     id,
     card_id: null,

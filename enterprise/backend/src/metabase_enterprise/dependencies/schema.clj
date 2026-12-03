@@ -47,6 +47,15 @@
    [:entity_id ms/PositiveInt]
    [:stale     [:maybe ms/IntGreaterThanOrEqualToZero]]])
 
+(mr/def ::job-opts
+  "Options of a dependency job batch: `threads` is how many entities it computes at the same time, 1 when absent;
+  `reported-only?` takes only entities that are neither archived nor internal content, and `depended-on-only?` only
+  cards that an entity the analysis checks depends on, directly or through what it expands inline."
+  [:map {:closed true}
+   [:threads           {:optional true} ms/PositiveInt]
+   [:reported-only?    {:optional true} :boolean]
+   [:depended-on-only? {:optional true} :boolean]])
+
 (mr/def ::type->ids
   "Entities as `{entity-type ids}`."
   [:map-of :metabase-enterprise.dependencies.dependency-types/dependency-types [:set ms/PositiveInt]])
@@ -67,6 +76,7 @@
    [:document  {:optional true} [:set ::documents.schema/document.id]]
    [:sandbox   {:optional true} [:set ::lib.schema.id/sandbox]]
    [:segment   {:optional true} [:set ::lib.schema.id/segment]]
+   [:measure   {:optional true} [:set ::lib.schema.id/measure]]
    [:action    {:optional true} [:set ::lib.schema.id/action]]])
 
 (mr/def ::analysis-finding-error

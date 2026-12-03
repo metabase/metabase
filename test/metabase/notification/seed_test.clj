@@ -1,28 +1,24 @@
 (ns metabase.notification.seed-test
   (:require
    [clojure.test :refer :all]
-   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.channel.template.handlebars :as handlebars]
    [metabase.notification.models :as models.notification]
    [metabase.notification.seed :as notification.seed]
    [metabase.test :as mt]
    [metabase.util.json :as json]
+   [metabase.util.match :as match]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
 (defn- nullify-timestamp
   [data]
-  (walk/postwalk
-   (fn [x]
-     (if (map? x)
-       ;; do not nullify id because it's supposed to be the same as well
-       (-> x
-           (m/update-existing :created_at (constantly nil))
-           (m/update-existing :updated_at (constantly nil)))
-       x))
-   data))
+  (match/replace-all data
+    ;; do not nullify id because it's supposed to be the same as well
+    #'map? (-> &match
+               (m/update-existing :created_at (constantly nil))
+               (m/update-existing :updated_at (constantly nil)))))
 
 (deftest seed-notification!-is-idempotent
   (mt/with-empty-h2-app-db!
@@ -65,7 +61,7 @@
             legacy-path "metabase/channel/email/new_user_invite.hbs"]
         ;; plant the legacy path with a raw update: rows written by a pre-upgrade version never went
         ;; through the current before-update validation, so neither should this
-        (t2/query {:update [:channel_template]
+        (t2/query {:update [(t2/table-name :model/ChannelTemplate)]
                    :set    {:details (json/encode (assoc details :path legacy-path))}
                    :where  [:= :id template-id]})
         (is (= legacy-path (t2/select-one-fn (comp :path :details) :model/ChannelTemplate :id template-id)))

@@ -26,6 +26,16 @@
    [next.jdbc.result-set :as jdbc.rs]
    [toucan2.core :as t2]))
 
+(def ^:private transforms-test
+  "A private copy of [[transforms-dataset/transforms-test]]. The tests here insert rows into its `transforms_products`
+  table and delete them afterwards. The shared dataset is static, and drivers like Snowflake, BigQuery and MotherDuck
+  share static datasets between concurrent CI jobs, so tests elsewhere that read `transforms_products` would see the
+  extra rows. With `:static false` each test run gets its own copy. It needs its own name too, because the app DB finds
+  dataset databases by name."
+  (-> transforms-dataset/transforms-test
+      (assoc :database-name "transforms-incremental-test")
+      (assoc-in [:options :static] false)))
+
 (def checkpoint-configs
   {:integer {:field-name "id"
              :template-tag-type :number
@@ -77,6 +87,18 @@
       (transforms.execute/execute! transform run-opts))
     (transforms.execute/execute! transform run-opts)))
 
+(defn- native-query-with-table-tag
+  "Create a native query with a `source_table` table tag."
+  [sql table-id]
+  (lib/with-template-tags
+    (lib/native-query (mt/metadata-provider) sql)
+    {"source_table" {:id           "source_table"
+                     :name         "source_table"
+                     :display-name "Source Table"
+                     :type         :table
+                     :table-id     table-id
+                     :required     true}}))
+
 (defn- make-incremental-source-query-with-table-tag
   "Create a native query with a table tag for testing subquery expansion."
   [checkpoint-config]
@@ -88,25 +110,21 @@
                       (quoted "name") (quoted "category") (quoted "price") (quoted "created_at")
                       timestamp-sql (quoted "load_timestamp") (quoted "source_table")
                       (quoted field-name))]
-    {:database (mt/id)
-     :type :native
-     :native {:query query
-              :template-tags {"source_table" {:id "source_table"
-                                              :name "source_table"
-                                              :display-name "Source Table"
-                                              :type "table"
-                                              :table-id table-id
-                                              :required true}}}}))
+    (native-query-with-table-tag query table-id)))
 
 (defn- make-incremental-mbql-query
   "Create an MBQL query for incremental transforms. "
 
   [checkpoint-config]
-  (let [{:keys [field-name]} checkpoint-config]
-    (mt/mbql-query transforms_products
-      {:expressions {"load_timestamp" [:now]}
-       :fields [$name $category $price $created_at [:expression "load_timestamp"]]
-       :order-by [[:asc [:field (mt/id :transforms_products (keyword field-name))]]]})))
+  (let [{:keys [field-name]} checkpoint-config
+        mp    (mt/metadata-provider)
+        query (-> (lib/query mp (lib.metadata/table mp (mt/id :transforms_products)))
+                  (lib/expression "load_timestamp" (lib/now)))
+        col   #(lib.metadata/field mp (mt/id :transforms_products %))]
+    (-> query
+        (lib/with-fields [(col :name) (col :category) (col :price) (col :created_at)
+                          (lib/expression-ref query "load_timestamp")])
+        (lib/order-by (col (keyword field-name))))))
 
 (def incremental-python-body
   (str "import pandas as pd\n"
@@ -128,15 +146,15 @@
      :source_database_id (mt/id)
      :source (case transform-type
                ;; Native queries now use table tags with checkpoint-filter-field-id
-               :native {:type "query"
+               :native {:type :query
                         :query (make-incremental-source-query-with-table-tag checkpoint-config)
                         :source-incremental-strategy {:type "checkpoint"
                                                       :checkpoint-filter-field-id (checkpoint-filter-field)}}
-               :mbql {:type "query"
+               :mbql {:type :query
                       :query (make-incremental-mbql-query checkpoint-config)
                       :source-incremental-strategy {:type "checkpoint"
                                                     :checkpoint-filter-field-id (checkpoint-filter-field)}}
-               :python {:type "python"
+               :python {:type :python
                         :source-tables [(transforms.tu/source-table-entry "transforms_products" (mt/id :transforms_products))]
                         :body incremental-python-body
                         :source-incremental-strategy {:type "checkpoint"
@@ -157,11 +175,10 @@
 (defn- get-distinct-timestamp-count
   "Get the count of distinct load_timestamp values in a table."
   [{table-name :name, :keys [schema database]}]
-  (let [native-query {:database database
-                      :type     :native
-                      :native   {:query (format "SELECT COUNT(DISTINCT %s) FROM %s"
-                                                (sql.u/quote-name driver/*driver* :field "load_timestamp")
-                                                (sql.u/quote-name driver/*driver* :table schema table-name))}}
+  (let [native-query (lib/native-query (lib-be/application-database-metadata-provider database)
+                                       (format "SELECT COUNT(DISTINCT %s) FROM %s"
+                                               (sql.u/quote-name driver/*driver* :field "load_timestamp")
+                                               (sql.u/quote-name driver/*driver* :table schema table-name)))
         result       (qp/process-query native-query)]
     (some-> result :data :rows first first bigint)))
 
@@ -250,7 +267,7 @@
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :hosting}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "incremental_test")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [field-name]} checkpoint-config
@@ -283,7 +300,7 @@
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "incremental_twice")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [expected-initial-checkpoint expected-second-checkpoint]} checkpoint-config
@@ -332,7 +349,7 @@
   (testing "POST /api/transform/:id/reset-checkpoint clears the checkpoint and forces a full reprocess"
     (mt/test-drivers (test-drivers)
       (mt/with-premium-features #{:transforms-basic :hosting}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table (target-table-gen "reset_checkpoint")]
             (let [checkpoint-config (get checkpoint-configs :integer)
                   transform-payload (make-incremental-transform-payload "Reset Checkpoint Transform" target-table :mbql checkpoint-config)]
@@ -361,7 +378,7 @@
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "switch_incr_to_non_incr")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [expected-initial-checkpoint]} checkpoint-config
@@ -386,7 +403,7 @@
                       (testing "Switch to non-incremental via PUT API"
                         (let [non-incremental-payload (-> initial-payload
                                                           (update :source dissoc :source-incremental-strategy)
-                                                          (update :target dissoc :source-incremental-strategy)
+                                                          (update :target dissoc :target-incremental-strategy)
                                                           (update :target assoc :type "table"))
                               updated                 (mt/user-http-request :crowberto :put 200 (format "transform/%d" (:id transform))
                                                                             non-incremental-payload)]
@@ -414,14 +431,14 @@
       (testing (format "with %s checkpoint on %s transform" (name checkpoint-type) (name transform-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic :transforms-python :hosting}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "switch_non_incr_to_incr")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [expected-initial-checkpoint]} checkpoint-config
                       incremental-payload (make-incremental-transform-payload "Switch Transform" target-table transform-type checkpoint-config)
                       initial-payload (-> incremental-payload
                                           (update :source dissoc :source-incremental-strategy)
-                                          (update :target dissoc :source-incremental-strategy)
+                                          (update :target dissoc :target-incremental-strategy)
                                           (update :target assoc :type "table"))]
                   (mt/with-temp [:model/Transform transform initial-payload]
                     (testing "Initial non-incremental run creates table"
@@ -475,22 +492,14 @@
   (testing "Transform fails at runtime with unsupported checkpoint column type"
     (mt/test-drivers #{:postgres}
       (mt/with-premium-features #{:transforms-basic :hosting}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table "unsupported_type_test"]
             (let [name-field-id (mt/id :transforms_products :name)
                   table-id (mt/id :transforms_products)
                   schema (t2/select-one-fn :schema :model/Table :id table-id)
                   transform-payload {:name "Invalid Checkpoint Type Transform"
-                                     :source {:type "query"
-                                              :query {:database (mt/id)
-                                                      :type :native
-                                                      :native {:query "SELECT * FROM {{source_table}} AS s"
-                                                               :template-tags {"source_table" {:id "source_table"
-                                                                                               :name "source_table"
-                                                                                               :display-name "Source Table"
-                                                                                               :type "table"
-                                                                                               :table-id table-id
-                                                                                               :required true}}}}
+                                     :source {:type :query
+                                              :query (native-query-with-table-tag "SELECT * FROM {{source_table}} AS s" table-id)
                                               :source-incremental-strategy {:type "checkpoint"
                                                                             :checkpoint-filter-field-id name-field-id}}
                                      :target {:type "table-incremental"
@@ -509,23 +518,15 @@
 (deftest empty-table-test
   (mt/test-drivers #{:postgres}
     (mt/with-premium-features #{:transforms-basic}
-      (mt/dataset transforms-dataset/transforms-test
+      (mt/dataset transforms-test
         (with-transform-cleanup! [target-table "empty_table_target"]
           (let [db-id   (mt/id)
                 db-spec (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))
                 table-id (mt/id :transforms_products)
                 checkpoint-field-id (t2/select-one-pk :model/Field :name "id" :table_id table-id)
                 ;; Query that returns no rows but has the checkpoint column
-                source  {:type                        "query"
-                         :query                       {:database db-id
-                                                       :type     :native
-                                                       :native   {:query "SELECT * FROM {{source_table}} AS s WHERE 1 = 2"
-                                                                  :template-tags {"source_table" {:id "source_table"
-                                                                                                  :name "source_table"
-                                                                                                  :display-name "Source Table"
-                                                                                                  :type "table"
-                                                                                                  :table-id table-id
-                                                                                                  :required true}}}}
+                source  {:type                        :query
+                         :query                       (native-query-with-table-tag "SELECT * FROM {{source_table}} AS s WHERE 1 = 2" table-id)
                          :source-incremental-strategy {:type "checkpoint"
                                                        :checkpoint-filter-field-id checkpoint-field-id}}
                 target  {:type                        "table-incremental"
@@ -548,21 +549,13 @@
   (testing "Transform with non-existent checkpoint-filter-field-id fails gracefully"
     (mt/test-drivers #{:postgres}
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table "missing_field_target"]
             (let [db-id   (mt/id)
                   table-id (mt/id :transforms_products)
                   invalid-field-id 999999
-                  source  {:type                        "query"
-                           :query                       {:database db-id
-                                                         :type     :native
-                                                         :native   {:query "SELECT id FROM {{source_table}}"
-                                                                    :template-tags {"source_table" {:id "source_table"
-                                                                                                    :name "source_table"
-                                                                                                    :display-name "Source Table"
-                                                                                                    :type "table"
-                                                                                                    :table-id table-id
-                                                                                                    :required true}}}}
+                  source  {:type                        :query
+                           :query                       (native-query-with-table-tag "SELECT id FROM {{source_table}}" table-id)
                            :source-incremental-strategy {:type "checkpoint"
                                                          :checkpoint-filter-field-id invalid-field-id}}
                   target  {:type                        "table-incremental"
@@ -581,21 +574,13 @@
   (testing "Transform with inactive checkpoint field fails gracefully"
     (mt/test-drivers #{:postgres}
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (with-transform-cleanup! [target-table "inactive_field_target"]
             (let [db-id   (mt/id)
                   table-id (mt/id :transforms_products)
                   field-id (mt/id :transforms_products :id)
-                  source  {:type                        "query"
-                           :query                       {:database db-id
-                                                         :type     :native
-                                                         :native   {:query "SELECT id FROM {{source_table}} as s"
-                                                                    :template-tags {"source_table" {:id "source_table"
-                                                                                                    :name "source_table"
-                                                                                                    :display-name "Source Table"
-                                                                                                    :type "table"
-                                                                                                    :table-id table-id
-                                                                                                    :required true}}}}
+                  source  {:type                        :query
+                           :query                       (native-query-with-table-tag "SELECT id FROM {{source_table}} as s" table-id)
                            :source-incremental-strategy {:type "checkpoint"
                                                          :checkpoint-filter-field-id field-id}}
                   target  {:type                        "table-incremental"
@@ -619,23 +604,15 @@
 (deftest changing-query-keeps-checkpoint-test
   (mt/test-drivers #{:postgres}
     (mt/with-premium-features #{:transforms-basic}
-      (mt/dataset transforms-dataset/transforms-test
+      (mt/dataset transforms-test
         (with-transform-cleanup! [target-table "change_table_target"]
           (let [db-id   (mt/id)
                 db-spec (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))
                 table-id (mt/id :transforms_products)
                 checkpoint-field-id (t2/select-one-pk :model/Field :name "id" :table_id table-id)
                 make-source (fn [query-sql]
-                              {:type "query"
-                               :query {:database db-id
-                                       :type :native
-                                       :native {:query query-sql
-                                                :template-tags {"source_table" {:id "source_table"
-                                                                                :name "source_table"
-                                                                                :display-name "Source Table"
-                                                                                :type "table"
-                                                                                :table-id table-id
-                                                                                :required true}}}}
+                              {:type :query
+                               :query (native-query-with-table-tag query-sql table-id)
                                :source-incremental-strategy {:type "checkpoint"
                                                              :checkpoint-filter-field-id checkpoint-field-id}})
                 source  (make-source "SELECT id FROM {{source_table}} AS s")
@@ -672,13 +649,13 @@
       (testing (format "with %s checkpoint" (name checkpoint-type))
         (mt/test-drivers (test-drivers)
           (mt/with-premium-features #{:transforms-basic}
-            (mt/dataset transforms-dataset/transforms-test
+            (mt/dataset transforms-test
               (with-transform-cleanup! [target-table (target-table-gen "native_table_tag")]
                 (let [checkpoint-config (get checkpoint-configs checkpoint-type)
                       {:keys [field-name expected-initial-checkpoint]} checkpoint-config
                       checkpoint-filter-field-id (t2/select-one-pk :model/Field :name field-name :table_id (mt/id :transforms_products))
                       transform-payload {:name "Native With Table Tag"
-                                         :source {:type "query"
+                                         :source {:type :query
                                                   :query (make-incremental-source-query-with-table-tag checkpoint-config)
                                                   :source-incremental-strategy {:type "checkpoint"
                                                                                 :checkpoint-filter-field-id checkpoint-filter-field-id}}
@@ -726,7 +703,7 @@
     ;; live table, so `apply-target-indexes!`'s full-rebuild gate skips it (a broken gate would re-create them).
     (mt/test-drivers (incremental-index-test-drivers)
       (mt/with-premium-features #{:transforms-basic :transforms-python}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (let [{:keys [indexes expected physical-indexes]} (index-util/driver-cases driver/*driver*)
                 checkpoint-config (:integer checkpoint-configs)
                 checkpoint-field  (:field-name checkpoint-config)]
@@ -760,7 +737,7 @@
     ;; broken pending-changes gate would leave this run an append and the index would never reach the warehouse.
     (mt/test-drivers (incremental-index-test-drivers)
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset transforms-dataset/transforms-test
+        (mt/dataset transforms-test
           (let [{:keys [expected physical-indexes indexes]} (index-util/driver-cases driver/*driver*)
                 checkpoint-config (:integer checkpoint-configs)
                 checkpoint-field  (:field-name checkpoint-config)]

@@ -10,7 +10,7 @@ import type {
   CardQueryRequest,
   DashboardCardQueryRequest,
   Dataset,
-  DatasetQuery,
+  JsonQuery,
 } from "metabase-types/api";
 
 import {
@@ -18,6 +18,10 @@ import {
   makePivotAwareQueryRunner,
   shouldUsePivotEndpoint,
 } from "./api/query-endpoints";
+import {
+  fetchGoalSourceResults,
+  getQuestionGoalSourcesScope,
+} from "./goal-source-results";
 
 type RunQuestionQueryOptions = {
   dispatch: Dispatch;
@@ -84,7 +88,7 @@ let adhocDatasetQueryCounter = 0;
 export function runAdhocDatasetQuery(
   dispatch: Dispatch,
   question: Question,
-  body: DatasetQuery & { parameters?: unknown[]; ignore_cache?: boolean },
+  body: JsonQuery & { ignore_cache?: boolean },
   signal?: AbortSignal,
 ): Promise<Dataset> {
   const isPivot = shouldUsePivotEndpoint(question);
@@ -177,6 +181,13 @@ export async function runQuestionQuery(
     queryParamsOverride = {},
   }: RunQuestionQueryOptions,
 ): Promise<[Dataset]> {
+  fetchGoalSourceResults(
+    dispatch,
+    getQuestionGoalSourcesScope({ token }),
+    question.card(),
+    { ignoreCache },
+  );
+
   const canUseCardApiEndpoint = !isDirty && question.isSaved();
   const parameters = normalizeParameters(question.parameters());
 

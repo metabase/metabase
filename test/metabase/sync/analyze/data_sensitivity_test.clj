@@ -4,21 +4,16 @@
    [metabase.analyze.core :as analyze]
    [metabase.driver.util :as driver.u]
    [metabase.sync.analyze.data-sensitivity :as sync.data-sensitivity]
+   [metabase.sync.analyze.test-util :as analyze.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.warehouse-schema-overlay.core :as warehouse-schema-overlay]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [toucan2.core :as t2]))
 
 (defn- label
-  "The `data_sensitivity` a user sees: their own label when they set one, else the classifier's."
-  [field-or-id]
-  (t2/select-one-fn :data_sensitivity :model/Field :id (u/the-id field-or-id)
-                    {:from [(warehouse-schema-overlay/field-query {:alias :f})]}))
-
-(defn- sync-label
-  "The `data_sensitivity` the classifier itself wrote to `metabase_field`."
+  "The `data_sensitivity` of the Field."
   [field-or-id]
   (t2/select-one-fn :data_sensitivity :model/Field :id (u/the-id field-or-id)))
 
@@ -26,7 +21,7 @@
   (t2/select-one-fn :data_sensitivity :model/FieldUserSettings :field_id (u/the-id field-or-id)))
 
 (defn- selected-names [table force?]
-  (set (map :name (#'sync.data-sensitivity/fields-to-scan table force?))))
+  (set (map :name (#'sync.data-sensitivity/fields-to-scan [table] force? 0))))
 
 (deftest ^:parallel fields-to-scan-test
   (mt/with-temp [:model/Database db    {}
@@ -49,8 +44,8 @@
 (deftest ^:parallel table-ids-with-unscanned-fields-test
   (mt/with-temp [:model/Database db       {}
                  :model/Database other-db {}
-                 :model/Table    hidden   {:db_id (:id db) :name "hidden_t" :visibility_type :hidden}
-                 :model/Table    cruft    {:db_id (:id db) :name "cruft_t" :visibility_type :cruft}
+                 :model/Table    hidden   {:db_id (:id db) :name "hidden_t" :data_layer :hidden}
+                 :model/Table    cruft    {:db_id (:id db) :name "cruft_t" :data_layer :hidden}
                  :model/Table    done     {:db_id (:id db) :name "done_t"}
                  :model/Table    inactive {:db_id (:id db) :name "inactive_t" :active false}
                  :model/Table    foreign  {:db_id (:id other-db) :name "foreign_t"}
@@ -119,34 +114,28 @@
           (is (= :PHI (label foo)))
           (is (= :PII (label ssn))))))))
 
-(deftest user-label-in-mirror-wins-test
-  (testing "a mirror-only user label survives the classifier writing its own inference to the raw Field"
+(deftest user-label-wins-test
+  (testing "user label survives classifier scans"
     (mt/with-temp [:model/Database db     {}
                    :model/Table    table  {:db_id (:id db) :name "app_users"}
                    :model/Field    ssn    {:table_id (:id table) :name "ssn" :base_type :type/Text}
                    :model/Field    notes  {:table_id (:id table) :name "notes" :base_type :type/Text}]
-      (field-user-settings/upsert-user-settings ssn {:data_sensitivity :PUBLIC})
-      (field-user-settings/upsert-user-settings notes {:data_sensitivity :PHI})
-      (testing "before the scan only the user's label exists"
-        (is (nil? (sync-label ssn)))
-        (is (nil? (sync-label notes)))
+      (field-user-settings/upsert-field-user-settings! ssn {:data_sensitivity :PUBLIC})
+      (field-user-settings/upsert-field-user-settings! notes {:data_sensitivity :PHI})
+      (testing "before scan, Field shows user's label"
         (is (= :PUBLIC (label ssn)))
         (is (= :PHI (label notes))))
-      (testing "the scan still classifies both fields on the raw Field"
-        (is (= {:fields-scanned 2 :fields-labeled 1 :fields-failed 0}
-               (sync.data-sensitivity/scan-data-sensitivity! (:id db)))))
-      (testing "the classifier wrote its own label, and the user's still wins on read"
-        (is (= :PII (sync-label ssn)))
-        (is (= :PUBLIC (mirror-label ssn)))
+      (testing "scan skips user-labeled fields"
+        (is (= {:fields-scanned 0 :fields-labeled 0 :fields-failed 0}
+               (sync.data-sensitivity/scan-data-sensitivity! (:id db))))
         (is (= :PUBLIC (label ssn)))
-        (is (= :PUBLIC (sync-label notes)))
-        (is (= :PHI (mirror-label notes)))
         (is (= :PHI (label notes))))
-      (testing "a forced rescan does not revisit a categorized Field, mirror or not"
+      (testing "forced rescan revisits user's PUBLIC field without overwriting it"
         (sync.data-sensitivity/scan-data-sensitivity! (:id db) :force? true)
-        (is (= :PII (sync-label ssn)))
+        (is (= :PUBLIC (label ssn)))
         (is (= :PUBLIC (mirror-label ssn)))
-        (is (= :PUBLIC (label ssn)))))))
+        (is (= :PHI (label notes)))
+        (is (= :PHI (mirror-label notes)))))))
 
 (deftest reset-data-sensitivity-test
   (mt/with-temp [:model/Database db       {}
@@ -160,25 +149,24 @@
                  :model/Field    email    {:table_id (:id users) :name "email" :base_type :type/Text}
                  :model/Field    total    {:table_id (:id orders) :name "total" :base_type :type/Float}
                  :model/Field    far      {:table_id (:id foreign) :name "ssn" :base_type :type/Text}]
-    (field-user-settings/upsert-user-settings notes {:data_sensitivity :PHI})
+    (field-user-settings/upsert-field-user-settings! notes {:data_sensitivity :PHI})
     (t2/insert! :model/FieldUserSettings {:field_id (:id email)})
     (sync.data-sensitivity/scan-data-sensitivity! (:id db))
     (sync.data-sensitivity/scan-data-sensitivity! (:id other-db))
-    (is (= [:PII :PUBLIC :PUBLIC :PII :PUBLIC :PII]
-           (map sync-label [ssn foo notes email total far])))
+    (is (= [:PII :PUBLIC :PHI :PII :PUBLIC :PII]
+           (map label [ssn foo notes email total far])))
     (testing "a table scope clears only that table's classifier labels"
       (is (= 1 (sync.data-sensitivity/reset-table-data-sensitivity! orders)))
-      (is (nil? (sync-label total)))
-      (is (= :PII (sync-label ssn))))
+      (is (nil? (label total)))
+      (is (= :PII (label ssn))))
     (testing "a database scope clears categories and PUBLIC alike, including fields with a label-less mirror row"
       (is (= 3 (sync.data-sensitivity/reset-data-sensitivity! (:id db))))
-      (is (= [nil nil nil] (map sync-label [ssn foo email]))))
-    (testing "a label backed by the mirror is human-set; the reset clears only the classifier's own label"
-      (is (= :PUBLIC (sync-label notes)))
+      (is (= [nil nil nil] (map label [ssn foo email]))))
+    (testing "user-set label is left alone by reset"
       (is (= :PHI (mirror-label notes)))
       (is (= :PHI (label notes))))
     (testing "other databases are untouched"
-      (is (= :PII (sync-label far))))
+      (is (= :PII (label far))))
     (testing "a second reset finds nothing"
       (is (zero? (sync.data-sensitivity/reset-data-sensitivity! (:id db)))))))
 
@@ -187,19 +175,18 @@
                  :model/Table    table {:db_id (:id db) :name "app_users"}
                  :model/Field    ssn   {:table_id (:id table) :name "ssn" :base_type :type/Text}
                  :model/Field    notes {:table_id (:id table) :name "notes" :base_type :type/Text}]
-    (field-user-settings/upsert-user-settings notes {:data_sensitivity :PHI})
+    (field-user-settings/upsert-field-user-settings! notes {:data_sensitivity :PHI})
     (sync.data-sensitivity/scan-data-sensitivity! (:id db))
-    (is (= :PII (sync-label ssn)))
+    (is (= :PII (label ssn)))
     (mt/with-dynamic-fn-redefs [analyze/infer-data-sensitivity (constantly :SEC_KEY)]
       (testing "a forced scan leaves a categorized field on its old label"
         (sync.data-sensitivity/scan-data-sensitivity! (:id db) :force? true)
-        (is (= :PII (sync-label ssn))))
+        (is (= :PII (label ssn))))
       (testing "a reset scan recomputes it under the current rules and reports the reset count"
         (is (= {:fields-scanned 1 :fields-labeled 1 :fields-failed 0 :fields-reset 1}
                (sync.data-sensitivity/scan-data-sensitivity! (:id db) :reset? true)))
-        (is (= :SEC_KEY (sync-label ssn))))
-      (testing "the user's label in the mirror is untouched, and is still what readers see"
-        (is (= :SEC_KEY (sync-label notes)) "reclassified by the earlier forced scan, which also revisits PUBLIC fields")
+        (is (= :SEC_KEY (label ssn))))
+      (testing "user's label is untouched"
         (is (= :PHI (mirror-label notes)))
         (is (= :PHI (label notes)))))))
 
@@ -303,3 +290,35 @@
              (sync.data-sensitivity/scan-table-data-sensitivity! users)))
       (is (= :PII (label ssn)))
       (is (nil? (label email))))))
+
+(defn- scan-fields-for-db!
+  [database]
+  (sync.data-sensitivity/scan-fields-for-db! database nil :ignore-setting? true))
+
+(deftest scan-fields-for-db-statement-count-test
+  (testing "scanning data sensitivity issues as many statements for 16 Tables as for 4"
+    (let [[small large] (analyze.tu/statement-counts-by-tables (constantly nil) (constantly nil) scan-fields-for-db!)]
+      (is (= small large))))
+  (testing "scanning data sensitivity issues as many statements for 20 Fields per Table as for 5"
+    (let [[small large] (analyze.tu/statement-counts-by-fields (constantly nil) (constantly nil) scan-fields-for-db!)]
+      (is (= small large)))))
+
+(deftest scan-saves-other-tables-when-one-write-fails-test
+  (testing "scanning data sensitivity saves the labels of other Tables when saving those of one Table throws"
+    (mt/with-temp [:model/Database db      {}
+                   :model/Table    table-1 {:db_id (:id db) :name "t1"}
+                   :model/Table    table-2 {:db_id (:id db) :name "t2"}
+                   :model/Table    table-3 {:db_id (:id db) :name "t3"}
+                   :model/Field    f1      {:table_id (:id table-1) :name "foo" :base_type :type/Text}
+                   :model/Field    broken  {:table_id (:id table-2) :name "foo" :base_type :type/Text}
+                   :model/Field    f3      {:table_id (:id table-3) :name "foo" :base_type :type/Text}]
+      (let [update! (mt/original-fn #'field/update-fields!)]
+        (mt/with-dynamic-fn-redefs [field/update-fields! (fn [rows & opts]
+                                                           (when (some #(= (:id broken) (:id %)) rows)
+                                                             (throw (ex-info "write failed" {})))
+                                                           (apply update! rows opts))]
+          (is (= {:fields-scanned 3 :fields-labeled 0 :fields-failed 1}
+                 (sync.data-sensitivity/scan-data-sensitivity! (:id db))))))
+      (is (= :PUBLIC (label f1)))
+      (is (nil? (label broken)))
+      (is (= :PUBLIC (label f3))))))

@@ -9,6 +9,8 @@
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.agent.core :as agent.core]
+   [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
@@ -19,9 +21,11 @@
    [metabase.metabot.tools.shared :as shared]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
-   [metabase.queries.core :as queries]
+   [metabase.queries.models.card :as queries.card]
    [metabase.test :as mt]
+   [metabase.users.models.user :as user]
    [metabase.util.json :as json]
+   [metabase.util.malli.fn :as mu.fn]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
@@ -32,14 +36,34 @@
              (lib.metadata/table (mt/metadata-provider) (mt/id :venues))))
 
 (defn- chart-memory
-  "A memory atom holding one generated chart `c-1` over a real query."
-  []
-  (let [query (venues-query)]
-    (atom {:state   {:queries {"q-1" query}
-                     :charts  {"c-1" {:chart_id "c-1"
-                                      :query_id "q-1"
-                                      :queries  [query]
-                                      :visualization_settings {:chart_type :bar}}}}
+  "A memory atom holding one generated chart `c-1` over `query`, by default a real query of the venues table."
+  ([]
+   (chart-memory (venues-query)))
+  ([query]
+   (atom {:state   {:queries {"q-1" query}
+                    :charts  {"c-1" {:chart_id "c-1"
+                                     :query_id "q-1"
+                                     :queries  [query]
+                                     :visualization_settings {:chart_type :bar}}}}
+          :context {}})))
+
+(defn- persisted
+  "`memory` with its state as a later turn of the conversation reads it back: JSON-encoded without
+  [[lib/prepare-for-serialization]], as [[metabase.metabot.models.metabot-message]] stores it, then decoded and
+  normalized."
+  [memory]
+  (doto memory
+    (swap! update :state #(-> % json/encode json/decode+kw metabot.schema/normalize-state))))
+
+(defn- seeded-chart-memory
+  "A memory atom holding the chart `c-1` that [[agent.core/seed-charts]] seeds from a viewing context item whose
+  query and chart config hold `query`."
+  [query]
+  (let [item {:id            "c-1"
+              :type          "adhoc"
+              :query         query
+              :chart_configs [{:query query, :display_type "bar"}]}]
+    (atom {:state   (agent.core/seed-charts {} {:user_is_viewing [item]})
            :context {}})))
 
 (defn- rehydrated-chart-memory
@@ -114,6 +138,90 @@
                          :destination {:target_type "collection" :collection_id (:id coll)}}))]
           (testing "saves a generated query after its enum values were stringified between turns"
             (is (integer? (get-in result [:structured-output :card-id])))))))))
+
+(def ^:private venue-count-sql "SELECT COUNT(*) FROM VENUES")
+
+(deftest save-native-chart-test
+  (let [query  (lib/native-query (mt/metadata-provider) venue-count-sql)
+        legacy {:database (mt/id), :type :native, :native {:query venue-count-sql}}]
+    (testing "a later turn reads a query back with string enum values and no metadata provider"
+      (is (=? {:lib/type "mbql/query", :lib/metadata nil, :stages [{:lib/type "mbql.stage/native"}]}
+              (get-in @(persisted (chart-memory query)) [:state :charts "c-1" :queries 0])))
+      (is (= {:database (mt/id), :type "native", :native {:query venue-count-sql}}
+             (get-in @(persisted (chart-memory legacy)) [:state :charts "c-1" :queries 0]))))
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-model-cleanup [:model/Card]
+        (mt/with-temp [:model/Collection {coll-id :id} {:name "SQL charts"}]
+          ;; A conversation stored before Metabot kept its queries in MBQL 5 holds a SQL chart's query as legacy MBQL.
+          (doseq [[description memory] [["an MBQL 5 query, as `create_sql_query` builds it" (chart-memory query)]
+                                        ["that query as a later turn reads it back" (persisted (chart-memory query))]
+                                        ["a legacy query" (chart-memory legacy)]
+                                        ["a legacy query as a later turn reads it back"
+                                         (persisted (chart-memory legacy))]]]
+            (testing description
+              (binding [shared/*memory-atom* memory]
+                (testing "is checked and saved as MBQL 5"
+                  (is (=? {:lib/type :mbql/query
+                           :database (mt/id)
+                           :stages   [{:lib/type :mbql.stage/native, :native venue-count-sql}]}
+                          (:dataset_query (save-entity/savable-chart "c-1")))))
+                (let [result  (call-save-entity (assoc chart-args :destination {:target_type   "collection"
+                                                                                :collection_id coll-id}))
+                      card-id (get-in result [:structured-output :card-id])
+                      saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+                  (testing "becomes a question that runs the same SQL"
+                    (is (lib/native-only-query? saved))
+                    (is (= venue-count-sql (lib/raw-native-query saved)))))))))))))
+
+(deftest unsavable-query-test
+  (let [native (lib/native-query (mt/metadata-provider) "SELECT 1")]
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-model-cleanup [:model/Card]
+        (mt/with-current-user (mt/user->id :rasta)
+          (let [personal-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))
+                before      (t2/count :model/Card :collection_id personal-id)]
+            ;; Rasta can't run any query, so these refusals also show that the query is judged before its
+            ;; permissions. Schemas are not enforced in production, so each refusal must hold without them.
+            ;; The viewing context sends an empty query, or a draft with no `:database` before the user picks one.
+            (doseq [[description memory] [["an empty query" (seeded-chart-memory {})]
+                                          ["a draft with no `:database`"
+                                           (seeded-chart-memory (dissoc native :database :lib/metadata))]
+                                          ["a query with `:stages` but no `:lib/type`"
+                                           (chart-memory (dissoc native :lib/type :lib/metadata))]]
+                    enforce?               [true false]]
+              (testing (str description (when-not enforce? ", with schemas not enforced"))
+                (binding [mu.fn/*enforce* enforce?]
+                  (is (=? {:class :recoverable
+                           :code  ::save-entity/invalid-query
+                           :text  #(str/starts-with? % (str "This chart's query is empty or malformed,"
+                                                            " so it can't be saved."))}
+                          (failure memory (assoc chart-args :destination {:target_type "collection"})))))))
+            (testing "no question is saved"
+              (is (= before (t2/count :model/Card :collection_id personal-id))))))))))
+
+(deftest save-native-chart-permissions-test
+  ;; SQL whose variable has no value cannot be preprocessed, so the permissions of its tables cannot be worked out.
+  (let [sql   "SELECT * FROM VENUES WHERE NAME = {{name}}"
+        query (lib/native-query (mt/metadata-provider) sql)
+        args  (assoc chart-args :destination {:target_type "collection"})]
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-model-cleanup [:model/Card]
+        (mt/with-current-user (mt/user->id :rasta)
+          (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+          (doseq [enforce? [true false]]
+            (binding [mu.fn/*enforce* enforce?]
+              (testing (str "a user who can't write SQL can't save a SQL chart"
+                            (when-not enforce? ", with schemas not enforced"))
+                (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :query-builder)
+                (doseq [memory [(chart-memory query) (persisted (chart-memory query))]]
+                  (is (=? {:class :unrecoverable, :code ::save-entity/no-query-permission}
+                          (failure memory args)))))
+              (testing "a user who can write SQL can"
+                (perms/set-database-permission! (perms-group/all-users) (mt/id)
+                                                :perms/create-queries :query-builder-and-native)
+                (binding [shared/*memory-atom* (chart-memory query)]
+                  (let [card-id (get-in (call-save-entity args) [:structured-output :card-id])]
+                    (is (= sql (lib/raw-native-query (t2/select-one-fn :dataset_query :model/Card :id card-id))))))))))))))
 
 (deftest save-stamps-card-origin-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -196,6 +304,60 @@
               card   (t2/select-one :model/Card :id (get-in result [:structured-output :card-id]))]
           (is (= :line (:display card))))))))
 
+(deftest curated-only-chart-test
+  (mt/with-additional-premium-features #{:content-verification :official-collections :library}
+    (mt/with-model-cleanup [:model/Card]
+      (mt/with-temp [:model/Collection {official :id}   {:name "Official", :authority_level "official"}
+                     :model/Collection {coll :id}       {:name "Saved charts"}
+                     :model/Card       {curated-id :id} {:name          "Curated venues"
+                                                         :collection_id official
+                                                         :dataset_query (venues-query)}
+                     :model/Metabot    curated-metabot  {:name "curated", :use_verified_content true}
+                     :model/Metabot    open-metabot     {:name "open", :use_verified_content false}]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (let [destination {:target_type "collection" :collection_id coll}
+                ;; The viewing context decodes the user's query to MBQL 5, but a chart seeded in a conversation stored
+                ;; before Metabot kept its queries in MBQL 5 holds legacy MBQL.
+                legacy      {:database (mt/id), :type :query, :query {:source-table (mt/id :venues)}}
+                seeded      (atom {:state   {:queries {}
+                                             :charts  {"c-1" {:chart_id     "c-1"
+                                                              :queries      [legacy]
+                                                              :chart_config {:display_type "bar"}}}}
+                                   :context {}})
+                as-metabot  (fn [metabot thunk]
+                              (binding [shared/*metabot*    metabot
+                                        shared/*profile-id* :internal]
+                                (thunk)))]
+            (testing "under curated-only, a chart that reads an uncurated table is refused, and nothing is saved"
+              (is (=? {:class :recoverable
+                       :code  ::recoverable.common/not-curated
+                       :text  #"(?s)`chart c-1` is not available: this Metabot only uses curated content.*"}
+                      (as-metabot curated-metabot
+                                  #(failure seeded (assoc chart-args :destination destination)))))
+              (is (not (t2/exists? :model/Card :collection_id coll))))
+            (testing "under curated-only, a chart that reads a curated question is saved"
+              (let [mp    (mt/metadata-provider)
+                    query (lib/query mp (lib.metadata/card mp curated-id))]
+                (as-metabot curated-metabot
+                            #(binding [shared/*memory-atom* (atom {:state   {:queries {"q-1" query}
+                                                                             :charts  {"c-1" {:chart_id "c-1"
+                                                                                              :query_id "q-1"
+                                                                                              :queries  [query]}}}
+                                                                   :context {}})]
+                               (call-save-entity (assoc chart-args :destination destination))))
+                (is (= 1 (t2/count :model/Card :collection_id coll)))))
+            (testing "with curation off, a chart that reads an uncurated table is saved"
+              (let [result (as-metabot open-metabot
+                                       #(binding [shared/*memory-atom* seeded]
+                                          (call-save-entity (assoc chart-args :destination destination))))]
+                (is (= 2 (t2/count :model/Card :collection_id coll)))
+                (testing "with its legacy query in MBQL 5"
+                  (is (=? {:lib/type :mbql/query
+                           :database (mt/id)
+                           :stages   [{:lib/type :mbql.stage/mbql, :source-table (mt/id :venues)}]}
+                          (t2/select-one-fn :dataset_query :model/Card
+                                            :id (get-in result [:structured-output :card-id])))))))))))))
+
 (def ^:private document-ast
   {:type "doc"
    :content [{:type "paragraph" :content [{:type "text" :text "Intro"}]}
@@ -203,7 +365,7 @@
 
 (defn- card-embed [card-id]
   {:type "resizeNode"
-   :content [{:type "cardEmbed" :attrs {"id" card-id "_id" string?}}]})
+   :content [{:type "cardEmbed" :attrs {:id card-id :_id string?}}]})
 
 (deftest save-to-document-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -239,9 +401,9 @@
 
 (deftest ^:parallel arguments-the-schema-refuses-test
   (testing "a document destination needs a document_id"
-    (is (=? #"Invalid tool arguments: `destination` .*"
-            (test-util/tool-boundary-error "save_entity" #'save-entity/save-entity-tool
-                                           (assoc chart-args :destination {:target_type "document"})))))
+    (is (= "Invalid tool arguments: `destination.document_id` is required."
+           (test-util/tool-boundary-error "save_entity" #'save-entity/save-entity-tool
+                                          (assoc chart-args :destination {:target_type "document"})))))
   (testing "a name must fit the application database column"
     (is (=? #"Invalid tool arguments: `name` must contain 1 to 254 .*"
             (test-util/tool-boundary-error "save_entity" #'save-entity/save-entity-tool
@@ -283,16 +445,17 @@
       (is (str/includes? (:text (failure (atom {}) args)) "No charts have been created in this conversation yet.")))))
 
 (deftest no-personal-collection-test
-  (mt/with-temp [:model/User {user-id :id} {:type :api-key}]
-    (mt/with-current-user user-id
-      (testing "a user without a personal collection gets instructions for choosing a collection"
-        (is (= {:class :recoverable
-                :code  ::save-entity/no-personal-collection
-                :text  (str "The user has no personal collection, so `collection_id` can't be omitted.\n"
-                            "Read `metabase://collections?tree=true` with `read_resource` and pass the ID of a"
-                            " collection with `can_write=true`.\n"
-                            "Or ask the user which collection to save it to.")}
-               (failure {:target_type "collection"})))))))
+  (mt/with-model-cleanup [:model/User]
+    (let [[{user-id :id}] (user/create-users! [{:email (mt/random-email) :type :api-key}])]
+      (mt/with-current-user user-id
+        (testing "a user without a personal collection gets instructions for choosing a collection"
+          (is (= {:class :recoverable
+                  :code  ::save-entity/no-personal-collection
+                  :text  (str "The user has no personal collection, so `collection_id` can't be omitted.\n"
+                              "Read `metabase://collections?tree=true` with `read_resource` and pass the ID of a"
+                              " collection with `can_write=true`.\n"
+                              "Or ask the user which collection to save it to.")}
+                 (failure {:target_type "collection"}))))))))
 
 (deftest unreadable-destination-test
   (testing "a destination that is hidden from the user or does not exist is reported as not found"
@@ -384,19 +547,18 @@
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-model-cleanup [:model/Card]
       (mt/with-temp [:model/Collection coll {}]
-        (mt/with-dynamic-fn-redefs [events/publish-event! (fn [topic _event]
-                                                            (when (= :event/card-create topic)
-                                                              (throw (ex-info "A subscriber failed." {}))))]
-          (testing "the save succeeds and creates one card even when a card-create subscriber fails"
+        (with-redefs [events/publish-event! (fn [topic _event]
+                                              (when (= :event/card-create topic)
+                                                (throw (ex-info "A subscriber failed." {}))))]
+          (testing "a failing card-create subscriber fails the save in its transaction, which leaves no card behind"
             (let [outcome (invoke-save-entity
                            (assoc chart-args :destination {:target_type "collection" :collection_id (:id coll)}))]
-              (is (nil? (:error outcome)))
-              (is (= [(get-in outcome [:structured-output :card-id])]
-                     (t2/select-pks-vec :model/Card :collection_id (:id coll)))))))))))
+              (is (=? {:class :unrecoverable} (:error outcome)))
+              (is (empty? (t2/select-pks-vec :model/Card :collection_id (:id coll)))))))))))
 
 (deftest undeclared-failure-test
   (testing "an unexpected failure ends the turn without reaching the model"
-    (mt/with-dynamic-fn-redefs [queries/create-card! (fn [& _] (throw (ex-info "boom" {})))]
+    (mt/with-dynamic-fn-redefs [queries.card/create-cards! (fn [& _] (throw (ex-info "boom" {})))]
       (mt/with-current-user (mt/user->id :crowberto)
         (is (= {:class :unrecoverable :code :internal}
                (failure {:target_type "collection" :collection_id nil})))))))
@@ -408,7 +570,7 @@
                      :model/Document doc {:document document-ast}]
         (testing "4xx failures during card creation reach the agent with their message"
           (doseq [status [400 403 404 409 422 499]]
-            (mt/with-dynamic-fn-redefs [queries/create-card!
+            (mt/with-dynamic-fn-redefs [queries.card/create-cards!
                                         (fn [& _]
                                           (throw (ex-info "Uses content that is not remote synced."
                                                           {:status-code status})))]
@@ -429,11 +591,15 @@
 
 (deftest transaction-server-error-test
   (mt/with-current-user (mt/user->id :crowberto)
-    (mt/with-dynamic-fn-redefs [queries/create-card!
+    (mt/with-dynamic-fn-redefs [queries.card/create-cards!
                                 (fn [& _] (throw (ex-info "Private save failure." {:status-code 500})))]
-      (is (= {:error {:class :unrecoverable :code :internal}
-              :output "This call failed and the user was shown the error (:internal). Don't retry it."}
-             (invoke-save-entity (assoc chart-args :destination {:target_type "collection"})))))))
+      (testing "the card may have been saved before the failure, so the turn ends and the user is told to check"
+        (is (= {:output "This call failed and the user was shown the error (:unconfirmed-write). Don't retry it."
+                :error  {:class        :unrecoverable
+                         :code         :unconfirmed-write
+                         :user-message (str "Something went wrong. The change may have been saved, "
+                                            "so check before you try again.")}}
+               (invoke-save-entity (assoc chart-args :destination {:target_type "collection"}))))))))
 
 (deftest sensitive-query-test
   (let [provider (mt/metadata-provider)
@@ -449,21 +615,22 @@
 
 (deftest read-only-destination-without-personal-collection-test
   (mt/with-non-admin-groups-no-root-collection-perms
-    (mt/with-temp [:model/User {user-id :id} {:type :api-key}
-                   :model/Collection coll {}
-                   :model/Dashboard dash {:collection_id (:id coll)}
-                   :model/Document doc {:collection_id (:id coll) :document document-ast}]
-      (perms/grant-collection-read-permissions! (perms-group/all-users) coll)
-      (mt/with-current-user user-id
-        (doseq [destination [{:target_type "collection" :collection_id (:id coll)}
-                             {:target_type "collection" :collection_id nil}
-                             {:target_type "dashboard" :dashboard_id (:id dash)}
-                             {:target_type "document" :document_id (:id doc)}]]
-          (let [{:keys [class code text]} (failure destination)]
-            (is (= [:recoverable ::save-entity/destination-not-writable] [class code]))
-            (is (str/includes? text "`can_write=true`"))
-            (is (str/includes? text "ask the user"))
-            (is (not (str/includes? text "personal collection")))))))))
+    (mt/with-model-cleanup [:model/User]
+      (let [[{user-id :id}] (user/create-users! [{:email (mt/random-email) :type :api-key}])]
+        (mt/with-temp [:model/Collection coll {}
+                       :model/Dashboard dash {:collection_id (:id coll)}
+                       :model/Document doc {:collection_id (:id coll) :document document-ast}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll)
+          (mt/with-current-user user-id
+            (doseq [destination [{:target_type "collection" :collection_id (:id coll)}
+                                 {:target_type "collection" :collection_id nil}
+                                 {:target_type "dashboard" :dashboard_id (:id dash)}
+                                 {:target_type "document" :document_id (:id doc)}]]
+              (let [{:keys [class code text]} (failure destination)]
+                (is (= [:recoverable ::save-entity/destination-not-writable] [class code]))
+                (is (str/includes? text "`can_write=true`"))
+                (is (str/includes? text "ask the user"))
+                (is (not (str/includes? text "personal collection")))))))))))
 
 (deftest h2-emoji-name-test
   (when (= :h2 (mdb/db-type))
