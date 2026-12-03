@@ -310,7 +310,7 @@
     :native-query            {:type :native-query, :context-key :search-native-query}
     :verified                {:type :single-value, :supported-value? #{true}, :required-feature :content-verification}
     ;; "Verified or curated content" (Metabot). Backed by the precomputed `curated` index column
-    ;; (an OR over verified + official + library/published + authoritative, computed at ingestion),
+    ;; (an OR over verified + official + library/published, computed at ingestion),
     ;; so the filter is a single indexed boolean. No :required-feature: a signal can only be set while
     ;; its feature is present, so the precomputed flag is already feature-correct.
     :curated                 {:type :single-value, :context-key :curated?, :supported-value? #{true}}
@@ -490,6 +490,20 @@
   Also used by the `/api/search/weights` endpoints so stored/read override keys agree with search."
   [context]
   (get context->normalized-context context context))
+
+(def card-models
+  "The search models stored as cards."
+  ["card" "dataset" "metric"])
+
+(def analytics-card-contexts
+  "Normalized search contexts that return questions, models and metrics from the audit app's `analytics` namespace.
+  Every other context, pickers and the embedding setup among them, leaves them out."
+  #{:global :search-bar})
+
+(defn analytics-cards-allowed?
+  "Whether a search with `context` returns cards from the `analytics` namespace (see [[analytics-card-contexts]])."
+  [context]
+  (contains? analytics-card-contexts (normalized-context context)))
 
 (assert (every? (partial mr/validate NormalizedContext) (keys static-context-weights))
         "static-context-weights must be keyed by normalized contexts")

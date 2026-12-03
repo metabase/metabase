@@ -17,11 +17,11 @@
         (is (= "Visualizer Title"
                (render-util/dashcard-title card {:visualization_settings {:card.title    "Dashboard Title"
                                                                           :visualization {:settings {:card.title "Visualizer Title"}}}}))))
-      (testing "a blank override is ignored (falls through)"
-        (is (= "Dashboard Title"
+      (testing "a blank override hides the title (#82069)"
+        (is (= ""
                (render-util/dashcard-title card {:visualization_settings {:card.title    "Dashboard Title"
                                                                           :visualization {:settings {:card.title ""}}}})))
-        (is (= "Card Name"
+        (is (= ""
                (render-util/dashcard-title card {:visualization_settings {:card.title ""}}))))
       (testing "with no override, falls back to the card's own name"
         (is (= "Card Name" (render-util/dashcard-title card {:visualization_settings {}})))
@@ -104,6 +104,15 @@
     :data {:cols [{:name "different_column"
                    :display_name "Different Column"}]
            :rows [[0]]}}])
+
+(deftest ^:parallel visualizer-display-type-test
+  (testing "a visualizer dashcard renders as its nested display"
+    (is (= :line (render-util/visualizer-display-type {:visualization_settings {:visualization {:display "line"}}}))))
+  (testing "a visualizer dashcard without a display renders as a bar chart, as in the app"
+    (is (= :bar (render-util/visualizer-display-type {:visualization_settings {:visualization {:display nil}}}))))
+  (testing "a regular dashcard has no visualizer display"
+    (is (nil? (render-util/visualizer-display-type {:visualization_settings {:card.title "x"}})))
+    (is (nil? (render-util/visualizer-display-type nil)))))
 
 (deftest ^:parallel test-scalar-funnel-visualization
   (testing "scalar funnel visualization"

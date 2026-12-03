@@ -17,6 +17,7 @@
    [metabase.driver.test-util :as driver.tu]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.test-util :as lib.tu]
@@ -92,8 +93,7 @@
           (-> (lib.metadata/field (qp.store/metadata-provider) (data/id table-kw field-kw))
               (select-keys [:lib/type :id :table-id :semantic-type :base-type :effective-type :coercion-strategy :name :display-name :fingerprint])
               ;; QP results :cols are legacy-shaped; convert Lib metadata to legacy for comparison
-              #_{:clj-kondo/ignore [:deprecated-var]}
-              qp.store/->legacy-metadata
+              lib/lib-metadata-column->legacy-metadata-column
               (dissoc :lib/type))
           (t2/select-one [:model/Field :id :table_id :semantic_type :base_type :effective_type
                           :coercion_strategy :name :display_name :fingerprint]

@@ -4,6 +4,7 @@ import type { DeepPartial } from "metabase/embedding-sdk/types/utils";
 import type {
   ChannelApiResponse,
   DashboardSubscription,
+  ListSubscriptionsRequest,
   UnsubscribeResponse,
 } from "metabase-types/api";
 
@@ -48,6 +49,18 @@ export const setupUnsubscribeFromSubscriptionEndpoint = (
 
 export const setupSubscriptionsEndpoint = (
   subscriptions: DashboardSubscription[],
+  {
+    delay,
+    query,
+  }: { delay?: number; query?: Partial<ListSubscriptionsRequest> } = {},
 ) => {
-  fetchMock.get("path:/api/pulse", subscriptions);
+  fetchMock.get("path:/api/pulse", subscriptions, {
+    delay,
+    ...(query && { query: toQueryStrings(query) }),
+  });
 };
+
+const toQueryStrings = (query: Partial<ListSubscriptionsRequest>) =>
+  Object.fromEntries(
+    Object.entries(query).map(([key, value]) => [key, String(value)]),
+  );

@@ -14,8 +14,10 @@
    [malli.core :as mc]
    [malli.json-schema :as mjs]
    [malli.util :as mut]
+   [medley.core :as m]
    [metabase.api.macros :as api.macros]
    [metabase.util :as u]
+   [metabase.util.malli.json-schema :as mu.json-schema]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
@@ -146,12 +148,14 @@
 
 (defn malli->json-schema
   "Transform a malli schema to JSON Schema with all refs inlined (no `$ref` or `$defs`).
-   Inlines registered-schema refs, flattens root-level composite schemas (`:or`, `:and`,
-   `:multi`) into a single `:map`, applies tool-description preferences, then transforms
-   to JSON Schema. Nested `anyOf`/`allOf` within properties are preserved."
+  Inlines registered-schema refs, flattens root-level composite schemas (`:or`, `:and`, `:multi`) into a single
+  `:map`, applies tool-description preferences, and transforms to JSON Schema.
+  Publishes no `oneOf`: `[:maybe ...]` becomes a nullable type and other branches an `anyOf`
+  (see [[mu.json-schema/without-one-of]]).
+  Nested `anyOf`/`allOf` within properties are preserved."
   [malli-schema]
   (let [prepared (-> malli-schema inline-malli-refs flatten-root-schema prefer-tool-descriptions)]
-    (mjs/transform prepared)))
+    (mu.json-schema/without-one-of (mjs/transform prepared))))
 
 (def ^:private annotation-key-mapping
   {:read-only?   :readOnlyHint
@@ -226,15 +230,39 @@
             (let [schema (cond-> schema
                            (:properties schema) (update :properties update-vals strict-schema)
                            (:items schema)      (update :items strict-schema)
-                           (:oneOf schema)      (update :oneOf #(mapv strict-schema %))
                            (:anyOf schema)      (update :anyOf #(mapv strict-schema %))
                            (:allOf schema)      (update :allOf #(mapv strict-schema %)))]
-              (if (and (= "object" (:type schema)) (seq (:properties schema)))
+              ;; a nullable object is typed `["object" "null"]`
+              (if (and (some #{"object"} (u/one-or-many (:type schema))) (seq (:properties schema)))
                 (assoc schema
                        :required (vec (keys (:properties schema)))
                        :additionalProperties false)
                 schema)))]
     (strict-schema schema)))
+
+(defn- standard-properties
+  "Return `properties` with the `null` dropped from each argument not in `required`, or nil if it isn't a map."
+  [properties required]
+  (when (map? properties)
+    ;; Only arguments lose their `null`: the registry drops a `nil` argument, so `null` and absent mean the same there,
+    ;; while a nested `null` can clear a value, as in `question_write`'s `column_metadata`.
+    (let [required? (into #{} (map u/qualified-name) required)]
+      ;; Updated in place, since past eight keys a fresh map would lose the declared order of the arguments.
+      (reduce-kv (fn [acc k v]
+                   (cond-> acc
+                     (not (required? (u/qualified-name k))) (assoc k (mu.json-schema/non-nullable v))))
+                 properties
+                 properties))))
+
+(defn standard-tool-input-schema
+  "Make an MCP inputSchema for clients without OpenAI's strict-tool rules, which [[strict-tool-input-schema]] serves.
+  Only the arguments a call must send are `:required`.
+  An optional argument loses the `null` its `[:maybe ...]` adds, so a client leaves it unset by omitting it.
+  The server still accepts an explicit `null`, and fields nested in an argument keep theirs."
+  [{:keys [properties required] :as schema}]
+  ;; Copilot Studio asks the user for every required argument it can't fill, and truncates a schema at a type array.
+  ;; Unions and nested nullable fields still produce type arrays, so some tools can still be cut short there.
+  (m/assoc-some schema :properties (standard-properties properties required)))
 
 (defn- nullable-malli?
   "True when `schema` accepts `nil` (e.g. `[:maybe X]`, `:any`, `:nil`)."

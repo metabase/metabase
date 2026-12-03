@@ -8,6 +8,7 @@
   (:require
    [metabase-enterprise.metabot-analytics.db :as metabot-analytics.db]
    [metabase-enterprise.metabot-analytics.queries :as analytics.queries]
+   [metabase-enterprise.metabot-analytics.timings :as analytics.timings]
    [metabase.api.common :as api]
    [metabase.metabot.persistence :as metabot-persistence]
    [metabase.metabot.tools :as metabot.tools]
@@ -37,6 +38,7 @@
    :user_message_count          (:user_message_count row)
    :assistant_message_count     (:assistant_message_count row)
    :total_tokens                (long (:total_tokens row 0))
+   :uncached_tokens             (long (:uncached_tokens row 0))
    :cache_read_tokens           (long (:cache_read_tokens row 0))
    :last_message_at             (:last_message_at row)
    :profile_id                  (:profile_id row)
@@ -117,24 +119,46 @@
        last
        :external_id))
 
+(defn- with-created-at
+  "Add `:created_at`, the insert time of its MetabotMessage in `rows`, to each of the `client-messages`. A client
+  message has the id `external_id` of its row, or the row id as a string when the row has none.
+
+  A message that a fork copied has a nil `:created_at`. The insert time of its row is the time of the fork, not the
+  time of the message."
+  [client-messages rows]
+  (let [created-at-by-id (into {}
+                               (map (juxt #(or (:external_id %) (str (:id %)))
+                                          #(when-not (:forked_from_message_id %) (:created_at %))))
+                               rows)]
+    (mapv #(assoc % :created_at (created-at-by-id (:id %))) client-messages)))
+
 (defn fetch-conversation-detail
   "Fetch a conversation detail or throw a 404."
   [conversation-id]
   (let [conversation (metabot-analytics.db/conversation conversation-id)]
     (api/check-404 conversation)
     (let [all-messages (metabot-analytics.db/messages-for-conversation conversation-id)
+          token-usage  (metabot-analytics.db/token-usage-for-conversation conversation-id)
           forked-from  (:forked_from_conversation_id conversation)
-          hydrated     (t2/hydrate conversation :user)]
+          hydrated     (t2/hydrate conversation :user)
+          message-ids  (mapv :id all-messages)
+          timings      (analytics.timings/message-timings
+                        all-messages
+                        (metabot-analytics.db/llm-calls-for-messages message-ids)
+                        (metabot-analytics.db/tool-calls-for-messages message-ids))]
       {:conversation_id             (:id conversation)
        :created_at                  (:created_at conversation)
        :title                       (:title conversation)
        :user                        (trim-user (:user hydrated))
        :message_count               (count all-messages)
        :total_tokens                (transduce (keep :total_tokens) + 0 all-messages)
+       :uncached_tokens             (:uncached_tokens token-usage)
+       :cache_read_tokens           (:cache_read_tokens token-usage)
        :profile_id                  (some #(when (= :assistant (:role %)) (:profile_id %)) all-messages)
        :slack_permalink             (slack-permalink conversation)
-       :messages                    (metabot-persistence/messages->threaded-client-messages
-                                     all-messages {:include-rewound-errors? true})
+       :messages                    (-> (metabot-persistence/messages->threaded-client-messages
+                                         all-messages {:include-rewound-errors? true})
+                                        (with-created-at all-messages))
        :queries                     (analytics.queries/messages->generated-queries all-messages)
        :search_count                (analytics.queries/count-tool-invocations all-messages "search")
        :query_count                 (analytics.queries/count-tool-invocations
@@ -146,4 +170,6 @@
        :sanitized_user_agent        (:sanitized_user_agent conversation)
        :forked_from_conversation_id forked-from
        :fork_boundary_message_id    (fork-boundary-external-id all-messages)
-       :feedback                    (fetch-conversation-feedback conversation-id)})))
+       :feedback                    (fetch-conversation-feedback conversation-id)
+       :duration_ms                 (analytics.timings/total-duration-ms timings)
+       :timings                     timings})))

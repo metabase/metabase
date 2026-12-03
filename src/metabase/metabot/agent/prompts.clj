@@ -136,8 +136,7 @@
 
   Parameters:
   - profile: Profile map with :prompt-template key
-  - context: Template context map. Its keys are passed through to the template as-is; :sql_dialect
-    (or :sql-dialect) additionally drives the computed dialect/skill vars. Profiles contribute
+  - context: Template context map. Its keys are passed through to the template as-is. Profiles contribute
     feature-specific vars through this map via their :system-prompt-context hook — this fn does not
     name any feature-specific key.
   - tools: Tool registry map (name -> tool def/var)
@@ -150,17 +149,15 @@
   preloaded into the message stream (see `metabase.metabot.skills`), not here.
 
   Per-request user context (current time, user info, viewing context, recent
-  views) is injected into the last user message via [[inject-context]], not
-  rendered here to help keep the system prompt cacheable.
+  views) is not rendered here. It goes before the last user message, through
+  [[metabase.metabot.agent.messages/render-context-block]]. This keeps the system prompt cacheable.
 
   Returns rendered system message string."
   [{:keys [prompt-template] :as profile} context tools capabilities]
   (let [template-name (or prompt-template "internal.selmer")
         template      (get-cached-system-prompt template-name)]
     (if template
-      (let [sql-dialect          (or (get context :sql_dialect)
-                                     (get context :sql-dialect))
-            {:keys [always-on catalog]} (skills/build-skill-manifest profile (keys tools) capabilities)
+      (let [{:keys [always-on catalog]} (skills/build-skill-manifest profile (keys tools) capabilities)
             perms                (or scope/*current-user-metabot-permissions*
                                      scope/perm-type-defaults)
             ;; The SQL guidance tells the model to load SQL skills and use the SQL tools, so gate it
@@ -176,12 +173,6 @@
                                       has-sql?
                                       (scope/sql-execution-allowed?))
             template-context     {:metabot_name              (metabot.settings/metabot-name)
-                                  :sql_dialect              sql-dialect
-                                  ;; Must agree with the preload gate in `messages/build-message-history`: the
-                                  ;; template says the dialect skill "has already been loaded", which is only
-                                  ;; true when a SQL-writing tool is active.
-                                  :sql_dialect_loaded       (and (sql-generation-tools? tools)
-                                                                 (some? (skills/dialect-skill sql-dialect)))
                                   ;; `not-empty` so an empty catalog is nil (falsy) — Selmer treats
                                   ;; an empty vector as truthy, which would render the "# Available
                                   ;; skills … load the skill(s) you need" header with nothing to
@@ -218,24 +209,21 @@
         (log/error "System prompt template not found:" template-name)
         (str "You are " (metabot.settings/metabot-name) ", a data analysis assistant for Metabase.")))))
 
-(defn inject-context
-  "Prepends a formatted context to a string, message."
-  [context str*]
-  (let [;; Injection is performed only when the hardcoded keys are present in in context to avoid
-        ;; insertion e.g. insertion of blank xml tags.
-        injection (when (some #(string? (not-empty (get context %)))
-                              [:viewing_context :current_time :current_user_info :recent_views])
-                    (selmer/render (get-cached-message-injection-template)
-                                   context))]
-    (str injection str*)))
+(defn context-injection
+  "The formatted context block that goes before the user's message, or nil when `context` has nothing to show."
+  [context]
+  ;; Render only when one of these keys holds a non-empty string, so that the block never holds empty XML tags.
+  (when (some #(string? (not-empty (get context %)))
+              [:viewing_context :current_time :current_user_info :recent_views])
+    (selmer/render (get-cached-message-injection-template)
+                   context)))
 
 (comment
   ;; Development examples
 
   ;; Load and render a template
   (def template (load-system-prompt-template "internal.selmer"))
-  (render-system-prompt template {:current-time "2024-01-15 14:30:00"
-                                  :sql-dialect "postgresql"})
+  (render-system-prompt template {:metabot_name "Metabot"})
 
   ;; Clear cache during development
   (clear-cache!))

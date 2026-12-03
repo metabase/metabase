@@ -217,7 +217,7 @@
 
 (defn set-time-zone-if-supported!
   "Execute `set-timezone-sql`, if implemented by driver, to set the session time zone. This way of setting the time zone
-  should be considered deprecated in favor of implementing `connection-with-timezone` directly."
+  should be considered deprecated in favor of implementing [[do-with-connection-with-options]] directly."
   {:deprecated "0.35.0"}
   [driver ^Connection conn ^String timezone-id]
   (when timezone-id
@@ -275,7 +275,7 @@
   {:added "0.47.0", :arglists '(^javax.sql.DataSource [driver db-or-id-or-spec options])}
   [driver           :- :keyword
    db-or-id-or-spec :- DbOrIdOrSpec
-   {:keys [^String session-timezone], :as _options} :- ConnectionOptions]
+   _options         :- ConnectionOptions]
   (if-not (u/id db-or-id-or-spec)
     ;; not a Database or Database ID... this is a raw `clojure.java.jdbc` spec, use that
     ;; directly.
@@ -290,19 +290,7 @@
                (= :metadata/database (:lib/type db-or-id-or-spec)) db-or-id-or-spec
                :else (throw (ex-info (tru "Pass a Database ID or the Lib metadata of a Database, not a Database instance.")
                                      {:database-id (u/id db-or-id-or-spec)})))]
-      (if-let [old-method-impl (get-method
-                                ;; honor drivers still implementing the old connection-with-timezone
-                                #_{:clj-kondo/ignore [:deprecated-var]} sql-jdbc.execute.old/connection-with-timezone
-                                driver)]
-        ;; use the deprecated impl for `connection-with-timezone` if one exists.
-        (do
-          (log/warnf "%s is deprecated in Metabase 0.47.0. Implement %s instead."
-                     'connection-with-timezone
-                     'do-with-connection-with-options)
-          (reify DataSource
-            (getConnection [_this]
-              (old-method-impl driver db session-timezone))))
-        (datasource-with-diagnostic-info! driver db)))))
+      (datasource-with-diagnostic-info! driver db))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic ^{:added "0.47.0"} *connection-recursion-depth*
@@ -366,8 +354,7 @@
     (f ^java.sql.Connection conn)
 
   with a resolved JDBC connection. Part of the default implementation for [[do-with-connection-with-options]].
-  Generally does not set any `options`, but may set session-timezone if `driver` implements the
-  deprecated [[sql-jdbc.execute.old/connection-with-timezone]] method."
+  Does not set any `options`."
   {:added "0.47.0"}
   [driver           :- :keyword
    db-or-id-or-spec :- [:or ::lib.schema.id/database driver-api/schema.metadata.database :metabase.lib.schema.common/database-details]
@@ -534,18 +521,31 @@
   [driver prepared-statement i t]
   (set-parameter driver prepared-statement i (t/offset-date-time t)))
 
+(def ^:private ^java.util.Set test-connections
+  "The connections inside [[driver/do-with-test-connection]], where a data test's statements share one transaction,
+  compared by identity."
+  ;; Not autocommit: streamed Postgres queries turn it off too.
+  (java.util.Collections/synchronizedSet (java.util.Collections/newSetFromMap (java.util.IdentityHashMap.))))
+
+(defn- in-test-transaction?
+  "Whether the prepared statement `stmt` belongs to a connection in [[test-connections]]."
+  [^PreparedStatement stmt]
+  (try
+    (.contains test-connections (.getConnection stmt))
+    (catch Throwable _ false)))
+
 (defn set-parameters!
   "Set parameters for the prepared statement by calling `set-parameter` for each parameter."
   {:added "0.35.0"}
   [driver stmt params]
   ;; `getParameterMetaData` costs a server round trip on some drivers -- Snowflake describes the statement -- so only
   ;; ask when there are parameters that could outnumber the placeholders.
-  ;; Nor inside an explicit transaction: on Postgres and Redshift the describe runs on the server, and a failed describe
-  ;; aborts the transaction, so the statement's own execution would report "current transaction is aborted" instead of
-  ;; its error.
+  ;; Nor on a data test's connection: on Postgres and Redshift the describe runs on the server, and a failed describe
+  ;; aborts the open transaction, so the statement's own execution would report "current transaction is aborted"
+  ;; instead of its error. `execute-raw-queries!` also runs its statements in one transaction and keeps the check: no
+  ;; caller of it sends a parameterized statement after another statement, the only case in which that abort happens.
   (when (and (seq params)
-             (try (.getAutoCommit (.getConnection ^PreparedStatement stmt))
-                  (catch Throwable _ true))
+             (not (in-test-transaction? stmt))
              (< (try (.. ^PreparedStatement stmt getParameterMetaData getParameterCount)
                      (catch Throwable _ (count params)))
                 (count params)))
@@ -842,7 +842,7 @@
   (let [download-contexts #{:csv-download :xlsx-download :json-download
                             :public-csv-download :public-xlsx-download :public-json-download
                             :embedded-csv-download :embedded-xlsx-download :embedded-json-download
-                            :pulse}]
+                            :pulse :dashboard-subscription}]
     (boolean (download-contexts context))))
 
 (def ^:private drivers-exempt-from-cancelation
@@ -1049,12 +1049,19 @@
   (do-with-connection-with-options
    driver
    database
-   {:write? true}
+   ;; The session reads dates in the report timezone, as a query run does; without the option it keeps whatever
+   ;; timezone the pooled connection last had.
+   {:write?           true
+    :session-timezone (driver-api/report-timezone-id-if-supported
+                       driver (cond-> database (integer? database) driver.u/lib-database))}
    (fn [^Connection conn]
      (.setAutoCommit conn false)
+     (.add test-connections conn)
      (try
        (f conn)
        (finally
+         ;; Before the connection goes back to the pool, where the next borrower is not running a data test.
+         (.remove test-connections conn)
          ;; Neither may throw past the body's own exception, and the connection goes back to the pool either way:
          ;; leaving it inside a transaction hands the next borrower a session that answers every statement with
          ;; "current transaction is aborted" on Postgres and Redshift.
@@ -1129,7 +1136,6 @@
 #_{:clj-kondo/ignore [:deprecated-var]}
 (p/import-vars
  [sql-jdbc.execute.old
-  connection-with-timezone
   set-timezone-sql])
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}

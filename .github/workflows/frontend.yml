@@ -24,7 +24,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: frontend_all e2e_all custom_viz_all ci_scripts
+      filters: frontend_all ui_package e2e_all custom_viz_all ci_scripts
 
   fe-lint:
     needs: gate
@@ -57,7 +57,9 @@ jobs:
 
   fe-type-check:
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
+    if: >-
+      ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
+      || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
@@ -70,6 +72,14 @@ jobs:
         name: Compile CLJS
       - run: bun run type-check-pure
         name: Check types
+      - name: Check the UI package
+        run: |
+          bun run frontend/ui-package/scripts/check-css-imports.ts
+          bun run build-ui-package
+          cd frontend/ui-package
+          bun run check:package-versions
+          bun run type-check
+          bun run check:dist
 
   fe-tests-unit:
     needs: gate
@@ -111,7 +121,7 @@ jobs:
         # Jest exits non-zero on a shard with no files unless --passWithNoTests is set.
         run: |
           rm -f "$UNIT_TEST_RESULTS_FILE" "$JEST_JUNIT_OUTPUT_DIR/$JEST_JUNIT_OUTPUT_NAME"
-          bun run test-unit-harness --silent --shard=${{ matrix.shard }}/${{ env.SHARDS }} --json --outputFile="$UNIT_TEST_RESULTS_FILE" ${{ steps.unit-selection.outputs.paths-file && '--passWithNoTests' || '' }}
+          bun run test-unit --silent --shard=${{ matrix.shard }}/${{ env.SHARDS }} --json --outputFile="$UNIT_TEST_RESULTS_FILE" ${{ steps.unit-selection.outputs.paths-file && '--passWithNoTests' || '' }}
         # Ordinary assertion failures can be quarantined, but runner failures cannot.
         continue-on-error: true
       - name: Check unit test results
@@ -167,7 +177,7 @@ jobs:
         id: fe-tests
         run: |
           rm -f "$UNIT_TEST_RESULTS_FILE" "$JEST_JUNIT_OUTPUT_DIR/$JEST_JUNIT_OUTPUT_NAME"
-          bun run test-unit --silent --shard=${{ matrix.shard }}/${{ env.SHARDS }} --json --outputFile="$UNIT_TEST_RESULTS_FILE"
+          bun run test-unit-jest --silent --shard=${{ matrix.shard }}/${{ env.SHARDS }} --json --outputFile="$UNIT_TEST_RESULTS_FILE"
         # Ordinary assertion failures can be quarantined, but runner failures cannot.
         continue-on-error: true
       - name: Check unit test results

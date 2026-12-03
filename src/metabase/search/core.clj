@@ -47,9 +47,11 @@
   max-searchable-value-length
   searchable-value-trim-sql]
  [search.spec
+  explode-camel-case
+  indexed-model?
+  search-model-spec
   spec
-  specifications
-  define-spec]
+  specifications]
  [search.util
   collapse-id
   indexed-entity-id->model-index-id
@@ -101,6 +103,12 @@
   "Does this instance support a search index, of any sort?"
   []
   (seq (search.engine/active-engines)))
+
+(defn index-not-found?
+  "Whether `e`, or an exception in its cause chain, says that no search index can serve the query. See
+  [[metabase.search.engine/results]]."
+  [e]
+  (boolean (:search/index-not-found? (u/all-ex-data e))))
 
 (defn check-for-removed-env-vars!
   "Fail startup when the removed MB_SEMANTIC_SEARCH_ENABLED kill switch is false, and would have been
@@ -295,6 +303,14 @@
   "Enqueue re-indexing derived from `instances` unconditionally, e.g. the pre-images of deleted rows."
   [instances]
   (enqueue-hook-selectors! instances true))
+
+(defn reindex-documents!
+  "Enqueue the re-indexing of the documents of `search-models`, a set of search model names, that `instances` feed,
+  whatever changed."
+  [instances search-models]
+  (when (supports-index?)
+    (when-let [updates (seq (filter (comp search-models first) (hook-selectors instances true)))]
+      (search.ingestion/ingest-maybe-async! updates))))
 
 (defn feeds-documents?
   "Whether [[bulk-update!]] would enqueue anything for `instances`, which a superseded moderation review, for one, does

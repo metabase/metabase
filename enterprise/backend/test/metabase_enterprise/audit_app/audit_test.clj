@@ -11,10 +11,12 @@
    [metabase.audit-app.core :as audit]
    [metabase.core.core :as mbc]
    [metabase.lib.core :as lib]
+   [metabase.lib.test-metadata :as meta]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.plugins.core :as plugins]
    [metabase.queries.card-schema :as card-schema]
+   [metabase.query-processor :as qp]
    [metabase.sync.core :as sync.core]
    [metabase.sync.sync :as sync]
    [metabase.sync.task.sync-databases :as task.sync-databases]
@@ -22,6 +24,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.warehouses.models.database :as database]
    [toucan2.connection :as t2.connection]
    [toucan2.core :as t2])
   (:import
@@ -49,7 +52,7 @@
 (deftest audit-db-installation-test
   (mt/test-drivers #{:postgres :h2 :mysql}
     (testing "Audit DB content is not installed when it is not found"
-      (t2/delete! :model/Database :is_audit true)
+      (database/delete-databases! (t2/select-pks-vec :model/Database :is_audit true))
       ;; reset checksum
       (audit/last-analytics-checksum! 0)
       (with-redefs [ee-audit/analytics-dir-resource nil]
@@ -59,7 +62,7 @@
             "Audit DB is installed.")
         (is (= 0 (t2/count :model/Card {:where [:= :database_id audit/audit-db-id]}))
             "No cards created for Audit DB."))
-      (t2/delete! :model/Database :is_audit true)
+      (database/delete-databases! (t2/select-pks-vec :model/Database :is_audit true))
       (audit/last-analytics-checksum! 0))
     (testing "Audit DB content is installed when it is found"
       (is (= ::ee-audit/installed (ee-audit/ensure-audit-db-installed!)))
@@ -71,10 +74,10 @@
     (testing "Fields of the audit views get the external Dimensions that remap them to names"
       (let [field-id (fn [table-name field-name]
                        (t2/select-one-pk :model/Field
-                                         :%lower.name field-name
-                                         :table_id    (t2/select-one-pk :model/Table
-                                                                        :db_id       audit/audit-db-id
-                                                                        :%lower.name table-name)))]
+                                         :table_id (t2/select-one-pk :model/Table
+                                                                     :db_id audit/audit-db-id
+                                                                     {:where [:= [:lower :name] table-name]})
+                                         {:where [:= [:lower :name] field-name]}))]
         (is (=? {:type                    :external
                  :human_readable_field_id (field-id "v_content" "name")}
                 (t2/select-one :model/Dimension :field_id (field-id "v_query_log" "card_qualified_id"))))))
@@ -109,6 +112,46 @@
         (is (= ::ee-audit/no-op (ee-audit/ensure-audit-db-installed!)))
         (t2/update! :model/Database :is_audit true {:engine "h2"})))))
 
+(deftest ^:parallel fix-h2-query-test
+  (let [field-names ["name" "max" "max_2" "count" "count_2" "count_2_2"]
+        field-ref (lib/ref (meta/field-metadata :venues :name))
+        query (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                  (lib/with-fields (conj (mapv #(lib/with-field-ref-name (lib/ref (meta/field-metadata :venues :name)) %) field-names) field-ref)))
+        updated (#'ee-audit/fix-h2-query query #{"NAME"})]
+    (is (= ["NAME" "max" "max_2" "count" "count_2" "count_2_2" nil]
+           (mapv lib/field-ref-name (lib/fields updated))))
+    (is (= (lib/field-ref-id field-ref)
+           (lib/field-ref-id (last (lib/fields updated)))))))
+
+(deftest ^:parallel fix-h2-result-metadata-test
+  (let [result-metadata [{:name "name" :base_type :type/Text :display_name "Name"}
+                         {:name "NAME" :base_type :type/Text}
+                         {:name "max" :base_type :type/Integer}
+                         {:name "max_2" :base_type :type/Integer}
+                         {:name "count" :base_type :type/Integer}
+                         {:name "count_2" :base_type :type/Integer}
+                         {:name "count_2_2" :base_type :type/Integer}]]
+    (is (= (assoc-in result-metadata [0 :name] "NAME")
+           (#'ee-audit/fix-h2-result-metadata result-metadata #{"NAME"}))))
+  (is (= [] (#'ee-audit/fix-h2-result-metadata [] #{"NAME"}))))
+
+(deftest analytics-cards-run-on-h2-test
+  (when (= :h2 (mdb/db-type))
+    (with-audit-db-restoration!
+      (testing "Every Usage analytics card runs on H2 (#87232)"
+        (mt/with-premium-features #{:audit-app}
+          (mt/with-test-user :crowberto
+            (is (= []
+                   (into []
+                         (keep (fn [card]
+                                 (let [status (try
+                                                (:status (qp/process-query (:dataset_query card)))
+                                                (catch Exception e
+                                                  (ex-message e)))]
+                                   (when-not (= :completed status)
+                                     [(:entity_id card) status]))))
+                         (t2/select :model/Card :database_id audit/audit-db-id :archived false))))))))))
+
 (deftest instance-analytics-content-is-copied-to-mb-plugins-dir-test
   (mt/with-temp-env-var-value! [mb-plugins-dir "card_catalogue_dir"]
     (try
@@ -138,7 +181,7 @@
 
 (deftest no-sync-tasks-for-audit-db
   ;; clear out the old audit-db instance so that a new one can setup triggers with the temp scheduler
-  (t2/delete! :model/Database :id audit/audit-db-id)
+  (database/delete-databases! (t2/select-pks-vec :model/Database :id audit/audit-db-id))
   (mt/with-temp-scheduler!
     (#'task.sync-databases/job-init)
     (with-audit-db-restoration!
@@ -156,7 +199,7 @@
 
 (deftest checksum-not-recorded-when-load-fails-test
   (mt/test-drivers #{:postgres :h2 :mysql}
-    (t2/delete! :model/Database :is_audit true)
+    (database/delete-databases! (t2/select-pks-vec :model/Database :is_audit true))
     (testing "If audit content loading throws an exception, the checksum should not be stored"
       (audit/last-analytics-checksum! 0)
       (mt/with-dynamic-fn-redefs [serialization.cmd/v2-load-internal! (fn [& _] (throw (Exception. "Audit loading failed")))]
@@ -446,7 +489,7 @@
   ;; is interrupted, the checksum must stay put so the next boot re-runs the load and the adjust.
   (mt/test-drivers #{:postgres :h2 :mysql}
     (try
-      (t2/delete! :model/Database :is_audit true)
+      (database/delete-databases! (t2/select-pks-vec :model/Database :is_audit true))
       (audit/last-analytics-checksum! 0)
       (testing "an interrupted adjust-audit-db-to-host! does not advance the checksum"
         (mt/with-dynamic-fn-redefs [serialization.cmd/v2-load-internal!  (fn [& _] {:seen [] :errors []})
@@ -457,7 +500,7 @@
               "checksum stays 0 so the next boot re-runs the load and host-adjust")))
       (finally
         ;; restore a clean, installed audit DB for sibling tests regardless of how this test exits
-        (t2/delete! :model/Database :is_audit true)
+        (database/delete-databases! (t2/select-pks-vec :model/Database :is_audit true))
         (audit/last-analytics-checksum! 0)
         (mbc/ensure-audit-db-installed!)))))
 

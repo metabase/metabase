@@ -3,14 +3,19 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
+   [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -19,15 +24,15 @@
    [metabase.transforms.models.transform :as transform.model]
    [metabase.transforms.query-test-util :as query-test-util]
    [metabase.transforms.test-dataset :as transforms-dataset]
-   [metabase.transforms.test-util :refer [get-test-schema
-                                          parse-instant
-                                          seconds-from-now-ns
-                                          table-rows
-                                          transform-run-timeout-seconds
-                                          utc-timestamp
-                                          wait-for-table
-                                          with-transform-cleanup!
-                                          with-transforms-api-users!]]
+   [metabase.transforms.test-util :as transforms.tu :refer [get-test-schema
+                                                            parse-instant
+                                                            seconds-from-now-ns
+                                                            table-rows
+                                                            transform-run-timeout-seconds
+                                                            utc-timestamp
+                                                            wait-for-table
+                                                            with-transform-cleanup!
+                                                            with-transforms-api-users!]]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -1487,7 +1492,7 @@
                            :model/TransformTag tag1 {:name "get-tag-1"}
                            :model/TransformTag tag2 {:name "get-tag-2"}]
               ;; Add tags to transform
-              (transform.model/update-transform-tags! (:id transform) [(:id tag1) (:id tag2)])
+              (transform.model/update-transform! (:id transform) {:tag_ids [(:id tag1) (:id tag2)]})
               (testing "Single transform returns tag_ids"
                 (let [fetched (mt/user-http-request user :get 200 (str "transform/" (:id transform)))]
                   (is (= [(:id tag1) (:id tag2)] (sort (:tag_ids fetched))))))
@@ -1518,8 +1523,8 @@
                          :model/TransformTag tag1 {:name "list-tag-1"}
                          :model/TransformTag tag2 {:name "list-tag-2"}]
             ;; Add tags to transforms
-            (transform.model/update-transform-tags! (:id transform1) [(:id tag1)])
-            (transform.model/update-transform-tags! (:id transform2) [(:id tag1) (:id tag2)])
+            (transform.model/update-transform! (:id transform1) {:tag_ids [(:id tag1)]})
+            (transform.model/update-transform! (:id transform2) {:tag_ids [(:id tag1) (:id tag2)]})
             (testing "List endpoint returns all transforms with their tag_ids"
               (let [transforms (mt/user-http-request user :get 200 "transform")
                     t1 (some #(when (= (:id %) (:id transform1)) %) transforms)
@@ -1544,7 +1549,7 @@
                                                {:name "tag-to-delete"})]
                 (try
                   ;; Add both tags to transform
-                  (transform.model/update-transform-tags! (:id transform) [(:id tag1) (:id tag2)])
+                  (transform.model/update-transform! (:id transform) {:tag_ids [(:id tag1) (:id tag2)]})
                   ;; Verify tags are associated
                   (let [fetched (mt/user-http-request user :get 200 (str "transform/" (:id transform)))]
                     (is (= (set [(:id tag1) (:id tag2)]) (set (:tag_ids fetched)))))
@@ -1750,7 +1755,7 @@
                                        :schema schema
                                        :name table-name
                                        :target-incremental-strategy {:type "append"}}}]
-                (transform.model/update-transform-tags! transform-id [tag-id])
+                (transform.model/update-transform! transform-id {:tag_ids [tag-id]})
                 (testing "removing the tag (tag_ids-only update) should not re-validate the stale checkpoint field"
                   (let [updated (mt/user-http-request :crowberto :put 200
                                                       (format "transform/%d" transform-id)
@@ -2257,6 +2262,44 @@
               (testing "cancelling a transform with no running run is a 404"
                 (mt/user-http-request :crowberto :post 404 (format "transform/%s/cancel" id))))))))))
 
+(deftest force-cancel-transform-run-endpoint-test
+  (testing "POST /api/transform/:id/cancel?force=true"
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      ;; A run that is active and that no process executes: what a process killed while it ran a transform leaves.
+      (mt/with-temp [:model/Transform    {id :id}     {:source {:type  :query
+                                                                :query (lib/query (mt/metadata-provider)
+                                                                                  (lib.metadata/table (mt/metadata-provider)
+                                                                                                      (mt/id :venues)))}}
+                     :model/TransformRun {run-id :id} {:transform_id id
+                                                       :status       :started
+                                                       :is_active    true
+                                                       :run_method   :manual
+                                                       :start_time   (parse-instant "2025-09-01T10:00:00")}]
+        (let [run    #(t2/select-one [:model/TransformRun :status :is_active :message] :id run-id)
+              cancel (fn [user status & params]
+                       (apply mt/user-http-request user :post status (format "transform/%s/cancel" id) params))]
+          (testing "a cancel is only a request, which no process acts on, so the run stays active"
+            (cancel :crowberto 204)
+            (is (true? (:is_active (run))))
+            (is (some? (transforms.core/running-run-for-transform-id id))))
+          ;; Only EE has a user who may cancel a run and is not a superuser: a data analyst reaches the transforms
+          ;; API with `advanced-permissions`, which no OSS build can have.
+          (mt/when-ee-evailable
+           (with-transform-db-perms!
+             (mt/with-data-analyst-role! (mt/user->id :lucky)
+               (testing "a user who may cancel a run may not force it unless they are a superuser"
+                 (cancel :lucky 204)
+                 (cancel :lucky 403 :force true)
+                 (is (true? (:is_active (run))))))))
+          (testing "a forced cancel finishes the run, so the transform can run again"
+            (cancel :crowberto 204 :force true)
+            (is (= {:status :canceled, :is_active nil, :message "Canceled by force"}
+                   (run)))
+            (is (nil? (transforms.core/running-run-for-transform-id id)))
+            (is (not (t2/exists? :model/TransformRunCancelation :run_id run-id))))
+          (testing "with no active run it is a 404, forced or not"
+            (cancel :crowberto 404 :force true)))))))
+
 ;;; ------------------------------------------------------------
 ;;; DELETE /api/transform/collection/:id
 ;;; ------------------------------------------------------------
@@ -2337,6 +2380,59 @@
           (mt/user-http-request :rasta :delete 204 url)
           (is (false? (t2/exists? :model/Collection :id [:in [folder-id subfolder-id]]))))))))
 
+(defn- transforms-folder!
+  "Insert a transforms folder with `n` subfolders, give All Users write on each, and return the folder's id and the
+  subfolders' ids."
+  [n prefix]
+  (let [folder-id     (t2/insert-returning-pk! :model/Collection {:name (str prefix " folder") :namespace :transforms})
+        subfolder-ids (t2/insert-returning-pks! :model/Collection (for [i (range n)]
+                                                                    {:name      (str prefix " subfolder " i)
+                                                                     :namespace :transforms
+                                                                     :location  (format "/%d/" folder-id)}))]
+    (doseq [collection-id (cons folder-id subfolder-ids)]
+      (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id))
+    [folder-id subfolder-ids]))
+
+(deftest delete-transforms-folder-statement-count-test
+  (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+    (mt/with-model-cleanup [:model/Collection]
+      (let [statements (fn [n]
+                         (let [[folder-id subfolder-ids] (transforms-folder! n (str "Statements " n))]
+                           (t2/with-call-count [call-count]
+                             (mt/user-http-request :rasta :delete 204 (format "transform/collection/%d" folder-id))
+                             (u/prog1 (call-count)
+                               (is (false? (t2/exists? :model/Collection :id [:in (cons folder-id subfolder-ids)])))))))]
+        (statements 2)
+        (testing "DELETE /api/transform/collection/:id costs as many statements for 10 subfolders as for 40"
+          (is (= (statements 10) (statements 40))))
+        (testing "a folder with one subfolder user can only view is not deleted"
+          (let [[folder-id subfolder-ids] (transforms-folder! 3 "Refused")]
+            (perms/revoke-collection-permissions! (perms-group/all-users) (second subfolder-ids))
+            (perms/grant-collection-read-permissions! (perms-group/all-users) (second subfolder-ids))
+            (mt/user-http-request :rasta :delete 403 (format "transform/collection/%d" folder-id))
+            (is (= 4 (t2/count :model/Collection :id [:in (cons folder-id subfolder-ids)])))))))))
+
+(mt/when-ee-evailable
+ (deftest delete-transforms-folder-with-transforms-statement-count-test
+   (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+     (mt/with-model-cleanup [:model/Collection :model/Transform]
+       (mt/with-data-analyst-role! (mt/user->id :lucky)
+         (with-transform-db-perms!
+           (let [statements (fn [n]
+                              (let [[folder-id] (transforms-folder! 0 (str "Transforms " n))
+                                    ids         (t2/insert-returning-pks! :model/Transform
+                                                                          (for [i (range n)]
+                                                                            (assoc (mt/with-temp-defaults :model/Transform)
+                                                                                   :name          (str "Transform " n " " i)
+                                                                                   :collection_id folder-id)))]
+                                (t2/with-call-count [call-count]
+                                  (mt/user-http-request :lucky :delete 204 (format "transform/collection/%d" folder-id))
+                                  (u/prog1 (call-count)
+                                    (is (false? (t2/exists? :model/Transform :id [:in ids])))))))]
+             (statements 2)
+             (testing "DELETE /api/transform/collection/:id costs as many statements for 10 transforms as for 40"
+               (is (= (statements 10) (statements 40)))))))))))
+
 (deftest delete-transforms-folder-blocked-by-transform-without-premium-feature-test
   (mt/with-temp [:model/Collection {folder-id :id}    {:name "Folder" :namespace :transforms}
                  :model/Transform  {transform-id :id} {:collection_id folder-id}]
@@ -2391,8 +2487,8 @@
               before     [(audit-rows) (revisions)]]
           (mt/with-current-user (mt/user->id :crowberto)
             (testing "a run saving its checkpoint and its target table"
-              (t2/update! :model/Transform :id id {:last_checkpoint_value "5"})
-              (t2/update! :model/Transform :id id {:target_table_id table-id})
+              (transform.model/update-transforms! [{:id id :last_checkpoint_value "5"}])
+              (transform.model/update-transforms! [{:id id :target_table_id table-id}])
               (is (= before [(audit-rows) (revisions)]))))
           (testing "resetting the checkpoint"
             (mt/user-http-request :crowberto :post 204 (format "transform/%s/reset-checkpoint" id))
@@ -2400,7 +2496,7 @@
             (is (= before [(audit-rows) (revisions)])))
           (testing "an edit by a user still records"
             (mt/with-current-user (mt/user->id :crowberto)
-              (t2/update! :model/Transform :id id {:name "Renamed"}))
+              (transform.model/update-transforms! [{:id id :name "Renamed"}]))
             (is (= [(inc (first before)) (inc (second before))] [(audit-rows) (revisions)]))))))))
 
 (deftest reverting-transform-keeps-computed-columns-test
@@ -2409,13 +2505,13 @@
       (mt/with-temp [:model/Table {table-id :id} {}
                      :model/Transform {id :id} {:name "Original"}]
         (mt/with-current-user (mt/user->id :crowberto)
-          (t2/update! :model/Transform :id id {:name "Edited"}))
+          (transform.model/update-transforms! [{:id id :name "Edited"}]))
         (let [revision (t2/select-one :model/Revision :model "Transform" :model_id id {:order-by [[:id :desc]]})]
           (testing "a revision holds no computed column"
             (is (not-any? #(contains? (:object revision) %) [:last_checkpoint_value :target_table_id :table_dependencies])))
-          (t2/update! :model/Transform :id id {:last_checkpoint_value "9" :target_table_id table-id})
+          (transform.model/update-transforms! [{:id id :last_checkpoint_value "9" :target_table_id table-id}])
           (mt/with-current-user (mt/user->id :crowberto)
-            (t2/update! :model/Transform :id id {:name "Edited again"}))
+            (transform.model/update-transforms! [{:id id :name "Edited again"}]))
           (testing "reverting an old revision that holds computed columns does not write them back"
             (let [legacy-id (t2/insert-returning-pk! :model/Revision
                                                      {:model "Transform" :model_id id :user_id (mt/user->id :crowberto)
@@ -2425,3 +2521,116 @@
                                     {:entity "transform" :id id :revision_id legacy-id})
               (is (=? {:name "Edited" :last_checkpoint_value "9" :target_table_id table-id}
                       (t2/select-one :model/Transform :id id))))))))))
+
+(deftest list-transforms-statement-count-test
+  (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-model-cleanup [:model/Transform]
+        (with-transforms-api-users! [user]
+          (with-transform-db-perms!
+            (let [[few many] (transforms.tu/statements-at-two-sizes
+                              (fn [n]
+                                (transforms.tu/create-count-test-transforms! n)
+                                #(mt/user-http-request user :get 200 "transform")))]
+              (is (= few many)))))))))
+
+(deftest list-transforms-different-queries-statement-count-test
+  (testing "GET /api/transform runs as many statements for 3 transforms of different SQL as for 9"
+    (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-model-cleanup [:model/Transform]
+          (with-transforms-api-users! [user]
+            (with-transform-db-perms!
+              (let [[few many] (transforms.tu/statements-at-two-sizes
+                                (fn [n]
+                                  (mt/with-current-user (mt/user->id :crowberto)
+                                    (transform.model/create-transforms!
+                                     (vec (transforms.tu/count-test-transform-rows
+                                           n (lib/native-query (mt/metadata-provider) "SELECT 1 AS num")
+                                           (fn [i] {:source {:type  :query
+                                                             :query (lib/native-query (mt/metadata-provider)
+                                                                                      (str "SELECT " i " AS num"))}})))))
+                                  #(mt/user-http-request user :get 200 "transform")))]
+                (is (= few many))))))))))
+
+(deftest list-transforms-source-readable-matches-single-answer-test
+  (mt/with-premium-features #{:advanced-permissions :transforms-basic :hosting}
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-model-cleanup [:model/Transform]
+        (with-transforms-api-users! [user]
+          (mt/with-temp [:model/Database {other-db-id :id} {:engine :h2}]
+            (with-transform-db-perms!
+              (mt/with-db-perms-for-group! (perms-group/all-users) other-db-id {:perms/view-data      :blocked
+                                                                                :perms/create-queries :no}
+                (let [readable-query  (lib/native-query (mt/metadata-provider) "SELECT 1 AS num")
+                      forbidden-query (lib/native-query (lib.metadata.jvm/application-database-metadata-provider other-db-id)
+                                                        "SELECT 1 AS num")
+                      [readable-ids forbidden-ids]
+                      (mt/with-current-user (mt/user->id :crowberto)
+                        (let [created (transform.model/create-transforms!
+                                       (vec (concat (transforms.tu/count-test-transform-rows 2 readable-query nil)
+                                                    (map #(update-in % [:target :name] str "_other")
+                                                         (transforms.tu/count-test-transform-rows 1 forbidden-query nil)))))]
+                          [(into #{} (map :id) (take 2 created)) (into #{} (map :id) (drop 2 created))]))
+                      listed          (into {} (map (juxt :id :source_readable))
+                                            (mt/user-http-request user :get 200 "transform"))]
+                  (is (every? #(true? (get listed %)) readable-ids))
+                  (is (every? #(= (= user :crowberto) (get listed %)) forbidden-ids)
+                      "a superuser reads every source and a data analyst without access to the database does not"))))))))))
+
+(mt/when-ee-evailable
+ (deftest dag-transforms-statement-count-test
+   (mt/with-premium-features #{:advanced-permissions :transforms-basic :transforms-python :hosting}
+     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+       (mt/with-model-cleanup [:model/Transform]
+         (with-transforms-api-users! [user]
+           (with-transform-db-perms!
+             (let [[few many] (transforms.tu/statements-at-two-sizes
+                               (fn [n]
+                                 (let [seed-id (first (transforms.tu/create-count-test-transforms!
+                                                       n {:source {:type :python :source-tables [] :body "pass"}}))]
+                                   #(mt/user-http-request user :get 200 (format "transform/%d/dag-transforms" seed-id)
+                                                          :direction "downstream")))
+                               #(t2/update! (t2/table-name :model/Transform) {:table_dependencies nil}))]
+               (is (= few many))))))))))
+
+(deftest delete-target-table-uses-write-connection-test
+  (mt/test-driver :h2
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
+                                                                     :schema   "PUBLIC"
+                                                                     :name     "write_connection_drop_target"
+                                                                     :database (mt/id)}}]
+          (let [drop-connection-types (atom [])]
+            (with-redefs [driver/drop-transform-target! (fn [_driver _database _target]
+                                                          (swap! drop-connection-types conj
+                                                                 @#'driver.conn/*connection-type*))]
+              (mt/user-http-request :crowberto :delete 204 (format "transform/%d/table" transform-id)))
+            (is (= [:write-data] @drop-connection-types))))))))
+
+(deftest run-transform-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:transforms-basic}
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Transform {transform-id :id} {}]
+                (let [opts (worktree.tu/worktree-request-options worktree-id)]
+                  (testing "worktree transform is read and cannot be run"
+                    (is (=? {:id transform-id :can_execute false}
+                            (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
+                  (testing "run in worktree is refused and starts nothing"
+                    (mt/user-http-request :crowberto :post 403 (format "transform/%d/run" transform-id) opts)
+                    (is (not (t2/exists? :model/TransformRun :transform_id transform-id))))))
+              (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
+                                                                           :schema   "PUBLIC"
+                                                                           :name     "worktree_drop_target"
+                                                                           :database (mt/id)}}]
+                (testing "target table delete in worktree is refused and drops nothing"
+                  (let [drops (atom [])]
+                    (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! drops conj target))]
+                      (mt/user-http-request :crowberto :delete 400 (format "transform/%d/table" transform-id)
+                                            (worktree.tu/worktree-request-options worktree-id)))
+                    (is (empty? @drops))))))))))))

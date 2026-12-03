@@ -28,7 +28,8 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ### Models
 
-- **[backend-model-rules](.claude/skills/backend-model-rules/SKILL.md)** - Where a rule about a model lives: hooks for invariants, `mi/can-*?` for per-user rules, write-path checks for the rest
+- **[backend-model-rules](.claude/skills/backend-model-rules/SKILL.md)** - Where a rule about a model lives: hooks for what the row alone answers (no statements), bulk write functions in the model file for the rest, `mi/can-*?` for per-user rules
+- **[backend-worktree-rules](.claude/skills/backend-worktree-rules/SKILL.md)** - Remote sync worktrees: which app DB tables get `worktree_id`, their composite foreign keys and per-worktree unique keys, and the `:hook/worktree-id` model trait
 
 ### Application database
 
@@ -41,8 +42,8 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ## Documentation
 
-- **[docs-write](.claude/skills/docs-write/SKILL.md)** - Documentation writing with Metabase style guide
-- **[docs-review](.claude/skills/docs-review/SKILL.md)** - Documentation review checklist
+- **[metabase-docs](.claude/skills/metabase-docs/SKILL.md)** - Write, review, and fact-check documentation in Metabase style
+- **[docs-diagram](.claude/skills/docs-diagram/SKILL.md)** - Draw or change a docs diagram, only when asked
 
 ## Serialization
 
@@ -126,6 +127,32 @@ for the other teams that touch it.
 
 Hand-written backend lines are for exceptions, such as plugin code or a single file another team reviews
 (`src/metabase/analytics/prometheus.clj`). Put them below the generated block's END marker.
+
+## Global State: Use the Global System
+
+Don't add new process-wide mutable state, or a running resource, as a `defonce` atom, a `delay` or a dynamic var.
+Leave existing ones alone unless the task is to move them. Store new state as a component of the
+global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a component started
+through the system is stopped at shutdown.
+
+- Keep the handle private, and give other namespaces functions over it, as `metabase.app-db.connection` does with
+  `with-application-db`, so callers don't depend on how the value is held.
+- For plain state, give the handle its initial value, as in
+  `(system/mutable-component-handle ::my-thing (constantly {}))`. Deref it to read, and write with `mc/swap!` and
+  `mc/reset!` from `metabase.global-system.mutable-component`.
+- For a running resource, like an executor, pool or client, make the handle with `(constantly nil)` and start it
+  lazily with `(system/ensure-started! handle start-fn stop-fn)`, or with `system/start!` to learn whether this call
+  started it. `halt!` then stops it at shutdown. Don't install a resource with `mc/reset!`, since the halt only stops
+  what the lifecycle started. If it uses another component, add the edge to `system-dependencies` in
+  `metabase.core.core`.
+- In tests, override a component with `(mc/binding handle value (fn [] ...))`. Threads that inherit the binding, like a
+  `future`, share the value and its writes. This is safe in `^:parallel` tests. Avoid `mc/binding` under `src`, and
+  give any production use a comment saying why. Use `metabase.global-system.test-util/with-root` only when other
+  threads, like Quartz workers or the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
+- See `metabase.change-log.numbering` (a lazily started resource), `metabase.premium-features.token-check` (explicit
+  start and stop) and `metabase.search.appdb.index` (plain state) for examples.
+
+Plain immutable constants and per-call local atoms are fine.
 
 ## Moving or Renaming Quartz Jobs
 

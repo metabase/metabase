@@ -1053,7 +1053,6 @@
    [:db           {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:db-id                   {:optional true} ::lib.schema.id/database]
    [:active                  {:optional true} [:maybe :boolean]]
-   [:visibility-type         {:optional true} [:maybe [:or :keyword :string]]]
    [:database-require-filter {:optional true} [:maybe :boolean]]
    [:description             {:optional true} [:maybe :string]]
    [:entity-type             {:optional true} [:maybe [:or :keyword :string]]]
@@ -1076,9 +1075,6 @@
    [:data-layer              {:optional true} [:maybe [:or :keyword :string]]]
    [:owner-email             {:optional true} [:maybe :string]]
    [:owner-user-id           {:optional true} [:maybe ::lib.schema.id/user]]
-   [:collection-id           {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:is-published            {:optional true} [:maybe :boolean]]
-   [:transform-id            {:optional true} [:maybe ::lib.schema.id/transform]]
    [:transform-target        {:optional true} [:maybe :boolean]]])
 
 (mr/def ::database

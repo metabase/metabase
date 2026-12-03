@@ -6,6 +6,8 @@
    [java-time.api :as t]
    [metabase-enterprise.cache.db :as cache.db]
    [metabase-enterprise.cache.strategies :as strategies]
+   [metabase.cache.models.cache-config :as cache-config]
+   [metabase.cache.models.query-cache :as query-cache]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.query-processor.core :as qp]
    [metabase.task.core :as task]
@@ -42,10 +44,10 @@
   true)
 
 (defn- submit-refresh-task-async!
-  "Submits a job to the thread pool to run a sequence of queries for a single card or dashboard being refreshed.
-  This is best-effort; we try each query once and discard failures."
+  "Submits a job to the thread pool to run a sequence of queries for a single card or dashboard being refreshed, in the
+  remote sync worktree of the caller. This is best-effort; we try each query once and discard failures."
   [refresh-task-fn]
-  (.submit ^ExecutorService @pool ^Callable refresh-task-fn))
+  (.submit ^ExecutorService @pool ^Callable (bound-fn* refresh-task-fn)))
 
 (defn discarding-rff
   "Returns a reducing function that discards result rows"
@@ -136,8 +138,7 @@
   "Deletes any existing cache entries for queries that we are about to re-run, so that subsequent tasks don't also try
   to re-run them before the cache has been refreshed. "
   [queries]
-  (doseq [batch (partition 1000 1000 nil queries)]
-    (cache.db/delete-query-caches! (map :cache-hash batch))))
+  (query-cache/delete-query-caches! (mapv :cache-hash queries)))
 
 (defn- maybe-refresh-duration-caches!
   "Detects caches with strategy=duration that are eligible for refreshing, and returns a count of the refresh jobs that
@@ -241,8 +242,9 @@
         schedule-refresh-count
         (reduce
          (fn [refreshed-count {:keys [id config refresh_automatically] :as cache-config}]
-           (cache.db/update-cache-config! id {:next_run_at    (calc-next-run (:schedule config) now)
-                                              :invalidated_at now})
+           (cache-config/update-cache-configs! [{:id             id
+                                                 :next_run_at    (calc-next-run (:schedule config) now)
+                                                 :invalidated_at now}])
            (if (and (premium-features/enable-preemptive-caching?) refresh_automatically)
              (do
                (refresh-schedule-cache! cache-config)
@@ -259,9 +261,10 @@
      :duration-refreshed   duration-refresh-count}))
 
 (task/defjob Cache
-  "Refresh 'schedule' caches"
-  {:saved-class "metabase_enterprise.cache.task.refresh_cache_configs.Cache"
-   :concurrent? false}
+  "Refresh 'schedule' caches, in each remote sync worktree."
+  {:saved-class    "metabase_enterprise.cache.task.refresh_cache_configs.Cache"
+   :concurrent?    false
+   :worktree-scope :each}
   [_ctx]
   (refresh-cache-configs!))
 

@@ -9,6 +9,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.encryption-test :as encryption-test]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
    (java.io DataInputStream File)
@@ -212,12 +213,14 @@
                   file-bytes (mt/file->bytes file)]
               (is (=? uploaded-bytes file-bytes))
               (is (=? uploaded-str-value (secret/value-as-string :secret-test-driver details "keystore")))
-              (mt/with-temp [:model/Database {db-details :details} {:engine "secret-test-driver"
-                                                                    :details details}]
-                (is (=? uploaded-bytes
-                        (mt/file->bytes (secret/value-as-file! :secret-test-driver db-details "keystore"))))
-                (is (=? uploaded-str-value
-                        (secret/value-as-string :secret-test-driver db-details "keystore")))))))))))
+              (mt/with-model-cleanup [:model/Database :model/Secret]
+                (let [[{db-details :details}] (database/create-databases! [{:engine  :secret-test-driver
+                                                                            :name    "Secret Test"
+                                                                            :details details}])]
+                  (is (=? uploaded-bytes
+                          (mt/file->bytes (secret/value-as-file! :secret-test-driver db-details "keystore"))))
+                  (is (=? uploaded-str-value
+                          (secret/value-as-string :secret-test-driver db-details "keystore"))))))))))))
 
 (deftest ssl-cert-base-file-path
   (testing "file secrets aren't mangled by encoding"
@@ -239,12 +242,14 @@
                   file-bytes (mt/file->bytes file)]
               (is (=? uploaded-bytes file-bytes))
               (is (=? uploaded-str-value (secret/value-as-string :secret-test-driver details "keystore")))
-              (mt/with-temp [:model/Database {db-details :details} {:engine "secret-test-driver"
-                                                                    :details details}]
-                (is (=? uploaded-bytes
-                        (mt/file->bytes (secret/value-as-file! :secret-test-driver db-details "keystore"))))
-                (is (=? uploaded-str-value
-                        (secret/value-as-string :secret-test-driver db-details "keystore")))))))))))
+              (mt/with-model-cleanup [:model/Database :model/Secret]
+                (let [[{db-details :details}] (database/create-databases! [{:engine  :secret-test-driver
+                                                                            :name    "Secret Test"
+                                                                            :details details}])]
+                  (is (=? uploaded-bytes
+                          (mt/file->bytes (secret/value-as-file! :secret-test-driver db-details "keystore"))))
+                  (is (=? uploaded-str-value
+                          (secret/value-as-string :secret-test-driver db-details "keystore"))))))))))))
 
 (deftest use-latest-version-test
   (testing "when reading a secret from the DB, the latest version is taken (#33116)"
@@ -274,6 +279,23 @@
               (is (= (keyword latest-source) (:source secret)))))
           (testing "get-secret-string"
             (is (= latest-value (secret/value-as-string :secret-test-driver details secret-property)))))))))
+
+(deftest value-as-file-reflects-rotated-secret-test
+  (testing "value-as-file! hands out the latest version after the secret is rotated, without any memoization reset (#71308)"
+    (let [creator-id (mt/user->id :crowberto)]
+      (mt/with-temp [:model/Secret {:keys [id version]} {:name       "keystore"
+                                                         :kind       ::secret/password
+                                                         :value      "old key"
+                                                         :creator_id creator-id}]
+        (let [details {:keystore-id id}]
+          (is (= "old key" (slurp (secret/value-as-file! :secret-test-driver details "keystore"))))
+          (mt/with-temp [:model/Secret _ {:id         id
+                                          :version    (inc version)
+                                          :name       "keystore"
+                                          :kind       ::secret/password
+                                          :value      "new key"
+                                          :creator_id creator-id}]
+            (is (= "new key" (slurp (secret/value-as-file! :secret-test-driver details "keystore"))))))))))
 
 (deftest secret-loading-from-path-test
   (testing "Loading secrets from a path only works if it is under an allowed path"

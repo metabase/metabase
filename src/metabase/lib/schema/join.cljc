@@ -134,7 +134,6 @@
     [:fk-field-name {:optional true} [:maybe :string]]
     [:fk-join-alias {:optional true} [:maybe ::alias]]
     [:qp/is-implicit-join {:optional true} :boolean]
-    [:qp/keep-default-join-alias {:optional true} :boolean]
     [:metabase.query-processor.middleware.add-implicit-joins/original-position {:optional true} [:int {:min 0}]]
     [:metabase.query-processor.util.add-alias-info/alias          {:optional true} ::alias]
     [:metabase.query-processor.util.add-alias-info/original-alias {:optional true} ::alias]

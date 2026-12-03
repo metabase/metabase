@@ -16,7 +16,6 @@
 (p/import-vars
  [sql-jdbc.sync.interface
   active-tables
-  alter-columns-sql
   alter-table-columns-sql
   column->semantic-type
   current-user-table-privileges
@@ -44,7 +43,8 @@
   get-catalogs
   pattern-based-database-type->base-type
   reducible-fks-for-tables-matching-options
-  reducible-table-fks-from-jdbc-metadata]
+  reducible-table-fks-from-jdbc-metadata
+  sample-json-row-honeysql]
  [sql-jdbc.describe-database
   describe-database
   fast-active-tables

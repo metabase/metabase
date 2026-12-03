@@ -554,11 +554,8 @@ Some columns in the models above hold one of a fixed set of values.
 The Topic column on the [Activity log](#activity-log) model takes one of:
 
 - action-v2-execute
-- alert-create
-- alert-delete
 - alert-send
 - alert-unsubscribe
-- alert-update
 - api-key-create
 - api-key-delete
 - api-key-regenerate
@@ -606,7 +603,6 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - group-delete
 - group-membership-create
 - group-membership-delete
-- group-membership-update
 - group-update
 - install
 - mcp-jwt-token-issued
@@ -644,7 +640,6 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - sessions-revoked
 - setting-update
 - subscription-create
-- subscription-delete
 - subscription-send
 - subscription-unsubscribe
 - subscription-unsubscribe-undo
@@ -656,6 +651,11 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - table-unpublish
 - tenant-create
 - tenant-update
+- test-suite-create
+- test-suite-delete
+- test-suite-run-start
+- test-suite-run-timeout
+- test-suite-update
 - transform-create
 - transform-delete
 - transform-inspect-discover
@@ -692,6 +692,7 @@ The Query Source column on the [Query log](#query-log) model takes one of:
 - csv-download
 - dashboard
 - dashboard-subscription
+- dynamic-goal
 - embedded-csv-download
 - embedded-dashboard
 - embedded-json-download
