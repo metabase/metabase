@@ -558,7 +558,7 @@
   analytics:setup
   {:group "Analytics"
    :doc "Set up usage analytics development mode"
-   :examples [["./bin/mage analytics:setup" "Enable usage analytics dev mode and import content"]]
+   :examples [["./bin/mage analytics:setup" "Import usage analytics content into a backend started with MB_ANALYTICS_DEV_MODE=true"]]
    :requires [[mage.analytics :as analytics]]
    :task (task! (analytics/setup!))}
 

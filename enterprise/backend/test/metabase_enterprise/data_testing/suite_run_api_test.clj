@@ -4,17 +4,23 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.audit-app.core :as audit]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private inputs
   [{:table   {:schema "PUBLIC" :name "PEOPLE"}
@@ -186,6 +192,58 @@
               (is (= {:test_type "card" :test_entity_id hidden-eid :position 1 :status "forbidden"}
                      (second (:members (mt/user-http-request :lucky :post 200 (run-path suite-id))))))
               (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id))))))))))
+
+(deftest run-suite-member-without-native-queries-is-forbidden-test
+  (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (let [mp    (mt/metadata-provider)
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                      (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
+                                        (lib.metadata/field mp (mt/id :people :name))]))]
+        (mt/with-temp [:model/Collection {coll-id :id}                {}
+                       :model/Card       {card-id :id}                {:collection_id coll-id :dataset_query query}
+                       :model/CardTest   {test-id :id eid :entity_id} {:card_id card-id :name "MBQL" :inputs inputs
+                                                                       :expectations passing}
+                       :model/TestSuite  {suite-id :id}               {}]
+          (data-testing.test-util/add-members! suite-id [[:card eid]])
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (try
+              (testing "control: with native queries on the card's database, the member runs"
+                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                              :perms/create-queries :query-builder-and-native}
+                  (is (=? {:members [{:status "passed"}]}
+                          (mt/user-http-request :lucky :post 200 (run-path suite-id))))))
+              (testing "without native queries on the card's database, the member is forbidden and not run"
+                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                              :perms/create-queries :query-builder}
+                  (let [runs-before (t2/count :model/DataTestRun :test_type "card" :test_id test-id)]
+                    (is (=? {:members [{:status "forbidden"}]}
+                            (mt/user-http-request :lucky :post 200 (run-path suite-id))))
+                    (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id test-id))))))
+              (finally
+                (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)))))))))
+
+(deftest run-suite-member-on-audit-database-is-forbidden-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app :transforms-testing}
+      (let [mp         (lib-be/application-database-metadata-provider audit/audit-db-id)
+            view       (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+            audit-sql  [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
+        (mt/with-temp [:model/Card      {card-id :id}       (card nil)
+                       :model/Card      {audit-card-id :id} {:name          "Audit users"
+                                                             :dataset_query (lib/query mp (lib.metadata/table mp (:id view)))}
+                       :model/CardTest  {ok-eid :entity_id} {:card_id card-id :name "Ordinary" :inputs inputs :expectations passing}
+                       :model/CardTest  {audit-id :id
+                                         audit-eid :entity_id} {:card_id audit-card-id :name "Audit" :inputs audit-sql
+                                                                :expectations [{:type "empty" :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]}
+                       :model/TestSuite {suite-id :id}      {}]
+          (data-testing.test-util/add-members! suite-id [[:card ok-eid] [:card audit-eid]])
+          (testing "an admin's run marks the member on the audit Database forbidden, runs the other, and records no run for the first"
+            (is (=? {:members [{:test_entity_id ok-eid :status "passed"}
+                               {:test_entity_id audit-eid :status "forbidden"}]}
+                    (mt/user-http-request :crowberto :post 200 (run-path suite-id))))
+            (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id audit-id)))))))))
 
 (def ^:private failing-sql
   "SQL that fails on the warehouse; the failure message quotes it, marker included."
