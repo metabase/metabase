@@ -8,7 +8,6 @@
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
-   [metabase.collections.schema :as collections.schema]
    [metabase.embedding.settings :as embed.settings]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib-be.schema :as lib-be.schema]
@@ -894,23 +893,6 @@
   [card-id      :- ::lib.schema.id/card
    last-used-at :- ms/TemporalInstant]
   (t2/update! :model/Card :id card-id {:last_used_at last-used-at}))
-
-(mu/defn shift-card-positions! :- :int
-  "Add or subtract one from the `collection_position` of the Cards in the Collection with `collection-id` whose position is
-  in `positions`, `{:from n :to m}` with either bound left out, as `direction` says, returning the number updated."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions
-   direction     :- ::collections.schema/position-direction]
-  (t2/update! :model/Card {:collection_id       collection-id
-                           :collection_position (collection/position-clause positions)}
-              {:collection_position [direction :collection_position 1]}))
-
-(mu/defn cards-at-positions
-  "The Cards in the Collection with `collection-id` whose `collection_position` is in `positions`, `{:from n :to m}` with
-  either bound left out."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions]
-  (t2/select :model/Card :collection_id collection-id :collection_position (collection/position-clause positions)))
 
 (mu/defn positioned-cards-in-collections :- [:sequential [:map {:closed true}
                                                           [:id                  ms/PositiveInt]

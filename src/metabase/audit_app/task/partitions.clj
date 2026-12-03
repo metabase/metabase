@@ -99,7 +99,8 @@
 (task/defjob ManagePartitions
   "Creates and drops the partitions of `query_execution`, under Postgres."
   {:saved-class "metabase.audit_app.task.partitions.ManagePartitions"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_]
   (when (= :postgres (mdb/db-type)) ; mysql/h2 don't have partitions
     (let [retention-days (settings/audit-max-retention-days)]

@@ -27,18 +27,6 @@ export const CUSTOM_VIZ_IDENTIFIER_4_SECURITY_COMPONENT =
 // Frontend display type: "custom:{identifier}"
 export const CUSTOM_VIZ_DISPLAY = `custom:${CUSTOM_VIZ_IDENTIFIER}` as const;
 
-/**
- * Compute the SHA-256 of a .tgz fixture on disk via `shasum`. The chip on the
- * plugin list shows the first 8 chars, so tests that assert on the chip read
- * the hash through this helper instead of hardcoding it (which would drift
- * silently when the fixture is regenerated).
- */
-export function getCustomVizFixtureHash(tgzPath: string) {
-  return cy
-    .exec(`shasum -a 256 ${tgzPath}`)
-    .then(({ stdout }) => stdout.split(" ")[0]);
-}
-
 // -- Intercept helpers --
 
 export function interceptPluginBundle() {
@@ -77,10 +65,6 @@ export function visitCustomVizDevelopment() {
   cy.visit("/admin/settings/custom-visualizations/development");
 }
 
-export function visitCustomVizEditForm(id: number) {
-  cy.visit(`/admin/settings/custom-visualizations/edit/${id}`);
-}
-
 // -- UI helpers --
 
 export function getAddVisualizationLink() {
@@ -95,13 +79,4 @@ export function dropCustomVizBundle(
   file: Parameters<Cypress.Chainable["selectFile"]>[0],
 ) {
   return cy.get('input[type="file"]').selectFile(file, { force: true });
-}
-
-/**
- * Finds the custom viz plugin icon, which `EntityIcon` renders as a
- * CSS-masked `<span role="img" aria-label={display_name}>` rather than an
- * `<img>` element — so plain `img[src*=...]` selectors don't match.
- */
-export function getCustomVizPluginIcon(displayName: string) {
-  return cy.get("main").findByRole("img", { name: displayName });
 }

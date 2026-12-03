@@ -27,7 +27,7 @@ import {
   findToast as findToastByMessage,
   selectOption,
 } from "metabase/metadata/pages/shared/tests/helpers";
-import { Outlet, Route } from "metabase/router";
+import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
@@ -229,9 +229,7 @@ function setup({
 
   const { router } = renderWithProviders(
     <>
-      <Route path="data-studio/data">
-        {getDataStudioMetadataRoutes(Outlet)}
-      </Route>
+      <Route path="data-studio/data">{getDataStudioMetadataRoutes()}</Route>
       <Route path="admin/databases/create" element={<h1>Add a database</h1>} />
     </>,
     {

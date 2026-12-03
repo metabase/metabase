@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
@@ -80,7 +81,7 @@
 (deftest ^:parallel no-revisions-test
   (testing "Loading revisions, where there are no revisions, should work"
     (mt/with-temp [:model/Card {:keys [id]}]
-      (is (= [{:user {}, :diff nil, :description "modified this.", :has_multiple_changes false}]
+      (is (= []
              (get-revisions :card id))))))
 
 ;; case with single creation revision
@@ -1269,6 +1270,51 @@
                                 {:entity :card :id card-id :revision_id first-rev-id})
           (is (=? [{:target [:dimension [:template-tag "RATING"]]}]
                   (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dc-id))))))))
+
+(deftest revert-dashboard-with-a-connected-filter-test
+  (testing "POST /api/revision/revert restores dashcards and their filter connections from an earlier revision"
+    ;; The stored snapshot holds each connection's target with string clause heads, so the revert must decode them
+    ;; before it writes the dashcards.
+    (let [mp           (mt/metadata-provider)
+          venues-query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (mt/with-model-cleanup [:model/Dashboard :model/Revision]
+        (mt/with-temp [:model/Card {card-1 :id} {:dataset_query venues-query}
+                       :model/Card {card-2 :id} {:dataset_query venues-query}]
+          (let [{dash-id :id} (mt/user-http-request :crowberto :post 200 "dashboard"
+                                                    {:name       "Connected filter"
+                                                     :parameters [{:id   "cat"
+                                                                   :name "Category"
+                                                                   :slug "cat"
+                                                                   :type "category"}]})
+                mapping       (fn [card-id]
+                                {:parameter_id "cat"
+                                 :card_id      card-id
+                                 :target       [:dimension [:field (mt/id :venues :category_id) nil]]})
+                dashcard      (fn [id card-id col]
+                                {:id                 id
+                                 :card_id            card-id
+                                 :row                0
+                                 :col                col
+                                 :size_x             4
+                                 :size_y             4
+                                 :parameter_mappings [(mapping card-id)]})
+                saved         (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
+                                                    {:dashcards [(dashcard -1 card-1 0) (dashcard -2 card-2 4)]})
+                kept          (m/find-first #(= card-1 (:card_id %)) (:dashcards saved))]
+            ;; Drop the second card, and resize and disconnect the first, so the revert updates one dashcard and
+            ;; recreates the other.
+            (mt/user-http-request :crowberto :put 200 (str "dashboard/" dash-id)
+                                  {:dashcards [(assoc (dashcard (:id kept) card-1 0)
+                                                      :size_x             6
+                                                      :parameter_mappings [])]})
+            (is (= [] (t2/select-one-fn :parameter_mappings :model/DashboardCard :id (:id kept))))
+            (let [[_ {earlier-id :id}] (revision/revisions :model/Dashboard dash-id)]
+              (is (=? {:revert    {:id int?, :description "reverted to an earlier version."}
+                       :dashcards [(dashcard (:id kept) card-1 0) (dissoc (dashcard nil card-2 4) :id)]}
+                      {:revert    (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                                        {:entity :dashboard, :id dash-id, :revision_id earlier-id})
+                       :dashcards (t2/select :model/DashboardCard :dashboard_id dash-id
+                                             {:order-by [[:col :asc]]})})))))))))
 
 (deftest revert-dashboard-to-a-dashcard-that-shows-events-test
   (testing "POST /api/revision/revert rejects restoring a plain dashcard over one that hid its card's events"

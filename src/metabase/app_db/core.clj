@@ -53,20 +53,23 @@
   transaction-state
   with-unshared-connection]
  [mdb.connection-pool-setup
+  application-db-max-pool-size
   recent-activity?]
  [mdb.data-source
   broken-out-details->DataSource]
  [mdb.env
   db-file]
  [mdb.worktree
+  all-worktrees-scope
   check-default-worktree
   default-worktree-id
   default-worktree-scope
   do-with-worktree-scope
+  with-all-worktrees-scope
+  with-default-worktree-scope
   with-worktree-scope
   worktree-id
   non-default-worktree?
-  worktree-id->scope
   worktree-scope]
  [mdb.jdbc-protocols
   clob->str]

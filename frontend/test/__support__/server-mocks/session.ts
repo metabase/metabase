@@ -6,8 +6,12 @@ import type {
   Settings,
 } from "metabase-types/api";
 
+/** Pass a function to answer each request with the settings at request time. */
 export function setupPropertiesEndpoints(
-  settings: Settings | EnterpriseSettings,
+  settings:
+    | Settings
+    | EnterpriseSettings
+    | (() => Settings | EnterpriseSettings),
 ) {
   fetchMock.removeRoute("get-session-properties");
   fetchMock.get("path:/api/session/properties", settings, {

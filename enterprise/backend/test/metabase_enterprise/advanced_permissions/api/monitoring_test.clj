@@ -57,6 +57,21 @@
               (perms/grant-application-permissions! group :monitoring)
               (get-logs user 200))))))))
 
+(deftest erroring-questions-permissions-test
+  (testing "POST /api/dataset runs the audit app's erroring questions query for a user with `monitoring` permission (#86747)"
+    (mt/with-premium-features #{:advanced-permissions :audit-app}
+      (mt/with-user-in-groups [group {:name "New Group"}
+                               user  [group]]
+        (perms/grant-application-permissions! group :monitoring)
+        (is (=? {:status    "completed"
+                 :row_count integer?}
+                (mt/user-http-request user :post 202 "dataset"
+                                      {:type       :internal
+                                       :fn         "metabase-enterprise.audit-app.pages.queries/bad-table"
+                                       :args       [nil "last_run_at" "desc"]
+                                       :limit      1
+                                       :parameters []})))))))
+
 (deftest bug-reporting-permissions-test
   (testing "GET /api/bug-reporting/details"
     (mt/with-user-in-groups [group {:name "New Group"}

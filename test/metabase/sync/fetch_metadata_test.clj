@@ -7,7 +7,10 @@
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fks :as sync-fks]
+   [metabase.sync.util-test :as sync.util-test]
    [metabase.test :as mt]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.workspaces.table-remapping :as ws.table-remapping]
    [toucan2.core :as t2])
   (:import
@@ -86,6 +89,69 @@
           (is (= #{id-field doc nested}
                  (fetch-metadata/include-nested-fields-for-table #{id-field doc} db table (constantly nil))))
           (is (= 1 @searched)))))))
+
+(deftest nested-field-search-count-skips-tables-without-json-test
+  (testing "a table with no JSON column is neither searched for nested field columns nor counted as searched"
+    (mt/test-driver :h2
+      (let [db       (mt/db)
+            searched (atom 0)]
+        (with-redefs [driver.u/supports?                          (fn [_driver feature _db]
+                                                                    (= feature :nested-field-columns))
+                      sql-jdbc.sync/describe-nested-field-columns (fn [_driver _db _table]
+                                                                    (swap! searched inc)
+                                                                    #{})]
+          (let [step-info (:step-info (sync.util-test/sync-database! "sync-fields" db))]
+            (is (zero? @searched))
+            (is (nil? (:nested-field-tables step-info)))))))))
+
+(deftest catalog-reads-are-traced-test
+  (testing "the catalog reads of sync are spans of their own, so a trace shows their time"
+    (tracing.tu/with-span-exporter [exporter]
+      (try
+        (tracing/init-enabled-groups! "sync" "INFO")
+        (let [database (driver.u/lib-database (mt/id))
+              table    (t2/select-one :model/Table :id (mt/id :venues))]
+          (fetch-metadata/db-metadata database)
+          (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+          ;; no span for `describe-database`: its table list can be a reducible that is read later
+          (is (= #{"sync.catalog.describe-table-fields"}
+                 (into #{} (map :name) (tracing.tu/finished-spans exporter)))))
+        (finally
+          (tracing/shutdown-groups!))))))
+
+(deftest catalog-reads-are-prometheus-metrics-test
+  (testing "the catalog reads of sync are Prometheus metrics, by driver and read"
+    ;; outside the system, so that the sync that creates the test database is not counted
+    (let [database (driver.u/lib-database (mt/id))
+          table    (t2/select-one :model/Table :id (mt/id :venues))]
+      (mt/with-prometheus-system! [_ system]
+        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+        (let [labels {:driver "h2" :read "describe-table-fields"}]
+          (is (= 2.0 (mt/metric-value system :metabase-sync/catalog-reads labels)))
+          (testing "the time of the reads is a total in a counter, not a histogram"
+            (is (number? (mt/metric-value system :metabase-sync/catalog-read-ms labels)))
+            (is (nil? (mt/metric-value system :metabase-sync/catalog-read-duration-ms labels)))))))))
+
+(deftest describe-database-is-not-a-catalog-read-metric-test
+  (testing "the table list can be a reducible that the sync-tables step reads while it writes, so it has no metric of its own"
+    (let [database (driver.u/lib-database (mt/id))]
+      (mt/with-prometheus-system! [_ system]
+        (fetch-metadata/db-metadata database)
+        (is (zero? (or (mt/metric-value system :metabase-sync/catalog-reads {:driver "h2" :read "describe-database"}) 0)))))))
+
+(deftest nested-field-search-count-is-tables-searched-test
+  (testing "the count of tables searched for nested field columns leaves out the tables that the search skips"
+    (let [searched (atom 0)]
+      ;; `with-redefs` and not `mt/with-dynamic-fn-redefs`: `describe-nested-field-columns` is a multimethod
+      (with-redefs [fetch-metadata/searches-nested-fields?      (fn [_database fields]
+                                                                  (boolean (some #(= "LATITUDE" (:name %)) fields)))
+                    sql-jdbc.sync/describe-nested-field-columns (fn [_driver _database _table]
+                                                                  (swap! searched inc)
+                                                                  #{})]
+        (let [step-info (:step-info (sync.util-test/sync-database! "sync-fields" (mt/db)))]
+          (is (pos? @searched))
+          (is (= @searched (:nested-field-tables step-info))))))))
 
 (deftest table-remapper-defers-failed-read-test
   (let [database (mt/db)
