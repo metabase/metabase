@@ -408,6 +408,14 @@ Your active filter will only apply to your view of the dashboard. If someone els
 
 You can also set up a dashboard question to [update a filter on click](./interactive.md#use-a-chart-to-filter-a-dashboard).
 
+### Collapse filters to one row
+
+If a dashboard's filters don't fit on one row, a **chevron** icon appears next to them. To hide the filters that don't fit, click the **chevron** icon (its tooltip says **Show fewer filters**). When you collapse the filters, Metabase keeps filters that have a value on the row first.
+
+To see the hidden filters again, click the **chevron** icon. The tooltip says how many filters are hidden, like **Show 2 more filters**. If any hidden filters have a value, the tooltip also says how many, like **Show 2 more filters (1 active)**.
+
+You can also collapse filters on [public links](../embedding/public-links.md) and [guest embeds](../embedding/guest-embedding.md) of dashboards. The **chevron** icon doesn't appear while you're editing a dashboard.
+
 ## Metabase remembers your last filter values
 
 Metabase saves filter values on a dashboard when you change them. The next time you open the dashboard, Metabase applies the filter values you last used instead of the dashboard's [default values](#set-a-default-filter-value). Your filter values don't affect other people's views.
