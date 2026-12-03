@@ -331,7 +331,7 @@
 #_{:clj-kondo/ignore [:deprecated-var]}
 (defmethod driver/alter-columns! :sql-jdbc
   [driver db-id table-name column-definitions]
-  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-columns-sql driver table-name column-definitions)))
+  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-table-columns-sql driver table-name column-definitions)))
 
 ;; back-compat: honors driver overrides of the old alter-columns! method until drivers migrate
 #_{:clj-kondo/ignore [:deprecated-var]}
@@ -375,10 +375,8 @@
   :hierarchy #'driver/hierarchy)
 
 (defmethod set-role-statement :default
-  [driver _connection role]
-  ;; fall back to implementations of the deprecated `:sql` driver method
-  #_{:clj-kondo/ignore [:deprecated-var]}
-  (driver.sql/set-role-statement driver role))
+  [_driver _connection _role]
+  nil)
 
 (defmethod driver/set-role! :sql-jdbc
   [driver ^Connection conn role]

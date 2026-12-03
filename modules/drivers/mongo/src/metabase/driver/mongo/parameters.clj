@@ -251,7 +251,7 @@
   (substitute query stage-number param->value (lib/parse-parameters x false)))
 
 (mu/defn substitute-native-parameters :- ::lib.schema/query
-  "Implementation of [[metabase.driver/substitute-native-parameters]] for MongoDB."
+  "Implementation of [[metabase.driver/substitute-native-parameters-in-stage-method]] for MongoDB."
   [_driver      :- :keyword
    query        :- ::lib.schema/query
    stage-number :- :int]
