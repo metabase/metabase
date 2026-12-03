@@ -7,6 +7,8 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.models.interface :as mi]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
@@ -291,6 +293,37 @@
                        (mapv :columns (:expectations result)))))))
           (testing "rejects a test that doesn't replace every table the transform reads"
             (run 400 {:inputs [] :expectations []})))))))
+
+(defn- table-transform
+  "A transform whose source is an MBQL query of the Table `table-id` of the Database `db-id`."
+  [db-id table-id]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    {:source {:type :query :query (lib/query mp (lib.metadata/table mp table-id))}
+     :target {:type "table" :schema "PUBLIC" :name "OTHER_SUMMARY" :database db-id}}))
+
+(deftest moving-transform-test-needs-native-queries-on-new-source-database-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Database      {other-db :id}     {:engine :h2 :details (:details (mt/db))}
+                   :model/Table         {other-table :id}  {:db_id other-db :name "OTHER" :schema "PUBLIC" :active true}
+                   :model/Transform     {transform-id :id} (data-testing.test-util/id-transform :people)
+                   :model/Transform     other-transform    (table-transform other-db other-table)
+                   :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                            :inputs       inputs
+                                                            :expectations expectations}]
+      (mt/with-data-analyst-role! (mt/user->id :lucky)
+        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
+                                                                      :perms/create-queries :query-builder-and-native}
+          (mt/with-db-perms-for-group! (perms-group/all-users) other-db {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :query-builder}
+            (testing "premise: analyst may edit test and run other transform"
+              (mt/with-current-user (mt/user->id :lucky)
+                (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/TransformTest :id test-id)
+                                                               :can_write)))))
+                (is (true? (boolean (mi/can-query? (t2/hydrate other-transform :can_query)))))))
+            (testing "PUT moving test to transform on database without native queries is refused"
+              (mt/user-http-request :lucky :put 403 (str "ee/transform-test/" test-id)
+                                    {:transform_id (:id other-transform)})
+              (is (= transform-id (t2/select-one-fn :transform_id :model/TransformTest :id test-id))))))))))
 
 (deftest permissions-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features

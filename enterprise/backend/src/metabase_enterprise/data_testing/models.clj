@@ -136,17 +136,17 @@
 (defn can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
-  Database of its subject, which `db-id` gives, and a change of subject needs that they may create a test of the new
-  one."
+  Database, which `db-id` gives, of the subject it has after the change, and a change of subject needs
+  [[can-create-test?]] of the new one."
   [test changes {:keys [subject-key load-subject db-id writable?]}]
   (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
         new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
     (boolean
      (and writable?
-          (or (not-any? changes? native-columns)
-              (subject-native? db-id @new-subject))
-          (or (not (changes? subject-key))
-              (can-create-test? @new-subject db-id))))))
+          (cond
+            (changes? subject-key)         (can-create-test? @new-subject db-id)
+            (some changes? native-columns) (subject-native? db-id @new-subject)
+            :else                          true)))))
 
 (defn assoc-subject-answers
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the subject its `subject-key` names among
@@ -159,8 +159,8 @@
 
 (defn assoc-can-query
   "Each of the saved `tests` with under `k` whether the current user may run it: they may run its subject, as the
-  subject's `:can_query` says, and native SQL against the subject's Database, which `subject->database-id` gives and
-  which no one may when it is nil."
+  subject's `:can_query` says, and native SQL against the subject's Database, whose id `subject->database-id` gives,
+  false for every user when that id is nil."
   [tests k {:keys [subject-key subjects subject->database-id]}]
   (let [native-ids (query-perms/native-query-database-ids (into [] (keep subject->database-id) subjects))]
     (assoc-subject-answers tests k

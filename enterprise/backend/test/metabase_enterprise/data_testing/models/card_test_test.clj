@@ -287,8 +287,6 @@
         (perms/set-database-permission! (perms-group/all-users) d6 :perms/create-queries :query-builder)
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) writable)
         (mt/with-temp [:model/Table {table-6 :id} {:db_id d6 :name "OTHER" :schema "PUBLIC" :active true}
-                       :model/Field _             {:table_id table-6 :name "X" :base_type :type/Integer
-                                                   :database_type "INTEGER"}
                        :model/Card  {c1 :id}      (native-card writable d1)
                        :model/Card  {c2 :id}      (native-card writable d2)
                        :model/Card  {c3 :id}      (native-card writable d3)

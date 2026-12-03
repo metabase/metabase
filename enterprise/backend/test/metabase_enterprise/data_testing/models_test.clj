@@ -598,8 +598,6 @@
             (perms/set-database-permission! (perms-group/all-users) db-id :perms/transforms :yes))
           (perms/set-database-permission! (perms-group/all-users) d6 :perms/create-queries :query-builder)
           (mt/with-temp [:model/Table     {table-6 :id} {:db_id d6 :name "OTHER" :schema "PUBLIC" :active true}
-                         :model/Field     _             {:table_id table-6 :name "X" :base_type :type/Integer
-                                                         :database_type "INTEGER"}
                          :model/Transform {tr1 :id}     (native-transform d1 1)
                          :model/Transform {tr2 :id}     (native-transform d2 2)
                          :model/Transform {tr3 :id}     (native-transform d3 3)

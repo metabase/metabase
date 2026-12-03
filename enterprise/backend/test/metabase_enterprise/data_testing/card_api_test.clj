@@ -123,7 +123,7 @@
           (is (= before (t2/select-one :model/CardTest :id test-id))))))))
 
 (deftest an-archived-card-with-no-query-gets-one-refusal-test
-  (testing "a card that is archived and has no query is refused for having no query, on every write"
+  (testing "archived card with no query is refused for having no query on every write"
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id} (assoc (card) :dataset_query {} :archived true)
                      :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]

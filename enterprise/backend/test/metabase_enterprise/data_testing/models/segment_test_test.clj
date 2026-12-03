@@ -162,7 +162,7 @@
               (testing "a segment that does not exist cannot be the test's new segment"
                 (is (false? (boolean (mi/can-update? (t2/hydrate segment-test :can_write) {:segment_id Integer/MAX_VALUE}))))))))))))
 
-(deftest moving-a-segment-test-needs-new-segment-runnable-test
+(deftest moving-segment-test-needs-native-queries-on-new-segment-database-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted

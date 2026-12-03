@@ -67,7 +67,7 @@
         card-tests k
         {:subject-key   :card_id
          :subjects      (data-testing.db/cards-by-ids
-                         (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))
+                         (into [] (comp (keep :card_id) (distinct)) card-tests))
          :subject-k     :can_write
          :subject-check mi/can-write?})))
 
@@ -79,7 +79,7 @@
         card-tests k
         {:subject-key          :card_id
          :subjects             (data-testing.db/cards-by-ids
-                                (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))
+                                (into [] (comp (keep :card_id) (distinct)) card-tests))
          :subject->database-id card-database-id})))
 
 (defmethod mi/can-create? :model/CardTest

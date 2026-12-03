@@ -68,7 +68,7 @@
         segment-tests k
         {:subject-key   :segment_id
          :subjects      (data-testing.db/segments-by-ids
-                         (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))
+                         (into [] (comp (keep :segment_id) (distinct)) segment-tests))
          :subject-k     :can_write
          :subject-check mi/can-write?})))
 
@@ -80,7 +80,7 @@
         segment-tests k
         {:subject-key          :segment_id
          :subjects             (data-testing.db/segments-by-ids
-                                (into [] (comp (remove nil?) (keep :segment_id) (distinct)) segment-tests))
+                                (into [] (comp (keep :segment_id) (distinct)) segment-tests))
          :subject->database-id segment-database-id})))
 
 (defmethod mi/can-create? :model/SegmentTest
