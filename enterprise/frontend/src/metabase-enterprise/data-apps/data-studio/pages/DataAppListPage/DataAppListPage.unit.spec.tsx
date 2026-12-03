@@ -74,7 +74,7 @@ describe("DataAppListPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
-        name: "1. Install the Metabase CLI and log in",
+        name: "1. Install the Metabase CLI and log in:",
       }),
     ).toBeInTheDocument();
   });

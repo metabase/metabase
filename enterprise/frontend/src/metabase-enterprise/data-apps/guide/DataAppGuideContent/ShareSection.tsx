@@ -9,7 +9,7 @@ import { GuideParagraph, GuideSection, GuideStep } from "./GuideText";
 export function ShareSection() {
   return (
     <GuideSection title={t`Share the app`}>
-      <GuideStep step={7} title={t`Add groups`}>
+      <GuideStep step={7} title={t`Add groups.`}>
         <GuideParagraph>
           {jt`At first, only admins can open the app. To share the app, go to ${(
             <Link

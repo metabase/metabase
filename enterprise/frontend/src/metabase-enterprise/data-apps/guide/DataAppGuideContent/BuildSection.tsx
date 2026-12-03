@@ -1,4 +1,3 @@
-/* eslint-disable metabase/no-literal-metabase-strings -- Only admins see the guide, and they build data apps with the Metabase CLI. */
 import { jt, t } from "ttag";
 
 import { Code } from "metabase/ui";
@@ -15,11 +14,12 @@ export function BuildSection() {
 
   return (
     <GuideSection title={t`Build the app`}>
-      <GuideStep step={5} title={t`Prompt your agent`}>
+      <GuideStep step={5} title={t`Prompt your agent.`}>
         <GuideParagraph>
           {t`Start your agent in your local clone, and describe the app you want:`}
         </GuideParagraph>
         <Snippet
+          // eslint-disable-next-line metabase/no-literal-metabase-strings -- Only admins see the guide.
           code={t`Create a Metabase data app that shows our orders by month, and a table of the latest orders.`}
         />
         <GuideParagraph>
@@ -27,11 +27,10 @@ export function BuildSection() {
         </GuideParagraph>
       </GuideStep>
 
-      <GuideStep step={6} title={t`Ship the app`}>
-        <GuideParagraph>{t`Tell your agent:`}</GuideParagraph>
-        <Snippet code={t`Ship the app to my Metabase.`} />
+      <GuideStep step={6} title={t`Ship the app.`}>
         <GuideParagraph>
-          {jt`The agent pushes the app to your repository, then imports it into Metabase with remote sync. The agent gives you the app's URL: ${(
+          {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- Only admins see the guide. */}
+          {jt`Tell your agent "Ship the app to my Metabase." The agent pushes the app to your repository, then imports it into Metabase with remote sync. The agent gives you the app's URL: ${(
             <Code key="url">{appUrl}</Code>
           )}.`}
         </GuideParagraph>

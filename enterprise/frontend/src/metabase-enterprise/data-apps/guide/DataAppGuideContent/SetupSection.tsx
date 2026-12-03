@@ -1,9 +1,7 @@
-/* eslint-disable metabase/no-literal-metabase-strings -- Only admins see the guide, and they build data apps with the Metabase CLI. */
 import { jt, t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
-import * as Urls from "metabase/urls";
 
 import { Snippet } from "../Snippet";
 
@@ -22,32 +20,27 @@ export function SetupSection() {
 
   return (
     <GuideSection title={t`Set up your tools`}>
-      <GuideStep step={1} title={t`Install the Metabase CLI and log in`}>
+      {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- Only admins see the guide. */}
+      <GuideStep step={1} title={t`Install the Metabase CLI and log in:`}>
         <Snippet
           code={`${INSTALL_CLI_COMMAND}\nmb auth login --url ${instanceUrl}`}
         />
       </GuideStep>
 
-      <GuideStep step={2} title={t`Add the skill to your agent`}>
-        <GuideParagraph>{t`For example, for Claude Code:`}</GuideParagraph>
+      <GuideStep
+        step={2}
+        title={t`Add the skill to your agent. For example, for Claude Code:`}
+      >
         <Snippet code={ADD_SKILL_COMMAND} />
       </GuideStep>
 
-      <GuideStep step={3} title={t`Publish the tables that your app needs`}>
+      <GuideStep step={3} title={t`Publish the tables that your app needs.`}>
         <GuideParagraph>
-          {jt`An app can read only the tables and metrics that you publish to your ${(
-            <Link
-              key="semantic-layer"
-              className={CS.link}
-              to={Urls.dataStudioLibrary()}
-            >
-              {t`semantic layer`}
-            </Link>
-          )}. Your agent can publish what it needs.`}
+          {t`An app can read only the tables and metrics that you publish to your semantic layer. Your agent can publish what it needs.`}
         </GuideParagraph>
       </GuideStep>
 
-      <GuideStep step={4} title={t`Connect a Git repository`}>
+      <GuideStep step={4} title={t`Connect a Git repository.`}>
         <GuideParagraph>
           {jt`In ${(
             <Link
