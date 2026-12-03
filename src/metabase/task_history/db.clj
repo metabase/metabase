@@ -190,6 +190,19 @@
    task   :- [:maybe ms/NonBlankString]]
   (t2/count :model/TaskHistory (if-let [where (task-history-where status task)] {:where where} {})))
 
+(mu/defn database-task-histories
+  "Up to `limit` TaskHistory rows of the Database with `db-id`, newest first, optionally narrowed to `status` and to
+  the task names `tasks`."
+  [db-id                  :- ms/PositiveInt
+   {:keys [status tasks]} :- ::task-history.schema/database-task-filters
+   limit                  :- ms/PositiveInt]
+  (t2/select [:model/TaskHistory :id :task :status :started_at :ended_at :task_details]
+             {:where    (cond-> [:and [:= :db_id db-id]]
+                          status (conj [:= :status (name status)])
+                          tasks  (conj [:in :task tasks]))
+              :order-by [[:started_at :desc] [:id :desc]]
+              :limit    limit}))
+
 (mu/defn distinct-task-names
   "The distinct task names of the TaskHistory rows, in alphabetical order."
   []

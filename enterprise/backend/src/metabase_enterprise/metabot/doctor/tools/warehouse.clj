@@ -1,0 +1,188 @@
+(ns metabase-enterprise.metabot.doctor.tools.warehouse
+  "The doctor tools that read one database of this instance, a warehouse: `database_status` and
+  `check_database_connection`.
+
+  Of the connection details, an output holds only those that [[connection-detail-keys]] names, which are not secret.
+  It also holds the error text of failed tasks and connection tests as the driver writes it, which [[error-text]]
+  only shortens. A driver error can quote a connection detail that is not in that list, for example a JDBC URL."
+  (:require
+   [clojure.string :as str]
+   [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase.driver.settings :as driver.settings]
+   [metabase.metabot.tools.core :as tools]
+   [metabase.task-history.core :as task-history]
+   [metabase.util :as u]
+   [metabase.warehouses.core :as warehouses]))
+
+(set! *warn-on-reflection* true)
+
+;;; ------------------------------------------------ database_status ------------------------------------------------
+
+(def ^:private connection-detail-keys
+  "The connection details that a doctor tool may show, in this order. It is an allowlist: the sensitive fields of a
+  driver (`driver.u/sensitive-fields`) are a denylist, which misses a password in `additional-options` and a secret
+  that a driver declares as a `:string` property without adding it to the default set. A key that a driver names
+  differently is not shown. The `*-filters-*` keys hold the schema
+  filter, under the name of the driver's `:schema-filters` property. An H2 `:db` value is a connection string that
+  can hold credentials, so [[connection-detail-value]] removes them."
+  [:host :hostname :port :dbname :db :service-name :sid :catalog :http-path :region :workgroup :s3_staging_dir
+   :user :role :account :warehouse :project-id
+   :ssl :ssl-mode :tunnel-enabled :tunnel-host :tunnel-port :tunnel-user
+   :schema-filters-type :schema-filters-patterns :dataset-filters-type :dataset-filters-patterns
+   :db-filters-type :db-filters-patterns])
+
+(def ^:private sync-operation-tasks
+  "The task names of the sync operations, as `metabase.sync.util/run-sync-operation` writes them. Each operation has
+  one row, and each of its steps has a row of its own. One full sync writes more step rows than
+  [[recent-task-count]], and other jobs (for example `persist-refresh`) also write rows with the database id. So the
+  list of recent tasks shows only the operation rows, and the list of failed tasks shows all rows."
+  #{"sync" "analyze" "field values scanning" "refingerprint database"})
+
+(def ^:private recent-task-count
+  "How many of the newest sync operation rows of a database `database_status` shows."
+  15)
+
+(def ^:private failed-task-count
+  "How many of the newest failed task history rows of a database `database_status` shows."
+  5)
+
+(def ^:private max-error-length
+  "The longest error text that a doctor tool shows for one task or connection test."
+  500)
+
+(defn- error-text
+  "`error` as one line of at most [[max-error-length]] characters. It joins the lines of a multi-line driver error, so
+  the error stays on the line of its task, and it ends a shortened error with `...`. It does not remove secrets."
+  [error]
+  (let [s (str/trim (str/replace (str error) #"\s+" " "))]
+    (if (> (count s) max-error-length)
+      (str (u/truncate s (- max-error-length 3)) "...")
+      s)))
+
+(def ^:private database-id-arg
+  [:map {:closed true}
+   [:database_id [:int {:min         1
+                        :description (str "The id of the database. Read `metabase://databases` with read_resource "
+                                          "to find it.")}]]])
+
+(defn- database
+  "The database with `id`, also a destination database of database routing. A missing database is the declared
+  `not-found` tool error."
+  [id]
+  (tools/with-entity {:kind :database :id id}
+    (warehouses/get-database id {:include-destination-databases? true})))
+
+(defn- database-label [{:keys [id name]}]
+  (str name " (id " id ")"))
+
+(defn- format-time [time]
+  (if time
+    (str (t/truncate-to (t/offset-date-time time) :seconds))
+    "not yet"))
+
+(def ^:private connection-string-credential-options
+  "The options of an H2 connection string that hold credentials, in lower case. H2 option names are case-insensitive."
+  #{"user" "password"})
+
+(defn- connection-detail-value
+  "The value of the connection detail `k` as Metabase can show it. For a string `:db` of any engine, it removes the
+  credential options from an H2 connection string such as `file:/data/h2;USER=sa;PASSWORD=secret`. It parses the
+  string as `metabase.driver.h2/connection-string->file+options` does, which is not in the `:api` of the driver module."
+  [k v]
+  (if (and (= :db k) (string? v))
+    (->> (str/split v #";+")
+         (remove #(contains? connection-string-credential-options
+                             (u/lower-case-en (first (str/split % #"=" 2)))))
+         (str/join ";"))
+    v))
+
+(defn- connection-detail-lines
+  "One line for each non-secret connection detail of `db` that is set."
+  [{:keys [details]}]
+  (for [k     connection-detail-keys
+        :let  [v (get details k)]
+        :when (some? v)]
+    (str "- " (name k) ": " (connection-detail-value k v))))
+
+(defn- task-line
+  "One task history row as text: the task, its status, its start and end, and the error of a failed row."
+  [{:keys [task status started_at ended_at task_details]}]
+  (str "- " task ": " (name status)
+       ", started " (format-time started_at)
+       ", ended " (format-time ended_at)
+       (when (= :failed status)
+         (str ": " (error-text (or (:message task_details) (:exception task_details) "no error message"))))))
+
+(defn- task-lines [title rows]
+  (cons title (or (seq (map task-line rows)) ["- none"])))
+
+(defn- database-status
+  "The non-secret connection details, the sync state and the newest task history of `db`, as text for the model."
+  [{:keys [id engine initial_sync_status is_sample] :as db}]
+  (str/join
+   "\n"
+   (concat
+    [(str "Database: " (database-label db) (when is_sample ", the Sample Database"))
+     (str "Engine: " (name engine))
+     "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
+    (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
+    [(str "Initial sync: " (or initial_sync_status "unknown"))]
+    (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
+                (task-history/for-database id {:tasks sync-operation-tasks} recent-task-count))
+    (task-lines (str "Newest failed tasks of this database, also sync steps, newest first (up to " failed-task-count "):")
+                (task-history/for-database id {:status :failed} failed-task-count))
+    ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
+     "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
+
+(defrecord DatabaseStatusTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "database_status"
+     :description (str "Read one database of this instance: its engine, its connection details that are not secret "
+                       "(host, port, database name, user, SSL, SSH tunnel, schema filter), the initial sync "
+                       "status, and its newest sync and scan tasks with the error of each failed task. Call this "
+                       "before you ask the admin for any of these.")
+     :scope       doctor.common/agent-doctor-read
+     :args        database-id-arg})
+  (handle [_ {:keys [database_id]} _ctx]
+    (doctor.common/tool-output (database-status (database database_id)))))
+
+(def database-status-tool
+  "The `database_status` tool."
+  (->DatabaseStatusTool))
+
+;;; -------------------------------------------- check_database_connection --------------------------------------------
+
+(defn- connection-error
+  "The error text of a connection test of `db` with its stored details, or nil when Metabase connects.
+  `test-database-connection` returns nil only when the connection succeeds. A failure can have a nil `:message`, for
+  example when the driver throws an exception with no message."
+  [{:keys [engine details is_stub]}]
+  (if is_stub
+    "it has placeholder connection details. Replace them with real connection details."
+    ;; A scheduled sync tests an H2 or SQLite database too, so this test does the same.
+    (binding [driver.settings/*allow-testing-h2-connections*     true
+              driver.settings/*allow-testing-sqlite-connections* true]
+      (when-let [failure (warehouses/test-database-connection engine details :log-exception false)]
+        (or (:message failure) "the driver gave no error message.")))))
+
+(defrecord CheckDatabaseConnectionTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "check_database_connection"
+     :description (str "Test now whether Metabase connects to one database with its stored connection details, as a "
+                       "sync does. It opens a connection and changes nothing. It gives the error if the test fails. "
+                       "Call it again after the admin changes something.")
+     :scope       doctor.common/agent-doctor-read
+     :args        database-id-arg})
+  (handle [_ {:keys [database_id]} _ctx]
+    (let [db (database database_id)]
+      (doctor.common/tool-output
+       (if-let [error (connection-error db)]
+         (str "Metabase cannot connect to " (database-label db) ": " (error-text error))
+         (str "Metabase connects to " (database-label db) "."))))))
+
+(def check-database-connection-tool
+  "The `check_database_connection` tool."
+  (->CheckDatabaseConnectionTool))

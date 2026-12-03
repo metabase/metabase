@@ -177,6 +177,12 @@
 (mr/def ::task-history.status
   [:enum {:decode/normalize keyword} :started :unknown :success :failed])
 
+(mr/def ::database-task-filters
+  "The filters of the TaskHistory rows of one Database: a status, and a set of task names."
+  [:map
+   [:status {:optional true} ::task-history.status]
+   [:tasks  {:optional true} [:set {:min 1} ms/NonBlankString]]])
+
 (mr/def ::task-run.status
   [:enum {:decode/normalize keyword} :started :success :failed :abandoned])
 

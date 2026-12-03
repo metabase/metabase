@@ -4641,10 +4641,13 @@
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
    :uses #{api-scope
+           driver
            metabot
            premium-features
+           task.history
            util
-           util.config}}
+           util.config
+           warehouses}}
 
   enterprise/mfa
   {:team "Security"
