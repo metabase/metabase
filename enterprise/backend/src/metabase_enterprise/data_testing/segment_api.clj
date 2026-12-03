@@ -24,11 +24,11 @@
   (data-testing.errors/refusing "segment-test" thunk))
 
 (mu/defn- validate-test! :- :nil
-  "Refuse a test of the Segment `segment-id` with `inputs` and `expectations` unless it could run."
-  [segment-id   :- ::lib.schema.id/segment
-   inputs       :- ::data-testing.schema/inputs
-   expectations :- ::data-testing.schema/expectations]
-  (refusing #(data-testing.models.segment-test/validate-test segment-id {:inputs inputs :expectations expectations})))
+  "Refuse a test of the Segment `segment-id` with the inputs, expectations and `now` of `definition` unless it could
+  run."
+  [segment-id :- ::lib.schema.id/segment
+   definition :- ::data-testing.runner/definition]
+  (refusing #(data-testing.models.segment-test/validate-test segment-id definition)))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::data-testing.schema/segment-test.response]
   "List the segment tests the caller can read, with their newest runs, optionally only those of one segment. The tests
@@ -85,9 +85,9 @@
   compiled."
   [_route-params
    _query-params
-   {:keys [segment_id inputs expectations] :as body} :- ::create-request]
+   {:keys [segment_id] :as body} :- ::create-request]
   (api/create-check :model/SegmentTest body)
-  (validate-test! segment_id inputs expectations)
+  (validate-test! segment_id (data-testing.runner/test-definition body))
   (first (data-testing.models.segment-test/create-segment-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/segment-test
