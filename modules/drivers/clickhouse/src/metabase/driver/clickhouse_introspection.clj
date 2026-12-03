@@ -1,5 +1,5 @@
 (ns metabase.driver.clickhouse-introspection
-  (:refer-clojure :exclude [empty?])
+  (:refer-clojure :exclude [empty? every? mapv])
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
@@ -13,7 +13,7 @@
    [metabase.driver.sql-jdbc.sync.describe-table :as sql-jdbc.describe-table]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.performance :refer [empty?]])
+   [metabase.util.performance :refer [empty? every? mapv]])
   (:import
    (java.sql Connection DatabaseMetaData)))
 
@@ -176,6 +176,68 @@
                  (get-tables-in-db driver db))]
     {:tables tables}))
 
+(defn- unquote-name
+  "The name that the backquoted identifier `quoted` stands for."
+  [quoted]
+  (str/replace (subs quoted 1 (dec (count quoted))) #"\\(.)" "$1"))
+
+(def ^:private type-parser
+  "Parses a ClickHouse type such as `Map(String, Tuple(a Int32, b Int32))` into its name and its arguments, and parses
+  one argument of a `Tuple` into the element name and type. An argument stays a string: it is parsed only far enough to
+  find where it ends. The possessive `++` and `*+` in `:string` and `:quoted-name` stop a stack overflow on a long
+  string."
+  (insta/parser
+   (merge
+    (insta.c/ebnf
+     "type           = type-name (<'('> arguments <')'>)?
+      arguments      = argument (<','> argument)*
+      argument       = part*
+      <part>         = other / string / quoted-name / group
+      <group>        = '(' (part / ',')* ')'
+      element        = (element-name <#'\\s+'> / quoted-element-name <#'\\s*'>) element-type")
+    (let [quoted-name #"`(?:[^`\\]++|\\.)*+`"]
+      {:type-name           (insta.c/regexp #"[^(]*")
+       :element-name        (insta.c/regexp #"\w+")
+       :quoted-element-name (insta.c/regexp quoted-name)
+       :element-type        (insta.c/regexp #"(?s).+")
+       :quoted-name         (insta.c/hide-tag (insta.c/regexp quoted-name))
+       :string              (insta.c/hide-tag (insta.c/regexp #"'(?:[^'\\]++|\\.)*+'"))
+       ;; everything up to the next comma, parenthesis, string or quoted name
+       :other               (insta.c/hide-tag (insta.c/regexp #"[^'`(),]+"))}))
+   :start :type))
+
+(defn type-arguments
+  "The arguments of `database-type` if it is a `type-name` type, or else nil. For example, the arguments of the `Map`
+  type `Map(String, Tuple(a Int32, b Int32))` are `[\"String\" \"Tuple(a Int32, b Int32)\"]`."
+  [type-name database-type]
+  (when (some-> database-type (str/starts-with? (str type-name "(")))
+    (let [tree (insta/parse type-parser database-type)]
+      (when-not (insta/failure? tree)
+        (insta/transform {:type      (fn [_type-name & [arguments]] arguments)
+                          :arguments vector
+                          :argument  (fn [& parts] (str/trim (str/join parts)))}
+                         tree)))))
+
+(defn- named-element
+  "The `[name type]` of a `Tuple` type argument such as `lat Float64`, or nil if it has no name."
+  [argument]
+  (let [tree (insta/parse type-parser argument :start :element)]
+    (when-not (insta/failure? tree)
+      (insta/transform {:element             vector
+                        :element-name        identity
+                        :quoted-element-name unquote-name
+                        :element-type        str/trim}
+                       tree))))
+
+(defn tuple-elements
+  "The `[name type]` of each element of `database-type` if it is a `Tuple` type with named elements, or else nil. For
+  example, `Tuple(lat Float64, lon Float64)` has the elements `[[\"lat\" \"Float64\"] [\"lon\" \"Float64\"]]`."
+  [database-type]
+  (when-let [arguments (type-arguments "Tuple" database-type)]
+    (let [elements (mapv named-element arguments)]
+      (when (every? some? elements)
+        elements))))
+
 (defn- ^:private is-db-required?
   [field]
   (not (str/starts-with? (get field :database-type) "Nullable")))
@@ -214,11 +276,6 @@
      ;; everything up to the next comma, bracket, string or quoted name
      :other       (insta.c/regexp #"[^,()\[\]'`]+")})
    :start :primary-key))
-
-(defn- unquote-name
-  "The name that the backquoted identifier `quoted` stands for."
-  [quoted]
-  (str/replace (subs quoted 1 (dec (count quoted))) #"\\(.)" "$1"))
 
 (defn- primary-key-columns
   "The columns of the ClickHouse primary key `primary-key`, as `system.tables` reports it, that are bare columns."
