@@ -24,13 +24,25 @@ import { PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { setLocalization } from "metabase/utils/i18n";
 import { defer } from "metabase/utils/promise";
-import type { Database, Group } from "metabase-types/api";
+import {
+  DataPermission,
+  DataPermissionValue,
+  type Database,
+  type Group,
+  type PermissionsGraph,
+} from "metabase-types/api";
 import {
   createMockDatabase,
+  createMockPermissionsGraph,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 import { createMockGroup } from "metabase-types/api/mocks/group";
-import { createSampleDatabase } from "metabase-types/api/mocks/presets";
+import {
+  ORDERS_ID,
+  PRODUCTS_ID,
+  SAMPLE_DB_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import { ROUTED_DATABASE } from "../routed-database";
 const TEST_DATABASE = createSampleDatabase();
@@ -397,6 +409,204 @@ describe("DatabasesPermissionsPage", () => {
       expect(
         getPermissionCell(/All internal users/, "Manage table metadata"),
       ).toHaveTextContent("No");
+    });
+  });
+
+  // Initializing the plugin is global for this file, so this block runs last
+  describe("download results permission", () => {
+    const ALL_USERS = createMockGroup({
+      id: 1,
+      name: "All Users",
+      magic_group_type: "all-internal-users",
+    });
+    const ADMINISTRATORS = createMockGroup({
+      id: 2,
+      name: "Administrators",
+      magic_group_type: "admin",
+    });
+    const MARKETING = createMockGroup({ id: 3, name: "Marketing" });
+    const GROUPS = [ALL_USERS, ADMINISTRATORS, MARKETING];
+
+    const DATABASE_ROUTE = `/admin/permissions/data/database/${SAMPLE_DB_ID}`;
+    const ORDERS_TABLE_ROUTE = `${DATABASE_ROUTE}/schema/PUBLIC/table/${ORDERS_ID}`;
+
+    beforeEach(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      });
+      setupEnterpriseOnlyPlugin("advanced_permissions");
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+    });
+
+    // Stands in for the backend: the PUT handler stores the groups it gets,
+    // and the GET handlers return what is stored. Like the real endpoint, it
+    // rejects a save whose revision is not the stored one with a 409.
+    const setupStoredPermissionsGraph = () => {
+      setupDatabasesEndpoints([TEST_DATABASE]);
+      setupGroupsEndpoint(GROUPS);
+      fetchMock.get(`path:/api/database/${SAMPLE_DB_ID}/metadata`, {
+        ...TEST_DATABASE,
+        router_user_attribute: undefined,
+      });
+
+      let graph = createMockPermissionsGraph({
+        groups: GROUPS,
+        databases: [TEST_DATABASE],
+      });
+      const putBodies: PermissionsGraph[] = [];
+
+      fetchMock.get("path:/api/permissions/graph", () => graph);
+      fetchMock.get(
+        `path:/api/permissions/graph/db/${SAMPLE_DB_ID}`,
+        () => graph,
+      );
+      GROUPS.forEach((group) => {
+        fetchMock.get(
+          `path:/api/permissions/graph/group/${group.id}`,
+          () => graph,
+        );
+      });
+      fetchMock.put("path:/api/permissions/graph", (call) => {
+        const body: PermissionsGraph = JSON.parse(String(call.options.body));
+        putBodies.push(body);
+        if (body.revision !== graph.revision) {
+          return {
+            status: 409,
+            body: "Looks like someone else edited the permissions",
+          };
+        }
+        graph = {
+          groups: { ...graph.groups, ...body.groups },
+          revision: graph.revision + 1,
+        };
+        return graph;
+      });
+
+      return { putBodies };
+    };
+
+    const renderPage = (initialRoute: string) => {
+      return renderWithProviders(
+        <Route path="/admin/permissions/data" element={<DataPermissionsPage />}>
+          {[
+            "database/:databaseId",
+            "database/:databaseId/schema/:schemaName/table/:tableId",
+          ].map((path) => (
+            <Route
+              key={path}
+              path={path}
+              element={<DatabasesPermissionsPage />}
+            >
+              {PLUGIN_ADMIN_PERMISSIONS_TABLE_GROUP_ROUTES}
+            </Route>
+          ))}
+        </Route>,
+        { withRouter: true, initialRoute },
+      );
+    };
+
+    const getDownloadCell = async (groupName: string) => {
+      const row = await screen.findByRole("row", {
+        name: `${groupName} permissions`,
+      });
+      const columnIndex = screen
+        .getAllByRole("columnheader")
+        .findIndex(
+          (header) => header.textContent?.trim() === "Download results",
+        );
+      return within(row).getAllByRole("cell")[columnIndex];
+    };
+
+    const changeDownloadPermission = async (
+      groupName: string,
+      from: string,
+      to: string,
+    ) => {
+      await userEvent.click(
+        within(await getDownloadCell(groupName)).getByText(from),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByText(to),
+      );
+    };
+
+    const saveChanges = async () => {
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Save changes" }),
+      );
+      const modal = await screen.findByRole("dialog", {
+        name: "Save permissions?",
+      });
+      expect(
+        within(modal).getByText("Are you sure you want to do this?"),
+      ).toBeInTheDocument();
+      await userEvent.click(within(modal).getByRole("button", { name: "Yes" }));
+    };
+
+    it("saves a database-level download permission and shows it after a reload", async () => {
+      const { putBodies } = setupStoredPermissionsGraph();
+      const { unmount } = renderPage(DATABASE_ROUTE);
+      await waitForLoaderToBeRemoved();
+
+      await changeDownloadPermission("All Users", "1 million rows", "No");
+      await saveChanges();
+
+      await waitFor(() => expect(putBodies).toHaveLength(1));
+      expect(putBodies[0].revision).toBe(1);
+      expect(Object.keys(putBodies[0].groups)).toEqual([String(ALL_USERS.id)]);
+      expect(
+        putBodies[0].groups[ALL_USERS.id][SAMPLE_DB_ID][DataPermission.DOWNLOAD]
+          ?.schemas,
+      ).toBe(DataPermissionValue.NONE);
+
+      unmount();
+      renderPage(DATABASE_ROUTE);
+      await waitForLoaderToBeRemoved();
+
+      expect(await getDownloadCell("All Users")).toHaveTextContent("No");
+      expect(await getDownloadCell("Marketing")).toHaveTextContent(
+        "1 million rows",
+      );
+    });
+
+    it("saves a table-level download permission and shows it after a reload", async () => {
+      const { putBodies } = setupStoredPermissionsGraph();
+      const { unmount } = renderPage(DATABASE_ROUTE);
+      await waitForLoaderToBeRemoved();
+
+      await changeDownloadPermission("All Users", "1 million rows", "No");
+      await saveChanges();
+      await waitFor(() => expect(putBodies).toHaveLength(1));
+
+      await userEvent.click(
+        within(await screen.findByRole("complementary")).getByText("Orders"),
+      );
+      await changeDownloadPermission("All Users", "No", "1 million rows");
+      await saveChanges();
+
+      await waitFor(() => expect(putBodies).toHaveLength(2));
+      // The second save sends the revision the first save's response returned.
+      expect(putBodies[1].revision).toBe(2);
+      expect(Object.keys(putBodies[1].groups)).toEqual([String(ALL_USERS.id)]);
+      expect(
+        putBodies[1].groups[ALL_USERS.id][SAMPLE_DB_ID][DataPermission.DOWNLOAD]
+          ?.schemas,
+      ).toEqual({
+        PUBLIC: expect.objectContaining({
+          [ORDERS_ID]: DataPermissionValue.FULL,
+          [PRODUCTS_ID]: DataPermissionValue.NONE,
+        }),
+      });
+
+      unmount();
+      renderPage(ORDERS_TABLE_ROUTE);
+      await waitForLoaderToBeRemoved();
+
+      expect(await getDownloadCell("All Users")).toHaveTextContent(
+        "1 million rows",
+      );
     });
   });
 });
