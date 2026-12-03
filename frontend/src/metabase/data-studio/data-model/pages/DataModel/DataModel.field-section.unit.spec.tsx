@@ -1,6 +1,4 @@
-import userEvent, {
-  PointerEventsCheckLevel,
-} from "@testing-library/user-event";
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import _ from "underscore";
 
@@ -94,9 +92,7 @@ import {
 
 registerVisualizations();
 
-let user = userEvent.setup({
-  pointerEventsCheck: PointerEventsCheckLevel.Never,
-});
+let user = userEvent.setup();
 
 type Area = "admin" | "data studio";
 
@@ -629,9 +625,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
   beforeEach(() => {
     // so the virtual lists render in the tests
     mockGetBoundingClientRect();
-    user = userEvent.setup({
-      pointerEventsCheck: PointerEventsCheckLevel.Never,
-    });
+    user = userEvent.setup();
   });
 
   afterEach(() => {
@@ -1619,7 +1613,6 @@ async function discardCachedFieldValues() {
   try {
     const fakeUser = userEvent.setup({
       advanceTimers: jest.advanceTimersByTime,
-      pointerEventsCheck: PointerEventsCheckLevel.Never,
     });
     await fakeUser.click(
       within(getFieldSection()).getByRole("button", { name: /Field values/ }),

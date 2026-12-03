@@ -1,6 +1,4 @@
-import userEvent, {
-  PointerEventsCheckLevel,
-} from "@testing-library/user-event";
+import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
@@ -600,7 +598,6 @@ describe("admin > people", () => {
       try {
         const fakeUser = userEvent.setup({
           advanceTimers: jest.advanceTimersByTime,
-          pointerEventsCheck: PointerEventsCheckLevel.Never,
         });
         setup();
 
@@ -1213,7 +1210,6 @@ describe("admin > people", () => {
       try {
         const fakeUser = userEvent.setup({
           advanceTimers: jest.advanceTimersByTime,
-          pointerEventsCheck: PointerEventsCheckLevel.Never,
         });
         await fakeUser.clear(firstName);
         await fakeUser.type(firstName, " ");

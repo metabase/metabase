@@ -1,6 +1,4 @@
-import userEvent, {
-  PointerEventsCheckLevel,
-} from "@testing-library/user-event";
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
@@ -105,15 +103,6 @@ import { isObject } from "metabase-types/guards";
 
 registerVisualizations();
 registerDashboardVisualizations();
-
-let user = userEvent.setup({
-  pointerEventsCheck: PointerEventsCheckLevel.Never,
-});
-
-function setInputValue(input: HTMLElement, value: string) {
-  input.focus();
-  fireEvent.change(input, { target: { value } });
-}
 
 const DASHBOARD_ID = 10;
 const DATABASE = createSampleDatabase();
@@ -1056,9 +1045,6 @@ async function renderDashboard() {
 }
 
 async function setup(opts: SetupOpts) {
-  user = userEvent.setup({
-    pointerEventsCheck: PointerEventsCheckLevel.Never,
-  });
   setupEndpoints(opts);
   return renderDashboard();
 }
@@ -1088,12 +1074,12 @@ async function findDashcard(dashcardId: number) {
 }
 
 async function editDashboard() {
-  await user.click(screen.getByLabelText("Edit dashboard"));
+  await userEvent.click(screen.getByLabelText("Edit dashboard"));
   await screen.findByText("You're editing this dashboard.");
 }
 
 async function saveDashboard() {
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(
       screen.queryByText("You're editing this dashboard."),
@@ -1106,7 +1092,7 @@ async function openVisualizer(
   label: "Edit visualization" | "Visualize another way",
 ) {
   const dashcard = await findDashcard(dashcardId);
-  await user.click(await within(dashcard).findByLabelText(label));
+  await userEvent.click(await within(dashcard).findByLabelText(label));
   return findVisualizerModal();
 }
 
@@ -1124,13 +1110,15 @@ async function findVisualizerModal() {
 function getVisualizerModal() {
   return checkNotNull(
     screen
-      .getByTestId("visualizer-header")
-      .closest<HTMLElement>('[role="dialog"]'),
+      .getAllByRole("dialog")
+      .find(
+        (dialog) => within(dialog).queryByTestId("visualizer-header") != null,
+      ),
   );
 }
 
 async function saveVisualizer(label: "Save" | "Add to dashboard" = "Save") {
-  await user.click(
+  await userEvent.click(
     within(getVisualizerModal()).getByRole("button", { name: label }),
   );
   await waitFor(() =>
@@ -1150,12 +1138,13 @@ async function addDataset(name: string) {
     name: "Add more data",
   });
   if (addMoreDataButton) {
-    await user.click(addMoreDataButton);
+    await userEvent.click(addMoreDataButton);
   }
   const search = within(modal).getByPlaceholderText("Search for something");
   // the picker stays mounted while hidden, so check that users can see it
   expect(search).toBeVisible();
-  setInputValue(search, name);
+  await userEvent.clear(search);
+  await userEvent.type(search, name);
   // The list searches after a debounce and keys its buttons by position. Wait
   // until it shows only the search results, so that the click lands on them.
   const datasetsList = within(modal).getByTestId("datasets-list");
@@ -1173,7 +1162,7 @@ async function addDataset(name: string) {
   const getItem = () => getItemWithText(getItems(), name);
   expect(getItem()).toBeVisible();
   expect(getItem()).toHaveAttribute("aria-pressed", "false");
-  await user.click(getItem());
+  await userEvent.click(getItem());
   await waitFor(() =>
     expect(getItem()).toHaveAttribute("aria-pressed", "true"),
   );
@@ -1239,8 +1228,8 @@ async function clickDashcardTitle(dashcardId: number) {
   await findDashcard(dashcardId);
   const getTitle = () =>
     within(getDashcard(dashcardId)).getByTestId("legend-caption-title");
-  await user.hover(getTitle());
-  await user.click(getTitle());
+  await userEvent.hover(getTitle());
+  await userEvent.click(getTitle());
 }
 
 /** Finds a dashcard by its title once its query results are shown */
@@ -1260,7 +1249,7 @@ async function findDashcardByTitle(title: string) {
 }
 
 async function openVisualizerFromQuestionsSidebar(cardName: string) {
-  await user.click(screen.getByLabelText("Add questions"));
+  await userEvent.click(screen.getByLabelText("Add questions"));
   const sidebar = await screen.findByTestId("add-card-sidebar");
   await within(sidebar).findByRole("menuitem", { name: cardName });
   // each question in the list is followed by its own "Visualize another way" button
@@ -1270,7 +1259,7 @@ async function openVisualizerFromQuestionsSidebar(cardName: string) {
   const visualizeButtons = within(sidebar).getAllByLabelText(
     "Visualize another way",
   );
-  await user.click(
+  await userEvent.click(
     checkNotNull(visualizeButtons.at(questionNames.indexOf(cardName))),
   );
   return findVisualizerModal();
@@ -1342,7 +1331,7 @@ function getPieSlices(container: HTMLElement) {
 
 async function hoverInfoIcon(dashcardId: number) {
   const dashcard = await findDashcard(dashcardId);
-  await user.hover(within(dashcard).getByLabelText("info icon"));
+  await userEvent.hover(within(dashcard).getByLabelText("info icon"));
   return screen.findByRole("tooltip");
 }
 
@@ -1537,7 +1526,7 @@ describe("DashboardApp > visualizer", () => {
 
       // the preview table only renders the cells that fit in its measured size
       mockGetBoundingClientRect({ width: 800, height: 600 });
-      await user.click(
+      await userEvent.click(
         within(modal).getByTestId("visualizer-view-as-table-button"),
       );
       const preview = await screen.findByTestId(
@@ -1546,7 +1535,7 @@ describe("DashboardApp > visualizer", () => {
       expect(
         await within(preview).findByRole("columnheader", { name: /^Count$/ }),
       ).toBeInTheDocument();
-      await user.click(within(preview).getByLabelText("Close"));
+      await userEvent.click(within(preview).getByLabelText("Close"));
       await waitFor(() =>
         expect(
           screen.queryByTestId("visualizer-tabular-preview-modal"),
@@ -1557,7 +1546,7 @@ describe("DashboardApp > visualizer", () => {
         within(modal).getByRole("button", { name: "Save" }),
       ).toBeDisabled();
 
-      await user.keyboard("{Escape}");
+      await userEvent.keyboard("{Escape}");
       await waitFor(() =>
         expect(
           screen.queryByTestId("visualizer-header"),
@@ -1571,13 +1560,13 @@ describe("DashboardApp > visualizer", () => {
         MULTI_SERIES_LINE_DASHCARD.id,
         "Edit visualization",
       );
-      await user.click(within(reopenedModal).getByTestId("bar"));
+      await userEvent.click(within(reopenedModal).getByTestId("bar"));
       expect(
         within(reopenedModal).getByRole("button", { name: "Save" }),
       ).toBeEnabled();
 
       // a changed card asks before it closes
-      await user.keyboard("{Escape}");
+      await userEvent.keyboard("{Escape}");
       expect(
         await screen.findByText("Are you sure you want to leave?"),
       ).toBeInTheDocument();
@@ -1612,7 +1601,7 @@ describe("DashboardApp > visualizer", () => {
       await editDashboard();
 
       let modal = await openVisualizer(lineDashcard.id, "Edit visualization");
-      await user.click(within(modal).getByTestId("pie"));
+      await userEvent.click(within(modal).getByTestId("pie"));
       expect(getWellItems("pie-metric-well")).toEqual(["Count"]);
       expect(getWellItems("pie-dimension-well")).toEqual(["Created At: Month"]);
       await saveVisualizer();
@@ -1626,7 +1615,9 @@ describe("DashboardApp > visualizer", () => {
       expect(getWellItems("pie-metric-well")).toEqual(["Count"]);
 
       const openResetItem = async () => {
-        await user.click(within(modal).getByLabelText("Datasource actions"));
+        await userEvent.click(
+          within(modal).getByLabelText("Datasource actions"),
+        );
         return within(
           await screen.findByTestId("datasource-actions-dropdown"),
         ).getByLabelText("Reset data source");
@@ -1634,7 +1625,7 @@ describe("DashboardApp > visualizer", () => {
 
       const resetItem = await openResetItem();
       expect(resetItem).toBeEnabled();
-      await user.click(resetItem);
+      await userEvent.click(resetItem);
 
       await waitFor(() =>
         expect(
@@ -1663,13 +1654,16 @@ describe("DashboardApp > visualizer", () => {
       );
       const title = within(modal).getByTestId("visualizer-title");
       expect(title).toHaveValue("My chart");
-      setInputValue(title, "Renamed chart");
-      await user.tab();
-      await user.click(within(modal).getByRole("button", { name: "Settings" }));
+      await userEvent.clear(title);
+      await userEvent.type(title, "Renamed chart");
+      await userEvent.tab();
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Settings" }),
+      );
       const description = within(modal).getByTestId("card.description");
       expect(description).toHaveValue("");
-      setInputValue(description, "My description");
-      await user.tab();
+      await userEvent.type(description, "My description");
+      await userEvent.tab();
       await saveVisualizer();
       expect(
         within(getDashcard(MULTI_SERIES_LINE_DASHCARD.id)).getByTestId(
@@ -1684,8 +1678,9 @@ describe("DashboardApp > visualizer", () => {
       );
       const regularTitle = within(modal).getByTestId("visualizer-title");
       expect(regularTitle).toHaveValue(PRODUCTS_BY_CREATED_AT.name);
-      setInputValue(regularTitle, "Another chart");
-      await user.tab();
+      await userEvent.clear(regularTitle);
+      await userEvent.type(regularTitle, "Another chart");
+      await userEvent.tab();
       await saveVisualizer();
       await waitFor(() =>
         expect(
@@ -1701,8 +1696,8 @@ describe("DashboardApp > visualizer", () => {
         PIE_DASHCARD.id,
       ]) {
         modal = await openVisualizer(dashcardId, "Edit visualization");
-        await user.clear(within(modal).getByTestId("visualizer-title"));
-        await user.tab();
+        await userEvent.clear(within(modal).getByTestId("visualizer-title"));
+        await userEvent.tab();
         expect(
           within(modal).getByRole("button", { name: "Save" }),
         ).toBeEnabled();
@@ -1782,7 +1777,7 @@ describe("DashboardApp > visualizer", () => {
       });
 
       const titledDashcard = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
-      await user.click(
+      await userEvent.click(
         await within(titledDashcard).findByTestId("dashcard-menu"),
       );
       let menu = await screen.findByRole("menu");
@@ -1790,22 +1785,24 @@ describe("DashboardApp > visualizer", () => {
       expect(
         within(menu).queryByText("View question(s)"),
       ).not.toBeInTheDocument();
-      await user.keyboard("{Escape}");
+      await userEvent.keyboard("{Escape}");
       await waitFor(() =>
         expect(screen.queryByRole("menu")).not.toBeInTheDocument(),
       );
 
       const untitledDashcard = await findDashcard(PIE_DASHCARD.id);
-      await user.click(
+      await userEvent.click(
         await within(untitledDashcard).findByTestId("dashcard-menu"),
       );
       menu = await screen.findByRole("menu");
       expect(within(menu).getByText("Download results")).toBeInTheDocument();
-      await user.hover(within(menu).getByText("View question(s)"));
+      await userEvent.hover(within(menu).getByText("View question(s)"));
       const questions = await screen.findByTestId(
         "dashcard-menu-open-underlying-question",
       );
-      fireEvent.click(within(questions).getByText(PRODUCTS_BY_CATEGORY.name));
+      await userEvent.click(
+        within(questions).getByText(PRODUCTS_BY_CATEGORY.name),
+      );
 
       await waitFor(() =>
         expect(router.location.pathname).toBe(
@@ -1859,11 +1856,13 @@ describe("DashboardApp > visualizer", () => {
       expect(within(modal).getByTestId("visualizer-title")).toHaveValue(
         "Original Question Title",
       );
-      await user.click(within(modal).getByRole("button", { name: "Settings" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Settings" }),
+      );
       expect(within(modal).getByTestId("card.description")).toHaveValue(
         "Original question description",
       );
-      await user.click(within(modal).getByTestId("bar"));
+      await userEvent.click(within(modal).getByTestId("bar"));
       await saveVisualizer();
       await saveDashboard();
 
@@ -1888,14 +1887,18 @@ describe("DashboardApp > visualizer", () => {
       modal = await openVisualizer(questionDashcard.id, "Edit visualization");
       const title = within(modal).getByTestId("visualizer-title");
       expect(title).toHaveValue("Original Question Title");
-      await user.click(within(modal).getByRole("button", { name: "Settings" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Settings" }),
+      );
       const description = within(modal).getByTestId("card.description");
       expect(description).toHaveValue("Original question description");
 
-      setInputValue(title, "Updated Title");
-      await user.tab();
-      setInputValue(description, "Updated description");
-      await user.tab();
+      await userEvent.clear(title);
+      await userEvent.type(title, "Updated Title");
+      await userEvent.tab();
+      await userEvent.clear(description);
+      await userEvent.type(description, "Updated description");
+      await userEvent.tab();
       await saveVisualizer();
       await saveDashboard();
 
@@ -1950,7 +1953,7 @@ describe("DashboardApp > visualizer", () => {
         );
         await clickDashcardTitle(dashcard.id);
         const menu = await screen.findByTestId("legend-caption-menu");
-        await user.click(within(menu).getByText(menuItem));
+        await userEvent.click(within(menu).getByText(menuItem));
 
         await waitFor(() => expect(router.location.pathname).toBe(path));
       },
@@ -2085,10 +2088,10 @@ describe("DashboardApp > visualizer", () => {
       expect(undoButton).toBeDisabled();
       expect(redoButton).toBeDisabled();
 
-      await user.click(
+      await userEvent.click(
         within(modal).getByRole("button", { name: "Add more data" }),
       );
-      setInputValue(
+      await userEvent.type(
         within(modal).getByPlaceholderText("Search for something"),
         "non-existing",
       );
@@ -2097,11 +2100,13 @@ describe("DashboardApp > visualizer", () => {
       ).toBeInTheDocument();
 
       await addDataset(PRODUCTS_BY_CREATED_AT.name);
-      await user.click(within(modal).getByRole("button", { name: "Done" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Done" }),
+      );
 
       // undo adding a data source
       expect(redoButton).toBeDisabled();
-      await user.click(undoButton);
+      await userEvent.click(undoButton);
       expect(undoButton).toBeDisabled();
       expect(getDataSourceNames(ALL_CARDS.map(({ name }) => name))).toEqual([
         ORDERS_BY_CREATED_AT.name,
@@ -2109,7 +2114,7 @@ describe("DashboardApp > visualizer", () => {
       expect(getWellItems("vertical-well")).toHaveLength(1);
 
       // redo adding a data source
-      await user.click(redoButton);
+      await userEvent.click(redoButton);
       expect(redoButton).toBeDisabled();
       expect(getDataSourceNames(ALL_CARDS.map(({ name }) => name))).toEqual([
         ORDERS_BY_CREATED_AT.name,
@@ -2120,16 +2125,16 @@ describe("DashboardApp > visualizer", () => {
       // remove the Count column of the second data source
       const productsSource = getDataSourceItem(PRODUCTS_BY_CREATED_AT.name);
       const productsCount = getColumnListItem(productsSource, "Count");
-      await user.click(within(productsCount).getByLabelText("Remove"));
+      await userEvent.click(within(productsCount).getByLabelText("Remove"));
       expect(getWellItems("vertical-well")).toEqual(["Count"]);
 
       expect(redoButton).toBeDisabled();
-      await user.click(undoButton);
+      await userEvent.click(undoButton);
       expect(getWellItems("vertical-well")).toEqual([
         "Count",
         `Count (${PRODUCTS_BY_CREATED_AT.name})`,
       ]);
-      await user.click(redoButton);
+      await userEvent.click(redoButton);
       expect(redoButton).toBeDisabled();
       expect(getWellItems("vertical-well")).toEqual(["Count"]);
 
@@ -2137,29 +2142,29 @@ describe("DashboardApp > visualizer", () => {
       const settingsButton = within(modal).getByRole("button", {
         name: "Settings",
       });
-      await user.click(settingsButton);
+      await userEvent.click(settingsButton);
       expect(settingsButton).toHaveAttribute("aria-pressed", "true");
       const canvas = within(modal).getByTestId("visualization-canvas");
       expect(getGoalLine(canvas)).not.toBeInTheDocument();
-      await user.click(
+      await userEvent.click(
         within(within(modal).getByTestId("chartsettings-sidebar")).getByText(
           "Goal line",
         ),
       );
       await waitFor(() => expect(getGoalLine(canvas)).toBeInTheDocument());
 
-      await user.click(undoButton);
+      await userEvent.click(undoButton);
       await waitFor(() => expect(getGoalLine(canvas)).not.toBeInTheDocument());
       // the open settings sidebar isn't part of the history
       expect(settingsButton).toHaveAttribute("aria-pressed", "true");
 
-      await user.click(redoButton);
+      await userEvent.click(redoButton);
       await waitFor(() => expect(getGoalLine(canvas)).toBeInTheDocument());
 
       await saveVisualizer("Add to dashboard");
 
       const dashcard = await findDashcardByTitle(ORDERS_BY_CREATED_AT.name);
-      await user.click(
+      await userEvent.click(
         await within(dashcard).findByLabelText("Edit visualization"),
       );
       const reopenedModal = await findVisualizerModal();
@@ -2235,7 +2240,7 @@ describe("DashboardApp > visualizer", () => {
       const savedDashcard = await findDashcardByTitle(
         ORDERS_BY_CREATED_AT.name,
       );
-      await user.click(
+      await userEvent.click(
         await within(savedDashcard).findByLabelText("Edit visualization"),
       );
       await findVisualizerModal();
@@ -2288,7 +2293,7 @@ describe("DashboardApp > visualizer", () => {
       await editDashboard();
 
       const modal = await openVisualizerFromQuestionsSidebar(STEP_COLUMN.name);
-      await user.click(
+      await userEvent.click(
         within(within(modal).getByTestId("viz-picker-main")).getByTestId(
           "funnel",
         ),
@@ -2299,7 +2304,9 @@ describe("DashboardApp > visualizer", () => {
           .calls("card-query")
           .map(({ url }) => new URL(url).pathname),
       ).toContain(`/api/card/${VIEWS_COLUMN.id}/query`);
-      await user.click(within(modal).getByRole("button", { name: "Done" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Done" }),
+      );
 
       const STEP_ITEMS = [
         "Step",
@@ -2313,7 +2320,7 @@ describe("DashboardApp > visualizer", () => {
       expect(getWellItems("horizontal-well")).toEqual(STEP_ITEMS);
 
       // remove a column in the data manager
-      await user.click(
+      await userEvent.click(
         within(
           getColumnListItem(getDataSourceItem(STEP_COLUMN.name), "Step"),
         ).getByLabelText("Remove"),
@@ -2323,7 +2330,7 @@ describe("DashboardApp > visualizer", () => {
       expect(getWellItems("horizontal-well")).toEqual(["(empty)"]);
 
       // add it back
-      await user.click(
+      await userEvent.click(
         getColumnListItem(getDataSourceItem(STEP_COLUMN.name), "Step"),
       );
       expect(getColumnSelection(STEP_COLUMN.name, "Step")).toBe("true");
@@ -2331,7 +2338,7 @@ describe("DashboardApp > visualizer", () => {
       expect(getWellItems("horizontal-well")).toEqual(STEP_ITEMS);
 
       // remove the metric in its well
-      await user.click(
+      await userEvent.click(
         within(
           within(screen.getByTestId("vertical-well")).getByTestId("well-item"),
         ).getByLabelText("Remove"),
@@ -2348,16 +2355,16 @@ describe("DashboardApp > visualizer", () => {
         ),
         "Step",
       );
-      await user.click(within(dimensionItem).getByLabelText("Remove"));
+      await userEvent.click(within(dimensionItem).getByLabelText("Remove"));
       expect(getColumnSelection(STEP_COLUMN.name, "Step")).toBe("false");
       expect(getWellItems("vertical-well")).toEqual([]);
       expect(getWellItems("horizontal-well")).toEqual([]);
 
       // rebuild the funnel
-      await user.click(
+      await userEvent.click(
         getColumnListItem(getDataSourceItem(STEP_COLUMN.name), "Step"),
       );
-      await user.click(
+      await userEvent.click(
         getColumnListItem(getDataSourceItem(VIEWS_COLUMN.name), "Views"),
       );
       expect(getColumnSelection(STEP_COLUMN.name, "Step")).toBe("true");
@@ -2366,7 +2373,7 @@ describe("DashboardApp > visualizer", () => {
       expect(getWellItems("horizontal-well")).toEqual(STEP_ITEMS);
 
       // remove a data source
-      await user.click(
+      await userEvent.click(
         within(getDataSourceItem(VIEWS_COLUMN.name)).getAllByLabelText(
           "Remove",
         )[0],
@@ -2433,7 +2440,9 @@ describe("DashboardApp > visualizer", () => {
       expect(getWellItems("vertical-well")).toEqual([]);
       expect(getWellItems("horizontal-well")).toEqual(ALL_PAGES);
 
-      await user.click(within(modal).getByRole("button", { name: "Done" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Done" }),
+      );
       for (const name of ALL_PAGES) {
         expect(getColumnSelection(name, "views")).toBe("true");
       }
@@ -2443,7 +2452,7 @@ describe("DashboardApp > visualizer", () => {
           getDataSourceItem(dataSourceName),
           "views",
         );
-        await user.click(
+        await userEvent.click(
           selected ? item : within(item).getByLabelText("Remove"),
         );
       };
@@ -2629,7 +2638,9 @@ describe("DashboardApp > visualizer", () => {
       ).toBeInTheDocument();
       expect(within(dashcard).getByText("1")).toBeInTheDocument();
 
-      await user.click(within(dashcard).getByLabelText("Edit visualization"));
+      await userEvent.click(
+        within(dashcard).getByLabelText("Edit visualization"),
+      );
       await findVisualizerModal();
       await waitFor(() =>
         expect(getDataSourceNames(CARDS.map(({ name }) => name))).toEqual([
@@ -2695,7 +2706,7 @@ describe("DashboardApp > visualizer", () => {
         color: PRODUCTS_LINE_COLOR,
         index: 1,
       });
-      await user.click(
+      await userEvent.click(
         within(await findClickActions()).getByText("See these Products"),
       );
 
@@ -2719,11 +2730,13 @@ describe("DashboardApp > visualizer", () => {
         index: 1,
       });
       const clickActions = await findClickActions();
-      await user.click(within(clickActions).getByText("Break out by…"));
-      await user.click(within(await findClickActions()).getByText("Category"));
+      await userEvent.click(within(clickActions).getByText("Break out by…"));
+      await userEvent.click(
+        within(await findClickActions()).getByText("Category"),
+      );
       const columnPicker = screen.getByTestId("click-actions-popover");
-      await user.click(within(columnPicker).getByText("User"));
-      await user.click(await within(columnPicker).findByText("Source"));
+      await userEvent.click(within(columnPicker).getByText("User"));
+      await userEvent.click(await within(columnPicker).findByText("Source"));
 
       expect(await findDrilledQuestion(router)).toEqual({
         originalCardId: ORDERS_BY_CREATED_AT.id,
@@ -2751,7 +2764,7 @@ describe("DashboardApp > visualizer", () => {
         const dashcard = await findDashcard(MULTI_SERIES_LINE_DASHCARD.id);
 
         const legend = within(dashcard).getByLabelText("Legend");
-        await user.click(within(legend).getByText(name));
+        await userEvent.click(within(legend).getByText(name));
 
         await waitFor(() => expect(router.location.pathname).toBe(path));
       },
@@ -2766,7 +2779,7 @@ describe("DashboardApp > visualizer", () => {
         color: ORDERS_COLOR,
         index: 1,
       });
-      await user.click(
+      await userEvent.click(
         within(await findClickActions()).getByText("See these Orders"),
       );
 
@@ -2789,7 +2802,7 @@ describe("DashboardApp > visualizer", () => {
         color: PRODUCTS_BAR_COLOR,
         index: 2,
       });
-      await user.click(
+      await userEvent.click(
         within(await findClickActions()).getByRole("button", { name: ">" }),
       );
 
@@ -2812,7 +2825,7 @@ describe("DashboardApp > visualizer", () => {
         color: "#F9D45C",
         index: 0,
       });
-      await user.click(
+      await userEvent.click(
         within(await findClickActions()).getByText("See these Products"),
       );
 
@@ -2834,16 +2847,18 @@ describe("DashboardApp > visualizer", () => {
         dashcard.querySelectorAll("polygon"),
       );
 
-      await user.hover(paymentDoneStep);
+      await userEvent.hover(paymentDoneStep);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
         "Payment done page",
       );
 
-      await user.click(paymentDoneStep);
+      await userEvent.click(paymentDoneStep);
       const clickActions = await findClickActions();
       expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
-      await user.click(within(clickActions).getByRole("button", { name: "=" }));
+      await userEvent.click(
+        within(clickActions).getByRole("button", { name: "=" }),
+      );
 
       expect(await findDrilledQuestion(router)).toEqual({
         originalCardId: VIEWS_COLUMN.id,
@@ -2895,17 +2910,19 @@ describe("DashboardApp > visualizer", () => {
         MULTI_SERIES_LINE_DASHCARD.id,
         "Edit visualization",
       );
-      await user.click(within(modal).getByRole("button", { name: "Settings" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Settings" }),
+      );
       const getSidebar = () =>
         within(modal).getByTestId("chartsettings-sidebar");
       const canvas = within(modal).getByTestId("visualization-canvas");
 
       expect(getGoalLine(canvas)).not.toBeInTheDocument();
-      await user.click(within(getSidebar()).getByText("Goal line"));
+      await userEvent.click(within(getSidebar()).getByText("Goal line"));
       await waitFor(() => expect(getGoalLine(canvas)).toBeInTheDocument());
 
       expect(getTrendLines(canvas)).toHaveLength(0);
-      await user.click(within(getSidebar()).getByText("Trend line"));
+      await userEvent.click(within(getSidebar()).getByText("Trend line"));
       await waitFor(() => expect(getTrendLines(canvas)).toHaveLength(2));
 
       expect(
@@ -2919,11 +2936,12 @@ describe("DashboardApp > visualizer", () => {
       const secondSeriesName =
         within(seriesSettings).getAllByTestId("series-name-input")[1];
       expect(secondSeriesName).toHaveValue(PRODUCTS_BY_CREATED_AT.name);
-      setInputValue(secondSeriesName, "Series B");
-      await user.tab();
+      await userEvent.clear(secondSeriesName);
+      await userEvent.type(secondSeriesName, "Series B");
+      await userEvent.tab();
 
       expect(getPathsWithFill(canvas, SERIES_B_COLOR)).toHaveLength(0);
-      await user.click(
+      await userEvent.click(
         within(seriesSettings).getAllByRole("img", {
           name: "chevrondown icon",
         })[1],
@@ -2934,15 +2952,15 @@ describe("DashboardApp > visualizer", () => {
       expect(
         within(displayTypes).getByRole("radio", { name: /line/i }),
       ).toBeChecked();
-      await user.click(
+      await userEvent.click(
         within(displayTypes).getByRole("radio", { name: /bar/i }),
       );
-      await user.click(
+      await userEvent.click(
         within(
           within(seriesSettings).getAllByTestId("color-selector-button")[1],
         ).getByRole("button"),
       );
-      await user.click(
+      await userEvent.click(
         within(await screen.findByTestId("color-selector-popover")).getByRole(
           "button",
           { name: SERIES_B_COLOR },
@@ -2978,15 +2996,15 @@ describe("DashboardApp > visualizer", () => {
         PIE_DASHCARD.id,
         "Edit visualization",
       );
-      await user.click(
+      await userEvent.click(
         within(pieModal).getByRole("button", { name: "Settings" }),
       );
       const pieSidebar = within(pieModal).getByTestId("chartsettings-sidebar");
-      await user.click(within(pieSidebar).getByText("Display"));
+      await userEvent.click(within(pieSidebar).getByText("Display"));
       const getPieChart = () => within(pieModal).getByTestId("chart-container");
       expect(within(getPieChart()).getByText(PIE_TOTAL)).toBeInTheDocument();
       expect(within(getPieChart()).getByText("Total")).toBeInTheDocument();
-      await user.click(within(pieSidebar).getByText("Show total"));
+      await userEvent.click(within(pieSidebar).getByText("Show total"));
       await waitFor(() =>
         expect(
           within(getPieChart()).queryByText("Total"),
@@ -3021,8 +3039,10 @@ describe("DashboardApp > visualizer", () => {
 
       const modal = await openVisualizerFromQuestionsSidebar(PIVOT_TABLE.name);
       await addDataset(ORDERS_BY_CREATED_AT.name);
-      await user.click(within(modal).getByRole("button", { name: "Done" }));
-      await user.click(
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Done" }),
+      );
+      await userEvent.click(
         getColumnListItem(
           getDataSourceItem(ORDERS_BY_CREATED_AT.name),
           "Count",
@@ -3057,7 +3077,7 @@ describe("DashboardApp > visualizer", () => {
       const modal = await openVisualizerFromQuestionsSidebar(
         ORDERS_BY_CREATED_AT_AND_CATEGORY.name,
       );
-      await user.click(
+      await userEvent.click(
         within(within(modal).getByTestId("viz-picker-main")).getByTestId(
           "area",
         ),
@@ -3081,15 +3101,15 @@ describe("DashboardApp > visualizer", () => {
       await setup({ dashcards: [] });
       await editDashboard();
 
-      await user.click(screen.getByLabelText("Add questions"));
+      await userEvent.click(screen.getByLabelText("Add questions"));
       const sidebar = await screen.findByTestId("add-card-sidebar");
-      await user.click(
+      await userEvent.click(
         await within(sidebar).findByRole("menuitem", {
           name: ORDERS_BY_CATEGORY.name,
         }),
       );
       const dashcard = await findDashcardByTitle(ORDERS_BY_CATEGORY.name);
-      await user.click(
+      await userEvent.click(
         await within(dashcard).findByLabelText("Visualize another way"),
       );
       const modal = await findVisualizerModal();
@@ -3109,7 +3129,7 @@ describe("DashboardApp > visualizer", () => {
       );
       const vizPicker = within(modal).getByTestId("viz-picker-main");
 
-      await user.click(within(vizPicker).getByTestId("pie"));
+      await userEvent.click(within(vizPicker).getByTestId("pie"));
       expectColumnSelected(ORDERS_BY_CATEGORY.name, "Count");
       expectColumnSelected(ORDERS_BY_CATEGORY.name, "Product → Category");
       expect(getWellItems("pie-metric-well")).toEqual(["Count"]);
@@ -3123,7 +3143,7 @@ describe("DashboardApp > visualizer", () => {
         ).toBeInTheDocument(),
       );
 
-      await user.click(within(vizPicker).getByTestId("funnel"));
+      await userEvent.click(within(vizPicker).getByTestId("funnel"));
       expectColumnSelected(ORDERS_BY_CATEGORY.name, "Count");
       expectColumnSelected(ORDERS_BY_CATEGORY.name, "Product → Category");
       expect(getWellItems("vertical-well")).toEqual(["Count"]);
@@ -3149,7 +3169,7 @@ describe("DashboardApp > visualizer", () => {
       );
       const vizPicker = within(modal).getByTestId("viz-picker-main");
       const selectDisplay = (display: string) =>
-        user.click(within(vizPicker).getByTestId(display));
+        userEvent.click(within(vizPicker).getByTestId(display));
       const expectCartesianWells = () => {
         expect(getWellItems("horizontal-well")).toEqual(["Country"]);
         expect(getWellItems("vertical-well")).toEqual(["Count"]);
@@ -3170,8 +3190,8 @@ describe("DashboardApp > visualizer", () => {
       await selectDisplay("scatter");
       expectCartesianWells();
 
-      await user.click(within(modal).getByLabelText("Undo"));
-      await user.click(within(modal).getByLabelText("Undo"));
+      await userEvent.click(within(modal).getByLabelText("Undo"));
+      await userEvent.click(within(modal).getByLabelText("Undo"));
       expectCurrentDisplay(modal, "bar");
 
       // cartesian -> pie -> funnel -> scatter
@@ -3199,11 +3219,11 @@ describe("DashboardApp > visualizer", () => {
           expectColumnSelected(PIVOT_TABLE.name, column, isSelected),
         );
       const clickColumn = (column: string) =>
-        user.click(
+        userEvent.click(
           getColumnListItem(getDataSourceItem(PIVOT_TABLE.name), column),
         );
       const removeColumn = (column: string) =>
-        user.click(
+        userEvent.click(
           within(
             getColumnListItem(getDataSourceItem(PIVOT_TABLE.name), column),
           ).getByLabelText("Remove"),
@@ -3341,7 +3361,9 @@ describe("DashboardApp > visualizer", () => {
 
         const modal = await openVisualizerFromQuestionsSidebar(firstCard.name);
         await addDataset(secondCard.name);
-        await user.click(within(modal).getByRole("button", { name: "Done" }));
+        await userEvent.click(
+          within(modal).getByRole("button", { name: "Done" }),
+        );
 
         const secondCount = `Count (${secondCard.name})`;
         expect(getWellItems("vertical-well")).toEqual(["Count", secondCount]);
@@ -3370,7 +3392,7 @@ describe("DashboardApp > visualizer", () => {
         // remove the second count column from the data sources
         const getColumn = (card: Card, column: string) =>
           getColumnListItem(getDataSourceItem(card.name), column);
-        await user.click(
+        await userEvent.click(
           within(getColumn(secondCard, "Count")).getByLabelText("Remove"),
         );
         expectColumnSelected(secondCard.name, "Count", false);
@@ -3381,14 +3403,14 @@ describe("DashboardApp > visualizer", () => {
         ).not.toBeInTheDocument();
 
         // add it back
-        await user.click(getColumn(secondCard, "Count"));
+        await userEvent.click(getColumn(secondCard, "Count"));
         expectColumnSelected(secondCard.name, "Count");
         expect(getWellItems("vertical-well")).toEqual(["Count", secondCount]);
         expect(getLegendItemNames(modal)).toHaveLength(2);
 
         // remove both count columns from the well
         const removeFirstWellItem = (wellTestId: string) =>
-          user.click(
+          userEvent.click(
             within(
               within(screen.getByTestId(wellTestId)).getAllByTestId(
                 "well-item",
@@ -3413,16 +3435,16 @@ describe("DashboardApp > visualizer", () => {
         ).not.toBeInTheDocument();
 
         // add all columns back
-        await user.click(getColumn(firstCard, "Count"));
-        await user.click(getColumn(firstCard, firstDimension));
-        await user.click(getColumn(secondCard, "Count"));
-        await user.click(getColumn(secondCard, secondDimension));
+        await userEvent.click(getColumn(firstCard, "Count"));
+        await userEvent.click(getColumn(firstCard, firstDimension));
+        await userEvent.click(getColumn(secondCard, "Count"));
+        await userEvent.click(getColumn(secondCard, secondDimension));
         expect(getWellItems("vertical-well")).toEqual(["Count", secondCount]);
         expect(getWellItems("horizontal-well")).toEqual(dimensionWellItems);
         expect(getLegendItemNames(modal)).toHaveLength(2);
 
         // remove the second data source
-        await user.click(
+        await userEvent.click(
           within(getDataSourceItem(secondCard.name)).getAllByLabelText(
             "Remove",
           )[0],
@@ -3472,7 +3494,9 @@ describe("DashboardApp > visualizer", () => {
       await editDashboard();
       const modal = await openVisualizer(dashcard.id, "Visualize another way");
       expect(getLegendItemNames(modal)).toEqual(enabledSeries);
-      await user.click(within(modal).getByRole("button", { name: "Settings" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Settings" }),
+      );
       expect(
         within(modal)
           .getAllByTestId("series-name-input")
@@ -3832,7 +3856,7 @@ describe("DashboardApp > visualizer", () => {
         triggered_from: "question-list",
       });
 
-      await user.click(
+      await userEvent.click(
         within(modal).getByRole("button", { name: "Add more data" }),
       );
       await expectNewEvent(visualizerEvent("visualizer_add_more_data_clicked"));
@@ -3857,7 +3881,7 @@ describe("DashboardApp > visualizer", () => {
         expect(getProductsItem()).toHaveAttribute("aria-pressed", "true"),
       );
       expect(getProductsItem()).toBeVisible();
-      await user.click(getProductsItem());
+      await userEvent.click(getProductsItem());
       await waitFor(() =>
         expect(getProductsItem()).toHaveAttribute("aria-pressed", "false"),
       );
@@ -3868,7 +3892,9 @@ describe("DashboardApp > visualizer", () => {
         ),
       );
 
-      await user.click(within(modal).getByRole("button", { name: "Done" }));
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Done" }),
+      );
       await expectNewEvent(visualizerEvent("visualizer_show_columns_clicked"));
 
       const ordersCount = () =>
@@ -3876,22 +3902,24 @@ describe("DashboardApp > visualizer", () => {
           getDataSourceItem(ORDERS_BY_CREATED_AT.name),
           "Count",
         );
-      await user.click(within(ordersCount()).getByLabelText("Remove"));
+      await userEvent.click(within(ordersCount()).getByLabelText("Remove"));
       await expectNewEvent(
         visualizerEvent("visualizer_data_changed", "visualizer_column_removed"),
       );
       expect(getWellItems("vertical-well")).toEqual([]);
 
-      await user.click(ordersCount());
+      await userEvent.click(ordersCount());
       await expectNewEvent(
         visualizerEvent("visualizer_data_changed", "visualizer_column_added"),
       );
       expect(getWellItems("vertical-well")).toEqual(["Count"]);
 
-      await user.click(within(modal).getByTestId("visualizer-settings-button"));
+      await userEvent.click(
+        within(modal).getByTestId("visualizer-settings-button"),
+      );
       await expectNewEvent(visualizerEvent("visualizer_settings_clicked"));
 
-      await user.click(
+      await userEvent.click(
         within(within(modal).getByTestId("viz-picker-main")).getByTestId(
           "area",
         ),
@@ -3907,16 +3935,16 @@ describe("DashboardApp > visualizer", () => {
       await expectNewEvent(visualizerEvent("visualizer_save_clicked"));
 
       const newDashcard = await findDashcardByTitle(ORDERS_BY_CREATED_AT.name);
-      await user.click(
+      await userEvent.click(
         await within(newDashcard).findByLabelText("Edit visualization"),
       );
       modal = await findVisualizerModal();
 
-      await user.click(
+      await userEvent.click(
         within(modal).getByTestId("visualizer-view-as-table-button"),
       );
       await expectNewEvent(visualizerEvent("visualizer_view_as_table_clicked"));
-      await user.click(
+      await userEvent.click(
         within(
           await screen.findByTestId("visualizer-tabular-preview-modal"),
         ).getByLabelText("Close"),
@@ -3927,7 +3955,7 @@ describe("DashboardApp > visualizer", () => {
         ).not.toBeInTheDocument(),
       );
 
-      await user.click(
+      await userEvent.click(
         within(within(modal).getByTestId("viz-picker-main")).getByTestId("bar"),
       );
       await expectNewEvent(
@@ -3938,7 +3966,7 @@ describe("DashboardApp > visualizer", () => {
       );
 
       const openDataSourceActions = async () => {
-        await user.click(
+        await userEvent.click(
           within(getDataSourceItem(ORDERS_BY_CREATED_AT.name)).getByLabelText(
             "Datasource actions",
           ),
@@ -3946,7 +3974,7 @@ describe("DashboardApp > visualizer", () => {
         return screen.findByTestId("datasource-actions-dropdown");
       };
 
-      await user.click(
+      await userEvent.click(
         within(await openDataSourceActions()).getByLabelText(
           "Reset data source",
         ),
@@ -3965,7 +3993,7 @@ describe("DashboardApp > visualizer", () => {
         ).toBeChecked(),
       );
 
-      await user.click(
+      await userEvent.click(
         within(await openDataSourceActions()).getByLabelText(
           "Remove data source",
         ),
@@ -3984,7 +4012,9 @@ describe("DashboardApp > visualizer", () => {
         ).toHaveLength(0),
       );
 
-      await user.click(within(modal).getByTestId("visualizer-close-button"));
+      await userEvent.click(
+        within(modal).getByTestId("visualizer-close-button"),
+      );
       await expectNewEvent(visualizerEvent("visualizer_close_clicked"));
     });
   });

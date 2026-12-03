@@ -1,6 +1,4 @@
-import userEvent, {
-  PointerEventsCheckLevel,
-} from "@testing-library/user-event";
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
@@ -73,9 +71,7 @@ import { TEST_COLLECTION, TEST_DB, setup } from "./test-utils";
 
 registerVisualizations();
 
-const user = userEvent.setup({
-  pointerEventsCheck: PointerEventsCheckLevel.Never,
-});
+const user = userEvent.setup();
 
 async function pasteIntoInput(input: HTMLElement, value: string) {
   await user.click(input);

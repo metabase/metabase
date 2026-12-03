@@ -76,9 +76,7 @@ describe("ExpressionWidget > completion", () => {
     )
       .getAllByRole("option")
       .find((element) => element.textContent === "Created At");
-    await userEvent.hover(
-      within(checkNotNull(option)).getByLabelText("More info"),
-    );
+    await user.hover(within(checkNotNull(option)).getByLabelText("More info"));
 
     expect(
       await screen.findByText("The timestamp the order was created"),

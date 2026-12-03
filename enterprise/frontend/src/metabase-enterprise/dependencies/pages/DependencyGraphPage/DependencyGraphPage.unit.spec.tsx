@@ -1,6 +1,4 @@
-import userEvent, {
-  PointerEventsCheckLevel,
-} from "@testing-library/user-event";
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
@@ -817,7 +815,6 @@ describe("DependencyGraphPage", () => {
       try {
         const fakeUser = userEvent.setup({
           advanceTimers: jest.advanceTimersByTime,
-          pointerEventsCheck: PointerEventsCheckLevel.Never,
         });
         const input = screen.getByPlaceholderText(
           "Pick an item to see its dependencies",

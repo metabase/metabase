@@ -17,9 +17,7 @@ import {
 } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent } from "@testing-library/react";
-import userEvent, {
-  PointerEventsCheckLevel,
-} from "@testing-library/user-event";
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import _ from "underscore";
 
@@ -46,7 +44,6 @@ const COMPLETION_SETTLE_MS = 150;
 
 export let user = userEvent.setup({
   advanceTimers: jest.advanceTimersByTime,
-  pointerEventsCheck: PointerEventsCheckLevel.Never,
 });
 
 let debounceSpy: jest.SpyInstance | undefined;
@@ -121,33 +118,54 @@ export async function setup({
   });
   usingFakeTimers = true;
   // underscore's debounce captures native Date.now at module load, so it ignores
-  // Jest fake timers unless replaced with a timer-only debounce while faked.
+  // Jest fake timers unless replaced with a timer-based implementation while faked.
   debounceSpy = jest.spyOn(_, "debounce").mockImplementation(((
-    func: (...args: unknown[]) => unknown,
+    func: (this: unknown, ...args: unknown[]) => unknown,
     wait = 0,
+    immediate = false,
   ) => {
     let timeout: ReturnType<typeof setTimeout> | null = null;
-    const debounced = (...args: unknown[]) => {
+    let lastArgs: unknown[] | null = null;
+    let lastContext: unknown;
+    let result: unknown;
+
+    const debounced = function (this: unknown, ...args: unknown[]) {
+      lastContext = this;
+      lastArgs = args;
+      const callNow = immediate && timeout === null;
       if (timeout !== null) {
         clearTimeout(timeout);
       }
       timeout = setTimeout(() => {
         timeout = null;
-        func(...args);
+        if (!immediate && lastArgs !== null) {
+          const invokeArgs = lastArgs;
+          const invokeContext = lastContext;
+          lastArgs = null;
+          lastContext = undefined;
+          result = func.apply(invokeContext, invokeArgs);
+        }
       }, wait);
+      if (callNow) {
+        result = func.apply(lastContext, lastArgs);
+        lastArgs = null;
+        lastContext = undefined;
+      }
+      return result;
     };
     debounced.cancel = () => {
       if (timeout !== null) {
         clearTimeout(timeout);
         timeout = null;
       }
+      lastArgs = null;
+      lastContext = undefined;
     };
     return debounced;
-    // Mock matches underscore's debounce runtime contract for fake-timer tests
+    // Preserves underscore's debounce(func, wait, immediate) and .cancel() contract for fake-timer tests
   }) as typeof _.debounce);
   user = userEvent.setup({
     advanceTimers: jest.advanceTimersByTime,
-    pointerEventsCheck: PointerEventsCheckLevel.Never,
   });
 
   const availableColumns =
