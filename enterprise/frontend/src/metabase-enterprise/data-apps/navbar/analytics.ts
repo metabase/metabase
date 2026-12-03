@@ -1,6 +1,6 @@
 import { trackSimpleEvent } from "metabase/analytics";
 
-type DataAppGuideNavLocation = "nav-item" | "nav-heading";
+export type DataAppGuideNavLocation = "nav-item" | "nav-heading";
 
 export function trackDataAppGuideOpened(
   triggeredFrom: DataAppGuideNavLocation,

@@ -6,7 +6,11 @@ import { createMockUser } from "metabase-types/api/mocks";
 
 import { getRoutes } from "./routes";
 
-function setup({ isAdmin }: { isAdmin: boolean }) {
+type SetupOpts = {
+  isAdmin: boolean;
+};
+
+function setup({ isAdmin }: SetupOpts) {
   return renderWithProviders(
     <>
       {getRoutes(IsAdmin)}

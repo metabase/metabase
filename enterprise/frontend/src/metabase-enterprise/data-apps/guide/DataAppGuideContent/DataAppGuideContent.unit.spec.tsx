@@ -11,12 +11,16 @@ const SITE_URL = "https://mb.example.com/metabase";
 const DOCS_LINK_NAME = "Getting started with data apps";
 
 type SetupOpts = {
+  siteUrl?: string;
   showMetabaseLinks?: boolean;
 };
 
-function setup({ showMetabaseLinks = true }: SetupOpts = {}) {
+function setup({
+  siteUrl = SITE_URL,
+  showMetabaseLinks = true,
+}: SetupOpts = {}) {
   const settings = mockSettings({
-    "site-url": SITE_URL,
+    "site-url": siteUrl,
     "show-metabase-links": showMetabaseLinks,
     "token-features": createMockTokenFeatures({ whitelabel: true }),
   });
@@ -37,9 +41,21 @@ describe("DataAppGuideContent", () => {
     setup();
 
     expect(
-      screen.getByText(new RegExp(`mb auth login --url ${SITE_URL}$`)),
+      screen.getByText(
+        `npm install -g @metabase/cli mb auth login --url ${SITE_URL}`,
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText(`${SITE_URL}/apps/<app-slug>`)).toBeInTheDocument();
+  });
+
+  it("uses the address in the browser when the site URL is not set", () => {
+    setup({ siteUrl: "" });
+
+    expect(
+      screen.getByText(
+        `npm install -g @metabase/cli mb auth login --url ${window.location.origin}`,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("links to the getting started docs", () => {

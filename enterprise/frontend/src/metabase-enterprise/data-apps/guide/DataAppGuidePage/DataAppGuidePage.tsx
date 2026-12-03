@@ -11,7 +11,7 @@ export function DataAppGuidePage() {
 
   return (
     <Box mih="100%" bg="background_page-primary" px="xl" pt="xxl" pb="6rem">
-      <Stack gap="md" maw={592} mx="auto">
+      <Stack gap="md" maw="37rem" mx="auto">
         <Title order={1} fz="1.75rem">
           {getDataAppGuideTitle()}
         </Title>

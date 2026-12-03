@@ -1,7 +1,6 @@
 import { jt, t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
-import CS from "metabase/css/core/index.css";
 import * as Urls from "metabase/urls";
 
 import { Snippet } from "../Snippet";
@@ -45,7 +44,7 @@ export function SetupSection() {
           {jt`In ${(
             <Link
               key="remote-sync"
-              className={CS.link}
+              variant="brand"
               to={Urls.remoteSyncSettings()}
             >
               {t`Remote sync`}

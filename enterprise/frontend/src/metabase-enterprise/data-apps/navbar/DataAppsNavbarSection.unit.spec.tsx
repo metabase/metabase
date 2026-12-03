@@ -1,15 +1,12 @@
-import { QueryStatus } from "@reduxjs/toolkit/query";
 import userEvent from "@testing-library/user-event";
 
-import { setupListDataAppsEndpoint } from "__support__/server-mocks";
-import { createMockSettingsState, createMockState } from "__support__/state";
 import {
-  act,
-  renderWithProviders,
-  screen,
-  waitFor,
-  within,
-} from "__support__/ui";
+  setupListDataAppsEndpoint,
+  setupListDataAppsEndpointWithError,
+} from "__support__/server-mocks";
+import { createMockSettingsState, createMockState } from "__support__/state";
+import { act, renderWithProviders, screen, within } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
 import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
 import type { DataApp, Settings } from "metabase-types/api";
@@ -20,20 +17,31 @@ import { DataAppsNavbarSection } from "./DataAppsNavbarSection";
 const GUIDE_TITLE = "How to build a data app";
 
 type SetupOpts = {
-  apps: DataApp[];
+  apps?: DataApp[];
+  hasListError?: boolean;
   isAdmin?: boolean;
   settings?: Partial<Settings>;
   responseDelay?: number;
 };
 
-function setup({ apps, isAdmin = false, settings, responseDelay }: SetupOpts) {
-  setupListDataAppsEndpoint(apps, responseDelay);
+function setup({
+  apps = [],
+  hasListError = false,
+  isAdmin = false,
+  settings,
+  responseDelay,
+}: SetupOpts) {
+  if (hasListError) {
+    setupListDataAppsEndpointWithError();
+  } else {
+    setupListDataAppsEndpoint(apps, responseDelay);
+  }
   const onItemSelect = jest.fn<void, []>();
   // metabase/analytics is mocked for every test in frontend/test/__support__/mocks.js
   const trackSimpleEvent = jest.mocked(Analytics.trackSimpleEvent);
   trackSimpleEvent.mockClear();
 
-  const { router, store } = renderWithProviders(
+  const { router } = renderWithProviders(
     <Route
       path="*"
       element={<DataAppsNavbarSection onItemSelect={onItemSelect} />}
@@ -47,24 +55,14 @@ function setup({ apps, isAdmin = false, settings, responseDelay }: SetupOpts) {
     },
   );
 
-  return { onItemSelect, router, store, trackSimpleEvent };
-}
-
-function hasLoadedDataApps(store: ReturnType<typeof setup>["store"]) {
-  return Object.values(store.getState()["metabase-api"].queries).some(
-    (query) =>
-      query?.endpointName === "listDataApps" &&
-      query.status === QueryStatus.fulfilled,
-  );
+  return { onItemSelect, router, trackSimpleEvent };
 }
 
 describe("DataAppsNavbarSection", () => {
   it("does not show the section to a non-admin when there are no data apps", async () => {
-    const { store } = setup({ apps: [] });
+    setup({ apps: [] });
 
-    await waitFor(() => {
-      expect(hasLoadedDataApps(store)).toBe(true);
-    });
+    await waitForRequestsToSettle();
 
     expect(
       screen.queryByRole("heading", { name: "Data apps" }),
@@ -139,14 +137,15 @@ describe("DataAppsNavbarSection", () => {
   });
 
   it.each([
-    { scenario: "there are no data apps", apps: [] },
+    { scenario: "there are no data apps", opts: { apps: [] } },
     {
       scenario: "no data app can be opened",
-      apps: [createMockDataApp({ enabled: false })],
+      opts: { apps: [createMockDataApp({ enabled: false })] },
     },
-  ])("shows a Guide item to an admin when $scenario", async ({ apps }) => {
+    { scenario: "the data apps fail to load", opts: { hasListError: true } },
+  ])("shows a Guide item to an admin when $scenario", async ({ opts }) => {
     const { onItemSelect, router, trackSimpleEvent } = setup({
-      apps,
+      ...opts,
       isAdmin: true,
     });
 

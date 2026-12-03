@@ -1,7 +1,6 @@
 import { c, jt, t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
-import CS from "metabase/css/core/index.css";
 import * as Urls from "metabase/urls";
 
 import { GuideParagraph, GuideSection, GuideStep } from "./GuideText";
@@ -14,7 +13,7 @@ export function ShareSection() {
           {jt`At first, only admins can open the app. To share the app, go to ${(
             <Link
               key="data-apps"
-              className={CS.link}
+              variant="brand"
               to={Urls.dataStudioDataApps()}
             >
               {t`Data apps`}

@@ -19,7 +19,10 @@ import { isDataAppOpenable } from "../utils";
 
 import { DataAppGuideHeadingLink } from "./DataAppGuideHeadingLink";
 import S from "./DataAppsNavbarSection.module.css";
-import { trackDataAppGuideOpened } from "./analytics";
+import {
+  type DataAppGuideNavLocation,
+  trackDataAppGuideOpened,
+} from "./analytics";
 
 export function DataAppsNavbarSection({
   onItemSelect,
@@ -28,11 +31,11 @@ export function DataAppsNavbarSection({
 }) {
   const isAdmin = useSelector(getUserIsAdmin);
   const { pathname } = useLocation();
-  const { data: allDataApps } = useListDataAppsQuery();
-  const dataApps = allDataApps?.filter(isDataAppOpenable);
+  const { data: allDataApps = [], isLoading } = useListDataAppsQuery();
+  const dataApps = allDataApps.filter(isDataAppOpenable);
   const getCrossOriginHref = useCrossOriginDataAppHref();
 
-  if (!dataApps) {
+  if (isLoading) {
     return null;
   }
 
@@ -45,13 +48,8 @@ export function DataAppsNavbarSection({
   const hasGuideHeadingLink = isAdmin && hasDataApps;
   const isGuideOpen = matchPath(Urls.dataAppsGuide(), pathname) !== null;
 
-  const handleGuideItemClick = () => {
-    trackDataAppGuideOpened("nav-item");
-    onItemSelect();
-  };
-
-  const handleGuideHeadingLinkClick = () => {
-    trackDataAppGuideOpened("nav-heading");
+  const handleGuideOpen = (location: DataAppGuideNavLocation) => {
+    trackDataAppGuideOpened(location);
     onItemSelect();
   };
 
@@ -61,7 +59,7 @@ export function DataAppsNavbarSection({
         {hasGuideHeadingLink && (
           <DataAppGuideHeadingLink
             className={S.guideHeadingLink}
-            onClick={handleGuideHeadingLinkClick}
+            onClick={() => handleGuideOpen("nav-heading")}
           />
         )}
         <CollapseSection
@@ -92,7 +90,7 @@ export function DataAppsNavbarSection({
               icon="book_open"
               url={Urls.dataAppsGuide()}
               isSelected={isGuideOpen}
-              onClick={handleGuideItemClick}
+              onClick={() => handleGuideOpen("nav-item")}
             >
               {t`Guide`}
             </SidebarLink>
