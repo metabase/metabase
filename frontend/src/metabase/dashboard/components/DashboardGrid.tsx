@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
-import type { ComponentType, ForwardedRef } from "react";
+import type { ComponentType, ForwardedRef, MouseEvent } from "react";
 import { Component, forwardRef } from "react";
 import type { ConnectedProps } from "react-redux";
 import { t } from "ttag";
@@ -113,6 +113,8 @@ interface DashboardGridInnerState {
     /** PROTOTYPE: a question dropped on the card, to combine with it */
     combineQuestion?: DraggedQuestion;
   };
+  /** PROTOTYPE: see `closeRequestCount` of the visualization editor */
+  editorCloseRequestCount: number;
 }
 
 /** Props from the previous render to use for comparison in getDerivedStateFromProps */
@@ -121,6 +123,9 @@ type LastProps = {
   isEditing: boolean;
   selectedTabId: DashboardTabId | null;
 };
+
+// Every width is a desktop width
+const EDITING_GRID_BREAKPOINTS = { desktop: 0, mobile: -1 };
 
 const mapStateToProps = (state: State) => ({
   dashcards: getDashcards(state),
@@ -215,6 +220,7 @@ class DashboardGridInner extends Component<
       ),
       replaceCardModalDashCard: null,
       isDragging: false,
+      editorCloseRequestCount: 0,
       _lastProps: {
         dashboard: props.dashboard,
         isEditing: props.isEditing,
@@ -579,6 +585,20 @@ class DashboardGridInner extends Component<
     }
   };
 
+  // PROTOTYPE: a click on the dashboard's empty space deselects the card
+  // whose editor is open
+  onGridClick = (event: MouseEvent) => {
+    if (
+      this.state.visualizerModalStatus &&
+      event.target instanceof Element &&
+      !event.target.closest("[data-dashcard-id]")
+    ) {
+      this.setState(({ editorCloseRequestCount }) => ({
+        editorCloseRequestCount: editorCloseRequestCount + 1,
+      }));
+    }
+  };
+
   onCombineFailed = (reason: string) => {
     const name = this.state.visualizerModalStatus?.combineQuestion?.name;
     this.props.addUndo({
@@ -607,6 +627,7 @@ class DashboardGridInner extends Component<
         dashcardId={visualizerModalStatus.dashcardId}
         anchor={visualizerModalStatus.anchor}
         combineCardId={visualizerModalStatus.combineQuestion?.cardId}
+        closeRequestCount={this.state.editorCloseRequestCount}
         onCombineFailed={this.onCombineFailed}
         onSave={this.onVisualizerModalSave}
         onClose={this.onVisualizerModalClose}
@@ -684,13 +705,19 @@ class DashboardGridInner extends Component<
         className={cx({
           [DashboardS.DashEditing]: this.isEditingLayout,
           [SelectionS.root]: this.props.isClickToEdit && this.isEditingLayout,
-          [DashboardS.Mobile]: width < GRID_BREAKPOINTS.mobile,
+          [DashboardS.Mobile]:
+            !this.isEditingLayout && width < GRID_BREAKPOINTS.mobile,
           // we use this class to hide a dashcard actions
           // panel during dragging
           [DashCardS.DashboardCardRootDragging]: this.state.isDragging,
         })}
         layouts={layouts}
-        breakpoints={GRID_BREAKPOINTS}
+        // PROTOTYPE: in edit mode the grid keeps its desktop layout when the
+        // sidebars make it narrow. Going to the mobile layout and back moves
+        // the cards around.
+        breakpoints={
+          this.isEditingLayout ? EDITING_GRID_BREAKPOINTS : GRID_BREAKPOINTS
+        }
         cols={GRID_COLUMNS}
         width={width}
         margin={GRID_MARGINS}
@@ -725,6 +752,7 @@ class DashboardGridInner extends Component<
           className,
         )}
         ref={forwardedRef}
+        onClick={this.onGridClick}
         data-testid="dashboard-grid"
         style={{
           "--dashboard-fixed-width": FIXED_WIDTH,
@@ -737,7 +765,7 @@ class DashboardGridInner extends Component<
             width={width}
             rowHeight={this.getRowHeight()}
             layout={this.state.layouts.desktop}
-            isEnabled={this.isEditingLayout && width >= GRID_BREAKPOINTS.mobile}
+            isEnabled={this.isEditingLayout}
             onAddCard={this.onDropQuestionOnGrid}
             onCombine={this.onDropQuestionOnCard}
           >

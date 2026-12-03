@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useUnmount } from "react-use";
 import { match } from "ts-pattern";
 import { t } from "ttag";
@@ -82,6 +82,12 @@ interface VisualizationEditorModalProps {
   combineCardId?: CardId;
   /** PROTOTYPE: the question in `combineCardId` can't be added to the chart */
   onCombineFailed?: (message: string) => void;
+  /**
+   * PROTOTYPE: goes up by one each time the dashboard asks the editor to
+   * close, for example after a click on its empty space. The editor closes as
+   * with its own close button, so it asks first when there are changes.
+   */
+  closeRequestCount?: number;
   onSave: (visualization: VisualizerVizDefinition) => void;
   onClose: () => void;
 }
@@ -98,6 +104,7 @@ export function VisualizationEditorModal({
   anchor,
   combineCardId,
   onCombineFailed,
+  closeRequestCount = 0,
   onSave,
   onClose,
 }: VisualizationEditorModalProps) {
@@ -173,6 +180,14 @@ export function VisualizationEditorModal({
     },
     [askConfirmation, isDirty],
   );
+
+  const lastCloseRequestCount = useRef(closeRequestCount);
+  useEffect(() => {
+    if (closeRequestCount !== lastCloseRequestCount.current) {
+      lastCloseRequestCount.current = closeRequestCount;
+      confirmClose(onClose);
+    }
+  }, [closeRequestCount, confirmClose, onClose]);
 
   // The popover has no Save button: closing it keeps the changes.
   const handleDismissPopover = () => {

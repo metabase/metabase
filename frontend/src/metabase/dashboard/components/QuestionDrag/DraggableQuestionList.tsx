@@ -6,17 +6,24 @@ import { t } from "ttag";
 import { useSearchQuery } from "metabase/api";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import {
+  ActionIcon,
   Box,
   Card,
   Center,
   Ellipsified,
+  Flex,
   Icon,
   Input,
   Loader,
   Text,
   TextInput,
+  Tooltip,
   UnstyledButton,
 } from "metabase/ui";
+import {
+  type EditorSeriesStatus,
+  useOpenEditorSeries,
+} from "metabase/visualizer/components/VisualizationEditor/use-open-editor-series";
 import { getIconForVisualizationType } from "metabase/viz-core";
 import type {
   CardDisplayType,
@@ -91,9 +98,11 @@ function getSections(results: SearchResult[]): QuestionSection[] {
 export function DraggableQuestionList({
   dashboardId,
   onAdd,
+  onClose,
 }: {
   dashboardId: DashboardId | undefined;
   onAdd: (cardId: CardId) => void;
+  onClose: () => void;
 }) {
   const [searchText, setSearchText] = useState("");
   const debouncedSearch = useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS);
@@ -121,6 +130,24 @@ export function DraggableQuestionList({
     [data, dashboardId],
   );
 
+  // While a card's visualization editor is open, a click adds the question to
+  // that card's chart as a series, instead of adding a card.
+  const cardIds = useMemo(
+    () =>
+      sections.flatMap((section) => section.items.map((item) => item.cardId)),
+    [sections],
+  );
+  const editor = useOpenEditorSeries(cardIds);
+  const getItemStatus = (cardId: CardId): EditorSeriesStatus | undefined =>
+    editor.isOpen ? editor.getStatus(cardId) : undefined;
+  const handleItemClick = (cardId: CardId) => {
+    if (!editor.isOpen) {
+      onAdd(cardId);
+    } else if (editor.getStatus(cardId).state === "can-add") {
+      editor.addSeries(cardId);
+    }
+  };
+
   const toggleSection = (key: string) => {
     setCollapsedKeys((currentKeys) => {
       const nextKeys = new Set(currentKeys);
@@ -141,6 +168,18 @@ export function DraggableQuestionList({
       p="md"
       data-testid="draggable-question-list"
     >
+      {/* the same top bar as the visualization editor's card */}
+      <Flex className={S.listHeader}>
+        <Text className={S.listTitle}>{t`Add questions`}</Text>
+        <ActionIcon
+          className={S.listClose}
+          variant="subtle"
+          aria-label={t`Close`}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </ActionIcon>
+      </Flex>
       <TextInput
         className={S.searchField}
         classNames={{ input: S.searchInput, section: S.searchFieldSection }}
@@ -167,6 +206,14 @@ export function DraggableQuestionList({
           }
         }}
       />
+      {/* when no question fits, the tooltip of each one says why */}
+      {editor.isOpen && !editor.blockedReason && (
+        <Text className={S.editorNote} size="sm" c="text-secondary">
+          {editor.title
+            ? t`Click a question to add it to “${editor.title}”.`
+            : t`Click a question to add it to the selected chart.`}
+        </Text>
+      )}
       <Box className={S.listScroll}>
         {isFetching && !data ? (
           <Center className={S.listLoader}>
@@ -187,7 +234,8 @@ export function DraggableQuestionList({
                   key={item.cardId}
                   item={item}
                   searchText={searchText}
-                  onAdd={onAdd}
+                  status={getItemStatus(item.cardId)}
+                  onClick={handleItemClick}
                 />
               ))}
             </CollapsibleSection>
@@ -243,12 +291,17 @@ function CollapsibleSection({
 function QuestionListItem({
   item,
   searchText,
-  onAdd,
+  status,
+  onClick,
 }: {
   item: QuestionItem;
   searchText: string;
-  onAdd: (cardId: CardId) => void;
+  /** If the question can be added to the chart in the open editor */
+  status: EditorSeriesStatus | undefined;
+  onClick: (cardId: CardId) => void;
 }) {
+  // a question that can't go into the open chart can't be picked or dragged
+  const isDisabled = status != null && status.state !== "can-add";
   const data: DraggedQuestion = {
     kind: "question",
     cardId: item.cardId,
@@ -258,27 +311,38 @@ function QuestionListItem({
   const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `question:${item.cardId}`,
     data,
+    disabled: isDisabled,
   });
 
   return (
-    <li>
-      <UnstyledButton
-        ref={setNodeRef}
-        className={cx(S.item, { [S.isDragging]: isDragging })}
-        aria-label={item.name}
-        {...listeners}
-        onClick={() => onAdd(item.cardId)}
-      >
-        <Icon
-          className={S.itemIcon}
-          name={item.icon}
-          c="text-secondary"
-          aria-hidden
-        />
-        <MatchedLabel label={item.name} searchText={searchText} />
-        <Icon name="grabber" className={S.grabber} aria-hidden />
-      </UnstyledButton>
-    </li>
+    <Tooltip
+      label={status?.state === "blocked" ? status.reason : undefined}
+      disabled={status?.state !== "blocked"}
+      position="left"
+    >
+      <li>
+        <UnstyledButton
+          ref={setNodeRef}
+          className={cx(S.item, {
+            [S.isDragging]: isDragging,
+            [S.isDisabled]: isDisabled,
+          })}
+          aria-label={item.name}
+          aria-disabled={isDisabled}
+          {...listeners}
+          onClick={() => onClick(item.cardId)}
+        >
+          <Icon
+            className={S.itemIcon}
+            name={item.icon}
+            c="text-secondary"
+            aria-hidden
+          />
+          <MatchedLabel label={item.name} searchText={searchText} />
+          <Icon name="grabber" className={S.grabber} aria-hidden />
+        </UnstyledButton>
+      </li>
+    </Tooltip>
   );
 }
 

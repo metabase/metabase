@@ -6,8 +6,10 @@
  */
 
 /*
- * The docked panel. It is as tall as the dashboard's body and scrolls on its
- * own. Change its width in SidebarEditor.tsx (SIDEBAR_WIDTH).
+ * The docked panel: a card on a grey panel, in the style of the question list
+ * of the "Add questions" sidebar (the dashboard gives the grey panel). It is as
+ * tall as the dashboard's body and scrolls on its own. Change its width in
+ * SidebarEditor.tsx (SIDEBAR_WIDTH).
  */
 .Sidebar {
   display: flex;
@@ -15,8 +17,9 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  border-left: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-lg);
   background-color: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-xs_outline);
 }
 
 /*

@@ -142,12 +142,13 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
             </FullWidthContainer>
           </Box>
 
-          <DashboardSidebars />
-          {/* PROTOTYPE: where the "Sidebar" version of the visualization editor docks */}
+          {/* PROTOTYPE: where the "Sidebar" version of the visualization
+              editor docks, to the left of the "Add questions" sidebar */}
           <Box
             id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
             className={S.VisualizationEditorSidebarSlot}
           />
+          <DashboardSidebars />
         </Flex>
       </QuestionDndProvider>
 

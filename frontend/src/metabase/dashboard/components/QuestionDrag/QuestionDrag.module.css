@@ -21,6 +21,34 @@
   min-height: 0;
 }
 
+/*
+ * The title bar at the top of the card, like the visualization editor's
+ * ("Card", Save, close): it spans the card's width, over the card's padding.
+ */
+.listHeader {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  margin: calc(-1 * var(--mantine-spacing-md))
+    calc(-1 * var(--mantine-spacing-md)) var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+.listTitle {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* As tall as the editor's Save button (32px) */
+.listClose {
+  width: 2rem;
+  height: 2rem;
+  color: var(--mb-color-text-primary);
+}
+
 .searchField {
   flex-shrink: 0;
   margin-bottom: var(--mantine-spacing-xs);
@@ -59,6 +87,26 @@
   min-height: 0;
   overflow-y: auto;
   margin-inline: calc(-1 * var(--list-gutter));
+}
+
+/* What a click does while a card's editor is open */
+.editorNote {
+  flex: none;
+  margin-bottom: var(--mantine-spacing-sm);
+}
+
+/* A question that can't be added to the chart in the open editor */
+.item.isDisabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+
+  &:hover {
+    background-color: transparent;
+  }
+
+  & .grabber {
+    display: none;
+  }
 }
 
 /* The loader in the middle of the list */

@@ -9,7 +9,7 @@ import { DraggableQuestionList } from "../QuestionDrag/DraggableQuestionList";
 import S from "../QuestionDrag/QuestionDrag.module.css";
 
 export function AddCardSidebar() {
-  const { dashboard, selectedTabId, addCardToDashboard } =
+  const { dashboard, selectedTabId, addCardToDashboard, closeSidebar } =
     useDashboardContext();
 
   const handleAddCard = useCallback(
@@ -31,6 +31,7 @@ export function AddCardSidebar() {
         <DraggableQuestionList
           dashboardId={dashboard?.id}
           onAdd={handleAddCard}
+          onClose={closeSidebar}
         />
       </Box>
     </Sidebar>
