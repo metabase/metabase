@@ -1,5 +1,5 @@
-(ns metabase-enterprise.dependencies.models.serialized-entity
-  "The SerializedEntity model: the YAML each row remote sync syncs serializes to, which the serialized entity job
+(ns metabase-enterprise.dependencies.models.remote-sync-object
+  "The RemoteSyncObject model: the YAML each row remote sync syncs serializes to, which the remote sync object job
   exports again once a write marks it stale."
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
@@ -13,65 +13,65 @@
 
 (set! *warn-on-reflection* true)
 
-(methodical/defmethod t2/table-name :model/SerializedEntity [_model] :serialized_entity)
+(methodical/defmethod t2/table-name :model/RemoteSyncObject [_model] :remote_sync_object)
 
-(derive :model/SerializedEntity :metabase/model)
-(derive :model/SerializedEntity :hook/worktree-id)
+(derive :model/RemoteSyncObject :metabase/model)
+(derive :model/RemoteSyncObject :hook/worktree-id)
 
 (def current-version
-  "The version of the export that a SerializedEntity must have been exported by to be current: the running Metabase
+  "The version of the export that a RemoteSyncObject must have been exported by to be current: the running Metabase
   version, and outside production also the time this namespace loaded, since there the export code changes without it."
   (cond-> config/mb-version-string
     (not config/is-prod?) (str " " (System/currentTimeMillis))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn take-pending-serialized-entities! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` rows of `model` that remote sync syncs whose SerializedEntity is missing, counts a write or was
+(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` rows of `model` that remote sync syncs whose RemoteSyncObject is missing, counts a write or was
   exported by another version, outdated ones last, with the `stale` count the job clears afterwards."
   [model      :- :keyword
    batch-size :- ms/PositiveInt]
-  (dependencies.db/take-pending-serialized-entities! model batch-size current-version))
+  (dependencies.db/take-pending-remote-sync-objects! model batch-size current-version))
 
-(mu/defn store-serialized-entities!
+(mu/defn store-remote-sync-objects!
   "Store what the job exported of the rows of `model`, `id->columns`, clearing the `stale` count `id->stale` gives each
   row unless a write raised it."
   [model       :- :keyword
    id->columns :- [:map-of ms/PositiveInt :map]
    id->stale   :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]]
-  (dependencies.db/store-serialized-entities! model id->columns id->stale current-version))
+  (dependencies.db/store-remote-sync-objects! model id->columns id->stale current-version))
 
-(mu/defn record-serialized-entity-failure! :- :boolean
+(mu/defn record-remote-sync-object-failure! :- :boolean
   "Record that the job failed to export the row of `model` with `id`, giving up on it until a write changes it once it
   failed `max-failures` times in a row, returning whether it gave up."
   [model        :- :keyword
    id           :- ms/PositiveInt
    max-failures :- ms/PositiveInt]
-  (dependencies.db/record-serialized-entity-failure! model id max-failures))
+  (dependencies.db/record-remote-sync-object-failure! model id max-failures))
 
-(mu/defn delete-serialized-entities!
-  "Delete the SerializedEntities of the rows of `model` with `ids`."
+(mu/defn delete-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of `model` with `ids`."
   [model :- :keyword
    ids   :- [:sequential ms/PositiveInt]]
-  (dependencies.db/delete-serialized-entities! model ids)
+  (dependencies.db/delete-remote-sync-objects! model ids)
   nil)
 
-(mu/defn delete-unexported-serialized-entities!
-  "Delete the SerializedEntities of the rows of the models that are not among `models`."
+(mu/defn delete-unexported-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of the models that are not among `models`."
   [models :- [:sequential :keyword]]
-  (dependencies.db/delete-unexported-serialized-entities! models))
+  (dependencies.db/delete-unexported-remote-sync-objects! models))
 
-(mu/defn mark-serialized-entities-stale!
-  "Mark the SerializedEntities of the rows `model->ids` stale, so the job exports them again."
+(mu/defn mark-remote-sync-objects-stale!
+  "Mark the RemoteSyncObjects of the rows `model->ids` stale, so the job exports them again."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
-  (dependencies.db/mark-serialized-entities-stale! model->ids))
+  (dependencies.db/mark-remote-sync-objects-stale! model->ids))
 
-(mu/defn mark-all-serialized-entities-stale!
-  "Mark every SerializedEntity stale, so the job exports every row again."
+(mu/defn mark-all-remote-sync-objects-stale!
+  "Mark every RemoteSyncObject stale, so the job exports every row again."
   []
-  (dependencies.db/mark-all-serialized-entities-stale!))
+  (dependencies.db/mark-all-remote-sync-objects-stale!))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
-(defmethod app-db-copy/spec :model/SerializedEntity [_model]
+(defmethod app-db-copy/spec :model/RemoteSyncObject [_model]
   {:skip? true})

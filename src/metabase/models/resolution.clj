@@ -134,6 +134,7 @@
     :model/QueryField                        metabase.queries.models.query-field
     :model/QueryTable                        metabase.queries.models.query-table
     :model/RecentViews                       metabase.activity-feed.models.recent-views
+    :model/RemoteSyncObject                  metabase-enterprise.dependencies.models.remote-sync-object
     :model/RemoteSyncTask                    metabase-enterprise.remote-sync.models.remote-sync-task
     :model/RemoteSyncWorktree                metabase-enterprise.remote-sync.models.remote-sync-worktree
     :model/RemoteSyncWorktreeUser            metabase-enterprise.remote-sync.models.remote-sync-worktree-user
@@ -141,7 +142,6 @@
     :model/ResultMetadataStatus              metabase-enterprise.dependencies.models.result-metadata-status
     :model/Revision                          metabase.revisions.models.revision
     :model/SearchIndexMetadata               metabase.search.models.search-index-metadata
-    :model/SerializedEntity                  metabase-enterprise.dependencies.models.serialized-entity
     :model/Secret                            metabase.secrets.models.secret
     :model/SecurityAdvisory                  metabase-enterprise.security-center.models.security-advisory
     :model/Segment                           metabase.segments.models.segment

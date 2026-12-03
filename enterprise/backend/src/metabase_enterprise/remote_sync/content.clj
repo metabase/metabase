@@ -8,7 +8,8 @@
   file."
   (:require
    [clojure.string :as str]
-   [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
+   [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
+   [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
@@ -61,10 +62,10 @@
 
 (defn- synced-documents
   "The `[key document]` of each of the synced rows of `model`, keyed by their identity columns, with the blob ids
-  [[serialized-entities/serialized-entities]] gives them."
+  [[deps.remote-sync-object/remote-sync-objects]] gives them."
   [model]
   (let [pk   (first (t2/primary-keys model))
-        rows (serialized-entities/serialized-entities model (serialization/identity-columns model))]
+        rows (deps.remote-sync-object/remote-sync-objects model (serialization/identity-columns model))]
     (mapv (fn [k {:keys [row] :as doc}]
             [k (assoc doc :row [model (get row pk)])])
           (serialization/row-keys model (mapv :row rows))
@@ -73,7 +74,7 @@
 (defn local-documents
   "The documents of the synced rows, unloaded and without the paths of their files (see [[assoc-paths]])."
   []
-  (serialized-entities/drain!)
+  (task.remote-sync-object/drain!)
   (serialization/with-export-transaction
     (into {} (mapcat synced-documents) (remote-sync/exported-models))))
 
@@ -84,12 +85,12 @@
                        (seq resources) (assoc :serdes/resources resources))))
 
 (defn- app-db-contents
-  "The `{:yaml :resources}` of the documents of the app DB `docs` by their `:row`, read from their SerializedEntities
+  "The `{:yaml :resources}` of the documents of the app DB `docs` by their `:row`, read from their RemoteSyncObjects
   a model at a time."
   [docs]
   (into {}
         (mapcat (fn [[model model-docs]]
-                  (for [[id contents] (serialized-entities/serialized-contents
+                  (for [[id contents] (deps.remote-sync-object/remote-sync-object-contents
                                        model
                                        (into {} (map (fn [{[_ id] :row :as doc}]
                                                        [id (select-keys doc [:blob-id :resource-blob-ids])]))
@@ -111,7 +112,7 @@
 
 (defn load-documents
   "`docs` with the documents of the keys `ks` loaded: given their `:yaml`, `:resources` and `:entity`, read a model at
-  a time from the SerializedEntities of the rows of those of the app DB, and at once from `repo` for those of a tree."
+  a time from the RemoteSyncObjects of the rows of those of the app DB, and at once from `repo` for those of a tree."
   [repo docs ks]
   (let [pending (into [] (keep #(when-let [doc (get docs %)] (when-not (:entity doc) [% doc]))) (distinct ks))
         unread  (into [] (comp (map second) (remove :yaml)) pending)

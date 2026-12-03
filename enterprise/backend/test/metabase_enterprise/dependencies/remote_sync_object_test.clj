@@ -1,14 +1,13 @@
-(ns ^:synchronized metabase-enterprise.dependencies.serialization-test
+(ns ^:synchronized metabase-enterprise.dependencies.remote-sync-object-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
    [environ.core :as env]
    [metabase-enterprise.dependencies.db :as dependencies.db]
-   [metabase-enterprise.dependencies.models.serialized-entity :as models.serialized-entity]
-   [metabase-enterprise.dependencies.serialization :as deps.serialization]
-   [metabase-enterprise.dependencies.serialized-entities :as serialized-entities]
+   [metabase-enterprise.dependencies.models.remote-sync-object :as models.remote-sync-object]
+   [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
-   [metabase-enterprise.dependencies.task.serialization :as task.serialization]
+   [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
@@ -31,10 +30,10 @@
 (use-fixtures :once (fixtures/initialize :db))
 
 (defn- stored-yaml!
-  "The YAML the SerializedEntity of the row of `model` with `id` holds after the jobs drain."
+  "The YAML the RemoteSyncObject of the row of `model` with `id` holds after the jobs drain."
   [model id]
-  (serialized-entities/drain!)
-  (t2/select-one-fn :yaml :model/SerializedEntity :entity_type (name model) :entity_id id))
+  (task.remote-sync-object/drain!)
+  (t2/select-one-fn :yaml :model/RemoteSyncObject :entity_type (name model) :entity_id id))
 
 (deftest writes-reach-stored-yaml-test
   (mt/with-premium-features #{:remote-sync}
@@ -57,9 +56,9 @@
       (testing "email of user that exports refer to reaches YAML with daily refresh"
         (user/update-users! [{:id (:id creator) :email "renamed@example.com"}])
         (is (not (str/includes? (stored-yaml! :model/Card (:id question)) "renamed@example.com")))
-        (#'task.serialization/refresh!)
+        (#'task.remote-sync-object/refresh!)
         (is (str/includes? (stored-yaml! :model/Card (:id question)) "renamed@example.com")))
-      (testing "row that is no longer synced loses its SerializedEntity"
+      (testing "row that is no longer synced loses its RemoteSyncObject"
         (mt/with-temp [:model/Collection unsynced {:name "Unsynced" :location "/"}]
           (card/update-cards! [{:id (:id question) :collection_id (:id unsynced)}])
           (is (nil? (stored-yaml! :model/Card (:id question)))))))))
@@ -94,12 +93,12 @@
                    :model/Collection unsynced {:name "Unsynced" :location "/"}
                    :model/Card       question {:name "Question" :collection_id (:id synced)}
                    :model/Card       other    {:name "Other" :collection_id (:id unsynced)}]
-      (t2/delete! :model/SerializedEntity :entity_type "Card" :entity_id [:in [(:id question) (:id other)]])
+      (t2/delete! :model/RemoteSyncObject :entity_type "Card" :entity_id [:in [(:id question) (:id other)]])
       (card/update-cards! [{:id (:id question) :name "Renamed question"}
                            {:id (:id other) :name "Renamed other"}])
       (is (=? {:stale pos-int? :yaml nil}
-              (t2/select-one :model/SerializedEntity :entity_type "Card" :entity_id (:id question))))
-      (is (not (t2/exists? :model/SerializedEntity :entity_type "Card" :entity_id (:id other)))))))
+              (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
+      (is (not (t2/exists? :model/RemoteSyncObject :entity_type "Card" :entity_id (:id other)))))))
 
 (deftest pinning-card-marks-dashboards-it-shifts-test
   (mt/with-premium-features #{:remote-sync}
@@ -159,29 +158,29 @@
     (mt/with-temp [:model/Collection synced  {:name "Synced" :is_remote_synced true :location "/"}
                    :model/Card       refused {:name "Refused" :collection_id (:id synced)}
                    :model/Card       stored  {:name "Stored" :collection_id (:id synced)}]
-      (serialized-entities/drain!)
+      (task.remote-sync-object/drain!)
       (card/update-cards! [{:id (:id refused) :name "Refused again"} {:id (:id stored) :name "Stored again"}])
-      (let [store! (mt/original-fn #'models.serialized-entity/store-serialized-entities!)]
-        (mt/with-dynamic-fn-redefs [models.serialized-entity/store-serialized-entities!
+      (let [store! (mt/original-fn #'models.remote-sync-object/store-remote-sync-objects!)]
+        (mt/with-dynamic-fn-redefs [models.remote-sync-object/store-remote-sync-objects!
                                     (fn [model id->columns id->stale]
                                       (when (contains? id->columns (:id refused))
                                         (throw (ex-info "Packet too large" {})))
                                       (store! model id->columns id->stale))]
-          (serialized-entities/drain!)))
+          (task.remote-sync-object/drain!)))
       (is (=? {:terminal true :stale pos-int?}
-              (t2/select-one :model/SerializedEntity :entity_type "Card" :entity_id (:id refused))))
+              (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id refused))))
       (is (str/includes? (stored-yaml! :model/Card (:id stored)) "Stored again")))))
 
-(deftest store-batches-bound-size-test
-  (let [store-batches (var-get #'dependencies.db/store-batches)
-        max-chars     (var-get #'dependencies.db/store-partition-chars)
-        max-ids       (var-get #'dependencies.db/store-partition-size)
+(deftest remote-sync-object-store-batches-bound-size-test
+  (let [remote-sync-object-store-batches (var-get #'dependencies.db/remote-sync-object-store-batches)
+        max-chars     (var-get #'dependencies.db/remote-sync-object-store-partition-chars)
+        max-ids       (var-get #'dependencies.db/remote-sync-object-store-partition-size)
         id->update    {1 {:yaml "a"} 2 {:yaml "b" :resources (apply str (repeat max-chars "x"))} 3 {:yaml "c"}}]
     (testing "entity whose resources fill batch gets one of its own"
-      (is (= [[1] [2] [3]] (store-batches [1 2 3] id->update))))
-    (testing "small entities share batches of at most store-partition-size"
+      (is (= [[1] [2] [3]] (remote-sync-object-store-batches [1 2 3] id->update))))
+    (testing "small entities share batches of at most remote-sync-object-store-partition-size"
       (is (= [(range 1 (inc max-ids)) [(inc max-ids)]]
-             (store-batches (range 1 (+ 2 max-ids)) (constantly {:yaml "a"})))))))
+             (remote-sync-object-store-batches (range 1 (+ 2 max-ids)) (constantly {:yaml "a"})))))))
 
 (deftest database-rename-marks-rows-of-every-worktree-test
   (mt/with-premium-features #{:remote-sync}
@@ -189,45 +188,45 @@
                    :model/RemoteSyncWorktree {worktree :id} {:branch "other" :is_default false :creator_id (mt/user->id :rasta)}]
       (let [stale (fn [worktree-id]
                     (mdb/with-worktree-scope worktree-id
-                      (t2/select-one-fn :stale :model/SerializedEntity :entity_type "Card" :entity_id 999999)))]
+                      (t2/select-one-fn :stale :model/RemoteSyncObject :entity_type "Card" :entity_id 999999)))]
         (try
           (doseq [worktree-id [1 worktree]]
             (mdb/with-worktree-scope worktree-id
-              (t2/insert! :model/SerializedEntity {:entity_type "Card" :entity_id 999999 :stale 0 :yaml "name: x"
+              (t2/insert! :model/RemoteSyncObject {:entity_type "Card" :entity_id 999999 :stale 0 :yaml "name: x"
                                                    :blob_id "0" :version "x"})))
           (database/update-databases! [{:id (:id database) :name "After"}])
           (is (= [1 1] (mapv stale [1 worktree])))
           (finally
             (mdb/with-all-worktrees-scope
-              (t2/delete! :model/SerializedEntity :entity_type "Card" :entity_id 999999))))))))
+              (t2/delete! :model/RemoteSyncObject :entity_type "Card" :entity_id 999999))))))))
 
 (deftest write-during-export-keeps-row-stale-test
   (mt/with-premium-features #{:remote-sync}
     (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
                    :model/Card       question {:name "Question" :collection_id (:id synced)}]
-      (serialized-entities/drain!)
+      (task.remote-sync-object/drain!)
       (card/update-cards! [{:id (:id question) :name "First"}])
-      (let [serialized-rows (mt/original-fn #'dependencies.db/serialized-rows)]
-        (mt/with-dynamic-fn-redefs [dependencies.db/serialized-rows
+      (let [remote-sync-object-export-rows (mt/original-fn #'dependencies.db/remote-sync-object-export-rows)]
+        (mt/with-dynamic-fn-redefs [dependencies.db/remote-sync-object-export-rows
                                     (fn [model ids]
-                                      (let [rows (serialized-rows model ids)]
+                                      (let [rows (remote-sync-object-export-rows model ids)]
                                         (card/update-cards! [{:id (:id question) :name "Second"}])
                                         rows))]
-          (deps.serialization/export-serialized-entities! 100)))
+          (deps.remote-sync-object/export-remote-sync-objects! 100)))
       (testing "export that a write overtakes keeps the row stale, so the next export stores the write"
-        (is (pos? (t2/select-one-fn :stale :model/SerializedEntity :entity_type "Card" :entity_id (:id question))))
+        (is (pos? (t2/select-one-fn :stale :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
         (is (str/includes? (stored-yaml! :model/Card (:id question)) "name: Second"))))))
 
 (deftest failing-export-gives-up-until-write-test
   (mt/with-premium-features #{:remote-sync}
     (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
                    :model/Card       question {:name "Question" :collection_id (:id synced)}]
-      (serialized-entities/drain!)
+      (task.remote-sync-object/drain!)
       (card/update-cards! [{:id (:id question) :name "Renamed"}])
-      (let [status #(t2/select-one [:model/SerializedEntity :fail_count :terminal]
+      (let [status #(t2/select-one [:model/RemoteSyncObject :fail_count :terminal]
                                    :entity_type "Card" :entity_id (:id question))]
         (mt/with-dynamic-fn-redefs [serialization/export-batch (fn [_model rows] (mapv (fn [_] (ex-info "boom" {})) rows))]
-          (dotimes [_ 5] (deps.serialization/export-serialized-entities! 100))
+          (dotimes [_ 5] (deps.remote-sync-object/export-remote-sync-objects! 100))
           (testing "export that keeps failing is given up"
             (is (=? {:terminal true} (status)))))
         (testing "write tries it again"
@@ -235,14 +234,14 @@
           (is (=? {:fail_count 0 :terminal false} (status)))
           (is (str/includes? (stored-yaml! :model/Card (:id question)) "name: Renamed again")))))))
 
-(deftest serialized-entities-exports-rows-job-left-test
+(deftest remote-sync-objects-exports-rows-job-left-test
   (mt/with-premium-features #{:remote-sync}
     (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
                    :model/Card       question {:name "Question" :collection_id (:id synced)}]
-      (with-redefs [env/env (assoc env/env :mb-dependency-serialization-batch-size "0")]
-        (serialized-entities/drain!)
+      (with-redefs [env/env (assoc env/env :mb-dependency-remote-sync-object-batch-size "0")]
+        (task.remote-sync-object/drain!)
         (testing "row the disabled job did not export is exported in place"
-          (is (nil? (t2/select-one :model/SerializedEntity :entity_type "Card" :entity_id (:id question))))
+          (is (nil? (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
           (is (str/includes? (some #(when (= (:id question) (:id (:row %))) (:yaml %))
-                                   (serialized-entities/serialized-entities :model/Card []))
+                                   (deps.remote-sync-object/remote-sync-objects :model/Card []))
                              "name: Question")))))))

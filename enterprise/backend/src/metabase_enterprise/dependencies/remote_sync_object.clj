@@ -1,10 +1,10 @@
-(ns metabase-enterprise.dependencies.serialization
-  "Keeps the SerializedEntity of each row remote sync syncs current: a write marks stale the rows whose YAML it changes,
-  and the serialized entity job exports them again."
+(ns metabase-enterprise.dependencies.remote-sync-object
+  "Keeps the RemoteSyncObject of each row remote sync syncs current: a write marks stale the rows whose YAML it changes,
+  and the remote sync object job exports them again."
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
-   [metabase-enterprise.dependencies.models.serialized-entity :as models.serialized-entity]
+   [metabase-enterprise.dependencies.models.remote-sync-object :as models.remote-sync-object]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase.dependencies.core :as dependencies]
    [metabase.remote-sync.core :as remote-sync]
@@ -22,7 +22,7 @@
 ;;; ------------------------------------------------- Exporting ----------------------------------------------------
 
 (defn- stored-columns
-  "The columns the SerializedEntity of the exported `entity` stores: its YAML, the JSON of its resources by path, nil
+  "The columns the RemoteSyncObject of the exported `entity` stores: its YAML, the JSON of its resources by path, nil
   for each one its YAML names but it lacks, the JSON of their git blob ids, and the git blob id of its YAML."
   [entity]
   (let [yaml      (serialization/entity-yaml entity)
@@ -55,7 +55,7 @@
   [model id ^Exception e]
   (dependencies.db/throw-unless-app-db-reachable! e)
   (log/warnf "Failed to serialize %s %s: %s" (name model) id (ex-message e))
-  (when (models.serialized-entity/record-serialized-entity-failure! model id (deps.settings/dependency-max-failures))
+  (when (models.remote-sync-object/record-remote-sync-object-failure! model id (deps.settings/dependency-max-failures))
     (log/warnf "Giving up on serializing %s %s until it changes" (name model) id)))
 
 (defn- store!
@@ -63,22 +63,22 @@
   when that fails, counting the failure of each row the app DB refuses."
   [model columns stale]
   (try
-    (models.serialized-entity/store-serialized-entities! model columns stale)
+    (models.remote-sync-object/store-remote-sync-objects! model columns stale)
     (catch Exception _
       (doseq [[id row-columns] columns]
         (try
-          (models.serialized-entity/store-serialized-entities! model {id row-columns} stale)
+          (models.remote-sync-object/store-remote-sync-objects! model {id row-columns} stale)
           (catch Exception e
             (record-failure! model id e)))))))
 
 (defn- export-model!
-  "Export up to `batch-size` pending rows of `model`, after deleting the SerializedEntities of the rows it no longer
+  "Export up to `batch-size` pending rows of `model`, after deleting the RemoteSyncObjects of the rows it no longer
   syncs, returning how many it took."
   [model batch-size]
-  (let [unsynced (dependencies.db/unsynced-serialized-entity-ids model batch-size)
-        statuses (models.serialized-entity/take-pending-serialized-entities! model batch-size)]
+  (let [unsynced (dependencies.db/unsynced-remote-sync-object-ids model batch-size)
+        statuses (models.remote-sync-object/take-pending-remote-sync-objects! model batch-size)]
     (when (seq unsynced)
-      (models.serialized-entity/delete-serialized-entities! model unsynced))
+      (models.remote-sync-object/delete-remote-sync-objects! model unsynced))
     (when (seq statuses)
       (let [stale   (into {} (map (juxt :entity_id :stale)) statuses)
             columns (into {}
@@ -86,18 +86,18 @@
                                   (if (instance? Exception x)
                                     (record-failure! model id x)
                                     [id x])))
-                          (export-columns model (dependencies.db/serialized-rows model (vec (keys stale)))))]
+                          (export-columns model (dependencies.db/remote-sync-object-export-rows model (vec (keys stale)))))]
         (when (seq columns)
           (store! model columns stale))))
     (+ (count unsynced) (count statuses))))
 
-(mu/defn export-serialized-entities! :- ms/IntGreaterThanOrEqualToZero
-  "Export up to `batch-size` rows remote sync syncs whose SerializedEntity counts a write, is missing or was exported by
+(mu/defn export-remote-sync-objects! :- ms/IntGreaterThanOrEqualToZero
+  "Export up to `batch-size` rows remote sync syncs whose RemoteSyncObject counts a write, is missing or was exported by
   another version, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, and
-  delete the SerializedEntities of the rows it no longer syncs, returning how many rows it took."
+  delete the RemoteSyncObjects of the rows it no longer syncs, returning how many rows it took."
   [batch-size :- ms/PositiveInt]
   (let [models (remote-sync/exported-models)]
-    (models.serialized-entity/delete-unexported-serialized-entities! models)
+    (models.remote-sync-object/delete-unexported-remote-sync-objects! models)
     (reduce (fn [taken model]
               (if (< taken batch-size)
                 (+ taken (export-model! model (- batch-size taken)))
@@ -106,7 +106,7 @@
             models)))
 
 (defn- decode-paths
-  "The map by path the JSON `json` of a SerializedEntity holds, empty for nil."
+  "The map by path the JSON `json` of a RemoteSyncObject holds, empty for nil."
   [json]
   (or (some-> json json/decode) {}))
 
@@ -116,7 +116,7 @@
    [:yaml      :string]
    [:resources [:map-of :string [:maybe :string]]]])
 
-(mu/defn serialized-entities :- [:sequential [:map {:closed true}
+(mu/defn remote-sync-objects :- [:sequential [:map {:closed true}
                                               [:row               :map]
                                               [:blob-id           :string]
                                               [:resource-blob-ids [:map-of :string [:maybe :string]]]
@@ -124,14 +124,14 @@
                                               [:resources         {:optional true} [:map-of :string [:maybe :string]]]]]
   "The `{:row :blob-id :resource-blob-ids}` of each row of `model` that remote sync syncs, in primary key order: the row
   with its primary key and `columns`, and the git blob ids of its YAML and of its resources by path, nil for a missing
-  one, from its current SerializedEntity, or else from an export here, which also gives `:yaml` and `:resources`."
+  one, from its current RemoteSyncObject, or else from an export here, which also gives `:yaml` and `:resources`."
   [model   :- :keyword
    columns :- [:sequential :keyword]]
   (let [pk       (first (t2/primary-keys model))
-        rows     (dependencies.db/synced-serialized-entities model columns models.serialized-entity/current-version)
+        rows     (dependencies.db/synced-remote-sync-objects model columns models.remote-sync-object/current-version)
         missing  (into [] (comp (remove :serialized_blob_id) (map #(get % pk))) rows)
         exported (when (seq missing)
-                   (update-vals (export-columns model (dependencies.db/serialized-rows model missing))
+                   (update-vals (export-columns model (dependencies.db/remote-sync-object-export-rows model missing))
                                 #(if (instance? Exception %) (throw %) %)))]
     (mapv (fn [row]
             (let [entity-row (dissoc row :serialized_blob_id :serialized_resource_blob_ids)]
@@ -147,19 +147,19 @@
           rows)))
 
 (defn changed-exception?
-  "Whether `e` is the exception [[serialized-contents]] throws when a row changed since its blob ids were read."
+  "Whether `e` is the exception [[remote-sync-object-contents]] throws when a row changed since its blob ids were read."
   [e]
   (boolean (::changed (ex-data e))))
 
-(mu/defn serialized-contents :- [:map-of ms/PositiveInt Contents]
-  "The `{:yaml :resources}` of the rows of `model` by id, read from their SerializedEntities; when a SerializedEntity is
+(mu/defn remote-sync-object-contents :- [:map-of ms/PositiveInt Contents]
+  "The `{:yaml :resources}` of the rows of `model` by id, read from their RemoteSyncObjects; when a RemoteSyncObject is
   gone or no longer has the `{:blob-id :resource-blob-ids}` that `id->blob-ids` gives it, as after the job exported it
   again, it throws an exception that [[changed-exception?]] recognizes."
   [model        :- :keyword
    id->blob-ids :- [:map-of ms/PositiveInt [:map {:closed true}
                                             [:blob-id           :string]
                                             [:resource-blob-ids [:map-of :string [:maybe :string]]]]]]
-  (let [rows (u/index-by :entity_id (dependencies.db/serialized-entity-contents model (vec (keys id->blob-ids))))]
+  (let [rows (u/index-by :entity_id (dependencies.db/remote-sync-object-contents model (vec (keys id->blob-ids))))]
     (into {}
           (map (fn [[id blob-ids]]
                  (let [row (get rows id)]
@@ -174,7 +174,7 @@
 ;;; -------------------------------------------------- Marking -----------------------------------------------------
 
 (def ^:private reference-columns
-  "The columns that exports refer to a row by, by model, whose change marks every SerializedEntity stale: the rows that
+  "The columns that exports refer to a row by, by model, whose change marks every RemoteSyncObject stale: the rows that
   refer to a Database are not in the dependency graph, and a User's email changes no YAML until the daily refresh."
   {:model/Database #{:name}})
 
@@ -229,7 +229,7 @@
              events)))
 
 (defn- marks-all?
-  "Whether the row `event` changes a name that exports refer to, which makes every SerializedEntity stale."
+  "Whether the row `event` changes a name that exports refer to, which makes every RemoteSyncObject stale."
   [{:keys [model operation] :as event}]
   (when-let [columns (reference-columns model)]
     (or (= :delete operation)
@@ -250,13 +250,13 @@
                (merge-with into owners (into {} own)))))))
 
 (mu/defn mark-events!
-  "Mark stale the SerializedEntities whose YAML the row `events`, those [[marked-events]] keeps, change, including
+  "Mark stale the RemoteSyncObjects whose YAML the row `events`, those [[marked-events]] keeps, change, including
   those whose own or child rows refer to the deleted rows, which the app DB deletes or changes with them, and those
   that depend on a deleted or renamed row in the dependency graph, with a number of statements that does not grow
   with the events."
   [events :- [:sequential :map]]
   (if (some marks-all? events)
-    (models.serialized-entity/mark-all-serialized-entities-stale!)
+    (models.remote-sync-object/mark-all-remote-sync-objects-stale!)
     (let [parents     (child-parents)
           fks         (fk-columns parents)
           exported    (set (remote-sync/exported-models))
@@ -274,7 +274,7 @@
           deleted     (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
           fk-rows     (for [[model ids]        deleted
                             [referrer column] (fks model)
-                            id                (dependencies.db/referencing-ids referrer column (vec ids))]
+                            id                (dependencies.db/remote-sync-object-referencing-ids referrer column (vec ids))]
                         [referrer id])
           models      (into exported (keys parents))
           type->model (dependencies/type->model)
@@ -285,4 +285,4 @@
                           [model id]))
           rows        (u/group-by first second conj #{} (concat (mapcat own events) fk-rows dependents))]
       (when (seq rows)
-        (models.serialized-entity/mark-serialized-entities-stale! (owner-ids parents rows))))))
+        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids parents rows))))))

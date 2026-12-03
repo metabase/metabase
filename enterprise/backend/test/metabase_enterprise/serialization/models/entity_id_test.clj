@@ -126,6 +126,7 @@
     :model/QueryTable
     :model/RecentViews
     :model/ReplacementRun
+    :model/RemoteSyncObject
     :model/RemoteSyncTask
     :model/RemoteSyncWorktree
     :model/RemoteSyncWorktreeUser
@@ -133,7 +134,6 @@
     :model/Revision
     :model/SemanticSearchTokenTracking
     :model/SearchIndexMetadata
-    :model/SerializedEntity
     ;; Workspace remappings are runtime-only; they redirect QP queries against canonical
     ;; tables to workspace-isolated copies. They aren't portable across instances and
     ;; aren't included in serdes export/import.
