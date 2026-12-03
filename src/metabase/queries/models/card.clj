@@ -3068,7 +3068,7 @@
    :details        queries.audit/details
    :same?          {:result_metadata queries.revisions/same-result-metadata?}
    :topics         {:create :card-create
-                    :update queries.audit/update-topic
+                    :update :card-update
                     :delete :card-delete}
    :moments        [{:topic :card-public-link-created, :when queries.audit/public-link-created?}
                     {:topic :card-public-link-deleted, :when queries.audit/public-link-deleted?}]})

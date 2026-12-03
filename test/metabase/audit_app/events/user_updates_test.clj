@@ -1,7 +1,6 @@
 (ns metabase.audit-app.events.user-updates-test
   "A user's update of an audited model records an audit row whatever column it changes, as every endpoint's event did
-  before the events came from the models, except an update of only bookkeeping columns and the direct archive of a
-  Card."
+  before the events came from the models, except an update of only bookkeeping columns."
   (:require
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
@@ -59,13 +58,15 @@
         (is (= #{[:card-update "Card" card-1] [:card-update "Card" card-2]}
                (set (topics-since before))))))))
 
-(deftest card-archive-and-restore-record-nothing-test
+(deftest card-archive-and-restore-record-update-test
   (mt/with-premium-features #{:audit-app}
     (mt/with-temp [:model/Card {card-id :id} {:name "Archive me"}]
       (let [before (max-id)]
         (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived true})
         (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:archived false})
-        (is (= [] (rows-since before)))))))
+        (is (=? [{:topic :card-update :model "Card" :model_id card-id :user_id (mt/user->id :crowberto)}
+                 {:topic :card-update :model "Card" :model_id card-id :user_id (mt/user->id :crowberto)}]
+                (rows-since before)))))))
 
 (deftest card-bookkeeping-update-records-nothing-test
   (mt/with-premium-features #{:audit-app}
