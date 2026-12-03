@@ -1,4 +1,4 @@
-import { Extension } from "@tiptap/core";
+import { type Editor, Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 
 import type { ExtensionContext } from "../../extensions";
@@ -15,7 +15,12 @@ import { getClickedField, getClickedPart } from "../clicked-field";
 import { placeCaretInField } from "../layout";
 import { findDraftAt, readDraft } from "../read";
 
-import { finishPartEditAtCaret } from "./keys";
+import { finishPartEdit } from "./keys";
+
+const finishPartEditAtCaret = (editor: Editor) => {
+  const draft = findDraftAt(editor.state.selection.$from);
+  return draft ? finishPartEdit(editor, draft) : false;
+};
 
 // Keyboard shortcuts that apply *before* the suggestions extension
 export const createDraftKeysBeforeSuggestion = <F>(

@@ -14,13 +14,13 @@ import {
   columnDraftContent,
   insertDraft,
   insertPillDraft,
-  moveToNextInput,
   placeDraftInput,
   setDraftValues,
 } from "./layout";
 import {
   findDraftAt,
   findDraftStartingAt,
+  getCaretInput,
   getDraftRange,
   getInputRange,
   readDraft,
@@ -111,6 +111,12 @@ const draftActions = (() => {
       filter,
       targetStage,
     );
+  };
+
+  const moveToNextInput = (editor: Editor) => {
+    const caret = getCaretInput(editor);
+    const next = caret ? caret.inputs[caret.index + 1] : undefined;
+    return next ? editor.commands.setTextSelection(next.to) : false;
   };
 
   const advanceValues = <F>(

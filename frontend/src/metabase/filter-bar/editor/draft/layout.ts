@@ -18,7 +18,7 @@ import {
   isValueNode,
 } from "../nodes/types";
 
-import { findDraftAt, getCaretInput, getInputs, readDraft } from "./read";
+import { findDraftAt, getInputs, readDraft } from "./read";
 import type {
   ColumnPart,
   DraftLayout,
@@ -224,10 +224,4 @@ export const placeCaretInField = (editor: Editor, index: number) => {
   const draft = findDraftAt(editor.state.selection.$from);
   const input = draft ? getInputs(draft)[index] : undefined;
   return input ? editor.commands.setTextSelection(input.to) : false;
-};
-
-export const moveToNextInput = (editor: Editor) => {
-  const caret = getCaretInput(editor);
-  const next = caret ? caret.inputs[caret.index + 1] : undefined;
-  return next ? editor.commands.setTextSelection(next.to) : false;
 };

@@ -16,14 +16,9 @@ import type { DraftPos, DraftState, DraftStep } from "../types";
 
 import { abandonDraft } from "./lifecycle";
 
-const finishPartEdit = (editor: Editor, draft: DraftPos) =>
+export const finishPartEdit = (editor: Editor, draft: DraftPos) =>
   readDraft(draft).edited !== null &&
   placeDraftInput(editor, draft, readDraft(draft), "value");
-
-export const finishPartEditAtCaret = (editor: Editor) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  return draft ? finishPartEdit(editor, draft) : false;
-};
 
 const getNextStep = (
   { step, column, operator }: DraftState,
