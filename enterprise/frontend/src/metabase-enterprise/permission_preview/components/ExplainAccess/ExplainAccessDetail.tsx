@@ -11,15 +11,10 @@ import type {
   TableId,
 } from "metabase-types/api";
 
+import { AttributeChip } from "../AttributeChip";
 import type { PreviewTarget } from "../types";
 
-import {
-  AttributeTag,
-  BodyText,
-  SheetCard,
-  SmallText,
-  Status,
-} from "./ExplainAccessParts";
+import { BodyText, SheetCard, SmallText, Status } from "./ExplainAccessParts";
 import {
   getCollectionName,
   getEnforcedSandboxes,
@@ -302,7 +297,10 @@ function SandboxCard({ sandbox }: { sandbox: PermissionDebugSandbox }) {
           <Stack gap="sm">
             {sandbox.filters.map((filter) => (
               <Flex key={filter.attribute} align="center" gap="sm" wrap="wrap">
-                <AttributeTag name={filter.attribute} value={filter.value} />
+                <AttributeChip
+                  name={filter.attribute}
+                  value={filter.value || null}
+                />
                 <SmallText>{`→ ${filter.column}`}</SmallText>
               </Flex>
             ))}
