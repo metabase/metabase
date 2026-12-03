@@ -88,6 +88,9 @@
     (testing "entry order does not affect archive bytes"
       (is (= (seq (u.compress/tgz-bytes files))
              (seq (u.compress/tgz-bytes (into (sorted-map-by #(compare %2 %1)) files))))))
+    (testing "hidden entries are skipped, as untgz-files skips them"
+      (is (= (seq (u.compress/tgz-bytes files))
+             (seq (u.compress/tgz-bytes (assoc files ".DS_Store" (byte-array 1) "dir/.hidden" (byte-array 1)))))))
     (testing "entries carry no OS user or group"
       (with-open [tar (u.compress/tar-input-stream (u.compress/tgz-bytes files))]
         (doseq [^TarArchiveEntry e (u.compress/entries tar)]

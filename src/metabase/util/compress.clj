@@ -58,8 +58,14 @@
     (throw (ex-info (format "Archive entry has an invalid path: %s" entry-name)
                     {:status-code 400 :path entry-name}))))
 
+(defn- hidden?
+  "Whether the last segment of archive path `entry-name` starts with a dot."
+  [^String entry-name]
+  (str/starts-with? (last (.split entry-name "/")) "."))
+
 (defn tgz-bytes
-  "Pack a path-to-bytes map into deterministic tar+gzip bytes with maximum compression."
+  "Pack a path-to-bytes map into deterministic tar+gzip bytes with maximum compression. Skips hidden entries,
+  which [[untgz-files]] would drop on the way back."
   ^bytes [files]
   (let [baos (ByteArrayOutputStream.)]
     (with-open [tar (-> baos
@@ -78,9 +84,10 @@
                             (.setGroupName "")
                             (.setIds 0 0))]]
         (check-entry-name! path)
-        (.putArchiveEntry tar entry)
-        (.write tar content)
-        (.closeArchiveEntry tar)))
+        (when-not (hidden? path)
+          (.putArchiveEntry tar entry)
+          (.write tar content)
+          (.closeArchiveEntry tar))))
     (.toByteArray baos)))
 
 (defn- copy-tar-entry!
@@ -119,7 +126,7 @@
                         (vreset! total-bytes (copy-tar-entry! tar out @total-bytes max-uncompressed-bytes)))]
       (loop [result init entry-count 0]
         (if-let [^TarArchiveEntry entry (.getNextEntry tar)]
-          (if (str/starts-with? (last (.split (.getName entry) "/")) ".")
+          (if (hidden? (.getName entry))
             (recur result entry-count)
             (let [next-count (inc entry-count)]
               (when (and max-entries (> next-count ^long max-entries))
