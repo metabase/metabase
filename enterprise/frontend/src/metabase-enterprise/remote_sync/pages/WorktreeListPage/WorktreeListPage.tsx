@@ -12,7 +12,7 @@ import { Button, Icon, Stack, TreeTableSkeleton } from "metabase/ui";
 import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
 
-import { getIsRemoteSyncVisible } from "../../selectors";
+import { getIsSyncUiVisible } from "../../selectors";
 
 import { CreateWorktreeModal } from "./CreateWorktreeModal";
 import { DeleteWorktreeModal } from "./DeleteWorktreeModal";
@@ -22,7 +22,7 @@ import { WorktreeTable } from "./WorktreeTable";
 import { useWorktreeCheckout } from "./hooks";
 
 export function WorktreeListPage() {
-  const isVisible = useSelector(getIsRemoteSyncVisible);
+  const isVisible = useSelector(getIsSyncUiVisible);
 
   if (!isVisible) {
     return <NotFound />;

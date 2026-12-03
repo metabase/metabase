@@ -26,7 +26,7 @@ function getIsRemoteSyncConfigured(state: State): boolean {
   );
 }
 
-export function getIsRemoteSyncVisible(state: State): boolean {
+export function getIsSyncUiVisible(state: State): boolean {
   return (
     getIsRemoteSyncConfigured(state) &&
     getSetting(state, "remote-sync-type") === "read-write"

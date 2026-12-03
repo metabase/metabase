@@ -14,7 +14,7 @@ import { trackPullChanges } from "../../analytics";
 import {
   getCurrentWorktree,
   getIsCurrentWorktreeReadOnly,
-  getIsRemoteSyncVisible,
+  getIsSyncUiVisible,
 } from "../../selectors";
 import { SyncTaskModal } from "../SyncTaskModal";
 
@@ -29,7 +29,7 @@ type ControlsModal =
   | { type: "task"; task: SyncTask };
 
 export function AppBarControls() {
-  const isVisible = useSelector(getIsRemoteSyncVisible);
+  const isVisible = useSelector(getIsSyncUiVisible);
   const worktree = useSelector(getCurrentWorktree);
   const settingBranch = useSetting("remote-sync-branch");
   const isDefaultWorktree = worktree?.is_default ?? true;
@@ -102,8 +102,9 @@ function Controls({ branch }: ControlsProps) {
     <>
       <SyncMenu
         branch={branch}
+        canPush={!isReadOnly}
         onPull={handlePull}
-        onPush={isReadOnly ? undefined : () => setModal({ type: "push" })}
+        onPush={() => setModal({ type: "push" })}
       />
       <PushModal
         opened={modal?.type === "push"}
