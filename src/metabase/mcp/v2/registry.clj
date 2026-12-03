@@ -44,6 +44,15 @@
        (empty? (:properties schema))
        (not (false? (:additionalProperties schema)))))
 
+(defn- literal-string-schema?
+  "Whether a non-union schema permits literal strings."
+  [schema]
+  (cond
+    (:type schema)            (some #{"string"} (u/one-or-many (:type schema)))
+    (contains? schema :const) (string? (:const schema))
+    (contains? schema :enum)  (some string? (:enum schema))
+    :else                    true))
+
 (defn- json-object-keys
   [input-schema]
   (into #{}
@@ -51,7 +60,7 @@
                 (let [branches (tree-seq :anyOf :anyOf schema)]
                   ;; An existing string alternative must keep its literal meaning, even when it contains JSON.
                   (when (and (some json-object-schema? branches)
-                             (not-any? #(some #{"string"} (u/one-or-many (:type %))) branches))
+                             (not-any? literal-string-schema? (remove :anyOf branches)))
                     k))))
         (:properties input-schema)))
 
