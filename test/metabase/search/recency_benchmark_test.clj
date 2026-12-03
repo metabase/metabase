@@ -1,0 +1,175 @@
+(ns metabase.search.recency-benchmark-test
+  "Paired appdb search benchmarks with the scorer functions from a Git revision."
+  (:require
+   [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
+   [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.lib.core :as lib]
+   [metabase.permissions.core :as perms]
+   [metabase.search.appdb.core :as appdb]
+   [metabase.search.appdb.index :as index]
+   [metabase.search.appdb.query :as query]
+   [metabase.search.appdb.scoring :as scoring]
+   [metabase.search.config :as config]
+   [metabase.search.engine :as engine]
+   [metabase.search.impl :as impl]
+   [metabase.search.test-util :as search.tu]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
+   [toucan2.core :as t2]))
+
+(defn- baseline-functions! [base-ref]
+  (let [{:keys [exit out err]} (shell/sh "git" "show" (str base-ref ":src/metabase/search/appdb/scoring.clj"))]
+    (when-not (zero? exit)
+      (throw (ex-info "Cannot read baseline scorer" {:base-ref base-ref, :error err})))
+    (into {}
+          (keep (fn [form]
+                  (when (and (seq? form) (= 'defn (first form)) (#{'base-scorers 'with-scores} (second form)))
+                    (binding [*ns* (the-ns 'metabase.search.appdb.scoring)]
+                      (let [baseline-name (gensym "benchmark-")
+                            baseline-fn   (deref (eval (with-meta (cons 'defn (cons baseline-name (nnext form)))
+                                                                  (meta form))))]
+                        (ns-unmap *ns* baseline-name)
+                        [(keyword (second form)) baseline-fn])))))
+          (binding [*read-eval* false]
+            (read-string (str "(" out ")"))))))
+
+(defn- with-variant [functions thunk]
+  (mt/with-dynamic-fn-redefs [scoring/base-scorers (:base-scorers functions)
+                              scoring/with-scores  (:with-scores functions)]
+    (thunk)))
+
+(defn- summary [samples]
+  (let [ordered (vec (sort samples))
+        n       (count samples)]
+    {:samples n
+     :mean-ms (/ (reduce + samples) n)
+     :p50-ms  (nth ordered (quot n 2))}))
+
+(defn- search-sample [ctx]
+  (let [started  (u/start-timer)
+        response (impl/search ctx)]
+    {:ms (u/since-ms started), :response response}))
+
+(defn- query-plan! [ctx file]
+  (let [percentiles    (#'appdb/view-count-percentiles config/view-count-scaling-percentile)
+        scorers        (scoring/scorers ctx percentiles)
+        sql-query      (scoring/with-scores ctx scorers
+                         (query/base-filtered-query (index/active-table) ctx (:search-string ctx)
+                                                    [:legacy_input]))
+        [sql & params] (mdb/compile sql-query)
+        raw            (val (first (first (t2/query (into [(str "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " sql)] params)))))
+        plan           (first (json/decode+kw (str raw)))]
+    (spit file (json/encode plan))
+    {:execution-ms (get plan (keyword "Execution Time"))
+     :plan-file    (str file)}))
+
+(defn- recent-views [cards user-id now]
+  (for [model   ["card" "dashboard" "table" "collection" "document"]
+        context [:view :selection]
+        i       (range 20)]
+    {:user_id   user-id
+     :model     model
+     :model_id  (:id (nth cards i))
+     :context   context
+     :timestamp (t/minus now (t/hours (+ i (if (= context :view) 36 12))))}))
+
+(defn- run-scenarios! [functions collection-id output-dir repeats]
+  (vec
+   (for [user [:crowberto :rasta]
+         [shape text] [["broad" "ibis"] ["specific" "pipeline"] ["empty" "unmatchedowl"] ["textless" nil]]]
+     (mt/with-current-user (mt/user->id user)
+       (let [ctx     (impl/search-context {:current-user-id       (mt/user->id user)
+                                           :is-superuser?         (= user :crowberto)
+                                           :is-impersonated-user? false
+                                           :is-sandboxed-user?    false
+                                           :is-routed-user?       false
+                                           :models               #{"card"}
+                                           :search-engine        "appdb"
+                                           :search-string        text
+                                           :context              :command-palette
+                                           :collection           collection-id
+                                           :limit                20})
+             samples (atom {:before [], :after []})]
+         (doseq [_ (range 2), variant [:before :after]]
+           (with-variant (functions variant) #(impl/search ctx)))
+         (doseq [iteration (range repeats)
+                 variant   (if (even? iteration) [:before :after] [:after :before])]
+           (swap! samples update variant conj (with-variant (functions variant) #(search-sample ctx))))
+         (let [before     (mapv :response (:before @samples))
+               after      (mapv :response (:after @samples))
+               equivalent (= (repeat repeats (first before)) before after)
+               result     {:user                 user
+                           :shape                shape
+                           :rows                 (count (:data (first before)))
+                           :total                (:total (first before))
+                           :responses-equivalent equivalent
+                           :before               (summary (mapv :ms (:before @samples)))
+                           :after                (summary (mapv :ms (:after @samples)))
+                           :plans                (into {}
+                                                       (for [variant [:before :after]]
+                                                         [variant
+                                                          (with-variant
+                                                            (functions variant)
+                                                            #(query-plan! ctx (io/file output-dir
+                                                                                       (str (name user) "-" shape "-"
+                                                                                            (name variant) ".json"))))]))}]
+           (assert equivalent (str "Search responses changed: " user " " shape))
+           result))))))
+
+(defn- seed-cards! [prototype n collection-id now]
+  (into []
+        (mapcat (partial t2/insert-returning-instances! :model/Card))
+        (partition-all
+         500
+         (for [i (range 1 n)]
+           (assoc (select-keys prototype [:dataset_query :database_id :display
+                                          :visualization_settings :creator_id :type])
+                  :name (str "ibis " (if (zero? (mod i 100)) "pipeline " "revenue ") i)
+                  :collection_id collection-id
+                  :updated_at (t/minus now (t/minutes i))
+                  :view_count (mod i 101))))))
+
+(defn benchmark!
+  "Compare appdb searches against `base-ref` on a PostgreSQL test app DB.
+  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results."
+  [{:keys [base-ref cards repeats output-dir]
+    :or   {cards 10000, repeats 7, output-dir "/tmp/search-recency-benchmark"}}]
+  (assert (and base-ref (<= 20 cards) (pos? repeats)))
+  (mt/initialize-if-needed! :db :test-users)
+  (assert (= :postgres (mdb/db-type)))
+  (io/make-parents (io/file output-dir "results.edn"))
+  (mu/disable-enforcement
+    (search.tu/with-temp-index-table
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card prototype {:name          "ibis revenue specimen"
+                                            :collection_id collection-id
+                                            :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}]
+        (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
+        (let [now       (t/offset-date-time)
+              card-rows (seed-cards! prototype cards collection-id now)
+              all-cards (into [prototype] card-rows)
+              functions {:before (baseline-functions! base-ref)
+                         :after  {:base-scorers (mt/original-fn #'scoring/base-scorers)
+                                  :with-scores  (mt/original-fn #'scoring/with-scores)}}
+              view-ids  (atom [])]
+          (try
+            (doseq [user [:crowberto :rasta]]
+              (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
+                                                             (recent-views all-cards (mt/user->id user) now))))
+            (engine/reindex! :search.engine/appdb {:in-place? true})
+            (mt/with-prometheus-system! [_ _system]
+              (let [report {:base-ref           base-ref
+                            :cards              cards
+                            :repeats            repeats
+                            :view-rows-per-user 200
+                            :results            (run-scenarios! functions collection-id output-dir repeats)}]
+                (spit (io/file output-dir "results.edn") (pr-str report))
+                report))
+            (finally
+              (when (seq @view-ids)
+                (t2/delete! :model/RecentViews :id [:in @view-ids]))
+              (t2/delete! :model/Card :collection_id collection-id))))))))
