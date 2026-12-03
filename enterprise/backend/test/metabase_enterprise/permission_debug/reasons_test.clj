@@ -517,6 +517,47 @@
           (is (= ["Venues in SQL"] (map :name (-> result :reasons :sql-cards))))
           (is (= (active-test-data-table-ids) (reason-table-ids result))))))))
 
+(deftest dashboard-downloads-are-listed-per-question-and-per-sql-database-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Sales"}
+                   :model/User {user-id :id} {}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
+                   :model/Collection {hidden-id :id :as hidden} {}
+                   :model/Dashboard {dashboard-id :id} {}
+                   :model/Card {venues-id :id} {:name "Venue list" :dataset_query (mt/mbql-query venues)}
+                   :model/Card {hidden-card-id :id} {:name          "Hidden venues"
+                                                     :collection_id hidden-id
+                                                     :dataset_query (mt/mbql-query venues)}
+                   :model/Card {sql-id :id} {:dataset_query (sql-query)}
+                   :model/Card {other-sql-id :id} {:dataset_query (sql-query)}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id venues-id}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id hidden-card-id}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id sql-id}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id other-sql-id}]
+      (grant-venues! group)
+      (perms/set-database-permission! group (mt/id) :perms/download-results :one-million-rows)
+      (perms/set-table-permission! group (mt/id :categories) :perms/download-results :ten-thousand-rows)
+      (perms/revoke-collection-permissions! (perms/all-users-group) hidden)
+      (is (= {:cards     [{:card-id   venues-id
+                           :name      "Venue list"
+                           :value     "one-million-rows"
+                           :table-ids [(mt/id :venues)]}
+                          ;; a card they can't read exports nothing, whatever its tables allow
+                          {:card-id hidden-card-id :name "Hidden venues" :value "no" :table-ids [(mt/id :venues)]}]
+              :databases [{:db-id  (mt/id)
+                           :cards  2
+                           :value  "ten-thousand-rows"
+                           :groups [{:group-id       group-id
+                                     :group-name     "Sales"
+                                     :value          "ten-thousand-rows"
+                                     :limiting-table "Categories"}
+                                    {:group-id       (:id (perms/all-users-group))
+                                     :group-name     "All Users"
+                                     :value          "no"
+                                     :limiting-table nil}]}]}
+             (-> (debug :dashboard/query user-id dashboard-id) :reasons :downloads))))))
+
 (deftest collection-access-verdict-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {}
                  :model/User {user-id :id} {}

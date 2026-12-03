@@ -44,7 +44,8 @@
                         [:tables         {:optional true} [:sequential :map]]
                         [:impersonations {:optional true} [:sequential :map]]
                         [:routes         {:optional true} [:sequential :map]]
-                        [:download       {:optional true} :map]]
+                        [:download       {:optional true} :map]
+                        [:downloads      {:optional true} :map]]
              ::perm-debug-info [:map {:closed true}
                                 [:model-type  [:enum "card" "dashboard" "collection" "invalid"]]
                                 [:model-id    :string]
@@ -379,11 +380,38 @@
       :suggestions {}})))
 
 (defn- dashboard-card-check
-  "[[run-check]] for a `card` on a Dashboard. Running it there read-checks the card too, so one the User can't read is
-  denied, as its own `:card/query` answer says."
+  "[[run-check]] for a `card` on a Dashboard, with `:readable?`. Running it there read-checks the card too, so one the
+  User can't read is denied, as its own `:card/query` answer says."
   [user-id card]
-  (cond-> (run-check user-id card)
-    (not (user-can-read? user-id card)) (assoc :decision "denied")))
+  (let [readable? (user-can-read? user-id card)]
+    (cond-> (assoc (run-check user-id card) :readable? readable?)
+      (not readable?) (assoc :decision "denied"))))
+
+(defn- level-value
+  "A level as [[perms/download-perms-level]] returns it, as a Download results value."
+  [level]
+  ;; `:full` is the answer without the feature that limits downloads
+  (name (if (= :full level) :one-million-rows level)))
+
+(defn- dashboard-downloads
+  "What exporting the cards of `checks`, as [[dashboard-card-check]] returns them, gets the User with `user-id`:
+  `:cards`, a `{:card-id :name :value :table-ids}` per card the query builder's rule covers, and `:databases`, a
+  `{:db-id :cards :value :groups}` per Database of the SQL ones, `:cards` being their number. A card the User can't read
+  exports nothing."
+  [user-id checks]
+  (let [exports (for [{:keys [tables readable?]} checks]
+                  (assoc tables :value (if readable?
+                                         (level-value (perms/download-perms-level (:query tables) user-id))
+                                         "no")))
+        {sql true, builder false} (group-by :sql? exports)]
+    {:cards     (vec (for [{:keys [card value table-ids]} builder]
+                       {:card-id (:id card), :name (:name card), :value value, :table-ids (vec (sort table-ids))}))
+     :databases (vec (for [[database-id cards] (sort-by key (group-by :database-id sql))]
+                       {:db-id  database-id
+                        :cards  (count cards)
+                        ;; the SQL rule gives every card of a Database they can read the same level
+                        :value  (or (some #{"one-million-rows" "ten-thousand-rows"} (map :value cards)) "no")
+                        :groups (permission-debug.reasons/sql-download-groups user-id database-id)}))}))
 
 (mu/defmethod debug-permissions :dashboard/query :- DebuggerSchema
   [{:keys [user-id model-id] :as debug-info} :- DebuggerArguments]
@@ -403,7 +431,7 @@
       :segment     (segments {:sandboxed? (some :sandboxed? cards-tables)} reasons)
       :model-type  "dashboard"
       :model-id    (str model-id)
-      :reasons     reasons
+      :reasons     (assoc reasons :downloads (dashboard-downloads user-id checks))
       :message     [(case decision
                       "undecided" (tru "Whether the user can query this dashboard''s cards can''t be decided yet")
                       "denied"    (tru "User does not have permission to query every card on this dashboard")
@@ -418,8 +446,7 @@
   them."
   [user-id {:keys [sql? database-id]} level]
   (cond-> {:kind  (if sql? "sql" "query-builder")
-           ;; `:full` is the answer without the feature that limits downloads
-           :value (name (if (= :full level) :one-million-rows level))}
+           :value (level-value level)}
     sql? (assoc :groups (permission-debug.reasons/sql-download-groups user-id database-id))))
 
 (mu/defmethod debug-permissions :card/download-data :- DebuggerSchema
