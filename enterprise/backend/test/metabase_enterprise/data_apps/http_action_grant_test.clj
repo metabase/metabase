@@ -1,19 +1,23 @@
 (ns metabase-enterprise.data-apps.http-action-grant-test
-  "The data-app grant, which confines an HTTP action to the data apps that list it, and the open check, which keeps an
-  app whose list names a missing action from opening."
+  "The data-app grant, which confines an HTTP action to the data apps that list it, the dev-preview grant, which lets a
+  dev preview run any HTTP action with an admin's API key, and the open check, which keeps an app whose list names a
+  missing action from opening."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase.actions-rest.test-util :as actions-rest.tu]
+   [metabase.actions.http :as actions.http]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.data-apps.core :as data-apps]
    [metabase.events.test-util :as events.tu]
    [metabase.oauth-server.test-util :as oauth-server.tu]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [oidc-provider.util :as oidc.util]
    [toucan2.core :as t2])
   (:import
@@ -93,11 +97,12 @@
          (is (= (repeat 2 {"event" "action_executed" "source" "data_app" "type" "http_action" "action_id" (:id action)})
                 (action-events!)))))
      (is (= 2 (count @requests)))
-     (testing "the grant names the app, read as the viewer opens it"
+     (testing "the grant names the app, read as the viewer opens it, whether it names the action by id or entity id"
        (mt/with-test-user :rasta
-         (is (=? {:http-grant :data-app
-                  :data-app   {:id (:id crm) :slug (:slug crm) :entity_id (:entity_id crm)}}
-                 (data-apps/http-action-grant {:data-app-scoped? true :headers (app-headers crm)} action))))))))
+         (doseq [id [(:id action) (:entity_id action)]]
+           (is (=? {:http-grant :data-app
+                    :data-app   {:id (:id crm) :slug (:slug crm) :entity_id (:entity_id crm)}}
+                   (data-apps/http-action-grant {:data-app-scoped? true :headers (app-headers crm)} action id)))))))))
 
 (deftest other-app-refused-test
   (do-with-listed-action!
@@ -142,7 +147,7 @@
        (mt/with-test-user :rasta
          (is (=? {:status-code 403 :error-code "not-allowed"}
                  (thrown #(data-apps/http-action-grant {:token-scopes #{"data-apps:base"} :headers (app-headers crm)}
-                                                       action))))))
+                                                       action (:entity_id action)))))))
      (is (empty? @requests)))))
 
 (deftest unreadable-app-refused-test
@@ -189,6 +194,199 @@
        (testing "an app that lists an action that isn't an HTTP action finds it missing too"
          (is (=? {:error-code "action-missing"} (execute :rasta 404 implicit (as-app crm))))))
      (is (empty? @requests)))))
+
+(def ^:private preview-slug
+  "The slug of the app a dev preview previews, which no app on the instance has."
+  "app-not-on-instance")
+
+(defn- preview-headers
+  "The headers with which the dev preview of the app with `slug` marks its requests."
+  [slug]
+  {"x-metabase-client"            "data-app"
+   "x-metabase-client-identifier" slug
+   "x-metabase-data-app-dev"      "true"})
+
+(defn- do-with-api-key!
+  "Call `f` with the raw key of a new API key in the group with `group-id`, and the id of the key's user."
+  [group-id f]
+  (mt/with-model-cleanup [:model/ApiKey :model/User]
+    (let [{raw :unmasked_key key-id :id} (mt/user-http-request :crowberto :post 200 "api-key"
+                                                               {:group_id group-id :name (mt/random-name)})]
+      (f raw (t2/select-one-fn :user_id :model/ApiKey :id key-id)))))
+
+(defn- do-with-admin-api-key!
+  "[[do-with-api-key!]] with a key in the admin group."
+  [f]
+  (do-with-api-key! (:id (perms/admin-group)) f))
+
+(defn- execute-with-key
+  "The response to a request authenticated by `api-key`, with `headers`, to run the action with `id`, numeric or an
+  entity id, expecting `status`."
+  [api-key headers status id]
+  (client/client :post status (format "action/%s/execute" id)
+                 {:request-options {:headers (assoc headers "x-api-key" api-key)}}
+                 {:parameters params}))
+
+(deftest preview-superuser-key-test
+  (do-with-listed-action!
+   (fn [action requests {:keys [crm sales]}]
+     (do-with-admin-api-key!
+      (fn [api-key key-user-id]
+        (snowplow-test/with-fake-snowplow-collector
+          (testing "a dev preview with an admin's API key runs an HTTP action by entity id, whether the app it names is
+                    on the instance or not, and lists it or not"
+            (doseq [slug [preview-slug (:slug sales)]]
+              (is (= approved-result (execute-with-key api-key (preview-headers slug) 200 (:entity_id action))))))
+          (testing "each run sends its Snowplow event, with the dev-preview source"
+            (is (= (repeat 2 {"event" "action_executed" "source" "dev_preview" "type" "http_action" "action_id" (:id action)})
+                   (action-events!)))))
+        (testing "the user placeholders name the key's user"
+          (is (= key-user-id (get-in (json/decode (:body (last @requests))) ["requested_by" "id"]))))
+        (testing "but not by id, as a preview names an action by its entity id"
+          (let [sent (count @requests)]
+            (doseq [slug [preview-slug (:slug sales)]]
+              (is (=? {:error-code "not-allowed" :message #".*only by entity id.*"}
+                      (execute-with-key api-key (preview-headers slug) 403 (:id action)))))
+            (is (= sent (count @requests)))))
+        (testing "each run gets a fresh request id, whatever the request id header"
+          (let [client  (str (random-uuid))
+                headers (assoc (preview-headers preview-slug) "x-metabase-request-id" client)]
+            (reset! requests [])
+            (execute-with-key api-key headers 200 (:entity_id action))
+            (execute-with-key api-key headers 200 (:entity_id action))
+            (let [sent (map #(get-in % [:headers "x-idempotency-key"]) @requests)]
+              (is (= 2 (count (distinct sent))))
+              (is (not-any? #{(actions.http/request-id key-user-id client)} sent)))))
+        (testing "without the dev-preview header, the key runs only what the app it names lists"
+          (is (= approved-result (execute-with-key api-key (app-headers crm) 200 (:entity_id action))))
+          (is (=? {:error-code "not-allowed" :message #".*isn't among the app's allowed actions.*"}
+                  (execute-with-key api-key (app-headers sales) 403 (:entity_id action)))))
+        (testing "without the data-app header, the dev-preview header grants nothing"
+          (is (=? {:error-code "not-allowed"}
+                  (execute-with-key api-key (dissoc (preview-headers preview-slug) "x-metabase-client") 403
+                                    (:entity_id action))))))))))
+
+(deftest preview-non-admin-key-test
+  (do-with-listed-action!
+   (fn [action requests {:keys [sales]}]
+     (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
+       (group-access/add-groups! sales [group-id])
+       (do-with-api-key!
+        group-id
+        (fn [api-key _key-user-id]
+          (testing "a dev preview with the API key of a user who isn't an admin is checked as its app's request"
+            (doseq [id [(:id action) (:entity_id action)]]
+              (testing "so the preview of an app that isn't on the instance is a 404"
+                (is (= "Not found." (execute-with-key api-key (preview-headers preview-slug) 404 id))))
+              (testing "and the preview of an app that doesn't list the action runs nothing"
+                (is (=? {:error-code "not-allowed"}
+                        (execute-with-key api-key (preview-headers (:slug sales)) 403 id)))))))))
+     (is (empty? @requests)))))
+
+(deftest preview-session-not-key-test
+  (do-with-listed-action!
+   (fn [action requests {:keys [crm sales]}]
+     (let [preview (fn [slug] {:request-options {:headers (preview-headers slug)}})]
+       (testing "an admin's dev preview with a session runs no HTTP action"
+         (doseq [slug [preview-slug (:slug crm)]]
+           (is (=? {:error-code "not-allowed"} (execute :crowberto 403 (:entity_id action) (preview slug))))))
+       (testing "anyone else's is checked as its app's request"
+         (is (= "Not found." (execute :rasta 404 (:entity_id action) (preview preview-slug))))
+         (is (=? {:error-code "not-allowed"} (execute :rasta 403 (:entity_id action) (preview (:slug sales)))))))
+     (testing "nor with an admin's API key beside the session, which authenticates the request in its place"
+       (do-with-admin-api-key!
+        (fn [api-key _key-user-id]
+          (let [preview {:request-options {:headers (assoc (preview-headers preview-slug) "x-api-key" api-key)}}]
+            (is (=? {:error-code "not-allowed"} (execute :crowberto 403 (:entity_id action) preview)))
+            (is (= "Not found." (execute :rasta 404 (:entity_id action) preview)))))))
+     (is (empty? @requests)))))
+
+(deftest preview-grant-test
+  (do-with-listed-action!
+   (fn [action _requests _apps]
+     (let [request  {:data-app-scoped? true :api-key-id 1 :is-superuser? true :headers (preview-headers preview-slug)}
+           refused  [(dissoc request :api-key-id)
+                     (assoc request :is-superuser? false)
+                     (dissoc request :data-app-scoped?)
+                     (assoc request :token-scopes #{"data-apps:base"} :data-app-scoped? false)]
+           preview  {:slug preview-slug}
+           gone     (u/generate-nano-id)]
+       (mt/with-test-user :crowberto
+         (testing "the grant names the preview's slug alone, as the app needn't exist"
+           (is (= {:http-grant :dev-preview :data-app preview}
+                  (data-apps/http-action-grant request action (:entity_id action)))))
+         (testing "it needs the action named by entity id"
+           (is (=? {:status-code 403 :error-code "not-allowed"}
+                   (thrown #(data-apps/http-action-grant request action (:id action))))))
+         (testing "it needs an API key, of an admin, on a request the data-app scope middleware marked"
+           (doseq [request refused]
+             (is (=? {:status-code 403 :error-code "not-allowed"}
+                     (thrown #(data-apps/http-action-grant request action (:entity_id action)))))))
+         (testing "an entity id that names no action is missing for such a request alone"
+           (is (=? {:status-code 404 :error-code "action-missing"
+                    :message     (format "No HTTP action has the entity id %s." gone)}
+                   (thrown #(data-apps/check-listed-action-live request preview gone))))
+           (doseq [request refused]
+             (is (nil? (data-apps/check-listed-action-live request preview gone))))))))))
+
+(deftest preview-app-placeholders-test
+  (actions-rest.tu/do-with-http-action!
+   (assoc-in (actions-rest.tu/request-discount) [:http_action :request :body :content :app]
+             {:slug "{{app.slug}}" :entity_id "{{app.entity_id}}"})
+   approved
+   (fn [action requests]
+     (do-with-admin-api-key!
+      (fn [api-key _key-user-id]
+        (execute-with-key api-key (preview-headers preview-slug) 200 (:entity_id action))
+        (testing "{{app.slug}} is the preview's slug, and {{app.entity_id}} has no value, as the app needn't exist"
+          (is (= {"slug" preview-slug}
+                 (get (json/decode (:body (last @requests))) "app")))))))))
+
+(deftest preview-archived-action-missing-test
+  (do-with-listed-action!
+   (fn [action requests _apps]
+     (mt/user-http-request :crowberto :put 200 (str "action/" (:id action)) {:archived true})
+     (do-with-admin-api-key!
+      (fn [api-key _key-user-id]
+        (testing "a dev preview finds an archived HTTP action missing by its entity id"
+          (is (=? {:error-code "action-missing" :message (format "The action %s no longer exists." (:entity_id action))}
+                  (execute-with-key api-key (preview-headers preview-slug) 404 (:entity_id action)))))
+        (testing "but by id it is refused, as a live one would be"
+          (is (=? {:error-code "not-allowed"}
+                  (execute-with-key api-key (preview-headers preview-slug) 403 (:id action)))))
+        (testing "and finds an entity id that names no action missing too"
+          (let [gone (u/generate-nano-id)]
+            (is (=? {:error-code "action-missing" :message (format "No HTTP action has the entity id %s." gone)}
+                    (execute-with-key api-key (preview-headers preview-slug) 404 gone)))))))
+     (is (empty? @requests)))))
+
+(deftest preview-unknown-id-without-admin-key-test
+  (do-with-listed-action!
+   (fn [_action requests _apps]
+     (let [gone (u/generate-nano-id)]
+       (testing "a dev preview without an admin's API key finds an entity id that names no action not found, as any
+                 request that isn't an app's does"
+         (doseq [user [:crowberto :rasta]]
+           (is (= "Not found." (execute user 404 gone {:request-options {:headers (preview-headers preview-slug)}}))))
+         (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
+           (do-with-api-key!
+            group-id
+            (fn [api-key _key-user-id]
+              (is (= "Not found." (execute-with-key api-key (preview-headers preview-slug) 404 gone))))))))
+     (is (empty? @requests)))))
+
+(deftest preview-non-http-action-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-temp [:model/Action         {action-id :id entity-id :entity_id} {:name "Update category" :type :implicit}
+                   :model/ImplicitAction _                                    {:action_id action-id
+                                                                               :kind      "row/update"
+                                                                               :table_id  (mt/id :categories)}]
+      (do-with-admin-api-key!
+       (fn [api-key _key-user-id]
+         (testing "a dev preview with an admin's API key still runs no saved action of another type"
+           (doseq [id [action-id entity-id]]
+             (is (= (format "A data app's dev preview can run only ad-hoc actions, not the action %d." action-id)
+                    (execute-with-key api-key (preview-headers preview-slug) 400 id))))))))))
 
 (def ^:private viewer-message
   "This app uses an action that no longer exists. Ask an admin to fix it.")

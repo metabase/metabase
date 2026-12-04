@@ -56,13 +56,14 @@
                             (:id action) (assoc :action_id (:id action)))))
 
 (defenterprise execute-http-action!
-  "Run the HTTP `action`, archived or not, with `parameters` under the grant a data app's `request` gives, in place of
-  the read check, since only admins read HTTP actions. A user who calls more often than [[http-action-throttle]] allows
-  gets a 429 `too-many-requests` with a `Retry-After` header."
+  "Run the HTTP `action`, archived or not, which `request` names by `action-id`, its id or entity id, with `parameters`
+  under the grant a data app's `request` gives, in place of the read check, since only admins read HTTP actions. A
+  user who calls more often than [[http-action-throttle]] allows gets a 429 `too-many-requests` with a `Retry-After`
+  header."
   :feature :data-apps
-  [request action parameters]
+  [request action action-id parameters]
   (actions/check-enabled)
-  (let [grant     (data-apps/http-action-grant request action)
+  (let [grant     (data-apps/http-action-grant request action action-id)
         _         (api/check-404 (not (:archived action)))
         throttled (try
                     (throttle/check @http-action-throttle api/*current-user-id*)

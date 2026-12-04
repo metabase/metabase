@@ -41,7 +41,9 @@
    :metric-dimension {:runtime  [:type :id :fieldId :tableId :sourceFieldId :name :jsType]
                       :metadata [:displayName :description :baseType :effectiveType :semanticType :unit]}
    :column           {:runtime  [:type :name :jsType]
-                      :metadata [:displayName :description :baseType :effectiveType :semanticType :unit]}})
+                      :metadata [:displayName :description :baseType :effectiveType :semanticType :unit]}
+   :http-action      {:runtime  [:type :entityId :name :parameters :result]
+                      :metadata []}})
 
 ;; Nested entity kinds by parent kind and entry key. Map values hold keyed
 ;; entity maps; sequential values hold entity vectors. Metric `:dimensions` are
@@ -160,10 +162,11 @@
 ;; Top-level sections, in declaration order (a metric reads its tables), and the kind of their entities. Tables also
 ;; take export names first, as an app's code names them far more often.
 (def ^:private section-kinds
-  (array-map :tables  :table
-             :metrics :metric))
+  (array-map :tables      :table
+             :metrics     :metric
+             :httpActions :http-action))
 
-;; The module's own declarations, which no table or metric may shadow.
+;; The module's own declarations, which no entity may shadow.
 (def ^:private module-identifiers
   #{"pickFields" "schema"})
 
@@ -173,15 +176,15 @@
 
 (defn- fallback-export-name
   "Returns the export name of an entity whose key can't be one: its kind, its key without the characters an identifier
-  can't hold, and its id (`tableDefault_2`, `metricOrders_7`)."
+  can't hold, and its id (`tableDefault_2`, `metricOrders_7`, `httpActionDelete_4`)."
   [kind entity-key id]
-  (str (name kind) (u/capitalize-first-char (str/replace entity-key non-identifier-chars "")) "_" id))
+  (str (u/->camelCaseEn (name kind)) (u/capitalize-first-char (str/replace entity-key non-identifier-chars "")) "_" id))
 
 (defn- export-names
-  "Returns `{kind {entity-key export-name}}` for the tables and metrics of `schema`. An entity is exported under its key
-  when the key is an identifier that isn't reserved and that neither the module nor a table already declares. Every
-  other entity is exported under its [[fallback-export-name]], which holds its id, so that adding or removing another
-  entity never moves a name to a different one."
+  "Returns `{kind {entity-key export-name}}` for the entities of every section of `schema`. An entity is exported under
+  its key when the key is an identifier that isn't reserved and that neither the module nor an entity of an earlier
+  section already declares. Every other entity is exported under its [[fallback-export-name]], which holds its id, so
+  that adding or removing another entity never moves a name to a different one."
   [schema]
   (let [entities (for [[section-key kind]        section-kinds
                        [entity-key {:keys [id]}] (get schema section-key)]
@@ -394,8 +397,8 @@
 (defn schema->ast
   "Converts a semantic schema value into a TypeScript module AST.
 
-  Each table and metric becomes its own exported `const`, so an app's bundle can leave out the ones it doesn't import.
-  The exported `schema` const holds them under their keys, with the remaining schema metadata."
+  Each table, metric and HTTP action becomes its own exported `const`, so an app's bundle can leave out the ones it
+  doesn't import. The exported `schema` const holds them under their keys, with the remaining schema metadata."
   [schema]
   (let [export-names    (export-names schema)
         schema          (compact-metric-dimensions schema (:table export-names))

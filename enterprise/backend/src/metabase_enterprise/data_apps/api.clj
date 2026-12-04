@@ -237,16 +237,23 @@
     (data-app/set-allowed-actions! id entity_ids)
     (data-app-response (data-apps.db/data-app id))))
 
+(def ^:private GenerateSchemaParams
+  [:map {:closed true}
+   [:table-ids  {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
+   [:metric-ids {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
+   [:action-ids {:optional true} [:maybe (ms/QueryVectorOf ::data-apps.schema/allowed-action-entity-id)]]])
+
 (api.macros/defendpoint :get "/generate/schema" :- GeneratedFiles
   "The `src/metabase.schema.ts` file of a data app: the Library's published tables, with their fields, segments and
-  measures, and its metrics, narrowed to the ones with `table-ids` and `metric-ids` when given. Superusers only."
+  measures, and its metrics, narrowed to the ones with `table-ids` and `metric-ids` when given, and the parameters and
+  result of the HTTP actions with the entity ids `action-ids`, the app's `allowed_actions`. An id that names no
+  unarchived HTTP action is skipped. Superusers only."
   [_route-params
-   {:keys [table-ids metric-ids]} :- [:map {:closed true}
-                                      [:table-ids  {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
-                                      [:metric-ids {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]]]
+   {:keys [table-ids metric-ids action-ids]} :- GenerateSchemaParams]
   (api/check-superuser)
   (generate.schema/generate {:table-ids  (some-> table-ids set)
-                             :metric-ids (some-> metric-ids set)}))
+                             :metric-ids (some-> metric-ids set)
+                             :action-ids (some-> action-ids set)}))
 
 (api.macros/defendpoint :post "/generate/queries" :- GeneratedFiles
   "The YAML files of the questions a data app defines, one per `defineQuery` export in `queries`, in its collection with

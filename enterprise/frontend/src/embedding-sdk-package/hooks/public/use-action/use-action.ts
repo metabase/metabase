@@ -1,19 +1,60 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import _ from "underscore";
 
 import type { ExecuteActionResult } from "embedding-sdk-bundle/lib/execute-action";
 import type { SdkActionInput } from "embedding-sdk-bundle/types/action";
 import { useMetabaseProviderPropsStore } from "embedding-sdk-package/lib/provider-props-store";
 import { getWindow } from "embedding-sdk-shared/lib/get-window";
+// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the shared helper falls back where `crypto.randomUUID` is missing (an instance served over plain HTTP)
+import { uuid } from "metabase/utils/uuid";
 
 import { toActionExecuteError } from "./lib/to-action-execute-error";
 import type {
   ActionExecuteError,
-  ActionKind,
-  ActionResultForKind,
+  ExecuteHttpActionOptions,
   UseAction,
-  UseActionResult,
   UseDataAppAction,
 } from "./types";
+
+type UseActionImplResult<TParameters, TResult> = {
+  execute: (
+    parameters: TParameters,
+    options?: ExecuteHttpActionOptions,
+  ) => Promise<TResult | null>;
+  isExecuting: boolean;
+  result: TResult | null;
+  error: ActionExecuteError | null;
+  reset: () => void;
+};
+
+type Submission = {
+  actionId: SdkActionInput;
+  parameters: Record<string, unknown>;
+  requestId: string;
+};
+
+/**
+ * The submission a call of `actionId` with `parameters` belongs to: one with
+ * the caller's `requestId` when there is one, else `last` when it has the same
+ * action and parameters, else a new one.
+ */
+function getSubmission(
+  last: Submission | null,
+  actionId: SdkActionInput,
+  parameters: Record<string, unknown>,
+  requestId: string | undefined,
+): Submission {
+  if (requestId !== undefined) {
+    return { actionId, parameters, requestId };
+  }
+
+  const isResubmission =
+    last !== null &&
+    _.isEqual(last.actionId, actionId) &&
+    _.isEqual(last.parameters, parameters);
+
+  return isResubmission ? last : { actionId, parameters, requestId: uuid() };
+}
 
 /**
  * Triggers a pre-existing Metabase action.
@@ -28,10 +69,10 @@ import type {
  */
 const useActionImpl = <
   TParameters extends Record<string, unknown> = Record<string, unknown>,
-  TKind extends ActionKind | undefined = undefined,
+  TResult = ExecuteActionResult,
 >(
   actionId: SdkActionInput | null,
-): UseActionResult<TParameters, TKind> => {
+): UseActionImplResult<TParameters, TResult> => {
   const {
     state: {
       internalProps: { reduxStore },
@@ -41,11 +82,15 @@ const useActionImpl = <
   const executeAction =
     getWindow()?.METABASE_EMBEDDING_SDK_BUNDLE?.executeAction;
 
-  const [result, setResult] = useState<ActionResultForKind<TKind> | null>(null);
+  const [result, setResult] = useState<TResult | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [error, setError] = useState<ActionExecuteError | null>(null);
+  // Kept until a call of it succeeds, so that a double click or a retry sends
+  // the same request id.
+  const lastSubmissionRef = useRef<Submission | null>(null);
 
   const reset = useCallback(() => {
+    lastSubmissionRef.current = null;
     setResult(null);
     setError(null);
   }, []);
@@ -53,10 +98,19 @@ const useActionImpl = <
   const execute = useCallback(
     async (
       parameters: TParameters,
-    ): Promise<ActionResultForKind<TKind> | null> => {
+      options: ExecuteHttpActionOptions = {},
+    ): Promise<TResult | null> => {
       if (actionId == null || !reduxStore || !executeAction) {
         return null;
       }
+
+      const submission = getSubmission(
+        lastSubmissionRef.current,
+        actionId,
+        parameters,
+        options.requestId,
+      );
+      lastSubmissionRef.current = submission;
 
       setIsExecuting(true);
       setError(null);
@@ -65,9 +119,14 @@ const useActionImpl = <
         const raw: ExecuteActionResult = await executeAction(reduxStore)({
           actionId,
           parameters,
+          requestId: submission.requestId,
         });
-        // Unjustified type cast. FIXME
-        const next = raw as ActionResultForKind<TKind>;
+        if (lastSubmissionRef.current === submission) {
+          lastSubmissionRef.current = null;
+        }
+        // The body is the action's result, which the definition or the
+        // generics the caller passed describe; the server checks the action.
+        const next = raw as TResult;
         setResult(next);
         return next;
       } catch (err) {
