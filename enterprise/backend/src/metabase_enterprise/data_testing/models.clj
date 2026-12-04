@@ -65,10 +65,10 @@
 
 (mu/defn- remove-deleted-tests-from-suites! :- :nil
   "Remove the deleted `test-type` tests with `entity-ids` from every suite, publishing the delete event of their
-  members, and do nothing on an instance where remote sync keeps synced content read-only."
+  members, and do nothing where synced content is read-only."
   [test-type  :- ::data-testing.schema/test-type
    entity-ids :- [:sequential :string]]
-  (when-not (or (remote-sync/read-only?) (empty? entity-ids))
+  (when-not (or (remote-sync/current-worktree-read-only?) (empty? entity-ids))
     (test-suite/delete-test-suite-members-for-tests! test-type (vec entity-ids))))
 
 (defn with-last-runs
@@ -116,16 +116,15 @@
           (contains? permitted (subject->db-id %)))))
 
 (defn- subject-writable-where-read-only?
-  "Whether `subject` may take tests on an instance where remote sync keeps synced content read-only, which then needs
+  "Whether `subject` may take tests where synced content is read-only, which then needs
   that the current user may edit it, as its `:can_write` says, since that refuses a synced subject there."
   [subject]
-  (boolean (or (not (remote-sync/read-only?))
+  (boolean (or (not (remote-sync/current-worktree-read-only?))
                (some-> subject (t2/hydrate :can_write) mi/can-write?))))
 
 (defn can-create-test?
-  "Whether the current user may create a test of `subject`, false when it is nil: they may run the subject, as its
-  `:can_query` says, and run native SQL against its Database, whose id `subject->db-id` gives (no one may when that id
-  is nil or is the audit Database's); and they may edit it on a read-only instance."
+  "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
+  with `subject->db-id` giving its Database, and may edit it where synced content is read-only."
   [subject subject->db-id]
   (boolean (and subject
                 ((run-check [subject] subject->db-id query-perms/native-query-database-ids)
@@ -186,10 +185,10 @@
     (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTest :can_write]
-  "Add whether the current user can write each transform test: they may edit its transform, on an instance where remote
-  sync does not keep synced content read-only, loading the transforms at once."
+  "Add whether the current user can write each transform test: they may edit its transform,
+  unless synced content is read-only here, loading the transforms at once."
   [_model k transform-tests]
-  (let [read-only? (remote-sync/read-only?)]
+  (let [read-only? (remote-sync/current-worktree-read-only?)]
     (assoc-subject-answers transform-tests k
                            {:subject-key   :transform_id
                             :subjects      (data-testing.db/transforms
@@ -366,7 +365,7 @@
 (defmethod serialization/spec :model/TransformTest [_]
   {:schema              ::data-testing.schema/external-transform-test
    :insert!             create-transform-tests!
-   :update!             #(update-transform-tests! % {:writer :import})
+   :update!             #(do (update-transform-tests! % {:writer :import}) %)
    :delete!             delete-transform-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:transform_id (serialization/fk-transform :model/Transform)

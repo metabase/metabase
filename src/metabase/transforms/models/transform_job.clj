@@ -395,7 +395,7 @@
                          :description transforms.serialization/string-transform}
    :children            {:job_tags :model/TransformJobTransformTag}
    :insert!             create-transform-jobs!
-   :update!             #(update-transform-jobs! % {:writer :import})
+   :update!             #(do (update-transform-jobs! % {:writer :import}) %)
    :delete!             delete-transform-jobs!
    :storage-paths       transforms.serialization/transform-job-storage-paths
    :import-dependencies transforms.serialization/transform-job-import-dependencies})

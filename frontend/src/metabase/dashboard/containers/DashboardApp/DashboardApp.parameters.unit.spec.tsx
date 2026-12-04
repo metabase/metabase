@@ -4,6 +4,11 @@ import fetchMock from "fetch-mock";
 
 import { isValidIgluEvent } from "__support__/iglu";
 import {
+  setupGetDashboardEndpoint,
+  setupUpdateDashboardEndpoint,
+} from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
+import {
   act,
   screen,
   waitFor,
@@ -13,12 +18,7 @@ import {
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type {
-  Card,
-  Dashboard,
-  ParameterTarget,
-  QuestionDashboardCard,
-} from "metabase-types/api";
+import type { Card, Dashboard, ParameterTarget } from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboard,
@@ -139,31 +139,26 @@ describe("DashboardApp > parameters", () => {
     function setupStringOperatorEndpoints() {
       const lastUsedParameterValues: Dashboard["last_used_param_values"] = {};
 
-      fetchMock.put(`path:/api/dashboard/${DASHBOARD_ID}`, (call) => {
-        const body: unknown = JSON.parse(String(call.options.body));
-        if (!isObject(body)) {
-          throw new Error("Expected a dashboard update object");
-        }
+      setupUpdateDashboardEndpoint(DASHBOARD_ID, (body) => {
         const dashcards: unknown[] = Array.isArray(body.dashcards)
           ? body.dashcards
           : [];
-        return createMockDashboard({
-          // The frontend sends the dashboard in the API shape
-          ...(body as Partial<Dashboard>),
-          id: DASHBOARD_ID,
-          dashcards: dashcards.filter(isObject).map((dashcard) =>
-            createQuestionDashcard({
-              // The frontend sends the dashcards in the API shape
-              ...(dashcard as Partial<QuestionDashboardCard>),
-              id: QUESTION_DASHCARD_ID,
-            }),
-          ),
-          last_used_param_values: lastUsedParameterValues,
-        });
+        return createMockDashboard(
+          Object.assign({}, body, {
+            id: DASHBOARD_ID,
+            dashcards: dashcards
+              .filter(isObject)
+              .map((dashcard) =>
+                createQuestionDashcard(
+                  Object.assign({}, dashcard, { id: QUESTION_DASHCARD_ID }),
+                ),
+              ),
+            last_used_param_values: lastUsedParameterValues,
+          }),
+        );
       });
 
-      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-        const body: unknown = JSON.parse(String(call.options.body));
+      setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ body }) => {
         getQueryParameters(body).forEach(({ id, value }) => {
           const isTextList =
             Array.isArray(value) &&
@@ -426,11 +421,10 @@ describe("DashboardApp > parameters", () => {
     // card ignores the filter
     async function setupFieldFilterDashboard() {
       let currentCard = FIELD_FILTER_CARD;
-      fetchMock.get(`path:/api/dashboard/${DASHBOARD_ID}`, () =>
+      setupGetDashboardEndpoint(DASHBOARD_ID, () =>
         createFieldFilterDashboard(currentCard),
       );
-      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-        const body: unknown = JSON.parse(String(call.options.body));
+      setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ body }) => {
         const isFilteredByGadget = getQueryParameters(body).some(
           ({ id, type, target, value }) =>
             id === TEXT_PARAMETER.id &&

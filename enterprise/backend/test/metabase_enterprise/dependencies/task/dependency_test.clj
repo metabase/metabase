@@ -36,6 +36,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform :as transform.model]
+   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
    (org.quartz JobKey)))
@@ -236,11 +237,11 @@
 
 (defn- wait-for-condition
   [predicate timeout-ms]
-  (let [limit (+ (System/currentTimeMillis) timeout-ms)]
+  (let [limit (u/deadline-in timeout-ms)]
     (loop []
       (Thread/sleep 100)
       (or (predicate)
-          (when (< (System/currentTimeMillis) limit)
+          (when-not (u/deadline-passed? limit)
             (recur))))))
 
 (deftest ^:synchronized backfill-scheduling-test
