@@ -9,6 +9,7 @@
 
 (p/import-vars
  [metabase.task-history.models.task-history
+  failed-for-database
   for-database
   sync-summaries-for-databases
   with-task-history]

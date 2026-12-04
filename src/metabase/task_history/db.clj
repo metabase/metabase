@@ -203,6 +203,26 @@
               :order-by [[:started_at :desc] [:id :desc]]
               :limit    limit}))
 
+(mu/defn database-failed-task-histories
+  "The newest `per-task` failed TaskHistory rows of each task name of the Database with `db-id`, newest first. One task
+  that fails often does not push the failures of the other tasks out."
+  [db-id    :- ms/PositiveInt
+   per-task :- ms/PositiveInt]
+  (t2/select :model/TaskHistory
+             {:select   [:id :task :status :started_at :ended_at :task_details]
+              :from     [[^:allow-subquery
+                          {:select [:id :task :status :started_at :ended_at :task_details
+                                    [[:over [[:row_number]
+                                             ^:allow-subquery
+                                             {:partition-by [:task]
+                                              :order-by     [[:started_at :desc] [:id :desc]]}]]
+                                     :rn]]
+                           :from   [(t2/table-name :model/TaskHistory)]
+                           :where  [:and [:= :db_id db-id] [:= :status [:literal "failed"]]]}
+                          :ranked]]
+              :where    [:<= :rn per-task]
+              :order-by [[:started_at :desc] [:id :desc]]}))
+
 (mu/defn database-sync-summaries
   "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its
   successful rows named `sync-task`, and the count and the newest `started_at` of its failed rows that started at

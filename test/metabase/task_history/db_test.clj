@@ -74,3 +74,25 @@
         (is (= [new old] (map :id (task-history.db/database-task-histories db-id {:tasks #{"sync"}} 10))))
         (is (= [failed] (map :id (task-history.db/database-task-histories db-id {:status :failed
                                                                                  :tasks  #{"sync" "sync-fields"}} 10))))))))
+
+(deftest database-failed-task-histories-test
+  (let [t0 #t "2026-12-01T00:00:00Z"]
+    (mt/with-temp [:model/Database {db-id :id}    {}
+                   :model/Database {other-id :id} {}]
+      (mt/with-model-cleanup [:model/TaskHistory]
+        (t2/insert! :model/TaskHistory
+                    (concat
+                     (for [hours (range 1 8)]
+                       {:db_id db-id :task "persist-refresh" :status :failed
+                        :started_at (t/plus t0 (t/hours (+ 10 hours))) :ended_at (t/plus t0 (t/hours (+ 10 hours)))})
+                     [{:db_id db-id :task "sync-fields" :status :failed :started_at t0 :ended_at t0}
+                      {:db_id db-id :task "sync-fields" :status :success
+                       :started_at (t/plus t0 (t/hours 1)) :ended_at (t/plus t0 (t/hours 1))}
+                      {:db_id other-id :task "sync-fields" :status :failed :started_at t0 :ended_at t0}]))
+        (let [rows (task-history.db/database-failed-task-histories db-id 5)]
+          (testing "up to the limit for each task, so a task that fails often does not push the others out"
+            (is (= {"persist-refresh" 5 "sync-fields" 1} (frequencies (map :task rows)))))
+          (testing "only failed rows of that database, newest first"
+            (is (every? #(= :failed (:status %)) rows))
+            (is (= (sort-by :started_at #(compare %2 %1) rows) rows))
+            (is (= "sync-fields" (:task (last rows))))))))))

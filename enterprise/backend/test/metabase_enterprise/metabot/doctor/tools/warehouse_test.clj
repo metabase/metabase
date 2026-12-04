@@ -101,6 +101,33 @@
       (is (re-find #"(?m)^- sync-tables: failed, started .*: ERROR: relation \"x\" does not exist Hint: check it$"
                    (run-tool doctor.warehouse/database-status-tool db-id))))))
 
+(deftest database-status-failed-tasks-of-every-job-test
+  (testing "a job that fails often does not push the failure of another task out, and its error entries are shown"
+    (let [now (t/offset-date-time)]
+      (mt/with-temp [:model/Database    {db-id :id} {:engine :h2 :details {:db "mem:doctor-refresh"}}
+                     :model/TaskHistory _           {:db_id        db-id
+                                                     :task         "sync-fields"
+                                                     :status       :failed
+                                                     :started_at   (t/minus now (t/days 2))
+                                                     :ended_at     (t/minus now (t/days 2))
+                                                     :task_details {:message "ERROR: permission denied for table orders"}}]
+        (mt/with-model-cleanup [:model/TaskHistory]
+          (t2/insert! :model/TaskHistory
+                      (for [hours (range 1 8)]
+                        {:db_id        db-id
+                         :task         "persist-refresh"
+                         :status       :failed
+                         :started_at   (t/minus now (t/hours hours))
+                         :ended_at     (t/minus now (t/hours hours))
+                         :task_details {:success       0
+                                        :error         1
+                                        :error-details [{:persisted-info-id 1
+                                                         :error             "permission denied for schema cache"}]}}))
+          (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+            (is (re-find #"(?m)^- sync-fields: failed, .*: ERROR: permission denied for table orders$" out))
+            (is (= 5 (count (re-seq #"(?m)^- persist-refresh: failed, .*permission denied for schema cache" out))))
+            (is (not (str/includes? out "\"success\"")))))))))
+
 (deftest database-status-engine-specific-details-test
   (testing "the connection details that name the target on Oracle, Athena and Databricks are shown"
     (mt/with-temp [:model/Database {db-id :id} {:engine  :h2
