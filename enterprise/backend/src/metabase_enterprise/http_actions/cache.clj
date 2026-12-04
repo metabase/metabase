@@ -1,4 +1,4 @@
-(ns metabase.actions.http-cache
+(ns metabase-enterprise.http-actions.cache
   "The result cache of HTTP actions that declare one: the projected result of each success, kept in memory on each node
   under a key that covers everything the upstream sees, for the action's TTL, one load per key at a time. It shares
   nothing with the query cache: no `query_cache` row, no `cache_hash`."
@@ -8,11 +8,11 @@
    [buddy.core.nonce :as nonce]
    [clojure.string :as str]
    [java-time.api :as t]
+   [metabase-enterprise.http-request.core :as http-request]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.analytics-interface.core :as analytics.interface]
    [metabase.analytics.core :as analytics]
    [metabase.global-system.system :as system]
-   [metabase.http-request.core :as http-request]
-   [metabase.http-request.schema :as http-request.schema]
    [metabase.util :as u]
    [metabase.util.json :as json])
   (:import
@@ -64,7 +64,7 @@
 
 (defn cache-key
   "The key of a call of the HTTP action with `action-id` that sends `rendered`, a request
-  [[metabase.http-request.core/render-request]] returns, and maps its answer with `response`, the definition's resolved
+  [[metabase-enterprise.http-request.core/render-request]] returns, and maps its answer with `response`, the definition's resolved
   response, its TTL included: the action id and an HMAC-SHA256 of the method, the URL with its query, every header sent
   but the identity, the content type, the body, `response` and `scope`, who calls as the upstream may tell them apart.
 
@@ -97,7 +97,7 @@
 
 (defn now-nanos
   "The clock of the entries' ages and TTLs, of the store's own expiry and of the upstream holds of
-  [[metabase.actions.http]]: monotonic, so a step of the wall clock never makes an age negative."
+  [[metabase-enterprise.http-actions.impl]]: monotonic, so a step of the wall clock never makes an age negative."
   []
   (System/nanoTime))
 

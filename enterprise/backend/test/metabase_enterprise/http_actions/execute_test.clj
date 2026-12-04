@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.api :as http-actions.api]
+   [metabase-enterprise.http-actions.cache :as http-cache]
    [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.test-util
     :refer [app-grant approved create! do-with-http-action! execute! import-unchecked! json-response request-discount
@@ -10,7 +11,6 @@
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.core :as actions]
-   [metabase.actions.http-cache :as http-cache]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]

@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { t } from "ttag";
 
-import { useInvalidateHttpActionCacheMutation } from "metabase/api";
 import { getFormattedTime } from "metabase/common/components/DateTime";
 import { Button, Text } from "metabase/ui";
+import { useInvalidateHttpActionCacheMutation } from "metabase-enterprise/api";
 import type { WritebackActionId } from "metabase-types/api";
 
 import { ChangeConfirmModal } from "../ChangeConfirmModal";
