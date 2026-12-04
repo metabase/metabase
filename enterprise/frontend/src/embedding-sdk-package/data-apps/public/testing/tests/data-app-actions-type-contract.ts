@@ -55,3 +55,54 @@ mockDataAppAction(UPDATE_ORDER, { "rows-updated": 1 });
 
 // @ts-expect-error a table update returns a count of rows
 mockDataAppAction(UPDATE_ORDER, { "rows-updated": [1] });
+
+// The data app schema's entry for an HTTP action, as the schema generator writes it.
+const LINEAR_PROJECTS = {
+  type: "http-action",
+  entityId: "linearProjects0000001",
+  name: "linearProjects",
+  parameters: {
+    first: { type: "integer", jsType: "number", required: true },
+    after: { type: "string", jsType: "string" },
+  },
+  result: {
+    end_cursor: { type: "string", jsType: "string" },
+    status: { type: "enum", jsType: "string", values: ["active", "done"] },
+  },
+  cache: { ttlSeconds: 300 },
+} as const;
+
+const linearProjects = mockDataAppAction(LINEAR_PROJECTS, {
+  end_cursor: "c-1",
+  status: "active",
+});
+
+export const after: string | undefined =
+  linearProjects.lastCall()?.parameters.after;
+
+// @ts-expect-error `first` is a number
+export const first: string | undefined =
+  linearProjects.lastCall()?.parameters.first;
+
+mockDataAppAction(LINEAR_PROJECTS, (parameters) => ({
+  end_cursor: parameters.after ?? "c-0",
+}));
+
+// @ts-expect-error `status` is one of the enum's values
+mockDataAppAction(LINEAR_PROJECTS, { status: "archived" });
+
+// @ts-expect-error the result has only the declared fields
+mockDataAppAction(LINEAR_PROJECTS, { cursor: "c-1" });
+
+// @ts-expect-error a page's result has only the declared fields
+mockDataAppAction(LINEAR_PROJECTS, () => ({ cursor: "c-1" }));
+
+mockDataAppActionError(LINEAR_PROJECTS, {
+  status: 429,
+  errorCode: "too-many-requests",
+  upstreamStatus: 429,
+  retryAfter: 60,
+});
+
+// @ts-expect-error `retryAfter` is in seconds, a number
+mockDataAppActionError(LINEAR_PROJECTS, { retryAfter: "60" });

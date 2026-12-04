@@ -459,6 +459,26 @@ describe("api", () => {
       ).rejects.toEqual({ status: 503, data: null });
     });
 
+    it("rejects a failed raw request with the response's headers", async () => {
+      fetchMock.post("path:/api/thing", {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "120" },
+        body: { message: "Too many attempts" },
+      });
+
+      await expect(
+        apiInstance.request({
+          method: "POST",
+          url: "/api/thing",
+          rawResponse: true,
+        }),
+      ).rejects.toEqual({
+        status: 429,
+        data: { message: "Too many attempts" },
+        headers: expect.objectContaining({ "retry-after": "120" }),
+      });
+    });
+
     it("returns a non-JSON body as text", async () => {
       fetchMock.get("path:/api/thing", {
         status: 200,

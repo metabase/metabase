@@ -50,11 +50,21 @@ const REQUEST_DISCOUNT = {
 const HTTP_EXECUTE_PATH = `path:/api/action/${REQUEST_DISCOUNT.entityId}/execute`;
 const CALLER_REQUEST_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
 
-type ExecuteResponse = { status: number; body: Record<string, unknown> };
+type ExecuteResponse = {
+  status: number;
+  body: Record<string, unknown>;
+  headers?: Record<string, string>;
+};
 
 const SUCCESS: ExecuteResponse = {
   status: 200,
   body: { request_id: "r-1", approved: true },
+};
+
+const TOO_MANY_REQUESTS: ExecuteResponse = {
+  status: 429,
+  body: { message: "Too many attempts", "error-code": "too-many-requests" },
+  headers: { "Retry-After": "540" },
 };
 
 const UPSTREAM_REJECTED: ExecuteResponse = {
@@ -226,6 +236,30 @@ describe("useAction", () => {
 
       await waitFor(() => expect(getRequestIds()).toEqual([CALLER_REQUEST_ID]));
     });
+
+    it("useAction keeps nothing", async () => {
+      setupHttpAction({ responses: [SUCCESS, SUCCESS] });
+
+      await userEvent.click(screen.getByText("deal 1"));
+      await waitFor(() =>
+        expect(screen.getByTestId("result")).toHaveTextContent('"r-1"'),
+      );
+      await userEvent.click(screen.getByText("deal 1"));
+
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(HTTP_EXECUTE_PATH)).toHaveLength(2),
+      );
+    });
+
+    it("passes the seconds of Retry-After as retryAfter", async () => {
+      setupHttpAction({ responses: [TOO_MANY_REQUESTS] });
+
+      await userEvent.click(screen.getByText("deal 1"));
+
+      await waitFor(() =>
+        expect(screen.getByTestId("retry-after")).toHaveTextContent("540"),
+      );
+    });
   });
 });
 
@@ -298,6 +332,7 @@ const HttpActionTestComponent = () => {
       <div data-testid="error">
         {error ? JSON.stringify(error.data) : "null"}
       </div>
+      <div data-testid="retry-after">{error?.retryAfter ?? "none"}</div>
     </div>
   );
 };

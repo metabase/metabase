@@ -52,6 +52,7 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         : undefined;
     const errorCode = isObject(data) ? data["error-code"] : undefined;
     const upstreamStatus = isObject(data) ? data["upstream-status"] : undefined;
+    const retryAfter = getRetryAfterSeconds(error);
 
     return {
       status,
@@ -62,6 +63,7 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         ...(typeof upstreamStatus === "number" ? { upstreamStatus } : {}),
       },
       isCancelled: isAbort || Boolean(isCancelled),
+      ...(retryAfter !== undefined ? { retryAfter } : {}),
     };
   }
 
@@ -70,3 +72,16 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
     isCancelled: isAbort,
   };
 };
+
+/**
+ * The seconds of the response's `Retry-After`, which the client keeps with the
+ * error of a raw request. Metabase sends seconds, never an HTTP date.
+ */
+function getRetryAfterSeconds(error: unknown): number | undefined {
+  const headers = isObject(error) ? error.headers : undefined;
+  const retryAfter = isObject(headers) ? headers["retry-after"] : undefined;
+
+  return typeof retryAfter === "string" && /^\d+$/.test(retryAfter)
+    ? Number(retryAfter)
+    : undefined;
+}

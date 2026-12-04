@@ -2,6 +2,8 @@ import type { ExecuteActionParams } from "embedding-sdk-bundle/lib/execute-actio
 import type {
   ActionDefinition,
   ActionParametersFromDefinition,
+  HttpActionDefinition,
+  HttpActionParameters,
 } from "embedding-sdk-package/hooks/public/use-action/types";
 import type {
   SchemaJavaScriptType,
@@ -9,6 +11,13 @@ import type {
 } from "embedding-sdk-shared/lib/create-metabase-query/schema";
 
 export type ActionParameters = NonNullable<ExecuteActionParams["parameters"]>;
+
+export type MockedActionDefinition = ActionDefinition | HttpActionDefinition;
+
+export type MockedActionParameters<TAction extends MockedActionDefinition> =
+  TAction extends HttpActionDefinition
+    ? HttpActionParameters<TAction["parameters"]>
+    : ActionParametersFromDefinition<TAction>;
 
 function isValueOfType(
   value: unknown,
@@ -25,7 +34,7 @@ function isValueOfType(
   return typeof value === jsType;
 }
 
-export function getActionParametersError(
+function getTableActionParametersError(
   action: ActionDefinition,
   parameters: ActionParameters,
 ): string | null {
@@ -56,9 +65,52 @@ export function getActionParametersError(
     : null;
 }
 
-export function isActionParameters<TAction extends ActionDefinition>(
+function getHttpActionParametersError(
+  action: HttpActionDefinition,
+  parameters: ActionParameters,
+): string | null {
+  const unknownSlug = Object.keys(parameters).find(
+    (slug) => !Object.hasOwn(action.parameters, slug),
+  );
+
+  if (unknownSlug !== undefined) {
+    return `"${unknownSlug}" is not a parameter of the action`;
+  }
+
+  const schemas = Object.entries(action.parameters);
+  const isEmpty = (slug: string) =>
+    parameters[slug] === undefined || parameters[slug] === null;
+
+  const missingSlug = schemas.find(
+    ([slug, { required }]) => required === true && isEmpty(slug),
+  )?.[0];
+
+  if (missingSlug !== undefined) {
+    return `"${missingSlug}" is required`;
+  }
+
+  const mistyped = schemas.find(
+    ([slug, { jsType }]) =>
+      !isEmpty(slug) && !isValueOfType(parameters[slug], jsType),
+  );
+
+  return mistyped
+    ? `"${mistyped[0]}" must be a ${mistyped[1].jsType} value`
+    : null;
+}
+
+export function getActionParametersError(
+  action: MockedActionDefinition,
+  parameters: ActionParameters,
+): string | null {
+  return "type" in action
+    ? getHttpActionParametersError(action, parameters)
+    : getTableActionParametersError(action, parameters);
+}
+
+export function isActionParameters<TAction extends MockedActionDefinition>(
   action: TAction,
   parameters: ActionParameters,
-): parameters is ActionParametersFromDefinition<TAction> {
+): parameters is MockedActionParameters<TAction> {
   return getActionParametersError(action, parameters) === null;
 }
