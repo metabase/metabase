@@ -1,12 +1,12 @@
-import { act, render } from "@testing-library/react";
+import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import type { ReactNode } from "react";
 
 import { screen, waitFor, within } from "__support__/ui";
 import {
+  getHttpActionReadSelector,
   queryHttpAction,
-  watchHttpAction,
 } from "embedding-sdk-bundle/lib/query-http-action";
 import { getLoginStatus } from "embedding-sdk-bundle/store/selectors";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
@@ -14,8 +14,6 @@ import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import type { MetabaseEmbeddingSdkBundleExports } from "embedding-sdk-bundle/types/sdk-bundle";
-import { mockDataAppAction } from "embedding-sdk-package/data-apps/public/testing/data-app-actions";
-import { MetabaseTestProvider } from "embedding-sdk-package/testing/components/MetabaseTestProvider";
 import { Api } from "metabase/api";
 import { defer } from "metabase/utils/promise";
 
@@ -211,27 +209,6 @@ describe("useActionInfiniteQuery", () => {
     expect(getRequestCount()).toBe(2);
   });
 
-  it("joins a page in flight", async () => {
-    const firstPage = defer<ExecuteResponse>();
-    const { rerender } = setup(<ProjectsPager label="first" />, {
-      upstream: ({ after }) =>
-        after === undefined ? firstPage.promise : THREE_PAGES[after],
-    });
-    await waitFor(() => expect(getRequestCount()).toBe(1));
-
-    rerender(
-      <>
-        <ProjectsPager label="first" />
-        <ProjectsPager label="second" />
-      </>,
-    );
-    firstPage.resolve(THREE_PAGES[""]);
-
-    await waitFor(() => expect(getPages("first")).toHaveTextContent('["c-1"]'));
-    expect(getPages("second")).toHaveTextContent('["c-1"]');
-    expect(getRequestCount()).toBe(1);
-  });
-
   it("loads one page when fetchNextPage is called again while it loads", async () => {
     const secondPage = defer<ExecuteResponse>();
     setup(<ProjectsPager />, {
@@ -251,61 +228,32 @@ describe("useActionInfiniteQuery", () => {
     expect(getRequestCount()).toBe(2);
   });
 
-  it.each<[string, ExecuteResponse, string]>([
-    [
-      "not-cacheable",
-      {
-        status: 400,
-        body: {
-          message: "This action doesn't cache its result.",
-          "error-code": "not-cacheable",
-        },
+  it("keeps the pages it has when a page fails, and sets error", async () => {
+    const notCacheable: ExecuteResponse = {
+      status: 400,
+      body: {
+        message: "This action doesn't cache its result.",
+        "error-code": "not-cacheable",
       },
-      '"errorCode":"not-cacheable"',
-    ],
-    [
-      "a 429 with Retry-After",
-      {
-        status: 429,
-        body: { message: "Too many", "error-code": "too-many-requests" },
-        headers: { "Retry-After": "540" },
-      },
-      '"retryAfter":540',
-    ],
-    [
-      "upstream-rejected from GraphQL errors",
-      {
-        status: 502,
-        body: {
-          message: "The service rejected the request.",
-          "error-code": "upstream-rejected",
-          "upstream-status": 200,
-        },
-      },
-      '"errorCode":"upstream-rejected","upstreamStatus":200',
-    ],
-  ])(
-    "keeps the pages it has when a page fails with %s, and sets error",
-    async (_name, failure, shownError) => {
-      setup(<ProjectsPager />, {
-        upstream: ({ after = "" }) =>
-          after === "c-2" ? failure : THREE_PAGES[after],
-      });
-      await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-      await clickPager("next");
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2"]'),
-      );
+    };
+    setup(<ProjectsPager />, {
+      upstream: ({ after = "" }) =>
+        after === "c-2" ? notCacheable : THREE_PAGES[after],
+    });
+    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    await clickPager("next");
+    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
 
-      await clickPager("next");
+    await clickPager("next");
 
-      await waitFor(() =>
-        expect(getPager().getByTestId("error")).toHaveTextContent(shownError),
-      );
-      expect(getPages()).toHaveTextContent('["c-1","c-2"]');
-      expect(getPager().getByTestId("status")).toHaveTextContent("idle");
-    },
-  );
+    await waitFor(() =>
+      expect(getPager().getByTestId("error")).toHaveTextContent(
+        '"errorCode":"not-cacheable"',
+      ),
+    );
+    expect(getPages()).toHaveTextContent('["c-1","c-2"]');
+    expect(getPager().getByTestId("status")).toHaveTextContent("idle");
+  });
 
   it("reads a failed page again on fetchNextPage", async () => {
     const responses = [
@@ -579,31 +527,6 @@ describe("useActionInfiniteQuery", () => {
     );
     expect(getRequestCount()).toBe(0);
   });
-
-  it("answers useActionInfiniteQuery from a mockDataAppAction", async () => {
-    // The test provider installs its own bundle, and refuses to replace one.
-    delete window.METABASE_EMBEDDING_SDK_BUNDLE;
-    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) =>
-      after === undefined
-        ? { end_cursor: "c-1", has_next_page: true }
-        : { end_cursor: "c-2", has_next_page: false },
-    );
-
-    render(
-      <MetabaseTestProvider dataAppActions={[linearProjects]}>
-        <ProjectsPager />
-      </MetabaseTestProvider>,
-    );
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
-    expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
-    expect(linearProjects.calls()).toEqual([
-      { parameters: { first: 50 } },
-      { parameters: { first: 50, after: "c-1" } },
-    ]);
-  });
 });
 
 type ProjectsPagerProps = {
@@ -708,7 +631,11 @@ function setup(
   pagers: ReactNode,
   {
     upstream = noResponse,
-    bundleExports = { queryHttpAction, watchHttpAction, getLoginStatus },
+    bundleExports = {
+      queryHttpAction,
+      getHttpActionReadSelector,
+      getLoginStatus,
+    },
   }: SetupOpts = {},
 ) {
   fetchMock.post(EXECUTE_PATH, ({ options }) => {

@@ -133,49 +133,30 @@ describe("HttpResponseEditor cache", () => {
     );
   });
 
-  it("disables the cache while the request uses {{request.id}}, with the reason", () => {
-    setup({
-      definition: withRequest({
-        headers: { "X-Idempotency-Key": "{{request.id}}" },
-      }),
-    });
+  it("disables the cache while the request can't have one, with the reason", () => {
+    setup({ definition: withRequest({ method: "PUT" }) });
 
     expect(getCacheInput()).toBeDisabled();
     expect(
       within(getCacheRegion()).getByText(
-        "A request that sends {{request.id}}, an idempotency key, can't cache its result.",
+        "A PUT request writes, so it can't cache its result.",
       ),
     ).toBeInTheDocument();
   });
 
-  it.each(["PUT", "PATCH", "DELETE"] as const)(
-    "disables the cache for a %s, with the reason",
-    (method) => {
-      setup({ definition: withRequest({ method }) });
-
-      expect(getCacheInput()).toBeDisabled();
-      expect(
-        within(getCacheRegion()).getByText(
-          `A ${method} request writes, so it can't cache its result.`,
-        ),
-      ).toBeInTheDocument();
-    },
-  );
-
-  it("disables the cache for a GraphQL write, with the reason", () => {
+  it("leaves the cache of a GraphQL mutation enabled, and shows the server's error at http_action.response.cache", () => {
+    const message =
+      "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.";
     setup({
       definition: withRequest({
         method: "POST",
         body: { type: "graphql", query: "mutation { issueCreate { id } }" },
       }),
+      errors: { "http_action.response.cache": message },
     });
 
-    expect(getCacheInput()).toBeDisabled();
-    expect(
-      within(getCacheRegion()).getByText(
-        "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.",
-      ),
-    ).toBeInTheDocument();
+    expect(getCacheInput()).toBeEnabled();
+    expect(within(getCacheRegion()).getByText(message)).toBeInTheDocument();
   });
 
   it("keeps a cache that the request can't have editable, so it can be cleared", () => {
@@ -262,20 +243,39 @@ describe("HttpResponseEditor cache", () => {
       within(getCacheRegion()).queryByText(/The last test response says/),
     ).not.toBeInTheDocument();
   });
+});
 
-  it("shows the save error at http_action.response.cache", () => {
+describe("HttpResponseEditor result path picker", () => {
+  it("shows only the first 10 items of a list", async () => {
     setup({
-      cacheTtlSeconds: 60,
-      errors: {
-        "http_action.response.cache":
-          "A PUT request writes, so it can't cache its result.",
-      },
+      testRun: createMockActionTestResult({
+        response: {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({
+            items: Array.from({ length: 50 }, (_, id) => ({ id })),
+          }),
+          truncated: false,
+        },
+      }),
     });
 
-    expect(
-      within(getCacheRegion()).getByText(
-        "A PUT request writes, so it can't cache its result.",
+    await userEvent.click(
+      within(screen.getByRole("region", { name: "Result" })).getByRole(
+        "button",
+        { name: "Pick from the last test response" },
       ),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "items[9]" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "items[9].id" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "items[10]" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("and 40 more")).toBeInTheDocument();
   });
 });

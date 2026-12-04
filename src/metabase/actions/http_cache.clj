@@ -10,6 +10,7 @@
    [java-time.api :as t]
    [metabase.analytics-interface.core :as analytics.interface]
    [metabase.analytics.core :as analytics]
+   [metabase.global-system.system :as system]
    [metabase.http-request.core :as http-request]
    [metabase.http-request.schema :as http-request.schema]
    [metabase.util :as u]
@@ -46,7 +47,7 @@
 (def ^:private hmac-key
   "The key of the digests, made once per process and kept only in memory: a digest that leaks without it, as in a log
   line or a metric label, can't be tested offline against a guessed secret. Neither may ever hold a digest."
-  (delay (nonce/random-bytes 32)))
+  (system/mutable-component-handle ::hmac-key #(nonce/random-bytes 32)))
 
 (defn- canonical
   "`v` with every map's keys as text, sorted, so that two equal values encode the same: a plain `sort` of keys would
@@ -94,9 +95,9 @@
 
 ;;; --------------------------------------------------- The store ----------------------------------------------------
 
-(defn- now-nanos
-  "The clock of the entries' ages and TTLs and of the store's own expiry: monotonic, so a step of the wall clock never
-  makes an age negative."
+(defn now-nanos
+  "The clock of the entries' ages and TTLs, of the store's own expiry and of the upstream holds of
+  [[metabase.actions.http]]: monotonic, so a step of the wall clock never makes an age negative."
   []
   (System/nanoTime))
 
@@ -118,40 +119,51 @@
   [{:keys [kept]}]
   (true? (deref kept 0 nil)))
 
-(defn- new-store
-  "A cache of at most `max-bytes` of entries, `{:bytes :stored-nanos :stored-at :kept}`, the least recently used out
-  first, each kept for at most [[http-request.schema/max-cache-ttl-seconds]] on [[now-nanos]].
+(defn new-store
+  "A cache of at most `max-bytes` of entries, the 64 MiB of a node's store by default,
+  `{:bytes :stored-nanos :stored-at :kept}`, the least recently used out first, each kept for at most
+  [[http-request.schema/max-cache-ttl-seconds]] on [[now-nanos]].
 
   An entry weighs its result's JSON plus 512 bytes, and one whose result is over 1 MiB weighs `Integer/MAX_VALUE`, so
   the store drops it as soon as it is stored without evicting any other, and the callers of its load still get it.
   The weigher delivers `true` to the `:kept` promise of each other entry it stores."
-  ^Cache [{:keys [max-bytes]}]
-  (.. (CacheBuilder/newBuilder)
-      ;; one segment, so that the budget and the order of eviction hold for the whole store, not per segment
-      (concurrencyLevel 1)
-      (maximumWeight max-bytes)
-      (weigher (reify Weigher
-                 (weigh [_ _k entry]
-                   (if (oversize? entry)
-                     Integer/MAX_VALUE
-                     (do (deliver (:kept entry) true)
-                         (int (weight entry)))))))
-      (expireAfterWrite (Duration/ofSeconds http-request.schema/max-cache-ttl-seconds))
-      (ticker (proxy [Ticker] []
-                (read [] (now-nanos))))
-      (removalListener (reify RemovalListener
-                         (onRemoval [_ notification]
-                           (let [notification ^RemovalNotification notification]
-                             ;; a result never stored, as one over 1 MiB, which counts as a lookup's outcome, is no
-                             ;; eviction
-                             (when (kept? (.getValue notification))
-                               (analytics.interface/inc! :metabase-http-action/cache-evictions
-                                                         {:cause (u/lower-case-en (.name (.getCause notification)))}))))))
-      (build)))
+  (^Cache []
+   (new-store {:max-bytes budget-bytes}))
+  (^Cache [{:keys [max-bytes]}]
+   (.. (CacheBuilder/newBuilder)
+       ;; one segment, so that the budget and the order of eviction hold for the whole store, not per segment
+       (concurrencyLevel 1)
+       (maximumWeight max-bytes)
+       (weigher (reify Weigher
+                  (weigh [_ _k entry]
+                    (if (oversize? entry)
+                      Integer/MAX_VALUE
+                      (do (deliver (:kept entry) true)
+                          (int (weight entry)))))))
+       (expireAfterWrite (Duration/ofSeconds http-request.schema/max-cache-ttl-seconds))
+       (ticker (proxy [Ticker] []
+                 (read [] (now-nanos))))
+       (removalListener (reify RemovalListener
+                          (onRemoval [_ notification]
+                            (let [notification ^RemovalNotification notification]
+                              ;; a result never stored, as one over 1 MiB, which counts as a lookup's outcome, is no
+                              ;; eviction
+                              (when (kept? (.getValue notification))
+                                (analytics.interface/inc!
+                                 :metabase-http-action/cache-evictions
+                                 {:cause (u/lower-case-en (.name (.getCause notification)))}))))))
+       (build))))
 
 (def ^:private store
-  "The [[new-store]] of this node."
-  (new-store {:max-bytes budget-bytes}))
+  "The [[new-store]] of this node. Plain state, not a running resource: a Guava cache runs no thread of its own, as it
+  cleans up within its reads and writes, so nothing needs stopping."
+  (system/mutable-component-handle ::store new-store))
+
+(defn store-handle
+  "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the result store of this node, a
+  [[new-store]]."
+  []
+  store)
 
 (defn- store-bytes
   "What the entries `cache` holds weigh."
@@ -161,7 +173,7 @@
 (defmethod analytics/pull-collector ::store-size [_]
   {:min-interval-s 60
    :f              (fn []
-                     (let [^Cache cache store]
+                     (let [^Cache cache @store]
                        ;; drops what has expired, so that neither gauge counts it
                        (.cleanUp cache)
                        (analytics.interface/set-gauge! :metabase-http-action/cache-entries (.size cache))
@@ -248,7 +260,7 @@
   gets another call's result that isn't fresh by the rules above, as one whose load began before `invalidated-at`,
   drops it and loads once more."
   [k ttl-seconds {:keys [fresh? invalidated-at on-miss!]} load!]
-  (let [^Cache cache store
+  (let [^Cache cache @store
         load-entry   (fn []
                        (let [stored-nanos (now-nanos)
                              stored-at    (now-instant)

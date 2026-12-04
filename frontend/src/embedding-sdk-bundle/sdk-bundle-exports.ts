@@ -11,8 +11,8 @@ import {
 } from "embedding-sdk-bundle/lib/format-date-range";
 import { queryDataset } from "embedding-sdk-bundle/lib/query-dataset";
 import {
+  getHttpActionReadSelector,
   queryHttpAction,
-  watchHttpAction,
 } from "embedding-sdk-bundle/lib/query-http-action";
 import { queryQuestion } from "embedding-sdk-bundle/lib/query-question";
 import { validateFunctionSchema } from "embedding-sdk-bundle/lib/validate-function-schema";
@@ -69,6 +69,7 @@ export const sdkBundleExports: MetabaseEmbeddingSdkBundleExports = {
   getAvailableFonts,
   getLoginStatus,
   getUser,
+  getHttpActionReadSelector,
   useInitData,
   useLogVersionInfo,
   validateFunctionSchema,
@@ -78,7 +79,6 @@ export const sdkBundleExports: MetabaseEmbeddingSdkBundleExports = {
   queryQuestion,
   executeAction,
   queryHttpAction,
-  watchHttpAction,
   formatDate,
   formatDateRange,
 };

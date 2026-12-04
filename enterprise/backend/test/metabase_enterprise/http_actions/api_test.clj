@@ -131,17 +131,19 @@
 
 (defn- admin-only-routes
   "Each admin-only route of the HTTP action endpoints, as `[method path body scope-checked-in-handler?]`: whether the
-  handler itself refuses a request confined to the data-app scope, which the header check at the edge doesn't cover."
-  []
+  handler itself refuses a request confined to the data-app scope, which the header check at the edge doesn't cover.
+  `action` is the saved HTTP action whose cache one of them clears."
+  [action]
   [[:post "ee/http-action/test" {:action (draft) :parameters params} true]
    [:post "ee/http-action/resolve" (github-draft {}) true]
-   [:get "ee/http-action/template" {} true]])
+   [:get "ee/http-action/template" {} true]
+   [:post (format "ee/http-action/%d/cache/invalidate" (:id action)) {} true]])
 
 (deftest admin-only-routes-refused-test
-  (actions-rest.tu/do-with-http-setup!
-   actions-rest.tu/approved {}
-   (fn [_base-url requests]
-     (doseq [[method path body in-handler?] (admin-only-routes)]
+  (actions-rest.tu/do-with-http-action!
+   (actions-rest.tu/request-discount) actions-rest.tu/approved
+   (fn [action requests]
+     (doseq [[method path body in-handler?] (admin-only-routes action)]
        (testing (str method " " path)
          (testing "for a non-admin"
            (mt/user-http-request :rasta method 403 path body))
@@ -157,7 +159,8 @@
              (mt/user-http-request :crowberto method 402 path body)
              (testing "to a non-admin too, as every /api/ee/ route checks the feature first"
                (mt/user-http-request :rasta method 402 path body))))))
-     (is (empty? @requests)))))
+     (is (empty? @requests))
+     (is (nil? (t2/select-one-fn :cache_invalidated_at :model/Action :id (:id action)))))))
 
 (deftest test-grant-required-test
   (testing "a caller that doesn't pass the :admin-test grant, as an in-process caller might not, is refused"

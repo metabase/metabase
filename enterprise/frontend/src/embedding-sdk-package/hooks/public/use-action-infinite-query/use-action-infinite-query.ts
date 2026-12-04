@@ -1,18 +1,11 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   HttpActionReadSnapshot,
-  HttpActionReadWatch,
   QueryHttpActionParams,
   QueryHttpActionResult,
 } from "embedding-sdk-bundle/lib/query-http-action";
+import type { SdkStoreState } from "embedding-sdk-bundle/store/types";
 import { useLazySelector } from "embedding-sdk-package/hooks/private/use-lazy-selector";
 import { useMetabaseProviderPropsStore } from "embedding-sdk-package/lib/provider-props-store";
 
@@ -20,12 +13,10 @@ import type {
   CachedHttpActionDefinition,
   RefetchActionQueryOptions,
 } from "../use-action-query/types";
-import {
-  checkCached,
-  getNoQueryHttpActionError,
-} from "../use-action-query/use-action-query";
 import { toActionExecuteError } from "../use-action/lib/to-action-execute-error";
 import type {
+  ActionExecuteError,
+  HttpActionDefinition,
   HttpActionParameters,
   HttpActionResult,
 } from "../use-action/types";
@@ -40,36 +31,59 @@ import type {
 
 type ReadOptions = Pick<QueryHttpActionParams, "fresh" | "skipMemory">;
 
-type PagesWatch = {
-  subscribe: (onChange: () => void) => () => void;
-  getSnapshot: () => HttpActionReadSnapshot[];
-};
+type ReadSelector<T> = (state: SdkStoreState) => T;
 
 type LoadedPage = NonNullable<HttpActionReadSnapshot["data"]>;
+
+type ReadHookName = "useActionQuery" | "useActionInfiniteQuery";
+
+type HttpActionPagesOptions<TDefinition extends CachedHttpActionDefinition> =
+  UseActionInfiniteQueryOptions<TDefinition> & {
+    /** `false` reads nothing, and isn't loading. */
+    enabled: boolean;
+    /** The public hook that reads, which the errors name. */
+    hookName: ReadHookName;
+  };
+
+const getNoQueryHttpActionError = (
+  hookName: ReadHookName,
+): ActionExecuteError => ({
+  data: {
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- developer-facing error
+    message: `This Metabase instance can't run ${hookName}. Upgrade it, or run the action with useAction.`,
+  },
+  isCancelled: false,
+});
+
+function checkCached(definition: HttpActionDefinition, hookName: ReadHookName) {
+  if (definition.cache === undefined) {
+    throw new Error(
+      `The HTTP action "${definition.name}" has no cache, so ${hookName} can't read it. Run it with useAction.`,
+    );
+  }
+}
 
 const getPageKey = (entityId: string, params: object) =>
   stableStringifyQuery([entityId, params]);
 
-/** `getSnapshot` returns the same array until a page's snapshot changes. */
-function watchPages(watches: HttpActionReadWatch[]): PagesWatch {
-  let last: HttpActionReadSnapshot[] = [];
+const NO_PAGES: HttpActionReadSnapshot[] = [];
 
-  return {
-    subscribe: (onChange) => {
-      const unsubscribes = watches.map((watch) => watch.subscribe(onChange));
-      return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
-    },
-    getSnapshot: () => {
-      const next = watches.map((watch) => watch.getSnapshot());
-      const isUnchanged =
-        next.length === last.length &&
-        next.every((snapshot, index) => snapshot === last[index]);
+/** Selects each page's snapshot, in the same array until one of them changes. */
+function selectPages(
+  selectors: ReadSelector<HttpActionReadSnapshot>[],
+): ReadSelector<HttpActionReadSnapshot[]> {
+  let last = NO_PAGES;
 
-      if (!isUnchanged) {
-        last = next;
-      }
-      return last;
-    },
+  return (state) => {
+    const next = selectors.map((select) => select(state));
+    const isUnchanged =
+      next.length === last.length &&
+      next.every((snapshot, index) => snapshot === last[index]);
+
+    if (!isUnchanged) {
+      last = next;
+    }
+    return last;
   };
 }
 
@@ -83,28 +97,24 @@ function getLoadedPages(snapshots: HttpActionReadSnapshot[]): LoadedPage[] {
 }
 
 /**
- * Reads an HTTP action that caches page after page: the first page on mount
- * and whenever `params` change, and each next page on `fetchNextPage`, with
- * the parameters `getNextParams` gives. Each page is kept and shared like a
- * `useActionQuery` read of the same parameters.
- *
- * The server reuses results too, so a later page can be older than one read
- * before it. An item that moved between pages can then show twice, or not at
- * all, until the TTL ends. `fetchedAt` is the oldest page's.
- *
- * @function
- * @category useActionInfiniteQuery
+ * The read path of `useActionInfiniteQuery`, and of `useActionQuery`, which
+ * is its one-page case: a `getNextParams` that always gives `null`.
  */
-const useActionInfiniteQueryImpl = <
+export function useHttpActionPages<
   TDefinition extends CachedHttpActionDefinition,
 >(
   definition: TDefinition,
-  { params, getNextParams }: UseActionInfiniteQueryOptions<TDefinition>,
-): UseActionInfiniteQueryResult<TDefinition> => {
+  {
+    params,
+    getNextParams,
+    enabled,
+    hookName,
+  }: HttpActionPagesOptions<TDefinition>,
+): UseActionInfiniteQueryResult<TDefinition> {
   type Params = HttpActionParameters<TDefinition["parameters"]>;
   type Page = HttpActionResult<TDefinition["result"]>;
 
-  checkCached(definition, "useActionInfiniteQuery");
+  checkCached(definition, hookName);
 
   const {
     state: {
@@ -114,7 +124,7 @@ const useActionInfiniteQueryImpl = <
   const bundle = getEmbeddingSdkBundle();
   const loginStatus = useLazySelector(bundle?.getLoginStatus);
   const queryHttpAction = bundle?.queryHttpAction;
-  const watchHttpAction = bundle?.watchHttpAction;
+  const getReadSelector = bundle?.getHttpActionReadSelector;
 
   // Kept per action and first page's parameters, so that an inline definition
   // or parameters object doesn't start again on every render.
@@ -136,36 +146,33 @@ const useActionInfiniteQueryImpl = <
       reduxStore === null ||
       reduxStore === undefined ||
       queryHttpAction === undefined ||
-      watchHttpAction === undefined
+      getReadSelector === undefined
         ? null
         : {
             start: queryHttpAction(reduxStore),
-            watch: watchHttpAction(reduxStore),
+            select: getReadSelector,
+            store: reduxStore,
           },
-    [queryHttpAction, reduxStore, watchHttpAction],
+    [getReadSelector, queryHttpAction, reduxStore],
   );
 
-  const pagesWatch = useMemo(
+  const pagesSelector = useMemo(
     () =>
-      watchPages(
-        reader === null
-          ? []
-          : list.pageParams.map((pageParams) =>
-              reader.watch({
+      reader === null
+        ? null
+        : selectPages(
+            list.pageParams.map((pageParams) =>
+              reader.select({
                 definition: list.definition,
                 parameters: pageParams,
               }),
             ),
-      ),
+          ),
     [list, reader],
   );
-  const snapshots = useSyncExternalStore(
-    pagesWatch.subscribe,
-    pagesWatch.getSnapshot,
-    pagesWatch.getSnapshot,
-  );
+  const snapshots = useLazySelector(pagesSelector) ?? NO_PAGES;
 
-  const isReady = loginStatus?.status === "success";
+  const isReady = enabled && loginStatus?.status === "success";
 
   // One read per page held, by page key, so that each page's entry stays in
   // the store while this reader shows it.
@@ -334,9 +341,10 @@ const useActionInfiniteQueryImpl = <
           }
 
           readParams.push(pageParams);
-          const { data, error } = reader
-            .watch({ definition: list.definition, parameters: pageParams })
-            .getSnapshot();
+          const { data, error } = reader.select({
+            definition: list.definition,
+            parameters: pageParams,
+          })(reader.store.getState());
           if (data === null || error !== undefined) {
             break;
           }
@@ -370,11 +378,11 @@ const useActionInfiniteQueryImpl = <
   const pageError = snapshots.find(({ error }) => error !== undefined)?.error;
   const error = useMemo(() => {
     if (isReady && reader === null) {
-      return getNoQueryHttpActionError("useActionInfiniteQuery");
+      return getNoQueryHttpActionError(hookName);
     }
 
     return pageError === undefined ? null : toActionExecuteError(pageError);
-  }, [isReady, pageError, reader]);
+  }, [hookName, isReady, pageError, reader]);
 
   const fetchedAt = useMemo(
     () =>
@@ -388,14 +396,39 @@ const useActionInfiniteQueryImpl = <
     pages,
     hasNextPage: nextParams !== null,
     fetchNextPage,
-    isLoading: pages.length === 0 && error === null,
+    isLoading: enabled && pages.length === 0 && error === null,
     isFetching:
       refetching !== null || snapshots.some(({ isFetching }) => isFetching),
     error,
     fetchedAt,
     refetch,
   };
-};
+}
+
+/**
+ * Reads an HTTP action that caches page after page: the first page on mount
+ * and whenever `params` change, and each next page on `fetchNextPage`, with
+ * the parameters `getNextParams` gives. Each page is kept and shared like a
+ * `useActionQuery` read of the same parameters.
+ *
+ * The server reuses results too, so a later page can be older than one read
+ * before it. An item that moved between pages can then show twice, or not at
+ * all, until the TTL ends. `fetchedAt` is the oldest page's.
+ *
+ * @function
+ * @category useActionInfiniteQuery
+ */
+const useActionInfiniteQueryImpl = <
+  TDefinition extends CachedHttpActionDefinition,
+>(
+  definition: TDefinition,
+  options: UseActionInfiniteQueryOptions<TDefinition>,
+): UseActionInfiniteQueryResult<TDefinition> =>
+  useHttpActionPages(definition, {
+    ...options,
+    enabled: true,
+    hookName: "useActionInfiniteQuery",
+  });
 
 /** @notExported UseActionInfiniteQuery */
 export const useActionInfiniteQuery: UseActionInfiniteQuery =

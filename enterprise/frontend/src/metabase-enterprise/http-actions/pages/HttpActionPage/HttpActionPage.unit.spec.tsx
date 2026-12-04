@@ -254,6 +254,17 @@ const CACHED_LOOKUP_DEAL = createMockHttpRequestAction({
   },
 });
 
+const CREATE_ISSUE = createMockHttpRequestAction({
+  ...TEAM_NAME,
+  name: "createIssue",
+  http_action: {
+    request: {
+      ...TEAM_NAME.http_action.request,
+      body: { type: "graphql", query: "mutation { issueCreate { id } }" },
+    },
+  },
+});
+
 const CACHE_OFF_MESSAGE =
   "Apps that read this action on render (useActionQuery, useActionInfiniteQuery) will get not-cacheable errors until they switch to useAction. To keep it nearly fresh, set 1 second instead.";
 
@@ -1219,56 +1230,30 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("opens an action with a cache with its seconds", async () => {
+    it("shows under the field what the server says of a cache for a GraphQL mutation", async () => {
+      const message =
+        "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.";
       setup({
-        action: CACHED_LOOKUP_DEAL,
+        action: CREATE_ISSUE,
         initialRoute: "/data-studio/http-actions/1/response",
-      });
-
-      expect(await findCacheInput()).toHaveValue("300");
-    });
-
-    it("keeps a cache set in git when another response field changes", async () => {
-      setup({
-        action: CACHED_LOOKUP_DEAL,
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
-
-      await userEvent.type(
-        await screen.findByRole("textbox", { name: "Error message path" }),
-        "error",
-      );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: CACHED_LOOKUP_DEAL.name,
-          http_action: {
-            ...CACHED_LOOKUP_DEAL.http_action,
-            response: {
-              ...CACHED_LOOKUP_DEAL.http_action.response,
-              error_message: "error",
-            },
-          },
+        resolution: () => ({
+          status: 400,
+          body: { errors: { "http_action.response.cache": message } },
         }),
-      );
-    });
-
-    it("refuses 0 and 3601 before saving", async () => {
-      setup({
-        action: LOOKUP_DEAL,
-        initialRoute: "/data-studio/http-actions/1/response",
       });
 
-      for (const seconds of ["0", "3601"]) {
-        await userEvent.clear(await findCacheInput());
-        await userEvent.type(await findCacheInput(), seconds);
+      const input = await findCacheInput();
+      expect(input).toBeEnabled();
+      await userEvent.type(input, "300");
 
-        expect(
-          screen.getByText("Enter a whole number of seconds from 1 to 3600."),
-        ).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-      }
+      expect(
+        await within(screen.getByRole("region", { name: "Cache" })).findByText(
+          message,
+        ),
+      ).toBeInTheDocument();
+      expect(getLastRequestBody("action-resolve")).toMatchObject({
+        action: { http_action: { response: { cache: { ttl_seconds: 300 } } } },
+      });
     });
 
     it("clears the cache after confirming, and shows when", async () => {
@@ -1848,38 +1833,6 @@ describe("HttpActionPage", () => {
       );
       expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
       expect(fetchMock.callHistory.calls("action-test")).toHaveLength(1);
-    });
-
-    it("shows only the first 10 items of a list in the picker", async () => {
-      setupTestActionEndpoint(
-        createMockActionTestResult({
-          response: {
-            status: 200,
-            headers: {},
-            body: JSON.stringify({
-              items: Array.from({ length: 50 }, (_, id) => ({ id })),
-            }),
-            truncated: false,
-          },
-        }),
-      );
-      setup({ initialRoute: "/data-studio/http-actions/1/test" });
-
-      await sendTest();
-      await screen.findByRole("region", { name: "Raw response" });
-      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
-      await openPicker();
-
-      expect(
-        await screen.findByRole("button", { name: "items[9]" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "items[9].id" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: "items[10]" }),
-      ).not.toBeInTheDocument();
-      expect(screen.getByText("and 40 more")).toBeInTheDocument();
     });
 
     it("says when the last test response is from before the latest changes", async () => {

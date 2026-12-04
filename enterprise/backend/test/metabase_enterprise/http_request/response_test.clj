@@ -63,7 +63,7 @@
   [seconds]
   (ring.time/format-date (Date. (long (+ (System/currentTimeMillis) (* 1000 seconds))))))
 
-(deftest retry-after-test
+(deftest ^:parallel retry-after-test
   (let [retry-after #(:retry-after (failure {} (resp %1 {} :headers {"Retry-After" %2}) []))]
     (testing "an upstream 429 says to slow down, with the seconds to wait"
       (is (= {:status-code 429 :error-code "too-many-requests" :upstream-status 429 :retry-after 120

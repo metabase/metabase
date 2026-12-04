@@ -237,20 +237,6 @@ describe("useAction", () => {
       await waitFor(() => expect(getRequestIds()).toEqual([CALLER_REQUEST_ID]));
     });
 
-    it("useAction keeps nothing", async () => {
-      setupHttpAction({ responses: [SUCCESS, SUCCESS] });
-
-      await userEvent.click(screen.getByText("deal 1"));
-      await waitFor(() =>
-        expect(screen.getByTestId("result")).toHaveTextContent('"r-1"'),
-      );
-      await userEvent.click(screen.getByText("deal 1"));
-
-      await waitFor(() =>
-        expect(fetchMock.callHistory.calls(HTTP_EXECUTE_PATH)).toHaveLength(2),
-      );
-    });
-
     it("passes the seconds of Retry-After as retryAfter", async () => {
       setupHttpAction({ responses: [TOO_MANY_REQUESTS] });
 

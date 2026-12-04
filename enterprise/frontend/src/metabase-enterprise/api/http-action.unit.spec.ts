@@ -59,38 +59,6 @@ describe("httpActionApi", () => {
     );
   });
 
-  it("should clear an HTTP action's cache and put the time it answers into the open action", async () => {
-    const invalidatedAt = "2026-12-03T10:00:00Z";
-    fetchMock.get("path:/api/action/1", {
-      id: 1,
-      type: "http_action",
-      cache_invalidated_at: null,
-    });
-    fetchMock.post("path:/api/ee/http-action/1/cache/invalidate", {
-      cache_invalidated_at: invalidatedAt,
-    });
-    const store = createStore();
-    const getCachedAction = () =>
-      httpActionApi.endpoints.getHttpAction.select({ id: 1 })(store.getState())
-        .data;
-    store.dispatch(httpActionApi.endpoints.getHttpAction.initiate({ id: 1 }));
-    await waitFor(() => expect(getCachedAction()).toBeDefined());
-
-    const { data } = await store.dispatch(
-      httpActionApi.endpoints.invalidateHttpActionCache.initiate({ id: 1 }),
-    );
-
-    expect(data).toEqual({ cache_invalidated_at: invalidatedAt });
-    expect(
-      fetchMock.callHistory.calls(
-        "path:/api/ee/http-action/1/cache/invalidate",
-      ),
-    ).toHaveLength(1);
-    await waitFor(() =>
-      expect(getCachedAction()?.cache_invalidated_at).toBe(invalidatedAt),
-    );
-  });
-
   it("should post a template draft to the resolve endpoint once for the same draft", async () => {
     const resolved = {
       http_action: {

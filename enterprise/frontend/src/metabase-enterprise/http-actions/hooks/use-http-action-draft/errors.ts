@@ -7,7 +7,7 @@ import type {
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { graphqlWrites, isIdentifier, parseJsonBody } from "../../utils";
+import { isIdentifier, parseJsonBody } from "../../utils";
 
 import type {
   HttpActionEditorDraft,
@@ -138,20 +138,15 @@ export function getCacheTtlMessage(
 }
 
 /**
- * Why the result of `request` can't be cached, as a save would say: it sends an idempotency key, or it writes, by its
- * method or as a GraphQL mutation or subscription. Undefined when it can be.
+ * Why the result of `request` can't be cached, as a save would say: it sends an idempotency key, or its method writes.
+ * Undefined when it can be, as far as the editor can tell: whether a GraphQL query writes is the server's to say.
  */
 export function getCacheRefusal(request: HttpRequestDraft): string | undefined {
   if (sendsRequestId(request)) {
     return t`A request that sends {{request.id}}, an idempotency key, can't cache its result.`;
   }
-  if (WRITE_METHODS.includes(request.method)) {
-    return t`A ${request.method} request writes, so it can't cache its result.`;
-  }
-  const isGraphqlWrite =
-    request.bodyType === "graphql" && graphqlWrites(request.graphqlQuery);
-  return isGraphqlWrite
-    ? t`A GraphQL mutation or subscription can't cache its result. Rename anything else named so.`
+  return WRITE_METHODS.includes(request.method)
+    ? t`A ${request.method} request writes, so it can't cache its result.`
     : undefined;
 }
 
