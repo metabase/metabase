@@ -75,6 +75,8 @@
     :model/TableUserSettings                 metabase.warehouse-schema.models.table-user-settings
     :model/FieldValues                       metabase.warehouse-schema.models.field-values
     :model/Glossary                          metabase.glossary.models.glossary
+    :model/HttpRequestEnv                    metabase.http-request.models.env
+    :model/HttpRequestSecret                 metabase.http-request.models.secret
     :model/Sandbox                           metabase-enterprise.sandbox.models.sandbox
     :model/ImplicitAction                    metabase.actions.models
     :model/ImpersonationQueryCache           metabase-enterprise.impersonation.models.impersonation-query-cache

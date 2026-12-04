@@ -4505,9 +4505,14 @@
   enterprise/http-request
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-request.init}
-   :uses #{settings
+   :api #{metabase-enterprise.http-request.api metabase-enterprise.http-request.init}
+   :uses #{api
+           app-db
+           lib.schema
+           models
+           settings
            startup
+           users.schema
            util}}
 
   enterprise/library

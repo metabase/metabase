@@ -36,6 +36,7 @@
    [metabase.geojson.rest.api]
    [metabase.glossary.api]
    [metabase.health-inspector.api]
+   [metabase.http-request.api]
    [metabase.indexed-entities.api]
    [metabase.indexes-rest.api]
    [metabase.llm.api]
@@ -109,6 +110,7 @@
          metabase.frontend-errors.api/keep-me
          metabase.geojson.rest.api/keep-me
          metabase.glossary.api/keep-me
+         metabase.http-request.api/keep-me
          metabase.indexed-entities.api/keep-me
          metabase.indexes-rest.api/keep-me
          metabase.logger.rest.api/keep-me
@@ -258,6 +260,7 @@
    "/glossary"             (+auth 'metabase.glossary.api)
    "/google"               (+auth metabase.sso.api/google-auth-routes)
    "/health-inspector"     (+auth 'metabase.health-inspector.api)
+   "/http-request"         (+auth 'metabase.http-request.api)
    "/index"                (+auth 'metabase.indexes-rest.api)
    "/ldap"                 (+auth metabase.sso.api/ldap-routes)
    "/llm"                  (+auth metabase.llm.api/routes)
