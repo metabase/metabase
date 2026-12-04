@@ -83,3 +83,74 @@
         loaded         (if (seq action-eids) (dashboards.db/action-entity-ids-in action-eids) #{})
         keep-dashcard? #(or (nil? (:action_id %)) (contains? loaded (:action_id %)))]
     (mapv #(m/update-existing-in % [:entity :dashcards] (partial filterv keep-dashcard?)) items)))
+
+(defn- tab-id-resolver
+  "The fn from a tab an imported dashcard names, an id or the entity id of a tab the import creates, to the id of the
+  tab of `tabs`, the tabs of its Dashboard with their ids, that it names."
+  [tabs]
+  (let [eid->id (into {} (map (juxt :entity_id :id)) tabs)]
+    (fn [x]
+      (if (string? x)
+        (or (eid->id x)
+            (throw (ex-info (format "The dashcard names the tab %s, which its Dashboard does not hold" x)
+                            {:entity_id x})))
+        x))))
+
+(defn- assoc-pending-link
+  "`imported`, the visualization settings `exported` imports to, with the tab and the Dashboard that the link of its
+  click behavior names by an entity id that the import creates, which the normalization of the settings leaves out,
+  by that entity id."
+  [exported imported]
+  (let [link (:click_behavior exported)]
+    (if (and (= "link" (:type link)) (= "dashboard" (:linkType link)) (map? imported))
+      (reduce (fn [settings [k f]]
+                (if (and (some? (get link k)) (nil? (get-in settings [:click_behavior k])))
+                  (assoc-in settings [:click_behavior k] (f (get link k)))
+                  settings))
+              imported
+              [[:targetId identity] [:tabId serialization/owned-entity-id]])
+      imported)))
+
+(def dashcard-visualization-settings-transform
+  "The transform of the `visualization_settings` of dashcards, which imports the tab or the Dashboard that the link of
+  a click behavior names, when the same import creates it, as its entity id, which the Dashboard's import writes
+  resolve."
+  (update serialization/visualization-settings-transform :import
+          (fn [import-settings]
+            (fn [store batch xs opts]
+              (mapv assoc-pending-link xs (import-settings store batch xs opts))))))
+
+(defn- assoc-pending-link-part
+  "`dashcard`, an imported dashcard, with the tab and the Dashboard its click behavior names by entity id moved from its
+  settings to its `:pending_link`, the tab by its id among `tabs` (see [[tab-id-resolver]])."
+  [dashcard tab-id]
+  (let [{:keys [tabId targetId]} (get-in dashcard [:visualization_settings :click_behavior])
+        pending                  (cond-> {}
+                                   (string? tabId)    (assoc :tabId (tab-id tabId))
+                                   (string? targetId) (assoc :targetId targetId))]
+    (if (seq pending)
+      (-> dashcard
+          (update-in [:visualization_settings :click_behavior] #(apply dissoc % (keys pending)))
+          (assoc :pending_link pending))
+      dashcard)))
+
+(defn dashboard-parts
+  "`row`, an imported Dashboard row that holds the rows of its `:tabs` and `:dashcards` (see
+  [[metabase.serialization.spec]]), with its parts as the Dashboard write functions take them: a new tab with a
+  temporary negative id, the tab of a dashcard by its id, the tab and the Dashboard its click behavior names, when the
+  import creates them, as its `:pending_link`, and the series of a dashcard as the ids of its Cards in order of
+  position."
+  [row]
+  (let [tabs   (into [] (map-indexed (fn [i tab] (cond-> tab (nil? (:id tab)) (assoc :id (- (inc i))))))
+                     (:tabs row))
+        tab-id (tab-id-resolver tabs)]
+    (cond-> row
+      (contains? row :tabs)      (assoc :tabs tabs)
+      (contains? row :dashcards) (update :dashcards
+                                         (partial mapv
+                                                  (fn [dashcard]
+                                                    (cond-> (-> dashcard
+                                                                (m/update-existing :dashboard_tab_id tab-id)
+                                                                (assoc-pending-link-part tab-id))
+                                                      (contains? dashcard :series)
+                                                      (update :series #(mapv :card_id (sort-by :position %))))))))))

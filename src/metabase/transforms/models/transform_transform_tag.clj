@@ -69,10 +69,7 @@
    :copy      [:entity_id :position]
    :parent    {:model :model/Transform :key :transform_id :order (juxt :position :entity_id)}
    :transform {:transform_id serialization/import-only-transform
-               :tag_id (serialization/fk-transform :model/TransformTag)}
-   :insert!   create-transform-transform-tags!
-   :update!   #(do (update-transform-transform-tags! %) %)
-   :delete!   delete-transform-transform-tags!})
+               :tag_id (serialization/fk-transform :model/TransformTag)}})
 
 (defmethod remote-sync/spec :model/TransformTransformTag
   [_model]

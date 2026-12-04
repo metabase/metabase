@@ -1,5 +1,6 @@
 (ns metabase.timeline.models.timeline
   (:require
+   [malli.util :as mut]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.collection-items.spec :as collection-items]
@@ -109,13 +110,37 @@
   [rows]
   (check-timelines (map #(update % :archived boolean) rows)))
 
+(def ^:private EventPart
+  "A TimelineEvent of a Timeline as its write functions take it: a stored event by its `:id`, or a new one."
+  (mut/optional-keys (mut/dissoc ::timeline.schema/timeline-event.update :timeline_id) [:id]))
+
+(def ^:private TimelineParts
+  "The parts of a Timeline that its write functions take: its events."
+  [:map {:closed true}
+   [:events {:optional true} [:sequential EventPart]]])
+
+(defn- replace-events!
+  "Make the TimelineEvents of the Timelines of `rows`, each the `:id` of a Timeline with the `:events` it has
+  afterwards when it holds them, that list, and return the ids of the Timelines whose events changed."
+  [rows]
+  (app-db/replace-children! :model/TimelineEvent :timeline_id
+                            (into {} (keep #(when (contains? % :events) [(:id %) (:events %)])) rows)
+                            {:create! timeline-event/create-timeline-events!
+                             :update! timeline-event/update-timeline-events!
+                             :delete! timeline-event/delete-timeline-events!}))
+
 (mu/defn create-timelines! :- [:sequential (ms/InstanceOf :model/Timeline)]
-  "Insert the Timeline `rows` and return the inserted instances, in one transaction, publishing their create event, a
-  Timeline in a Collection that cannot hold it, or in an archived Collection unless it is archived, throwing."
-  [rows :- [:sequential ::timeline.schema/timeline.create]]
-  (app-db/create-batched! :model/Timeline rows
-                          {:before-create check-new-timelines
-                           :after-create  #(events/publish-event! :event/timeline-create (events/create-event %))}))
+  "Insert the Timeline `rows` with the `:events` each holds and return the inserted instances, in one transaction,
+  publishing their create event, a Timeline in a Collection that cannot hold it, or in an archived Collection unless
+  it is archived, throwing."
+  [rows :- [:sequential [:merge ::timeline.schema/timeline.create TimelineParts]]]
+  (t2/with-transaction [_conn]
+    (let [created (app-db/create-batched! :model/Timeline (mapv #(dissoc % :events) rows)
+                                          {:before-create check-new-timelines})]
+      (replace-events! (mapv (fn [timeline row] (assoc (select-keys row [:events]) :id (:id timeline))) created rows))
+      (when (seq created)
+        (events/publish-event! :event/timeline-create (events/create-event created)))
+      created)))
 
 (defn- carry-to-events!
   "Set the archived flag of the TimelineEvents of the Timelines that `rows`, updates of the Timelines `id->stored`,
@@ -131,8 +156,7 @@
             :when            (seq ids)]
       (timeline-event/update-timeline-events!
        (mapv (fn [event-id] {:id event-id :archived archive?})
-             (mapv :id (timeline.db/events-of-timelines-by-archived ids (not archive?))))
-       {:context {:archived-with [:model/Timeline (first ids)]}}))))
+             (mapv :id (timeline.db/events-of-timelines-by-archived ids (not archive?))))))))
 
 (defn- check-timeline-updates
   "Throw a 400 unless every one of `rows`, updates of the Timelines `id->stored` that move, satisfies these rules:
@@ -145,26 +169,85 @@
                          :when (contains? row :collection_id)]
                      (update (merge (get id->stored (:id row)) row) :archived boolean))))
 
+(defn- publish-timeline-updates!
+  "Carry the archiving of the Timelines of `id->stored` that `updates` archive or restore to their events, then publish
+  their update event with the `:context` of `opts` and `id->updated`, the Timelines after the write, and a touch of
+  those of `touched-ids` whose events alone changed."
+  [opts touched-ids updates id->stored id->updated]
+  (let [updates (mi/derive-archived-directly updates id->updated)]
+    (carry-to-events! updates id->stored)
+    (let [event (events/parts-update-event id->stored updates (vec touched-ids) (assoc opts :objects id->updated))]
+      (when (seq (:changes event))
+        (events/publish-event! :event/timeline-update event)))))
+
 (mu/defn update-timelines! :- :nil
-  "Apply `updates`, each the `:id` of a Timeline with the changes it gets, in one transaction, publishing their update
-  event with the `:context` of `opts`."
-  ([updates :- [:sequential ::timeline.schema/timeline.update]]
+  "Apply `updates`, each the `:id` of a Timeline with the changes it gets and the `:events` it has afterwards when it
+  holds them, in one transaction, publishing their update event with the `:context` of `opts`, one for the columns
+  and the events of each."
+  ([updates :- [:sequential [:merge ::timeline.schema/timeline.update TimelineParts]]]
    (update-timelines! updates nil))
-  ([updates :- [:sequential ::timeline.schema/timeline.update]
+  ([updates :- [:sequential [:merge ::timeline.schema/timeline.update TimelineParts]]
     opts    :- :metabase.events.schema/write-opts]
-   (app-db/update-batched! :model/Timeline updates
-                           {:before-update (fn [updates id->stored]
-                                             (let [updates (filterv #(and (contains? id->stored (:id %)) (seq (dissoc % :id)))
-                                                                    updates)]
-                                               (check-timeline-updates id->stored updates)
-                                               updates))
-                            :reread?       true
-                            :after-update  (fn [updates id->stored id->updated]
-                                             (when (seq updates)
-                                               (let [updates (mi/derive-archived-directly updates id->updated)]
-                                                 (carry-to-events! updates id->stored)
-                                                 (events/publish-event! :event/timeline-update
-                                                                        (events/update-event id->stored updates (assoc opts :objects id->updated))))))})))
+   (t2/with-transaction [_conn]
+     (let [touched (replace-events! updates)]
+       (app-db/update-batched! :model/Timeline (mapv #(dissoc % :events) updates)
+                               {:before-update (fn [updates id->stored]
+                                                 (let [updates (filterv #(and (contains? id->stored (:id %)) (seq (dissoc % :id)))
+                                                                        updates)]
+                                                   (check-timeline-updates id->stored updates)
+                                                   updates))
+                                :reread?       true
+                                :after-update  #(publish-timeline-updates! opts touched %1 %2 %3)})))
+   nil))
+
+(defn- publish-touch!
+  "Publish the update event of the Timelines with `timeline-ids` as a touch, their events having changed, with `opts`."
+  [timeline-ids opts]
+  (when-let [ids (not-empty (into [] (comp (remove nil?) (distinct)) timeline-ids))]
+    (events/publish-event! :event/timeline-update
+                           (events/touch-event (vec (vals (timeline.db/timelines-by-ids ids))) opts))))
+
+(mu/defn add-events! :- [:sequential (ms/InstanceOf :model/TimelineEvent)]
+  "Insert the TimelineEvent `rows`, each holding the `:timeline_id` of its Timeline, in one transaction, and return the
+  inserted instances, publishing, as the last step, the update event of their Timelines."
+  ([rows :- [:sequential ::timeline.schema/timeline-event.create]]
+   (add-events! rows nil))
+  ([rows :- [:sequential ::timeline.schema/timeline-event.create]
+    opts :- :metabase.events.schema/write-opts]
+   (t2/with-transaction [_conn]
+     (let [created (timeline-event/create-timeline-events! rows)]
+       (publish-touch! (map :timeline_id created) opts)
+       created))))
+
+(mu/defn update-events! :- :nil
+  "Apply `updates`, each the `:id` of a TimelineEvent with the changes it gets, in one transaction, publishing, as the
+  last step, the update event of the Timelines that hold the events before and after."
+  ([updates :- [:sequential ::timeline.schema/timeline-event.update]]
+   (update-events! updates nil))
+  ([updates :- [:sequential ::timeline.schema/timeline-event.update]
+    opts    :- :metabase.events.schema/write-opts]
+   (when (seq updates)
+     (t2/with-transaction [_conn]
+       (let [id->stored (timeline.db/timeline-events-by-ids (mapv :id updates))]
+         (timeline-event/update-timeline-events! (filterv (comp id->stored :id) updates))
+         (publish-touch! (concat (map :timeline_id (vals id->stored))
+                                 (keep :timeline_id (filter (comp id->stored :id) updates)))
+                         opts))))
+   nil))
+
+(mu/defn remove-events! :- :nil
+  "Delete the TimelineEvents with `ids` in one transaction, publishing, as the last step, the update event of the
+  Timelines that held them."
+  ([ids :- [:sequential ms/PositiveInt]]
+   (remove-events! ids nil))
+  ([ids  :- [:sequential ms/PositiveInt]
+    opts :- :metabase.events.schema/write-opts]
+   (when (seq ids)
+     (t2/with-transaction [_conn]
+       (let [id->stored (timeline.db/timeline-events-by-ids (vec ids))]
+         (timeline-event/delete-timeline-events! (vec (keys id->stored)))
+         (publish-touch! (map :timeline_id (vals id->stored)) opts))))
+   nil))
 
 (mu/defn delete-timelines! :- :nil
   "Delete the Timelines with `ids` and their events in one transaction, publishing their delete event right before the

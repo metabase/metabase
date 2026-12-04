@@ -183,9 +183,6 @@
   {:schema    ::dashboards.schema/external-dashboard-tab
    :copy      [:entity_id :name :position]
    :parent    {:model :model/Dashboard :key :dashboard_id :order (juxt :position :entity_id)}
-   :insert!   create-dashboard-tabs!
-   :update!   #(do (update-dashboard-tabs! %) %)
-   :delete!   delete-dashboard-tabs!
    :transform {:dashboard_id serialization/import-only-transform}})
 
 (defmethod remote-sync/spec :model/DashboardTab

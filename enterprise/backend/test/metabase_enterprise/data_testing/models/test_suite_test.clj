@@ -277,12 +277,10 @@
         (testing "a change of the columns and the members is one update of the suite"
           (test-suite/update-test-suite! suite-id {:name "Renamed" :members (member-rows 1)})
           (is (= [:event/test-suite-update :event/test-suite-update] @published)))
-        (testing "an import that wrote the members on their own touches the suite"
-          (test-suite/update-test-suite! suite-id {} {:writer :import})
-          (is (= [:event/test-suite-update :event/test-suite-update :event/test-suite-update] @published)))
-        (testing "a change of nothing publishes nothing"
+        (testing "a change of nothing publishes nothing, for an import too"
           (test-suite/update-test-suite! suite-id {})
-          (is (= 3 (count @published))))))))
+          (test-suite/update-test-suite! suite-id {} {:writer :import})
+          (is (= 2 (count @published))))))))
 
 (deftest create-test-suites-with-different-key-sets-test
   (mt/with-model-cleanup [:model/TestSuite]
@@ -411,3 +409,29 @@
           (is (= "Imported suite" (t2/select-one-fn :name :model/TestSuite :id suite-id))))
         (testing "the import restores the members of the suite whose name it changed"
           (is (= #{[:card test-a] [:card test-b]} (members suite-id))))))))
+
+(deftest import-of-suite-records-one-update-test
+  (mt/with-temp [:model/Card     {card-id :id}       {}
+                 :model/CardTest {test-a :entity_id} {:card_id card-id}
+                 :model/CardTest {test-b :entity_id} {:card_id card-id}
+                 :model/CardTest {test-c :entity_id} {:card_id card-id}]
+    (mt/with-model-cleanup [:model/TestSuite]
+      (let [{suite-id :id} (first (test-suite/create-test-suites!
+                                   [{:creator_id (mt/user->id :crowberto)
+                                     :name       "Imported suite"
+                                     :members    [{:test_type :card :test_entity_id test-a}
+                                                  {:test_type :card :test_entity_id test-b}]}]))
+            entity         (first (serialization/export-batch :model/TestSuite
+                                                              [(t2/select-one :model/TestSuite :id suite-id)]))]
+        (test-suite/update-test-suite! suite-id {:name    "Changed suite"
+                                                 :members [{:test_type :card :test_entity_id test-c}
+                                                           {:test_type :card :test_entity_id test-a}]})
+        (let [topics (into []
+                           (keep (fn [[topic event]] (when (seq (:changes event)) topic)))
+                           (events.tu/published-events! #(serialization/load :model/TestSuite [entity])))]
+          (testing "the import restores the name and the members of the suite, in order"
+            (is (= "Imported suite" (t2/select-one-fn :name :model/TestSuite :id suite-id)))
+            (is (= [test-a test-b] (t2/select-fn-vec :test_entity_id :model/TestSuiteMember :suite_id suite-id
+                                                     {:order-by [[:position :asc]]}))))
+          (testing "the import publishes one update event of the suite"
+            (is (= [:event/test-suite-update] topics))))))))

@@ -117,7 +117,4 @@
    :parent              {:model :model/Metabot :key :metabot_id :order (juxt :prompt :entity_id)}
    :transform           {:metabot_id serialization/import-only-transform
                          :card_id (serialization/fk-transform :model/Card)}
-   :insert!             create-metabot-prompts!
-   :update!             #(do (update-metabot-prompts! %) %)
-   :delete!             delete-metabot-prompts!
    :import-dependencies import-dependencies})

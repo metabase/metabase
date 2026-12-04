@@ -829,9 +829,9 @@
           (testing "a change of nothing publishes nothing"
             (action/update-action! action-id {:kind :row/update} nil)
             (is (= [:event/action-create :event/action-update] @published)))
-          (testing "an import that wrote the details on their own touches the action"
+          (testing "an import that changes nothing publishes nothing"
             (action/update-actions! [{:id action-id}] {:writer :import})
-            (is (= [:event/action-create :event/action-update :event/action-update] @published))))))))
+            (is (= [:event/action-create :event/action-update] @published))))))))
 
 (deftest create-actions-with-different-columns-test
   (mt/with-actions-enabled

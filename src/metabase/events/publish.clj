@@ -79,3 +79,16 @@
   ([rows    :- [:sequential :map]
     opts    :- [:maybe :map]]
    (event (mapv (fn [row] {:previous-object row :object row}) rows) opts)))
+
+(mu/defn parts-update-event :- ::events.schema/lifecycle
+  "The [[update-event]] of the rows of `stored` that `rows` change, with a touch (see [[touch-event]]) of each of
+  `touched-ids`, owners in `stored` whose parts the write changed, that `rows` leave unchanged, so that one event covers
+  the columns and the parts of each owner."
+  [stored      :- [:map-of [:or :int :string] :map]
+   rows        :- [:sequential [:map [:id [:or :int :string]]]]
+   touched-ids :- [:maybe [:sequential [:or :int :string]]]
+   opts        :- [:maybe :map]]
+  (let [event   (update-event stored rows opts)
+        updated (into #{} (map (comp :id :object)) (:changes event))
+        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)]
+    (update event :changes into (:changes (touch-event touched (dissoc opts :objects))))))

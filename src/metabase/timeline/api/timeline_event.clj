@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.events.core :as events]
    [metabase.timeline.db :as timeline.db]
+   [metabase.timeline.models.timeline :as timeline]
    [metabase.timeline.models.timeline-event :as timeline-event]
    [metabase.timeline.schema :as timeline.schema]
    [metabase.util :as u]
@@ -54,7 +55,7 @@
                                        :collection_id (:collection_id timeline)}
                                 (boolean source)      (assoc :source source)
                                 (boolean question_id) (assoc :question_id question_id)))
-      (first (timeline-event/create-timeline-events! [tl-event])))))
+      (first (timeline/add-events! [tl-event])))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -96,7 +97,7 @@
       (throw (ex-info (tru "Invalid Timeline event timezone.") {:status-code 400})))
     (api/update-check existing changes)
     ;; todo: if we accept a new timestamp, must we require a timezone? gut says yes?
-    (timeline-event/update-timeline-events! [(assoc changes :id id)] nil)
+    (timeline/update-events! [(assoc changes :id id)])
     (u/prog1 (timeline.db/timeline-event id))))
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
@@ -104,5 +105,5 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check :model/TimelineEvent id)
-  (timeline-event/delete-timeline-events! [id])
+  (timeline/remove-events! [id])
   api/generic-204-no-content)

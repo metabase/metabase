@@ -800,15 +800,16 @@
     (check-data-app-action row (collection-namespace collection))))
 
 (defn- insert-actions!
-  "Inserts `rows`, the checked new Actions of one batch, and, unless `writer` imports, their details, and returns the new
-  Actions."
+  "Inserts `rows`, the checked new Actions of one batch, with their details, but those of an imported row that holds
+  none, and returns the new Actions."
   [rows writer]
   (let [actions (actions.db/insert-actions! (mapv #(select-keys % actions.db/action-columns) rows))]
-    (when-not (= :import writer)
-      (create-details! (mapv (fn [[action row]]
-                               {:type (:type action)
-                                :row  (details-row row (:id action) (:type action))})
-                             (map vector actions rows))))
+    (create-details! (into []
+                           (keep (fn [[action row]]
+                                   (when-not (and (= :import writer) (empty? (select-keys row detail-columns)))
+                                     {:type (:type action)
+                                      :row  (details-row row (:id action) (:type action))})))
+                           (map vector actions rows)))
     actions))
 
 (defn- create-action-batch!
@@ -822,8 +823,7 @@
 
 (mu/defn create-actions! :- [:sequential (ms/InstanceOf :model/Action)]
   "Insert the Action `rows`, each with the QueryAction or ImplicitAction columns of its details, in one transaction,
-  publishing their create event last, and return the inserted instances, the rows of `:writer :import` holding no
-  details, which the SerDes import writes on their own."
+  publishing their create event last, and return the inserted instances."
   ([rows :- [:sequential ::actions.schema/action.create]]
    (create-actions! rows nil))
   ([rows :- [:sequential ::actions.schema/action.create]
@@ -903,14 +903,11 @@
   (update-details! kept))
 
 (defn- publish-update!
-  "Publish, as the last step of a write, the update event of the Actions that the `rows` change, and the touch event of
-  those of `touched-ids` that they leave unchanged, whose details an import wrote, so that their records are made once,
-  and nothing when there is none; `stored` holds the Actions as read before and `objects` as they are after."
-  [stored objects rows touched-ids opts]
-  (let [event   (events/update-event stored rows (assoc opts :objects objects))
-        updated (into #{} (map (comp :id :object)) (:changes event))
-        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)
-        event   (update event :changes into (:changes (events/touch-event touched)))]
+  "Publish, as the last step of a write, the update event of the Actions that the `rows` change, a change of their
+  details alone counting as a change of their update time, and nothing when there is none; `stored` holds the Actions
+  as read before and `objects` as they are after."
+  [stored objects rows opts]
+  (let [event (events/update-event stored rows (assoc opts :objects objects))]
     (when (seq (:changes event))
       (events/publish-event! :event/action-update event))))
 
@@ -993,8 +990,7 @@
 
 (mu/defn update-actions! :- :nil
   "Apply the changes in each of `rows`, the id of an Action, the Action columns to change and the columns of its
-  details, in one transaction, publishing their update event last with the `:context` of `opts`, and with
-  `:writer :import` a touch of an Action that the rows leave unchanged."
+  details, in one transaction, publishing their update event last with the `:context` of `opts`."
   ([rows :- [:sequential ::actions.schema/action.update]]
    (update-actions! rows nil))
   ([rows :- [:sequential ::actions.schema/action.update]
@@ -1004,7 +1000,6 @@
        (publish-update! (into {} (map :stored) batches)
                         (into {} (map :updated) batches)
                         (into [] (mapcat :rows) batches)
-                        (if (= :import (:writer opts)) (mapv :id rows) [])
                         opts)))
    nil))
 
@@ -1090,8 +1085,8 @@
    :import-dependencies actions.serialization/import-dependencies
    :export-dependencies actions.serialization/export-dependencies
    :loaded-entities     actions.serialization/loaded-entities
-   :insert!             #(create-actions! % {:writer :import})
-   :update!             #(do (update-actions! % {:writer :import}) %)
+   :insert!             #(create-actions! (mapv actions.serialization/action-with-details %) {:writer :import})
+   :update!             #(do (update-actions! (mapv actions.serialization/action-with-details %) {:writer :import}) %)
    :delete!             delete-actions!})
 
 (defmethod remote-sync/spec :model/Action
@@ -1147,10 +1142,7 @@
    :parent    {:model :model/Action :key :action_id}
    :transform {:action_id     serialization/import-only-transform
                :database_id   serialization/database-transform
-               :dataset_query serialization/mbql-transform}
-   :insert!   create-query-actions!
-   :update!   update-query-actions!
-   :delete!   delete-query-actions!})
+               :dataset_query serialization/mbql-transform}})
 
 (defmethod remote-sync/spec :model/QueryAction
   [_model]
@@ -1166,10 +1158,7 @@
    :copy      [:kind]
    :parent    {:model :model/Action :key :action_id}
    :transform {:action_id serialization/import-only-transform
-               :table_id serialization/table-transform}
-   :insert!   create-implicit-actions!
-   :update!   update-implicit-actions!
-   :delete!   delete-implicit-actions!})
+               :table_id serialization/table-transform}})
 
 (defmethod remote-sync/spec :model/ImplicitAction
   [_model]

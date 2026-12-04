@@ -290,3 +290,14 @@
         (is (= [400 "A tag with the name 'Held three' already exists."]
                (import-error [(assoc one :name "Held three") (assoc two :name "Held three")])))
         (is (= ["Held one" "Held two"] (names-of ids)))))))
+
+(deftest import-loads-new-tag-taking-name-another-gives-up-test
+  (mt/with-model-cleanup [:model/TransformTag]
+    (let [[id]    (mapv :id (transform-tag/create-transform-tags! [{:name "Given up"}]))
+          [one]   (exported-tags [id])
+          new-tag (assoc one :entity_id (u/generate-nano-id))]
+      (serialization/load :model/TransformTag [new-tag (assoc one :name "Given up renamed")])
+      (testing "the stored tag takes its new name"
+        (is (= ["Given up renamed"] (names-of [id]))))
+      (testing "the new tag takes the name the stored tag gave up"
+        (is (= "Given up" (t2/select-one-fn :name :model/TransformTag :entity_id (:entity_id new-tag))))))))

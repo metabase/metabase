@@ -1,6 +1,7 @@
 (ns metabase.transforms.models.transform
   (:require
    [clojure.set :as set]
+   [malli.util :as mut]
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -588,6 +589,38 @@
     (when (seq links)
       (transform-transform-tag/create-transform-transform-tags! links))))
 
+(def ^:private TagLink
+  "A tag link of a Transform as its write functions take it: a stored link by its `:id`, or a new one."
+  [:merge
+   (mut/dissoc ::transforms.schema/transform-transform-tag.update :transform_id)
+   [:map {:closed true}
+    [:id {:optional true} ms/PositiveInt]]])
+
+(def ^:private IndexPart
+  "An index request of a Transform as its write functions take it: a stored one by its `:id`, or a new one."
+  (mut/optional-keys (mut/dissoc :metabase.indexes.schema/table-index.update :transform_id) [:id]))
+
+(def ^:private TransformParts
+  "The parts of a Transform that its write functions take: its tag links and its index requests."
+  [:map {:closed true}
+   [:tags    {:optional true} [:sequential TagLink]]
+   [:indexes {:optional true} [:sequential IndexPart]]])
+
+(defn- replace-parts!
+  "Make the tag links and the index requests of the Transforms of `rows`, each the `:id` of a Transform with the
+  `:tags` and the `:indexes` it has afterwards when it holds them, those lists, and return the ids of the Transforms
+  whose parts changed."
+  [rows]
+  (let [parts-of (fn [k] (into {} (keep #(when (contains? % k) [(:id %) (get % k)])) rows))]
+    (into (mdb/replace-children! :model/TransformTransformTag :transform_id (parts-of :tags)
+                                 {:create! transform-transform-tag/create-transform-transform-tags!
+                                  :update! transform-transform-tag/update-transform-transform-tags!
+                                  :delete! transform-transform-tag/delete-transform-transform-tags!})
+          (mdb/replace-children! :model/TableIndex :transform_id (parts-of :indexes)
+                                 {:create! table-index/create-table-indexes!
+                                  :update! table-index/update-table-indexes!
+                                  :delete! table-index/delete-table-indexes!}))))
+
 (defn- check-new-transforms
   "Throw unless every Transform of `rows` satisfies the rules of [[check-collections]] for its Collection and of
   [[check-target-databases]] for its target Database."
@@ -596,18 +629,21 @@
   (check-target-databases (map (comp :target_db_id derived-columns) rows)))
 
 (defn- create-transform-batch!
-  "Check and insert `rows`, one batch of a call, link their tags, and return the inserted Transforms."
+  "Check and insert `rows`, one batch of a call, link their tags, insert their parts, and return the inserted
+  Transforms."
   [rows]
   (check-new-transforms rows)
-  (let [transforms (transforms.db/insert-transforms! (mapv #(dissoc % :tag_ids) rows))]
+  (let [transforms (transforms.db/insert-transforms! (mapv #(dissoc % :tag_ids :tags :indexes) rows))]
     (link-new-tags! transforms rows)
+    (replace-parts! (mapv (fn [transform row] (assoc (select-keys row [:tags :indexes]) :id (:id transform)))
+                          transforms rows))
     transforms))
 
 (mu/defn create-transforms! :- [:sequential ::transforms.schema/transform]
-  "Insert the Transform `rows` in one transaction, linking the `:tag_ids` of each and publishing their create event,
-  throwing unless the Collection of each can hold Transforms and its target Database can hold the tables of a
-  transform, and return the inserted Transforms."
-  [rows :- [:sequential ::transforms.schema/transform.create]]
+  "Insert the Transform `rows` in one transaction, linking the `:tag_ids` of each, inserting the `:tags` and `:indexes`
+  it holds, and publishing their create event, throwing unless the Collection of each can hold Transforms and its
+  target Database can hold the tables of a transform, and return the inserted Transforms."
+  [rows :- [:sequential [:merge ::transforms.schema/transform.create TransformParts]]]
   (t2/with-transaction [_conn]
     (let [created (into [] (mapcat (comp create-transform-batch! vec)) (partition-all mdb/create-partition-size rows))]
       (when (seq created)
@@ -676,24 +712,30 @@
   (prepare-transform-updates updates id->stored))
 
 (defn- publish-transform-update!
-  "Publish the update event of the Transforms of `id->stored` that `updates` change, with their rows `id->updated`."
-  [opts updates id->stored id->updated]
-  (events/publish-event! :event/transform-update
-                         (events/update-event id->stored updates (assoc opts :objects id->updated))))
+  "Publish the update event of the Transforms of `id->stored` that `updates` change, with their rows `id->updated`, and
+  a touch of those of `touched-ids` whose parts alone changed."
+  [opts touched-ids updates id->stored id->updated]
+  (let [event (events/parts-update-event id->stored updates (vec touched-ids) (assoc opts :objects id->updated))]
+    (when (seq (:changes event))
+      (events/publish-event! :event/transform-update event))))
 
 (mu/defn update-transforms! :- :nil
-  "Apply `updates`, each the id of a Transform and the columns to change, in one transaction, publishing their update
-  event, throwing unless the new Collections and target Databases can hold Transforms and the new definitions of query
+  "Apply `updates`, each the id of a Transform, the columns to change and the `:tags` and `:indexes` it has afterwards
+  when it holds them, in one transaction, publishing their update event, one for the columns and the parts of each,
+  throwing unless the new Collections and target Databases can hold Transforms and the new definitions of query
   transforms cause no cycle, marking the index requests of a changed definition for revalidation, and filling the
   Field ids of a merge unique key once its target table exists."
-  ([updates :- [:sequential ::transforms.schema/transform.update]]
+  ([updates :- [:sequential [:merge ::transforms.schema/transform.update TransformParts]]]
    (update-transforms! updates nil))
-  ([updates :- [:sequential ::transforms.schema/transform.update]
+  ([updates :- [:sequential [:merge ::transforms.schema/transform.update TransformParts]]
     opts    :- :metabase.events.schema/write-opts]
-   (mdb/update-batched! :model/Transform updates
-                        {:before-update check-and-prepare-transform-updates
-                         :reread?       true
-                         :after-update  #(publish-transform-update! opts %1 %2 %3)})))
+   (t2/with-transaction [_conn]
+     (let [touched (replace-parts! updates)]
+       (mdb/update-batched! :model/Transform (mapv #(dissoc % :tags :indexes) updates)
+                            {:before-update check-and-prepare-transform-updates
+                             :reread?       true
+                             :after-update  #(publish-transform-update! opts touched %1 %2 %3)})))
+   nil))
 
 (defn- update-transform-columns!
   "Check and write the `columns` to change of the Transform `stored`, and return the update event of the write, or nil

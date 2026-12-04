@@ -19,6 +19,7 @@
  [metabase.events.publish
   create-event
   delete-event
+  parts-update-event
   touch-event
   update-event]
  [metabase.events.impl

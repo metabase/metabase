@@ -199,10 +199,10 @@ the Document's function calls `create-cards!` / `update-cards!`.
 
 - Child functions (`dashboard-card/create-dashboard-cards!`) are plain writes: no events and no transaction of their
   own, since the parent function that calls them has opened one.
-- A parent has two updates: plural `update-<parent>s! [updates opts]` for its own columns, and singular
-  `update-<parent>! [id changes opts]` whose `changes` may carry the parts (`:dashcards`, `:tabs`). The singular one
-  owns the column change and every child write and publishes ONE parent event. It is the only singular function
-  beside a plural one.
+- A parent's plural `update-<parent>s! [updates opts]` takes its columns and, in each row, the parts it has
+  afterwards (`:dashcards`, `:tabs`), and owns every child write: ONE event per parent, a touch when only parts
+  changed. A singular `update-<parent>! [id changes opts]` may stand beside it for one row; it is the only singular
+  function beside a plural one.
 - The parent's model file is the only entry point, also for other modules. `create-dashboards!` rows carry `:tabs`
   and `:dashcards` (each with `:series`) and publish one `:event/dashboard-create`. `update-dashboard!`,
   `add-dashcards!`, `update-dashcards!` and `remove-dashcards!` change parts of an existing Dashboard and publish one
@@ -211,10 +211,10 @@ the Document's function calls `create-cards!` / `update-cards!`.
   explicit event the parent function publishes (`:event/dashboard-add-cards`, `:event/dashboard-remove-cards`).
 - Action: `create-actions!` / `update-action!` take the Action's columns together with those of its detail row and
   publish one Action event; the dependency marks read the detail row from the database on that event.
-- SerDes writes children on their own, through the child specs' `:insert!` / `:update!` / `:delete!`, the plain child
-  functions. For parents whose children an import changed, it calls the parent's `:update!` with `[{:id ..}]`; under
-  `{:writer :import}` such a no-change row still publishes the parent's update. Accepted consequence: a new or
-  column-changed parent gets two events on import, its own and one after its children.
+- SerDes writes a parent with its children through the parent's `:insert!` / `:update!` / `:delete!` only: each row
+  holds, under each `:children` key, the whole list of its children (a stored child by its primary key, a new one
+  without), so the plural `create-<parent>s!` and `update-<parent>s!` take the parts and publish one event per parent.
+  A child spec names no write function; an `:import-only?` child loads as rows of its own and keeps them.
 - Children whose table the change log tracks log their rows in the plain write with `change-log/log-changes!`.
   A Revision or rolled-up audit row is made from the parent's event only, which the parent function publishes last.
 
@@ -317,7 +317,7 @@ literal map such as `{:track [...] :skip [...] :schema ::segments.schema/segment
 |---|---|---|
 | `app-db-copy/spec` | always: every model | `:skip?` (always given, `true` or `false`), `:select`, `:transform`, `:sequence` |
 | `change-log/spec` | the change log tracks it | `:track`, `:skip` |
-| `serialization/spec` | it is exported | `:schema`, `:copy`, `:skip`, `:transform`, `:defaults`, `:identity`, `:children`, `:parent`, and the fns `:storage-paths`, `:resource-paths`, `:export-dependencies`, `:import-dependencies`, `:loaded-entities`, `:before-load`, `:after-load`, `:entity-ref`, `:rows-by-refs`, `:rows-by-parent-pks`, and the write functions `:insert!`, `:update!`, `:delete!` |
+| `serialization/spec` | it is exported | `:schema`, `:copy`, `:skip`, `:transform`, `:defaults`, `:identity`, `:children`, `:parent`, and the fns `:storage-paths`, `:resource-paths`, `:export-dependencies`, `:import-dependencies`, `:loaded-entities`, `:before-load`, `:after-load`, `:entity-ref`, `:rows-by-refs`, `:rows-by-parent-pks`, and, for a top-level model, the write functions `:insert!`, `:update!`, `:delete!` |
 | `remote-sync/spec` | remote sync syncs it | `:synced-items` (unless it is a SerDes child), `:name`, `:synced-filter-clause`, `:built-in-filter-clause` |
 | `revisions/spec` | it has revisions; a child has none, its parent's `:schema` nests it | `:track`, `:skip`, `:schema`, `:same?`, `:snapshot`, `:defaults`, `:before-revert`, `:revert!`, `:describe`, `:diff-columns`, `:authorize` |
 | `audit/spec` | a user's write of it records an audit row | `:track`, `:track-redacted`, `:skip`, `:hydrate`, `:details`, `:state`, `:same?`, `:topics`, `:parent`, `:moments`, `:subject`, `:context-details?`, `:touch` |

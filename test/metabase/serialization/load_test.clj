@@ -138,7 +138,7 @@
   (mapv :object (t2/select :model/Revision :model "Dashboard" :model_id dash-id {:order-by [[:id :asc]]})))
 
 (deftest dashboard-import-writes-parts-with-dashboard-test
-  (testing "importing a Dashboard writes its tabs, dashcards and series after it, then records an update of the Dashboard"
+  (testing "importing a Dashboard writes its tabs, dashcards and series with it, in one event of the Dashboard"
     (mt/with-temp [:model/Collection          {coll-id :id}          {:name "serdes parts"}
                    :model/Card                {card-id :id}          {:collection_id coll-id}
                    :model/Card                {series-id :id}        {:collection_id coll-id}
@@ -165,8 +165,7 @@
                   _        (import! fresh)
                   new-id   (t2/select-one-pk :model/Dashboard :entity_id (eid \n))
                   new-tab  (t2/select-one-pk :model/DashboardTab :dashboard_id new-id)]
-              (is (=? [{:name "fresh" :tabs [] :cards []}
-                       {:name  "fresh"
+              (is (=? [{:name  "fresh"
                         :tabs  [{:id new-tab :name "Tab"}]
                         :cards [{:dashboard_tab_id new-tab :row 0 :series [series-id]}
                                 {:dashboard_tab_id new-tab :row 1 :series []}]}]
@@ -185,10 +184,10 @@
               (is (=? [{:cards [{:col 0} {:col 4}]} {:cards [{:id dashcard-id :series [series-id]}]}]
                       (dashboard-revisions dash-id)))
               (is (= [dashcard-id] (t2/select-pks-vec :model/DashboardCard :dashboard_id dash-id))))
-            (testing "with a column and a dashcard changed, as two updates of the Dashboard"
+            (testing "with a column and a dashcard changed, as one update of the Dashboard"
               (import! (-> exported (assoc :name "renamed") (update :dashcards (comp vec butlast))
                            (assoc-in [:dashcards 0 :col] 2)))
-              (is (=? [{} {} {:name "renamed" :cards [{:col 0}]} {:name "renamed" :cards [{:col 2}]}]
+              (is (=? [{} {} {:name "renamed" :cards [{:col 2}]}]
                       (dashboard-revisions dash-id))))))))))
 
 (deftest dashboard-import-links-click-behavior-to-own-tab-test

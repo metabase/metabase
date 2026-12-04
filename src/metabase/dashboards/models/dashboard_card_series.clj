@@ -54,8 +54,5 @@
    :identity  [:dashboardcard_id :position]
    :copy      [:position]
    :parent    {:model :model/DashboardCard :key :dashboardcard_id :order :position}
-   :insert!   create-dashboard-card-series!
-   :update!   #(do (update-dashboard-card-series! %) %)
-   :delete!   delete-dashboard-card-series!
    :transform {:dashboardcard_id serialization/import-only-transform
                :card_id (serialization/fk-transform :model/Card)}})

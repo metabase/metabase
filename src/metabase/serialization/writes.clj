@@ -1,6 +1,7 @@
 (ns metabase.serialization.writes
   "The writes of an import to the app DB, in bulk, by the `:insert!`, `:update!` and `:delete!` that the spec of every
-  model names (see [[metabase.serialization.spec]]), which are the write functions of the model."
+  top-level model names (see [[metabase.serialization.spec]]), which are the write functions of the model and write
+  the children its rows hold with them."
   (:require
    [metabase.serialization.spec :as serialization.spec]))
 
@@ -18,8 +19,8 @@
     (fn [row] (mapv #(comparable (get row %)) ks))))
 
 (defn insert!
-  "Inserts `rows` of `model` with the `:insert!` of its spec and returns the inserted instances, in any order, without
-  the rows the model leaves out."
+  "Inserts `rows` of `model`, a top-level model, with their children, with the `:insert!` of its spec and returns the
+  inserted instances, in any order, without the rows the model leaves out."
   [model rows]
   (vec ((:insert! (serialization.spec/spec-of model)) (vec rows))))
 
@@ -54,13 +55,15 @@
      (mapv by-key row-keys))))
 
 (defn update!
-  "Updates rows of `model` with `rows`, each the primary key of a row and the columns to change, with the `:update!` of
-  its spec, and returns the rows that were updated, in any order, without those the model leaves out."
+  "Updates rows of `model`, a top-level model, with `rows`, each the primary key of a row, the columns to change and the
+  lists of children it holds, with the `:update!` of its spec, and returns the rows that were updated, in any order,
+  without those the model leaves out."
   [model rows]
   (vec ((:update! (serialization.spec/spec-of model)) (vec rows))))
 
 (defn delete!
-  "Deletes the rows of `model` whose primary key is in `pks` with the `:delete!` of its spec."
+  "Deletes the rows of `model`, a top-level model, whose primary key is in `pks`, with their children, with the
+  `:delete!` of its spec."
   [model pks]
   (when (seq pks)
     ((:delete! (serialization.spec/spec-of model)) (vec pks)))
