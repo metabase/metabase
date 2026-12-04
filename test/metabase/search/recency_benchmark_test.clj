@@ -86,10 +86,27 @@
     {:ms (u/since-ms started), :response response}))
 
 (defn- scored-query [ctx scorers]
-  (let [captured (volatile! nil)]
-    (mt/with-dynamic-fn-redefs [mdb/query (fn [qry & _options] (vreset! captured qry) [])]
+  (let [captured (volatile! nil)
+        capture  (fn [qry & _options] (vreset! captured qry) [])]
+    (mt/with-dynamic-fn-redefs [mdb/query                     capture
+                                mdb/streaming-reducible-query capture
+                                t2/query                      capture]
       (db/scored-search-rows (index/active-table) ctx (:search-string ctx) scorers))
     @captured))
+
+(deftest ^:parallel scored-query-captures-old-and-new-query-paths-test
+  (let [expected {:select [:legacy_input]
+                  :from   [[:search_benchmark :search_index]]
+                  :limit  37}]
+    (doseq [query-fn [(fn [qry] (mdb/query qry :max-rows 37))
+                      (fn [qry] (mdb/streaming-reducible-query qry))
+                      (fn [qry] (t2/query qry))]]
+      (mt/with-dynamic-fn-redefs [index/active-table    (constantly :search_benchmark)
+                                  db/scored-search-rows (fn [& _] (query-fn expected))
+                                  mdb/query             (fn [& _] (throw (ex-info "Query was executed" {})))
+                                  mdb/streaming-reducible-query (fn [& _] (throw (ex-info "Query was executed" {})))
+                                  t2/query              (fn [& _] (throw (ex-info "Query was executed" {})))]
+        (is (= expected (scored-query {} {})))))))
 
 (defn- query-plan! [ctx file]
   (let [percentiles    (when-not (zero? (:limit-int ctx))
