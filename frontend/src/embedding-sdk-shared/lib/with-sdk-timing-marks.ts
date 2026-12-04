@@ -13,7 +13,7 @@ export type RecordSdkInitMark = (mark: SdkInitMark, timeMs: number) => void;
 
 /** Wraps a function and records a mark at the start and end of the function */
 export async function withSdkTimingMarks<T>(
-  /** Callers can pass `undefined` to opt out of recording marks, for example during a token refresh. */
+  /** Callers can pass `undefined` to record no marks, for example the iframe `AuthManager`. */
   recordMark: RecordSdkInitMark | undefined,
   step: SdkInitStep,
   run: () => PromiseLike<T>,
