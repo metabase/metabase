@@ -1207,8 +1207,11 @@
            metabase.events.hierarchy
            metabase.events.impl
            metabase.events.init}
-   :uses #{models util}
-   :model-imports #{:model/Collection :model/SecurityAdvisory :model/Table}}
+   :uses #{lib.schema models util}
+   :model-imports #{:model/Collection
+                    :model/SecurityAdvisory
+                    :model/Table
+                    :model/User}}
 
   explorations
   {:team "UX West"
@@ -3624,6 +3627,7 @@
    :uses #{api
            api-scope
            appearance
+           channel
            collections
            events
            lib.schema

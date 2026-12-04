@@ -146,6 +146,27 @@
                (select-keys verdict [:verdict :reason]))
             (pr-str sql))))))
 
+;;; ---------------------------------------------- unparsed-commands -----------------------------------------------
+
+(deftest ^:parallel unparsed-commands-test
+  (testing "the command word of each statement, or part of one, that sqlglot keeps as text"
+    (doseq [{:keys [name sql dialect commands]} (case-files/expanded-cases "unparsed_commands")]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= commands
+               (sql-parsing/unparsed-commands (sql-tools/sqlglot-parser) dialect sql))
+            (pr-str sql))))))
+
+(deftest ^:parallel unparsed-commands-list-no-table-test
+  (testing "sqlglot lists no table for a statement that is an unparsed command"
+    (doseq [{:keys [name sql dialect commands in-part?]} (case-files/expanded-cases "unparsed_commands")
+            ;; One statement that is itself the command. A statement parsed in part lists the tables of its parsed
+            ;; part.
+            :when (and (= 1 (count commands)) (not in-part?) (not (re-find #";\s*\S" sql)))]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= []
+               (sql-parsing/referenced-tables (sql-tools/sqlglot-parser) dialect sql))
+            (pr-str sql))))))
+
 ;;; ------------------------------------------------ add-into-clause -----------------------------------------------
 
 (deftest ^:parallel add-into-clause-test

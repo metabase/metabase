@@ -5,11 +5,11 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [medley.core :as m]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
-   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util :refer [run-card-test!]]
    [metabase.driver :as driver]
+   [metabase.driver.mysql :as mysql]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -21,18 +21,6 @@
    (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
-
-(defn- table-query
-  "An MBQL query of the test-data table `table-key`."
-  [table-key]
-  (let [mp (mt/metadata-provider)]
-    (lib/query mp (lib.metadata/table mp (mt/id table-key)))))
-
-(defn- column
-  "The column of `query` for the field `table-key`.`field-key`, through an implicit join when it is on another table."
-  [query table-key field-key]
-  (let [field-id (mt/id table-key field-key)]
-    (m/find-first #(= field-id (:id %)) (lib/visible-columns query))))
 
 (defn- native-card
   "Card columns for a native card running `sql`."
@@ -51,13 +39,6 @@
   "An input standing in for the people table with the rows of `sql`."
   [sql]
   {:table (data-testing.test-util/table-ref :people) :format :sql :sql sql})
-
-(defn- id+name
-  "The `id` and `name` columns of the output, typed as the current driver spells those types."
-  []
-  (let [[int-type text-type] (data-testing.test-util/cast-types)]
-    [{:name "id" :cast_type int-type}
-     {:name "name" :cast_type text-type}]))
 
 (defn- orders-rows
   "An input standing in for the orders table with `rows` over its fields `field-keys`, all integers. The columns are
@@ -88,18 +69,6 @@
     "UInt64"
     (first (data-testing.test-util/cast-types))))
 
-(defn- run-card-test!
-  "Save `card`, a map of Card columns, and a CardTest of it with `inputs` and `expectations`, and run the test, started
-  by crowberto."
-  [card inputs expectations]
-  (mt/with-temp [:model/Card     {card-id :id} card
-                 :model/CardTest {test-id :id} {:card_id      card-id
-                                                :inputs       inputs
-                                                :expectations expectations}]
-    (data-testing.test-util/run-as-admin! :card
-                                          (t2/select-one :model/Card :id card-id)
-                                          (t2/select-one :model/CardTest :id test-id))))
-
 (defn- outcome!
   "The `:status` of the run of `card`'s test, or the `:error-type` of its refusal."
   [card inputs expectations]
@@ -119,9 +88,9 @@
       (let [result (run-card-test! (people-card)
                                    [(people-input one-person)]
                                    [{:type :equals :name "equals passes" :format :rows
-                                     :columns (id+name) :rows [{"id" 1 "name" "abc"}]}
+                                     :columns (data-testing.test-util/id+name) :rows [{"id" 1 "name" "abc"}]}
                                     {:type :equals :name "equals fails" :format :rows
-                                     :columns (id+name) :rows [{"id" 1 "name" "xyz"}]}
+                                     :columns (data-testing.test-util/id+name) :rows [{"id" 1 "name" "xyz"}]}
                                     {:type :empty :name "empty passes" :sql "SELECT * FROM {{output}} WHERE id <> 1"}
                                     {:type :empty :name "empty fails" :sql "SELECT * FROM {{ output }} WHERE id = 1"}])]
         (is (= :failed (:status result)))
@@ -232,11 +201,11 @@
 (deftest model-and-metric-cards-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (let [[int-type]  (data-testing.test-util/cast-types)
-          orders      (table-query :orders)
+          orders      (data-testing.test-util/table-query :orders)
           two-orders  (orders-rows [:id :user_id] [[1 7] [2 8]])
           model       {:type          :model
-                       :dataset_query (lib/with-fields orders [(column orders :orders :id)
-                                                               (column orders :orders :user_id)])}
+                       :dataset_query (lib/with-fields orders [(data-testing.test-util/column orders :orders :id)
+                                                               (data-testing.test-util/column orders :orders :user_id)])}
           metric      {:type          :metric
                        :dataset_query (lib/aggregate orders (lib/count))}]
       (testing "a model is the subject: its result set is the rows of its query"
@@ -257,13 +226,13 @@
 (deftest card-on-a-persisted-model-test
   (mt/test-drivers (mt/normal-drivers-with-feature :persist-models :transforms/testing)
     (mt/with-persistence-enabled! [persist-models!]
-      (let [orders     (table-query :orders)
+      (let [orders     (data-testing.test-util/table-query :orders)
             two-orders (orders-rows [:id :user_id] [[1 7] [2 8]])
             no-other   [{:type :empty :name "only the input rows" :sql "SELECT * FROM {{output}} WHERE id NOT IN (1, 2)"}]]
         (mt/with-temp [:model/Card {model-id :id} {:type          :model
                                                    :database_id   (mt/id)
-                                                   :dataset_query (lib/with-fields orders [(column orders :orders :id)
-                                                                                           (column orders :orders :user_id)])}]
+                                                   :dataset_query (lib/with-fields orders [(data-testing.test-util/column orders :orders :id)
+                                                                                           (data-testing.test-util/column orders :orders :user_id)])}]
           (let [card-on-model {:dataset_query (let [mp (mt/metadata-provider)]
                                                 (lib/query mp (lib.metadata/card mp model-id)))}]
             (testing "control: a card on a model that is not persisted runs the model's query on the inputs"
@@ -276,10 +245,10 @@
 (defn- category-count-card
   "An MBQL card counting orders by the category of their product, through an implicit join to products."
   []
-  (let [orders (table-query :orders)]
+  (let [orders (data-testing.test-util/table-query :orders)]
     {:dataset_query (-> orders
                         (lib/aggregate (lib/count))
-                        (lib/breakout (column orders :products :category)))}))
+                        (lib/breakout (data-testing.test-util/column orders :products :category)))}))
 
 (defn- two-orders-of-product-1
   "An input standing in for the orders table with two orders of product 1."
@@ -351,12 +320,26 @@
                                                                              :sql  (str "SELECT * FROM {{output}} o JOIN " (data-testing.test-util/qualified :orders)
                                                                                         " r ON o.id = r.id")}]))))))))
 
+(deftest data-modifying-cte-writing-a-table-named-like-a-cte-is-refused-test
+  (mt/test-driver :postgres
+    (let [orders  (:name (data-testing.test-util/table-ref :orders))
+          deletes (fn [ctes]
+                    (native-card (str "WITH " ctes "d AS (DELETE FROM " orders " WHERE id = -1 RETURNING id) "
+                                      "SELECT id FROM d")))
+          expects [{:type :empty :name "no output" :sql "SELECT * FROM {{output}}"}]]
+      (testing "control: a card whose data-modifying CTE deletes from a table with no input is refused"
+        (is (= ::data-testing.errors/missing-inputs
+               (:error-type (data-testing.test-util/refusal #(run-card-test! (deletes "") [] expects))))))
+      (testing "the table the CTE deletes from is the table, not a sibling CTE of its name, so it is refused alike"
+        (is (= ::data-testing.errors/missing-inputs
+               (:error-type (data-testing.test-util/refusal #(run-card-test! (deletes (str orders " AS (SELECT 1 AS id), ")) [] expects)))))))))
+
 (deftest date-column-under-a-report-timezone-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (mt/with-report-timezone-id! "Asia/Tokyo"
-      (let [orders    (table-query :orders)
-            card      {:dataset_query (lib/with-fields orders [(column orders :orders :id)
-                                                               (column orders :orders :created_at)])}
+      (let [orders    (data-testing.test-util/table-query :orders)
+            card      {:dataset_query (lib/with-fields orders [(data-testing.test-util/column orders :orders :id)
+                                                               (data-testing.test-util/column orders :orders :created_at)])}
             timestamp (sql.qp/inline-value driver/*driver* (t/local-date-time 2024 1 2 23 30))
             result    (run-card-test! card
                                       [{:table  (data-testing.test-util/table-ref :orders) :format :sql
@@ -673,7 +656,7 @@
           run    (fn [sql rows]
                    (outcomes (run-card-test! (native-card sql) inputs
                                              [{:type :equals :name "the person with an order" :format :rows
-                                               :columns (id+name) :rows rows}])))]
+                                               :columns (data-testing.test-util/id+name) :rows rows}])))]
       (doseq [[form sql] {"each table under an alias"
                           (str "SELECT p.id, p.name FROM (" people " p JOIN " orders " o ON o.user_id = p.id)")
 
@@ -687,6 +670,150 @@
           (testing "control: an expectation of another row fails"
             (is (=? {"the person with an order" {:status :failed}}
                     (run sql [{"id" 2 "name" "def"}])))))))))
+
+;;; ------------------------------------ Statements the parser keeps as text ------------------------------------
+
+(deftest a-statement-the-parser-keeps-as-text-is-refused-test
+  ;; The drivers this test has run on.
+  (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
+    (let [venues      (data-testing.test-util/qualified :venues)
+          call        "CALL data_test_no_such_procedure()"
+          sent        (atom [])
+          run-query   (mt/original-fn #'data-testing.executor/run-query)
+          create!     (mt/original-fn #'data-testing.executor/create-temp-table!)
+          ;; The refusal of the run of a test of a card whose SQL is `sql`, or the outcome of each expectation.
+          run         (fn [sql inputs expectations]
+                        (mt/with-dynamic-fn-redefs [data-testing.executor/run-query
+                                                    (fn [driver conn [query :as sql-args] max-rows]
+                                                      (swap! sent conj query)
+                                                      (run-query driver conn sql-args max-rows))
+                                                    data-testing.executor/create-temp-table!
+                                                    (fn [driver conn table query]
+                                                      (swap! sent conj (:query query))
+                                                      (create! driver conn table query))]
+                          (data-testing.test-util/refusal-or #(run-card-test! (native-card sql) inputs expectations)
+                                                             outcomes
+                                                             :statements :expectation)))
+          venues-card (str "SELECT id FROM " venues)
+          only-input  {:type :empty :name "only the input's row" :sql "SELECT * FROM {{output}} WHERE id <> -1"}
+          refused     (fn
+                        ([word]
+                         {:error-type ::data-testing.errors/unreadable-statement
+                          :statements [word]
+                          :message    (data-testing.test-util/unreadable-statement-message "the query under test" word)})
+                        ([word expectation-name]
+                         {:error-type  ::data-testing.errors/unreadable-statement
+                          :statements  [word]
+                          :expectation expectation-name
+                          :message     (data-testing.test-util/unreadable-statement-message
+                                        (str "expectation " (pr-str expectation-name)) word)}))]
+      (testing "control: a SELECT with an expectation that is a SELECT runs"
+        (is (= {"only the input's row" :passed}
+               (run venues-card [(venues-input)] [only-input])))
+        (is (seq @sent)))
+      (reset! sent [])
+      (testing "a card whose SQL is a statement the parser keeps as text is refused"
+        (is (= (refused "CALL")
+               (run call [] [only-input]))))
+      (testing "a card whose SQL holds one after a SELECT is refused"
+        (is (= (refused "CALL")
+               (run (str venues-card "; " call) [(venues-input)] [only-input])))
+        (testing "for the statement, before its tables are compared with the inputs"
+          (is (= (refused "CALL")
+                 (run (str venues-card "; " call) [] [only-input])))))
+      (testing "an expectation whose SQL is such a statement is refused, and the refusal names the expectation"
+        (is (= (refused "CALL" "calls")
+               (run venues-card [(venues-input)] [{:type :empty :name "calls" :sql call}])))
+        (is (= (refused "CALL" "calls")
+               (run venues-card [(venues-input)] [{:type :equals :name "calls" :format :sql :sql call}]))))
+      (testing "an expectation whose SQL holds one after a SELECT is refused"
+        (is (= (refused "CALL" "calls")
+               (run venues-card [(venues-input)]
+                    [only-input {:type :empty :name "calls" :sql (str (:sql only-input) "; " call)}]))))
+      (when (= :postgres driver/*driver*)
+        (testing "Postgres's SHOW and EXPLAIN are such statements"
+          (is (= (refused "SHOW" "shows")
+                 (run venues-card [(venues-input)] [{:type :empty :name "shows" :sql "SHOW search_path"}])))
+          (is (= (refused "SHOW")
+                 (run "SHOW search_path" [] [only-input])))
+          (is (= (refused "EXPLAIN")
+                 (run (str "EXPLAIN " venues-card) [(venues-input)] [only-input])))))
+      (when (= :mysql driver/*driver*)
+        (testing "an expectation that calls a procedure that exists and returns no rows is refused"
+          (try
+            (data-testing.test-util/execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_empty_procedure")
+            (data-testing.test-util/execute-on-test-data! "CREATE PROCEDURE data_test_empty_procedure() BEGIN END")
+            (is (= (refused "CALL" "calls")
+                   (run venues-card [(venues-input)]
+                        [{:type :empty :name "calls" :sql "CALL data_test_empty_procedure()"}])))
+            (finally
+              (data-testing.test-util/execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_empty_procedure")))))
+      (testing "no statement of a refused test reached the database"
+        (is (= [] @sent))))))
+
+(deftest input-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  ;; The drivers this test has run on.
+  (mt/test-drivers (set/intersection (data-testing.test-util/data-test-drivers) #{:postgres :mysql})
+    (let [venues       (data-testing.test-util/qualified :venues)
+          call         "CALL data_test_no_such_procedure()"
+          sent         (atom [])
+          create!      (mt/original-fn #'data-testing.executor/create-temp-table!)
+          ;; The refusal of the run of a test of `card-sql` whose venues input is `input-sql`, or the outcome of each
+          ;; expectation.
+          run          (fn [card-sql input-sql expectation-sql]
+                         (mt/with-dynamic-fn-redefs [data-testing.executor/create-temp-table!
+                                                     (fn [driver conn table query]
+                                                       (swap! sent conj (:query query))
+                                                       (create! driver conn table query))]
+                           (data-testing.test-util/refusal-or
+                            #(run-card-test! (native-card card-sql)
+                                             [{:table  (data-testing.test-util/table-ref :venues)
+                                               :format :sql
+                                               :sql    input-sql}]
+                                             [{:type :empty :name "only the input's row" :sql expectation-sql}])
+                            outcomes
+                            :statements :input)))
+          ids          (str "SELECT id FROM " venues)
+          only-input   "SELECT * FROM {{output}} WHERE id <> -1"
+          refused      (fn [word]
+                         {:error-type ::data-testing.errors/unreadable-statement
+                          :statements [word]
+                          :input      venues
+                          :message    (data-testing.test-util/unreadable-input-statement-message venues word)})]
+      (testing "control: an input whose SQL is a SELECT runs"
+        (is (= {"only the input's row" :passed}
+               (run ids "SELECT -1 AS id" only-input)))
+        (is (some #{"SELECT -1 AS id"} @sent)))
+      ;; Not on MariaDB: it has no `VALUES ROW`, and the parser does not read its `VALUES (-1)` as MySQL.
+      (when-not (and (= :mysql driver/*driver*) (mysql/mariadb? (mt/db)))
+        (testing "control: an input whose SQL is a VALUES list runs"
+          (let [[values column] (case driver/*driver*
+                                  :postgres ["VALUES (-1)" "column1"]
+                                  :mysql    ["VALUES ROW(-1)" "column_0"])]
+            (is (= {"only the input's row" :passed}
+                   (run (str "SELECT * FROM " venues) values (str "SELECT * FROM {{output}} WHERE " column " <> -1")))))))
+      (testing "an input whose SQL is two SELECT statements is not refused by the test: the database refuses it"
+        (is (=? {:error-type ::data-testing.errors/setup-failed}
+                (run ids "SELECT -1 AS id; SELECT -2 AS id" only-input))))
+      (reset! sent [])
+      (testing "an input whose SQL is a statement the parser keeps as text is refused, and the refusal names the input"
+        (is (= (refused "CALL")
+               (run ids call only-input))))
+      (testing "an input whose SQL holds one after a SELECT is refused"
+        (is (= (refused "CALL")
+               (run ids (str "SELECT -1 AS id; " call) only-input))))
+      (when (= :postgres driver/*driver*)
+        (testing "a procedure that exists is not called"
+          (data-testing.test-util/do-with-counted-procedure!
+           (fn [called?]
+             (is (= (refused "CALL")
+                    (run ids "SELECT -1 AS id; CALL data_test_counted_procedure()" only-input)))
+             (is (false? (called?)))
+             (testing "control: called outside a test, the procedure counts its call"
+               (data-testing.test-util/execute-on-test-data! "CALL data_test_counted_procedure()")
+               (is (true? (called?))))))))
+      (testing "no statement of a refused test reached the database"
+        (is (= [] @sent))))))
 
 ;;; ------------------------------------------------- Lock targets -------------------------------------------------
 
