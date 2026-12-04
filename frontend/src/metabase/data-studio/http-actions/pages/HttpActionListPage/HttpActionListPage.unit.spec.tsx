@@ -254,12 +254,10 @@ describe("HttpActionListPage", () => {
   });
 
   it("keeps the confirmation open with the error when archiving fails", async () => {
-    // registered first, so it answers before the setup's route
-    fetchMock.put("path:/api/action/1", {
-      status: 400,
-      body: { message: "The action is locked." },
-    });
     setup();
+    fetchMock.modifyRoute("http-action-1-put", {
+      response: { status: 400, body: { message: "The action is locked." } },
+    });
 
     const row = await findRow("requestDiscount");
     await userEvent.click(

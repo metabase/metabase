@@ -22,7 +22,7 @@
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :once provider-tu/do-with-fixture-providers)
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
 
 (use-fixtures :each (fn [thunk]
                       (mt/with-premium-features #{:data-apps}

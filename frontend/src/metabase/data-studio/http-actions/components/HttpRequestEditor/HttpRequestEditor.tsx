@@ -25,6 +25,7 @@ import {
 } from "../../hooks/use-http-action-draft";
 import { NUMBER_INPUT_WIDTH, getPlaceholderOptions } from "../../utils";
 import { HttpActionErrorList } from "../HttpActionErrorList";
+import { getSetNames } from "../HttpRequestValueTable";
 import { IdentityTrustAlert } from "../IdentityTrustAlert";
 import { OptionalNumberInput } from "../OptionalNumberInput";
 
@@ -251,12 +252,6 @@ type NamedValue = HttpRequestSecret | HttpRequestEnv;
 
 function getNames(items: NamedValue[] = []): string[] {
   return items.map(({ name }) => name);
-}
-
-function getSetNames(items: NamedValue[] | undefined) {
-  return items === undefined
-    ? undefined
-    : new Set(items.filter((item) => item.set).map(({ name }) => name));
 }
 
 type IdentitySectionProps = {

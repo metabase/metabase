@@ -1,3 +1,4 @@
+import { P } from "ts-pattern";
 import { t } from "ttag";
 
 import type { BaseEntityId } from "metabase-types/api";
@@ -31,6 +32,12 @@ export const getOutdatedDataAppMessage = (version: number) =>
 
 /** `error-code` of the 409 the API returns for an app whose allowed actions name one it can't run. */
 export const DATA_APP_ACTION_MISSING_ERROR_CODE = "data-app-action-missing";
+
+/** The body of that 409. */
+export const DATA_APP_ACTION_MISSING_ERROR_BODY_PATTERN = {
+  "error-code": DATA_APP_ACTION_MISSING_ERROR_CODE,
+  message: P.string,
+};
 
 export const getMissingActionsDataAppMessage = (
   entityIds: readonly BaseEntityId[],

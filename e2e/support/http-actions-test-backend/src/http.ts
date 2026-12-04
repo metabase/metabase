@@ -19,7 +19,6 @@ export type Context = {
   identity: IdentityResult;
   config: Config;
   state: State;
-  signal: AbortSignal;
 };
 
 export type Route = {
@@ -48,12 +47,6 @@ export const json = (
   headers: { "content-type": "application/json; charset=utf-8", ...headers },
   body: JSON.stringify(value),
 });
-
-export const text = (
-  status: number,
-  value: string,
-  contentType = "text/plain; charset=utf-8",
-): Reply => ({ status, headers: { "content-type": contentType }, body: value });
 
 export const errorReply = (status: number, message: string): Reply =>
   json(status, { error: { message } });

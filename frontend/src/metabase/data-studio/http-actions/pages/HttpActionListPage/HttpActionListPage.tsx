@@ -37,7 +37,7 @@ export function HttpActionListPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [archivingRow, setArchivingRow] = useState<HttpActionRow>();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
   const { rows, isLoading, error } = useHttpActionRows({ archived: false });
 

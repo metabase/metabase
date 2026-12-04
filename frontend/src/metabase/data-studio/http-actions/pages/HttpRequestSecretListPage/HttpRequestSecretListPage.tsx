@@ -10,7 +10,6 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import {
-  Badge,
   Button,
   Card,
   Ellipsified,
@@ -23,12 +22,13 @@ import {
 import type { StoredHttpRequestSecret } from "metabase-types/api";
 
 import { HttpActionsTabs } from "../../components/HttpActionsTabs";
+import { HttpListTable } from "../../components/HttpListTable";
 import { HttpRequestDeleteModal } from "../../components/HttpRequestDeleteModal";
 import { HttpRequestSecretModal } from "../../components/HttpRequestSecretModal";
 import {
   type HttpRequestValueModal,
   type HttpRequestValueRow,
-  HttpRequestValueTable,
+  HttpRequestValueStatusBadge,
   getActionsColumn,
   getHttpRequestValueRows,
   getNameColumn,
@@ -80,7 +80,7 @@ export function HttpRequestSecretListPage() {
             </Button>
           </Flex>
           <Card withBorder p={0}>
-            <HttpRequestValueTable
+            <HttpListTable
               rows={rows}
               columns={columns}
               isLoading={isLoading}
@@ -132,14 +132,11 @@ function getColumns(
       id: "status",
       header: t`Status`,
       minWidth: 100,
-      cell: ({ row }) => {
-        const isSet = row.original.stored !== undefined;
-        return (
-          <Badge variant="light" color={isSet ? "positive" : "warning"}>
-            {isSet ? t`Set` : t`Not set`}
-          </Badge>
-        );
-      },
+      cell: ({ row }) => (
+        <HttpRequestValueStatusBadge
+          isSet={row.original.stored !== undefined}
+        />
+      ),
     },
     getUsedByColumn(),
     {

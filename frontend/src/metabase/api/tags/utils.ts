@@ -28,6 +28,9 @@ import type {
   GetUserKeyValueRequest,
   Group,
   GroupListQuery,
+  HttpAction,
+  HttpRequestEnv,
+  HttpRequestSecret,
   InspectorLens,
   LoggerPreset,
   Measure,
@@ -455,6 +458,50 @@ export function provideRemappedFieldValuesTags(
     ...provideFieldValuesTags(id),
     ...provideFieldValuesTags(searchFieldId),
   ];
+}
+
+export function provideHttpActionListTags(
+  actions: HttpAction[],
+): TagDescription<TagType>[] {
+  return [listTag("action"), ...actions.flatMap(provideHttpActionTags)];
+}
+
+export function provideHttpActionTags(
+  action: HttpAction,
+): TagDescription<TagType>[] {
+  return [idTag("action", action.id)];
+}
+
+export function provideHttpRequestEnvListTags(
+  envs: HttpRequestEnv[],
+): TagDescription<TagType>[] {
+  return [
+    listTag("http-request-env"),
+    ...envs.flatMap(provideHttpRequestEnvTags),
+  ];
+}
+
+/** A name that actions use and that isn't set has no id to tag. */
+export function provideHttpRequestEnvTags(
+  env: HttpRequestEnv,
+): TagDescription<TagType>[] {
+  return env.set ? [idTag("http-request-env", env.id)] : [];
+}
+
+export function provideHttpRequestSecretListTags(
+  secrets: HttpRequestSecret[],
+): TagDescription<TagType>[] {
+  return [
+    listTag("http-request-secret"),
+    ...secrets.flatMap(provideHttpRequestSecretTags),
+  ];
+}
+
+/** A name that actions use and that isn't set has no id to tag. */
+export function provideHttpRequestSecretTags(
+  secret: HttpRequestSecret,
+): TagDescription<TagType>[] {
+  return secret.set ? [idTag("http-request-secret", secret.id)] : [];
 }
 
 export function provideNotificationListTags(

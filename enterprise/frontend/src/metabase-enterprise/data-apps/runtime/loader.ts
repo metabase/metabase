@@ -3,7 +3,7 @@ import * as ReactDOM from "react-dom";
 import * as ReactDOMClient from "react-dom/client";
 import * as ReactDOMServer from "react-dom/server";
 import * as ReactJsxRuntime from "react/jsx-runtime";
-import { P, isMatching, match } from "ts-pattern";
+import { isMatching, match } from "ts-pattern";
 import { t } from "ttag";
 import { pick } from "underscore";
 
@@ -15,7 +15,7 @@ import {
   getSubpathSafeUrl,
 } from "metabase/urls";
 import { isDataAppBrokerMode } from "metabase-enterprise/data-apps/broker/iframe-broker";
-import { DATA_APP_ACTION_MISSING_ERROR_CODE } from "metabase-enterprise/data-apps/constants";
+import { DATA_APP_ACTION_MISSING_ERROR_BODY_PATTERN } from "metabase-enterprise/data-apps/constants";
 import { createDataAppSandbox } from "metabase-enterprise/data-apps/sandbox/sandbox";
 import {
   DATA_APP_PROVIDER_PROP_KEYS,
@@ -64,11 +64,6 @@ const parseAllowedHostsHeader = (res: Response): string[] => {
   }
 };
 
-const ACTION_MISSING_ERROR_BODY_PATTERN = {
-  "error-code": DATA_APP_ACTION_MISSING_ERROR_CODE,
-  message: P.string,
-};
-
 /** The server's message of a 409 for an app whose allowed actions name one it can't run. */
 const readActionMissingMessage = async (
   res: Response,
@@ -80,7 +75,7 @@ const readActionMissingMessage = async (
   try {
     const body: unknown = await res.json();
 
-    return isMatching(ACTION_MISSING_ERROR_BODY_PATTERN, body)
+    return isMatching(DATA_APP_ACTION_MISSING_ERROR_BODY_PATTERN, body)
       ? body.message
       : undefined;
   } catch {

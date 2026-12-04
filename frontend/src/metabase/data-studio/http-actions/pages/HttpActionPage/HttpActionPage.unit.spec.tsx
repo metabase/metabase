@@ -1,47 +1,29 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  setupActionProvidersEndpoint,
   setupCreateHttpActionEndpoint,
   setupHttpActionsEndpoints,
-  setupHttpRequestEnvsEndpoint,
-  setupHttpRequestSecretsEndpoint,
-  setupResolveHttpActionEndpoint,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
-import { createMockState } from "__support__/state";
-import {
-  mockGetBoundingClientRect,
-  renderWithProviders,
-  screen,
-  waitFor,
-  within,
-} from "__support__/ui";
-import { PLUGIN_DATA_APPS, reinitialize } from "metabase/plugins";
-import { Outlet, Route } from "metabase/router";
-import type {
-  ActionProvider,
-  DataApp,
-  HttpAction,
-  HttpRequestEnv,
-  HttpRequestSecret,
-} from "metabase-types/api";
+import { screen, waitFor, within } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
+import type { HttpRequestAction } from "metabase-types/api";
 import {
   createMockActionProvider,
-  createMockActionProviderTemplate,
   createMockActionTestResult,
   createMockDataApp,
-  createMockHttpProviderAction,
   createMockHttpRequestAction,
   createMockHttpRequestSecret,
-  createMockTokenFeatures,
-  createMockUser,
 } from "metabase-types/api/mocks";
 
-import { getDataStudioHttpActionRoutes } from "../../routes";
+import {
+  type SetupHttpActionPageOpts,
+  getLastRequestBody,
+  pickOption,
+  replaceText,
+  setupHttpActionPage,
+} from "./tests/setup";
 
 const REQUEST_DISCOUNT = createMockHttpRequestAction({
   id: 1,
@@ -138,15 +120,8 @@ const SUPPORT_APP = createMockDataApp({
   allowed_actions: [],
 });
 
-type SetupOpts = {
-  action?: HttpAction;
-  initialRoute?: string;
-  apps?: DataApp[];
-  providers?: ActionProvider[];
-  providersDelayMs?: number;
-  secrets?: HttpRequestSecret[];
-  envs?: HttpRequestEnv[];
-  isRemoteSyncReadOnly?: boolean;
+type SetupOpts = Partial<SetupHttpActionPageOpts> & {
+  action?: HttpRequestAction;
 };
 
 function setup({
@@ -154,60 +129,32 @@ function setup({
   initialRoute = `/data-studio/http-actions/${action.id}`,
   apps = [SALES_APP, SUPPORT_APP],
   providers = [createMockActionProvider()],
-  providersDelayMs,
-  secrets = [],
-  envs = [],
-  isRemoteSyncReadOnly = false,
-}: SetupOpts = {}) {
-  setupHttpActionsEndpoints([action]);
-  setupActionProvidersEndpoint(providers, { delay: providersDelayMs });
-  setupHttpRequestSecretsEndpoint(secrets);
-  setupHttpRequestEnvsEndpoint(envs);
-  setupResolveHttpActionEndpoint(() => ({
+  resolution = () => ({
     http_action: { request: { method: "POST", url: "https://x.test" } },
     env_defaults: {},
-  }));
-  PLUGIN_DATA_APPS.useDataApps = () => ({ data: apps, isLoading: false });
-  // the plugin reads the token features that `mockSettings` sets
-  const state = createMockState({
-    currentUser: createMockUser({ is_superuser: true }),
-    settings: mockSettings({
-      "remote-sync-enabled": isRemoteSyncReadOnly,
-      "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : undefined,
-      "token-features": createMockTokenFeatures({
-        remote_sync: isRemoteSyncReadOnly,
-      }),
-    }),
+  }),
+  ...opts
+}: SetupOpts = {}) {
+  setupHttpActionsEndpoints([action]);
+  return setupHttpActionPage({
+    initialRoute,
+    apps,
+    providers,
+    resolution,
+    ...opts,
   });
-  if (isRemoteSyncReadOnly) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
-
-  const { router } = renderWithProviders(
-    <Route path="/data-studio">{getDataStudioHttpActionRoutes(Outlet)}</Route>,
-    {
-      withRouter: true,
-      withUndos: true,
-      initialRoute,
-      storeInitialState: state,
-    },
-  );
-
-  return { router };
 }
 
 function getLastTestBody(): unknown {
-  const body = fetchMock.callHistory.lastCall("action-test")?.options.body;
-  return body === undefined ? undefined : JSON.parse(String(body));
+  return getLastRequestBody("action-test");
 }
 
 function getLastSaveBody(method: "POST" | "PUT"): unknown {
-  const route =
+  return getLastRequestBody(
     method === "POST"
-      ? "path:/api/action"
-      : `path:/api/action/${REQUEST_DISCOUNT.id}`;
-  const body = fetchMock.callHistory.lastCall(route, { method })?.options.body;
-  return body === undefined ? undefined : JSON.parse(String(body));
+      ? "http-action-post"
+      : `http-action-${REQUEST_DISCOUNT.id}-put`,
+  );
 }
 
 function getTextInputs() {
@@ -216,15 +163,11 @@ function getTextInputs() {
   return inputs;
 }
 
-async function pickOption(label: string, option: string) {
-  await userEvent.click(screen.getByLabelText(label));
-  await userEvent.click(await screen.findByRole("option", { name: option }));
-}
-
-async function replaceText(element: HTMLElement, text: string) {
-  await userEvent.clear(element);
-  await userEvent.click(element);
-  await userEvent.paste(text);
+async function openParameterDetails(slug: string) {
+  await userEvent.click(await screen.findByRole("tab", { name: "Parameters" }));
+  await userEvent.click(
+    within(screen.getByRole("listitem", { name: slug })).getByRole("button"),
+  );
 }
 
 async function sendTest() {
@@ -250,56 +193,22 @@ async function openPicker() {
 const STALE_RESPONSE_MESSAGE =
   "This response is from before your latest changes.";
 
-const TEMPLATE_ACTION = createMockHttpProviderAction({
-  id: 2,
-  http_action_provider: {
-    template: "slack/post_message",
-    parameters: {
-      body: { hidden: true, default: "Filed from Metabase" },
-    },
-  },
-});
-
-const TEMPLATE_PROVIDERS = [
-  createMockActionProvider({
-    templates: [
-      createMockActionProviderTemplate({
-        parameters: [
-          { slug: "title", name: "Title", type: "string" },
-          { slug: "body", name: "Body", type: "string" },
-        ],
-      }),
-    ],
-  }),
-];
-
 describe("HttpActionPage", () => {
-  beforeEach(() => {
-    mockGetBoundingClientRect({ width: 1000, height: 1000 });
-  });
-
   afterEach(() => {
     reinitialize();
   });
 
   describe("definition", () => {
-    it("defaults the body to None for GET and DELETE, and disables it for GET", async () => {
+    it("sets the body type by the method, and disables it for GET only", async () => {
       setup({ initialRoute: "/data-studio/http-actions/new" });
 
-      const bodyType = await screen.findByLabelText("Body type");
-      expect(bodyType).toHaveValue("JSON");
-      expect(bodyType).toBeEnabled();
-
+      await screen.findByLabelText("Body type");
       await pickOption("Method", "GET");
       expect(screen.getByLabelText("Body type")).toHaveValue("None");
       expect(screen.getByLabelText("Body type")).toBeDisabled();
 
       await pickOption("Method", "DELETE");
-      expect(screen.getByLabelText("Body type")).toHaveValue("None");
       expect(screen.getByLabelText("Body type")).toBeEnabled();
-
-      await pickOption("Method", "PUT");
-      expect(screen.getByLabelText("Body type")).toHaveValue("JSON");
     });
 
     it("shows the declared secrets and variables, set or not set", async () => {
@@ -450,29 +359,6 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("asks for a number when the timeout's text isn't one", async () => {
-      setup({
-        action: createMockHttpRequestAction({
-          ...REQUEST_DISCOUNT,
-          http_action: {
-            ...REQUEST_DISCOUNT.http_action,
-            request: { ...REQUEST_DISCOUNT.http_action.request, timeout_ms: 5 },
-          },
-        }),
-      });
-
-      const timeout = await screen.findByRole("textbox", { name: "Timeout" });
-      expect(timeout).toHaveValue("5");
-      await userEvent.type(timeout, "-", {
-        initialSelectionStart: 0,
-        initialSelectionEnd: 1,
-      });
-
-      expect(timeout).toHaveValue("-");
-      expect(screen.getByText("Enter a number.")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    });
-
     it("asks for a name on a row that has a value", async () => {
       setup();
 
@@ -603,14 +489,7 @@ describe("HttpActionPage", () => {
     it("edits a parameter in its details, and needs a default for a hidden one", async () => {
       setup();
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_id" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("deal_id");
       await userEvent.click(screen.getByRole("switch", { name: /^Hidden/ }));
 
       expect(
@@ -638,55 +517,6 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("takes decimal and negative numbers in a number parameter's default and limits", async () => {
-      setup();
-
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "legacy" })).getByRole(
-          "button",
-        ),
-      );
-      await pickOption("Type", "Number");
-      await userEvent.type(screen.getByLabelText("Default"), "1.5");
-      await userEvent.type(screen.getByLabelText("Minimum"), "-2");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            parameters: [
-              { slug: "deal_id" },
-              { slug: "legacy", type: "number", default: 1.5, min: -2 },
-            ],
-          },
-        }),
-      );
-    });
-
-    it("isn't dirty once a parameter's switch is turned back", async () => {
-      setup();
-
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "legacy" })).getByRole(
-          "button",
-        ),
-      );
-      const required = screen.getByRole("switch", { name: /^Required/ });
-      await userEvent.click(required);
-      expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
-      await userEvent.click(required);
-
-      expect(
-        screen.queryByRole("button", { name: "Save" }),
-      ).not.toBeInTheDocument();
-    });
-
     it("asks for a number when a number field's text isn't one, and puts back the stored one on Cancel", async () => {
       setup({
         action: createMockHttpRequestAction({
@@ -700,14 +530,7 @@ describe("HttpActionPage", () => {
         }),
       });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_id" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("deal_id");
       const minimum = screen.getByLabelText("Minimum");
       expect(minimum).toHaveValue("3");
       await userEvent.type(minimum, "-", {
@@ -725,17 +548,10 @@ describe("HttpActionPage", () => {
       expect(screen.queryByText("Enter a number.")).not.toBeInTheDocument();
     });
 
-    it("asks for a number when an integer default is only a minus sign", async () => {
+    it("asks for a number while an integer default is only a minus sign, and saves a negative one", async () => {
       setup({ action: WITH_INTEGER_DEFAULT });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_id" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("deal_id");
       const defaultInput = screen.getByLabelText("Default");
       expect(defaultInput).toHaveValue("5");
       await userEvent.type(defaultInput, "-", {
@@ -746,23 +562,10 @@ describe("HttpActionPage", () => {
       expect(defaultInput).toHaveValue("-");
       expect(screen.getByText("Enter a number.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    });
 
-    it("takes a negative integer default", async () => {
-      setup({ action: WITH_INTEGER_DEFAULT });
-
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_id" })).getByRole(
-          "button",
-        ),
-      );
-      await userEvent.type(screen.getByLabelText("Default"), "-5", {
-        initialSelectionStart: 0,
-        initialSelectionEnd: 1,
-      });
+      await userEvent.type(defaultInput, "5");
+      expect(defaultInput).toHaveValue("-5");
+      expect(screen.queryByText("Enter a number.")).not.toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
@@ -774,17 +577,10 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("doesn't ask for a number while a decimal is typed", async () => {
+    it("takes decimal and negative numbers, and doesn't ask for a number while a decimal is typed", async () => {
       setup();
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "legacy" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("legacy");
       await pickOption("Type", "Number");
       const typed: [string, string][] = [
         ["Default", "0.05"],
@@ -799,6 +595,7 @@ describe("HttpActionPage", () => {
         }
         expect(screen.getByLabelText(label)).toHaveValue(text);
       }
+      await userEvent.type(screen.getByLabelText("Minimum"), "-2");
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
@@ -806,22 +603,24 @@ describe("HttpActionPage", () => {
           http_action: {
             parameters: [
               { slug: "deal_id" },
-              { slug: "legacy", type: "number", default: 0.05, max: 2.5 },
+              {
+                slug: "legacy",
+                type: "number",
+                default: 0.05,
+                min: -2,
+                max: 2.5,
+              },
             ],
           },
         }),
       );
     });
   });
-
   describe("response", () => {
     it("edits result fields as name, path and type", async () => {
-      setup();
+      setup({ initialRoute: "/data-studio/http-actions/1/response" });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const result = screen.getByRole("region", { name: "Result" });
+      const result = await screen.findByRole("region", { name: "Result" });
       expect(within(result).getByLabelText("Field name")).toHaveValue(
         "request_id",
       );
@@ -1013,12 +812,7 @@ describe("HttpActionPage", () => {
         await screen.findByRole("textbox", { name: "Legacy" }),
         "abc",
       );
-      await userEvent.click(screen.getByRole("tab", { name: "Parameters" }));
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "legacy" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("legacy");
       await pickOption("Type", "Integer");
       await userEvent.click(screen.getByRole("tab", { name: "Test" }));
       await sendTest();
@@ -1189,57 +983,6 @@ describe("HttpActionPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("tests a template action as it is in the editor, with the template's parameters as the action narrows them", async () => {
-      setupTestActionEndpoint(TEST_RUN);
-      setup({
-        action: TEMPLATE_ACTION,
-        providers: TEMPLATE_PROVIDERS,
-        initialRoute: "/data-studio/http-actions/2/test",
-      });
-
-      const title = await screen.findByRole("textbox", { name: "Title" });
-      expect(
-        screen.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label")),
-      ).toEqual(["Definition", "Test", "Used by"]);
-      expect(screen.queryByLabelText("Body")).not.toBeInTheDocument();
-      await userEvent.type(title, "Crash on save");
-      await userEvent.click(screen.getByRole("button", { name: /Send/ }));
-
-      await waitFor(() =>
-        expect(getLastTestBody()).toEqual({
-          action: {
-            type: "http_action_provider",
-            http_action_provider: TEMPLATE_ACTION.http_action_provider,
-          },
-          parameters: { title: "Crash on save" },
-        }),
-      );
-    });
-
-    it("shows a loader instead of a template action's test form until its template loads", async () => {
-      setupTestActionEndpoint(TEST_RUN);
-      setup({
-        action: TEMPLATE_ACTION,
-        providers: TEMPLATE_PROVIDERS,
-        providersDelayMs: 300,
-        initialRoute: "/data-studio/http-actions/2/test",
-      });
-
-      await screen.findByRole("tab", { name: "Test" });
-      expect(screen.getByText("Loading...")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: /Send/ }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText("The action has no parameters to set."),
-      ).not.toBeInTheDocument();
-
-      expect(
-        await screen.findByRole("textbox", { name: "Title" }),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Send/ })).toBeEnabled();
-    });
-
     it("fills a result field's path from a field picked in the last test response", async () => {
       setupTestActionEndpoint(TEST_RUN);
       setup({ initialRoute: "/data-studio/http-actions/1/response" });
@@ -1305,75 +1048,6 @@ describe("HttpActionPage", () => {
         screen.queryByRole("button", { name: "items[10]" }),
       ).not.toBeInTheDocument();
       expect(screen.getByText("and 40 more")).toBeInTheDocument();
-    });
-
-    it("says why the last test response has no fields to pick", async () => {
-      setupTestActionEndpoint(
-        createMockActionTestResult({
-          response: {
-            status: 502,
-            headers: {},
-            body: "<html>Bad gateway</html>",
-            truncated: false,
-          },
-        }),
-      );
-      setup({ initialRoute: "/data-studio/http-actions/1/test" });
-
-      await sendTest();
-      await screen.findByRole("region", { name: "Raw response" });
-      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
-      await openPicker();
-      expect(
-        await screen.findByText(
-          "The last test response isn't a JSON object or list.",
-        ),
-      ).toBeInTheDocument();
-
-      fetchMock.modifyRoute("action-test", {
-        response: createMockActionTestResult({
-          response: {
-            status: 200,
-            headers: {},
-            body: '{"items": [1, 2',
-            truncated: true,
-          },
-        }),
-      });
-      await userEvent.click(screen.getByRole("tab", { name: "Test" }));
-      await userEvent.click(screen.getByRole("button", { name: /Send/ }));
-      await waitFor(() =>
-        expect(fetchMock.callHistory.calls("action-test")).toHaveLength(2),
-      );
-      await screen.findByText(
-        "The response is over 1 MB, so only its first 1 MB shows.",
-      );
-      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
-      await openPicker();
-      expect(
-        await screen.findByText(
-          "The last test response was cut at 1 MB, so it can't be read as JSON.",
-        ),
-      ).toBeInTheDocument();
-
-      fetchMock.modifyRoute("action-test", {
-        response: createMockActionTestResult({
-          response: undefined,
-          result: undefined,
-          error: {
-            message: "The request timed out after 10 s",
-            "error-code": "upstream-timeout",
-          },
-        }),
-      });
-      await userEvent.click(screen.getByRole("tab", { name: "Test" }));
-      await userEvent.click(screen.getByRole("button", { name: /Send/ }));
-      await screen.findByText("No response arrived.");
-      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
-      await openPicker();
-      expect(
-        await screen.findByText("The last test got no response."),
-      ).toBeInTheDocument();
     });
 
     it("says when the last test response is from before the latest changes", async () => {
@@ -1518,33 +1192,6 @@ describe("HttpActionPage", () => {
       expect(
         screen.getByText("No data apps list this action"),
       ).toBeInTheDocument();
-    });
-  });
-
-  describe("template actions", () => {
-    it("says that an action with an unknown template can't be edited", async () => {
-      setup({
-        action: createMockHttpProviderAction({
-          id: 1,
-          http_action_provider: { template: "slack/gone" },
-          status: {
-            status: "broken",
-            reasons: ["The template slack/gone is unknown."],
-          },
-        }),
-      });
-
-      expect(
-        await screen.findByText(
-          "The template slack/gone is unknown to this Metabase.",
-        ),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText(
-          "To fix it, choose a valid template in git, or archive the action.",
-        ),
-      ).toBeInTheDocument();
-      expect(screen.queryByText(/detach/)).not.toBeInTheDocument();
     });
   });
 

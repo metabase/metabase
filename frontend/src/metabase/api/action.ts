@@ -32,6 +32,8 @@ import {
   listTag,
   provideActionListTags,
   provideActionTags,
+  provideHttpActionListTags,
+  provideHttpActionTags,
 } from "./tags";
 
 const HTTP_ACTION_TYPES = ["http_action", "http_action_provider"] as const;
@@ -147,10 +149,7 @@ export const actionApi = Api.injectEndpoints({
           const lists = [requests.data, providers.data] as HttpAction[][];
           return { data: lists.flat() };
         },
-        providesTags: (actions = []) => [
-          listTag("action"),
-          ...actions.map((action) => idTag("action", action.id)),
-        ],
+        providesTags: (actions = []) => provideHttpActionListTags(actions),
       },
     ),
     getHttpAction: builder.query<HttpAction, GetActionRequest>({
@@ -161,7 +160,7 @@ export const actionApi = Api.injectEndpoints({
       // a secret or env write changes the status of an action, and invalidates the list
       providesTags: (action) => [
         listTag("action"),
-        ...(action ? [idTag("action", action.id)] : []),
+        ...(action ? provideHttpActionTags(action) : []),
       ],
     }),
     createHttpAction: builder.mutation<HttpAction, CreateHttpActionRequest>({

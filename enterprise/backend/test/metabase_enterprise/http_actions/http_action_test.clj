@@ -18,7 +18,7 @@
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :once provider-tu/do-with-fixture-providers)
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
 
 (use-fixtures :each (fn [thunk]
                       (mt/with-premium-features #{:data-apps}
@@ -213,26 +213,24 @@
 
 (deftest detach-test
   (testing "PUT detaches a template action: it becomes an http_action with what the template resolves to"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-model-cleanup [:model/Action]
-        (let [{:keys [id]}          (create! (named file-bug-report))
-              path                  (str "action/" id)
-              {:keys [http_action]} (mt/user-http-request :crowberto :post 200 "action/resolve"
-                                                          {:action (select-keys file-bug-report
-                                                                                [:type :http_action_provider])})]
-          (testing "a PUT is refused while the template's map is still set, and changes nothing"
-            (is (=? {:errors {:http_action_provider some?}}
-                    (mt/user-http-request :crowberto :put 400 path {:type "http_action" :http_action http_action})))
-            (is (=? {:type                 :http_action_provider
-                     :http_action          nil
-                     :http_action_provider (:http_action_provider file-bug-report)}
-                    (t2/select-one [:model/Action :type :http_action :http_action_provider] :id id))))
-          (is (=? {:type "http_action" :http_action http_action :http_action_provider nil}
-                  (mt/user-http-request :crowberto :put 200 path {:type                 "http_action"
-                                                                  :http_action          http_action
-                                                                  :http_action_provider nil})))
-          (is (=? {:type :http_action :http_action http_action :http_action_provider nil}
-                  (t2/select-one [:model/Action :type :http_action :http_action_provider] :id id))))))))
+    (let [{:keys [id]}          (create! (named file-bug-report))
+          path                  (str "action/" id)
+          {:keys [http_action]} (mt/user-http-request :crowberto :post 200 "action/resolve"
+                                                      {:action (select-keys file-bug-report
+                                                                            [:type :http_action_provider])})]
+      (testing "a PUT is refused while the template's map is still set, and changes nothing"
+        (is (=? {:errors {:http_action_provider some?}}
+                (mt/user-http-request :crowberto :put 400 path {:type "http_action" :http_action http_action})))
+        (is (=? {:type                 :http_action_provider
+                 :http_action          nil
+                 :http_action_provider (:http_action_provider file-bug-report)}
+                (t2/select-one [:model/Action :type :http_action :http_action_provider] :id id))))
+      (is (=? {:type "http_action" :http_action http_action :http_action_provider nil}
+              (mt/user-http-request :crowberto :put 200 path {:type                 "http_action"
+                                                              :http_action          http_action
+                                                              :http_action_provider nil})))
+      (is (=? {:type :http_action :http_action http_action :http_action_provider nil}
+              (t2/select-one [:model/Action :type :http_action :http_action_provider] :id id))))))
 
 (deftest non-http-action-has-no-definition-test
   (testing "a query action can't be given the definition of an HTTP action"

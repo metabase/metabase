@@ -5,6 +5,7 @@ import type { HttpActionProviderDefinition } from "metabase-types/api";
 import {
   type HttpActionErrors,
   getHttpActionNameErrors,
+  getNotNumberFields,
 } from "../use-http-action-draft";
 
 import type { HttpProviderActionEditorDraft } from "./types";
@@ -33,12 +34,12 @@ function getNotNumberErrors({
   config = {},
   parameters = {},
 }: HttpActionProviderDefinition): HttpActionErrors {
-  const configKeys = Object.entries(config).flatMap(([slug, value]) =>
-    isNotNumber(value) ? [`${CONFIG_KEY}.${slug}`] : [],
+  const configKeys = getNotNumberFields(config).map(
+    (slug) => `${CONFIG_KEY}.${slug}`,
   );
   const parameterKeys = Object.entries(parameters).flatMap(([slug, override]) =>
-    Object.entries(override).flatMap(([field, value]) =>
-      isNotNumber(value) ? [`${PARAMETERS_KEY}.${slug}.${field}`] : [],
+    getNotNumberFields(override).map(
+      (field) => `${PARAMETERS_KEY}.${slug}.${field}`,
     ),
   );
   return Object.fromEntries(
@@ -47,8 +48,4 @@ function getNotNumberErrors({
       t`Enter a number.`,
     ]),
   );
-}
-
-function isNotNumber(value: unknown): boolean {
-  return typeof value === "number" && Number.isNaN(value);
 }

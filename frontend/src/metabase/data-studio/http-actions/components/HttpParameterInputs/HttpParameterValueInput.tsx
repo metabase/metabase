@@ -31,6 +31,10 @@ type HttpParameterValueInputProps = {
   placeholderOptions?: readonly string[];
   /** Whether it sits in a row with other inputs, so it takes its width instead of only being capped by it. */
   isInline?: boolean;
+  /** The limits the input itself enforces on a number or a string. */
+  min?: number;
+  max?: number;
+  maxLength?: number;
   /** Called with undefined when the input is cleared. */
   onChange: (value: HttpParameterValue | undefined) => void;
 };
@@ -43,6 +47,9 @@ export function HttpParameterValueInput({
   description,
   placeholderOptions,
   isInline = false,
+  min,
+  max,
+  maxLength,
   onChange,
   ...fieldProps
 }: HttpParameterValueInputProps) {
@@ -57,6 +64,8 @@ export function HttpParameterValueInput({
         {...getWidthProps(NUMBER_INPUT_WIDTH)}
         description={description}
         value={typeof value === "number" ? value : undefined}
+        min={min}
+        max={max}
         allowDecimal={numericType === "number"}
         onChange={onChange}
       />
@@ -100,6 +109,7 @@ export function HttpParameterValueInput({
           {...fieldProps}
           {...getWidthProps(SHORT_INPUT_WIDTH)}
           description={description}
+          maxLength={maxLength}
           value={text}
           onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
         />

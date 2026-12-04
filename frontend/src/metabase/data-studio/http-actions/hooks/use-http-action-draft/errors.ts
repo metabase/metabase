@@ -11,6 +11,7 @@ import type {
   HttpActionEntry,
   HttpActionErrors,
   HttpResultFieldDraft,
+  SubmittedErrors,
 } from "./types";
 import { getHttpActionParameterItems, isRequestBodyValid } from "./utils";
 
@@ -158,19 +159,6 @@ function getParameterErrorsAt(
     parameter.hidden === true && parameter.default === undefined;
   const isEnumWithoutValues =
     parameter.type === "enum" && parameter.values.length === 0;
-  const numberFields: [string, unknown][] = [
-    ["default", parameter.default],
-    ["min", "min" in parameter ? parameter.min : undefined],
-    ["max", "max" in parameter ? parameter.max : undefined],
-    [
-      "max_length",
-      "max_length" in parameter ? parameter.max_length : undefined,
-    ],
-  ];
-  // a number field whose text isn't a number puts NaN in the draft
-  const notNumberFields = numberFields.flatMap(([field, value]) =>
-    typeof value === "number" && Number.isNaN(value) ? [field] : [],
-  );
   return {
     ...(isHiddenWithoutDefault
       ? { [key]: t`A hidden parameter needs a default.` }
@@ -179,12 +167,21 @@ function getParameterErrorsAt(
       ? { [`${key}.values`]: t`An enum parameter needs at least one value.` }
       : {}),
     ...Object.fromEntries(
-      notNumberFields.map((field): [string, string] => [
+      getNotNumberFields(parameter).map((field): [string, string] => [
         `${key}.${field}`,
         t`Enter a number.`,
       ]),
     ),
   };
+}
+
+/** The keys of `record` whose number input holds text that isn't a number, which puts NaN in the draft. */
+export function getNotNumberFields(
+  record: Readonly<Record<string, unknown>>,
+): string[] {
+  return Object.entries(record).flatMap(([field, value]) =>
+    typeof value === "number" && Number.isNaN(value) ? [field] : [],
+  );
 }
 
 function getResultFieldErrors(
@@ -272,14 +269,24 @@ export function getUnplacedErrorMessages(errors: HttpActionErrors): string[] {
   );
 }
 
-export type SubmittedHttpActionErrors = {
-  draft: HttpActionEditorDraft;
-  errors: HttpActionErrors;
-};
+export function getFirstErrorMessage(
+  errors: HttpActionErrors,
+): string | undefined {
+  return Object.values(errors).find((message) => message !== undefined);
+}
+
+/** The first message of `errors` that keeps a draft from being tested, as one about its name doesn't. */
+export function getTestErrorMessage(
+  errors: HttpActionErrors,
+): string | undefined {
+  return getFirstErrorMessage(
+    _.omit(errors, (_message, key) => isErrorKeyIn(key, "name")),
+  );
+}
 
 /** The errors the server gave for the submitted draft whose part of the draft is still as it was submitted. */
 export function getVisibleServerErrors(
-  { draft: submittedDraft, errors }: SubmittedHttpActionErrors,
+  { draft: submittedDraft, errors }: SubmittedErrors<HttpActionEditorDraft>,
   draft: HttpActionEditorDraft,
 ): HttpActionErrors {
   return Object.fromEntries(

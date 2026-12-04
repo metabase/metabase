@@ -8,13 +8,18 @@ export type {
   HttpResponseDraft,
   HttpResultFieldDraft,
   HttpResultFieldDraftType,
+  SubmittedErrors,
 } from "./types";
+export { useEditorDraft } from "./use-editor-draft";
 export { useHttpActionDraft } from "./use-http-action-draft";
 export {
   getErrorMessages,
+  getFirstErrorMessage,
   getHttpActionNameErrors,
   getHttpActionSaveErrors,
   getMissingNameMessage,
+  getNotNumberFields,
+  getTestErrorMessage,
   getUnplacedErrorMessages,
   isErrorKeyIn,
 } from "./errors";

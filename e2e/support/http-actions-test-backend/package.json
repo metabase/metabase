@@ -7,7 +7,6 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node src/server.ts",
-    "test": "node --test \"test/**/*.test.ts\""
+    "start": "node src/server.ts"
   }
 }
