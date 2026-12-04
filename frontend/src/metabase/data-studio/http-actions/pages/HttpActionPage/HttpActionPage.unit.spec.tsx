@@ -8,6 +8,7 @@ import {
   setupHttpActionsEndpoints,
   setupHttpRequestEnvsEndpoint,
   setupHttpRequestSecretsEndpoint,
+  setupResolveHttpActionEndpoint,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -162,6 +163,10 @@ function setup({
   setupActionProvidersEndpoint(providers, { delay: providersDelayMs });
   setupHttpRequestSecretsEndpoint(secrets);
   setupHttpRequestEnvsEndpoint(envs);
+  setupResolveHttpActionEndpoint(() => ({
+    http_action: { request: { method: "POST", url: "https://x.test" } },
+    env_defaults: {},
+  }));
   PLUGIN_DATA_APPS.useDataApps = () => ({ data: apps, isLoading: false });
   // the plugin reads the token features that `mockSettings` sets
   const state = createMockState({
@@ -248,7 +253,7 @@ const STALE_RESPONSE_MESSAGE =
 const TEMPLATE_ACTION = createMockHttpProviderAction({
   id: 2,
   http_action_provider: {
-    template: "github/create_issue",
+    template: "slack/post_message",
     parameters: {
       body: { hidden: true, default: "Filed from Metabase" },
     },
@@ -1184,7 +1189,7 @@ describe("HttpActionPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("tests a template action by its id, with the template's parameters as the action narrows them", async () => {
+    it("tests a template action as it is in the editor, with the template's parameters as the action narrows them", async () => {
       setupTestActionEndpoint(TEST_RUN);
       setup({
         action: TEMPLATE_ACTION,
@@ -1202,7 +1207,10 @@ describe("HttpActionPage", () => {
 
       await waitFor(() =>
         expect(getLastTestBody()).toEqual({
-          action_id: 2,
+          action: {
+            type: "http_action_provider",
+            http_action_provider: TEMPLATE_ACTION.http_action_provider,
+          },
           parameters: { title: "Crash on save" },
         }),
       );
@@ -1514,45 +1522,21 @@ describe("HttpActionPage", () => {
   });
 
   describe("template actions", () => {
-    it("shows the provider, template, config and bindings, read-only", async () => {
-      setup({
-        action: createMockHttpProviderAction({
-          id: 1,
-          http_action_provider: {
-            template: "github/create_issue",
-            config: { owner: "acme", repo: "app" },
-            secrets: { github_token: "acme_github_token" },
-          },
-        }),
-      });
-
-      expect(await screen.findByText("GitHub")).toBeInTheDocument();
-      expect(screen.getByText("Create an issue")).toBeInTheDocument();
-      expect(screen.getByText("owner")).toBeInTheDocument();
-      expect(screen.getByText("acme")).toBeInTheDocument();
-      expect(screen.getByText("github_token")).toBeInTheDocument();
-      expect(screen.getByText("acme_github_token")).toBeInTheDocument();
-      expect(screen.queryByLabelText("URL")).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: "Save" }),
-      ).not.toBeInTheDocument();
-    });
-
     it("says that an action with an unknown template can't be edited", async () => {
       setup({
         action: createMockHttpProviderAction({
           id: 1,
-          http_action_provider: { template: "github/gone" },
+          http_action_provider: { template: "slack/gone" },
           status: {
             status: "broken",
-            reasons: ["The template github/gone is unknown."],
+            reasons: ["The template slack/gone is unknown."],
           },
         }),
       });
 
       expect(
         await screen.findByText(
-          "The template github/gone is unknown to this Metabase.",
+          "The template slack/gone is unknown to this Metabase.",
         ),
       ).toBeInTheDocument();
       expect(

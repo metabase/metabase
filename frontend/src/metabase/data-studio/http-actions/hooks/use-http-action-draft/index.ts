@@ -12,7 +12,9 @@ export type {
 export { useHttpActionDraft } from "./use-http-action-draft";
 export {
   getErrorMessages,
+  getHttpActionNameErrors,
   getHttpActionSaveErrors,
+  getMissingNameMessage,
   getUnplacedErrorMessages,
   isErrorKeyIn,
 } from "./errors";

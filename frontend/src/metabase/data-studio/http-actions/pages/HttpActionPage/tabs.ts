@@ -27,11 +27,20 @@ export function getHttpActionPageTab(
   return tabs.find((tab) => tab !== "definition" && tab === segment);
 }
 
-/** The URL of `tab` of the action with `actionId`, or of a new action without it. */
+/**
+ * The URL of `tab` of the action with `actionId`, or of a new action without it: one from the template `templateRef`
+ * names, `provider/template`, or a blank one.
+ */
 export function getHttpActionPageTabUrl(
   actionId: WritebackActionId | undefined,
   tab: HttpActionPageTab,
+  templateRef?: string,
 ): string {
+  if (actionId === undefined && templateRef !== undefined) {
+    return tab === "definition"
+      ? Urls.newDataStudioHttpActionFromTemplate(templateRef)
+      : Urls.newDataStudioHttpActionFromTemplateTab(templateRef, tab);
+  }
   if (actionId === undefined) {
     return tab === "definition"
       ? Urls.newDataStudioHttpAction()
@@ -53,7 +62,12 @@ export function getHttpActionPageTabLabel(tab: HttpActionPageTab): string {
 }
 
 const TAB_ERROR_PREFIXES: Record<HttpActionPageTab, string[]> = {
-  definition: ["http_action.request", "http_action.secrets", "http_action.env"],
+  definition: [
+    "http_action.request",
+    "http_action.secrets",
+    "http_action.env",
+    "http_action_provider",
+  ],
   parameters: ["http_action.parameters"],
   response: ["http_action.response"],
   test: [],

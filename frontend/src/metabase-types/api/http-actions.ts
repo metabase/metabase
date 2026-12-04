@@ -163,8 +163,26 @@ export type UpdateHttpActionRequest = {
   name?: string;
   description?: string | null;
   archived?: boolean;
-  http_action?: HttpActionDefinition;
-  http_action_provider?: HttpActionProviderDefinition;
+  /** Changing it, as detaching a template action does, needs the other type's definition to be null. */
+  type?: HttpActionType;
+  http_action?: HttpActionDefinition | null;
+  http_action_provider?: HttpActionProviderDefinition | null;
+};
+
+export type HttpProviderActionDraft = Extract<
+  HttpActionDraft,
+  { type: "http_action_provider" }
+>;
+
+export type ResolveHttpActionRequest = {
+  action: HttpProviderActionDraft;
+};
+
+export type ResolvedHttpAction = {
+  /** The definition the template resolves to, which an action of type `http_action` may have as it is. */
+  http_action: HttpActionDefinition;
+  /** The defaults of the provider's env slots that the definition relies on, by env name. */
+  env_defaults: Record<string, string>;
 };
 
 export type ListHttpActionsRequest = {

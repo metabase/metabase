@@ -1,4 +1,3 @@
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import {
@@ -24,9 +23,14 @@ import {
   type HttpActionParameterItem,
   getErrorMessages,
 } from "../../hooks/use-http-action-draft";
-import { NUMBER_INPUT_WIDTH, SHORT_INPUT_WIDTH } from "../../utils";
+import { SHORT_INPUT_WIDTH } from "../../utils";
 import { HttpActionErrorList } from "../HttpActionErrorList";
-import { OptionalNumberInput } from "../OptionalNumberInput";
+import {
+  HttpParameterLimitInputs,
+  HttpParameterValueInput,
+  getParameterLimits,
+  getTextOrUndefined,
+} from "../HttpParameterInputs";
 
 import {
   type HttpActionParameterFields,
@@ -158,164 +162,23 @@ export function HttpParameterDetails({
         disabled={readOnly}
         onChange={(event) => update({ hidden: event.currentTarget.checked })}
       />
-      <HttpParameterDefaultInput
-        parameter={parameter}
+      <HttpParameterValueInput
+        type={parameter.type}
+        values={parameter.type === "enum" ? parameter.values : undefined}
+        value={parameter.default}
+        label={t`Default`}
+        placeholder={t`No default`}
         error={getFieldError("default")}
-        readOnly={readOnly}
+        disabled={readOnly}
         onChange={(value) => update({ default: value })}
       />
       <HttpParameterLimitInputs
-        parameter={parameter}
+        type={parameter.type}
+        limits={getParameterLimits(parameter)}
         getFieldError={getFieldError}
-        readOnly={readOnly}
+        disabled={readOnly}
         onChange={update}
       />
     </Stack>
   );
-}
-
-type HttpParameterDefaultInputProps = {
-  parameter: HttpActionParameter;
-  error: string | undefined;
-  readOnly: boolean;
-  onChange: (value: string | number | boolean | undefined) => void;
-};
-
-function HttpParameterDefaultInput({
-  parameter,
-  error,
-  readOnly,
-  onChange,
-}: HttpParameterDefaultInputProps) {
-  const label = t`Default`;
-  const placeholder = t`No default`;
-
-  return match(parameter)
-    .with({ type: "integer" }, { type: "number" }, (numeric) => (
-      <OptionalNumberInput
-        maw={NUMBER_INPUT_WIDTH}
-        label={label}
-        error={error}
-        placeholder={placeholder}
-        value={numeric.default}
-        allowDecimal={numeric.type === "number"}
-        disabled={readOnly}
-        onChange={onChange}
-      />
-    ))
-    .with({ type: "boolean" }, (boolean) => (
-      <Select
-        maw={SHORT_INPUT_WIDTH}
-        label={label}
-        error={error}
-        placeholder={placeholder}
-        data={[
-          { value: "true", label: t`True` },
-          { value: "false", label: t`False` },
-        ]}
-        value={boolean.default === undefined ? null : String(boolean.default)}
-        clearable
-        disabled={readOnly}
-        onChange={(value: string | null) =>
-          onChange(value === null ? undefined : value === "true")
-        }
-      />
-    ))
-    .with({ type: "enum" }, (enumParameter) => (
-      <Select
-        maw={SHORT_INPUT_WIDTH}
-        label={label}
-        error={error}
-        placeholder={placeholder}
-        data={enumParameter.values}
-        value={enumParameter.default ?? null}
-        clearable
-        disabled={readOnly}
-        onChange={(value: string | null) => onChange(value ?? undefined)}
-      />
-    ))
-    .with(
-      { type: "string" },
-      { type: "date" },
-      { type: "datetime" },
-      (text) => (
-        <TextInput
-          maw={SHORT_INPUT_WIDTH}
-          label={label}
-          error={error}
-          description={match(text.type)
-            .with("date", () => t`As an ISO 8601 date: 2026-01-31.`)
-            .with(
-              "datetime",
-              () => t`As an ISO 8601 date and time: 2026-01-31T09:00:00.`,
-            )
-            .with("string", () => undefined)
-            .exhaustive()}
-          placeholder={placeholder}
-          value={text.default ?? ""}
-          disabled={readOnly}
-          onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
-        />
-      ),
-    )
-    .exhaustive();
-}
-
-type HttpParameterLimitInputsProps = {
-  parameter: HttpActionParameter;
-  getFieldError: GetFieldError;
-  readOnly: boolean;
-  onChange: (changes: Partial<HttpActionParameterFields>) => void;
-};
-
-function HttpParameterLimitInputs({
-  parameter,
-  getFieldError,
-  readOnly,
-  onChange,
-}: HttpParameterLimitInputsProps) {
-  return match(parameter)
-    .with({ type: "integer" }, { type: "number" }, (numeric) => (
-      <Group align="flex-start">
-        <OptionalNumberInput
-          w={NUMBER_INPUT_WIDTH}
-          label={t`Minimum`}
-          error={getFieldError("min")}
-          placeholder={t`No minimum`}
-          value={numeric.min}
-          allowDecimal={numeric.type === "number"}
-          disabled={readOnly}
-          onChange={(min) => onChange({ min })}
-        />
-        <OptionalNumberInput
-          w={NUMBER_INPUT_WIDTH}
-          label={t`Maximum`}
-          error={getFieldError("max")}
-          placeholder={t`No maximum`}
-          value={numeric.max}
-          allowDecimal={numeric.type === "number"}
-          disabled={readOnly}
-          onChange={(max) => onChange({ max })}
-        />
-      </Group>
-    ))
-    .with({ type: "string" }, (text) => (
-      <OptionalNumberInput
-        maw={NUMBER_INPUT_WIDTH}
-        label={t`Maximum length`}
-        error={getFieldError("max_length")}
-        description={t`Without one, at most 65,536 characters.`}
-        placeholder={t`No maximum`}
-        value={text.max_length}
-        min={1}
-        allowDecimal={false}
-        disabled={readOnly}
-        onChange={(max_length) => onChange({ max_length })}
-      />
-    ))
-    .otherwise(() => null);
-}
-
-function getTextOrUndefined(text: string) {
-  return text === "" ? undefined : text;
 }

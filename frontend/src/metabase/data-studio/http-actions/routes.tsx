@@ -22,13 +22,6 @@ const httpActionPage = () =>
     loadCodeEditor(),
   ]).then(([{ HttpActionPage }]) => ({ Component: HttpActionPage }));
 
-const newHttpActionFromTemplatePage = () =>
-  import(
-    /* webpackChunkName: "http-actions" */ "./pages/NewHttpActionFromTemplatePage"
-  ).then(({ NewHttpActionFromTemplatePage }) => ({
-    Component: NewHttpActionFromTemplatePage,
-  }));
-
 const secretListPage = () =>
   import(/* webpackChunkName: "http-actions" */ "./pages/SecretListPage").then(
     ({ SecretListPage }) => ({ Component: SecretListPage }),
@@ -46,7 +39,10 @@ export function getDataStudioHttpActionRoutes(IsAdmin: ComponentType) {
       <Route path="archived" lazy={archivedHttpActionListPage} />
       {/* one route per page, with the tab as an optional segment, so moving between tabs keeps the draft */}
       <Route path="new/:tab?" lazy={httpActionPage} />
-      <Route path="new/template" lazy={newHttpActionFromTemplatePage} />
+      <Route
+        path="new/template/:providerId/:templateId/:tab?"
+        lazy={httpActionPage}
+      />
       <Route path="secrets" lazy={secretListPage} />
       <Route path="variables" lazy={variableListPage} />
       <Route path=":actionId/:tab?" lazy={httpActionPage} />

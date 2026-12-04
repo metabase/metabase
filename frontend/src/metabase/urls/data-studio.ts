@@ -137,10 +137,6 @@ export function newDataStudioHttpAction() {
   return `${dataStudioHttpActions()}/new`;
 }
 
-export function newDataStudioHttpActionFromTemplate() {
-  return `${newDataStudioHttpAction()}/template`;
-}
-
 /** The tabs of an HTTP action's page besides its definition, by their URL segment. */
 export type DataStudioHttpActionTab =
   | "parameters"
@@ -150,6 +146,18 @@ export type DataStudioHttpActionTab =
 
 export function newDataStudioHttpActionTab(tab: DataStudioHttpActionTab) {
   return `${newDataStudioHttpAction()}/${tab}`;
+}
+
+/** The page of a new action from the template that `templateRef`, `provider/template`, names. */
+export function newDataStudioHttpActionFromTemplate(templateRef: string) {
+  return `${newDataStudioHttpAction()}/template/${templateRef}`;
+}
+
+export function newDataStudioHttpActionFromTemplateTab(
+  templateRef: string,
+  tab: DataStudioHttpActionTab,
+) {
+  return `${newDataStudioHttpActionFromTemplate(templateRef)}/${tab}`;
 }
 
 export function dataStudioHttpAction(actionId: WritebackActionId) {

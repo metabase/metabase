@@ -40,7 +40,7 @@ export const createMockHttpProviderAction = ({
 }: Partial<HttpProviderAction> = {}): HttpProviderAction => ({
   id: 2,
   entity_id: createMockEntityId(),
-  name: "fileBugReport",
+  name: "postUpdate",
   description: null,
   status: { status: "ok", reasons: [] },
   archived: false,
@@ -51,8 +51,8 @@ export const createMockHttpProviderAction = ({
   updated_at: new Date().toISOString(),
   can_write: true,
   http_action_provider: {
-    template: "github/create_issue",
-    config: { owner: "acme", repo: "app" },
+    template: "slack/post_message",
+    config: { channel: "C0123456789" },
   },
   ...opts,
   type: "http_action_provider",
@@ -61,12 +61,12 @@ export const createMockHttpProviderAction = ({
 export const createMockActionProviderTemplate = (
   opts?: Partial<ActionProviderTemplate>,
 ): ActionProviderTemplate => ({
-  id: "create_issue",
-  name: "Create an issue",
-  description: "Open an issue in a repository",
+  id: "post_message",
+  name: "Post a message",
+  description: "Post a message to a channel, or reply in a thread",
   request: {
     method: "POST",
-    url: "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues",
+    url: "{{env.slack_api_url}}/chat.postMessage",
   },
   response: {},
   ...opts,
@@ -75,9 +75,9 @@ export const createMockActionProviderTemplate = (
 export const createMockActionProvider = (
   opts?: Partial<ActionProvider>,
 ): ActionProvider => ({
-  id: "github",
-  name: "GitHub",
-  icon: "github",
+  id: "slack",
+  name: "Slack",
+  icon: "slack",
   templates: [createMockActionProviderTemplate()],
   ...opts,
 });
