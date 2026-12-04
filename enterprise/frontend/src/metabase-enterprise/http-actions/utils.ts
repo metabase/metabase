@@ -159,16 +159,28 @@ export function getPlaceholderNamesOutsideOptionalBlocks(
   );
 }
 
-/** [[getPlaceholderNames]] of `templates` whose escaped pairs [[hideEscapedPairs]] has already hidden. */
-function getUnescapedPlaceholderNames(
-  templates: readonly string[],
-): PlaceholderNames {
-  const placeholders = templates.flatMap((template) =>
+/** Whether a placeholder of `templates` names the request, as `{{request.id}}` does; an escaped one is text. */
+export function hasRequestPlaceholder(templates: readonly string[]): boolean {
+  return getPlaceholders(templates.map(hideEscapedPairs)).some(
+    ({ namespace }) => namespace === "request",
+  );
+}
+
+/** The placeholders of `templates`, whose escaped pairs [[hideEscapedPairs]] has already hidden. */
+function getPlaceholders(templates: readonly string[]) {
+  return templates.flatMap((template) =>
     Array.from(template.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
       namespace,
       name,
     })),
   );
+}
+
+/** [[getPlaceholderNames]] of `templates` whose escaped pairs [[hideEscapedPairs]] has already hidden. */
+function getUnescapedPlaceholderNames(
+  templates: readonly string[],
+): PlaceholderNames {
+  const placeholders = getPlaceholders(templates);
   const namesIn = (namespace: string) =>
     _.uniq(
       placeholders
@@ -181,6 +193,80 @@ function getUnescapedPlaceholderNames(
     secrets: namesIn("secrets"),
     env: namesIn("env"),
   };
+}
+
+const GRAPHQL_WRITE_KEYWORDS = ["mutation", "subscription"];
+const GRAPHQL_NAME_CHAR = /[_0-9A-Za-z]/;
+const GRAPHQL_BLOCK_QUOTE = '"""';
+const GRAPHQL_ESCAPED_BLOCK_QUOTE = '\\"""';
+
+type GraphqlScanState = "code" | "comment" | "string" | "block";
+
+/**
+ * Whether the GraphQL document `query` holds a write: a name `mutation` or `subscription` outside every brace. It skips
+ * `#` comments and strings, `"..."` with its `\` escapes and `"""..."""`. A field such as `mutationLog` is inside braces,
+ * so the only false positive is a definition, variable or type named exactly `mutation` or `subscription`. A copy of
+ * `graphql-writes?` in metabase.http-request.render, tested on the same table of cases.
+ */
+export function graphqlWrites(query: string): boolean {
+  let index = 0;
+  let depth = 0;
+  let state: GraphqlScanState = "code";
+  while (index < query.length) {
+    const char = query[index];
+    if (state === "comment") {
+      state = char === "\n" || char === "\r" ? "code" : "comment";
+      index += 1;
+    } else if (state === "string") {
+      if (char === "\\") {
+        index += 2;
+      } else {
+        state = char === '"' ? "code" : "string";
+        index += 1;
+      }
+    } else if (state === "block") {
+      if (query.startsWith(GRAPHQL_ESCAPED_BLOCK_QUOTE, index)) {
+        index += GRAPHQL_ESCAPED_BLOCK_QUOTE.length;
+      } else if (query.startsWith(GRAPHQL_BLOCK_QUOTE, index)) {
+        state = "code";
+        index += GRAPHQL_BLOCK_QUOTE.length;
+      } else {
+        index += 1;
+      }
+    } else if (char === "#") {
+      state = "comment";
+      index += 1;
+    } else if (query.startsWith(GRAPHQL_BLOCK_QUOTE, index)) {
+      state = "block";
+      index += GRAPHQL_BLOCK_QUOTE.length;
+    } else if (char === '"') {
+      state = "string";
+      index += 1;
+    } else if (GRAPHQL_NAME_CHAR.test(char)) {
+      const end = getGraphqlNameEnd(query, index);
+      const name = query.slice(index, end);
+      if (depth <= 0 && GRAPHQL_WRITE_KEYWORDS.includes(name)) {
+        return true;
+      }
+      index = end;
+    } else {
+      if (char === "{") {
+        depth += 1;
+      } else if (char === "}") {
+        depth -= 1;
+      }
+      index += 1;
+    }
+  }
+  return false;
+}
+
+function getGraphqlNameEnd(query: string, start: number): number {
+  let end = start + 1;
+  while (end < query.length && GRAPHQL_NAME_CHAR.test(query[end])) {
+    end += 1;
+  }
+  return end;
 }
 
 /** The `failure_when` of an action with a `graphql` body that sets none. */

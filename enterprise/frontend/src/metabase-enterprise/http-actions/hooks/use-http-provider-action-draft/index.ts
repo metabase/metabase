@@ -5,6 +5,7 @@ export type {
 } from "./types";
 export { useHttpProviderActionDraft } from "./use-http-provider-action-draft";
 export {
+  CACHE_KEY,
   CONFIG_KEY,
   ENV_KEY,
   PARAMETERS_KEY,

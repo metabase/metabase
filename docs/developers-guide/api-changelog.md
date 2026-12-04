@@ -75,6 +75,13 @@ summary: Breaking changes to the Metabase API, listed by release.
     slots that it relies on, by env name after the action's bindings. A draft that a save would refuse, including an
     unknown template, is a `400` with `errors` by the key of their path. A data app can't call it: it answers
     `403`. Without the data apps feature it answers `402`, for a non-superuser too.
+  - The new `POST /api/ee/http-action/:id/cache/invalidate` clears, for superusers only, the result cache of the HTTP
+    action with `id`, its id or entity id, on every node, and answers `{cache_invalidated_at}`: a result stored before
+    that time isn't served again. An action that doesn't cache has nothing to clear and is answered the same way. Any
+    other action, or one that doesn't exist, is a `404`. It works on an instance where remote sync keeps HTTP actions
+    read-only. A data app can't call it: it answers `403`. Without the data apps feature it answers `402`, for a
+    non-superuser too. The actions of `GET /api/action`, `GET /api/action/:id`, `POST /api/action` and
+    `PUT /api/action/:id` have `cache_invalidated_at`, `null` until the action's cache is first cleared.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it. The dashcards of `GET /api/dashboard/:id` have no `action` for one.
   - The new `/api/ee/http-request/secret` and `/api/ee/http-request/env` endpoints manage, for superusers only, the

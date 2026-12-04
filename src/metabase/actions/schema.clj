@@ -208,6 +208,7 @@
                                 [[:database_id        {:optional true} [:maybe ::lib.schema.id/database]]
                                  [:created_at         {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]
                                  [:updated_at         {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]
+                                 [:cache_invalidated_at {:optional true} [:maybe (ms/InstanceOfClass java.time.temporal.Temporal)]]
                                  [:public_uuid        {:optional true} [:maybe ms/UUIDString]]
                                  [:public_uuid_prefix {:optional true} [:maybe :string]]
                                  [:made_public_by_id  {:optional true} [:maybe ::lib.schema.id/user]]

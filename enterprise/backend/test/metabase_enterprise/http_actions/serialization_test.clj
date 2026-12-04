@@ -2,6 +2,7 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -50,6 +51,18 @@
       (testing "an HTTP action file without a creator imports with none"
         (import! (fixture))
         (is (nil? (t2/select-one-fn :creator_id :model/Action :id id)))))))
+
+(deftest cache-invalidated-at-not-serialized-test
+  (mt/with-model-cleanup [:model/Action]
+    (let [{:keys [id]} (import! (fixture))
+          cleared      (t/offset-date-time "2026-12-01T10:00:00Z")
+          cleared-at   #(some-> (t2/select-one-fn :cache_invalidated_at :model/Action :id id) t/instant)]
+      (t2/update! :model/Action :id id {:cache_invalidated_at cleared})
+      (testing "an HTTP action whose cache was cleared exports without the time"
+        (is (not (contains? (export id) :cache_invalidated_at))))
+      (testing "an import leaves the time as it was"
+        (import! (fixture))
+        (is (= (t/instant cleared) (cleared-at)))))))
 
 (deftest creator-import-test
   ;; Read before the cleanup starts: test users created inside it would be deleted with it.
@@ -109,6 +122,18 @@
             exported     (export id)]
         (is (= conditions (get-in exported [:http_action :response :failure_when])))
         (is (= exported (export (:id (import! exported))))))))
+  (testing "a cache round-trips, an action's own and a template action's"
+    (mt/with-model-cleanup [:model/Action]
+      (doseq [[entity path] [[(-> (fixture)
+                                  (update-in [:http_action :request :headers] dissoc :X-Idempotency-Key)
+                                  (assoc-in [:http_action :response :cache] {:ttl_seconds 300}))
+                              [:http_action :response :cache]]
+                             [(assoc-in (fixture "file_bug_report.yaml") [:http_action_provider :cache] false)
+                              [:http_action_provider :cache]]]
+              :let [exported (export (:id (import! entity)))]]
+        (testing (pr-str path)
+          (is (= (get-in entity path) (get-in exported path)))
+          (is (= exported (export (:id (import! exported)))))))))
   (testing "a graphql body round-trips, its query as written, through the YAML text too"
     (mt/with-model-cleanup [:model/Action]
       (let [body         {:type      "graphql"

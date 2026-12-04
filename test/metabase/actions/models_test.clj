@@ -205,7 +205,8 @@
                                              :kind "row/create"}]
         (testing "Insert new action"
           (let [action        (action/select-action :id action-id)
-                new-id        (:id (first (action/create-actions! [(dissoc action :id :made_public_by_id :public_uuid :entity_id)])))
+                new-id        (:id (first (action/create-actions! [(dissoc action :id :made_public_by_id :public_uuid :entity_id
+                                                                           :cache_invalidated_at)])))
                 cloned-action (action/select-action :id new-id)]
             (is (partial= {:kind :row/create} cloned-action))))
         (testing "Update action"

@@ -81,12 +81,18 @@ export type HttpActionFailureCondition =
   | { path: string; equals: unknown }
   | { path: string; absent: true };
 
+/** How long the `result` of a success may be reused, from 1 to 3600 seconds. */
+export type HttpActionCache = {
+  ttl_seconds: number;
+};
+
 export type HttpActionResponse = {
   success_status?: number[];
   error_message?: string;
   /** With a `graphql` body, `[{path: "errors"}]` when absent; a list of the action's own, empty included, replaces it. */
   failure_when?: HttpActionFailureCondition[];
   result?: Record<string, HttpActionResultField>;
+  cache?: HttpActionCache;
 };
 
 export type HttpActionDefinition = {
@@ -120,6 +126,8 @@ export type HttpActionProviderDefinition = {
   parameters?: Record<string, HttpActionProviderParameter>;
   timeout_ms?: number;
   sign_identity?: boolean;
+  /** How the action narrows its template's cache: `false` keeps no result, and a TTL lowers the template's. */
+  cache?: false | HttpActionCache;
 };
 
 export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
@@ -144,6 +152,8 @@ type HttpActionBase = {
   updated_at: string;
   entity_id: BaseEntityId;
   can_write?: boolean;
+  /** When an admin last cleared its result cache: a result stored before it isn't served again. */
+  cache_invalidated_at?: string | null;
 };
 
 export type HttpRequestAction = HttpActionBase & {
@@ -180,6 +190,10 @@ export type UpdateHttpActionRequest = {
   type?: HttpActionType;
   http_action?: HttpActionDefinition | null;
   http_action_provider?: HttpActionProviderDefinition | null;
+};
+
+export type InvalidateHttpActionCacheResponse = {
+  cache_invalidated_at: string;
 };
 
 export type ResolveHttpActionRequest = {

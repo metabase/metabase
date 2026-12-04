@@ -4,16 +4,24 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.actions-rest.api :as api.action]
+   [metabase.actions-rest.test-util :as actions-rest.tu]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
+   [metabase.data-apps.core :as data-apps]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.test-util :as perms.test-util]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.search.core :as search]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -1347,6 +1355,86 @@
                     :errors {:user_id "This value does not exist in table \"users\"."}}
                    (mt/user-http-request :rasta :post 400 (format "action/%d/execute" update-action)
                                          {:parameters {"id" 1 "user_id" 99999}})))))))))
+
+(defn- invalidate-cache
+  "The answer to `user`'s request to clear the result cache of the action with `id`, its id or entity id."
+  [user status id & request-options]
+  (apply mt/user-http-request user :post status (format "action/%s/cache/invalidate" id) request-options))
+
+(defn- answered-at
+  "The `cache_invalidated_at` of the API answer `response`, as an instant."
+  [response]
+  (t/instant (t/offset-date-time (:cache_invalidated_at response))))
+
+(defn- cache-invalidated-at
+  "When the result cache of the action with `id` was last cleared, as an instant, or nil."
+  [id]
+  (some-> (t2/select-one-fn :cache_invalidated_at :model/Action :id id) t/instant))
+
+(deftest invalidate-cache-endpoint-test
+  (mt/with-premium-features #{:data-apps}
+    ;; a past update time, since the test's transaction would give a write through the model the same `now()`
+    (mt/with-temp [:model/Action {id :id eid :entity_id} (assoc (actions-rest.tu/request-discount)
+                                                                :updated_at (t/offset-date-time "2026-01-01T00:00:00Z"))
+                   :model/Action {query-id :id}          {:type :query :name "Query action"}]
+      (let [updated-at (t2/select-one-fn :updated_at :model/Action :id id)]
+        (testing "a superuser's clear sets the time to now and answers it"
+          (let [before   (t/instant)
+                response (volatile! nil)
+                topics   (events.tu/published-topics! #(vreset! response (invalidate-cache :crowberto 200 id)))
+                cleared  (answered-at @response)]
+            (is (= [:cache_invalidated_at] (keys @response)))
+            (is (not (t/before? cleared (t/minus before (t/millis 1)))))
+            (is (not (t/after? cleared (t/instant))))
+            (is (= cleared (cache-invalidated-at id)))
+            (testing "as runtime state: the action's update time stays and no update event is published"
+              (is (= updated-at (t2/select-one-fn :updated_at :model/Action :id id)))
+              (is (not (some #{:event/action-update} topics))))
+            (testing "a later clear, by entity id, moves it forward"
+              (let [later (answered-at (invalidate-cache :crowberto 200 eid))]
+                (is (t/after? later cleared))
+                (is (= later (cache-invalidated-at id)))))))
+        (testing "the action shows when its cache was last cleared"
+          (is (= (cache-invalidated-at id) (answered-at (mt/user-http-request :crowberto :get 200 (str "action/" id))))))
+        (testing "an update of the action can't set the time"
+          (let [cleared (cache-invalidated-at id)]
+            (mt/user-http-request :crowberto :put 200 (str "action/" id)
+                                  {:description "Asks for a discount" :cache_invalidated_at "2020-01-01T00:00:00Z"})
+            (is (= cleared (cache-invalidated-at id)))))
+        (testing "only for a superuser"
+          (invalidate-cache :rasta 403 id))
+        (testing "only for an HTTP action"
+          (invalidate-cache :crowberto 404 query-id)
+          (is (nil? (cache-invalidated-at query-id))))
+        (testing "only for an action that exists"
+          (invalidate-cache :crowberto 404 Integer/MAX_VALUE))
+        (testing "a request a data app sends is refused, even an admin's"
+          (invalidate-cache :crowberto 403 id {:request-options {:headers {"x-metabase-client" "data-app"}}}))
+        (testing "and so is any request confined to the data-app scope that gets to the endpoint"
+          (mt/with-dynamic-fn-redefs [data-apps/data-app-request? (constantly true)]
+            (invalidate-cache :crowberto 403 id)))
+        (testing "an instance where remote sync keeps HTTP actions read-only still clears, as the time isn't synced"
+          (mt/with-dynamic-fn-redefs [remote-sync/read-only? (constantly true)]
+            (is (false? (:can_write (mt/user-http-request :crowberto :get 200 (str "action/" id)))))
+            (invalidate-cache :crowberto 200 id)))))
+    (testing "without the data apps feature"
+      (mt/with-premium-features #{}
+        (mt/with-temp [:model/Action {id :id} (actions-rest.tu/request-discount)]
+          (invalidate-cache :crowberto 402 id)
+          (is (nil? (cache-invalidated-at id))))))))
+
+(deftest invalidate-cache-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-additional-premium-features #{:data-apps}
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Action {id :id} (actions-rest.tu/request-discount)]
+            (testing "the main app finds no action of another worktree to clear"
+              (invalidate-cache :crowberto 404 id)
+              (is (nil? (cache-invalidated-at id))))
+            (testing "a request in the worktree clears it there"
+              (invalidate-cache :crowberto 200 id (worktree.tu/worktree-request-options worktree-id))
+              (is (some? (cache-invalidated-at id))))))))))
 
 (deftest http-action-type-rejected-test
   (testing "HTTP actions no longer exist, so the API rejects their type"

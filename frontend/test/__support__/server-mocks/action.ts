@@ -80,6 +80,21 @@ export function setupCreateHttpActionEndpoint(action: HttpAction) {
   fetchMock.get(`path:/api/action/${action.id}`, action);
 }
 
+/**
+ * `POST /api/ee/http-action/:id/cache/invalidate` answers that the cache of the action with `actionId` was cleared at
+ * `time`.
+ */
+export function setupInvalidateHttpActionCacheEndpoint(
+  actionId: WritebackActionId,
+  time: string,
+) {
+  fetchMock.post(
+    `path:/api/ee/http-action/${actionId}/cache/invalidate`,
+    { cache_invalidated_at: time },
+    { name: `http-action-${actionId}-cache-invalidate` },
+  );
+}
+
 export function setupActionProvidersEndpoint(
   providers: ActionProvider[],
   { delay }: { delay?: number } = {},

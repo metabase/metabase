@@ -6,15 +6,18 @@
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :as actions]
+   [metabase.actions.models :as actions.models]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.core :as data-apps]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.global-system.system :as system]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.throttle :as u.throttle]
    [throttle.core :as throttle])
   (:import
@@ -126,6 +129,21 @@
    request]
   (check-http-action-admin-request request)
   (impl/resolve-draft action))
+
+(api.macros/defendpoint :post "/:id/cache/invalidate" :- [:map {:closed true}
+                                                          [:cache_invalidated_at ms/TemporalInstant]]
+  "Clear the result cache of the HTTP action with `id`, its id or entity id, on every node, and answer the time from
+  which results count: one stored before it isn't served again. An action that doesn't cache has nothing to clear.
+  Superusers only, also where remote sync keeps HTTP actions read-only, since the time is runtime state that no
+  export holds. A data app never calls it."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id [:or ::actions.schema/id ms/NanoIdString]]]
+   _query-params
+   _body
+   request]
+  (check-http-action-admin-request request)
+  {:cache_invalidated_at (api/check-404 (actions.models/invalidate-http-action-cache!
+                                         (eid-translation/->id-or-404 :action id)))})
 
 (def routes
   "`/api/ee/http-action` routes."

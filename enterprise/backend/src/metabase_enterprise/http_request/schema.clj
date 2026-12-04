@@ -153,15 +153,21 @@
    [:fn {:error/message "a condition has equals or absent, not both"}
     #(not (and (contains? % :equals) (contains? % :absent)))]])
 
+(mr/def ::cache
+  "How long the `result` of a success may be reused, in seconds: at most an hour."
+  [:map {:closed true}
+   [:ttl_seconds [:int {:min 1 :max 3600}]]])
+
 (mr/def ::response
   "The `response` of an HTTP action: the statuses that count as success (any 2xx by default), the path of the error
-  message in an error body, the conditions that make a success status a failure, and the `result` fields that reach
-  the caller, by name."
+  message in an error body, the conditions that make a success status a failure, the `result` fields that reach
+  the caller, by name, and how long a result may be reused, none being kept without a `cache`."
   [:map {:closed true}
    [:success_status {:optional true} [:sequential {:min 1} [:int {:min 100 :max 599}]]]
    [:error_message  {:optional true} ::path/path]
    [:failure_when   {:optional true} [:sequential ::failure-condition]]
-   [:result         {:optional true} [:map-of ::template-key ::result-field]]])
+   [:result         {:optional true} [:map-of ::template-key ::result-field]]
+   [:cache          {:optional true} ::cache]])
 
 (mr/def ::identity-request
   "What [[metabase-enterprise.http-request.core/sign-identity]] signs: the user, and the request their identity goes with."

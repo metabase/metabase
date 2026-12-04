@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
@@ -12,8 +13,10 @@ import type {
 import {
   type HttpActionErrors,
   getErrorMessages,
+  isErrorKeyIn,
 } from "../../hooks/use-http-action-draft";
 import {
+  CACHE_KEY,
   type HttpProviderActionResolution,
   TEMPLATE_KEY,
   setBinding,
@@ -24,6 +27,7 @@ import { getEffectiveFailureWhen } from "../../utils";
 import { FailureConditionSummary } from "../HttpResponseEditor";
 
 import { ResolvedRequestSection } from "./ResolvedRequestSection";
+import { TemplateCacheSection } from "./TemplateCacheSection";
 import { TemplateCard } from "./TemplateCard";
 import { TemplateConfigSection } from "./TemplateConfigSection";
 import { TemplateEnvBindings } from "./TemplateEnvBindings";
@@ -40,6 +44,8 @@ type TemplateActionDefinitionProps = {
   resolveBlocker: string | undefined;
   errors: HttpActionErrors;
   readOnly: boolean;
+  /** Shown beside the cache field: what can be done with the saved action's cache. */
+  cacheActions?: ReactNode;
   /** Undefined where the action can't be detached: a new action, or one that can't be changed. */
   detach?: {
     /** Why it can't be detached yet. */
@@ -58,6 +64,7 @@ export function TemplateActionDefinition({
   resolveBlocker,
   errors,
   readOnly,
+  cacheActions,
   detach,
   onChange,
 }: TemplateActionDefinitionProps) {
@@ -66,9 +73,14 @@ export function TemplateActionDefinition({
     template.request.body?.type,
     template.response.failure_when,
   );
+  const templateCache = template.response.cache;
+  // the cache row shows its errors, and a template without one has no row to show them
+  const isShownErrorKey = (key: string) =>
+    isPlacedErrorKey(key) ||
+    (templateCache !== undefined && isErrorKeyIn(key, CACHE_KEY));
   const unplacedErrorMessages = Object.entries(errors).flatMap(
     ([key, message]) =>
-      message !== undefined && key !== "name" && !isPlacedErrorKey(key)
+      message !== undefined && key !== "name" && !isShownErrorKey(key)
         ? [message]
         : [],
   );
@@ -132,6 +144,16 @@ export function TemplateActionDefinition({
         >
           <FailureConditionSummary conditions={failureWhen} />
         </TitleSection>
+      )}
+      {templateCache !== undefined && (
+        <TemplateCacheSection
+          templateCache={templateCache}
+          cache={definition.cache}
+          errors={errors}
+          readOnly={readOnly}
+          cacheActions={cacheActions}
+          onChange={(cache) => onChange({ ...definition, cache })}
+        />
       )}
       {detach !== undefined && (
         <TitleSection

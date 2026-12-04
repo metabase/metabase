@@ -139,11 +139,27 @@
   (when-let [twice (seq (for [[v n] (frequencies values) :when (< 1 n)] v))]
     (str/join ", " (sort twice))))
 
+(defn- cache-error
+  "Why `request`, whose placeholders are `names`, can't have its result kept, or nil: it sends an idempotency key,
+  which means \"do this once\", or it writes, by its method or as a GraphQL mutation or subscription, and a kept result
+  would answer a second write without sending it."
+  [{:keys [method body]} names]
+  (let [method (u/upper-case-en (u/qualified-name method))]
+    (cond
+      (seq (:request names))
+      (tru "A request that sends {0}, an idempotency key, can''t cache its result." "{{request.id}}")
+
+      (contains? #{"PUT" "PATCH" "DELETE"} method)
+      (tru "A {0} request writes, so it can''t cache its result." method)
+
+      (and (= "graphql" (some-> (:type body) u/qualified-name)) (http-request/graphql-writes? (:query body)))
+      (tru "A GraphQL mutation or subscription can''t cache its result. Rename anything else named so."))))
+
 (defn- http-action-errors
   "The errors of `definition`, an `http_action` definition that its schema accepts, by the key of their path, `path`
   leading to `definition`. `config` holds the slugs of the config entries of a template checked as an `http_action`,
   which its `{{config.*}}` placeholders must name; nil for an `http_action`, which has none."
-  [path {:keys [parameters secrets env request]} config]
+  [path {:keys [parameters secrets env request response]} config]
   (let [k              #(path-key (into path %&))
         request-errors (http-request/request-template-errors request)
         ;; nil when a template doesn't parse, which `request-errors` holds
@@ -175,7 +191,9 @@
        (when (seq (:config names))
          {(k :request) (tru "Only a template uses {0} placeholders." "{{config.*}}")}))
      (when both-in-query
-       {(k :request :query) (tru "The URL''s query string already has {0}." (str/join ", " (sort both-in-query)))}))))
+       {(k :request :query) (tru "The URL''s query string already has {0}." (str/join ", " (sort both-in-query)))})
+     (when-let [message (and (:cache response) (cache-error request names))]
+       {(k :response :cache) message}))))
 
 (defn- empty-column-errors
   "The errors of the columns that the HTTP action `action` has but leaves empty, by column."
@@ -302,17 +320,32 @@
   [m]
   (update-keys m u/qualified-name))
 
+(defn- cache-override-error
+  "What is wrong with `cache`, how a template action narrows the cache of its template, whose own is `template-cache`,
+  or nil: a TTL on a template that keeps no result, or one above the template's. Whether a call only reads is the
+  template's to say."
+  [template-cache cache]
+  (when (map? cache)
+    (cond
+      (nil? template-cache)
+      (tru "The template doesn''t cache its result, so an action that uses it can''t.")
+
+      (> (:ttl_seconds cache) (:ttl_seconds template-cache))
+      (tru "ttl_seconds can only lower the template''s {0}." (str (:ttl_seconds template-cache))))))
+
 (defn- template-errors
   "The errors of `definition`, a template action's, against `provider` and its `template`, by the key of their path:
-  what [[override-errors]], [[config-errors]] and [[binding-errors]] find."
-  [{:keys [parameters config secrets env]} provider template]
+  what [[override-errors]], [[config-errors]], [[binding-errors]] and [[cache-override-error]] find."
+  [{:keys [parameters config secrets env cache]} provider template]
   (merge
    (override-errors (:parameters template) (stringify-keys parameters))
    (config-errors (:config template) (stringify-keys config))
    (binding-errors :secrets (:secrets provider) (stringify-keys secrets)
                    #(tru "The provider has no secret slot {0}." %))
    (binding-errors :env (:env provider) (stringify-keys env)
-                   #(tru "The provider has no env slot {0}." %))))
+                   #(tru "The provider has no env slot {0}." %))
+   (some->> (cache-override-error (get-in template [:response :cache]) cache)
+            (hash-map :http_action_provider.cache))))
 
 (defn- slot-names
   "The name each of `slots`, a provider's secret or env slots, reads, by slot: the one `bindings` binds it to, else
@@ -326,8 +359,9 @@
   [[template-errors]] finds nothing wrong in: `{:definition :env-defaults}`. `:definition` is an `http_action`
   definition: the template's request with the config values filled in and the slots renamed to the names they read,
   the action's timeout and identity, else the template's, in it; the template's parameters narrowed by the action;
-  the template's response; and the secrets and env values the request names. `:env-defaults` holds the default of
-  each env slot that has one and that the request reads, by the name it reads.
+  the template's response, with the action's lower TTL, or without a cache when the action's `cache` is `false`; and
+  the secrets and env values the request names. `:env-defaults` holds the default of each env slot that has one and
+  that the request reads, by the name it reads.
 
   Throws what [[http-request/fill-config]] throws."
   [definition {secret-slots :secrets env-slots :env} template]
@@ -349,7 +383,10 @@
                     :secrets    (vec (sort (:secrets names)))
                     :env        (vec (sort (:env names)))
                     :request    request
-                    :response   (:response template)}
+                    :response   (case (:cache definition)
+                                  nil   (:response template)
+                                  false (dissoc (:response template) :cache)
+                                  (assoc (:response template) :cache (:cache definition)))}
      :env-defaults (into {}
                          (keep (fn [{:keys [slot default]}]
                                  (let [env-name (env-names slot)]
@@ -447,10 +484,12 @@
     a default for each hidden parameter, no `{{config.*}}` placeholder, and no query name that its URL's query string
     has too
   - its request is one [[metabase-enterprise.http-request.core/request-template-errors]] finds nothing wrong in
+  - a response with a cache has a request that sends no `{{request.id}}` and doesn't write: not a PUT, PATCH or
+    DELETE, and no `graphql` query that [[metabase-enterprise.http-request.core/graphql-writes?]] says writes
   - a template action whose template is known only narrows the template's parameters (limits only tighten, enum
     values only shrink, a required parameter stays required, a hidden one has a default), gives a value to each
     required config entry and only literals and `{{env.*}}` placeholders in config values, binds only the provider's
-    slots, and resolves to a definition an `http_action` may have
+    slots, only lowers the template's cache or turns it off, and resolves to a definition an `http_action` may have
 
   A template action whose template is unknown is refused unless `import?`, which only an import passes, as the file
   may come from a newer Metabase: its [[status]] then says it is broken. The name being unique needs other rows, so
@@ -485,12 +524,13 @@
                   {:env (tru "Each env slot needs its own name: {0}." twice)})
                 (when-let [twice (repeated (map :id templates))]
                   {:templates (tru "Each template needs its own id: {0}." twice)})
-                (map-indexed (fn [i {:keys [parameters request config]}]
+                (map-indexed (fn [i {:keys [parameters request response config]}]
                                (http-action-errors [:templates i]
                                                    {:parameters parameters
                                                     :secrets    secret-slots
                                                     :env        env-slots
-                                                    :request    request}
+                                                    :request    request
+                                                    :response   response}
                                                    (mapv :slug config)))
                              templates))))))
 
@@ -549,6 +589,12 @@
   definition."
   [action]
   (:definition (resolve! action)))
+
+(defn cache-ttl-seconds
+  "How long the result of a call of `definition`, an effective definition as [[resolve-definition]] returns it, may be
+  reused, in seconds, or nil when it is kept for none."
+  [definition]
+  (get-in definition [:response :cache :ttl_seconds]))
 
 (defn resolve-draft
   "What `draft`, an HTTP action that isn't saved or a saved one's map, resolves to, for the editor's resolved request and

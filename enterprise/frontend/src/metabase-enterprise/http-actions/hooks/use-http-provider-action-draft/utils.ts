@@ -138,6 +138,7 @@ export function getHttpProviderActionDefinition(
     parameters: keep("parameters"),
     timeout_ms: keep("timeout_ms"),
     sign_identity: keep("sign_identity"),
+    cache: keep("cache"),
   });
 }
 

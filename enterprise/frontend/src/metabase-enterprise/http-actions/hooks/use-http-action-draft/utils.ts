@@ -17,6 +17,7 @@ import {
   type PlaceholderNames,
   getPlaceholderNames,
   getPlaceholderNamesOutsideOptionalBlocks,
+  hasRequestPlaceholder,
   parseJsonBody,
 } from "../../utils";
 
@@ -34,6 +35,7 @@ import type {
 
 export const DEFAULT_TIMEOUT_MS = 10000;
 export const MAX_TIMEOUT_MS = 30000;
+export const MAX_CACHE_TTL_SECONDS = 3600;
 
 export function getDefaultBodyType(
   method: HttpRequestMethod,
@@ -103,6 +105,7 @@ function getResponseDraft(
     result: Object.entries(response?.result ?? {}).map(([name, field]) =>
       getResultFieldDraft(name, field),
     ),
+    cacheTtlSeconds: response?.cache?.ttl_seconds,
   };
 }
 
@@ -209,6 +212,11 @@ export function getRequestPlaceholderNames(
   request: HttpRequestDraft,
 ): PlaceholderNames {
   return getPlaceholderNames(getRequestTemplates(request));
+}
+
+/** Whether `request` sends `{{request.id}}`, an idempotency key. */
+export function sendsRequestId(request: HttpRequestDraft): boolean {
+  return hasRequestPlaceholder(getRequestTemplates(request));
 }
 
 /**
@@ -380,6 +388,9 @@ function buildResponse(
     ...(errorMessage !== "" ? { error_message: errorMessage } : {}),
     ...(failureWhen !== undefined ? { failure_when: failureWhen } : {}),
     ...(Object.keys(result).length > 0 ? { result } : {}),
+    ...(response.cacheTtlSeconds !== undefined
+      ? { cache: { ttl_seconds: response.cacheTtlSeconds } }
+      : {}),
   };
   return Object.keys(definition).length > 0 ? definition : undefined;
 }
@@ -601,11 +612,13 @@ function keepStoredResponse(
             stored?.failure_when?.[index],
           ) ?? condition,
       );
+  const cache = keep(built.cache, storedAsBuilt?.cache, stored?.cache);
   const kept: HttpActionResponse = {
     ...(successStatus !== undefined ? { success_status: successStatus } : {}),
     ...(errorMessage !== undefined ? { error_message: errorMessage } : {}),
     ...(failureWhen !== undefined ? { failure_when: failureWhen } : {}),
     ...(result !== undefined ? { result } : {}),
+    ...(cache !== undefined ? { cache } : {}),
   };
   return Object.keys(kept).length > 0 ? kept : undefined;
 }

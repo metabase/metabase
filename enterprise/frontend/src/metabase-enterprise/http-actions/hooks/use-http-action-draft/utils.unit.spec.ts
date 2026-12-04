@@ -2,6 +2,7 @@ import { checkNotNull } from "metabase/utils/types";
 import type { HttpActionDefinition } from "metabase-types/api";
 
 import {
+  getCacheRefusal,
   getHttpActionClientErrors,
   getMissingRequiredMessage,
   getVisibleServerErrors,
@@ -708,5 +709,164 @@ describe("getVisibleServerErrors", () => {
       name: errors.name,
       "http_action.request.url": errors["http_action.request.url"],
     });
+  });
+});
+
+describe("the result cache", () => {
+  const LOOKUP_DEAL: HttpActionDefinition = {
+    request: {
+      method: "GET",
+      url: "https://crm.acme.com/deals/{{params.deal_id}}",
+    },
+    response: { result: { id: "string" } },
+  };
+  const CACHE_KEY = "http_action.response.cache";
+
+  function getDraftWithCache(
+    definition: HttpActionDefinition,
+    cacheTtlSeconds: number | undefined,
+  ) {
+    const draft = getHttpActionEditorDraft("lookupDeal", definition);
+    return { ...draft, response: { ...draft.response, cacheTtlSeconds } };
+  }
+
+  it("is off by default and saves no cache", () => {
+    const draft = getHttpActionEditorDraft("");
+
+    expect(draft.response.cacheTtlSeconds).toBeUndefined();
+    expect(
+      getHttpActionDefinition({
+        ...draft,
+        request: { ...draft.request, url: "https://crm.acme.com" },
+      }),
+    ).not.toHaveProperty("response");
+  });
+
+  it("saves response.cache.ttl_seconds, and an action with a cache opens with its seconds", () => {
+    expect(
+      getHttpActionDefinition(getDraftWithCache(LOOKUP_DEAL, 300))?.response,
+    ).toEqual({ result: { id: "string" }, cache: { ttl_seconds: 300 } });
+    expect(
+      getHttpActionEditorDraft("lookupDeal", {
+        ...LOOKUP_DEAL,
+        response: { cache: { ttl_seconds: 60 } },
+      }).response.cacheTtlSeconds,
+    ).toBe(60);
+  });
+
+  it("keeps a cache set in git when another response field changes", () => {
+    const stored: HttpActionDefinition = {
+      ...LOOKUP_DEAL,
+      response: { ...LOOKUP_DEAL.response, cache: { ttl_seconds: 300 } },
+    };
+    const draft = getHttpActionEditorDraft("lookupDeal", stored);
+
+    expect(
+      getHttpActionDefinition(
+        { ...draft, response: { ...draft.response, errorMessage: "error" } },
+        stored,
+      )?.response,
+    ).toEqual({
+      error_message: "error",
+      result: { id: "string" },
+      cache: { ttl_seconds: 300 },
+    });
+  });
+
+  it("refuses 0 and 3601 before saving", () => {
+    const message = "Enter a whole number of seconds from 1 to 3600.";
+
+    expect(
+      getHttpActionClientErrors(getDraftWithCache(LOOKUP_DEAL, 0)),
+    ).toEqual({ [CACHE_KEY]: message });
+    expect(
+      getHttpActionClientErrors(getDraftWithCache(LOOKUP_DEAL, 3601)),
+    ).toEqual({ [CACHE_KEY]: message });
+    expect(
+      getHttpActionClientErrors(getDraftWithCache(LOOKUP_DEAL, NaN)),
+    ).toEqual({ [CACHE_KEY]: message });
+    expect(
+      getHttpActionClientErrors(getDraftWithCache(LOOKUP_DEAL, 1)),
+    ).toEqual({});
+    expect(
+      getHttpActionClientErrors(getDraftWithCache(LOOKUP_DEAL, 3600)),
+    ).toEqual({});
+  });
+
+  it("refuses a cache while the request uses {{request.id}}, with the reason", () => {
+    const { request } = getHttpActionEditorDraft(
+      "requestDiscount",
+      REQUEST_DISCOUNT,
+    );
+    const reason =
+      "A request that sends {{request.id}}, an idempotency key, can't cache its result.";
+
+    expect(getCacheRefusal(request)).toBe(reason);
+    expect(
+      getHttpActionClientErrors(getDraftWithCache(REQUEST_DISCOUNT, 300)),
+    ).toEqual({ [CACHE_KEY]: reason });
+  });
+
+  it.each(["PUT", "PATCH", "DELETE"] as const)(
+    "refuses a cache for a %s, with the reason",
+    (method) => {
+      const draft = getDraftWithCache(
+        { request: { method, url: "https://crm.acme.com" } },
+        300,
+      );
+      const reason = `A ${method} request writes, so it can't cache its result.`;
+
+      expect(getCacheRefusal(draft.request)).toBe(reason);
+      expect(getHttpActionClientErrors(draft)).toEqual({ [CACHE_KEY]: reason });
+    },
+  );
+
+  it("refuses a cache for a GraphQL write, but not for a GraphQL query or a POST with a JSON body", () => {
+    const getRequest = (body: HttpActionDefinition["request"]["body"]) =>
+      getHttpActionEditorDraft("x", {
+        request: {
+          method: "POST",
+          url: "https://api.linear.app/graphql",
+          body,
+        },
+      }).request;
+
+    expect(
+      getCacheRefusal(
+        getRequest({ type: "graphql", query: "mutation { issueCreate }" }),
+      ),
+    ).toBe(
+      "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.",
+    );
+    expect(
+      getCacheRefusal(
+        getRequest({ type: "graphql", query: "{ mutationLog }" }),
+      ),
+    ).toBeUndefined();
+    expect(
+      getCacheRefusal(getRequest({ type: "json", content: { a: 1 } })),
+    ).toBeUndefined();
+  });
+
+  it("keeps the save error about the cache until the cache or the request changes", () => {
+    const draft = getDraftWithCache(LOOKUP_DEAL, 300);
+    const errors = { [CACHE_KEY]: "A PUT request writes." };
+    const submitted = { draft, errors };
+
+    expect(
+      getVisibleServerErrors(submitted, { ...draft, name: "other" }),
+    ).toEqual(errors);
+    expect(
+      getVisibleServerErrors(submitted, {
+        ...draft,
+        response: { ...draft.response, cacheTtlSeconds: 60 },
+      }),
+    ).toEqual({});
+    expect(
+      getVisibleServerErrors(submitted, {
+        ...draft,
+        request: { ...draft.request, url: "https://crm.acme.com" },
+      }),
+    ).toEqual({});
   });
 });

@@ -19,6 +19,7 @@
  [metabase-enterprise.http-request.render
   config-value-error
   fill-config
+  graphql-writes?
   host-placeholders-ok?
   literal-text
   path-parameter-names

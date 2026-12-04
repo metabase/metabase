@@ -1,0 +1,281 @@
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+
+import { renderWithProviders, screen, within } from "__support__/ui";
+import type {
+  ActionTestResult,
+  HttpActionDefinition,
+} from "metabase-types/api";
+import { createMockActionTestResult } from "metabase-types/api/mocks";
+
+import {
+  type HttpActionErrors,
+  type HttpRequestDraft,
+  type HttpResponseDraft,
+  getHttpActionEditorDraft,
+} from "../../hooks/use-http-action-draft";
+
+import { HttpResponseEditor } from "./HttpResponseEditor";
+
+const LOOKUP_DEAL: HttpActionDefinition = {
+  request: {
+    method: "GET",
+    url: "https://crm.acme.com/deals/{{params.deal_id}}",
+  },
+  response: { result: { id: "string" } },
+};
+
+type SetupOpts = {
+  definition?: HttpActionDefinition;
+  cacheTtlSeconds?: number;
+  testRun?: ActionTestResult;
+  errors?: HttpActionErrors;
+};
+
+function setup({
+  definition = LOOKUP_DEAL,
+  cacheTtlSeconds,
+  testRun,
+  errors = {},
+}: SetupOpts = {}) {
+  const draft = getHttpActionEditorDraft("lookupDeal", definition);
+  const onChange = jest.fn<void, [HttpResponseDraft]>();
+  renderWithProviders(
+    <HttpResponseEditorHarness
+      initialResponse={{ ...draft.response, cacheTtlSeconds }}
+      request={draft.request}
+      testRun={testRun}
+      errors={errors}
+      onChange={onChange}
+    />,
+  );
+  return { onChange };
+}
+
+type HttpResponseEditorHarnessProps = {
+  initialResponse: HttpResponseDraft;
+  request: HttpRequestDraft;
+  testRun: ActionTestResult | undefined;
+  errors: HttpActionErrors;
+  onChange: (response: HttpResponseDraft) => void;
+};
+
+// the number input puts back the value it's given, so the response has to follow its edits
+function HttpResponseEditorHarness({
+  initialResponse,
+  request,
+  testRun,
+  errors,
+  onChange,
+}: HttpResponseEditorHarnessProps) {
+  const [response, setResponse] = useState(initialResponse);
+  return (
+    <HttpResponseEditor
+      response={response}
+      request={request}
+      testRun={testRun}
+      isTestRunStale={false}
+      errors={errors}
+      readOnly={false}
+      onChange={(nextResponse) => {
+        setResponse(nextResponse);
+        onChange(nextResponse);
+      }}
+    />
+  );
+}
+
+function getCacheRegion() {
+  return screen.getByRole("region", { name: "Cache" });
+}
+
+function getCacheInput() {
+  return within(getCacheRegion()).getByRole("textbox", {
+    name: "Reuse a successful result for",
+  });
+}
+
+function withRequest(
+  request: Partial<HttpActionDefinition["request"]>,
+): HttpActionDefinition {
+  return { ...LOOKUP_DEAL, request: { ...LOOKUP_DEAL.request, ...request } };
+}
+
+describe("HttpResponseEditor cache", () => {
+  it("is off by default", () => {
+    setup();
+
+    expect(getCacheInput()).toHaveValue("");
+    expect(getCacheInput()).toHaveAttribute("placeholder", "Off");
+    expect(getCacheInput()).toBeEnabled();
+  });
+
+  it("shows the seconds an action caches for, and changes them", async () => {
+    const { onChange } = setup({ cacheTtlSeconds: 300 });
+
+    expect(getCacheInput()).toHaveValue("300");
+    await userEvent.clear(getCacheInput());
+    await userEvent.type(getCacheInput(), "60");
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cacheTtlSeconds: 60 }),
+    );
+  });
+
+  it("says that a shared result tells a viewer someone read the same parameters, and how to keep results per user", () => {
+    setup();
+
+    expect(getCacheRegion()).toHaveTextContent(
+      "a shared result tells a viewer that someone read the same parameters within that time",
+    );
+    expect(getCacheRegion()).toHaveTextContent(
+      "send the user's identity or use {{user.id}}",
+    );
+  });
+
+  it("disables the cache while the request uses {{request.id}}, with the reason", () => {
+    setup({
+      definition: withRequest({
+        headers: { "X-Idempotency-Key": "{{request.id}}" },
+      }),
+    });
+
+    expect(getCacheInput()).toBeDisabled();
+    expect(
+      within(getCacheRegion()).getByText(
+        "A request that sends {{request.id}}, an idempotency key, can't cache its result.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each(["PUT", "PATCH", "DELETE"] as const)(
+    "disables the cache for a %s, with the reason",
+    (method) => {
+      setup({ definition: withRequest({ method }) });
+
+      expect(getCacheInput()).toBeDisabled();
+      expect(
+        within(getCacheRegion()).getByText(
+          `A ${method} request writes, so it can't cache its result.`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("disables the cache for a GraphQL write, with the reason", () => {
+    setup({
+      definition: withRequest({
+        method: "POST",
+        body: { type: "graphql", query: "mutation { issueCreate { id } }" },
+      }),
+    });
+
+    expect(getCacheInput()).toBeDisabled();
+    expect(
+      within(getCacheRegion()).getByText(
+        "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a cache that the request can't have editable, so it can be cleared", () => {
+    setup({ definition: withRequest({ method: "PUT" }), cacheTtlSeconds: 60 });
+
+    expect(getCacheInput()).toBeEnabled();
+  });
+
+  it("warns when the method is POST and the body isn't graphql", () => {
+    setup({
+      definition: withRequest({
+        method: "POST",
+        body: { type: "json", content: { id: "{{params.deal_id}}" } },
+      }),
+      cacheTtlSeconds: 60,
+    });
+
+    expect(getCacheInput()).toBeEnabled();
+    expect(
+      within(getCacheRegion()).getByText(
+        "Only cache a request that reads, such as a GraphQL query.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    withRequest({
+      method: "POST",
+      body: { type: "graphql", query: "{ mutationLog { id } }" },
+    }),
+    LOOKUP_DEAL,
+  ])("shows no warning for a GraphQL query or a GET", (definition) => {
+    setup({ definition, cacheTtlSeconds: 60 });
+
+    expect(
+      screen.queryByText(
+        "Only cache a request that reads, such as a GraphQL query.",
+      ),
+    ).not.toBeInTheDocument();
+    expect(getCacheInput()).toBeEnabled();
+  });
+
+  it.each([
+    ["no-store", "no-store"],
+    ["private, max-age=0", "private"],
+    ["public, max-age=30", "max-age=30"],
+  ])(
+    "notes an upstream %j after a test, which the setting overrides",
+    (cacheControl, directive) => {
+      setup({
+        cacheTtlSeconds: 60,
+        testRun: createMockActionTestResult({
+          response: {
+            status: 200,
+            headers: { "Cache-Control": cacheControl },
+            body: "{}",
+            truncated: false,
+          },
+        }),
+      });
+
+      expect(
+        within(getCacheRegion()).getByText(
+          `The last test response says Cache-Control: ${directive}. The setting here overrides it.`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("notes no upstream max-age that's at least the seconds set", () => {
+    setup({
+      cacheTtlSeconds: 60,
+      testRun: createMockActionTestResult({
+        response: {
+          status: 200,
+          headers: { "cache-control": "max-age=60" },
+          body: "{}",
+          truncated: false,
+        },
+      }),
+    });
+
+    expect(
+      within(getCacheRegion()).queryByText(/The last test response says/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the save error at http_action.response.cache", () => {
+    setup({
+      cacheTtlSeconds: 60,
+      errors: {
+        "http_action.response.cache":
+          "A PUT request writes, so it can't cache its result.",
+      },
+    });
+
+    expect(
+      within(getCacheRegion()).getByText(
+        "A PUT request writes, so it can't cache its result.",
+      ),
+    ).toBeInTheDocument();
+  });
+});

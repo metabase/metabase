@@ -1,10 +1,13 @@
 import { t } from "ttag";
 import _ from "underscore";
 
-import type { HttpActionParameter } from "metabase-types/api";
+import type {
+  HttpActionParameter,
+  HttpRequestMethod,
+} from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { isIdentifier, parseJsonBody } from "../../utils";
+import { graphqlWrites, isIdentifier, parseJsonBody } from "../../utils";
 
 import type {
   HttpActionEditorDraft,
@@ -16,13 +19,17 @@ import type {
   SubmittedErrors,
 } from "./types";
 import {
+  MAX_CACHE_TTL_SECONDS,
   getHttpActionParameterItems,
   isFailureConditionValueValid,
   parseGraphqlVariables,
+  sendsRequestId,
 } from "./utils";
 
 const BODY_KEY = "http_action.request.body";
 const FAILURE_WHEN_KEY = "http_action.response.failure_when";
+const CACHE_KEY = "http_action.response.cache";
+const WRITE_METHODS: HttpRequestMethod[] = ["PUT", "PATCH", "DELETE"];
 
 /**
  * What keeps `draft` from being saved before anything is wrong in it: a name, URL or GraphQL query it doesn't have
@@ -99,7 +106,53 @@ export function getHttpActionClientErrors(
     ),
     ...getResultFieldErrors(response.result),
     ...getFailureConditionErrors(response.failureWhen ?? []),
+    ...getCacheErrors(draft),
   };
+}
+
+function getCacheErrors({
+  request,
+  response,
+}: HttpActionEditorDraft): HttpActionErrors {
+  if (response.cacheTtlSeconds === undefined) {
+    return {};
+  }
+  const message =
+    getCacheTtlMessage(response.cacheTtlSeconds, MAX_CACHE_TTL_SECONDS) ??
+    getCacheRefusal(request);
+  return message !== undefined ? { [CACHE_KEY]: message } : {};
+}
+
+/** Why `ttlSeconds` can't be how long a result is reused, when the most it may be is `maxTtlSeconds`. */
+export function getCacheTtlMessage(
+  ttlSeconds: number,
+  maxTtlSeconds: number,
+): string | undefined {
+  const isValid =
+    Number.isInteger(ttlSeconds) &&
+    ttlSeconds >= 1 &&
+    ttlSeconds <= maxTtlSeconds;
+  return isValid
+    ? undefined
+    : t`Enter a whole number of seconds from 1 to ${maxTtlSeconds}.`;
+}
+
+/**
+ * Why the result of `request` can't be cached, as a save would say: it sends an idempotency key, or it writes, by its
+ * method or as a GraphQL mutation or subscription. Undefined when it can be.
+ */
+export function getCacheRefusal(request: HttpRequestDraft): string | undefined {
+  if (sendsRequestId(request)) {
+    return t`A request that sends {{request.id}}, an idempotency key, can't cache its result.`;
+  }
+  if (WRITE_METHODS.includes(request.method)) {
+    return t`A ${request.method} request writes, so it can't cache its result.`;
+  }
+  const isGraphqlWrite =
+    request.bodyType === "graphql" && graphqlWrites(request.graphqlQuery);
+  return isGraphqlWrite
+    ? t`A GraphQL mutation or subscription can't cache its result. Rename anything else named so.`
+    : undefined;
 }
 
 function getBodyErrors(request: HttpRequestDraft): HttpActionErrors {
@@ -295,6 +348,8 @@ const ERROR_SECTIONS: [string, (draft: HttpActionEditorDraft) => unknown][] = [
   ],
   ["http_action.response.failure_when", ({ response }) => response.failureWhen],
   ["http_action.response.result", ({ response }) => response.result],
+  // whether the request can cache its result depends on the request too
+  [CACHE_KEY, ({ response, request }) => [response.cacheTtlSeconds, request]],
 ];
 
 export function isErrorKeyIn(key: string, prefix: string): boolean {
