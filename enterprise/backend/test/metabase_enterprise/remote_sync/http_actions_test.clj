@@ -1,5 +1,6 @@
 (ns metabase-enterprise.remote-sync.http-actions-test
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.group-access :as group-access]
@@ -9,18 +10,23 @@
    [metabase.lib.core :as lib]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
+(def ^:private fixture-yaml
+  "The text of `actions/request_discount.yaml` of the test backend, an HTTP action as git holds it."
+  (delay (slurp (io/resource "http_actions/request_discount.yaml"))))
+
 (def ^:private path
-  "The path of the file of the HTTP action of [[actions-rest.tu/request-discount-yaml]]."
+  "The path of the file of the HTTP action of [[fixture-yaml]]."
   "actions/requestdiscount.yaml")
 
 (defn- create-action!
-  "Creates the HTTP action of [[actions-rest.tu/request-discount-yaml]], returning its id."
+  "Creates the HTTP action of [[fixture-yaml]], returning its id."
   []
-  (:id (first (serialization/load :model/Action [(actions-rest.tu/request-discount-entity)]))))
+  (:id (first (serialization/load :model/Action [(yaml/parse-string @fixture-yaml)]))))
 
 (deftest remote-sync-change-list-test
   (remote-sync.tu/with-repository [url]
@@ -193,7 +199,7 @@
     (remote-sync.tu/with-repository [url]
       (remote-sync.tu/with-remote-sync [url :read-write]
         (mt/with-model-cleanup [:model/Action :model/RemoteSyncTask]
-          (remote-sync.tu/commit! url "main" {path (str line (str/replace @actions-rest.tu/request-discount-yaml #"description: .*\n" ""))})
+          (remote-sync.tu/commit! url "main" {path (str line (str/replace @fixture-yaml #"description: .*\n" ""))})
           (is (=? {:status "successful" :outcome {:kind "pulled" :count 1}} (import!)))
           (testing (str "importing an HTTP action file holding `" (str/trim line) "`, which the export leaves out, "
                         "leaves nothing to push")

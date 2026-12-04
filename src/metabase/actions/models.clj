@@ -682,8 +682,6 @@
   (let [actions-by-id
         (when-let [action-ids (seq (keep :action_id dashcards))]
           (as-> (remove actions.http-action/http-type? (select-actions-for-ids action-ids)) actions
-            ;; the state of an HTTP action's result cache, which a dashcard's action never has
-            (map #(dissoc % :cache_invalidated_at) actions)
             (map-assoc-database-enable-actions actions)
             (t2/hydrate actions :can_write)
             (m/index-by :id actions)))]
@@ -834,38 +832,22 @@
     (let [msg (tru "An HTTP action named {0} already exists." taken)]
       (throw (ex-info msg {:status-code 400 :errors {:name msg}})))))
 
-(defn- check-http-type-unchanged
-  "Throws a 400 when a write, as [[check-http-writes]] takes it, turns an HTTP action into another type of action, or
-  the other way round."
-  [{:keys [action stored-type]}]
-  (when (not= (actions.http-action/http-type? stored-type) (actions.http-action/http-type? action))
-    (let [msg (tru "An HTTP action can''t become another type of action, nor another type of action an HTTP action.")]
-      (throw (ex-info msg {:status-code 400 :errors {:type msg}})))))
-
-(defn- check-http-writes
-  "Throw a 400 unless each of `writes`, `{:action merged-row :changes columns :stored-type type}` of an Action that
-  `writer` creates or updates, keeps its kind, gives another type of action no HTTP definition, and leaves an HTTP
-  action that passes [[actions.http-action/validate!]] when a column that reads changes, with a name no other HTTP
-  action has, ignoring case, when its name or type changes. A create changes every column; an archive or a restore
-  changes none of those, so it succeeds for a stored definition that a later rule refuses."
-  [writes writer]
-  (run! check-http-type-unchanged writes)
-  (let [{http true other false} (group-by (comp actions.http-action/http-type? :action) writes)
-        changing (fn [columns] (filter (fn [w] (some #(contains? (:changes w) %) columns)) http))]
-    (run! (comp check-no-http-definition :changes) other)
-    (run! #(actions.http-action/validate! (:action %) (= :import writer)) (changing actions.http-action/checked-columns))
-    (check-http-action-names (mapv :action (changing [:name :type])))))
-
 (defn- check-action-creates
   "Throw unless every one of `rows`, new Actions with the model `cards` and `collections` they read, written by
   `writer`, satisfies these rules:
 
-  - it passes [[check-http-writes]]
+  - an HTTP action passes [[actions.http-action/validate!]], which keeps an unknown template only when `writer`
+    imports, and which an import without the data apps feature skips, and no other HTTP action has its name, ignoring
+    case
+  - another type of action has no HTTP definition
   - an implicit Action of a model has a model Card that can hold implicit Actions
   - it fits the Collection it is in
   - an Action in a data app Collection is one a data app may hold"
   [rows cards collections writer]
-  (check-http-writes (map #(hash-map :action % :changes % :stored-type (:type %)) rows) writer)
+  (let [{http-actions true other-actions false} (group-by actions.http-action/http-type? rows)]
+    (run! check-no-http-definition other-actions)
+    (run! #(actions.http-action/validate! % (= :import writer)) http-actions)
+    (check-http-action-names http-actions))
   (doseq [{model-id :model_id, :as row} rows
           :let                          [collection (collection-of collections row)]]
     (when (and (implicit? row) model-id)
@@ -1013,17 +995,40 @@
     {:updates  updates
      :contexts (mapv #(update-context (get stored (:id %)) %) action-rows)}))
 
+(defn- check-http-type-unchanged
+  "Throws a 400 when the update in `context` turns an HTTP action into another type of action, or the other way round."
+  [{:keys [action stored-type]}]
+  (when (not= (actions.http-action/http-type? stored-type) (actions.http-action/http-type? action))
+    (let [msg (tru "An HTTP action can''t become another type of action, nor another type of action an HTTP action.")]
+      (throw (ex-info msg {:status-code 400 :errors {:type msg}})))))
+
+(defn- check-http-updates
+  "Throw unless every one of `contexts`, updates of stored Actions written by `writer`, keeps an HTTP action one and
+  another type of action not one, gives another type of action no HTTP definition, and leaves an HTTP action that
+  passes [[actions.http-action/validate!]] when it changes a column that reads, an unknown template kept only when
+  `writer` imports and every check skipped by an import without the data apps feature, with a name no other HTTP
+  action has, ignoring case, when it sets the name or type. An archive or a restore changes none of those columns, so
+  it succeeds for a stored definition that a later rule refuses."
+  [contexts writer]
+  (run! check-http-type-unchanged contexts)
+  (let [{http-contexts true other-contexts false} (group-by (comp actions.http-action/http-type? :action) contexts)
+        changing (fn [columns] (filter #(some (partial contains? (:changes %)) columns) http-contexts))]
+    (run! (comp check-no-http-definition :changes) other-contexts)
+    (run! #(actions.http-action/validate! (:action %) (= :import writer)) (changing actions.http-action/checked-columns))
+    (check-http-action-names (mapv :action (changing [:name :type])))))
+
 (defn- check-action-updates
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has
   `:writer :cascade`:
 
-  - it passes [[check-http-writes]]
+  - an HTTP action stays one, passes [[actions.http-action/validate!]] when a column that reads changes, and keeps a
+    name no other HTTP action has; another type of action gets no HTTP definition
   - an Action that moves or changes type fits the model Card and the Collection it goes to
   - an Action in a data app Collection is one a data app may hold
   - the model of an Action does not change, unless `opts` has a `:writer`"
   [contexts opts]
   (when-not (= :cascade (:writer opts))
-    (check-http-writes contexts (:writer opts))
+    (check-http-updates contexts (:writer opts))
     (let [cards       (placements-of (map :action (filter :placement? contexts)))
           query-ids   (into [] (comp (filter #(and (implicit? (:action %)) (contains? (:changes %) :type)))
                                      (keep :model-id)
@@ -1104,8 +1109,11 @@
 
 (mu/defn invalidate-http-action-cache! :- [:maybe ms/TemporalInstant]
   "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now, on
-  the wall clock the cache stamps entries with, and return it; nil when no HTTP action has that id. Runtime state, like
-  a Card's `last_used_at`, not an edit: `updated_at` stays and no event is published."
+  the JVM's wall clock that the cache stamps its entries with, and return that time, so that each lookup treats a
+  result stored before it as a miss; nil when no HTTP action has that id. The time is runtime state, like a Card's
+  `last_used_at`, and no edit: the statement goes to the table, so `updated_at` stays, and no update event is
+  published, so nothing that follows edits of actions, such as the dependency graph or search, reacts, and remote
+  sync, whose serialization skips the column, sees no change."
   [action-id :- ::lib.schema.id/action]
   (let [now (mi/current-timestamp)]
     (when (pos? (actions.db/set-cache-invalidated-at! action-id now))

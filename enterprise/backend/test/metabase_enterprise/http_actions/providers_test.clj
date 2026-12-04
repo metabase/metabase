@@ -2,10 +2,9 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.definition :as http-actions.definition]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
-   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.data-apps.core :as data-apps]
@@ -22,7 +21,7 @@
   (testing "each provider is one its schema accepts, and each of its templates is checked like an http_action"
     (doseq [provider (providers/all)]
       (testing (:id provider)
-        (is (= nil (http-actions.definition/provider-errors provider)))))))
+        (is (= nil (http-actions.impl/provider-errors provider)))))))
 
 (defn- github
   "The GitHub fixture provider, which only tests have."
@@ -32,9 +31,9 @@
 (deftest provider-errors-test
   (let [broken (fn [f & args] (apply update-in (github) [:templates 0] f args))]
     (testing "the fixture itself is valid"
-      (is (= nil (http-actions.definition/provider-errors (github)))))
+      (is (= nil (http-actions.impl/provider-errors (github)))))
     (testing "each rule refuses the provider, naming where"
-      (are [k provider] (contains? (http-actions.definition/provider-errors provider) k)
+      (are [k provider] (contains? (http-actions.impl/provider-errors provider) k)
         :templates
         (update (github) :templates conj (first (:templates (github))))
 
@@ -81,16 +80,16 @@
         (assoc (github) :id "GitHub")))
     (testing "a slot named twice is named as Data Studio names it"
       (is (= "Each variable slot needs its own name: github_api_url."
-             (:env (http-actions.definition/provider-errors (update (github) :env conj (first (:env (github)))))))))
+             (:env (actions.http/provider-errors (update (github) :env conj (first (:env (github)))))))))
     (testing "a config entry can't be a list"
-      (is (contains? (http-actions.definition/provider-errors
+      (is (contains? (http-actions.impl/provider-errors
                       (assoc-in (github) [:templates 0 :config 0]
                                 {:slug "owner" :name "Owner" :type "list" :items {:type "string"}}))
                      (keyword "templates[0].config[0]"))))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
-      (is (= nil (http-actions.definition/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))
+      (is (= nil (http-actions.impl/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))
     (testing "a template's failure conditions are accepted"
-      (is (= nil (http-actions.definition/provider-errors
+      (is (= nil (http-actions.impl/provider-errors
                   (broken assoc-in [:response :failure_when] [{:path "ok" :equals false}
                                                               {:path "data" :absent true}
                                                               {:path "errors"}])))))))
@@ -202,9 +201,9 @@
 (defn- linear-definition
   "The definition an action of the Linear template `template-ref` resolves to."
   [template-ref]
-  (http-actions.resolve/resolve-definition {:name                 "linearPage"
-                                            :type                 :http_action_provider
-                                            :http_action_provider {:template template-ref}}))
+  (http-actions.impl/resolve-definition {:name                 "linearPage"
+                                    :type                 :http_action_provider
+                                    :http_action_provider {:template template-ref}}))
 
 (deftest linear-templates-resolve-test
   (doseq [{:keys [template-ref connection parameters]} linear-templates]
@@ -229,8 +228,8 @@
                   definition))
           (is (= (count parameters) (count (:parameters definition)))))
         (testing "only reads, so it keeps its result for 5 minutes"
-          (is (nil? (http-request/write-reason (:request definition) (http-request/template-names (:request definition)))))
-          (is (= 300 (http-actions.resolve/cache-ttl-seconds definition))))))))
+          (is (not (http-request/graphql-writes? (get-in definition [:request :body :query]))))
+          (is (= 300 (http-actions.impl/cache-ttl-seconds definition))))))))
 
 (def ^:private linear-server
   "The options of [[do-with-template-action!]] for the Linear provider, with an API key."
