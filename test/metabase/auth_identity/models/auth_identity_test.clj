@@ -178,7 +178,7 @@
       (auth-identity/set-password! user-id "old-pw-1!Abc")
       (is (false? (auth-identity/password-reset-required? user-id))
           "a live password")
-      (auth-identity/force-password-reset! user-id nil)
+      (auth-identity/force-password-resets! [user-id] nil)
       (is (true? (auth-identity/password-reset-required? user-id))
           "a password expired by a forced reset")
       (is (= :password-reset-required
@@ -188,6 +188,44 @@
       (auth-identity/set-password! user-id "new-pw-2!Abc")
       (is (false? (auth-identity/password-reset-required? user-id))
           "setting a new password clears it"))))
+
+(deftest force-password-resets!-test
+  (mt/with-temp [:model/User {with-pw :id}    {}
+                 :model/User {sso-only :id}   {:sso_source :google}
+                 :model/User {bystander :id}  {}]
+    (mt/with-model-cleanup [:model/AuthIdentity :model/Session]
+      (auth-identity/set-password! with-pw "old-pw-1!Abc")
+      (auth-identity/set-password! bystander "old-pw-1!Abc")
+      (auth-identity.model/create-auth-identity! {:user_id with-pw :provider "emailed-secret-password-reset"})
+      (auth-identity.model/create-auth-identity! {:user_id bystander :provider "emailed-secret-password-reset"})
+      (testing "returns only the users who had a password to expire"
+        (is (= #{with-pw} (auth-identity/force-password-resets! [with-pw sso-only] nil))))
+      (testing "expires their passwords and deletes their outstanding reset tokens"
+        (is (true? (auth-identity/password-reset-required? with-pw)))
+        (is (not (t2/exists? :model/AuthIdentity :user_id with-pw :provider "emailed-secret-password-reset"))))
+      (testing "leaves everyone else alone"
+        (is (false? (auth-identity/password-reset-required? bystander)))
+        (is (t2/exists? :model/AuthIdentity :user_id bystander :provider "emailed-secret-password-reset")))
+      (testing "an empty list resets nobody"
+        (is (= #{} (auth-identity/force-password-resets! [] nil)))))))
+
+(deftest force-password-resets!-statement-count-does-not-grow-with-users-test
+  (mt/with-temp [:model/User {user-1 :id} {}
+                 :model/User {user-2 :id} {}
+                 :model/User {user-3 :id} {}
+                 :model/User {user-4 :id} {}
+                 :model/User {user-5 :id} {}
+                 :model/User {user-6 :id} {}]
+    (mt/with-model-cleanup [:model/AuthIdentity :model/Session]
+      (let [user-ids [user-1 user-2 user-3 user-4 user-5 user-6]
+            counted  (fn [n]
+                       (doseq [user-id user-ids]
+                         (auth-identity/set-password! user-id "old-pw-1!Abc")
+                         (auth-identity.model/create-auth-identity! {:user_id  user-id
+                                                                     :provider "emailed-secret-password-reset"}))
+                       (events.tu/statement-count! #(auth-identity/force-password-resets! (take n user-ids) nil)))]
+        (counted 1)
+        (is (= (counted 2) (counted 6)))))))
 
 (deftest update-auth-identities-statement-count-does-not-grow-with-rows-test
   (mt/with-temp [:model/User {user-1 :id} {}

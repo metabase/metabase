@@ -176,7 +176,7 @@
 
 (mu/defn password-reset-required? :- :boolean
   "Whether an admin has forced `user-id` to set a new password (see
-  [[metabase.auth-identity.models.auth-identity/force-password-reset!]]) and they have not yet."
+  [[metabase.auth-identity.models.auth-identity/force-password-resets!]]) and they have not yet."
   [user-id :- ::lib.schema.id/user]
   (password-auth-identity-reset-required? (auth-identity.db/auth-identity user-id "password")))
 

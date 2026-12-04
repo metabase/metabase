@@ -75,6 +75,18 @@
    provider :- :string]
   (vec (t2/select-pks-vec :model/AuthIdentity :user_id (long user-id) :provider [:auto/param provider])))
 
+(mu/defn auth-identities-for-users :- [:sequential [:map {:closed true}
+                                                    [:id      ms/PositiveInt]
+                                                    [:user_id ::lib.schema.id/user]]]
+  "The `:id` and `:user_id` of every AuthIdentity at `provider` of the Users with `user-ids`, one statement per
+  partition of the ids."
+  [user-ids :- [:sequential ::lib.schema.id/user]
+   provider :- :string]
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :id :user_id]
+                                  :user_id  [:in [:auto/param %]]
+                                  :provider [:auto/param provider])
+                      user-ids))
+
 (mu/defn user
   "The User with `user-id`, or nil."
   [user-id :- ::lib.schema.id/user]

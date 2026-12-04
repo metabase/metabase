@@ -739,34 +739,25 @@
       (log/warnf e "Error recording the forced password reset of user %d in the audit log" (:id user)))))
 
 (mu/defn- force-password-reset-users! :- ::ForcePasswordResetResult
-  "Lock each of `users` out until they set a new password (see `auth-identity/force-password-reset!`). When
-  `send-email?`, also email each one who signs in with a password a link to set one, on a background thread after
-  their lockout."
+  "Lock all of `users` out until they set a new password, in one transaction (see
+  `auth-identity/force-password-resets!`). When `send-email?`, then email each one who signs in with a password a link
+  to set one, on a background thread."
   [users       :- [:sequential [:map {:closed true}
                                 [:id         ::lib.schema.id/user]
                                 [:email      :string]
                                 [:sso_source [:maybe :keyword]]]]
    send-email? :- :boolean]
-  (loop [[user & rest-users] users
-         state               {:users_reset   0
-                              :emails_queued 0}]
-    (if user
-      (let [{:keys [had-password?]} (auth-identity/force-password-reset!
-                                     (:id user)
-                                     api/*current-user-id*)
-            actually-send-emails?  (and send-email?
-                                        had-password?
-                                        (not (sso-user? user))
-                                        (channel.settings/email-configured?))]
-        (record-forced-password-reset! user)
-        (when actually-send-emails?
-          (Thread/startVirtualThread (bound-fn [] (email-password-reset! user))))
-        (recur rest-users
-               (-> state
-                   (update :users_reset inc)
-                   (cond-> actually-send-emails?
-                     (update :emails_queued inc)))))
-      state)))
+  (let [password-user-ids (auth-identity/force-password-resets! (mapv :id users) api/*current-user-id*)
+        email?            (and send-email? (channel.settings/email-configured?))
+        to-email          (filterv #(and email?
+                                         (contains? password-user-ids (:id %))
+                                         (not (sso-user? %)))
+                                   users)]
+    (run! record-forced-password-reset! users)
+    (doseq [user to-email]
+      (Thread/startVirtualThread (bound-fn [] (email-password-reset! user))))
+    {:users_reset   (count users)
+     :emails_queued (count to-email)}))
 
 (api.macros/defendpoint :post "/force-password-reset" :- ::ForcePasswordResetResponse
   "Force users — the ones in `user_ids`, or with `all` every active user but you (and you too with `include_self`) —
@@ -781,9 +772,9 @@
   they can sign in again. LDAP passwords live in the directory and must be reset there.
 
   Exactly one of `user_ids` and `all` is required. `user_ids` may not include anyone who is not an active user. It may
-  include you; `all` leaves you out unless `include_self`, which only goes with `all`. When you are among those reset,
-  you are reset last, which ends the session this request was made with, so the response also clears your session
-  cookie.
+  include you; `all` leaves you out unless `include_self`, which only goes with `all`. Everyone is locked out in one
+  transaction. When you are among those reset, that ends the session this request was made with, so the response also
+  clears your session cookie.
 
   `all` needs email to be set up: it locks out every admin but you, so without email nobody could get a link to set a
   new password, and an admin who included themselves could only get back in from the command line."
@@ -809,8 +800,7 @@
     (when user-ids
       (api/check (= (count users) (count user-ids))
                  [400 (tru "Every user in user_ids must be an active user.")]))
-    ;; the caller goes last: everyone else is locked out before the session this request runs on ends
-    (cond-> (force-password-reset-users! (sort-by self? users) (not (false? send_email)))
+    (cond-> (force-password-reset-users! users (not (false? send_email)))
       (some self? users) request/clear-session-cookie)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
