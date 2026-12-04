@@ -14,6 +14,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :as routes.common :refer [+auth]]
    [metabase.notification.models :as models.notification]
+   [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.security-center.schema :as security-center.schema]
    [metabase.util.i18n :refer [tru]]
@@ -27,7 +28,8 @@
 (set! *warn-on-reflection* true)
 
 (defn- advisory-response
-  "Format a SecurityAdvisory row for API response. Expects `:acknowledged_by_user` to be hydrated."
+  "Format a SecurityAdvisory row for API response.
+  The response has `:acknowledged_by` only when `:acknowledged_by_user` is hydrated."
   [advisory]
   (-> (select-keys advisory [:advisory_id :title :severity :description :advisory_url :remediation
                              :published_at :match_status :last_evaluated_at
@@ -54,7 +56,8 @@
    [:published_at      ms/TemporalInstant]
    [:match_status      ::security-center.schema/match-status]
    [:last_evaluated_at [:maybe ms/TemporalInstant]]
-   [:acknowledged_by   [:maybe AcknowledgedByUser]]
+   ;; admins only: other users may not be allowed to see who acknowledged an advisory
+   [:acknowledged_by   {:optional true} [:maybe AcknowledgedByUser]]
    [:acknowledged_at   [:maybe ms/TemporalInstant]]
    [:affected_versions ::security-center.schema/affected-versions]
    [:download_jar_urls ::security-center.schema/download-jar-urls]])
@@ -72,13 +75,19 @@
                                                [:last_sync_attempted_at [:maybe ms/TemporalInstant]]
                                                [:last_sync_error [:maybe :string]]
                                                [:advisories [:sequential AdvisoryResponse]]]
-  "List all security advisories with match status."
+  "List all security advisories with match status.
+  Admins also get who acknowledged each advisory, and the raw error of the last sync."
   []
-  (api/check-superuser)
-  (let [advisories (t2/hydrate (security-center.db/advisories-newest-first) :acknowledged_by_user)]
+  (perms/check-has-application-permission :monitoring)
+  (let [advisories (cond-> (security-center.db/advisories-newest-first)
+                     api/*is-superuser?* (t2/hydrate :acknowledged_by_user))
+        sync-error (settings/security-center-last-sync-error)]
     {:last_checked_at        (settings/security-center-last-synced-at)
      :last_sync_attempted_at (settings/security-center-last-sync-attempted-at)
-     :last_sync_error        (settings/security-center-last-sync-error)
+     ;; the raw error is an exception message, which can hold the store URL or app DB details
+     :last_sync_error        (if (and sync-error (not api/*is-superuser?*))
+                               (tru "The last check for security advisories failed.")
+                               sync-error)
      :advisories             (mapv advisory-response advisories)}))
 
 (defn- acknowledge-response
@@ -152,7 +161,7 @@
   "The health checks that apply to this instance, each with its current result, and whether a refresh of the
   background checks is running."
   []
-  (api/check-superuser)
+  (perms/check-has-application-permission :monitoring)
   ;; before the checks: a refresh stores its result before it clears its start time
   (let [refreshing (health-checks/refreshing?)]
     {:checks     (doto (health-checks/run-checks) metrics/set-health-check-gauges!)
@@ -181,4 +190,4 @@
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/security-center` routes."
-  (api.macros/ns-handler *ns* +check-security-center-enabled api/+check-superuser +auth))
+  (api.macros/ns-handler *ns* +check-security-center-enabled +auth))

@@ -5,6 +5,7 @@ import {
   findRequests,
   setupNotificationChannelsEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import { createMockSettingsState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
@@ -14,7 +15,7 @@ import type {
   AdvisoryId,
   ListAdvisoriesResponse,
 } from "metabase-types/api";
-import { createMockVersion } from "metabase-types/api/mocks";
+import { createMockUser, createMockVersion } from "metabase-types/api/mocks";
 import { createAdvisory } from "metabase-types/api/mocks/security-center";
 
 import * as notificationHook from "../hooks/use-notification-config";
@@ -33,12 +34,16 @@ function setup(
     lastSyncError = null,
     initialRoute = "/",
     isError = false,
+    isAdmin = true,
+    notificationsConfigured = true,
   }: {
     lastCheckedAt?: string | null;
     lastSyncAttemptedAt?: string | null;
     lastSyncError?: string | null;
     initialRoute?: string;
     isError?: boolean;
+    isAdmin?: boolean;
+    notificationsConfigured?: boolean;
   } = {},
 ) {
   jest.spyOn(advisoriesHook, "useSecurityAdvisories").mockReturnValue({
@@ -52,15 +57,38 @@ function setup(
     acknowledgeAdvisories: mockAcknowledgeAll,
   });
 
-  renderPage(initialRoute);
+  // The real notification hook runs for non-admins, to show that it loads nothing.
+  renderPage({
+    initialRoute,
+    isAdmin,
+    mockNotificationConfig: isAdmin,
+    notificationsConfigured,
+  });
 }
 
-function renderPage(initialRoute = "/") {
+type RenderPageOpts = {
+  initialRoute?: string;
+  isAdmin?: boolean;
+  mockNotificationConfig?: boolean;
+  notificationsConfigured?: boolean;
+};
+
+function renderPage({
+  initialRoute = "/",
+  isAdmin = true,
+  mockNotificationConfig = true,
+  notificationsConfigured = true,
+}: RenderPageOpts = {}) {
   setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
   setupNotificationChannelsEndpoints({
-    email: { configured: true },
+    email: { configured: notificationsConfigured },
     slack: { configured: false },
   });
+
+  if (!mockNotificationConfig) {
+    renderAdvisoriesPage({ initialRoute, isAdmin });
+    return;
+  }
 
   jest.spyOn(notificationHook, "useNotificationConfigState").mockReturnValue({
     config: {
@@ -83,11 +111,22 @@ function renderPage(initialRoute = "/") {
     resetConfig: jest.fn(),
   });
 
+  renderAdvisoriesPage({ initialRoute, isAdmin });
+}
+
+function renderAdvisoriesPage({
+  initialRoute,
+  isAdmin,
+}: Required<Pick<RenderPageOpts, "initialRoute" | "isAdmin">>) {
   renderWithProviders(<Route path="*" element={<AdvisoriesPage />} />, {
     withRouter: true,
     withUndos: true,
     initialRoute,
     storeInitialState: {
+      currentUser: createMockUser({
+        is_superuser: isAdmin,
+        permissions: { can_access_monitoring: !isAdmin },
+      }),
       settings: createMockSettingsState({
         version: createMockVersion({ tag: "v0.59.3" }),
       }),
@@ -755,6 +794,107 @@ describe("AdvisoriesPage", () => {
       expect(
         screen.getByText("Critical RCE vulnerability"),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("read-only access to Security Center", () => {
+    const advisories = [
+      createAdvisory({
+        advisory_id: "TEST-001",
+        title: "Critical RCE vulnerability",
+        match_status: "active",
+        severity: "critical",
+      }),
+      createAdvisory({
+        advisory_id: "TEST-002",
+        title: "SQL injection in query builder",
+        match_status: "resolved",
+        severity: "high",
+      }),
+    ];
+
+    describe("for a non-admin with the monitoring permission", () => {
+      it("shows the advisories", async () => {
+        setup(advisories, { isAdmin: false });
+
+        expect(await screen.findAllByTestId("advisory-card")).toHaveLength(2);
+        expect(
+          screen.getByText("Critical RCE vulnerability"),
+        ).toBeInTheDocument();
+      });
+
+      it("hides every control that changes Security Center", async () => {
+        setup(advisories, { isAdmin: false });
+
+        await screen.findAllByTestId("advisory-card");
+        expect(screen.queryByTestId("sync-advisories")).not.toBeInTheDocument();
+        expect(
+          screen.queryByTestId("notification-config-toggle"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByTestId("acknowledge-button"),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText("Dismiss all")).not.toBeInTheDocument();
+      });
+
+      it("does not load the notification recipients or channels", async () => {
+        setup(advisories, { isAdmin: false, notificationsConfigured: false });
+
+        await screen.findAllByTestId("advisory-card");
+        expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
+          false,
+        );
+        expect(fetchMock.callHistory.called("path:/api/user/recipients")).toBe(
+          false,
+        );
+        expect(
+          screen.queryByTestId("notification-config-banner"),
+        ).not.toBeInTheDocument();
+      });
+
+      it("does not open the notification settings from the 'open=notifications' query param", async () => {
+        setup(advisories, {
+          isAdmin: false,
+          initialRoute: "/?open=notifications",
+        });
+
+        await screen.findAllByTestId("advisory-card");
+        expect(
+          screen.queryByRole("dialog", { name: "Notification settings" }),
+        ).not.toBeInTheDocument();
+      });
+    });
+
+    describe("for an admin", () => {
+      it("has loaded the notification recipients and channels by the time the advisories show", async () => {
+        jest.spyOn(advisoriesHook, "useSecurityAdvisories").mockReturnValue({
+          data: advisories,
+          lastCheckedAt: null,
+          lastSyncAttemptedAt: null,
+          lastSyncError: null,
+          isLoading: false,
+          isError: false,
+          acknowledgeAdvisory: mockAcknowledge,
+          acknowledgeAdvisories: mockAcknowledgeAll,
+        });
+        setupUserRecipientsEndpoint({ users: [] });
+        renderPage({
+          isAdmin: true,
+          mockNotificationConfig: false,
+          notificationsConfigured: false,
+        });
+
+        await screen.findAllByTestId("advisory-card");
+        expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
+          true,
+        );
+        expect(fetchMock.callHistory.called("path:/api/user/recipients")).toBe(
+          true,
+        );
+        expect(
+          await screen.findByTestId("notification-config-banner"),
+        ).toBeInTheDocument();
+      });
     });
   });
 });

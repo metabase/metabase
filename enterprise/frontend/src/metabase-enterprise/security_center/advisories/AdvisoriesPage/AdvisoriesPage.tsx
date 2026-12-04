@@ -6,7 +6,8 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import type { ToastArgs } from "metabase/common/hooks";
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
-import { useDispatch } from "metabase/redux";
+import { getUserIsAdmin } from "metabase/current-user";
+import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import { useSearchParams } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -63,7 +64,8 @@ export function AdvisoriesPage() {
   const [filter, setFilter] = useState<AdvisoryFilter>(DEFAULT_FILTER);
   const [settingsOpen, { open: openSettings, close: closeSettings }] =
     useDisclosure(searchParams.get("open") === "notifications");
-  const notificationConfig = useNotificationConfigState();
+  const isAdmin = useSelector(getUserIsAdmin);
+  const notificationConfig = useNotificationConfigState({ skip: !isAdmin });
   const version = useSetting("version");
   const dispatch = useDispatch();
   const sendSyncToast = useCallback(
@@ -167,25 +169,33 @@ export function AdvisoriesPage() {
           <Group gap="sm" align="center">
             <Title order={1}>{t`Security advisories`}</Title>
             <Box style={{ flex: 1 }} />
-            <Button
-              variant="subtle"
-              leftSection={
-                isSyncInProgress ? <Loader size="1rem" /> : <Icon name="sync" />
-              }
-              onClick={handleSync}
-              disabled={isSyncInProgress}
-              data-testid="sync-advisories"
-            >
-              {isSmallScreen ? null : t`Check now`}
-            </Button>
-            <Button
-              variant="subtle"
-              leftSection={<Icon name="gear" />}
-              onClick={() => openSettings()}
-              data-testid="notification-config-toggle"
-            >
-              {isSmallScreen ? null : t`Notification settings`}
-            </Button>
+            {isAdmin && (
+              <>
+                <Button
+                  variant="subtle"
+                  leftSection={
+                    isSyncInProgress ? (
+                      <Loader size="1rem" />
+                    ) : (
+                      <Icon name="sync" />
+                    )
+                  }
+                  onClick={handleSync}
+                  disabled={isSyncInProgress}
+                  data-testid="sync-advisories"
+                >
+                  {isSmallScreen ? null : t`Check now`}
+                </Button>
+                <Button
+                  variant="subtle"
+                  leftSection={<Icon name="gear" />}
+                  onClick={() => openSettings()}
+                  data-testid="notification-config-toggle"
+                >
+                  {isSmallScreen ? null : t`Notification settings`}
+                </Button>
+              </>
+            )}
           </Group>
           <Text c="text-secondary" data-testid="current-version">
             {t`Current version`}: {currentVersion}
@@ -206,7 +216,9 @@ export function AdvisoriesPage() {
             )}
           </Stack>
           <UpgradeBanner targetVersion={targetVersion} />
-          <NotificationConfigBanner onConfigureClick={openSettings} />
+          {isAdmin && (
+            <NotificationConfigBanner onConfigureClick={openSettings} />
+          )}
         </Stack>
         <Stack gap="xxl" className={S.content}>
           {advisories.length > 0 && (
@@ -219,14 +231,16 @@ export function AdvisoriesPage() {
           <AdvisoryList
             className={S.list}
             advisories={filtered}
-            onAcknowledge={acknowledgeAdvisory}
-            onAcknowledgeAll={acknowledgeAdvisories}
+            onAcknowledge={isAdmin ? acknowledgeAdvisory : undefined}
+            onAcknowledgeAll={isAdmin ? acknowledgeAdvisories : undefined}
           />
         </Stack>
-        <NotificationChannelConfigModal
-          opened={settingsOpen}
-          onClose={closeSettings}
-        />
+        {isAdmin && (
+          <NotificationChannelConfigModal
+            opened={settingsOpen}
+            onClose={closeSettings}
+          />
+        )}
       </Box>
     </NotificationConfigProvider>
   );
