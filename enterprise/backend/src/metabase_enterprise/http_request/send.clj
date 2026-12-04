@@ -18,7 +18,7 @@
    (java.io InputStream InterruptedIOException)
    (java.net MalformedURLException URL)
    (java.util Arrays)
-   (java.util.concurrent ExecutionException)
+   (java.util.concurrent TimeoutException)
    (org.apache.http.impl.conn BasicHttpClientConnectionManager)))
 
 (set! *warn-on-reflection* true)
@@ -92,6 +92,9 @@
 (defn- seconds [timeout-ms]
   (.toPlainString (.stripTrailingZeros (BigDecimal/valueOf (long timeout-ms) 3))))
 
+(defn- upstream-timeout [timeout-ms secret-values]
+  (failure 504 "upstream-timeout" (tru "The request timed out after {0} s." (seconds timeout-ms)) secret-values))
+
 (defn request-headers
   "The headers [[send!]] sends for `rendered`: its headers, without those only the sender sets, plus its content type
   and `identity-value`, the value of the `X-Metabase-Identity` header, or nil for none."
@@ -139,7 +142,7 @@
       (host-not-allowed policy host secret-values))
 
     (some #(instance? InterruptedIOException %) (take-while some? (iterate ex-cause e)))
-    (failure 504 "upstream-timeout" (tru "The request timed out after {0} s." (seconds timeout-ms)) secret-values)
+    (upstream-timeout timeout-ms secret-values)
 
     :else
     (do
@@ -203,17 +206,14 @@
     (let [^BasicHttpClientConnectionManager connection-manager
           (conn-mgr/make-regular-conn-manager {:dns-resolver   (when-not proxied?
                                                                  (u.http/network-policy-dns-resolver policy))
-                                               :socket-timeout timeout-ms})
-          response (future (fetch rendered opts connection-manager))]
+                                               :socket-timeout timeout-ms})]
       (try
-        (let [result (deref response timeout-ms ::timeout)]
-          (when (= ::timeout result)
-            (throw (failure 504 "upstream-timeout" (tru "The request timed out after {0} s." (seconds timeout-ms))
-                            secret-values)))
-          result)
-        (catch ExecutionException e
-          (throw (deadline-error (ex-cause e) opts policy request-origin secret-values)))
+        (u/with-timeout timeout-ms
+          (fetch rendered opts connection-manager))
+        (catch TimeoutException _
+          (throw (upstream-timeout timeout-ms secret-values)))
+        (catch Throwable e
+          (throw (deadline-error e opts policy request-origin secret-values)))
         (finally
-          ;; closes the connection, which ends a read still waiting for bytes
-          (.shutdown connection-manager)
-          (future-cancel response))))))
+          ;; cancelling the future doesn't end a read still waiting for bytes; closing the connection does
+          (.shutdown connection-manager))))))

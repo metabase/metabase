@@ -12,8 +12,7 @@
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.users.schema]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -51,7 +50,7 @@
   `name->used-by` that use their names."
   [name->used-by rows]
   (mapv #(assoc % :set true :used_by (get name->used-by (:name %) []))
-        (t2/hydrate rows :creator)))
+        (http-request.db/hydrate-creators rows)))
 
 (defn- listed
   "`rows`, stored secrets or env values, as the API lists them, followed by a not-set row for each name of

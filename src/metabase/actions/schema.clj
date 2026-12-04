@@ -91,6 +91,10 @@
   configures a template that Metabase ships."
   #{:http_action :http_action_provider})
 
+(def http-type-names
+  "The [[http-types]], as the `type` column of an Action stores them."
+  (mapv name http-types))
+
 (mr/def ::type
   [:enum
    {:decode/normalize keyword

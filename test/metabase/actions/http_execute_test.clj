@@ -3,10 +3,12 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.actions-rest.api :as actions-rest.api]
-   [metabase.actions-rest.test-util :refer [do-with-http-action! json-response request-discount]]
+   [metabase.actions-rest.test-util
+    :refer [app-grant approved create! do-with-http-action! execute! json-response request-discount thrown]]
    [metabase.actions.core :as actions]
    [metabase.actions.http :as actions.http]
    [metabase.data-apps.core :as data-apps]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.http-request.core :as http-request]
    [metabase.http-request.schema :as http-request.schema]
    [metabase.request.core :as request]
@@ -14,35 +16,14 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
-   [throttle.core :as throttle])
+   [throttle.core :as throttle]
+   [toucan2.core :as t2])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (java.io IOException)
+   (java.net InetAddress ServerSocket)))
 
 (set! *warn-on-reflection* true)
-
-(defn- approved
-  "The upstream's answer to a discount request: created, with a field that isn't declared and echoes the token."
-  [_request]
-  (json-response 201 {:id "req-1" :status "approved" :token "token-123"}))
-
-(def ^:private app-grant
-  "The grant a data app gives."
-  {:http-grant :data-app :data-app {:id 1 :slug "crm" :entity_id "app_entity_id_00000000"}})
-
-(defn- execute!
-  "Run `action` with `params` and `opts` as `user`."
-  [user action params opts]
-  (mt/with-test-user user
-    (actions/execute-action! action params opts)))
-
-(defn- thrown
-  "The ex-data of what `thunk` throws, with its `:message`, or nil when it returns."
-  [thunk]
-  (try
-    (thunk)
-    nil
-    (catch ExceptionInfo e
-      (assoc (ex-data e) :message (ex-message e)))))
 
 (defn- sent-body [requests]
   (json/decode (:body (last @requests))))
@@ -118,6 +99,31 @@
                "source"       "metabase"
                "requested_by" {"id" (mt/user->id :rasta) "email" "rasta@metabase.com"}}
               (json/decode (:body sent))))))))
+
+(defn- hold-next-loopback-ports!
+  "Server sockets that never answer, on 127.0.0.1 alone, at the `n` ports after the one the OS handed out last, as an
+  IDE or another tool holds some there. macOS hands out ports in turn, and gives a server bound to every address one
+  of these too."
+  [n]
+  (let [last-port (with-open [probe (ServerSocket. 0)] (.getLocalPort probe))
+        loopback  (InetAddress/getByName "127.0.0.1")]
+    (into []
+          (keep #(try
+                   (ServerSocket. (int %) 50 loopback)
+                   (catch IOException _ nil)))
+          (range (inc last-port) (min 65536 (+ last-port 1 n))))))
+
+(deftest upstream-owns-its-port-test
+  (testing "the upstream gets the request though other processes listen on 127.0.0.1 at the ports the OS hands out next"
+    (let [held (hold-next-loopback-ports! 20)]
+      (try
+        (do-with-http-action!
+         (request-discount) approved
+         (fn [action requests]
+           (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)))
+           (is (= 1 (count @requests)))))
+        (finally
+          (run! #(.close ^ServerSocket %) held))))))
 
 (deftest identity-header-test
   (testing "an action that signs the user's identity sends it, signed for the rendered request"
@@ -242,7 +248,7 @@
                  (thrown #(execute! :rasta action {"note" ""} app-grant))))
          (is (empty? @requests)))))))
 
-(deftest request-id-test
+(deftest ^:parallel request-id-test
   (let [client (str (random-uuid))]
     (testing "one user and one client UUID give one id, a name-based UUID"
       (is (= (actions.http/request-id 1 client) (actions.http/request-id 1 client)))
@@ -359,7 +365,7 @@
        (let [since (mt/latest-query-execution-id)]
          (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "external-only"]
            (thrown #(execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)))
-         (is (=? [{:action_id (:id action) :error #".*localhost.*"}]
+         (is (=? [{:action_id (:id action) :error #".*127\.0\.0\.1.*"}]
                  (mt/action-executions since)))))
      (testing "the values are recorded once PII retention is on"
        (mt/with-premium-features #{:data-apps :audit-app}
@@ -367,29 +373,41 @@
            (let [since (mt/latest-query-execution-id)]
              (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)))
              (is (= [{"deal_id" 5 "discount_pct" 10}]
-                    (json/decode (:parameters (first (mt/action-executions since)))))))))))))
+                    (json/decode (:parameters (first (mt/action-executions since))))))))))
+     (testing "each action gets its own hash, and a Query row that names it"
+       (let [other (actions/select-action :id (:id (create! (request-discount))))
+             since (mt/latest-query-execution-id)]
+         (doseq [a [action other]]
+           (execute! :rasta a {"deal_id" 5 "discount_pct" 10} app-grant))
+         (let [hashes (map :hash (mt/action-executions since))]
+           (is (= 2 (count (distinct (map seq hashes)))))
+           (is (= [(:id action) (:id other)]
+                  (for [hash hashes]
+                    (:action-id (t2/select-one-fn :query :model/Query :query_hash hash)))))))))))
 
 (deftest throttle-test
   (do-with-http-action!
    (request-discount) approved
    (fn [action requests]
-     (with-redefs [actions-rest.api/http-action-throttle (throttle/make-throttler :user-id :attempts-threshold 2)]
-       (with-app-grant
-         (let [call! #(mt/user-http-request-full-response :rasta :post % (execute-path action)
-                                                          {:parameters {"deal_id" 5 "discount_pct" 10}})]
-           (call! 200)
-           (call! 200)
-           (let [{:keys [body headers]} (call! 429)]
-             (is (=? {:error-code "too-many-requests" :message string?} body))
-             (is (re-matches #"\d+" (get headers "Retry-After"))))
-           (is (= 2 (count @requests)))
-           (testing "per user: another user isn't throttled"
-             (mt/user-http-request :lucky :post 200 (execute-path action)
-                                   {:parameters {"deal_id" 5 "discount_pct" 10}}))))))))
+     (mc/binding (actions-rest.api/http-action-throttle-handle)
+       (throttle/make-throttler :user-id :attempts-threshold 2)
+       (fn []
+         (with-app-grant
+           (let [call! #(mt/user-http-request-full-response :rasta :post % (execute-path action)
+                                                            {:parameters {"deal_id" 5 "discount_pct" 10}})]
+             (call! 200)
+             (call! 200)
+             (let [{:keys [body headers]} (call! 429)]
+               (is (=? {:error-code "too-many-requests" :message string?} body))
+               (is (re-matches #"\d+" (get headers "Retry-After"))))
+             (is (= 2 (count @requests)))
+             (testing "per user: another user isn't throttled"
+               (mt/user-http-request :lucky :post 200 (execute-path action)
+                                     {:parameters {"deal_id" 5 "discount_pct" 10}})))))))))
 
 (deftest not-configured-test
   (do-with-http-action!
-   (request-discount) approved {:secret? false}
+   (request-discount) approved {:secret-name "other_token"}
    (fn [action requests]
      (testing "an unset secret: a viewer gets a message that names nothing"
        (let [error (thrown #(execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant))]
@@ -419,9 +437,9 @@
        (testing "a host the network policy refuses: a viewer gets a message that names nothing"
          (let [error (thrown #(execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant))]
            (is (=? {:status-code 400 :error-code "host-not-allowed"} error))
-           (is (not (str/includes? (:message error) "localhost")))))
+           (is (not (str/includes? (:message error) "127.0.0.1")))))
        (testing "an admin gets the host"
-         (is (=? {:status-code 400 :error-code "host-not-allowed" :message #".*localhost.*"}
+         (is (=? {:status-code 400 :error-code "host-not-allowed" :message #".*127\.0\.0\.1.*"}
                  (thrown #(execute! :crowberto action {"deal_id" 5 "discount_pct" 10} app-grant))))))
      (is (empty? @requests)))))
 

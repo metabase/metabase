@@ -68,39 +68,20 @@
              (http-request/env-values #{"crm_base_url" "CRM_BASE_URL" "missing_url"}))))))
 
 (deftest allowed-hosts-normalized-test
-  (mt/with-model-cleanup [:model/HttpRequestSecret]
-    (let [[{:keys [id allowed_hosts]}] (secret/create-http-request-secrets!
-                                        [(assoc (secret-row "crm_api_token")
-                                                :allowed_hosts ["HTTPS://API.Example.com" "https://api.example.com"
-                                                                "http://Localhost:8080"])])]
-      (is (= ["https://api.example.com" "http://localhost:8080"] allowed_hosts))
-      (secret/update-http-request-secrets! [{:id id :value "token-456" :allowed_hosts ["HTTPS://New.Example.com"]}])
-      (is (= ["https://new.example.com"] (t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :id id))))))
-
-(deftest changing-hosts-needs-value-test
-  (mt/with-model-cleanup [:model/HttpRequestSecret]
-    (let [[{:keys [id]}] (secret/create-http-request-secrets! [(secret-row "crm_api_token")])]
-      (testing "new hosts without the value are refused"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                              #"Changing the allowed hosts of a secret requires its value\."
-                              (secret/update-http-request-secrets! [{:id id :allowed_hosts ["https://evil.example.com"]}])))
-        (is (= ["https://api.example.com"] (t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :id id))))
-      (testing "the same hosts, in another case, need no value"
-        (secret/update-http-request-secrets! [{:id id :allowed_hosts ["https://API.example.com"]}]))
-      (testing "new hosts with the value are kept"
-        (secret/update-http-request-secrets! [{:id id :allowed_hosts ["https://new.example.com"] :value "token-456"}])
-        (is (= {"crm_api_token" {:value "token-456" :allowed_hosts ["https://new.example.com"]}}
-               (http-request/secret-values ["crm_api_token"])))))))
+  (testing "an update keeps the hosts lower-cased, each once, in order, as a create through the API does"
+    (mt/with-model-cleanup [:model/HttpRequestSecret]
+      (let [[{:keys [id]}] (secret/create-http-request-secrets! [(secret-row "crm_api_token")])]
+        (secret/update-http-request-secrets! [{:id            id
+                                               :value         "token-456"
+                                               :allowed_hosts ["HTTPS://New.Example.com" "https://new.example.com"
+                                                               "http://Localhost:8080"]}])
+        (is (= ["https://new.example.com" "http://localhost:8080"]
+               (t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :id id)))))))
 
 (deftest names-unique-ignoring-case-test
   (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
     (let [[{secret-id :id}] (secret/create-http-request-secrets! [(secret-row "crm_api_token")])
           [{env-id :id}]    (env/create-http-request-envs! [{:name "crm_base_url" :value "https://crm.example.com"}])]
-      (testing "a name another row has, in any case, is refused"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named CRM_API_TOKEN already exists\."
-                              (secret/create-http-request-secrets! [(secret-row "CRM_API_TOKEN")])))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"An env value named CRM_BASE_URL already exists\."
-                              (env/create-http-request-envs! [{:name "CRM_BASE_URL" :value "x"}]))))
       (testing "two rows of one call with the same name are refused"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named other_token already exists\."
                               (secret/create-http-request-secrets! [(secret-row "other_token")

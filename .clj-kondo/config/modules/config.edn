@@ -169,6 +169,7 @@
            api.eid-translation
            collections
            data-apps
+           global-system
            lib.schema
            models
            permissions

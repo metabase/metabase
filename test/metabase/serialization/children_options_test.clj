@@ -262,8 +262,9 @@
                         {:dumper-options {:flow-style :block :split-lines false}}))
 
 (defn- unchanged-yaml
-  "The YAML files of a query Action and of a Dashboard with two tabs and a dashcard on the Database named `db-name`, as
-  exports wrote them before a child could have options."
+  "The YAML files of a query Action, of a model action, of a table action in a data actions folder and of a Dashboard
+  with two tabs and a dashcard on the Database named `db-name`, as exports wrote them before a child could have options
+  and before HTTP actions."
   [db-name]
   [(str "creator_id: crowberto@metabase.com\n"
         "entity_id: aaaaaaaaaaaaaaaaaaaaa\n"
@@ -281,6 +282,41 @@
         "serdes/meta:\n"
         "- model: Action\n"
         "type: query\n")
+   (str "creator_id: crowberto@metabase.com\n"
+        "entity_id: iiiiiiiiiiiiiiiiiiiii\n"
+        "implicit:\n"
+        "- kind: row/update\n"
+        "model_id: mmmmmmmmmmmmmmmmmmmmm\n"
+        "name: Implicit action\n"
+        "query: []\n"
+        "serdes/meta:\n"
+        "- model: Action\n"
+        "type: implicit\n")
+   (str "collection_id: fffffffffffffffffffff\n"
+        "creator_id: rasta@metabase.com\n"
+        "description: Creates a venue\n"
+        "entity_id: jjjjjjjjjjjjjjjjjjjjj\n"
+        "implicit:\n"
+        "- kind: row/create\n"
+        "  table_id:\n"
+        "  - " db-name "\n"
+        "  - PUBLIC\n"
+        "  - VENUES\n"
+        "name: Table action\n"
+        "parameters:\n"
+        "- id: name\n"
+        "  slug: name\n"
+        "  target:\n"
+        "  - variable\n"
+        "  - - template-tag\n"
+        "    - name\n"
+        "  type: string/=\n"
+        "query: []\n"
+        "serdes/meta:\n"
+        "- model: Action\n"
+        "type: implicit\n"
+        "visualization_settings:\n"
+        "  name: Create venue\n")
    (str "creator_id: rasta@metabase.com\n"
         "dashcards:\n"
         "- card_id: mmmmmmmmmmmmmmmmmmmmm\n"
@@ -309,31 +345,55 @@
         "width: fixed\n")])
 
 (deftest keyword-children-unchanged-test
-  (let [eid #(apply str (repeat 21 %))]
-    (mt/with-temp [:model/Card          {model-id :id}  {:type          :model
-                                                         :entity_id     (eid \m)
-                                                         :name          "Model"
-                                                         :dataset_query (mt/native-query {:query "SELECT 1"})}
-                   :model/Action        {action-id :id} {:type       :query
-                                                         :entity_id  (eid \a)
-                                                         :name       "Query action"
-                                                         :model_id   model-id
-                                                         :creator_id (mt/user->id :crowberto)}
-                   :model/QueryAction   _               {:action_id     action-id
-                                                         :database_id   (mt/id)
-                                                         :dataset_query (lib/native-query (mt/metadata-provider)
-                                                                                          "UPDATE venues SET name = 'x'")}
-                   :model/Dashboard     {dash-id :id}   {:entity_id (eid \d) :name "Dashboard"}
-                   :model/DashboardTab  {tab-id :id}    {:dashboard_id dash-id :entity_id (eid \t) :name "Tab 1"
-                                                         :position 0}
-                   :model/DashboardTab  _               {:dashboard_id dash-id :entity_id (eid \u) :name "Tab 2"
-                                                         :position 1}
-                   :model/DashboardCard _               {:dashboard_id dash-id :entity_id (eid \c) :card_id model-id
-                                                         :dashboard_tab_id tab-id}]
+  (let [eid   #(apply str (repeat 21 %))
+        query (lib/native-query (mt/metadata-provider) "UPDATE venues SET name = 'x'")
+        param {:id "name" :slug "name" :type :string/= :target [:variable [:template-tag "name"]]}]
+    (mt/with-temp [:model/Card           {model-id :id}     {:type          :model
+                                                             :entity_id     (eid \m)
+                                                             :name          "Model"
+                                                             :dataset_query (mt/native-query {:query "SELECT 1"})}
+                   :model/Action         {action-id :id}    {:type       :query
+                                                             :entity_id  (eid \a)
+                                                             :name       "Query action"
+                                                             :model_id   model-id
+                                                             :creator_id (mt/user->id :crowberto)}
+                   :model/QueryAction    _                  {:action_id     action-id
+                                                             :database_id   (mt/id)
+                                                             :dataset_query query}
+                   :model/Action         {model-action :id} {:type       :implicit
+                                                             :entity_id  (eid \i)
+                                                             :name       "Implicit action"
+                                                             :model_id   model-id
+                                                             :creator_id (mt/user->id :crowberto)}
+                   :model/ImplicitAction _                  {:action_id model-action :kind "row/update"}
+                   :model/Collection     {coll-id :id}      {:name      "Actions folder"
+                                                             :namespace "data-actions"
+                                                             :entity_id (eid \f)}
+                   :model/Action         {table-action :id} {:type                   :implicit
+                                                             :entity_id              (eid \j)
+                                                             :name                   "Table action"
+                                                             :description            "Creates a venue"
+                                                             :collection_id          coll-id
+                                                             :creator_id             (mt/user->id :rasta)
+                                                             :parameters             [param]
+                                                             :visualization_settings {:name "Create venue"}}
+                   :model/ImplicitAction _                  {:action_id table-action
+                                                             :kind      "row/create"
+                                                             :table_id  (mt/id :venues)}
+                   :model/Dashboard      {dash-id :id}      {:entity_id (eid \d) :name "Dashboard"}
+                   :model/DashboardTab   {tab-id :id}       {:dashboard_id dash-id :entity_id (eid \t) :name "Tab 1"
+                                                             :position 0}
+                   :model/DashboardTab   _                  {:dashboard_id dash-id :entity_id (eid \u) :name "Tab 2"
+                                                             :position 1}
+                   :model/DashboardCard  _                  {:dashboard_id dash-id :entity_id (eid \c) :card_id model-id
+                                                             :dashboard_tab_id tab-id}]
       (let [export   (fn []
                        (mapv (fn [[model id]]
                                (yaml-of (u/rfirst (serialization/export model (t2/select model :id id)))))
-                             [[:model/Action action-id] [:model/Dashboard dash-id]]))
+                             [[:model/Action action-id]
+                              [:model/Action model-action]
+                              [:model/Action table-action]
+                              [:model/Dashboard dash-id]]))
             expected (unchanged-yaml (:name (mt/db)))]
         (testing "the specs export the same files as before"
           (is (= expected (export))))

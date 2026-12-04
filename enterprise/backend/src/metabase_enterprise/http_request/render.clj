@@ -3,6 +3,7 @@
   encoded for its position, and is never parsed again."
   (:require
    [clojure.string :as str]
+   [metabase.http-request.send :as send]
    [metabase.lib.core :as lib]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -206,18 +207,10 @@
                 values)
       (throw (invalid-parameters (tru "The scheme and host of the URL must be literal or come from env values."))))))
 
-(defn- uri-host
-  "The host of `uri`. `URI` reads no host from an authority that isn't a valid server name, which a host with an
-  underscore isn't (`crm_backend:4600`, a Docker service name); such a host is read from the authority as long as it
-  holds only letters, digits, `.`, `-` and `_`, with an optional user info and port."
-  [^URI uri]
-  (or (.getHost uri)
-      (some->> (.getRawAuthority uri)
-               (re-matches #"(?:[^@]*@)?([A-Za-z0-9._-]+)(?::\d*)?")
-               second)))
-
 (defn- check-url
-  "Throws unless `url` is an http or https URL with a host and no `.` or `..` path segment."
+  "Throws unless `url` is an http or https URL with a host and no `.` or `..` path segment. The scheme and host are
+  those [[send/origin]] reads, which binds secrets to origins, and the host is an IP address or a name of letters,
+  digits, `.`, `-` and `_` (a Docker service name, `crm_backend`, has one)."
   [url]
   (let [^URI uri (try
                    (URI. url)
@@ -225,8 +218,8 @@
                      ;; not the message, which holds the URL and so any secret in it
                      (throw (invalid-parameters
                              (tru "The URL is invalid: {0} at index {1}." (.getReason e) (.getIndex e))))))]
-    (when-not (and (#{"http" "https"} (some-> (.getScheme uri) u/lower-case-en))
-                   (uri-host uri))
+    ;; an IPv6 address in brackets has passed the URI parser's own check above
+    (when-not (some->> (send/origin url) second (re-matches #"[a-z0-9._-]+|\[.+\]"))
       (throw (invalid-parameters (tru "The URL must be an http or https URL with a host."))))
     ;; the decoded path, since some servers decode `%2F` and `%5C` before they resolve dot segments
     (when (some #{"." ".."} (str/split (or (.getPath uri) "") #"[/\\]"))
