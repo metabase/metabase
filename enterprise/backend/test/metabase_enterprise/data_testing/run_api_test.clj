@@ -771,7 +771,7 @@
             (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
             (doseq [group [(perms-group/all-users) group-id]]
               (perms/set-database-permission! group other-db-id :perms/view-data :blocked))
-            (perms.tu/with-db-perms-for-group! group-id (mt/id) {:perms/view-data :unrestricted :perms/create-queries :query-builder}
+            (perms.tu/with-db-perms-for-group! group-id (mt/id) {:perms/view-data :unrestricted :perms/create-queries :query-builder-and-native}
               (let [get-run #(mt/user-http-request :rasta :get 200 (str "ee/data-test-run/" %))
                     hidden  {:can_read_result false :result nil}]
                 (testing "the initiator reads the result of a run of a database they see every row of"
