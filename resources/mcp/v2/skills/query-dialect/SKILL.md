@@ -14,7 +14,8 @@ description: The query dialect execute_query and question_write's `query` accept
 
 Everything — tables, columns, saved questions, models, metrics, measures, segments — is named by **numeric id**, copied from `browse_data` (`list_tables`, `get_fields`), `search`, or `get_content`; never invented. A wrong name errors loudly; a wrong id that exists resolves to the wrong column *silently*. `get_content`'s `definition` include returns this same shape, so a read definition can be edited and sent back.
 
-Loop: author → `execute_query` `validate_only: true` (shape + ids, mints a `query_handle`, runs nothing) → execute → `question_write` with that `query_handle` (saves exactly what ran).
+Call `execute_query` with `validate_only: true` to validate the query and get a `query_handle`.
+Pass the handle to `question_write` to save the query, or to `execute_query` to see the results first.
 
 ## Shape
 

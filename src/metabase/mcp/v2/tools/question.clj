@@ -158,15 +158,22 @@
                             (not (contains? (lib.schema.common/normalize-map opts) :base-type))))
           #'string?] true)))
 
+(defn- can-show-repair-details?
+  "Whether the token and group policy allow the caller to use `execute_query`."
+  [token-scopes]
+  (and (mcp.scope/matches? token-scopes metabot.scope/agent-query-run)
+       (nil? (registry/tool-denial "execute_query" (message/raw "Showing query repair details")))))
+
 (defn- repair-inline-query
   "Return the repaired query in the input database.
-   Report agent pipeline failures as teaching errors without metadata."
-  [query]
+   Include repair details in teaching errors only for callers who can use `execute_query`."
+  [query token-scopes]
   (let [repaired (try
                    (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
                    (catch clojure.lang.ExceptionInfo e
-                     ;; Diagnostics can include metadata from sources used indirectly by the query.
-                     (if (:agent-error? (ex-data e))
+                     ;; execute_query uses the same pipeline, including diagnostics about indirect sources.
+                     (if (and (:agent-error? (ex-data e))
+                              (not (can-show-repair-details? token-scopes)))
                        (common/throw-teaching-error
                         (message/msg ["Could not resolve the inline query. Check its column names and types."]))
                        (throw e))))]
@@ -178,11 +185,11 @@
 (defn- resolve-inline-query
   "Return normalized, schema-valid MBQL 5 for an inline query.
    Throw a teaching error for invalid input."
-  [query]
+  [query token-scopes]
   (let [typed    (ensure-pmbql-type query)
         ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
         resolved (if (needs-by-name-field-types? typed)
-                   (repair-inline-query typed)
+                   (repair-inline-query typed token-scopes)
                    (try
                      (lib-be/normalize-query nil typed {:strict? true})
                      (catch clojure.lang.ExceptionInfo e
@@ -225,7 +232,7 @@
         resolved)
 
       query
-      (let [resolved (resolve-inline-query query)]
+      (let [resolved (resolve-inline-query query token-scopes)]
         ;; `native` on the source arg is not the same thing as native in the resolved query: an inline
         ;; `query` can carry a native stage (`ensure-pmbql-type` stamps `:mbql.stage/native` on any stage
         ;; with `:native`), and that stored card is raw SQL a later run_saved_question executes. Gate on
