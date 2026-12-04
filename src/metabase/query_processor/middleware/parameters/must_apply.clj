@@ -19,6 +19,12 @@
       (and (sequential? v)
            (every? nil? v))))
 
+(defn value-or-default
+  "The `:value` of `param`, or its `:default` when it has no value. Unlike `or`, keeps a `false` value."
+  [param]
+  (let [v (:value param)]
+    (if (some? v) v (:default param))))
+
 (defn single-value?
   "True if `v` is a single string, number, or boolean. Any other value, like a list or a map, can normalize to `[nil]`,
   which reads as [[no-value?]] and would drop a must-apply filter."

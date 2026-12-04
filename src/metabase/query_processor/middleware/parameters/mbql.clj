@@ -163,8 +163,8 @@
   [query      :- ::lib.schema/query
    stage-path :- ::lib.walk/path
    stage      :- ::lib.schema/stage.mbql]
-  (loop [stage stage, [{:keys [target value default], :as param} & more-params] (:parameters stage)]
-    (let [param-value (or value default)]
+  (loop [stage stage, [{:keys [target], :as param} & more-params] (:parameters stage)]
+    (let [param-value (must-apply/value-or-default param)]
       (cond
         (not param)
         stage

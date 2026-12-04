@@ -749,3 +749,16 @@
                                                  :target       [:dimension [:field (meta/id :venues :price) nil]]
                                                  :value        [1]
                                                  :lib/must-apply? true}))))))
+
+(deftest ^:parallel false-value-is-not-replaced-by-default-test
+  (testing "a parameter whose value is `false` filters on `false`, not on its default or as if it had no value"
+    (doseq [must-apply? [true false]]
+      (testing (str "must-apply? " must-apply?)
+        (is (=? [[:= {} [:field {} (meta/id :venues :price)] false]]
+                (:filters (mu/disable-enforcement
+                            (expand-stage-with-params {:id              "p1"
+                                                       :type            :category
+                                                       :target          [:dimension [:field (meta/id :venues :price) nil]]
+                                                       :value           false
+                                                       :default         true
+                                                       :lib/must-apply? must-apply?})))))))))

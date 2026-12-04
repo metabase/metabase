@@ -7,7 +7,6 @@
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
-   [metabase.legacy-mbql.normalize :as mbql.normalize]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -545,22 +544,28 @@
               (substitute-params query))))))
 
 (defn- substitute-must-apply-params
-  "Run `params` through [[parameters/substitute-parameters]] as an MBQL 5 query built from `legacy-query`, with
-  schema checks on, or off as in production."
-  [enforce? legacy-query & params]
-  (let [query (-> (lib/query meta/metadata-provider (mbql.normalize/normalize legacy-query))
-                  (assoc :parameters (vec params)))
-        f     #(driver/with-driver :h2 (parameters/substitute-parameters query))]
+  "Run `params` through [[parameters/substitute-parameters]] as the parameters of MBQL 5 `query`, with schema checks on,
+  or off as in production."
+  [enforce? query & params]
+  (let [f #(driver/with-driver :h2 (parameters/substitute-parameters (assoc query :parameters (vec params))))]
     (if enforce? (f) (mu/disable-enforcement (f)))))
 
-(def ^:private venues-query
-  {:database (meta/id), :type :query, :query {:source-table (meta/id :venues)}})
+(defn- venues-query []
+  (lib/query meta/metadata-provider (meta/table-metadata :venues)))
 
-(def ^:private native-price-query
-  {:database (meta/id)
-   :type     :native
-   :native   {:query         "SELECT * FROM venues WHERE price = {{price}}"
-              :template-tags {"price" {:name "price", :display-name "Price", :type :number}}}})
+(def ^:private price-tag
+  {"price" {:name "price", :display-name "Price", :type :number}})
+
+(defn- sql-query
+  "A native query of `sql` with template `tags`."
+  ([sql]
+   (sql-query sql price-tag))
+  ([sql tags]
+   (-> (lib/native-query meta/metadata-provider sql)
+       (lib/with-template-tags tags))))
+
+(defn- native-price-query []
+  (sql-query "SELECT * FROM venues WHERE price = {{price}}"))
 
 (deftest must-apply-failure-log-context-test
   (testing "a must-apply failure gives the error log line the parameter, card, dashboard and user ids, but not the value"
@@ -570,8 +575,7 @@
                    :value           [nil]
                    :target          [:dimension [:field (meta/id :venues :price) nil]]
                    :lib/must-apply? true}
-            query (-> (lib/query meta/metadata-provider (mbql.normalize/normalize venues-query))
-                      (assoc :parameters [param]))
+            query (assoc (venues-query) :parameters [param])
             fail  (fn [query]
                     (try
                       (driver/with-driver :h2 (parameters/substitute-parameters query))
@@ -594,9 +598,9 @@
           (is (thrown-with-msg?
                clojure.lang.ExceptionInfo
                #"Filter `p1` must be applied, but it could not be"
-               (substitute-must-apply-params enforce? venues-query (assoc param :lib/must-apply? true))))
+               (substitute-must-apply-params enforce? (venues-query) (assoc param :lib/must-apply? true))))
           (testing "without the flag the parameter is dropped, as before"
-            (is (empty? (:filters (lib/query-stage (substitute-must-apply-params enforce? venues-query param) 0))))))))))
+            (is (empty? (:filters (lib/query-stage (substitute-must-apply-params enforce? (venues-query) param) 0))))))))))
 
 (deftest ^:parallel must-apply-native-param-fails-closed-test
   (testing "a must-apply parameter on a native stage that cannot be applied throws"
@@ -608,7 +612,7 @@
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
              #"Filter `p1` must be applied, but it could not be"
-             (substitute-must-apply-params enforce? native-price-query
+             (substitute-must-apply-params enforce? (native-price-query)
                                            (merge {:id           "p1"
                                                    :type         :number/=
                                                    :target       [:variable [:template-tag "price"]]
@@ -617,35 +621,47 @@
                                                   param))))))
     (testing "a good must-apply parameter is substituted"
       (is (=? {:stages [{:native "SELECT * FROM venues WHERE price = 1"}]}
-              (substitute-must-apply-params true native-price-query
+              (substitute-must-apply-params true (native-price-query)
                                             {:id           "p1"
                                              :type         :number/=
                                              :target       [:variable [:template-tag "price"]]
                                              :value        [1]
                                              :lib/must-apply? true}))))))
 
+(deftest ^:parallel must-apply-native-param-false-value-test
+  (testing "a must-apply parameter whose value is `false` is substituted, not read as having no value"
+    (doseq [enforce? [true false]]
+      (testing (str "schema checks " (if enforce? "on" "off"))
+        (is (=? {:stages [{:native "SELECT * FROM venues WHERE active = FALSE"}]}
+                (substitute-must-apply-params enforce?
+                                              (sql-query "SELECT * FROM venues WHERE active = {{active}}"
+                                                            {"active" {:name "active", :display-name "Active", :type :boolean}})
+                                              {:id              "p1"
+                                               :type            :boolean
+                                               :target          [:variable [:template-tag "active"]]
+                                               :value           false
+                                               :lib/must-apply? true})))))))
+
 (deftest ^:parallel must-apply-native-param-target-kind-mismatch-fails-closed-test
   (testing "a must-apply parameter whose target kind does not match its template tag's type throws"
-    (doseq [[description legacy-query target]
+    (doseq [[description query target]
             [["variable target on a field filter tag"
-              {:database (meta/id)
-               :type     :native
-               :native   {:query         "SELECT * FROM venues WHERE {{price}}"
-                          :template-tags {"price" {:name         "price"
-                                                   :display-name "Price"
-                                                   :type         :dimension
-                                                   :widget-type  :number/=
-                                                   :dimension    [:field (meta/id :venues :price) nil]}}}}
+              (sql-query "SELECT * FROM venues WHERE {{price}}"
+                            {"price" {:name         "price"
+                                      :display-name "Price"
+                                      :type         :dimension
+                                      :widget-type  :number/=
+                                      :field-id     (meta/id :venues :price)}})
               [:variable [:template-tag "price"]]]
              ["dimension target on a raw value tag"
-              (assoc-in native-price-query [:native :query] "SELECT * FROM venues [[WHERE price = {{price}}]]")
+              (sql-query "SELECT * FROM venues [[WHERE price = {{price}}]]")
               [:dimension [:template-tag "price"]]]]
             enforce? [true false]]
       (testing (str description ", schema checks " (if enforce? "on" "off"))
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
              #"Filter `p1` must be applied, but it could not be: it matches no template tag"
-             (substitute-must-apply-params enforce? legacy-query
+             (substitute-must-apply-params enforce? query
                                            {:id              "p1"
                                             :type            :number/=
                                             :target          target
@@ -659,9 +675,7 @@
                :value           [1]
                :lib/must-apply? true}
         query (fn [sql]
-                (-> native-price-query
-                    (assoc-in [:native :query] sql)
-                    (assoc-in [:native :template-tags "name"] {:name "name", :display-name "Name", :type :text})))]
+                (sql-query sql (assoc price-tag "name" {:name "name", :display-name "Name", :type :text})))]
     (testing "a must-apply parameter throws when its template tag is not substituted"
       (doseq [[description sql] {"tag not in the query text"
                                  "SELECT * FROM venues"
@@ -690,7 +704,7 @@
       (is (thrown-with-msg?
            clojure.lang.ExceptionInfo
            #"Filter `p1` must be applied, but it could not be"
-           (substitute-must-apply-params true native-price-query
+           (substitute-must-apply-params true (native-price-query)
                                          {:id           "p1"
                                           :type         :number/=
                                           :target       [:variable [:template-tag "price"]]

@@ -25,7 +25,7 @@
   [stage]
   (doseq [param (:parameters stage)]
     (cond
-      (must-apply/no-value? (or (:value param) (:default param)))
+      (must-apply/no-value? (must-apply/value-or-default param))
       (must-apply/throw-if-must-apply param (tru "it has no value"))
 
       ;; match tags the way substitution does, so a target of the wrong kind or stage counts as no match
