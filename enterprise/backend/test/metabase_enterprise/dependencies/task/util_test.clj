@@ -27,7 +27,7 @@
 (defn- seconds-until-next-run ^long []
   (let [fire-time (.getNextFireTime (.getTrigger ^Scheduler (task/scheduler)
                                                  (TriggerKey. "metabase.dependencies.task.result-metadata.trigger")))]
-    (quot (- (.getTime ^Date fire-time) (System/currentTimeMillis)) 1000)))
+    (quot (- (.getTime ^Date fire-time) (u/now-epoch-ms)) 1000)))
 
 (deftest schedule-run-keeps-earlier-run-test
   (testing "scheduling a later run keeps a run already pending earlier, and an earlier run replaces a later one"
@@ -72,7 +72,7 @@
   "Run a batch of `job` the way a `kind` of runner does."
   [kind job]
   (case kind
-    :in-place  (task.util/run-batch-in-place! job)
+    :in-place  (task.util/run-batch-in-place! job {})
     :scheduled (task.util/run-and-reschedule! nil job)))
 
 (defn- runner-waiting?
@@ -83,18 +83,20 @@
 
 (deftest run-batch-in-place-test
   (testing "a batch run in place says whether it took anything"
-    (is (= :worked (task.util/run-batch-in-place! (test-job "test.worked" 1 (constantly 1)))))
-    (is (= :idle (task.util/run-batch-in-place! (test-job "test.idle" 1 (constantly nil))))))
+    (is (= :worked (task.util/run-batch-in-place! (test-job "test.worked" 1 (constantly 1)) {})))
+    (is (= :idle (task.util/run-batch-in-place! (test-job "test.idle" 1 (constantly nil)) {}))))
   (testing "a batch size that isn't positive disables the job"
-    (is (= :disabled (task.util/run-batch-in-place! (test-job "test.disabled" 0 #(throw (ex-info "ran" {})))))))
+    (is (= :disabled (task.util/run-batch-in-place! (test-job "test.disabled" 0 #(throw (ex-info "ran" {}))) {}))))
   (testing "a batch does not hold up a batch of another job"
     (let [inner (promise)]
       (task.util/run-batch-in-place!
        (test-job "test.outer" 1 (fn [_]
                                   (deliver inner (deref (future (task.util/run-batch-in-place!
-                                                                 (test-job "test.inner" 1 (constantly nil))))
+                                                                 (test-job "test.inner" 1 (constantly nil))
+                                                                 {}))
                                                         10000 :blocked))
-                                  nil)))
+                                  nil))
+       {})
       (is (= :idle @inner)))))
 
 (deftest batches-of-one-job-do-not-overlap-test

@@ -448,7 +448,7 @@
     (try
       (stream-response! out (event-count request opts) opts count!)
       (catch IOException _
-        (swap! connections assoc-in [idx :disconnected-at-ms] (System/currentTimeMillis))
+        (swap! connections assoc-in [idx :disconnected-at-ms] (u/now-epoch-ms))
         (when first?
           (deliver disconnected (get-in @connections [idx :sent])))))))
 

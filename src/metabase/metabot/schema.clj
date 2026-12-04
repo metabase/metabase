@@ -307,6 +307,16 @@
    [:use_verified_content {:optional true} [:maybe :boolean]]
    [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
 
+(mr/def ::metabot.create
+  "What creating a Metabot takes: its name, and optionally its description, entity id, Collection and whether it uses
+  only verified content."
+  [:map {:closed true}
+   [:name                 :string]
+   [:description          {:optional true} [:maybe :string]]
+   [:entity_id            {:optional true} [:maybe :string]]
+   [:use_verified_content {:optional true} [:maybe :boolean]]
+   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+
 (mr/def ::metabot-conversation
   "A MetabotConversation as selected from the app DB: every column of `:metabot_conversation`."
   [:merge
@@ -401,7 +411,11 @@
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
    [:context_window_full    {:optional true} [:maybe :boolean]]
-   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]])
+   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-message.update
   "What an update of a MetabotMessage takes: its `:id` and the columns to set."
@@ -439,7 +453,11 @@
    [:forked_from_message_id {:optional true} [:maybe ms/PositiveInt]]
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
-   [:context_window_full    {:optional true} [:maybe :boolean]]])
+   [:context_window_full    {:optional true} [:maybe :boolean]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-prompt
   "A MetabotPrompt as selected from the app DB: every column of `:metabot_prompt`."

@@ -1,0 +1,65 @@
+## Record which system prompt template, custom instructions and tool declarations a Metabot turn used.
+## The columns hold names and SHA-256 hashes, never the texts, so that two turns can be compared in SQL.
+## All four are NULL on a user row, on a row from before this change, and on a turn that failed before the
+## prompt was built.
+
+databaseChangeLog:
+  - changeSet:
+      id: kxr5bg
+      author: lbrdnk
+      comment: Add prompt_template to metabot_message
+      changes:
+        - addColumn:
+            tableName: metabot_message
+            columns:
+              - column:
+                  name: prompt_template
+                  remarks: "Name of the system prompt template the turn used, e.g. internal.selmer."
+                  type: varchar(254)
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: kxr5bh
+      author: lbrdnk
+      comment: Add prompt_template_hash to metabot_message
+      changes:
+        - addColumn:
+            tableName: metabot_message
+            columns:
+              - column:
+                  name: prompt_template_hash
+                  remarks: "SHA-256 of the system prompt rendered with the name Metabot and without the custom instructions and the research plan."
+                  type: varchar(64)
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: m3t9pw
+      author: lbrdnk
+      comment: Add custom_instructions_hash to metabot_message
+      changes:
+        - addColumn:
+            tableName: metabot_message
+            columns:
+              - column:
+                  name: custom_instructions_hash
+                  remarks: "SHA-256 of the admin's custom instructions the system prompt held. NULL when it held none."
+                  type: varchar(64)
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: q7d2fz
+      author: lbrdnk
+      comment: Add tools_hash to metabot_message
+      changes:
+        - addColumn:
+            tableName: metabot_message
+            columns:
+              - column:
+                  name: tools_hash
+                  remarks: "SHA-256 of the canonical JSON of the tool declarations the turn offered to the model."
+                  type: varchar(64)
+                  constraints:
+                    nullable: true

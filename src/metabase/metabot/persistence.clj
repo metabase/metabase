@@ -152,14 +152,25 @@
 
 (def ^:private context-part-type
   "The type of the data part, first in an assistant row, that holds the `<context>` block the agent sent before the
-  turn's user message. Its data is `{:block <the block> :full <whether it holds all of the context>}`. History puts
-  the block back before the message, and the chat UI does not show it."
+  turn's user message. Its data is `{:block <the block> :full <whether it holds all of the context>}`. The part tells
+  what the model read. History puts the block back before the message, except for a Slack row (see
+  [[replayed-context]]). The chat UI does not show the part."
   "data-context")
 
-(defn- stored-context
-  "The data of the `<context>` part stored in the assistant `row`, or nil."
+(def ^:private slack-profile-id
+  "The `profile_id` of the rows that Slack Metabot stores (see `metabase.slackbot.streaming`)."
+  "slackbot")
+
+(defn- replayed-context
+  "The data of the `<context>` part stored in the assistant `row` that [[history]] replays, or nil.
+
+  A Slack row stores the part and replays none. A Slack turn sends a full block on every turn and does not read
+  [[history]]. A web chat turn in a conversation that Slack started, or in a fork of one, reads [[history]]; it must
+  not replay a block that was rendered for the Slack user of each turn. So it replays no block, and sends a full
+  block for its own user (see [[replays-full-context?]])."
   [row]
-  (some #(when (= context-part-type (:type %)) (:data %)) (:data row)))
+  (when-not (= slack-profile-id (:profile_id row))
+    (some #(when (= context-part-type (:type %)) (:data %)) (:data row))))
 
 (defn parts->storable-content
   "Drop transient/lifecycle parts and convert what remains to the v2 at-rest format.
@@ -424,6 +435,14 @@
        (pos-int? window)
        (>= context-tokens window)))
 
+(defn- prompt-fingerprint-columns
+  "The `metabot_message` columns for the prompt fingerprint `fingerprint`."
+  [{:keys [prompt-template prompt-template-hash custom-instructions-hash tools-hash]}]
+  {:prompt_template          prompt-template
+   :prompt_template_hash     prompt-template-hash
+   :custom_instructions_hash custom-instructions-hash
+   :tools_hash               tools-hash})
+
 (defn finalize-assistant-turn!
   "UPDATE the placeholder assistant row created by [[start-turn!]] with the final
   streamed parts.
@@ -457,8 +476,10 @@
      stopped at `length` with its context at or past it, `context_window_full` is
      set, so the turn reads as full later whatever model is configured then.
   - `:context-block` — the `<context>` block the agent sent before the user's message.
-     It is stored as the row's first part, so that [[history]] replays the message
-     with the same bytes and the provider can read it from its prompt cache.
+     It is stored as the row's first part, so that the row tells what the model read.
+     For a web chat row, [[history]] replays the message with the same bytes and the
+     provider can read it from its prompt cache. A Slack row is not replayed (see
+     [[replayed-context]]).
   - `:full-context?` — whether `:context-block` holds all of the context, not only what
      the user is viewing (see [[replays-full-context?]]).
   - `:preload-parts` — the internal parts of the SQL dialect preload the agent sent after
@@ -467,10 +488,15 @@
      [[replayed-skill-preloads]]).
   - `:finished-at` — when the agent loop ended. A caller that told the client how long the turn took
      passes the time it measured to, so [[elapsed-ms]] of the stored row gives the client the same
-     number again."
+     number again.
+  - `:prompt-fingerprint` — the turn's prompt fingerprint (see
+     [[metabase.metabot.agent.prompt-fingerprint/fingerprint]]), or nil for a turn that
+     failed before the agent built its prompt. Its template name and hashes are stored in
+     the `prompt_template`, `prompt_template_hash`, `custom_instructions_hash` and
+     `tools_hash` columns."
   [assistant-msg-id parts
    & {:keys [profile-id finished? error slack-msg-id channel-id turn-state context-window-tokens context-block
-             full-context? preload-parts finished-at]
+             full-context? preload-parts finished-at prompt-fingerprint]
       :or   {finished? true}}]
   (let [turn-state     (not-empty turn-state)
         usage          (extract-usage parts)
@@ -509,6 +535,8 @@
                                                         :finish_reason  finish-reason
                                                         :error          (safe-encode-error error)}
                                                  turn-state   (assoc :state turn-state)
+                                                 prompt-fingerprint
+                                                 (merge (prompt-fingerprint-columns prompt-fingerprint))
                                                  slack-msg-id (assoc :slack_msg_id slack-msg-id)
                                                  channel-id   (assoc :channel_id channel-id)
                                                  ;; Set only on a full turn, so every other row keeps NULL.
@@ -603,10 +631,11 @@
        str/join))
 
 (defn- user-row->llm-message
-  "The user's message as the agent sent it: the `<context>` block stored with the `reply`, if any, then the text."
+  "The user's message as the agent sent it: the `<context>` block that the `reply` replays, if any (see
+  [[replayed-context]]), then the text."
   [message reply]
   {:role    :user
-   :content (str (:block (stored-context reply)) (message-text message))})
+   :content (str (:block (replayed-context reply)) (message-text message))})
 
 (defn- row-steps
   "The parts of the assistant row `data`, split into steps (vectors of parts) at each `step-start` part.
@@ -728,18 +757,18 @@
   A full block holds all of the context. The agent sends that block in the first turn of a conversation. Later turns
   send only the time and what the user is viewing (see `metabase.metabot.agent.messages/render-context-block`). A
   history has no full block when the conversation is new, when its first turn failed or could not read the user
-  information, or when its earlier turns were stored before the agent stored their blocks: then the next turn sends
-  one."
+  information, when its earlier turns were stored before the agent stored their blocks, or when all of its earlier
+  turns are Slack turns (see [[replayed-context]]): then the next turn sends one."
   [messages]
   ;; This function assumes that the full block in the history was rendered for the user who sends this turn. It does
   ;; not check whose block it is.
   ;; Warning: this assumption fails today, because a superuser can post in another user's conversation. The fix needs
   ;; more than the user row's `user_id`.
   ;; TODO: fix this case (BOT-2718).
-  ;; Slack Metabot does not store or replay the block. It sends the full context on every turn (see
-  ;; `metabase.slackbot.streaming`). To store and replay the block there too is a possible improvement.
+  ;; Slack Metabot stores the block and does not replay it. It sends the full context on every turn (see
+  ;; `metabase.slackbot.streaming`). To replay the block there too is a possible improvement.
   (boolean (some (fn [turn-rows]
-                   (some-> (replayable-turn turn-rows) :reply stored-context :full))
+                   (some-> (replayable-turn turn-rows) :reply replayed-context :full))
                  (rows->turns messages))))
 
 (defn- preload-part?
@@ -1069,9 +1098,11 @@
   default. Token usage is zeroed (`total_tokens` 0, `usage` nil) so a fork never
   double-counts tokens in the analytics views. `forked_from_message_id` records
   the source row so the copied prefix can be told apart from messages added after
-  the fork."
+  the fork. The prompt fingerprint columns are copied, so a copied turn still tells
+  which prompt and tools produced it."
   [new-conversation-id user-id {:keys [id data data_version role profile_id ai_proxied finished error state
-                                       context_tokens finish_reason context_window_full]}]
+                                       context_tokens finish_reason context_window_full prompt_template
+                                       prompt_template_hash custom_instructions_hash tools_hash]}]
   (cond-> {:conversation_id        new-conversation-id
            :data                   data
            :data_version           data_version
@@ -1088,7 +1119,11 @@
     (some? error)               (assoc :error error)
     (some? state)               (assoc :state state)
     (some? finish_reason)       (assoc :finish_reason finish_reason)
-    (some? context_window_full) (assoc :context_window_full context_window_full)))
+    (some? context_window_full) (assoc :context_window_full context_window_full)
+    (some? prompt_template)          (assoc :prompt_template prompt_template)
+    (some? prompt_template_hash)     (assoc :prompt_template_hash prompt_template_hash)
+    (some? custom_instructions_hash) (assoc :custom_instructions_hash custom_instructions_hash)
+    (some? tools_hash)               (assoc :tools_hash tools_hash)))
 
 (mu/defn fork-conversation!
   "Fork `conversation-id` at the assistant message identified by `fork-external-id`,

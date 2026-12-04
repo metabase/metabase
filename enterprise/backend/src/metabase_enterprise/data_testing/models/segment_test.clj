@@ -131,7 +131,8 @@
    :run-topics {:start   :event/segment-test-run-start
                 :timeout :event/segment-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal.
-   :subject    #(testable-segment (:segment_id %))})
+   :subject    #(testable-segment (:segment_id %))
+   :untested   data-testing.db/untested-segments})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -187,7 +188,7 @@
 (defmethod serialization/spec :model/SegmentTest [_]
   {:schema              ::data-testing.schema/external-segment-test
    :insert!             create-segment-tests!
-   :update!             #(update-segment-tests! % {:writer :import})
+   :update!             #(do (update-segment-tests! % {:writer :import}) %)
    :delete!             delete-segment-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:segment_id (serialization/fk-transform :model/Segment)
