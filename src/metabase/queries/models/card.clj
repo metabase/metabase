@@ -1243,59 +1243,17 @@
   (check-new-goal-references (updated-goal-entries card-changes)))
 
 (defenterprise sandboxes-allow-card-update?
-  "Whether sandboxing lets the current user apply `changes`, the guarded columns of a Card that really change, to
-  `card`, which OSS always does."
+  "Whether sandboxing lets the current user apply `changes` to `card`, which OSS always does."
   metabase-enterprise.sandbox.models.sandbox
   [_card _changes]
   true)
 
 (defenterprise sandboxes-allow-cards-update?
-  "Whether sandboxing lets the current user change the guarded columns of every one of `cards`, which OSS always
-  does."
+  "Whether sandboxing lets the current user apply to each Card of `card-changes`, `[card changes]` pairs, its changes,
+  which OSS always does."
   metabase-enterprise.sandbox.models.sandbox
-  [_cards]
+  [_card-changes]
   true)
-
-(defn- changed?
-  "Return whether there were any changes in the objects. ONLY keys in `after` are compared. If any are missing from
-  `before` an exception will be thrown.
-
-  returns false, `description` has not changed:
-  (changed? {:collection_id 1 :description \"foo\"}
-            {:description \"foo\"})
-
-  returns true, `description` has changed:
-  (changed? {:collection_id 1 :description \"foo\"}
-            {:description \"diff\"})
-
-  throws an exception, `before` is missing keys from `after`:
-  (changed? {:collection_id 1}
-            {:collection_id 1 :description \"foobar\"})
-
-  For keys that will be transformed before we insert them in the database, automatically runs
-  `(out-transform (in-transform ...))` before comparing to make sure we are comparing the canonical form."
-  [card-before updates]
-  ;; normalize the query before comparison
-  (let [transforms (t2/transforms :model/Card)
-        after (->> updates
-                   (map (fn [[k v]]
-                          (let [tvi (get-in transforms [k :in] identity)
-                                tvo (get-in transforms [k :out] identity)
-                                tv (tvo (tvi v))]
-                            [k tv])))
-                   (into {}))
-        before  (select-keys card-before (keys after))]
-    (when-not (set/subset? (set (keys after))
-                           (set (keys before)))
-      (throw (ex-info "`before-card` card is missing keys from `updates`"
-                      {:missing-keys (apply disj
-                                            (set (keys after))
-                                            (set (keys before)))})))
-    (boolean (some (fn [k] (api/column-will-change? (get before k) (get after k))) (keys after)))))
-
-(def ^:private sandbox-guarded-columns
-  "The columns of a Card only an admin may change while a sandbox depends on the Card."
-  [:dataset_query :archived :result_metadata])
 
 (def ^:private embedding-columns
   "The columns that make a Card embedded, which only an admin may change."
@@ -1304,11 +1262,6 @@
 (def ^:private public-link-columns
   "The columns that make a Card publicly shared."
   #{:public_uuid :made_public_by_id})
-
-(defn- changing-columns
-  "The entries of `changes` for `columns` whose value differs from the one `card` has."
-  [card changes columns]
-  (into {} (filter (fn [[k v]] (changed? card {k v}))) (select-keys changes columns)))
 
 (defn- changes-embedding?
   "Whether `changes` change the embedding of `card`."
@@ -1415,7 +1368,7 @@
                                                         (dashboards-move-permitted? [[card changes]])
                                                         (updated-goals-readable? [[card changes]]))
        (collection/can-move? card changes)
-       (sandboxes-allow-card-update? card (changing-columns card changes sandbox-guarded-columns))))
+       (sandboxes-allow-card-update? card changes)))
 
 (defn can-update-cards?
   "Whether the current user may apply to each Card of `card-changes`, `[card changes]` pairs of Cards hydrated with
@@ -1430,10 +1383,7 @@
                  card-changes))
        (every? (fn [[_ group]] (collection/can-move-all? (mapv first group) (second (first group))))
                (group-by (comp #(select-keys % [:collection_id]) second) card-changes))
-       (sandboxes-allow-cards-update? (into []
-                                            (comp (filter (fn [[card changes]] (seq (changing-columns card changes sandbox-guarded-columns))))
-                                                  (map first))
-                                            card-changes))))
+       (sandboxes-allow-cards-update? card-changes)))
 
 (defn first-update-refused
   "The first of `card-changes`, `[card changes]` pairs of Cards hydrated with `:can_write`, that [[mi/can-update?]]
@@ -1451,7 +1401,7 @@
             (= :not-found move) (api/check-404 nil)
             (not move)          pair
 
-            (not (sandboxes-allow-card-update? card (changing-columns card changes sandbox-guarded-columns)))
+            (not (sandboxes-allow-card-update? card changes))
             pair))
         (map vector card-changes (collection/move-answers card-changes))))
 

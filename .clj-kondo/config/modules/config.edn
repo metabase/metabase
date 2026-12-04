@@ -4771,7 +4771,10 @@
                     :model/ConnectionImpersonation
                     :model/Database
                     :model/Field
+                    :model/Measure
+                    :model/NativeQuerySnippet
                     :model/PermissionsGroupMembership
+                    :model/Segment
                     :model/Table
                     :model/User}}
 
