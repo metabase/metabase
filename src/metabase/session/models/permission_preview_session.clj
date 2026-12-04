@@ -131,8 +131,9 @@
 
 (mu/defn preview-user-info
   "The user info of a request that carries the preview token `token`, with `:previewing-admin-id` the admin, or nil
-  when there is no such live preview: unknown, expired, its person gone, deactivated or promoted to admin, its admin's
-  Session ended, its admin demoted, or the instance without advanced permissions. A lookup never extends the preview."
+  when there is no such live preview: unknown or expired; its person gone, deactivated (a group's stand-in is inactive
+  and exempt), promoted to admin, or in a tenant that can't sign in; its admin's Session ended; its admin demoted; or
+  the instance without advanced permissions. A lookup never extends the preview."
   [token :- :string]
   (when (and (str/starts-with? token token-prefix)
              (premium-features/enable-advanced-permissions?))

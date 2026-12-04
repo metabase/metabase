@@ -47,6 +47,7 @@
       \"segment\": [],
       \"message\": [\"User has permission to read this card\"],
       \"data\": {},
+      \"reasons\": {\"collection\": {...}},
       \"suggestions\": {}
     }
     ```
@@ -59,6 +60,7 @@
       \"segment\": [],
       \"message\": [\"User does not have permission to query this card\"],
       \"data\": {\"sample-db.PUBLIC.ORDERS\": [\"All Users\"]},
+      \"reasons\": {\"tables\": [...]},
       \"suggestions\": {}
     }
     ```
@@ -71,6 +73,7 @@
       \"segment\": [],
       \"message\": [\"User has permission to download some data from this card\"],
       \"data\": {},
+      \"reasons\": {\"download\": {...}},
       \"suggestions\": {}
     }
     ```"
