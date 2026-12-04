@@ -121,28 +121,31 @@ export function setupDataModelStoreEndpoints({
       .filter((fieldId) => columnValues[fieldId] != null);
   };
 
+  // fetch-mock fails each request that a route with `query: undefined` matches.
+  const queryMatcher = query != null ? { query } : {};
+
   fetchMock.get({
     url: "path:/api/database",
-    query,
+    ...queryMatcher,
     response: () => ({ data: [getDatabase()], total: 1 }),
     name: routeName("database-list"),
   });
   fetchMock.get({
     url: `path:/api/database/${database.id}`,
-    query,
+    ...queryMatcher,
     response: () => getDatabase(),
     name: routeName("database"),
   });
   fetchMock.get({
     url: `path:/api/database/${database.id}/schemas`,
-    query,
+    ...queryMatcher,
     response: () => _.uniq(tables.map((table) => table.schema)),
     name: routeName("database-schemas"),
   });
   _.uniq(tables.map((table) => table.schema)).forEach((schema) => {
     fetchMock.get({
       url: `path:/api/database/${database.id}/schema/${encodeURIComponent(schema)}`,
-      query,
+      ...queryMatcher,
       response: () =>
         tables
           .filter((table) => table.schema === schema)
@@ -152,7 +155,7 @@ export function setupDataModelStoreEndpoints({
   });
   fetchMock.get({
     url: `path:/api/database/${database.id}/idfields`,
-    query,
+    ...queryMatcher,
     response: () =>
       Array.from(fields.values())
         .filter((field) => field.semantic_type === "type/PK")
