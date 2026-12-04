@@ -33,6 +33,32 @@
   [:re {:error/message "must be scheme://host[:port][/path], with scheme http or https, no trailing slash and no query"}
    #"(?i)\Ahttps?://[^/\s:?#@]+(?::\d{1,5})?(?:/[^/\s?#]+)*\z"])
 
+(mr/def ::secret.update
+  "An HttpRequestSecret by its `id` with the columns to change, each optional."
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:name          {:optional true} ::name]
+   [:value         {:optional true} ms/NonBlankString]
+   [:allowed_hosts {:optional true} ::allowed-hosts]
+   [:creator_id    {:optional true} [:maybe ::lib.schema.id/user]]
+   [:created_at    {:optional true} ms/TemporalInstant]
+   [:updated_at    {:optional true} ms/TemporalInstant]])
+
+(mr/def ::secret.create
+  "What creating an HttpRequestSecret takes: the columns of an update without the `id` and the timestamps, and its name,
+  value and allowed hosts."
+  [:merge
+   (reduce mut/dissoc ::secret.update [:id :created_at :updated_at])
+   [:map {:closed true}
+    [:name          ::name]
+    [:value         ms/NonBlankString]
+    [:allowed_hosts ::allowed-hosts]]])
+
+(mr/def ::secret
+  "An HttpRequestSecret as selected from the app DB: every column but the value, which only
+  [[metabase-enterprise.http-request.core/secret-values]] reads."
+  (mut/dissoc ::secret.update :value))
+
 (mr/def ::env.update
   "An HttpRequestEnv by its `id` with the columns to change, each optional."
   [:map {:closed true}
@@ -43,32 +69,14 @@
    [:created_at {:optional true} ms/TemporalInstant]
    [:updated_at {:optional true} ms/TemporalInstant]])
 
-(mr/def ::secret.update
-  ;; the description in the properties, which the merge keeps, rather than a docstring, which would leave the env's
-  (mut/merge ::env.update
-             [:map {:closed      true
-                    :description "An HttpRequestSecret by its `id` with the columns to change, each optional."}
-              [:value         {:optional true} ms/NonBlankString]
-              [:allowed_hosts {:optional true} ::allowed-hosts]]))
-
-(defn- create-schema
-  "What creating a row takes: the columns of `update-schema` but the `id` and the timestamps, those named `required`
-  no longer optional."
-  [update-schema required]
-  (mut/required-keys (reduce mut/dissoc update-schema [:id :created_at :updated_at]) required))
-
-(mr/def ::secret.create
-  "What creating an HttpRequestSecret takes: its name, value and allowed hosts, and maybe its creator."
-  (create-schema ::secret.update [:name :value :allowed_hosts]))
-
 (mr/def ::env.create
-  "What creating an HttpRequestEnv takes: its name and value, and maybe its creator."
-  (create-schema ::env.update [:name :value]))
-
-(mr/def ::secret
-  "An HttpRequestSecret as selected from the app DB: every column but the value, which only
-  [[metabase-enterprise.http-request.core/secret-values]] reads."
-  (mut/dissoc ::secret.update :value))
+  "What creating an HttpRequestEnv takes: the columns of an update without the `id` and the timestamps, and its name and
+  value."
+  [:merge
+   (reduce mut/dissoc ::env.update [:id :created_at :updated_at])
+   [:map {:closed true}
+    [:name  ::name]
+    [:value :string]]])
 
 (mr/def ::env
   "An HttpRequestEnv as selected from the app DB: every column of `:http_request_env`."
@@ -80,7 +88,8 @@
 
 (mr/def ::body
   "The body of an HTTP request template, by `type`: `json` with any JSON value but null as its `content`, `form` with a
-  map of name to template, `text` with one template, or `none`."
+  map of name to template, `text` with one template, `graphql` with a `query`, sent as written, and optional
+  `variables`, a JSON object filled in as a `json` body's content is, or `none`."
   [:multi {:dispatch (fn [body] (some-> (when (map? body) (:type body)) u/qualified-name))}
    ["json" [:map {:closed true}
             [:type    [:= "json"]]
@@ -91,9 +100,13 @@
    ["text" [:map {:closed true}
             [:type    [:= "text"]]
             [:content :string]]]
+   ["graphql" [:map {:closed true}
+               [:type      [:= "graphql"]]
+               [:query     ms/NonBlankString]
+               [:variables {:optional true} ::lib.schema.common/open-json.object]]]
    ["none" [:map {:closed true}
             [:type [:= "none"]]]]
-   [::mc/default [:fn {:error/message "a body needs a type: json, form, text or none" :json-schema {:not {}}}
+   [::mc/default [:fn {:error/message "a body needs a type: json, form, text, graphql or none" :json-schema {:not {}}}
                   (constantly false)]]])
 
 (mr/def ::request-template
@@ -134,13 +147,27 @@
                   [:type (into [:enum] result-scalar-types)]
                   [:path {:optional true} ::path/path]]]])
 
+(mr/def ::failure-condition
+  "A condition that makes a response with a success status a failure. `{path}` matches when the path finds a value that
+  isn't missing, null, `false`, `\"\"`, `[]` or `{}`; `{path, equals}` when it finds a value that equals `equals` as
+  JSON; `{path, absent: true}` when it finds nothing or a null."
+  [:and
+   [:map {:closed true}
+    [:path   ::path/path]
+    [:equals {:optional true} ::lib.schema.common/open-json]
+    [:absent {:optional true} [:= true]]]
+   [:fn {:error/message "a condition has equals or absent, not both"}
+    #(not (and (contains? % :equals) (contains? % :absent)))]])
+
 (mr/def ::response
   "The `response` of an HTTP action: the statuses that count as success (any 2xx by default), the path of the error
-  message in an error body, and the `result` fields that reach the caller, by name."
+  message in an error body, the conditions that make a success status a failure, and the `result` fields that reach
+  the caller, by name."
   [:map {:closed true}
    [:success_status {:optional true} [:sequential {:min 1} [:int {:min 100 :max 599}]]]
    [:error_message  {:optional true} ::path/path]
-   [:result        {:optional true} [:map-of ::template-key ::result-field]]])
+   [:failure_when   {:optional true} [:sequential ::failure-condition]]
+   [:result         {:optional true} [:map-of ::template-key ::result-field]]])
 
 (mr/def ::identity-request
   "What [[metabase-enterprise.http-request.core/sign-identity]] signs: the user, and the request their identity goes with."

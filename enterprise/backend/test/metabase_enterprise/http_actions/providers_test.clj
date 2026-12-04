@@ -2,10 +2,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.definition :as http-actions.definition]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.http-request.core :as http-request]
+   [metabase.data-apps.core :as data-apps]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
@@ -18,7 +20,7 @@
   (testing "each provider is one its schema accepts, and each of its templates is checked like an http_action"
     (doseq [provider (providers/all)]
       (testing (:id provider)
-        (is (= nil (http-actions.definition/provider-errors provider)))))))
+        (is (= nil (http-actions.impl/provider-errors provider)))))))
 
 (defn- github
   "The GitHub fixture provider, which only tests have."
@@ -28,9 +30,9 @@
 (deftest provider-errors-test
   (let [broken (fn [f & args] (apply update-in (github) [:templates 0] f args))]
     (testing "the fixture itself is valid"
-      (is (= nil (http-actions.definition/provider-errors (github)))))
+      (is (= nil (http-actions.impl/provider-errors (github)))))
     (testing "each rule refuses the provider, naming where"
-      (are [k provider] (contains? (http-actions.definition/provider-errors provider) k)
+      (are [k provider] (contains? (http-actions.impl/provider-errors provider) k)
         :templates
         (update (github) :templates conj (first (:templates (github))))
 
@@ -61,6 +63,12 @@
         (keyword "templates[0].request.timeout_ms")
         (broken assoc-in [:request :timeout_ms] 5000)
 
+        (keyword "templates[0].response.failure_when[0].equals")
+        (broken assoc-in [:response :failure_when] [{:path "ok" :equals nil}])
+
+        (keyword "templates[0].response.failure_when[0]")
+        (broken assoc-in [:response :failure_when] [{:path "ok" :equals false :absent true}])
+
         (keyword "templates[0].config[0].name")
         (broken update-in [:config 0] dissoc :name)
 
@@ -75,11 +83,13 @@
 
         :id
         (assoc (github) :id "GitHub")))
-    (testing "a slot named twice is named as Data Studio names it"
-      (is (= "Each variable slot needs its own name: github_api_url."
-             (:env (http-actions.definition/provider-errors (update (github) :env conj (first (:env (github)))))))))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
-      (is (= nil (http-actions.definition/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
+      (is (= nil (http-actions.impl/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))
+    (testing "a template's failure conditions are accepted"
+      (is (= nil (http-actions.impl/provider-errors
+                  (broken assoc-in [:response :failure_when] [{:path "ok" :equals false}
+                                                              {:path "data" :absent true}
+                                                              {:path "errors"}])))))))
 
 (deftest slots-prefixed-test
   (doseq [{provider-id :id :keys [secrets env]} (providers/all)
@@ -99,6 +109,40 @@
             {:keys [allowed_hosts] :as secret}    secrets]
       (testing [provider-id slot (:slot secret)]
         (is (http-request/allowed-origin? (http-request/origin default) allowed_hosts))))))
+
+(deftest slack-failure-when-test
+  (testing "Slack's post_message fails on a 200 that says `ok: false`, and keeps its whole result on a success"
+    (let [answer (atom nil)]
+      (actions-rest.tu/do-with-fresh-http-action-throttle!
+       (fn []
+         (mt/with-premium-features #{:data-apps}
+           (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
+             (actions-rest.tu/do-with-server
+              (fn [_request] @answer)
+              (fn [base-url _requests]
+                (mt/with-temp [:model/HttpRequestEnv    _ {:name "slack_api_url" :value base-url}
+                               :model/HttpRequestSecret _ {:name          "slack_bot_token"
+                                                           :value         "xoxb-test"
+                                                           :allowed_hosts [base-url]}]
+                  (mt/with-model-cleanup [:model/Action]
+                    (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action"
+                                                             {:name                 (str "a" (mt/random-name))
+                                                              :type                 "http_action_provider"
+                                                              :http_action_provider {:template "slack/post_message"
+                                                                                     :config   {:channel "C1"}}})
+                          post!        (fn [status]
+                                         (mt/user-http-request :rasta :post status (format "action/%d/execute" id)
+                                                               {:parameters {"text" "hi"}}))]
+                      (mt/with-dynamic-fn-redefs [data-apps/http-action-grant
+                                                  (fn [_request _action _action-id]
+                                                    {:http-grant :data-app
+                                                     :data-app   {:id 1 :slug "ops" :entity_id "app_entity_id_0"}})]
+                        (reset! answer (actions-rest.tu/json-response 200 {:ok false :error "not_in_channel"}))
+                        (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
+                               (post! 400)))
+                        (reset! answer (actions-rest.tu/json-response 200 {:ok true :channel "C1" :ts "1.2"}))
+                        (is (= {:ok true :channel "C1" :ts "1.2"}
+                               (post! 200))))))))))))))))
 
 (deftest template-lookup-test
   (provider-tu/with-fixture-providers

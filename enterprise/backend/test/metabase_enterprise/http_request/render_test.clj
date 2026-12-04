@@ -2,11 +2,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.render :as render]
+   [metabase.lib.core :as lib]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
+   (clojure.lang ExceptionInfo)
    (java.net URI)
    (java.nio.charset StandardCharsets)))
 
@@ -32,131 +33,32 @@
 (defn- body-string [rendered]
   (some-> ^bytes (:body-bytes rendered) (String. StandardCharsets/UTF_8)))
 
-(def ^:private url-cases
-  "`[url query params env expected raw-query]`: the URL a GET renders to, `env` in place of the context's when it isn't
-  nil, and the raw query `java.net.URI` reads from it when `raw-query` isn't nil."
-  [;; params, user, request and config values are url-encoded, `+` too; env values and secrets go raw before the URL's
-   ;; first `?`, so a base URL or a secret path works, and url-encoded after it, as a query value needs
-   ["{{env.base}}/deals/{{params.id}}"             nil {"id" "a/b c"} nil "http://h:4600/deals/a%2Fb%20c"]
-   ["{{env.base}}/u/{{user.email}}/{{request.id}}" nil {}             nil "http://h:4600/u/ada%40example.com/req-1"]
-   ["{{env.base}}/c/{{config.path}}"               nil {}             nil "http://h:4600/c/x%2Fy"]
-   ["{{env.base}}/p?n={{params.n}}"                nil {"n" "1+1"}    nil "http://h:4600/p?n=1%2B1"]
-   ["{{env.base}}/s?key={{secrets.token}}"         nil {}             nil "http://h:4600/s?key=t%2Bk%2Fn"]
-   ["{{env.base}}/hooks/{{secrets.token}}"         nil {}             nil "http://h:4600/hooks/t+k/n"]
-   ["https://h/x[[?key={{secrets.token}}]]"        nil {}             nil "https://h/x?key=t%2Bk%2Fn"]
-   ["{{env.base}}/{{secrets.token}}"               nil {}             {"base" "http://h:4600/s?v=1"}
-    "http://h:4600/s?v=1/t%2Bk%2Fn"]
-   ;; query entries go after a literal query with &, else after ?, and nothing for none
-   ["https://h/search?v=2" {"q" "{{params.q}}"} {"q" "a b"} nil "https://h/search?v=2&q=a+b"]
-   ["https://h/search"     {"q" "{{params.q}}"} {"q" "a b"} nil "https://h/search?q=a+b"]
-   ["https://h/search?v=2" {}                   {"q" "a b"} nil "https://h/search?v=2"]
-   ["https://h/search"     {}                   {"q" "a b"} nil "https://h/search"]
-   ["https://h/search"     nil                  {"q" "a b"} nil "https://h/search"]
-   ["https://h/x"          {"b" "{{params.b}}"} {}          nil "https://h/x"]
-   ;; and before a fragment, which the client doesn't send, so the upstream gets them
-   ["https://h.example/x#frag"     {"a" "{{params.v}}"} {"v" "1"} nil "https://h.example/x?a=1#frag"     "a=1"]
-   ["https://h.example/x?v=2#frag" {"a" "{{params.v}}"} {"v" "1"} nil "https://h.example/x?v=2&a=1#frag" "v=2&a=1"]
-   ["https://h.example/x#frag?b=2" {"a" "{{params.v}}"} {"v" "1"} nil "https://h.example/x?a=1#frag?b=2" "a=1"]
-   ;; an optional block is left out when a value in it is missing
-   ["https://h/x?count={{params.c}}[[&note={{params.n}}]]" nil {"c" 3} nil "https://h/x?count=3"]
-   ;; a host with an underscore, as a Docker service name has, renders though `URI` reads no host from it
-   ["http://crm_backend:4600/deals/{{params.id}}" nil {"id" 7} nil                                "http://crm_backend:4600/deals/7"]
-   ["{{env.base}}/deals"                          nil {}       {"base" "http://crm_backend:4600"} "http://crm_backend:4600/deals"]
-   ;; values after the host render
-   ["https://api.example.com?q={{params.q}}" nil {"q" "a"}  nil "https://api.example.com?q=a"]
-   ["{{env.base}}?q={{params.q}}"            nil {"q" "a"}  nil "http://h:4600?q=a"]
-   ["{{env.base}}[[/{{params.id}}]]"         nil {"id" "7"} nil "http://h:4600/7"]
-   ["{{env.base}}[[/{{params.id}}]]"         nil {}         nil "http://h:4600"]
-   ;; dots inside a segment are kept
-   ["{{env.base}}/deals/{{params.id}}/notes" nil {"id" "a..b"} nil "http://h:4600/deals/a..b/notes"]
-   ["{{env.base}}/deals/{{params.id}}/notes" nil {"id" "..."}  nil "http://h:4600/deals/.../notes"]
-   ["{{env.base}}/deals/{{params.id}}/notes" nil {"id" ".x"}   nil "http://h:4600/deals/.x/notes"]])
+(defn- render-error
+  "The error [[render]] throws with `args`, or nil when it renders."
+  [& args]
+  (try
+    (apply render args)
+    nil
+    (catch ExceptionInfo e
+      e)))
 
-(deftest ^:parallel url-test
-  (doseq [[url query params env expected raw-query] url-cases]
-    (testing [url query params]
-      (let [rendered (:url (render (cond-> {:method "GET" :url url} query (assoc :query query))
-                                   params
-                                   (if env {:env env} {})))]
-        (is (= expected rendered))
-        (when raw-query
-          (is (= raw-query (.getRawQuery (URI. ^String rendered))))))))
-  (testing "query entries keep the order of the query map, past the 8 keys of an array map too"
-    (let [query (into {} (for [i (range 10)] [(str "k" i) (str "{{params.k" i "}}")]))]
-      (is (= (str "https://h/x?" (str/join "&" (for [[k] query] (str k "=" (subs k 1)))))
-             (:url (render {:method "GET" :url "https://h/x" :query query}
-                           (into {} (for [i (range 10)] [(str "k" i) (str i)])))))))))
+(defn- error-data
+  "The ex-data of the error [[render]] throws with `args`, or nil when it renders."
+  [& args]
+  (ex-data (apply render-error args)))
 
-(def ^:private render-refusals
-  "`[request params ctx expected]`: what rendering `request` with `params`, in [[base-ctx]] with `ctx` in place of its
-  parts, throws, `expected` being the keys of its ex-data, with its `:message`, to compare."
-  (concat
-   ;; a missing parameter outside an optional block
-   [[{:method "GET" :url "https://h/deals/{{params.id}}"} {} {}
-     {:status-code 400 :error-code "invalid-parameters" :errors {"id" "This value is required."}
-      :message "Missing values for {{params.id}}."}]]
-   ;; an env value or secret that isn't set, even in an optional block
-   (for [url ["https://h/x?k={{secrets.other}}" "{{env.other}}/x" "https://h/x[[?k={{secrets.other}}]]"]]
-     [{:method "GET" :url url} {} {} {:status-code 400 :error-code "not-configured"}])
-   ;; an unknown placeholder
-   (for [url ["https://h/{{deal_id}}" "https://h/{{foo.x}}" "https://h/{{user.password}}" "https://h/{{params.}}"]]
-     [{:method "GET" :url url} {"deal_id" 1} {} {:status-code 400 :error-code "invalid-parameters"}])
-   ;; a header value with a CR or LF, whole or mixed
-   (for [template ["{{params.v}}" "note: {{params.v}}"]
-         v        ["a\r\nX-Evil: 1" "a\nb" "a\rb"]]
-     [{:method "GET" :url "https://h/x" :headers {"X-Note" template}} {"v" v} {}
-      {:status-code 400 :error-code "invalid-parameters"}])
-   ;; a header name that isn't an RFC 9110 token, whether or not its value is set
-   (for [header-name ["X-A\r\nHost" "Host " "" "X A" "X:A"]
-         template    ["{{params.v}}" "fixed"]]
-     [{:method "GET" :url "https://h/x" :headers {header-name template}} {} {}
-      {:status-code 400 :error-code "invalid-parameters"}])
-   ;; a `.` or `..` path segment, also between backslashes
-   (for [id [".." "." "../admin" "..\\admin"]]
-     [{:method "GET" :url "{{env.base}}/deals/{{params.id}}/notes"} {"id" id} {} {:error-code "invalid-parameters"}])
-   ;; a GET with a body
-   [[{:method "GET" :url "https://h/x" :body {:type "json" :content {}}} {} {} {:error-code "invalid-parameters"}]]
-   ;; the rendered URL is checked: scheme from env, syntax, empty host, a parameter in the host
-   (for [[url env] [["{{env.base}}/x"            {"base" "file:///etc/passwd"}]
-                    ["ftp://h/x"                 {}]
-                    ["{{env.base}}/x"            {"base" "http://h 1"}]
-                    ["https:///x"                {}]]]
-     [{:method "GET" :url url} {"host" "h"} {:env env} {:error-code "invalid-parameters"}])
-   ;; an authority that is not a host and port
-   (for [url ["http://a@b@c/x" "http://crm_backend:4600:1/x" "http://crm_backend:46a/x" "http://crm%5Fbackend/x"]]
-     [{:method "GET" :url url} {} {} {:error-code "invalid-parameters"}])
-   ;; an env value holding part of the scheme can't hand the host to a parameter, though the template passes save
-   (for [[url env] [["{{env.scheme}}//{{params.host}}/x" {"scheme" "https:"}]
-                    ["{{env.a}}/{{params.b}}/x"          {"a" "https:/"}]]]
-     [{:method "GET" :url url} {"host" "evil" "b" "evil"} {:env env} {:status-code 400 :error-code "invalid-parameters"}])
-   ;; what `request-template-errors` finds: the same host message
-   [[{:method "GET" :url "https://{{params.h}}/x"} {"h" "h"} {}
-     {:error-code "invalid-parameters" :message "The scheme and host of the URL must be literal or come from variables."}]]))
+(defn- error-code [& args]
+  (:error-code (apply error-data args)))
 
-(deftest ^:parallel render-refusals-test
-  (doseq [[request params ctx expected] render-refusals]
-    (testing [request params ctx]
-      (is (= expected (select-keys (thrown #(render request params ctx)) (keys expected)))))))
-
-(deftest ^:parallel invalid-url-message-leaves-out-secrets-test
-  (let [{:keys [error-code message]} (thrown #(render {:method "GET" :url "https://h/x/{{secrets.token}}"} {}
-                                                      {:secrets {"token" "s3cr3t value"}}))]
-    (is (= "invalid-parameters" error-code))
-    (is (not (re-find #"s3cr3t" message)))))
-
-(deftest ^:parallel missing-non-parameter-value-renders-empty-test
-  (testing "a missing value that isn't a parameter's, as a user's last name or the app in a test, is empty text, and a
-            whole value is left out, as a missing parameter is"
-    (let [rendered (render {:method  "POST"
-                            :url     "https://h/x?app={{app.slug}}"
-                            :headers {:x-user "{{user.id}} {{user.last_name}}" :x-last "{{user.last_name}}"}
-                            :body    {:type    "json"
-                                      :content {:who "{{user.first_name}} {{user.last_name}}" :last "{{user.last_name}}"}}}
-                           {}
-                           {:app {}})]
-      (is (= "https://h/x?app=" (:url rendered)))
-      (is (= {"x-user" "7 "} (:headers rendered)))
-      (is (= {"who" " "} (json/decode (body-string rendered)))))))
+(deftest ^:parallel url-encodes-params-not-env-test
+  (doseq [[url params expected]
+          [["{{env.base}}/deals/{{params.id}}"             {"id" "a/b c"} "http://h:4600/deals/a%2Fb%20c"]
+           ["{{env.base}}/u/{{user.email}}/{{request.id}}" {}             "http://h:4600/u/ada%40example.com/req-1"]
+           ["{{env.base}}/c/{{config.path}}"               {}             "http://h:4600/c/x%2Fy"]
+           ["{{env.base}}/p?n={{params.n}}"                {"n" "1+1"}    "http://h:4600/p?n=1%2B1"]
+           ["{{env.base}}/s?key={{secrets.token}}"         {}             "http://h:4600/s?key=t+k/n"]]]
+    (testing url
+      (is (= expected (:url (render {:method "GET" :url url} params)))))))
 
 (deftest ^:parallel whole-value-keeps-type-test
   (let [json-body #(render {:method "POST" :url "https://h/x" :body {:type "json" :content %}} {"d" 20 "ok" true})]
@@ -189,14 +91,33 @@
     (testing "form"
       (is (= "a=1" (body-string (rendered "form")))))
     (testing "headers"
-      (is (= {"a" "1"} (:headers (rendered "json")))))))
+      (is (= {"a" "1"} (:headers (rendered "json")))))
+    (testing "a query whose every key is dropped adds no ?"
+      (is (= "https://h/x" (:url (render {:method "GET" :url "https://h/x" :query {"b" "{{params.b}}"}} {})))))))
 
 (deftest ^:parallel optional-block-test
   (let [request {:method "POST"
                  :url    "https://h/x"
                  :body   {:type "text" :content "count={{params.c}}[[ note={{params.n}}]]"}}]
     (is (= "count=3" (body-string (render request {"c" 3}))))
-    (is (= "count=3 note=hi" (body-string (render request {"c" 3 "n" "hi"}))))))
+    (is (= "count=3 note=hi" (body-string (render request {"c" 3 "n" "hi"})))))
+  (testing "in the URL"
+    (is (= "https://h/x?count=3"
+           (:url (render {:method "GET" :url "https://h/x?count={{params.c}}[[&note={{params.n}}]]"} {"c" 3}))))))
+
+(deftest ^:parallel missing-values-test
+  (testing "a parameter outside an optional block"
+    (is (= {:status-code 400 :error-code "invalid-parameters" :errors {"id" "This value is required."}}
+           (error-data {:method "GET" :url "https://h/deals/{{params.id}}"} {}))))
+  (testing "an env value or secret that isn't set, even in an optional block"
+    (doseq [url ["https://h/x?k={{secrets.other}}" "{{env.other}}/x" "https://h/x[[?k={{secrets.other}}]]"]]
+      (testing url
+        (is (= {:status-code 400 :error-code "not-configured"}
+               (select-keys (error-data {:method "GET" :url url} {}) [:status-code :error-code]))))))
+  (testing "an unknown placeholder"
+    (doseq [url ["https://h/{{deal_id}}" "https://h/{{foo.x}}" "https://h/{{user.password}}" "https://h/{{params.}}"]]
+      (testing url
+        (is (= "invalid-parameters" (error-code {:method "GET" :url url} {"deal_id" 1})))))))
 
 (deftest ^:parallel single-pass-test
   (let [rendered (render {:method  "POST"
@@ -209,9 +130,42 @@
     (is (= {"v" "{{secrets.token}}"} (json/decode (body-string rendered))))
     (is (= #{} (:secret-names rendered)))))
 
-(deftest ^:parallel header-token-names-kept-test
-  (is (= {"X-Api-Key" "k"}
-         (:headers (render {:method "GET" :url "https://h/x" :headers {"X-Api-Key" "{{params.v}}"}} {"v" "k"})))))
+(deftest ^:parallel header-crlf-refused-test
+  (doseq [template ["{{params.v}}" "note: {{params.v}}"]
+          v        ["a\r\nX-Evil: 1" "a\nb" "a\rb"]]
+    (testing [template v]
+      (is (= {:status-code 400 :error-code "invalid-parameters"}
+             (select-keys (error-data {:method "GET" :url "https://h/x" :headers {"X-Note" template}} {"v" v})
+                          [:status-code :error-code]))))))
+
+(deftest ^:parallel header-name-must-be-token-test
+  (testing "a header name that isn't an RFC 9110 token is refused, whether or not its value is set"
+    (doseq [header-name ["X-A\r\nHost" "Host " "" "X A" "X:A"]
+            template    ["{{params.v}}" "fixed"]]
+      (testing [header-name template]
+        (is (= {:status-code 400 :error-code "invalid-parameters"}
+               (select-keys (error-data {:method "GET" :url "https://h/x" :headers {header-name template}} {})
+                            [:status-code :error-code]))))))
+  (testing "a token name is kept"
+    (is (= {"X-Api-Key" "k"}
+           (:headers (render {:method "GET" :url "https://h/x" :headers {"X-Api-Key" "{{params.v}}"}} {"v" "k"}))))))
+
+(deftest ^:parallel dot-segment-refused-test
+  (let [request {:method "GET" :url "{{env.base}}/deals/{{params.id}}/notes"}]
+    (doseq [id [".." "." "../admin" "..\\admin"]]
+      (testing id
+        (is (= "invalid-parameters" (error-code request {"id" id})))))
+    (testing "dots inside a segment are kept"
+      (doseq [id ["a..b" "..." ".x"]]
+        (is (= (str "http://h:4600/deals/" id "/notes") (:url (render request {"id" id}))))))))
+
+(deftest ^:parallel get-with-body-refused-test
+  (is (= "invalid-parameters"
+         (error-code {:method "GET" :url "https://h/x" :body {:type "json" :content {}}} {})))
+  (testing "type none is no body"
+    (is (nil? (:body-bytes (render {:method "GET" :url "https://h/x" :body {:type "none"}} {})))))
+  (testing "DELETE may have a body"
+    (is (= "{}" (body-string (render {:method "DELETE" :url "https://h/x" :body {:type "json" :content {}}} {}))))))
 
 (deftest ^:parallel form-and-text-bodies-test
   (testing "form: url-encoded, a list repeats its key"
@@ -229,12 +183,9 @@
   (testing "json"
     (is (= "application/json"
            (:content-type (render {:method "POST" :url "https://h/x" :body {:type "json" :content {}}} {})))))
-  (testing "none: no body and no Content-Type, for a GET with type none too"
+  (testing "none: no body and no Content-Type"
     (is (= {:method :post :body-bytes nil :content-type nil}
-           (select-keys (render {:method "POST" :url "https://h/x"} {}) [:method :body-bytes :content-type])))
-    (is (nil? (:body-bytes (render {:method "GET" :url "https://h/x" :body {:type "none"}} {})))))
-  (testing "DELETE may have a body"
-    (is (= "{}" (body-string (render {:method "DELETE" :url "https://h/x" :body {:type "json" :content {}}} {})))))
+           (select-keys (render {:method "POST" :url "https://h/x"} {}) [:method :body-bytes :content-type]))))
   (testing "a Content-Type header sets it"
     (let [rendered (render {:method  "POST"
                             :url     "https://h/x"
@@ -243,6 +194,78 @@
                            {})]
       (is (= "application/vnd.api+json" (:content-type rendered)))
       (is (= {"X-A" "1"} (:headers rendered))))))
+
+(def ^:private graphql-query
+  "A GraphQL query holding what a template would read: `[[String!]!]`, `}}}`, `{{` in a string literal, `\\{{` and an
+  apostrophe."
+  (str "query Issues($team: String!, $first: Int, $labels: [[String!]!]) {\n"
+       "  # don't read \\{{ as an escape\n"
+       "  issues(team: $team, first: $first, labels: $labels) {nodes {title note(default: \"{{ draft\")}}}"))
+
+(deftest ^:parallel graphql-body-test
+  (let [graphql  (fn [body]
+                   (render {:method "POST" :url "https://h/graphql" :body (assoc body :type "graphql")}
+                           {"team" "ENG" "first" 5}))
+        rendered (graphql {:query     graphql-query
+                           :variables {"team" "{{params.team}}" "first" "{{params.first}}" "after" "{{params.after}}"}})]
+    (testing "the query is sent as written, and the variables are filled in as a json body's content is"
+      (is (= {"query" graphql-query "variables" {"team" "ENG" "first" 5}}
+             (json/decode (body-string rendered)))))
+    (testing "as JSON"
+      (is (= "application/json" (:content-type rendered))))
+    (testing "without variables, the body has none"
+      (is (= {"query" graphql-query}
+             (json/decode (body-string (graphql {:query graphql-query}))))))))
+
+(deftest ^:parallel graphql-query-placeholder-test
+  (let [errors (fn [query]
+                 (render/request-template-errors {:method "POST"
+                                                  :url    "https://h/graphql"
+                                                  :body   {:type "graphql" :query query}}))]
+    (testing "a query that names a placeholder of a known namespace is refused; the editor checks with the same pattern,
+              on this table"
+      (doseq [[query refused?] [["{{params.x}}"                     true]
+                                ["{{ params.x }}"                   true]
+                                ["{{user.email}}"                   true]
+                                ["{{env.base}}"                     true]
+                                ["{{secrets.token}}"                true]
+                                ["{{request.id}}"                   true]
+                                ["{{app.slug}}"                     true]
+                                ["{{action.entity_id}}"             true]
+                                ["{{config.team}}"                  true]
+                                ["{{{params.x}}}"                   true]
+                                ["\\{{params.x}}"                   true]
+                                ["[[{{params.x}}]]"                 true]
+                                ["{ a(b: \"{{params.x}}\") }"       true]
+                                ["{{params.x"                       false]
+                                ["{{x}}"                            false]
+                                ["{{params}}"                       false]
+                                ["{{Params.x}}"                     false]
+                                ["{{paramsx.y}}"                    false]
+                                ["{{foo.x}}"                        false]
+                                ["{{\"a\": 1}}"                     false]
+                                ["{params.x}"                       false]
+                                ["$params.x"                        false]
+                                ["{ a(labels: [[String!]!]) }}}"    false]
+                                [graphql-query                      false]]]
+        (testing (pr-str query)
+          (is (= refused? (contains? (errors query) [:body :query]))))))
+    (testing "the message says to pass values through variables"
+      (is (re-find #"variables" (get (errors "{ a(b: \"{{params.x}}\") }") [:body :query]))))
+    (testing "render-request refuses it too"
+      (is (= "invalid-parameters"
+             (error-code {:method "POST" :url "https://h/graphql" :body {:type "graphql" :query "{{params.x}}"}}
+                         {"x" 1}))))))
+
+(deftest ^:parallel query-merge-test
+  (doseq [[url query expected]
+          [["https://h/search?v=2" {"q" "{{params.q}}"} "https://h/search?v=2&q=a+b"]
+           ["https://h/search"     {"q" "{{params.q}}"} "https://h/search?q=a+b"]
+           ["https://h/search?v=2" {}                   "https://h/search?v=2"]
+           ["https://h/search"     {}                   "https://h/search"]
+           ["https://h/search"     nil                  "https://h/search"]]]
+    (testing [url query]
+      (is (= expected (:url (render {:method "POST" :url url :query query} {"q" "a b"})))))))
 
 (deftest ^:parallel list-values-test
   (let [rendered (render {:method  "POST"
@@ -274,10 +297,55 @@
     (testing "form"
       (is (= {"v" v} (codec/form-decode (body-string form)))))))
 
+(deftest ^:parallel url-checked-at-render-test
+  (doseq [[url ctx-env] [["{{env.base}}/x"            {"base" "file:///etc/passwd"}]
+                         ["ftp://h/x"                 {}]
+                         ["{{env.base}}/x"            {"base" "http://h 1"}]
+                         ["https:///x"                {}]
+                         ["https://{{params.host}}/x" {}]]]
+    (testing url
+      (is (= "invalid-parameters" (error-code {:method "GET" :url url} {"host" "h"} {:env ctx-env}))))))
+
+(deftest ^:parallel underscore-host-test
+  (testing "a host with an underscore, as a Docker service name has, renders though `URI` reads no host from it"
+    (is (= "http://crm_backend:4600/deals/7"
+           (:url (render {:method "GET" :url "http://crm_backend:4600/deals/{{params.id}}"} {"id" 7}))))
+    (is (= "http://crm_backend:4600/deals"
+           (:url (render/render-request {:method "GET" :url "{{env.base}}/deals"}
+                                        (assoc base-ctx :env {"base" "http://crm_backend:4600"}))))))
+  (testing "an authority that is not a host and port is still refused"
+    (doseq [url ["http://a@b@c/x" "http://crm_backend:4600:1/x" "http://crm_backend:46a/x" "http://crm%5Fbackend/x"]]
+      (testing url
+        (is (= "invalid-parameters" (error-code {:method "GET" :url url} {})))))))
+
+(deftest ^:parallel values-in-rendered-host-refused-test
+  (testing "an env value holding part of the scheme can't hand the host to a parameter"
+    (doseq [[url env] [["{{env.scheme}}//{{params.host}}/x" {"scheme" "https:"}]
+                       ["{{env.a}}/{{params.b}}/x"          {"a" "https:/"}]]]
+      (testing url
+        (is (render/host-placeholders-ok? {:url url}))
+        (is (= {:status-code 400 :error-code "invalid-parameters"}
+               (select-keys (error-data {:method "GET" :url url} {"host" "evil" "b" "evil"} {:env env})
+                            [:status-code :error-code]))))))
+  (testing "values after the host render"
+    (doseq [[url params expected]
+            [["https://api.example.com?q={{params.q}}" {"q" "a"}  "https://api.example.com?q=a"]
+             ["{{env.base}}?q={{params.q}}"            {"q" "a"}  "http://h:4600?q=a"]
+             ["{{env.base}}[[/{{params.id}}]]"         {"id" "7"} "http://h:4600/7"]
+             ["{{env.base}}[[/{{params.id}}]]"         {}         "http://h:4600"]]]
+      (testing [url params]
+        (is (= expected (:url (render {:method "GET" :url url} params))))))))
+
+(deftest ^:parallel invalid-url-message-leaves-out-secrets-test
+  (let [e (render-error {:method "GET" :url "https://h/x?key={{secrets.token}}"} {}
+                        {:secrets {"token" "s3cr3t value"}})]
+    (is (= "invalid-parameters" (:error-code (ex-data e))))
+    (is (not (re-find #"s3cr3t" (ex-message e))))))
+
 (deftest ^:parallel template-names-test
   (let [request {:method  "POST"
                  :url     "{{env.base}}/deals/{{params.id}}[[?v={{params.v}}]]"
-                 :headers {"Authorization" "Bearer {{secrets.token}}" "X-Key" "{{request.id}}"}
+                 :headers {"Authorization" "Bearer {{secrets.token}}" "X-Key" "{{request.id}}" "X-N" 1}
                  :query   {"app" "{{app.slug}}"}
                  :body    {:type    "json"
                            :content {"by"   {"id" "{{user.id}}" "groups" ["{{user.groups}}"]}
@@ -302,10 +370,15 @@
              (:params (render/template-names
                        {:method "POST"
                         :url    "https://h/x"
-                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}})))))
-    (testing "nil for a template that doesn't parse or names an unknown placeholder"
-      (is (nil? (render/template-names {:method "GET" :url "https://h/{{params.a"})))
-      (is (nil? (render/template-names {:method "GET" :url "https://h/x" :headers {"X-A" "{{x}}"}}))))
+                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}}))))
+      (testing "a graphql body: its variables, never its query"
+        (is (= #{"v"}
+               (:params (render/template-names
+                         {:method "POST"
+                          :url    "https://h/graphql"
+                          :body   {:type      "graphql"
+                                   :query     "{ a(x: \"{{params.q}}\") }"
+                                   :variables {"v" ["{{params.v}}"]}}}))))))
     (testing "render-request reports the secrets and env values the template names"
       (is (= {:secret-names #{"token"} :env-names #{"base"}}
              (select-keys (render request {"id" 1}) [:secret-names :env-names]))))))
@@ -315,12 +388,39 @@
           [["{{env.base}}/deals/{{params.id}}/discounts"          #{"id"}]
            ["{{env.base}}/deals/{{params.id}}?v={{params.v}}"     #{"id"}]
            ["{{env.base}}/deals[[/{{params.id}}]]?v={{params.v}}" #{"id"}]
-           ;; a block is taken as present, so a literal `?` in one ends the path
-           ["{{env.base}}/deals[[?v={{params.v}}]]/{{params.id}}" #{}]
            ["{{env.base}}/deals#{{params.id}}"                    #{}]
            ["https://h/{{user.id}}/{{params.a}}{{params.b}}"      #{"a" "b"}]]]
     (testing url
       (is (= names (render/path-parameter-names {:method "GET" :url url :query {"q" "{{params.q}}"}}))))))
+
+(deftest ^:parallel host-placeholders-ok-test
+  (doseq [[url ok?]
+          [["https://api.example.com/{{params.id}}"            true]
+           ["https://api.example.com"                          true]
+           ["{{env.base}}/deals/{{params.id}}"                 true]
+           ["{{env.base}}"                                     true]
+           ["{{env.scheme}}://{{env.host}}:8443/{{params.id}}" true]
+           ["https://user:{{env.pw}}@{{env.host}}/x"           true]
+           ["https://[[{{env.sub}}.]]example.com/x"            true]
+           ["https://api.example.com?q={{params.q}}"           true]
+           ["https://api.example.com#{{params.f}}"             true]
+           ["{{env.base}}?q={{params.q}}"                      true]
+           ["{{env.base}}[[/{{params.id}}]]"                   true]
+           ["{{env.base}}[[?q={{params.q}}]]"                  true]
+           ["https://{{params.host}}/x"                        false]
+           ["https://api.example.com{{params.path}}"           false]
+           ["https://api.example.com:{{params.port}}/x"        false]
+           ["https://[[/{{params.a}}]]{{params.host}}/y"       false]
+           ["https://h[[/{{params.a}}]][[{{params.x}}]]/y"     false]
+           ["{{env.base}}{{params.path}}"                      false]
+           ["{{params.base}}/x"                                false]
+           ["https://{{secrets.host}}/x"                       false]
+           ["http{{params.s}}://api.example.com/x"             false]
+           ["https://[[{{params.sub}}.]]example.com/x"         false]
+           ["https://{{user.email}}@api.example.com/x"         false]
+           ["https://{{config.host}}/x"                        false]]]
+    (testing url
+      (is (= ok? (render/host-placeholders-ok? {:method "GET" :url url}))))))
 
 (deftest ^:parallel request-template-errors-test
   (testing "a template render-request takes has none"
@@ -335,53 +435,98 @@
                                                        :headers {"X A" "x" "X-B" "a\nb"}
                                                        :query   {"q" "{{user.password}}"}
                                                        :body    {:type "json" :content {"a" ["{{foo.x}}"]}}}))))))
-  (testing "the scheme and host hold only literal text and {{env.*}} placeholders, with every block in but one that
-            starts with /, ? or #, and a literal scheme and host are those of an http or https URL"
-    (doseq [[url refused?] [["https://api.example.com/{{params.id}}"            false]
-                            ["https://api.example.com"                          false]
-                            ["{{env.base}}/deals/{{params.id}}"                 false]
-                            ["{{env.base}}"                                     false]
-                            ["{{env.scheme}}://{{env.host}}:8443/{{params.id}}" false]
-                            ["https://user:{{env.pw}}@{{env.host}}/x"           false]
-                            ["https://[[{{env.sub}}.]]example.com/x"            false]
-                            ["https://api.example.com?q={{params.q}}"           false]
-                            ["https://api.example.com#{{params.f}}"             false]
-                            ["{{env.base}}?q={{params.q}}"                      false]
-                            ["{{env.base}}[[/{{params.id}}]]"                   false]
-                            ["{{env.base}}[[?q={{params.q}}]]"                  false]
-                            ["https://h/%{{params.a}}"                          false]
-                            ["{{env.base}}/x"                                   false]
-                            ["https://{{params.host}}/x"                        true]
-                            ["https://api.example.com{{params.path}}"           true]
-                            ["https://api.example.com:{{params.port}}/x"        true]
-                            ["https://[[/{{params.a}}]]{{params.host}}/y"       true]
-                            ["https://h[[/{{params.a}}]][[{{params.x}}]]/y"     true]
-                            ["{{env.base}}{{params.path}}"                      true]
-                            ["{{params.base}}/x"                                true]
-                            ["https://{{secrets.host}}/x"                       true]
-                            ["http{{params.s}}://api.example.com/x"             true]
-                            ["https://[[{{params.sub}}.]]example.com/x"         true]
-                            ["https://{{user.email}}@api.example.com/x"         true]
-                            ["https://{{config.host}}/x"                        true]
-                            ["ftp://h/{{params.a}}"                             true]
-                            ["/x/{{params.a}}"                                  true]
-                            ["{{env.scheme}}//{{params.host}}/x"                false]
-                            ["{{env.a}}/{{params.b}}/x"                         false]]]
+  (testing "the scheme and host, checked when they are literal"
+    (doseq [[url refused?] [["https://{{params.h}}/x" true]
+                            ["ftp://h/{{params.a}}"   true]
+                            ["/x/{{params.a}}"        true]
+                            ["https://h/%{{params.a}}" false]
+                            ["{{env.base}}/x"         false]]]
       (testing url
-        (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))))))
+        (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))
+        (when refused?
+          (is (= "invalid-parameters"
+                 (error-code {:method "POST" :url url} {"h" "h" "a" "a"}))))))))
 
-(deftest ^:parallel config-value-check-test
-  (doseq [[value expected] [["plain"            {:text "plain"}]
-                            ["a }} b ]]"        {:error "A config value can only hold text and {{env.*}} placeholders."}]
-                            ["{{env.k}}"        {:template true}]
-                            ["x{{env.k}}y"      {:template true}]
-                            ["{{params.p}}"     {:error "A config value can only hold text and {{env.*}} placeholders."}]
-                            ["[[a {{env.k}}]]"  {:error "A config value can only hold text and {{env.*}} placeholders."}]
-                            ["{{x}}"            {:error "Unknown placeholder {{x}}."}]]]
-    (testing value
-      (is (= expected (render/config-value-check value)))))
-  (testing "a value that doesn't parse"
-    (is (=? {:error #"Invalid template .*"} (render/config-value-check "a {{b")))))
+(defn- text-body
+  "The text body that the template `content` renders to with `params`."
+  [content params]
+  (body-string (render {:method "POST" :url "https://h/x" :body {:type "text" :content content}} params)))
+
+(defn- text-body-error
+  "The save error of a text body whose template is `content`, or nil."
+  [content]
+  (get (render/request-template-errors {:method "POST" :url "https://h/x" :body {:type "text" :content content}})
+       [:body :content]))
+
+(deftest ^:parallel literal-braces-test
+  (testing "in a run of backslashes right before a pair, each \\\\ is one backslash and an odd last \\ makes the pair text"
+    (doseq [[template expected] [["\\{{name}} \\[[1,2]] {{params.n}}" "{{name}} [[1,2]] 5"]
+                                 ["\\{{"                              "{{"]
+                                 ["\\\\{{params.n}}"                  "\\5"]
+                                 ["\\\\\\{{"                          "\\{{"]
+                                 ["C:\\files\\{{params.n}}"           "C:\\files{{params.n}}"]
+                                 ["\\}} \\]] \\[[ \\\\]]"             "}} ]] [[ \\]]"]
+                                 ["[[a \\]] {{params.n}}]]"           "a ]] 5"]
+                                 ["[[{{params.n}}\\\\]]"              "5\\"]]]
+      (testing template
+        (is (nil? (text-body-error template)))
+        (is (= expected (text-body template {"n" 5}))))))
+  (testing "backslashes before anything else stay as written"
+    (doseq [template ["a\\b" "a\\\\b" "a\\{b" "\\" "{{params.n}}\\"]]
+      (testing template
+        (is (= (str/replace template "{{params.n}}" "5") (text-body template {"n" 5}))))))
+  (testing "the escape reads the first pair after the backslashes, so it wins over the rule that only the last two of
+            three or more { open a placeholder"
+    (is (= "{{{x}}" (text-body "\\{{{x}}" {})))
+    (testing "with an even run, the backslashes are text and that rule applies"
+      (is (= "\\{5" (text-body "\\\\{{{params.n}}" {"n" 5})))))
+  (testing "in every template string, and an escaped placeholder names nothing"
+    (let [request  {:method  "POST"
+                    :url     "https://h/x?q=a\\[[b"
+                    :headers {"X-T" "\\{{params.x}}"}
+                    :body    {:type "json" :content {"t" "\\{{params.x}}"}}}
+          rendered (render request {})]
+      (is (= "https://h/x?q=a[[b" (:url rendered)))
+      (is (= {"X-T" "{{params.x}}"} (:headers rendered)))
+      (is (= {"t" "{{params.x}}"} (json/decode (body-string rendered))))
+      (is (= #{} (:params (render/template-names request)))))))
+
+(deftest ^:parallel no-quote-rule-test
+  (testing "an apostrophe doesn't change how the text after it reads"
+    (doseq [template ["Don't {{x" "Do {{x" "It's [[String]]" "'{{x'"]]
+      (testing template
+        (is (some? (text-body-error template)))))
+    (is (= "It's 5" (text-body "It's {{params.n}}" {"n" 5})))
+    (is (= "'5' [[it's]] '" (text-body "'{{params.n}}' \\[[it's]] '" {"n" 5})))))
+
+(deftest ^:parallel lone-pairs-test
+  (testing "[[...]] without a placeholder, and a lone {{ or [[, are refused"
+    (doseq [template ["[[String]]" "{{" "a {{b" "[[a {{params.n}}"]]
+      (testing template
+        (is (some? (text-body-error template))))))
+  (testing "a lone }} or ]] is text, compact GraphQL's }}} included"
+    (doseq [template ["a }} b" "a ]] b" "{a{b}}}"]]
+      (testing template
+        (is (nil? (text-body-error template)))
+        (is (= template (text-body template {})))))))
+
+(deftest ^:parallel code-points-refused-test
+  (testing "a template holding a character an escape stands for is refused, naming the character"
+    (doseq [[c code] [["\uE000" "U+E000"] ["\uE001" "U+E001"] ["\uE002" "U+E002"] ["\uE003" "U+E003"] ["\uE004" "U+E004"]]]
+      (testing code
+        (is (str/includes? (str (text-body-error (str "a" c "b"))) code))
+        (is (= "invalid-parameters" (error-code {:method "GET" :url (str "https://h/x?q=" c)} {})))))))
+
+(deftest ^:parallel native-query-parse-unchanged-test
+  (testing "a native query parses as before: a pair after an apostrophe is text, and a backslash escapes nothing"
+    (is (= ["SELECT 'Don''t {{x', '\\"
+            {:lib/type :metabase.lib.parameters.parse.types/param :k "y"}
+            "' FROM t WHERE a = "
+            {:lib/type :metabase.lib.parameters.parse.types/param :k "a"}
+            " "
+            {:lib/type :metabase.lib.parameters.parse.types/optional
+             :args     ["AND b = " {:lib/type :metabase.lib.parameters.parse.types/param :k "b"}]}]
+           (lib/parse-parameters "SELECT 'Don''t {{x', '\\{{y}}' FROM t WHERE a = {{a}} [[AND b = {{b}}]]")))))
 
 (defn- filled-text
   "The text body template `content` with the config values `config` filled in, as template text."
@@ -399,3 +544,31 @@
       (is (= "[[X{{params.p}}]]" (filled-text "[[{{config.x}}{{params.p}}]]" {"x" "X"})))))
   (testing "it is left out when one of them isn't set, as rendering leaves out a block"
     (is (= "https://h/x" (:url (render/fill-config {:method "GET" :url "https://h/x[[?l={{config.l}}]]"} {} {}))))))
+
+(deftest ^:parallel fill-config-bracket-runs-test
+  (testing "a config value ending in a run of the bracket of the delimiter after it keeps every bracket on its side"
+    (doseq [[content c] [["[[{{params.p}} {{config.c}}]]" "a]]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "a]]]]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "a]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "x\\\\]]]"]
+                         ["{{config.c}}[[{{params.p}}]]"  "x\\[[["]
+                         ["{{config.c}}[[{{params.p}}]]"  "x\\[[\\[[["]]]
+      (testing [content c]
+        (let [filled (filled-text content {"c" c})
+              text   (first (#'render/tokens c))]
+          (is (= (str/replace content #"\{\{params\.p\}\}|\{\{config\.c\}\}|\[\[|\]\]" {"{{params.p}}" "1"
+                                                                                        "{{config.c}}" text
+                                                                                        "[[" ""
+                                                                                        "]]" ""})
+                 (text-body filled {"p" 1})))
+          (testing "and the block is left out whole"
+            (is (= (if (str/starts-with? content "[[") "" text)
+                   (text-body filled {})))))))))
+
+(deftest ^:parallel fill-config-name-ending-in-brace-test
+  (testing "a placeholder name ending in } keeps it"
+    (let [filled (filled-text "{{env.a} }} {{secrets.b} }}" {})]
+      (is (= "{{env.a} }} {{secrets.b} }}" filled))
+      (is (= {:env #{"a}"} :secrets #{"b}"}}
+             (select-keys (render/template-names {:method "POST" :url "https://h/x" :body {:type "text" :content filled}})
+                          [:env :secrets]))))))

@@ -1,19 +1,32 @@
 (ns metabase-enterprise.http-request.response
   "An upstream response turned into the declared `result` fields, or into a normalized error."
   (:require
-   [buddy.core.codecs :as codecs]
    [clojure.string :as str]
    [metabase-enterprise.http-request.mask :as mask]
    [metabase-enterprise.http-request.path :as path]
-   [metabase-enterprise.http-request.send :as send]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json])
+  (:import
+   (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private max-message-length 1000)
 (def ^:private max-text-body-length 500)
+
+(defn- failure
+  ([status-code error-code message upstream-status]
+   (failure status-code error-code message upstream-status nil))
+  ([status-code error-code message upstream-status more]
+   (ex-info message (cond-> (merge {:status-code status-code :error-code error-code} more)
+                      upstream-status (assoc :upstream-status upstream-status)))))
+
+(defn- get-key
+  "`k` in the map `m`, whether it is a keyword or a string there."
+  [m k]
+  (let [v (get m (keyword k))]
+    (if (nil? v) (get m k) v)))
 
 (defn- get-path
   "Walk `ks` through decoded JSON: strings into objects, integers into lists, nil when a step finds nothing."
@@ -25,10 +38,13 @@
               :else                             (reduced nil)))
           body ks))
 
+(defn- body-string ^String [^bytes body-bytes]
+  (String. body-bytes StandardCharsets/UTF_8))
+
 (defn- decode-body
   "The decoded JSON body, or `::not-json`."
   [^bytes body-bytes]
-  (let [s (codecs/bytes->str body-bytes)]
+  (let [s (body-string body-bytes)]
     (if (str/blank? s)
       ::not-json
       (try
@@ -54,14 +70,48 @@
                       (let [v (get-path body ks)]
                         (when (and (string? v) (not (str/blank? v))) v))))
         text      (when (some-> (content-type headers) u/lower-case-en (str/starts-with? "text/plain"))
-                    (let [s (str/trim (codecs/bytes->str body-bytes))]
+                    (let [s (str/trim (body-string body-bytes))]
                       (when (and (seq s) (<= (count s) max-text-body-length)) s)))]
     (or from-path text fallback)))
+
+(defn- json-value
+  "`v`, a value of decoded JSON or of a stored definition, in the form two JSON values compare in: keys and keywords as
+  strings, numbers as BigDecimals, which `=` compares by value."
+  [v]
+  (cond
+    (map? v)        (into {} (map (fn [[k x]] [(u/qualified-name k) (json-value x)])) v)
+    (sequential? v) (mapv json-value v)
+    (keyword? v)    (u/qualified-name v)
+    (number? v)     (bigdec v)
+    :else           v))
+
+(defn- empty-value? [v]
+  (or (nil? v) (false? v) (= "" v) (and (coll? v) (empty? v))))
+
+(defn- condition-matches?
+  "Whether `body`, decoded JSON, matches the `failure_when` `condition`."
+  [condition body]
+  (when-let [ks (path/parse-path (get-key condition "path"))]
+    (let [v      (get-path body ks)
+          equals (get-key condition "equals")]
+      (cond
+        (true? (get-key condition "absent")) (nil? v)
+        (some? equals)                       (= (json-value equals) (json-value v))
+        :else                                (not (empty-value? v))))))
+
+(defn- matched-condition
+  "`{:index :path}` of the first of `conditions` that `body` matches, or nil. A body that isn't JSON matches none."
+  [conditions body]
+  (when-not (= ::not-json body)
+    (first (keep-indexed (fn [i condition]
+                           (when (condition-matches? condition body)
+                             {:index i :path (get-key condition "path")}))
+                         conditions))))
 
 (defn- result-path
   "The key vector `result-name` is read from, given its `result` spec entry."
   [result-name field-spec]
-  (let [p (when (map? field-spec) (:path field-spec))]
+  (let [p (when (map? field-spec) (get-key field-spec "path"))]
     (if (some? p)
       (path/parse-path p)
       [(name result-name)])))
@@ -74,33 +124,62 @@
                           result)]
     (mask/mask fields secret-values)))
 
+(defn effective-response
+  "`response-spec`, the `response` of an HTTP action whose `request` is `request-template`, with the defaults of its
+  body, each on its own: with a `graphql` body, `failure_when [{path: errors}]` when `response-spec` has no
+  `failure_when`, and `error_message errors[0].message` when it has no `error_message`. A GraphQL service answers a
+  query that failed, in whole or in part, with a success status and `errors`, which it leaves out when there are none.
+  An own `failure_when`, `[]` included, replaces the default rather than adding to it. Any other `response-spec` is
+  returned as it is."
+  [request-template response-spec]
+  (if (= "graphql" (some-> (get-in request-template [:body :type]) u/qualified-name))
+    (cond-> (or response-spec {})
+      (not (contains? response-spec :failure_when))  (assoc :failure_when [{:path "errors"}])
+      (not (contains? response-spec :error_message)) (assoc :error_message "errors[0].message"))
+    response-spec))
+
 (defn map-response
-  "`{:result}`, the fields `response-spec` declares read from the upstream `response`, those not found left out, or an
-  error with `:upstream-status` when it failed. Secrets are masked in the message and the result."
+  "The `result` map of a successful upstream `response`, `{:status :headers :body-bytes :truncated?}`, or an `ex-info`
+  with `{:status-code :error-code :upstream-status?}` when it failed.
+
+  `response-spec` has `success_status` (a vector of integers; nil means 200-299), `error_message` (a response path),
+  `failure_when` (conditions, as [[metabase.http-request.schema/failure-condition]] describes them) and `result` (a map
+  of name to a type, or to `{:path :type}`). Its keys, and the keys of a condition's or a `result` field's map, may be
+  keywords or strings. A success status whose JSON body matches a condition is a 400 `upstream-rejected` whose
+  `:failure-condition` is the first match's `{:index :path}`. Only the declared fields are returned, and a field that
+  is not found is left out. Secrets are masked in the message and in the result values."
   [response-spec {:keys [status truncated?] :as response} secret-values]
   (when truncated?
-    (throw (send/error 502 "upstream-response-too-large"
-                       (clean-message (tru "The request failed with status {0}" status) secret-values)
-                       :upstream-status status)))
-  (let [{success-status :success_status error-message :error_message :keys [result]}
-        response-spec
-
-        success? (if (seq success-status)
-                   (boolean (some #{status} success-status))
-                   (<= 200 status 299))
-        body     (when (or (not success?) (seq result))
-                   (decode-body (:body-bytes response)))]
+    (throw (failure 502 "upstream-response-too-large"
+                    (clean-message (tru "The request failed with status {0}" status) secret-values)
+                    status)))
+  (let [success-status (get-key response-spec "success_status")
+        success?       (if (seq success-status)
+                         (boolean (some #{status} success-status))
+                         (<= 200 status 299))
+        error-message  (get-key response-spec "error_message")
+        conditions     (get-key response-spec "failure_when")
+        result         (get-key response-spec "result")
+        body           (when (or (not success?) (seq conditions) (seq result))
+                         (decode-body (:body-bytes response)))]
     (if success?
-      (cond
-        (empty? result)      {:result {}}
-        (= ::not-json body)  (throw (send/error 502 "upstream-invalid-response"
-                                                (clean-message (tru "The request failed with status {0}" status)
-                                                               secret-values)
-                                                :upstream-status status))
-        :else                {:result (project result body secret-values)})
-      (let [message (clean-message (upstream-message response error-message body
-                                                     (tru "The request failed with status {0}" status))
-                                   secret-values)]
-        (throw (if (>= status 500)
-                 (send/error 502 "upstream-unavailable" message :upstream-status status)
-                 (send/error 400 "upstream-rejected" message :upstream-status status)))))))
+      (if-let [matched (matched-condition conditions body)]
+        (throw (failure 400 "upstream-rejected"
+                        (clean-message (upstream-message response error-message body
+                                                         (tru "The service reported an error."))
+                                       secret-values)
+                        status
+                        {:failure-condition matched}))
+        (cond
+          (empty? result)      {:result {}}
+          (= ::not-json body)  (throw (failure 502 "upstream-invalid-response"
+                                               (clean-message (tru "The request failed with status {0}" status)
+                                                              secret-values)
+                                               status))
+          :else                {:result (project result body secret-values)}))
+      (throw (failure (if (>= status 500) 502 400)
+                      (if (>= status 500) "upstream-unavailable" "upstream-rejected")
+                      (clean-message (upstream-message response error-message body
+                                                       (tru "The request failed with status {0}" status))
+                                     secret-values)
+                      status)))))
