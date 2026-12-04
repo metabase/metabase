@@ -78,6 +78,91 @@
     (is (= {:result {:a "***"}}
            (response/map-response {:result {:a :string}} (resp 200 {:a "s3cr3t"}) ["s3cr3t"])))))
 
+(deftest failure-when-bare-test
+  (let [spec {:error_message "errors[0].message" :failure_when [{:path "errors"}]}]
+    (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 200 :message "m"
+            :failure-condition {:index 0 :path "errors"}}
+           (failure spec (resp 200 {:errors [{:message "m"}]}) [])))
+    (testing "an empty value, or none, doesn't match"
+      (doseq [v [[] nil false "" {}]]
+        (testing (pr-str v)
+          (is (= {:result {}} (response/map-response spec (resp 200 {:errors v}) [])))))
+      (is (= {:result {}} (response/map-response spec (resp 200 {:data {}}) []))))
+    (testing "0 is a value"
+      (is (=? {:error-code "upstream-rejected" :failure-condition {:index 0}}
+              (failure spec (resp 200 {:errors 0}) [])))))
+  (testing "the first condition that matches is named, with the path as written"
+    (is (=? {:failure-condition {:index 1 :path "data['x.y']"}}
+            (failure {:failure_when [{:path "errors"} {:path "data['x.y']"}]} (resp 200 {:data {"x.y" 1}}) []))))
+  (testing "string keys"
+    (is (=? {:failure-condition {:index 0 :path "errors"}}
+            (failure {"failure_when" [{"path" "errors"}]} (resp 200 {:errors ["e"]}) []))))
+  (testing "an empty list has no conditions"
+    (is (= {:result {}} (response/map-response {:failure_when []} (resp 200 {:errors ["e"]}) [])))))
+
+(deftest failure-when-equals-test
+  (let [spec {:error_message "error" :failure_when [{:path "ok" :equals false}]}]
+    (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 200 :message "channel_not_found"
+            :failure-condition {:index 0 :path "ok"}}
+           (failure spec (resp 200 {:ok false :error "channel_not_found"}) [])))
+    (testing "the message is masked"
+      (is (= "bad ***" (:message (failure spec (resp 200 {:ok false :error "bad s3cr3t"}) ["s3cr3t"])))))
+    (testing "another value, or none, doesn't match"
+      (doseq [body [{:ok true} {} {:ok "false"} {:ok nil}]]
+        (testing (pr-str body)
+          (is (= {:result {}} (response/map-response spec (resp 200 body) [])))))))
+  (testing "values compare as JSON: a stored object's keywordized keys as strings, numbers by value"
+    (is (=? {:failure-condition {:index 0 :path "a"}}
+            (failure {:failure_when [{:path "a" :equals {:b 1}}]} (resp 200 "{\"a\":{\"b\":1}}") [])))
+    (is (=? {:failure-condition {:index 0 :path "n"}}
+            (failure {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":1.0}") [])))
+    (is (=? {:failure-condition {:index 0 :path "a"}}
+            (failure {:failure_when [{:path "a" :equals [1 {:b "x"}]}]} (resp 200 "{\"a\":[1.0,{\"b\":\"x\"}]}") [])))
+    (is (= {:result {}}
+           (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":\"1\"}") [])))))
+
+(deftest failure-when-absent-test
+  (let [spec {:failure_when [{:path "data" :absent true}]}]
+    (doseq [body [{} {:data nil}]]
+      (testing (pr-str body)
+        (is (=? {:status-code 400 :error-code "upstream-rejected" :upstream-status 200
+                 :failure-condition {:index 0 :path "data"}}
+                (failure spec (resp 200 body) [])))))
+    (is (= {:result {}} (response/map-response spec (resp 200 {:data {}}) []))))
+  (is (=? {:failure-condition {:index 0 :path "data.projects"}}
+          (failure {:failure_when [{:path "data.projects" :absent true}]} (resp 200 {:data {:projects nil}}) []))))
+
+(deftest failure-when-default-message-test
+  (let [spec {:failure_when [{:path "ok" :equals false}]}]
+    (testing "a match with no error_message, in a JSON body"
+      (is (= "The service reported an error."
+             (:message (failure spec (resp 200 {:ok false}) [])))))
+    (testing "a short text body still comes first"
+      (is (= "{\"ok\":false}"
+             (:message (failure spec (resp 200 "{\"ok\":false}" :headers {"Content-Type" "text/plain"}) [])))))))
+
+(deftest failure-when-success-only-test
+  (testing "a status that isn't a success is the plain rejection, which no condition names"
+    (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 422 :message "invalid_auth"}
+           (failure {:error_message "error" :failure_when [{:path "ok" :equals false}]}
+                    (resp 422 {:ok false :error "invalid_auth"})
+                    [])))))
+
+(deftest failure-when-body-test
+  (let [spec {:failure_when [{:path "data" :absent true}]}]
+    (testing "conditions read the body without result fields"
+      (is (=? {:failure-condition {:index 0}} (failure spec (resp 200 {}) []))))
+    (testing "a body that isn't JSON matches nothing"
+      (is (= {:result {}} (response/map-response spec (resp 204 "") [])))
+      (is (= {:result {}}
+             (response/map-response spec (resp 200 "<html>" :headers {"Content-Type" "text/html"}) []))))
+    (testing "with result fields it is still an invalid response"
+      (is (= {:status-code 502 :error-code "upstream-invalid-response" :upstream-status 200
+              :message "The request failed with status 200"}
+             (failure (assoc spec :result {:a :string})
+                      (resp 200 "<html>" :headers {"Content-Type" "text/html"})
+                      []))))))
+
 (deftest ^:parallel secret-with-control-characters-test
   (let [secret "line1\nline2\tend"]
     (testing "echoed raw in a JSON error message"

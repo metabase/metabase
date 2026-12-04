@@ -256,16 +256,19 @@
 (defn- config-value-message
   "What is wrong with `value`, nil meaning none, as the value of the template's config `entry`, or nil: missing though
   required, holding more than text and `{{env.*}}` placeholders, holding placeholders in an entry that isn't a string,
-  or refused as a value of the entry's type."
+  or refused as a value of the entry's type. A string without placeholders is checked as the text it stands for, its
+  escapes read."
   [{:keys [required] entry-type :type :as entry} value]
   (if (nil? value)
     (when required
       (tru "This config entry needs a value."))
     (or (http-request/config-value-error value)
-        (if (and (string? value) (str/includes? value "{{"))
-          (when-not (= "string" (u/qualified-name entry-type))
-            (tru "Only a string config entry can hold {0} placeholders." "{{env.*}}"))
-          (value-error entry value)))))
+        (if-not (string? value)
+          (value-error entry value)
+          (if-some [text (http-request/literal-text value)]
+            (value-error entry text)
+            (when-not (= "string" (u/qualified-name entry-type))
+              (tru "Only a string config entry can hold {0} placeholders." "{{env.*}}")))))))
 
 (defn- config-errors
   "The errors of `config`, a template action's config values by slug, against `entries`, the template's config, by the
@@ -354,18 +357,26 @@
                                      [env-name default]))))
                          env-slots)}))
 
+(defn- with-response-defaults
+  "`definition`, an `http_action` definition, with the response [[http-request/effective-response]] gives it."
+  [{:keys [request response] :as definition}]
+  (if-let [response (http-request/effective-response request response)]
+    (assoc definition :response response)
+    definition))
+
 (defn- resolution
   "What the HTTP action `action` resolves to: `{:definition :env-defaults}`, as [[resolve-template]] says, for an
   `http_action` its own definition and no defaults; `{:invalid-definition errors}`, by the key of their path, for an
   `http_action` whose definition [[validate!]] would refuse, which an import without the data apps feature stores
   unchecked; `{:unknown-template template-ref}` for a template action whose template is unknown; or
   `{:errors errors}`, by the key of their path, for one whose definition doesn't narrow its template or doesn't resolve
-  to a definition an `http_action` may have."
+  to a definition an `http_action` may have. The definition's response has the defaults of its body, as
+  [[http-request/effective-response]] says."
   [{definition :http_action_provider :as action}]
   (if (= :http_action (keyword (:type action)))
     (if-let [errors (not-empty (definition-errors [:http_action] (:http_action action)))]
       {:invalid-definition errors}
-      {:definition (:http_action action) :env-defaults {}})
+      {:definition (with-response-defaults (:http_action action)) :env-defaults {}})
     (let [template-ref (:template definition)
           template     (when (string? template-ref) (providers/template template-ref))]
       (if-not template
@@ -377,7 +388,7 @@
               (let [resolved (resolve-template definition provider template)]
                 (if-let [errors (not-empty (definition-errors [:http_action_provider] (:definition resolved)))]
                   {:errors errors}
-                  resolved))
+                  (update resolved :definition with-response-defaults)))
               (catch ExceptionInfo e
                 {:errors {:http_action_provider.config (ex-message e)}}))))))))
 
@@ -533,8 +544,9 @@
 
 (defn resolve-definition
   "The effective `http_action` definition of the HTTP `action`, which running it, testing it and a data app's schema
-  read: an `http_action`'s own, or the one a template action's template resolves to. Throws a 400 `not-configured` for
-  a template action whose template is unknown or doesn't resolve to a valid definition."
+  read: an `http_action`'s own, or the one a template action's template resolves to, its response with the defaults of
+  its body. Throws a 400 `not-configured` for a template action whose template is unknown or doesn't resolve to a valid
+  definition."
   [action]
   (:definition (resolve! action)))
 
@@ -724,8 +736,9 @@
 (mu/defn test-http-action! :- ::http-actions.schema/http-action.test-run
   "Run the HTTP `action`, saved or a draft without an `:id`, with `request-parameters`, and show what happened on the
   wire: the request as sent, the raw response when one arrived, and the `result` fields, or the `error`, `{message,
-  error-code}`, when the request failed once rendered. Every value of a secret it uses, and the identity it sends, is
-  masked.
+  error-code, failure-condition?}`, when the request failed once rendered, `failure-condition` being the `{index path}`
+  of the response's `failure_when` condition that a success status matched. Every value of a secret it uses, and the
+  identity it sends, is masked.
 
   It backs the test of an action in its editor, which needs the upstream's real status, headers and body to write the
   response paths. [[execute!]], and [[metabase.actions.execution/execute-action!]] above it, return only the result,
@@ -750,7 +763,9 @@
                   {:result (execute-traced! action request-parameters opts trace)}
                   (catch ExceptionInfo e
                     (if (and (:rendered @trace) (:error-code (ex-data e)))
-                      {:error (select-keys (ex-data e) [:message :error-code])}
+                      ;; the condition is only on the cause, as [[client-error]] keeps only what an app gets
+                      {:error (merge (select-keys (ex-data e) [:message :error-code])
+                                     (select-keys (ex-data (ex-cause e)) [:failure-condition]))}
                       (throw e))))]
     (traced-run @trace outcome)))
 

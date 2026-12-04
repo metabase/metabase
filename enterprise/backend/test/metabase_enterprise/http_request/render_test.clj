@@ -1,7 +1,9 @@
 (ns metabase-enterprise.http-request.render-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-request.render :as render]
+   [metabase.lib.core :as lib]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
@@ -193,6 +195,68 @@
       (is (= "application/vnd.api+json" (:content-type rendered)))
       (is (= {"X-A" "1"} (:headers rendered))))))
 
+(def ^:private graphql-query
+  "A GraphQL query holding what a template would read: `[[String!]!]`, `}}}`, `{{` in a string literal, `\\{{` and an
+  apostrophe."
+  (str "query Issues($team: String!, $first: Int, $labels: [[String!]!]) {\n"
+       "  # don't read \\{{ as an escape\n"
+       "  issues(team: $team, first: $first, labels: $labels) {nodes {title note(default: \"{{ draft\")}}}"))
+
+(deftest ^:parallel graphql-body-test
+  (let [graphql  (fn [body]
+                   (render {:method "POST" :url "https://h/graphql" :body (assoc body :type "graphql")}
+                           {"team" "ENG" "first" 5}))
+        rendered (graphql {:query     graphql-query
+                           :variables {"team" "{{params.team}}" "first" "{{params.first}}" "after" "{{params.after}}"}})]
+    (testing "the query is sent as written, and the variables are filled in as a json body's content is"
+      (is (= {"query" graphql-query "variables" {"team" "ENG" "first" 5}}
+             (json/decode (body-string rendered)))))
+    (testing "as JSON"
+      (is (= "application/json" (:content-type rendered))))
+    (testing "without variables, the body has none"
+      (is (= {"query" graphql-query}
+             (json/decode (body-string (graphql {:query graphql-query}))))))))
+
+(deftest ^:parallel graphql-query-placeholder-test
+  (let [errors (fn [query]
+                 (render/request-template-errors {:method "POST"
+                                                  :url    "https://h/graphql"
+                                                  :body   {:type "graphql" :query query}}))]
+    (testing "a query that names a placeholder of a known namespace is refused; the editor checks with the same pattern,
+              on this table"
+      (doseq [[query refused?] [["{{params.x}}"                     true]
+                                ["{{ params.x }}"                   true]
+                                ["{{user.email}}"                   true]
+                                ["{{env.base}}"                     true]
+                                ["{{secrets.token}}"                true]
+                                ["{{request.id}}"                   true]
+                                ["{{app.slug}}"                     true]
+                                ["{{action.entity_id}}"             true]
+                                ["{{config.team}}"                  true]
+                                ["{{{params.x}}}"                   true]
+                                ["\\{{params.x}}"                   true]
+                                ["[[{{params.x}}]]"                 true]
+                                ["{ a(b: \"{{params.x}}\") }"       true]
+                                ["{{params.x"                       false]
+                                ["{{x}}"                            false]
+                                ["{{params}}"                       false]
+                                ["{{Params.x}}"                     false]
+                                ["{{paramsx.y}}"                    false]
+                                ["{{foo.x}}"                        false]
+                                ["{{\"a\": 1}}"                     false]
+                                ["{params.x}"                       false]
+                                ["$params.x"                        false]
+                                ["{ a(labels: [[String!]!]) }}}"    false]
+                                [graphql-query                      false]]]
+        (testing (pr-str query)
+          (is (= refused? (contains? (errors query) [:body :query]))))))
+    (testing "the message says to pass values through variables"
+      (is (re-find #"variables" (get (errors "{ a(b: \"{{params.x}}\") }") [:body :query]))))
+    (testing "render-request refuses it too"
+      (is (= "invalid-parameters"
+             (error-code {:method "POST" :url "https://h/graphql" :body {:type "graphql" :query "{{params.x}}"}}
+                         {"x" 1}))))))
+
 (deftest ^:parallel query-merge-test
   (doseq [[url query expected]
           [["https://h/search?v=2" {"q" "{{params.q}}"} "https://h/search?v=2&q=a+b"]
@@ -306,7 +370,15 @@
              (:params (render/template-names
                        {:method "POST"
                         :url    "https://h/x"
-                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}})))))
+                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}}))))
+      (testing "a graphql body: its variables, never its query"
+        (is (= #{"v"}
+               (:params (render/template-names
+                         {:method "POST"
+                          :url    "https://h/graphql"
+                          :body   {:type      "graphql"
+                                   :query     "{ a(x: \"{{params.q}}\") }"
+                                   :variables {"v" ["{{params.v}}"]}}}))))))
     (testing "render-request reports the secrets and env values the template names"
       (is (= {:secret-names #{"token"} :env-names #{"base"}}
              (select-keys (render request {"id" 1}) [:secret-names :env-names]))))))
@@ -374,3 +446,129 @@
         (when refused?
           (is (= "invalid-parameters"
                  (error-code {:method "POST" :url url} {"h" "h" "a" "a"}))))))))
+
+(defn- text-body
+  "The text body that the template `content` renders to with `params`."
+  [content params]
+  (body-string (render {:method "POST" :url "https://h/x" :body {:type "text" :content content}} params)))
+
+(defn- text-body-error
+  "The save error of a text body whose template is `content`, or nil."
+  [content]
+  (get (render/request-template-errors {:method "POST" :url "https://h/x" :body {:type "text" :content content}})
+       [:body :content]))
+
+(deftest ^:parallel literal-braces-test
+  (testing "in a run of backslashes right before a pair, each \\\\ is one backslash and an odd last \\ makes the pair text"
+    (doseq [[template expected] [["\\{{name}} \\[[1,2]] {{params.n}}" "{{name}} [[1,2]] 5"]
+                                 ["\\{{"                              "{{"]
+                                 ["\\\\{{params.n}}"                  "\\5"]
+                                 ["\\\\\\{{"                          "\\{{"]
+                                 ["C:\\files\\{{params.n}}"           "C:\\files{{params.n}}"]
+                                 ["\\}} \\]] \\[[ \\\\]]"             "}} ]] [[ \\]]"]
+                                 ["[[a \\]] {{params.n}}]]"           "a ]] 5"]
+                                 ["[[{{params.n}}\\\\]]"              "5\\"]]]
+      (testing template
+        (is (nil? (text-body-error template)))
+        (is (= expected (text-body template {"n" 5}))))))
+  (testing "backslashes before anything else stay as written"
+    (doseq [template ["a\\b" "a\\\\b" "a\\{b" "\\" "{{params.n}}\\"]]
+      (testing template
+        (is (= (str/replace template "{{params.n}}" "5") (text-body template {"n" 5}))))))
+  (testing "the escape reads the first pair after the backslashes, so it wins over the rule that only the last two of
+            three or more { open a placeholder"
+    (is (= "{{{x}}" (text-body "\\{{{x}}" {})))
+    (testing "with an even run, the backslashes are text and that rule applies"
+      (is (= "\\{5" (text-body "\\\\{{{params.n}}" {"n" 5})))))
+  (testing "in every template string, and an escaped placeholder names nothing"
+    (let [request  {:method  "POST"
+                    :url     "https://h/x?q=a\\[[b"
+                    :headers {"X-T" "\\{{params.x}}"}
+                    :body    {:type "json" :content {"t" "\\{{params.x}}"}}}
+          rendered (render request {})]
+      (is (= "https://h/x?q=a[[b" (:url rendered)))
+      (is (= {"X-T" "{{params.x}}"} (:headers rendered)))
+      (is (= {"t" "{{params.x}}"} (json/decode (body-string rendered))))
+      (is (= #{} (:params (render/template-names request)))))))
+
+(deftest ^:parallel no-quote-rule-test
+  (testing "an apostrophe doesn't change how the text after it reads"
+    (doseq [template ["Don't {{x" "Do {{x" "It's [[String]]" "'{{x'"]]
+      (testing template
+        (is (some? (text-body-error template)))))
+    (is (= "It's 5" (text-body "It's {{params.n}}" {"n" 5})))
+    (is (= "'5' [[it's]] '" (text-body "'{{params.n}}' \\[[it's]] '" {"n" 5})))))
+
+(deftest ^:parallel lone-pairs-test
+  (testing "[[...]] without a placeholder, and a lone {{ or [[, are refused"
+    (doseq [template ["[[String]]" "{{" "a {{b" "[[a {{params.n}}"]]
+      (testing template
+        (is (some? (text-body-error template))))))
+  (testing "a lone }} or ]] is text, compact GraphQL's }}} included"
+    (doseq [template ["a }} b" "a ]] b" "{a{b}}}"]]
+      (testing template
+        (is (nil? (text-body-error template)))
+        (is (= template (text-body template {})))))))
+
+(deftest ^:parallel code-points-refused-test
+  (testing "a template holding a character an escape stands for is refused, naming the character"
+    (doseq [[c code] [["\uE000" "U+E000"] ["\uE001" "U+E001"] ["\uE002" "U+E002"] ["\uE003" "U+E003"] ["\uE004" "U+E004"]]]
+      (testing code
+        (is (str/includes? (str (text-body-error (str "a" c "b"))) code))
+        (is (= "invalid-parameters" (error-code {:method "GET" :url (str "https://h/x?q=" c)} {})))))))
+
+(deftest ^:parallel native-query-parse-unchanged-test
+  (testing "a native query parses as before: a pair after an apostrophe is text, and a backslash escapes nothing"
+    (is (= ["SELECT 'Don''t {{x', '\\"
+            {:lib/type :metabase.lib.parameters.parse.types/param :k "y"}
+            "' FROM t WHERE a = "
+            {:lib/type :metabase.lib.parameters.parse.types/param :k "a"}
+            " "
+            {:lib/type :metabase.lib.parameters.parse.types/optional
+             :args     ["AND b = " {:lib/type :metabase.lib.parameters.parse.types/param :k "b"}]}]
+           (lib/parse-parameters "SELECT 'Don''t {{x', '\\{{y}}' FROM t WHERE a = {{a}} [[AND b = {{b}}]]")))))
+
+(defn- filled-text
+  "The text body template `content` with the config values `config` filled in, as template text."
+  [content config]
+  (get-in (render/fill-config {:method "POST" :url "https://h/x" :body {:type "text" :content content}} config {})
+          [:body :content]))
+
+(deftest ^:parallel fill-config-block-of-config-values-test
+  (testing "a block whose only placeholders are config ones is written as its text once they are set, since a block
+            needs a placeholder"
+    (is (= "https://h/x?l=a%20b"
+           (:url (render/fill-config {:method "GET" :url "https://h/x[[?l={{config.l}}]]"} {"l" "a b"} {}))))
+    (is (= "a=X[[&b={{params.b}}]]" (filled-text "[[a={{config.x}}[[&b={{params.b}}]]]]" {"x" "X"})))
+    (testing "a block that keeps another placeholder stays a block"
+      (is (= "[[X{{params.p}}]]" (filled-text "[[{{config.x}}{{params.p}}]]" {"x" "X"})))))
+  (testing "it is left out when one of them isn't set, as rendering leaves out a block"
+    (is (= "https://h/x" (:url (render/fill-config {:method "GET" :url "https://h/x[[?l={{config.l}}]]"} {} {}))))))
+
+(deftest ^:parallel fill-config-bracket-runs-test
+  (testing "a config value ending in a run of the bracket of the delimiter after it keeps every bracket on its side"
+    (doseq [[content c] [["[[{{params.p}} {{config.c}}]]" "a]]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "a]]]]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "a]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "x\\\\]]]"]
+                         ["{{config.c}}[[{{params.p}}]]"  "x\\[[["]
+                         ["{{config.c}}[[{{params.p}}]]"  "x\\[[\\[[["]]]
+      (testing [content c]
+        (let [filled (filled-text content {"c" c})
+              text   (first (#'render/tokens c))]
+          (is (= (str/replace content #"\{\{params\.p\}\}|\{\{config\.c\}\}|\[\[|\]\]" {"{{params.p}}" "1"
+                                                                                        "{{config.c}}" text
+                                                                                        "[[" ""
+                                                                                        "]]" ""})
+                 (text-body filled {"p" 1})))
+          (testing "and the block is left out whole"
+            (is (= (if (str/starts-with? content "[[") "" text)
+                   (text-body filled {})))))))))
+
+(deftest ^:parallel fill-config-name-ending-in-brace-test
+  (testing "a placeholder name ending in } keeps it"
+    (let [filled (filled-text "{{env.a} }} {{secrets.b} }}" {})]
+      (is (= "{{env.a} }} {{secrets.b} }}" filled))
+      (is (= {:env #{"a}"} :secrets #{"b}"}}
+             (select-keys (render/template-names {:method "POST" :url "https://h/x" :body {:type "text" :content filled}})
+                          [:env :secrets]))))))

@@ -154,6 +154,168 @@
            (is (=? {:number 1} (execute! :rasta action {"title" "Broken"} app-grant)))
            (is (= "Bearer github-test-token" (get-in (last @requests) [:headers "authorization"])))))))))
 
+(def ^:private tracker-query
+  "query Issues($team: String!, $first: Int) {\n  team(key: $team) {issues(first: $first) {nodes {title}}}}")
+
+(def ^:private tracker
+  "A provider whose template sends a GraphQL query, with a config value in its variables."
+  {:id        "tracker"
+   :name      "Tracker"
+   :icon      "list"
+   :secrets   [{:slot          "tracker_token"
+                :name          "Tracker token"
+                :description   "An API key"
+                :allowed_hosts ["https://tracker.example.com"]}]
+   :env       [{:slot        "tracker_api_url"
+                :name        "Tracker API URL"
+                :description "The API root"
+                :default     "https://tracker.example.com"}]
+   :templates [{:id          "team_issues"
+                :name        "Team issues"
+                :description "The issues of a team"
+                :config      [{:slug "team" :name "Team" :type "string" :required true}]
+                :parameters  [{:slug "first" :type "integer" :min 1 :max 50}]
+                :request     {:method  "POST"
+                              :url     "{{env.tracker_api_url}}/graphql"
+                              :headers {:Authorization "{{secrets.tracker_token}}"}
+                              :body    {:type      "graphql"
+                                        :query     tracker-query
+                                        :variables {:team "{{config.team}}" :first "{{params.first}}"}}}
+                :response    {:result {:issues {:path "data.team.issues.nodes" :type "json"}}}}]})
+
+(deftest graphql-template-config-test
+  (let [team-issues #(update (template-action "tracker/team_issues" {:config {:team "ENG"}}) :type keyword)]
+    (with-redefs [providers/extra-providers [tracker]]
+      (testing "a template with a graphql body is checked as an http_action is"
+        (is (= nil (actions.http/provider-errors tracker))))
+      (testing "a config value in the variables is filled in as data, and the query is as written"
+        (is (=? {:request  {:body {:type      "graphql"
+                                   :query     tracker-query
+                                   :variables {:team "ENG" :first "{{params.first}}"}}}
+                 :response {:failure_when  [{:path "errors"}]
+                            :error_message "errors[0].message"
+                            :result        {:issues {:path "data.team.issues.nodes" :type "json"}}}}
+                (actions.http/resolve-definition (team-issues))))))
+    (testing "a config placeholder in the query stays text, and is refused"
+      (let [query  "query { team(key: \"{{config.team}}\") {name} }"
+            broken (assoc-in tracker [:templates 0 :request :body :query] query)]
+        (is (= query (get-in (http-request/fill-config (get-in broken [:templates 0 :request]) {"team" "ENG"} {})
+                             [:body :query])))
+        (is (contains? (actions.http/provider-errors broken) (keyword "templates[0].request.body.query")))
+        (with-redefs [providers/extra-providers [broken]]
+          (mt/with-premium-features #{:data-apps}
+            (mt/with-model-cleanup [:model/Action]
+              (is (contains? (:errors (create! (template-action "tracker/team_issues" {:config {:team "ENG"}}) 400))
+                             :http_action_provider.request.body.query)))))))))
+
+(def ^:private notes
+  "A provider whose template's JSON body holds escapes, in its own text and next to its config values."
+  {:id        "notes"
+   :name      "Notes"
+   :icon      "document"
+   :templates [{:id          "add_note"
+                :name        "Add a note"
+                :description "A note whose text holds braces"
+                :config      [{:slug "label" :name "Label" :type "string" :required true}
+                              {:slug "dir" :name "Directory" :type "string" :required true}
+                              {:slug "tag" :name "Tag" :type "string" :required true}
+                              {:slug "labels" :name "Labels" :type "string"}
+                              {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}
+                              {:slug "day" :name "Day" :type "date"}]
+                :parameters  [{:slug "p" :type "string"}
+                              {:slug "file" :type "string" :required true}]
+                :request     {:method "POST"
+                              :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
+                              :body   {:type    "json"
+                                       :content {:kind    "{{config.kind}}"
+                                                 :day     "{{config.day}}"
+                                                 :literal "\\{{name}}"
+                                                 :label   "{{config.label}}"
+                                                 :path    "{{config.dir}}{{params.file}}"
+                                                 :block   "[[{{params.p}}\\\\]]"
+                                                 :brace   "\\\\{{{params.file}}"
+                                                 :compact "{a{b}}}[[ {{params.p}} \\]]]]"
+                                                 :tagged  "[[{{config.tag}} {{params.p}}]]"}}}
+                :response    {}}]})
+
+(deftest fill-config-keeps-escapes-test
+  (with-redefs [providers/extra-providers [notes]]
+    (let [add-note   #(template-action "notes/add_note" {:config %})
+          resolve    #(actions.http/resolve-definition (update (add-note %) :type keyword))
+          body       (fn [definition params]
+                       (json/decode (String. ^bytes (:body-bytes (http-request/render-request (:request definition)
+                                                                                              {:params params}))
+                                             StandardCharsets/UTF_8)))
+          config     {:label "\\{{x}}" :dir "C:\\files\\" :tag "a]]b}}"}
+          definition (resolve config)
+          rendered   (body definition {"p" "1" "file" "notes.txt"})]
+      (testing "the template is one a provider may have"
+        (is (nil? (actions.http/provider-errors notes))))
+      (testing "the template's own escaped text renders as text"
+        (is (= "{{name}}" (get rendered "literal")))
+        (is (= "\\{notes.txt" (get rendered "brace"))))
+      (testing "a config value's escaped pair renders as text"
+        (is (= "{{x}}" (get rendered "label"))))
+      (testing "a config value can't name a secret through an escaped placeholder"
+        (let [definition (resolve (assoc config :label "\\{{secrets.other}}"))]
+          (is (= "{{secrets.other}}" (get (body definition {"file" "f"}) "label")))
+          (is (= [] (:secrets definition))))
+        (testing "nor through an escaped pair in the name of an env placeholder"
+          (let [label   "{{env.a\\}}\\{{secrets.other}}"
+                request (http-request/fill-config (get-in notes [:templates 0 :request])
+                                                  (update-keys (assoc config :label label) name)
+                                                  {})]
+            (is (= {:env #{"a}}{{secrets.other"} :secrets #{}}
+                   (select-keys (http-request/template-names request) [:env :secrets])))
+            (is (=? {:error-code "not-configured"}
+                    (thrown #(resolve (assoc config :label label))))))))
+      (testing "a block whose only placeholder is a config one is its text when the value is set, and saves"
+        (let [config (assoc config :labels "bug,ui")]
+          (is (= "https://notes.example.com/notes?labels=bug%2Cui"
+                 (get-in (resolve config) [:request :url])))
+          (is (nil? (actions.http/validate! (-> (add-note config) (assoc :name "addNote") (update :type keyword))
+                                            false))))
+        (testing "and is left out when it isn't"
+          (is (= "https://notes.example.com/notes" (get-in definition [:request :url])))))
+      (testing "a config value ending in a backslash, before a placeholder, keeps the backslash"
+        (is (= "C:\\files\\notes.txt" (get rendered "path"))))
+      (testing "a block's text ending in a backslash keeps it"
+        (is (= "1\\" (get rendered "block"))))
+      (testing "compact GraphQL's }}} resolves as written, and a ]] in a block comes back escaped"
+        (is (= "{a{b}}}[[ {{params.p}} \\]]]]" (get-in definition [:request :body :content :compact])))
+        (is (= "{a{b}}} 1 ]]" (get rendered "compact"))))
+      (testing "a config value's lone ]] and }} are text, the ]] escaped where it sits in a block"
+        (is (= "[[a\\]]b}} {{params.p}}]]" (get-in definition [:request :body :content :tagged])))
+        (is (= "a]]b}} 1" (get rendered "tagged"))))
+      (testing "a bare {{x}} in a config value is refused"
+        (is (=? {:errors {:http_action_provider.config.label some?}}
+                (thrown #(actions.http/validate! (-> (add-note (assoc config :label "{{x}}"))
+                                                     (assoc :name "addNote")
+                                                     (update :type keyword))
+                                                 false))))))))
+
+(deftest config-value-literal-text-test
+  (with-redefs [providers/extra-providers [notes]]
+    (let [errors (fn [template-ref config]
+                   (:errors (thrown #(actions.http/validate! {:name                 "addNote"
+                                                              :type                 :http_action_provider
+                                                              :http_action_provider {:template template-ref
+                                                                                     :config   config}}
+                                                             false))))
+          config {:label "l" :dir "d" :tag "t"}]
+      (testing "a value whose pairs are escaped is checked as the text it stands for, as its entry's type says"
+        (is (=? {:http_action_provider.config.channel #".*65536.*"}
+                (errors "slack/post_message" {:channel (str "\\{{" (apply str (repeat 70000 "a")))})))
+        (is (= {:http_action_provider.config.kind "This value must be one of a, b."}
+               (errors "notes/add_note" (assoc config :kind "\\{{x}}"))))
+        (is (= {:http_action_provider.config.day "This value must be a date, as YYYY-MM-DD."}
+               (errors "notes/add_note" (assoc config :day "\\{{x}}"))))
+        (is (nil? (errors "notes/add_note" (assoc config :kind "a" :day "2026-12-03" :label "\\{{x}}")))))
+      (testing "a value with a placeholder is for a string entry only"
+        (is (=? {:http_action_provider.config.kind #"Only a string config entry.*"}
+                (errors "notes/add_note" (assoc config :kind "{{env.k}}"))))
+        (is (nil? (errors "notes/add_note" (assoc config :label "{{env.k}}"))))))))
+
 (defn- error-keys!
   "The keys of the `:errors` of the 400 that creating `action` gives."
   [action]
@@ -226,7 +388,7 @@
       "github/create_issue" {:config (assoc github-config :repo "{{secrets.github_token}}")}
 
       :http_action_provider.config.repo
-      "github/create_issue" {:config (assoc github-config :repo "a]]b")}
+      "github/create_issue" {:config (assoc github-config :repo "a[[b")}
 
       :http_action_provider.config.repo
       "github/create_issue" {:config (assoc github-config :repo 5)}
