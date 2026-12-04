@@ -206,36 +206,36 @@ runs:
         }
         # One summary per JVM: only run-backend-test-jvms.sh starts more than one.
         expected_summaries=1
-        ALIASES="dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
-        BASE="clojure -X:dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
+        aliases="dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
         # `:profile-tests` overrides `:test`'s exec-fn, so it has to come last. See dev.profile-tests.
         # The `profiled` output is what the collection steps below key off, so that the decision is
         # recorded by the step that acts on it rather than re-derived from the environment.
         if [ "$PROFILE_TESTS" = "true" ]; then
           echo "Profiling this run; a flamegraph will be attached to the job."
           echo "profiled=true" >> "$GITHUB_OUTPUT"
-          ALIASES="$ALIASES:profile-tests"
-          BASE="$BASE:profile-tests"
+          aliases="$aliases:profile-tests"
         fi
+        test_command=(clojure "-X:$aliases")
+        test_args=(${{ inputs.test-args }})
         # An explicit selection wins over the rerun narrowing below: it was asked for by hand, on this
         # attempt. Names may be separated by commas or spaces; hawk wants them as one vector argument.
         if [ -n "$ONLY_TESTS" ]; then
           ONLY="[$(echo "$ONLY_TESTS" | tr ',' ' ')]"
           echo "Running only: $ONLY"
-          run_tests $BASE :only "$ONLY"
+          test_args=(:only "$ONLY")
         elif [ "${{ inputs.granular-rerun }}" = "true" ] && [ "${{ github.run_attempt }}" != "1" ] && [ -s target/failed-tests ]; then
-          echo "Granular rerun of previously-failed tests: $(cat target/failed-tests)"
-          run_tests clojure -X:"$ALIASES" :only "$(cat target/failed-tests)"
+          failed_tests=$(cat target/failed-tests)
+          echo "Granular rerun of previously-failed tests: $failed_tests"
+          test_args=(:only "$failed_tests")
         elif [ -n "$TEST_RUNNER_INDEX" ]; then
-          export CLOJURE_ALIASES="$ALIASES"
+          export CLOJURE_ALIASES="$aliases"
           expected_summaries="$TEST_JVMS_PER_RUNNER"
-          run_tests ./.github/scripts/run-backend-test-jvms.sh ${{ inputs.test-args }}
+          test_command=(./.github/scripts/run-backend-test-jvms.sh)
         elif [ -n "$TEST_DEADLINE_EPOCH" ] && [ "${{ github.run_attempt }}" != "1" ] && [ -s target/passed-tests ]; then
           echo "Resuming: skipping $(wc -l < target/passed-tests) tests that passed on earlier attempts."
-          run_tests clojure -X:"$ALIASES" ${{ inputs.test-args }} :skip-tests-file '"target/passed-tests"'
-        else
-          run_tests clojure -X:"$ALIASES" ${{ inputs.test-args }}
+          test_args+=(:skip-tests-file '"target/passed-tests"')
         fi
+        run_tests "${test_command[@]}" "${test_args[@]}"
       shell: bash
       id: run-test
       env:
@@ -252,8 +252,7 @@ runs:
         TEST_RUNNER_COUNT: ${{ inputs.runner-count }}
         TEST_JVMS_PER_RUNNER: ${{ inputs.jvms-per-runner }}
         TEST_HEAP_PER_JVM: ${{ inputs.heap-per-jvm }}
-      # Keep this step continue-on-error because the quarantine gate below controls whether it
-      # ultimately fails, or, when the tests stopped before the end, the step after it.
+      # The quarantine gate below decides whether the job fails.
       continue-on-error: true
 
     - name: Collect profile
@@ -340,19 +339,12 @@ runs:
       # Failing to upload the artifact should never affect the outcome of the whole test run.
       continue-on-error: true
 
-    # Last, because these are the only steps allowed to fail the job: everything above them reports
-    # the failure (JUnit report, logs, ci-conductor) and must run regardless of the verdict below.
+    # Report results and upload logs before deciding whether the job fails.
     - name: Quarantine gate
-      if: ${{ !cancelled() && steps.run-test.outcome == 'failure' && steps.run-test.outputs.incomplete != 'true' }}
+      if: ${{ !cancelled() && steps.run-test.outcome == 'failure' }}
       uses: ./.github/actions/quarantine-gate
       with:
         adapter: backend
         test-suite: ${{ inputs.junit-name }}
         enforce-quarantine: "true"
-
-    # A run that stopped before the end fails whatever it recorded: quarantined failures
-    # among the tests that did run must not let the job pass with the rest unrun.
-    - name: Fail when the tests did not finish
-      if: ${{ !cancelled() && steps.run-test.outputs.incomplete == 'true' }}
-      shell: bash
-      run: exit 1
+        incomplete-run: ${{ steps.run-test.outputs.incomplete }}

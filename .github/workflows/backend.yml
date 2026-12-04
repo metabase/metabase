@@ -293,27 +293,28 @@ jobs:
         # tells the steps below not to read the failures as the whole result.
         run: |
           rc=0
-          BASE="clojure -X:dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
+          aliases="dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
           # `:profile-tests` overrides `:test`'s exec-fn, so it has to come last. See dev.profile-tests.
           # The `profiled` output is what the collection steps below key off, so that the decision is
           # recorded by the step that acts on it rather than re-derived from the environment.
           if [ "$PROFILE_TESTS" = "true" ]; then
             echo "Profiling this run; a flamegraph will be attached to the job."
             echo "profiled=true" >> "$GITHUB_OUTPUT"
-            BASE="$BASE:profile-tests"
+            aliases="$aliases:profile-tests"
           fi
+          test_args=(:exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }})
           # An explicit selection wins over the rerun narrowing below: it was asked for by hand, on this
           # attempt. Names may be separated by commas or spaces; hawk wants them as one vector argument.
           if [ -n "$ONLY_TESTS" ]; then
             ONLY="[$(echo "$ONLY_TESTS" | tr ',' ' ')]"
             echo "Running only: $ONLY"
-            $BASE :only "$ONLY" || rc=$?
+            test_args=(:only "$ONLY")
           elif [ "${{ github.run_attempt }}" != "1" ] && [ -s target/failed-tests ]; then
-            echo "Granular rerun of previously-failed tests: $(cat target/failed-tests)"
-            $BASE :only "$(cat target/failed-tests)" || rc=$?
-          else
-            $BASE :exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }} || rc=$?
+            failed_tests=$(cat target/failed-tests)
+            echo "Granular rerun of previously-failed tests: $failed_tests"
+            test_args=(:only "$failed_tests")
           fi
+          clojure "-X:$aliases" "${test_args[@]}" || rc=$?
           if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
             echo "::error::The tests exited with code $rc before finishing. Re-run this job to run the full suite again."
             echo "incomplete=true" >> "$GITHUB_OUTPUT"
@@ -376,20 +377,15 @@ jobs:
           if-no-files-found: ignore
 
       - name: Quarantine gate
-        if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' && steps.run-java-tests.outputs.incomplete != 'true' }}
-        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
+        if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
+        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-java-tests.outputs.incomplete != 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: backend
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
-
-      # A run that stopped before the end fails whatever it recorded: quarantined failures
-      # among the tests that did run must not let the job pass with the rest unrun.
-      - name: Fail when the tests did not finish
-        if: ${{ !cancelled() && steps.run-java-tests.outputs.incomplete == 'true' }}
-        run: exit 1
+          incomplete-run: ${{ steps.run-java-tests.outputs.incomplete }}
 
       - name: Publish Test Report (JUnit)
         uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
