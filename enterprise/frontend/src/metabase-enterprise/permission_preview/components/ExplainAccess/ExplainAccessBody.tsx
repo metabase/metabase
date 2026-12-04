@@ -38,6 +38,7 @@ import {
   usesSql,
 } from "./explain";
 import {
+  getCannotTellStatus,
   getCollectionStatus,
   getCreateQueriesStatus,
   getDownloadResultsStatus,
@@ -388,13 +389,20 @@ function DownloadCard({ tables, download }: DownloadCardProps) {
     return null;
   }
   const isRefused = download.decision === "denied";
+  const isUndecided = download.decision === "undecided";
 
   return (
     <SheetCard title={t`Download`}>
       <ToggleRow
         name={reason.kind === "sql" ? t`SQL results` : t`Query builder results`}
         status={
-          <Status status={getDownloadStatus(isRefused ? "no" : reason.value)} />
+          <Status
+            status={
+              isUndecided
+                ? getCannotTellStatus()
+                : getDownloadStatus(isRefused ? "no" : reason.value)
+            }
+          />
         }
       >
         {/* A level above none says nothing about why the export is refused */}
@@ -407,7 +415,16 @@ function DownloadCard({ tables, download }: DownloadCardProps) {
           <TableDownloadRows tables={tables} level={reason.value} />
         )}
       </ToggleRow>
+      {isUndecided && <UndecidedDownloadNote />}
     </SheetCard>
+  );
+}
+
+function UndecidedDownloadNote() {
+  return (
+    <BodyText c="text-secondary" py="sm">
+      {t`Download access depends on whether they can see the results.`}
+    </BodyText>
   );
 }
 

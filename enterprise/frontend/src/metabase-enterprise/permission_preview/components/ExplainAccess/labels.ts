@@ -92,6 +92,11 @@ export function getDownloadStatus(value: string): ValueStatus {
   }
 }
 
+/** A download whose answer depends on Run, with Run's own word and icon for it */
+export function getCannotTellStatus(): ValueStatus {
+  return { label: t`Can't tell`, icon: "question", color: "text-secondary" };
+}
+
 /** A group's or a table's Download results, in the words of the permissions page */
 export function getDownloadResultsStatus(value: string): ValueStatus {
   switch (value) {

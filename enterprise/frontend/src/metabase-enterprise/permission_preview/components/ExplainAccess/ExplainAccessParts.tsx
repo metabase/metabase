@@ -290,7 +290,7 @@ function UnknownExamples({ intro }: { intro: string }) {
         display="inline-flex"
         ml="xs"
         c="text-secondary"
-        aria-label={t`About unknown results`}
+        aria-label={t`About results we can't tell`}
         style={{ verticalAlign: "text-bottom" }}
       >
         <Icon name="info" />

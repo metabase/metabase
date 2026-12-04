@@ -323,7 +323,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("expanding Download lists each table the question reads and marks the one that sets the limit, even when access is unknown", async () => {
+  it("shows Can't tell on Download when Run can't tell, and expanding it lists each table the question reads and marks the one that sets the limit", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -345,7 +345,13 @@ describe("ExplainAccess", () => {
     const results = await screen.findByRole("button", {
       name: /Query builder results$/,
     });
-    expect(screen.getByText("Up to 10,000 rows")).toBeInTheDocument();
+    expect(screen.getByText("Can't tell")).toBeInTheDocument();
+    expect(screen.queryByText("Up to 10,000 rows")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Download access depends on whether they can see the results.",
+      ),
+    ).toBeInTheDocument();
 
     await userEvent.click(results);
 
@@ -385,7 +391,7 @@ describe("ExplainAccess", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("expanding a SQL question's Download shows the table that limits each group, even when access is unknown", async () => {
+  it("shows Can't tell on a SQL question's Download when Run can't tell, and expanding it shows the table that limits each group", async () => {
     setup({
       answers: {
         "card/download-data": withDownload(
@@ -419,7 +425,8 @@ describe("ExplainAccess", () => {
     });
 
     const results = await screen.findByRole("button", { name: /SQL results$/ });
-    expect(screen.getByText("Up to 1 million rows")).toBeInTheDocument();
+    expect(screen.getByText("Can't tell")).toBeInTheDocument();
+    expect(screen.queryByText("Up to 1 million rows")).not.toBeInTheDocument();
 
     await userEvent.click(results);
 
@@ -492,7 +499,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
 
     await userEvent.hover(
-      screen.getByRole("button", { name: "About unknown results" }),
+      screen.getByRole("button", { name: "About results we can't tell" }),
     );
 
     expect(
