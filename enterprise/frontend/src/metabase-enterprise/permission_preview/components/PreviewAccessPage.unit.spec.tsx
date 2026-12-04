@@ -903,7 +903,7 @@ describe("PreviewAccessPage", () => {
       window.matchMedia = lightModeMatchMedia;
     });
 
-    it("shows no 'Loading…' for the first 100ms after a pick", async () => {
+    it("shows no 'Loading…' for the first 300ms after a pick", async () => {
       jest.useFakeTimers();
       const user = userEvent.setup({
         advanceTimers: jest.advanceTimersByTime,
@@ -913,7 +913,10 @@ describe("PreviewAccessPage", () => {
       await user.click(await screen.findByText("Sandy Sales"));
       expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 
-      act(() => jest.advanceTimersByTime(LOADER_DELAY_MS - 1));
+      act(() => jest.advanceTimersByTime(100));
+      expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+
+      act(() => jest.advanceTimersByTime(LOADER_DELAY_MS - 101));
       expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 
       act(() => jest.advanceTimersByTime(1));
@@ -922,7 +925,7 @@ describe("PreviewAccessPage", () => {
       await getFrame("Sandy Sales");
     });
 
-    it("keeps the loader showing when a start slower than 100ms finishes", async () => {
+    it("keeps the loader showing when a start slower than 300ms finishes", async () => {
       jest.useFakeTimers();
       const user = userEvent.setup({
         advanceTimers: jest.advanceTimersByTime,
@@ -940,7 +943,7 @@ describe("PreviewAccessPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("waits 100ms again before the loader of the frame that a switch to dark mode loads", async () => {
+    it("waits 300ms again before the loader of the frame that a switch to dark mode loads", async () => {
       const { switchToDark } = mockSystemColorScheme();
       jest.useFakeTimers();
       const user = userEvent.setup({
