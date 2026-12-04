@@ -10,8 +10,6 @@
    as a recipient when set, but only if `security-center-email-recipients`
    targets the admin group (i.e. \"Send to all instance admins\" is on)."
   (:require
-   [buddy.core.codecs :as codecs]
-   [buddy.core.hash :as buddy-hash]
    [clojure.string :as str]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase-enterprise.security-center.settings :as settings]
@@ -25,6 +23,7 @@
    [metabase.settings.core :as setting]
    [metabase.system.core :as system]
    [metabase.util :as u]
+   [metabase.util.encryption :as encryption]
    [metabase.util.log :as log]
    [toucan2.core :as t2]))
 
@@ -188,7 +187,7 @@
 
 (defn- digest
   [x]
-  (-> x pr-str buddy-hash/sha256 codecs/bytes->hex))
+  (encryption/maybe-keyed-digest (pr-str x)))
 
 (defn- channel-fingerprint
   "A digest of the settings that a notification through `channel-type` is sent with under `config`, to tell when they
