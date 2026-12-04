@@ -88,7 +88,19 @@
           (is (=? [{:email "lucky@metabase.com"}]
                   (->> (mt/user-http-request :crowberto :get 200 "user" :query "lUck")
                        :data
-                       (filter mt/test-user?)))))))
+                       (filter mt/test-user?)))))
+        (testing "with a query of the full name"
+          (is (=? [{:email "rasta@metabase.com"}]
+                  (->> (mt/user-http-request :crowberto :get 200 "user" :query "rasta toucan")
+                       :data
+                       (filter mt/test-user?)))))
+        (testing "guard: with a query of the first name, the last name or the email"
+          (doseq [query ["Rasta" "Toucan" "rasta@metabase"]]
+            (is (=? [{:email "rasta@metabase.com"}]
+                    (->> (mt/user-http-request :crowberto :get 200 "user" :query query)
+                         :data
+                         (filter mt/test-user?)))
+                query)))))
     (testing "Check that non-admins cannot get a list of all active Users"
       (mt/with-non-admin-groups-no-root-collection-perms
         (is (= "You don't have permissions to do that."
