@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 
+import { ListSearchField } from "metabase/common/components/ListSearchField";
 import {
   ActionIcon,
   Box,
@@ -575,10 +576,15 @@ function ColumnPicker({
   const fks = [
     ...new Set(term.dimensions.flatMap(({ columns }) => columns[0]?.via ?? [])),
   ];
-  const item = (candidate: Dimension, indent: boolean) => (
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const matches = (candidate: Dimension) =>
+    (candidate.columns[0]?.column ?? candidate.label)
+      .toLowerCase()
+      .includes(query);
+  const item = (candidate: Dimension) => (
     <Menu.Item
       key={candidate.id}
-      pl={indent ? "xl" : undefined}
       disabled={!fits(candidate)}
       leftSection={<Icon name={KIND_ICONS[candidate.kind]} size={14} />}
       rightSection={
@@ -589,30 +595,79 @@ function ColumnPicker({
       {candidate.columns[0]?.column ?? candidate.label}
     </Menu.Item>
   );
+  const sections = [
+    { title: term.name, items: own.filter(matches) },
+    ...fks.map((fk) => ({
+      title: fk,
+      items: term.dimensions.filter(
+        (candidate) => candidate.columns[0]?.via === fk && matches(candidate),
+      ),
+    })),
+  ].filter(({ items }) => items.length > 0);
 
   return (
-    <Menu position="bottom-start" shadow="md" width={260}>
+    <Menu
+      position="bottom-start"
+      shadow="md"
+      width={280}
+      withInitialFocusPlaceholder={false}
+      onClose={() => setSearch("")}
+    >
       <Menu.Target>{children}</Menu.Target>
-      <Menu.Dropdown mah={360} style={{ overflowY: "auto" }}>
-        {own.map((candidate) => item(candidate, false))}
-        {fks.map((fk) => (
-          <Box key={fk}>
-            <Menu.Label>{fk}</Menu.Label>
-            {term.dimensions
-              .filter(({ columns }) => columns[0]?.via === fk)
-              .map((candidate) => item(candidate, true))}
+      <Menu.Dropdown mah={400} p={0} style={{ overflowY: "auto" }}>
+        <Box
+          pos="sticky"
+          top={0}
+          bg="background_page-primary"
+          style={{
+            zIndex: 1,
+            borderBottom: "1px solid var(--mb-color-border-neutral)",
+          }}
+        >
+          <ListSearchField
+            autoFocus
+            data-autofocus
+            p="sm"
+            placeholder="Find..."
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onResetClick={() => setSearch("")}
+            onKeyDown={(event) => event.stopPropagation()}
+          />
+        </Box>
+        {sections.map(({ title, items }, index) => (
+          <Box
+            key={title}
+            p="sm"
+            style={
+              index > 0
+                ? { borderTop: "1px solid var(--mb-color-border-neutral)" }
+                : undefined
+            }
+          >
+            <Text fz="md" fw="bold" c="text-secondary" px="sm" py="xs">
+              {title}
+            </Text>
+            {items.map(item)}
           </Box>
         ))}
+        {sections.length === 0 && (
+          <Text c="text-secondary" p="md">
+            No matching columns
+          </Text>
+        )}
         {member && (
-          <>
-            <Menu.Divider />
+          <Box
+            p="sm"
+            style={{ borderTop: "1px solid var(--mb-color-border-neutral)" }}
+          >
             <Menu.Item
               leftSection={<Icon name="close" size={14} />}
               onClick={() => onPick(null)}
             >
               {`Remove from ${dimension.name}`}
             </Menu.Item>
-          </>
+          </Box>
         )}
       </Menu.Dropdown>
     </Menu>
