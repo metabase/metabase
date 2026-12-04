@@ -1,14 +1,7 @@
 import { useDisclosure } from "@mantine/hooks";
-import { type ReactNode, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  MetabotContext,
-  type MetabotCtx,
-  type MetabotPromptInputRef,
-  useMetabotContext,
-} from "metabase/metabot";
 import { AIProviderConfigurationModal } from "metabase/metabot/components/AIProviderConfigurationModal";
 import { AIProviderConfigurationNotice } from "metabase/metabot/components/AIProviderConfigurationNotice";
 import { MetabotChatEditor } from "metabase/metabot/components/MetabotChat/MetabotChatEditor";
@@ -37,7 +30,7 @@ const REQUEST_OPTIONS = { preventOpenSidebar: true } as const;
 
 /**
  * The chat with the doctor (the `doctor` Metabot profile) on Admin > Help.
- * It has its own agent and its own saved conversations.
+ * It has its own agent, so its own draft and its own saved conversations.
  *
  * Only a superuser sees it, because the doctor profile refuses other users.
  * A user with the Monitoring application permission can also open
@@ -49,37 +42,7 @@ export function TroubleshootingChat() {
   const isMetabotEnabled = useMetabotEnabledEmbeddingAware({
     requireConfiguration: false,
   });
-  return isAdmin && isMetabotEnabled ? (
-    <DoctorDraftProvider>
-      <DoctorChat />
-    </DoctorDraftProvider>
-  ) : null;
-}
-
-/**
- * Gives the doctor chat its own unsent draft. The app-wide `MetabotProvider`
- * holds one draft for all the other Metabot composers. Without this provider,
- * a draft typed here shows in the regular Metabot composer and goes to the
- * regular profile when the user sends it there. The chat context providers
- * stay those of the app-wide provider.
- */
-function DoctorDraftProvider({ children }: { children: ReactNode }) {
-  const { getChatContext, registerChatContextProvider } = useMetabotContext();
-  const [prompt, setPrompt] = useState("");
-  const promptInputRef = useRef<MetabotPromptInputRef>(null);
-  const value = useMemo<MetabotCtx>(
-    () => ({
-      prompt,
-      setPrompt,
-      promptInputRef,
-      getChatContext,
-      registerChatContextProvider,
-    }),
-    [prompt, getChatContext, registerChatContextProvider],
-  );
-  return (
-    <MetabotContext.Provider value={value}>{children}</MetabotContext.Provider>
-  );
+  return isAdmin && isMetabotEnabled ? <DoctorChat /> : null;
 }
 
 function DoctorChat() {

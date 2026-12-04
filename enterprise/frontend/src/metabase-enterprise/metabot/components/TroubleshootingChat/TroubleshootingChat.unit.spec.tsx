@@ -9,7 +9,7 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { screen } from "__support__/ui";
-import { useMetabotContext } from "metabase/metabot";
+import { useMetabotPrompt } from "metabase/metabot";
 import { METABOT_ERR_MSG } from "metabase/metabot/constants";
 import {
   enterChatMessage,
@@ -36,9 +36,9 @@ const SAVED_CONVERSATION_ID = "11111111-1111-1111-1111-111111111111";
 
 const APP_DRAFT = "Regular Metabot draft";
 
-/** Shows and sets the draft of the app-wide Metabot composers. */
+/** Shows and sets the draft of the regular Metabot (the omnibot agent). */
 function AppDraftProbe() {
-  const { prompt, setPrompt } = useMetabotContext();
+  const { prompt, setPrompt } = useMetabotPrompt("omnibot");
   return (
     <>
       <output data-testid="app-draft">{prompt}</output>

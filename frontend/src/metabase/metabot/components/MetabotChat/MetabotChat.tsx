@@ -53,7 +53,7 @@ export const MetabotChat = ({
   size = "md",
 }: {
   conversationId: string;
-  agentId?: MetabotAgentId;
+  agentId: MetabotAgentId;
   onNewConversation?: () => void;
   config?: MetabotChatConfig;
   className?: string;
@@ -67,7 +67,7 @@ export const MetabotChat = ({
       open: openAiProviderConfigurationModal,
     },
   ] = useDisclosure(false);
-  const metabot = useMetabotConversation(conversationId);
+  const metabot = useMetabotConversation(conversationId, agentId);
   const metabotName = useSetting("metabot-name");
   const { isConfigured } = useUserMetabotPermissions();
   const showIllustrations = useSetting("metabot-show-illustrations");

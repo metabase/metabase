@@ -2,6 +2,7 @@ import type React from "react";
 import {
   type RefObject,
   createContext,
+  createRef,
   useCallback,
   useContext,
   useEffect,
@@ -20,6 +21,8 @@ import { useStore } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import type { MetabotChatContext } from "metabase-types/api";
 
+import type { MetabotAgentId } from "./state";
+
 export type ChatContextProviderFn = (
   state: State,
 ) => Promise<Partial<MetabotChatContext> | void>;
@@ -35,9 +38,13 @@ export type MetabotPromptInputRef = {
 };
 
 export type MetabotCtx = {
-  prompt: string;
-  setPrompt: (prompt: string) => void;
-  promptInputRef: RefObject<MetabotPromptInputRef | null> | undefined;
+  /** The unsent draft of each agent. An agent with no entry has an empty draft. */
+  prompts: Partial<Record<MetabotAgentId, string>>;
+  setPrompt: (agentId: MetabotAgentId, prompt: string) => void;
+  /** The same ref for each call with the same agent. */
+  getPromptInputRef: (
+    agentId: MetabotAgentId,
+  ) => RefObject<MetabotPromptInputRef | null> | undefined;
 
   getChatContext: () => Promise<MetabotChatContext>;
   registerChatContextProvider: (
@@ -46,9 +53,9 @@ export type MetabotCtx = {
 };
 
 export const defaultContext: MetabotCtx = {
-  prompt: "",
+  prompts: {},
   setPrompt: () => {},
-  promptInputRef: undefined,
+  getPromptInputRef: () => undefined,
 
   getChatContext: () =>
     Promise.resolve({
@@ -68,6 +75,23 @@ export const useMetabotContext = () => {
   }
 
   return context;
+};
+
+/**
+ * The unsent draft and the input ref of one agent. Each agent has its own
+ * draft, so a draft typed for one agent never goes to another agent.
+ */
+export const useMetabotPrompt = (agentId: MetabotAgentId) => {
+  const { prompts, setPrompt, getPromptInputRef } = useMetabotContext();
+  const setAgentPrompt = useCallback(
+    (prompt: string) => setPrompt(agentId, prompt),
+    [setPrompt, agentId],
+  );
+  return {
+    prompt: prompts[agentId] ?? "",
+    setPrompt: setAgentPrompt,
+    promptInputRef: getPromptInputRef(agentId),
+  };
 };
 
 export const useRegisterMetabotContextProvider = (
@@ -104,8 +128,23 @@ export const MetabotProvider = ({
   children: React.ReactNode;
 }) => {
   /* Metabot input */
-  const [prompt, setPrompt] = useState("");
-  const promptInputRef = useRef<MetabotPromptInputRef>(null);
+  const [prompts, setPrompts] = useState<MetabotCtx["prompts"]>({});
+  const setPrompt = useCallback((agentId: MetabotAgentId, prompt: string) => {
+    setPrompts((prompts) => ({ ...prompts, [agentId]: prompt }));
+  }, []);
+  const promptInputRefsRef = useRef(
+    new Map<MetabotAgentId, RefObject<MetabotPromptInputRef | null>>(),
+  );
+  const getPromptInputRef = useCallback((agentId: MetabotAgentId) => {
+    const refs = promptInputRefsRef.current;
+    const existingRef = refs.get(agentId);
+    if (existingRef) {
+      return existingRef;
+    }
+    const ref = createRef<MetabotPromptInputRef>();
+    refs.set(agentId, ref);
+    return ref;
+  }, []);
 
   /* Metabot context */
   const providerFnsRef = useRef<Set<ChatContextProviderFn>>(new Set());
@@ -153,9 +192,9 @@ export const MetabotProvider = ({
   return (
     <MetabotContext.Provider
       value={{
-        prompt,
+        prompts,
         setPrompt,
-        promptInputRef,
+        getPromptInputRef,
         getChatContext,
         registerChatContextProvider,
       }}
