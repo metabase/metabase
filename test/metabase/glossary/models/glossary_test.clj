@@ -167,4 +167,18 @@
               (t2/with-transaction [_conn]
                 (serialization/delete! :model/Glossary [(:id imported)]))
               (is (nil? (t2/select-one :model/Glossary :id (:id imported))))
-              (is (contains? (audit-topics (:id imported)) :glossary-delete)))))))))
+              (is (contains? (audit-topics (:id imported)) :glossary-delete)))
+            (testing "an import of several new entries records a create row for each, and of their changes an update row for each"
+              (let [terms   ["Batch term one" "Batch term two" "Batch term three"]
+                    _       (serialization/with-import-transaction
+                              (serialization/load :model/Glossary (mapv #(assoc entity :entity_id (u/generate-nano-id) :term %)
+                                                                        terms)))
+                    batch   (t2/select :model/Glossary :term [:in terms])
+                    _       (serialization/with-import-transaction
+                              (serialization/load :model/Glossary
+                                                  (mapv #(assoc % :definition "Changed in batch")
+                                                        (serialization/export-batch :model/Glossary batch))))]
+                (is (= (set terms) (set (map :term batch))))
+                (doseq [{:keys [id term]} batch]
+                  (testing term
+                    (is (= #{:glossary-create :glossary-update} (audit-topics id)))))))))))))
