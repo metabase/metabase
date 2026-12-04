@@ -146,6 +146,12 @@ enterprise/backend/src/metabase_enterprise/embedding_hub.* @metabase/embedding
 enterprise/backend/test/metabase_enterprise/embedding_hub @metabase/embedding
 enterprise/backend/test/metabase_enterprise/embedding_hub_test.* @metabase/embedding
 
+# enterprise/http-request (Data Apps)
+enterprise/backend/src/metabase_enterprise/http_request @metabase/data-apps
+enterprise/backend/src/metabase_enterprise/http_request.* @metabase/data-apps
+enterprise/backend/test/metabase_enterprise/http_request @metabase/data-apps
+enterprise/backend/test/metabase_enterprise/http_request_test.* @metabase/data-apps
+
 # enterprise/lint (Verification)
 enterprise/backend/src/metabase_enterprise/lint @metabase/verification
 enterprise/backend/src/metabase_enterprise/lint.* @metabase/verification
