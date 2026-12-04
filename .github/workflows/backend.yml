@@ -103,6 +103,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Cache spec
+        id: cache-spec
+        run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Restore M2 cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.m2-path }}
+          key: ${{ steps.cache-spec.outputs.m2-key }}
+          restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
       - name: Check the generated CODEOWNERS block
         run: ./bin/mage update-codeowners --check
 
@@ -184,6 +193,20 @@ jobs:
         uses: ./.github/actions/prepare-backend
       - name: Run clj-kondo
         run: ./bin/mage kondo
+
+  # Source code only. Linting the tests takes about an hour, so they are linted weekly instead (eastwood.yml).
+  be-linter-eastwood:
+    needs: *backend-gate-needs
+    if: *backend-gate
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 45
+    name: Eastwood
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+      - name: Run Eastwood on the source code
+        run: clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
 
   be-tests:
     needs: *backend-gate-needs
@@ -448,6 +471,7 @@ jobs:
       - static-viz-files-changed
       - project-tests
       - be-linter-clj-kondo
+      - be-linter-eastwood
       - be-cljfmt
       - be-check
       - be-tests

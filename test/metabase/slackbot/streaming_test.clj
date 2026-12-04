@@ -613,6 +613,43 @@
                       (is (re-find #"(?s)^<context>\n.*information about the user.*</context>\nAnd last month\?$"
                                    (last-user-message second-parts))))))))))))))
 
+(deftest ^:synchronized slackbot-turn-stores-prompt-fingerprint-test
+  (testing "a finished Slack turn holds the four prompt fingerprint values on its assistant row"
+    (let [run-agent-loop (mt/original-fn #'agent/run-agent-loop)]
+      (tu/with-slackbot-setup
+        (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+          (tu/with-slackbot-mocks
+            {}
+            (fn [{:keys [stop-stream-calls]}]
+              (mt/with-dynamic-fn-redefs [agent/run-agent-loop         run-agent-loop
+                                          slackbot.client/fetch-thread (fn [_ _] {:ok true :messages []})
+                                          metabot.self/call-llm        (fn [_model _system _parts _tools _tracking _opts]
+                                                                         (mut/mock-llm-response
+                                                                          [{:type :text :text "There are 18,760 orders."}]))]
+                (let [before (or (t2/select-one-fn :id :model/MetabotMessage {:order-by [[:id :desc]]}) 0)]
+                  (mt/client :post 200 "metabot/slack/events"
+                             (tu/slack-request-options tu/base-dm-event) tu/base-dm-event)
+                  (u/poll {:thunk      #(>= (count @stop-stream-calls) 1)
+                           :done?      true?
+                           :timeout-ms 5000})
+                  (let [rows      #(t2/select :model/MetabotMessage :id [:> before] {:order-by [[:id :asc]]})
+                        _         (u/poll {:thunk      #(some :finished (rows))
+                                           :done?      some?
+                                           :timeout-ms 5000})
+                        user      (u/seek #(= :user (:role %)) (rows))
+                        assistant (u/seek #(= :assistant (:role %)) (rows))
+                        columns   [:prompt_template :prompt_template_hash :custom_instructions_hash :tools_hash]]
+                    (is (=? {:profile_id               "slackbot"
+                             :finished                 true
+                             :prompt_template          "slackbot.selmer"
+                             :prompt_template_hash     #"[0-9a-f]{64}"
+                             :custom_instructions_hash nil
+                             :tools_hash               #"[0-9a-f]{64}"}
+                            assistant))
+                    (testing "the user row holds NULL"
+                      (is (some? user))
+                      (is (every? nil? (vals (select-keys user columns)))))))))))))))
+
 (deftest ^:synchronized slackbot-streaming-records-streamed-error-test
   (testing "an :error part the agent loop emits instead of throwing is still recorded on the row,
             so conversation-state does not later replay a failed turn's partial state (BOT-522)"

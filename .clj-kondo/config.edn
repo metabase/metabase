@@ -1060,7 +1060,16 @@
 
     :discouraged-var
     {clojure.core/with-redefs {:message "Don't use with-redefs outside of tests"}
-     clojure.core/eval        {:message "Don't use eval outside of tests"}}
+     clojure.core/eval        {:message "Don't use eval outside of tests"}
+
+     metabase.global-system.mutable-component/with-bindings
+     {:message "Bind components in tests; a production binding needs a comment saying why"}
+
+     metabase.global-system.mutable-component/with-bindings*
+     {:message "Bind components in tests; a production binding needs a comment saying why"}
+
+     metabase.global-system.mutable-component/call-with-binding
+     {:message "Bind components with with-bindings or with-bindings*; call-with-binding is for implementing handles"}}
 
     :discouraged-namespace
     {metabase.legacy-mbql.normalize      {:message "Avoid legacy MBQL normalization, use MBQL 5 + lib/normalize instead"}

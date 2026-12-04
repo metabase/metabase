@@ -105,18 +105,14 @@
   native queries there."
   [:inputs :expectations])
 
-(defn- subject-native?
-  "Whether the current user, unless a superuser, may run native SQL against the Database that `db-id` gives for
-  `subject`, false when there is no subject."
-  [db-id subject]
-  (boolean (and subject
-                (or (mi/superuser?)
-                    (some-> (db-id subject) can-run-native-query?)))))
-
-(defn- subject-can-query?
-  "Whether the current user may run `subject`, as its `:can_query` says, false when there is no subject."
-  [subject]
-  (boolean (some-> subject (t2/hydrate :can_query) mi/can-query?)))
+(defn- run-check
+  "A predicate on any of `subjects`, hydrated with `:can_query`: whether the current user may run a test of it. They
+  must be able to run the subject and to run native SQL against its Database, whose id `subject->db-id` gives. No one
+  may, admins included, when that id is nil or is the audit Database's."
+  [subjects subject->db-id]
+  (let [native-ids (query-perms/native-query-database-ids (into [] (keep subject->db-id) subjects))]
+    #(and (mi/can-query? %)
+          (contains? native-ids (subject->db-id %)))))
 
 (defn- subject-writable-where-read-only?
   "Whether `subject` may take tests on an instance where remote sync keeps synced content read-only, which then needs
@@ -126,28 +122,27 @@
                (some-> subject (t2/hydrate :can_write) mi/can-write?))))
 
 (defn can-create-test?
-  "Whether the current user may create a test of `subject`: they may run native SQL against its Database, which
-  `db-id` gives, run the subject, and edit it on a read-only instance."
-  [subject db-id]
-  (and (subject-native? db-id subject)
-       (subject-can-query? subject)
-       (subject-writable-where-read-only? subject)))
+  "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
+  with `subject->db-id` giving its Database, and may edit it on a read-only instance."
+  [subject subject->db-id]
+  (boolean (and subject
+                ((run-check [subject] subject->db-id) (t2/hydrate subject :can_query))
+                (subject-writable-where-read-only? subject))))
 
 (defn can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
   `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
-  Database of its new subject, which `db-id` gives, and a change of subject needs that they may run the new one and,
-  on a read-only instance, edit it."
-  [test changes {:keys [subject-key load-subject db-id writable?]}]
+  Database, which `subject->db-id` gives, of the subject it has after the change, and a change of subject needs
+  [[can-create-test?]] of the new one."
+  [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
   (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
         new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
     (boolean
      (and writable?
-          (or (not-any? changes? native-columns)
-              (subject-native? db-id @new-subject))
-          (or (not (changes? subject-key))
-              (and (subject-can-query? @new-subject)
-                   (subject-writable-where-read-only? @new-subject)))))))
+          (cond
+            (changes? subject-key)         (can-create-test? @new-subject subject->db-id)
+            (some changes? native-columns) (some-> @new-subject subject->db-id can-run-native-query?)
+            :else                          true)))))
 
 (defn assoc-subject-answers
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the subject its `subject-key` names among
@@ -159,15 +154,15 @@
         (assoc saved-test k (boolean (some-> (get id->subject (subject-key saved-test)) subject-check)))))))
 
 (defn assoc-can-query
-  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user reads the test, as its
-  `:can_read` says, and may run its subject, the one its `subject-key` names among `subjects`, as the subject's
-  `:can_query` says, all answered at once."
-  [tests k subject-key subjects]
-  (let [id->subject (u/index-by :id (t2/hydrate subjects :can_query))]
-    (for [saved-test (t2/hydrate tests :can_read)]
-      (when saved-test
-        (assoc saved-test k (boolean (and (mi/can-read? saved-test)
-                                          (some-> (get id->subject (subject-key saved-test)) mi/can-query?))))))))
+  "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it. They must be able
+  to run its subject, as the subject's `:can_query` says, and to run native SQL against the subject's Database, whose
+  id `subject->db-id` gives. No one may, admins included, when that id is nil or is the audit Database's."
+  [tests k {:keys [subject-key subjects subject->db-id]}]
+  (assoc-subject-answers tests k
+                         {:subject-key   subject-key
+                          :subjects      subjects
+                          :subject-k     :can_query
+                          :subject-check (run-check subjects subject->db-id)}))
 
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
@@ -198,11 +193,14 @@
                             :subject-check #(and (not read-only?) (mi/can-write? %))})))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTest :can_query]
-  "Add whether the current user may run each transform test: they read it and may run its transform, as its
-  `:can_query` says, loading the transforms at once."
+  "Add whether the current user may run each transform test, as [[assoc-can-query]] answers it for its transform's
+  source Database, loading the transforms at once."
   [_model k transform-tests]
-  (assoc-can-query transform-tests k :transform_id
-                   (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))))
+  (assoc-can-query transform-tests k
+                   {:subject-key    :transform_id
+                    :subjects       (data-testing.db/transforms
+                                     (into [] (comp (keep :transform_id) (distinct)) transform-tests))
+                    :subject->db-id transforms-base.i/source-db-id}))
 
 (defmethod mi/can-create? :model/TransformTest
   [_model instance]
@@ -216,12 +214,12 @@
 (defmethod mi/can-update? :model/TransformTest
   [instance changes]
   (can-update-test? instance changes
-                    {:subject-key  :transform_id
-                     :load-subject data-testing.db/transform
-                     :db-id        transforms-base.i/source-db-id
-                     :writable?    (or (mi/can-write? instance)
-                                       (and (not (remote-sync/synced-changes? :model/TransformTest instance changes))
-                                            (transform-writable? (:transform_id instance))))}))
+                    {:subject-key    :transform_id
+                     :load-subject   data-testing.db/transform
+                     :subject->db-id transforms-base.i/source-db-id
+                     :writable?      (or (mi/can-write? instance)
+                                         (and (not (remote-sync/synced-changes? :model/TransformTest instance changes))
+                                              (transform-writable? (:transform_id instance))))}))
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -307,7 +305,8 @@
   {:model      :model/TransformTest
    :run-topics {:start   :event/transform-test-run-start
                 :timeout :event/transform-test-run-timeout}
-   :subject    #(data-testing.db/transform (:transform_id %))})
+   :subject    #(data-testing.db/transform (:transform_id %))
+   :untested   data-testing.db/untested-transforms})
 
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 

@@ -33,14 +33,14 @@ on:
           && jobs.should-run.outputs.verdict != 'stack-skip'
           && (inputs.filters == ''
           || jobs.should-run.outputs.verdict == 'force-run'
-          || jobs.files-changed.outputs.any == 'true') }}
+          || jobs.should-run.outputs.any == 'true') }}
       matched:
         description: >-
           Which of the requested filters the diff touched, as a JSON array, for suites whose jobs
           map to different filters. A force-run reports every requested filter.
         value: >-
           ${{ (jobs.should-run.outputs.verdict == 'force-run' && jobs.should-run.outputs.filters)
-          || jobs.files-changed.outputs.matched || '[]' }}
+          || jobs.should-run.outputs.matched || '[]' }}
       force-run:
         description: Whether the suite should run in full, ignoring the diff.
         value: ${{ jobs.should-run.outputs.verdict == 'force-run' }}
@@ -58,11 +58,13 @@ jobs:
   should-run:
     name: Decide whether to run
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       verdict: ${{ steps.decide.outputs.verdict }}
       filters: ${{ steps.decide.outputs.filters }}
       diff-base: ${{ steps.diff-base.outputs.sha }}
+      matched: ${{ steps.match.outputs.matched }}
+      any: ${{ steps.match.outputs.any }}
     steps:
       - name: Decide
         id: decide
@@ -106,35 +108,27 @@ jobs:
             });
             core.info(`diff-base: ${data.merge_base_commit.sha}`);
             core.setOutput('sha', data.merge_base_commit.sha);
-
-  files-changed:
-    name: Detect changed files
-    needs: should-run
-    if: ${{ needs.should-run.outputs.verdict == 'defer' && inputs.filters != '' }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
-    outputs:
-      matched: ${{ steps.match.outputs.matched }}
-      any: ${{ steps.match.outputs.any }}
-    steps:
       # The filter definitions are the only thing on disk that paths-filter reads.
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        if: ${{ steps.decide.outputs.verdict == 'defer' && inputs.filters != '' }}
         with:
           sparse-checkout: .github
       # No file lists: one filter's list can outgrow the 128 KiB a single environment variable may
       # hold on Linux, and every caller after the gate pays for it. A job that needs the paths runs
       # its own paths filter.
       - name: Test which files changed
+        if: ${{ steps.decide.outputs.verdict == 'defer' && inputs.filters != '' }}
         uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
         id: changes
         with:
           # The API only lists the PR's own files, so a `diff-base` needs git, which an empty token
           # switches paths-filter to. It fetches the commit itself.
-          token: ${{ needs.should-run.outputs.diff-base == '' && github.token || '' }}
-          base: ${{ needs.should-run.outputs.diff-base }}
+          token: ${{ steps.diff-base.outputs.sha == '' && github.token || '' }}
+          base: ${{ steps.diff-base.outputs.sha }}
           filters: .github/file-paths.yaml
       - name: Match the diff against the requested filters
         id: match
+        if: ${{ steps.decide.outputs.verdict == 'defer' && inputs.filters != '' }}
         uses: actions/github-script@v9
         env:
           REQUESTED: ${{ inputs.filters }}
