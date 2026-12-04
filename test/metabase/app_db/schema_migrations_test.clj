@@ -5335,7 +5335,7 @@
                      :worktree_id 1 :now nil}
                     (t2/select-one :measure_test :id test-id))))
           (testing "now stores a moment"
-            (t2/update! :measure_test :id test-id {:now (java.time.OffsetDateTime/parse "2026-10-13T00:00:00Z")})
+            (t2/update! :measure_test :id test-id {:now (t/offset-date-time "2026-10-13T00:00:00Z")})
             (is (some? (t2/select-one-fn :now :measure_test :id test-id))))
           (testing "entity_id is unique within a worktree"
             (is (thrown? Exception (t2/insert! :measure_test (measure-test entity-id)))))

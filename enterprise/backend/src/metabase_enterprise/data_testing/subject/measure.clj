@@ -11,7 +11,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]))
 
-(mu/defn output-column :- :string
+(mu/defn- output-column :- :string
   "The name of the one column of a measure test's output on `driver`, whatever the measure computes: `result`, in the
   letter case that `driver` gives an unquoted `result` (`RESULT` on H2), so that expectation SQL can name it unquoted."
   [driver :- :keyword]

@@ -84,9 +84,9 @@
   refused as one whose query cannot be compiled."
   [_route-params
    _query-params
-   {:keys [measure_id] :as body} :- ::create-request]
+   {measure-id :measure_id :as body} :- ::create-request]
   (api/create-check :model/MeasureTest body)
-  (validate-test! measure_id (data-testing.runner/test-definition body))
+  (validate-test! measure-id (data-testing.runner/test-definition body))
   (first (data-testing.models.measure-test/create-measure-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/measure-test
