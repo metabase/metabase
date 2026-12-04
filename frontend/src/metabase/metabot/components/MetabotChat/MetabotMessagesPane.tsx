@@ -24,11 +24,8 @@ type MetabotMessagesPaneProps = Pick<
   | "onContinueMessage"
   | "onRefreshConversation"
 > & {
-  /**
-   * Required, so that a chat cannot lose the actions that need it (such as
-   * "Fork conversation") by omission. `undefined` turns these actions off.
-   */
-  agentId: MetabotAgentId | undefined;
+  /** Required, so that a chat cannot lose "Fork conversation" by omission. */
+  agentId: MetabotAgentId;
   /**
    * The class of the scroll container. It must give the container a height
    * that does not depend on its content (for example `height: 100%` or a

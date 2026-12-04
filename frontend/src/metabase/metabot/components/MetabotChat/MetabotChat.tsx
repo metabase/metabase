@@ -136,10 +136,7 @@ export const MetabotChat = ({
           supportsReasoning={supportsReasoning}
           onRetryMessage={metabot.retryMessage}
           onContinueMessage={metabot.continueResponse}
-          onRefreshConversation={() => {
-            metabot.setPrompt("");
-            metabot.reloadConversation();
-          }}
+          onRefreshConversation={metabot.refreshConversation}
           emptyState={
             <>
               {/* empty state */}

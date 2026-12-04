@@ -130,7 +130,11 @@ export const MetabotProvider = ({
   /* Metabot input */
   const [prompts, setPrompts] = useState<MetabotCtx["prompts"]>({});
   const setPrompt = useCallback((agentId: MetabotAgentId, prompt: string) => {
-    setPrompts((prompts) => ({ ...prompts, [agentId]: prompt }));
+    setPrompts((prompts) =>
+      (prompts[agentId] ?? "") === prompt
+        ? prompts
+        : { ...prompts, [agentId]: prompt },
+    );
   }, []);
   const promptInputRefsRef = useRef(
     new Map<MetabotAgentId, RefObject<MetabotPromptInputRef | null>>(),

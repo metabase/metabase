@@ -68,7 +68,7 @@ function DoctorChat() {
     debugMode,
     submitInput,
     cancelRequest,
-    reloadConversation,
+    refreshConversation,
     createNewConversation,
     loadConversation,
   } = useMetabotAgent(DOCTOR_AGENT_ID);
@@ -113,10 +113,7 @@ function DoctorChat() {
             onContinueMessage={
               continueResponse && (() => continueResponse(REQUEST_OPTIONS))
             }
-            onRefreshConversation={() => {
-              setPrompt("");
-              reloadConversation();
-            }}
+            onRefreshConversation={refreshConversation}
           />
         )}
         <Flex

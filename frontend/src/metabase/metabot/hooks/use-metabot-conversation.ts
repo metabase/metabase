@@ -169,9 +169,11 @@ export const useMetabotConversation = (
     dispatch(cancelInflightConversationRequests(conversationId));
   }, [dispatch, conversationId]);
 
-  const reloadConversation = useCallback(() => {
+  /** Drops the unsent draft and loads the saved state of the conversation again. */
+  const refreshConversation = useCallback(() => {
+    setPrompt("");
     dispatch(fetchConversationSnapshot(conversationId));
-  }, [dispatch, conversationId]);
+  }, [dispatch, conversationId, setPrompt]);
 
   return {
     conversationId,
@@ -183,7 +185,7 @@ export const useMetabotConversation = (
     retryMessage,
     continueResponse,
     cancelRequest,
-    reloadConversation,
+    refreshConversation,
     metabotEntityId: useSelector(getMetabotEntityId),
     profile: useSelector((state) => getProfileOverride(state, conversationId)),
     title: useSelector((state) => getConversationTitle(state, conversationId)),
