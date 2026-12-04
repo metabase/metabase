@@ -44,4 +44,6 @@
    :transform {:data_app_id serialization/import-only-transform}
    :parent    {:model :model/DataApp :key :data_app_id :order :action_entity_id}
    :insert!   create-data-app-allowed-actions!
+   ;; Every column it copies is in its identity, so a row that an import matches has nothing to change.
+   :update!   identity
    :delete!   delete-data-app-allowed-actions!})
