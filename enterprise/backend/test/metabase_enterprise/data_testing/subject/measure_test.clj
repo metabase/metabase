@@ -12,9 +12,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
-   [toucan2.core :as t2])
-  (:import
-   (clojure.lang ExceptionInfo)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -96,32 +94,25 @@
             (testing "the output's one column is still `result`"
               (is (= ["result"] (selected-columns plan))))))))))
 
-(defn- refusal-type
-  "The `:error-type` that `thunk` throws, or nil."
-  [thunk]
-  (try (thunk)
-       nil
-       (catch ExceptionInfo e (:error-type (ex-data e)))))
-
 (deftest measure-without-one-aggregation-is-refused-test
   (mt/test-driver :postgres
     (let [query (orders-query)
           total (orders-total)]
       (testing "control: a definition with one aggregation passes"
-        (is (nil? (refusal-type #(data-testing.subject.measure/check-testable
-                                  {:definition (lib/aggregate query (lib/count))})))))
+        (is (nil? (data-testing.test-util/refusal-type #(data-testing.subject.measure/check-testable
+                                                         {:definition (lib/aggregate query (lib/count))})))))
       (testing "a definition with no aggregation is refused as uncompilable"
         (is (= ::data-testing.errors/uncompilable-subject
-               (refusal-type #(data-testing.subject.measure/check-testable {:definition query})))))
+               (data-testing.test-util/refusal-type #(data-testing.subject.measure/check-testable {:definition query})))))
       (testing "a definition with two aggregations is refused as uncompilable"
         (is (= ::data-testing.errors/uncompilable-subject
-               (refusal-type #(data-testing.subject.measure/check-testable
-                               {:definition (-> query (lib/aggregate (lib/count)) (lib/aggregate (lib/sum total)))})))))
+               (data-testing.test-util/refusal-type #(data-testing.subject.measure/check-testable
+                                                      {:definition (-> query (lib/aggregate (lib/count)) (lib/aggregate (lib/sum total)))})))))
       (testing "an empty definition is refused as uncompilable"
         (is (= ::data-testing.errors/uncompilable-subject
-               (refusal-type #(data-testing.subject.measure/check-testable {:definition {}})))))
+               (data-testing.test-util/refusal-type #(data-testing.subject.measure/check-testable {:definition {}})))))
       (testing "no measure passes"
-        (is (nil? (refusal-type #(data-testing.subject.measure/check-testable nil))))))))
+        (is (nil? (data-testing.test-util/refusal-type #(data-testing.subject.measure/check-testable nil))))))))
 
 (deftest measure-whose-definition-cannot-compile-is-refused-test
   (mt/test-driver :postgres
@@ -149,4 +140,4 @@
                                                   (and (not= :transforms/testing feature)
                                                        (supports? driver feature database)))]
           (testing "a measure on a database whose driver cannot run tests is refused"
-            (is (= ::data-testing.errors/unsupported-driver (refusal-type #(plan-of measure-id []))))))))))
+            (is (= ::data-testing.errors/unsupported-driver (data-testing.test-util/refusal-type #(plan-of measure-id []))))))))))
