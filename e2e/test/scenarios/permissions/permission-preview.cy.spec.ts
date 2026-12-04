@@ -223,8 +223,8 @@ describe("scenarios > admin > permissions > preview access", () => {
 
     cy.get("@questionId").then((id) => openInAddressBox(`/question/${id}`));
 
-    cy.log("Only the chip the open question reads stays");
-    cy.findByRole("button", { name: "state: No value" }).should("not.exist");
+    cy.log("Every chip of the group stays, whatever item is open");
+    cy.findByRole("button", { name: "state: No value" }).should("be.visible");
     cy.findByRole("button", { name: "Explain access" }).click();
     cy.findByRole("complementary", { name: "Explain access" }).within(() => {
       cy.log(
