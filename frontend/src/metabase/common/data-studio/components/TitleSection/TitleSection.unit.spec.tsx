@@ -8,11 +8,24 @@ type SetupOpts = {
   label?: string;
   children?: ReactNode;
   actions?: ReactNode;
+  withCard?: boolean;
+  asRegion?: boolean;
 };
 
-function setup({ label = "Default Title", children, actions }: SetupOpts = {}) {
+function setup({
+  label = "Default Title",
+  children,
+  actions,
+  withCard,
+  asRegion,
+}: SetupOpts = {}) {
   renderWithProviders(
-    <TitleSection label={label} actions={actions}>
+    <TitleSection
+      label={label}
+      actions={actions}
+      withCard={withCard}
+      asRegion={asRegion}
+    >
       {children}
     </TitleSection>,
   );
@@ -35,5 +48,28 @@ describe("TitleSection", () => {
     expect(
       screen.getByRole("button", { name: "Create index" }),
     ).toBeInTheDocument();
+  });
+
+  it("isn't a region unless asked to be one, named by its label", () => {
+    setup({ label: "Headers" });
+    expect(
+      screen.queryByRole("region", { name: "Headers" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("is a region named by its label when asked", () => {
+    setup({ label: "Headers", asRegion: true });
+    expect(screen.getByRole("region", { name: "Headers" })).toBeInTheDocument();
+  });
+
+  it("puts its children in a card", () => {
+    setup({ children: <div>Rows</div> });
+    expect(screen.getByTestId("title-section-card")).toHaveTextContent("Rows");
+  });
+
+  it("leaves its children out of a card when told to", () => {
+    setup({ children: <div>Rows</div>, withCard: false });
+    expect(screen.getByText("Rows")).toBeInTheDocument();
+    expect(screen.queryByTestId("title-section-card")).not.toBeInTheDocument();
   });
 });

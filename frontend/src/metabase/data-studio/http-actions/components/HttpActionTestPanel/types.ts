@@ -1,0 +1,46 @@
+import type {
+  ActionTestResult,
+  HttpActionDraft,
+  HttpActionParameter,
+  HttpActionProviderParameter,
+  WritebackActionId,
+} from "metabase-types/api";
+
+/** A typed parameter as the test form reads it, which a template action may have narrowed. */
+export type HttpActionTestParameter = Pick<
+  HttpActionParameter,
+  "slug" | "type"
+> &
+  HttpActionProviderParameter;
+
+export type HttpActionTestValue = string | number | boolean;
+
+/**
+ * The values the admin has set, by slug. A slug that isn't a key has its default; one whose value is undefined has been
+ * cleared.
+ */
+export type HttpActionTestValues = Partial<Record<string, HttpActionTestValue>>;
+
+export type HttpActionTestTarget =
+  | { action_id: WritebackActionId }
+  | { action: HttpActionDraft };
+
+export type HttpActionTestRunOutcome = {
+  type: "run";
+  /** What was sent, to tell whether the action has changed since. */
+  target: HttpActionTestTarget;
+  run: ActionTestResult;
+};
+
+export type HttpActionTestOutcome =
+  | HttpActionTestRunOutcome
+  /** The endpoint answered with an error status, as for parameters its checks refuse, and no run to show. */
+  | { type: "refused"; target: HttpActionTestTarget; error: unknown };
+
+/** The test form's values and the outcome of its last send, which the page keeps across its tabs. */
+export type HttpActionTestState = {
+  values: HttpActionTestValues;
+  outcome?: HttpActionTestOutcome;
+  /** The last test that ran, which a refused one after it doesn't replace, so that its response can still be picked from. */
+  lastRun?: HttpActionTestRunOutcome;
+};

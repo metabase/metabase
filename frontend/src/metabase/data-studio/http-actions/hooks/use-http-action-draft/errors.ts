@@ -1,0 +1,306 @@
+import { t } from "ttag";
+import _ from "underscore";
+
+import type { HttpActionParameter } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
+
+import { isIdentifier } from "../../utils";
+
+import type {
+  HttpActionEditorDraft,
+  HttpActionEntry,
+  HttpActionErrors,
+  HttpResultFieldDraft,
+} from "./types";
+import { getHttpActionParameterItems, isRequestBodyValid } from "./utils";
+
+/**
+ * What keeps `draft` from being saved before anything is wrong in it: a name or URL it doesn't have yet. Undefined when
+ * it has both.
+ */
+export function getMissingRequiredMessage(
+  draft: HttpActionEditorDraft,
+): string | undefined {
+  if (draft.name.trim() === "") {
+    return t`The action needs a name.`;
+  }
+  return getMissingUrlMessage(draft);
+}
+
+export function getMissingUrlMessage(
+  draft: HttpActionEditorDraft,
+): string | undefined {
+  return draft.request.url.trim() === ""
+    ? t`The request needs a URL.`
+    : undefined;
+}
+
+/**
+ * What a save of `draft` would be refused for, or would lose, that the editor can tell without the server, keyed as the
+ * server keys its errors. A row that would be lost is keyed by its index in its list: `http_action.request.query[1]`.
+ * A name or URL that's missing isn't one: [[getMissingRequiredMessage]] says that.
+ */
+export function getHttpActionClientErrors(
+  draft: HttpActionEditorDraft,
+): HttpActionErrors {
+  const { request, response } = draft;
+  const parameters = getHttpActionParameterItems(draft).map(
+    ({ parameter }) => parameter,
+  );
+  const isForm = request.bodyType === "form";
+  return {
+    ...getNameErrors(draft.name),
+    ...(isRequestBodyValid(request)
+      ? {}
+      : { "http_action.request.body": t`The body isn't valid JSON.` }),
+    ...getEntryErrors(
+      "http_action.request.query",
+      request.query,
+      t`Each query parameter needs its own name.`,
+    ),
+    ...getEntryErrors(
+      "http_action.request.headers",
+      request.headers,
+      t`Each header needs its own name.`,
+    ),
+    ...(isForm
+      ? getEntryErrors(
+          "http_action.request.body",
+          request.formBody,
+          t`Each form field needs its own name.`,
+        )
+      : {}),
+    ...(Number.isNaN(request.timeoutMs)
+      ? { "http_action.request.timeout_ms": t`Enter a number.` }
+      : {}),
+    ...getParameterErrors(parameters),
+    ...getDuplicateNameErrors(
+      "http_action.response.result",
+      response.result,
+      t`Each result field needs its own name.`,
+    ),
+    ...getUnnamedRowErrors(
+      "http_action.response.result",
+      response.result,
+      hasResultFieldValue,
+    ),
+    ...getResultFieldErrors(response.result),
+  };
+}
+
+function getNameErrors(name: string): HttpActionErrors {
+  return name.trim() === "" || isIdentifier(name)
+    ? {}
+    : {
+        name: t`The name must start with a letter and hold only letters, digits and underscores.`,
+      };
+}
+
+function getEntryErrors(
+  key: string,
+  entries: HttpActionEntry[],
+  duplicateMessage: string,
+): HttpActionErrors {
+  return {
+    ...getDuplicateNameErrors(key, entries, duplicateMessage),
+    ...getUnnamedRowErrors(key, entries, ({ value }) => value !== ""),
+  };
+}
+
+function getDuplicateNameErrors(
+  key: string,
+  rows: { name: string }[],
+  message: string,
+): HttpActionErrors {
+  const names = rows
+    .map(({ name }) => name.trim())
+    .filter((name) => name !== "");
+  return _.uniq(names).length < names.length ? { [key]: message } : {};
+}
+
+/** A save leaves out a row without a name, so one that has something else would be lost. */
+function getUnnamedRowErrors<Row extends { name: string }>(
+  key: string,
+  rows: Row[],
+  hasValue: (row: Row) => boolean,
+): HttpActionErrors {
+  return Object.fromEntries(
+    rows.flatMap((row, index): [string, string][] =>
+      row.name.trim() === "" && hasValue(row)
+        ? [[`${key}[${index}]`, t`This row needs a name.`]]
+        : [],
+    ),
+  );
+}
+
+function hasResultFieldValue({ path, values }: HttpResultFieldDraft) {
+  return path.trim() !== "" || values.length > 0;
+}
+
+function getParameterErrors(
+  parameters: HttpActionParameter[],
+): HttpActionErrors {
+  return parameters.reduce<HttpActionErrors>(
+    (errors, parameter, index) => ({
+      ...errors,
+      ...getParameterErrorsAt(parameter, `http_action.parameters[${index}]`),
+    }),
+    {},
+  );
+}
+
+function getParameterErrorsAt(
+  parameter: HttpActionParameter,
+  key: string,
+): HttpActionErrors {
+  const isHiddenWithoutDefault =
+    parameter.hidden === true && parameter.default === undefined;
+  const isEnumWithoutValues =
+    parameter.type === "enum" && parameter.values.length === 0;
+  const numberFields: [string, unknown][] = [
+    ["default", parameter.default],
+    ["min", "min" in parameter ? parameter.min : undefined],
+    ["max", "max" in parameter ? parameter.max : undefined],
+    [
+      "max_length",
+      "max_length" in parameter ? parameter.max_length : undefined,
+    ],
+  ];
+  // a number field whose text isn't a number puts NaN in the draft
+  const notNumberFields = numberFields.flatMap(([field, value]) =>
+    typeof value === "number" && Number.isNaN(value) ? [field] : [],
+  );
+  return {
+    ...(isHiddenWithoutDefault
+      ? { [key]: t`A hidden parameter needs a default.` }
+      : {}),
+    ...(isEnumWithoutValues
+      ? { [`${key}.values`]: t`An enum parameter needs at least one value.` }
+      : {}),
+    ...Object.fromEntries(
+      notNumberFields.map((field): [string, string] => [
+        `${key}.${field}`,
+        t`Enter a number.`,
+      ]),
+    ),
+  };
+}
+
+function getResultFieldErrors(
+  fields: HttpResultFieldDraft[],
+): HttpActionErrors {
+  return Object.fromEntries(
+    fields
+      .filter(({ type, values }) => type === "enum" && values.length === 0)
+      .map(({ name }): [string, string] => [
+        `http_action.response.result.${name.trim()}.values`,
+        t`An enum field needs at least one value.`,
+      ]),
+  );
+}
+
+/** The parts of a draft that the errors under each key prefix are about, in the order the editor shows them. */
+const ERROR_SECTIONS: [string, (draft: HttpActionEditorDraft) => unknown][] = [
+  ["name", ({ name }) => name],
+  ["http_action.request.method", ({ request }) => request.method],
+  ["http_action.request.url", ({ request }) => request.url],
+  ["http_action.request.query", ({ request }) => request.query],
+  ["http_action.request.headers", ({ request }) => request.headers],
+  [
+    "http_action.request.body",
+    ({ request }) => [
+      request.method,
+      request.bodyType,
+      request.jsonBody,
+      request.formBody,
+      request.textBody,
+    ],
+  ],
+  ["http_action.request.timeout_ms", ({ request }) => request.timeoutMs],
+  ["http_action.request.sign_identity", ({ request }) => request.signIdentity],
+  // which names are declared depends on the placeholders too
+  [
+    "http_action.parameters",
+    ({ parameters, request }) => [parameters, request],
+  ],
+  ["http_action.secrets", ({ secrets, request }) => [secrets, request]],
+  ["http_action.env", ({ env, request }) => [env, request]],
+  [
+    "http_action.response.success_status",
+    ({ response }) => response.successStatus,
+  ],
+  [
+    "http_action.response.error_message",
+    ({ response }) => response.errorMessage,
+  ],
+  ["http_action.response.result", ({ response }) => response.result],
+];
+
+export function isErrorKeyIn(key: string, prefix: string): boolean {
+  return (
+    key === prefix ||
+    key.startsWith(`${prefix}.`) ||
+    key.startsWith(`${prefix}[`)
+  );
+}
+
+type ErrorMessagesOptions = {
+  /** False to leave out those about one of its rows, `prefix[i]`, which the rows show themselves. */
+  withRows?: boolean;
+};
+
+export function getErrorMessages(
+  errors: HttpActionErrors,
+  prefix: string,
+  { withRows = true }: ErrorMessagesOptions = {},
+): string[] {
+  return Object.entries(errors).flatMap(([key, message]) => {
+    const isShown =
+      isErrorKeyIn(key, prefix) && (withRows || !key.startsWith(`${prefix}[`));
+    return message !== undefined && isShown ? [message] : [];
+  });
+}
+
+/** The messages of `errors` that no section of the editor shows. */
+export function getUnplacedErrorMessages(errors: HttpActionErrors): string[] {
+  return Object.entries(errors).flatMap(([key, message]) =>
+    message !== undefined &&
+    !ERROR_SECTIONS.some(([prefix]) => isErrorKeyIn(key, prefix))
+      ? [message]
+      : [],
+  );
+}
+
+export type SubmittedHttpActionErrors = {
+  draft: HttpActionEditorDraft;
+  errors: HttpActionErrors;
+};
+
+/** The errors the server gave for the submitted draft whose part of the draft is still as it was submitted. */
+export function getVisibleServerErrors(
+  { draft: submittedDraft, errors }: SubmittedHttpActionErrors,
+  draft: HttpActionEditorDraft,
+): HttpActionErrors {
+  return Object.fromEntries(
+    Object.entries(errors).filter(([key]) => {
+      const getSection =
+        ERROR_SECTIONS.find(([prefix]) => isErrorKeyIn(key, prefix))?.[1] ??
+        _.identity;
+      return _.isEqual(getSection(submittedDraft), getSection(draft));
+    }),
+  );
+}
+
+/** The messages by key of the `errors` map in the body of `error`, a refused save; empty when it has none. */
+export function getHttpActionSaveErrors(error: unknown): HttpActionErrors {
+  const errors =
+    isObject(error) && isObject(error.data) ? error.data.errors : undefined;
+  if (!isObject(errors)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(errors).flatMap(([key, message]): [string, string][] =>
+      typeof message === "string" ? [[key, message]] : [],
+    ),
+  );
+}

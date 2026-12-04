@@ -25,6 +25,7 @@ import { getDataStudioActionRoutes } from "./actions/routes";
 import { getDataStudioMetadataRoutes } from "./data-model/routes";
 import { getDataStudioGlossaryRoutes } from "./glossary/routes";
 import { GuidePage } from "./guide/pages/GuidePage/GuidePage";
+import { getDataStudioHttpActionRoutes } from "./http-actions/routes";
 import { CanAccessDataModel, CanAccessDataStudio } from "./route-guards";
 import { getDataStudioSettingsRoutes } from "./settings/routes";
 import { getDataStudioSnippetRoutes } from "./snippets/routes";
@@ -121,6 +122,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
+          {PLUGIN_DATA_APPS.isEnabled && getDataStudioHttpActionRoutes(IsAdmin)}
           {PLUGIN_DATA_APPS.isEnabled ? (
             PLUGIN_DATA_APPS.getDataStudioRoutes(IsAdmin)
           ) : (

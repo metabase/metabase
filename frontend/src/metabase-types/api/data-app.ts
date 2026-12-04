@@ -1,3 +1,5 @@
+import type { BaseEntityId } from "./entity-id";
+
 export type DataAppId = number;
 
 /**
@@ -32,6 +34,11 @@ export interface DataApp {
    * optionally with a `*.` wildcard.
    */
   allowed_hosts: string[];
+  /**
+   * Entity ids of the HTTP actions the app may call, including ids that name no live action. Only superusers receive
+   * it.
+   */
+  allowed_actions: BaseEntityId[];
   /** SHA-256 of the cached bundle; `null` while the app has none. */
   bundle_hash: string | null;
   created_at: string;

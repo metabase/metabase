@@ -1,0 +1,411 @@
+import type { HttpActionDefinition } from "metabase-types/api";
+
+import {
+  getHttpActionClientErrors,
+  getMissingRequiredMessage,
+  getVisibleServerErrors,
+} from "./errors";
+import {
+  getHttpActionDefinition,
+  getHttpActionEditorDraft,
+  getHttpActionParameterItems,
+  setRequestMethod,
+} from "./utils";
+
+const REQUEST_DISCOUNT: HttpActionDefinition = {
+  parameters: [
+    { slug: "deal_id", type: "integer", required: true },
+    { slug: "discount_pct", type: "number", required: true, min: 0, max: 50 },
+    { slug: "reason", type: "string", max_length: 500 },
+    {
+      slug: "priority",
+      type: "enum",
+      values: ["low", "normal", "high"],
+      default: "normal",
+    },
+  ],
+  secrets: ["crm_api_token"],
+  env: ["crm_base_url"],
+  request: {
+    method: "POST",
+    url: "{{env.crm_base_url}}/api/v2/deals/{{params.deal_id}}/discounts",
+    headers: {
+      Authorization: "Bearer {{secrets.crm_api_token}}",
+      "X-Idempotency-Key": "{{request.id}}",
+    },
+    query: { source: "metabase" },
+    body: {
+      type: "json",
+      content: {
+        discount: "{{params.discount_pct}}",
+        reason: "{{params.reason}}",
+        priority: "{{params.priority}}",
+        requested_by: { id: "{{user.id}}", email: "{{user.email}}" },
+      },
+    },
+    timeout_ms: 10000,
+    sign_identity: true,
+  },
+  response: {
+    success_status: [200, 201],
+    error_message: "error.message",
+    result: {
+      request_id: { path: "id", type: "string" },
+      status: { type: "enum", values: ["approved", "pending_approval"] },
+      total: "number",
+    },
+  },
+};
+
+describe("getHttpActionDefinition", () => {
+  it("gives back the definition a draft was made from", () => {
+    const draft = getHttpActionEditorDraft("requestDiscount", REQUEST_DISCOUNT);
+
+    expect(getHttpActionDefinition(draft)).toEqual(REQUEST_DISCOUNT);
+  });
+
+  it("leaves out what a new draft leaves empty", () => {
+    const draft = getHttpActionEditorDraft("");
+
+    expect(
+      getHttpActionDefinition({
+        ...draft,
+        request: { ...draft.request, url: "https://crm.acme.com" },
+      }),
+    ).toEqual({
+      request: { method: "POST", url: "https://crm.acme.com" },
+    });
+  });
+
+  it("sends only the body of the chosen type", () => {
+    const draft = getHttpActionEditorDraft("", REQUEST_DISCOUNT);
+
+    expect(
+      getHttpActionDefinition({
+        ...draft,
+        request: {
+          ...draft.request,
+          bodyType: "form",
+          formBody: [
+            { name: "note", value: "{{params.reason}}" },
+            { name: "", value: "" },
+          ],
+        },
+      })?.request.body,
+    ).toEqual({ type: "form", content: { note: "{{params.reason}}" } });
+  });
+
+  it("is undefined while the JSON body doesn't parse", () => {
+    const draft = getHttpActionEditorDraft("");
+
+    expect(
+      getHttpActionDefinition({
+        ...draft,
+        request: { ...draft.request, jsonBody: "{" },
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe("getHttpActionDefinition with the stored definition", () => {
+  const STORED: HttpActionDefinition = {
+    parameters: [
+      {
+        slug: "deal_id",
+        type: "integer",
+        name: "",
+        description: null,
+        required: false,
+        hidden: false,
+      },
+    ],
+    secrets: [],
+    env: [],
+    request: {
+      method: "POST",
+      url: "https://crm.acme.com/deals/{{params.deal_id}} ",
+      headers: {},
+      query: {},
+      body: { type: "none" },
+      sign_identity: false,
+    },
+    response: { result: { id: { type: "string" }, total: "number" } },
+  };
+
+  it("writes back each part the draft doesn't change as it's stored", () => {
+    const draft = getHttpActionEditorDraft("lookupDeal", STORED);
+
+    expect(
+      getHttpActionDefinition(
+        { ...draft, request: { ...draft.request, timeoutMs: 5000 } },
+        STORED,
+      ),
+    ).toEqual({
+      ...STORED,
+      request: { ...STORED.request, timeout_ms: 5000 },
+    });
+  });
+
+  it("writes back a parameter whose changes are undone as it's stored", () => {
+    const draft = getHttpActionEditorDraft("lookupDeal", STORED);
+    const parameter = { slug: "deal_id", type: "integer" } as const;
+
+    expect(
+      getHttpActionDefinition({ ...draft, parameters: [parameter] }, STORED)
+        ?.parameters,
+    ).toEqual(STORED.parameters);
+  });
+
+  it("writes back an empty stored result when another response key changes", () => {
+    const stored: HttpActionDefinition = {
+      request: { method: "GET", url: "https://crm.acme.com" },
+      response: { error_message: "error.message", result: {} },
+    };
+    const draft = getHttpActionEditorDraft("lookupDeal", stored);
+
+    expect(
+      getHttpActionDefinition(
+        {
+          ...draft,
+          response: { ...draft.response, errorMessage: "errors[0].text" },
+        },
+        stored,
+      )?.response,
+    ).toEqual({ error_message: "errors[0].text", result: {} });
+  });
+
+  it("writes back an empty stored result when the rest of the response is cleared", () => {
+    const stored: HttpActionDefinition = {
+      request: { method: "GET", url: "https://crm.acme.com" },
+      response: { error_message: "error.message", result: {} },
+    };
+    const draft = getHttpActionEditorDraft("lookupDeal", stored);
+
+    expect(
+      getHttpActionDefinition(
+        { ...draft, response: { ...draft.response, errorMessage: "" } },
+        stored,
+      )?.response,
+    ).toEqual({ result: {} });
+  });
+
+  it("writes back a JSON body that isn't edited as it's stored, and parses one that is", () => {
+    const stored: HttpActionDefinition = {
+      request: {
+        method: "POST",
+        url: "https://crm.acme.com",
+        body: { type: "json", content: { total: 1.5, items: [{ id: 1 }] } },
+      },
+    };
+    const draft = getHttpActionEditorDraft("lookupDeal", stored);
+
+    expect(getHttpActionDefinition(draft, stored)?.request.body).toBe(
+      stored.request.body,
+    );
+    expect(
+      getHttpActionDefinition(
+        { ...draft, request: { ...draft.request, jsonBody: '{"total": 2}' } },
+        stored,
+      )?.request.body,
+    ).toEqual({ type: "json", content: { total: 2 } });
+  });
+});
+
+describe("setRequestMethod", () => {
+  const request = getHttpActionEditorDraft("").request;
+
+  it("starts a new draft as a POST with a JSON body", () => {
+    expect(request).toMatchObject({ method: "POST", bodyType: "json" });
+  });
+
+  it.each([
+    ["GET", "none"],
+    ["DELETE", "none"],
+    ["PUT", "json"],
+    ["PATCH", "json"],
+  ] as const)("gives an empty %s a %s body", (method, bodyType) => {
+    expect(setRequestMethod(request, method).bodyType).toBe(bodyType);
+  });
+
+  it("keeps a body that has content unless the method is GET", () => {
+    const withBody = { ...request, jsonBody: '{"a": 1}' };
+
+    expect(setRequestMethod(withBody, "DELETE").bodyType).toBe("json");
+    expect(setRequestMethod(withBody, "GET").bodyType).toBe("none");
+    expect(setRequestMethod(setRequestMethod(withBody, "GET"), "POST")).toEqual(
+      withBody,
+    );
+  });
+});
+
+describe("getHttpActionParameterItems", () => {
+  it("adds a parameter for each placeholder that names none, and flags those no placeholder uses", () => {
+    const draft = getHttpActionEditorDraft("", {
+      parameters: [{ slug: "old", type: "boolean" }],
+      request: {
+        method: "GET",
+        url: "https://crm.acme.com/deals/{{params.deal_id}}",
+      },
+    });
+
+    expect(getHttpActionParameterItems(draft)).toEqual([
+      { parameter: { slug: "old", type: "boolean" }, isUsed: false },
+      {
+        parameter: { slug: "deal_id", type: "string", required: true },
+        isUsed: true,
+      },
+    ]);
+  });
+
+  it("adds an optional parameter for a placeholder that only optional blocks use", () => {
+    const draft = getHttpActionEditorDraft("", {
+      request: {
+        method: "GET",
+        url: "https://crm.acme.com/deals/{{params.id}}[[?note={{params.note}}]][[&id={{params.id}}]]",
+      },
+    });
+
+    expect(
+      getHttpActionParameterItems(draft).map(({ parameter }) => parameter),
+    ).toEqual([
+      { slug: "id", type: "string", required: true },
+      { slug: "note", type: "string" },
+    ]);
+  });
+
+  it("reads the placeholders of a JSON body's values, not its keys", () => {
+    const draft = getHttpActionEditorDraft("", {
+      request: {
+        method: "POST",
+        url: "https://crm.acme.com",
+        body: {
+          type: "json",
+          content: { "{{params.key}}": ["{{params.value}}"] },
+        },
+      },
+    });
+
+    expect(
+      getHttpActionParameterItems(draft).map(({ parameter }) => parameter.slug),
+    ).toEqual(["value"]);
+  });
+});
+
+describe("getHttpActionClientErrors", () => {
+  const draft = getHttpActionEditorDraft("requestDiscount", REQUEST_DISCOUNT);
+
+  it("finds nothing wrong in a valid draft", () => {
+    expect(getHttpActionClientErrors(draft)).toEqual({});
+  });
+
+  it.each(["1st", "request discount", "request-discount"])(
+    "refuses the name %j",
+    (name) => {
+      expect(getHttpActionClientErrors({ ...draft, name })).toEqual({
+        name: "The name must start with a letter and hold only letters, digits and underscores.",
+      });
+    },
+  );
+
+  it("finds the parts a save would refuse, by the key the server uses", () => {
+    expect(
+      getHttpActionClientErrors({
+        ...draft,
+        request: {
+          ...draft.request,
+          jsonBody: "{",
+          headers: [
+            { name: "X-Key", value: "a" },
+            { name: "X-Key", value: "b" },
+          ],
+        },
+        parameters: [
+          { slug: "deal_id", type: "integer", hidden: true },
+          { slug: "priority", type: "enum", values: [] },
+        ],
+      }),
+    ).toEqual({
+      "http_action.request.body": "The body isn't valid JSON.",
+      "http_action.request.headers": "Each header needs its own name.",
+      "http_action.parameters[0]": "A hidden parameter needs a default.",
+      "http_action.parameters[1].values":
+        "An enum parameter needs at least one value.",
+    });
+  });
+});
+
+describe("getHttpActionClientErrors on rows", () => {
+  it("finds the rows that have a value but no name", () => {
+    const draft = getHttpActionEditorDraft("requestDiscount", REQUEST_DISCOUNT);
+
+    expect(
+      getHttpActionClientErrors({
+        ...draft,
+        request: {
+          ...draft.request,
+          query: [
+            { name: "source", value: "metabase" },
+            { name: "", value: "{{params.deal_id}}" },
+            { name: "", value: "" },
+          ],
+          headers: [{ name: " ", value: "Bearer" }],
+        },
+        response: {
+          ...draft.response,
+          result: [{ name: "", path: "data.id", type: "string", values: [] }],
+        },
+      }),
+    ).toEqual({
+      "http_action.request.query[1]": "This row needs a name.",
+      "http_action.request.headers[0]": "This row needs a name.",
+      "http_action.response.result[0]": "This row needs a name.",
+    });
+  });
+});
+
+describe("getMissingRequiredMessage", () => {
+  const draft = getHttpActionEditorDraft("requestDiscount", REQUEST_DISCOUNT);
+
+  it("asks for a name, then a URL, without counting them as errors", () => {
+    const blank = getHttpActionEditorDraft("");
+
+    expect(getMissingRequiredMessage(blank)).toBe("The action needs a name.");
+    expect(getHttpActionClientErrors(blank)).toEqual({});
+    expect(
+      getMissingRequiredMessage({
+        ...draft,
+        request: { ...draft.request, url: " " },
+      }),
+    ).toBe("The request needs a URL.");
+    expect(getMissingRequiredMessage(draft)).toBeUndefined();
+  });
+});
+
+describe("getVisibleServerErrors", () => {
+  const draft = getHttpActionEditorDraft("requestDiscount", REQUEST_DISCOUNT);
+  const errors = {
+    name: "An HTTP action named requestDiscount already exists.",
+    "http_action.request.url":
+      "The scheme and host of the URL must be literal or come from env values.",
+    "http_action.secrets":
+      "These placeholders aren't declared in secrets: {{secrets.x}}.",
+  };
+
+  it("keeps an error until the part of the draft it is about changes", () => {
+    const submitted = { draft, errors };
+
+    expect(getVisibleServerErrors(submitted, draft)).toEqual(errors);
+    expect(
+      getVisibleServerErrors(submitted, {
+        ...draft,
+        request: { ...draft.request, url: "https://crm.acme.com" },
+      }),
+    ).toEqual({ name: errors.name });
+    expect(
+      getVisibleServerErrors(submitted, { ...draft, secrets: ["x"] }),
+    ).toEqual({
+      name: errors.name,
+      "http_action.request.url": errors["http_action.request.url"],
+    });
+  });
+});

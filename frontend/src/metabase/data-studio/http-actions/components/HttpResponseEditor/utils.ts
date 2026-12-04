@@ -1,0 +1,62 @@
+import { t } from "ttag";
+
+import type { ActionTestResult } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
+
+import { parseJsonBody } from "../../utils";
+
+export type ResponsePathKey = string | number;
+
+export type ResponseContainer = Record<string, unknown> | unknown[];
+
+export type PickableResponse =
+  | { type: "fields"; container: ResponseContainer }
+  | { type: "none"; message: string };
+
+/** The JSON object or list of the response of `run` to pick fields from, or why there's none. */
+export function getPickableResponse(
+  run: ActionTestResult | undefined,
+): PickableResponse {
+  if (run === undefined) {
+    return {
+      type: "none",
+      message: t`Send a test on the Test tab to pick a field of its JSON response.`,
+    };
+  }
+  if (run.response === undefined) {
+    return { type: "none", message: t`The last test got no response.` };
+  }
+  if (run.response.truncated) {
+    return {
+      type: "none",
+      message: t`The last test response was cut at 1 MB, so it can't be read as JSON.`,
+    };
+  }
+  const parsed = parseJsonBody(run.response.body);
+  return parsed.isValid && isObject(parsed.content)
+    ? { type: "fields", container: parsed.content }
+    : {
+        type: "none",
+        message: t`The last test response isn't a JSON object or list.`,
+      };
+}
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * The response path of `keys` in the grammar the backend reads (`metabase.http-request.path`): `a.b`, `a[0]`, and
+ * `a['x.y']` for a key that isn't an identifier, with `\` and `'` escaped by a backslash.
+ */
+export function formatResponsePath(keys: readonly ResponsePathKey[]): string {
+  return keys
+    .map((key, index) => {
+      if (typeof key === "number") {
+        return `[${key}]`;
+      }
+      if (IDENTIFIER.test(key)) {
+        return index === 0 ? key : `.${key}`;
+      }
+      return `['${key.replace(/[\\']/g, "\\$&")}']`;
+    })
+    .join("");
+}
