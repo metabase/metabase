@@ -9,7 +9,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.query-processor :as qp]
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
    [metabase.request.core :as request]
@@ -460,3 +460,113 @@
            ;; the remapped column comes back as NAME_2 for a sandboxed user
            (is (=? (if hides-columns? ["ID"] ["ID" "PRICE" #"NAME.*"])
                    (col-names result)))))))))
+
+(defn- venues-sandbox-joining-categories
+  "Row sandbox on VENUES from a card whose query filters on a CATEGORIES column (NAME by default) through an implicit
+  join."
+  ([]
+   (venues-sandbox-joining-categories (mt/id :categories :name) "Nope"))
+  ([categories-field-id value]
+   (mt/mbql-query venues {:filter [:!= [:field categories-field-id {:source-field %category_id}] value]})))
+
+(defn- queries-naming-categories-columns []
+  {:control           (mt/mbql-query venues {:aggregation [[:count]]})
+   :implicit-breakout (mt/mbql-query venues {:aggregation [[:count]]
+                                             :breakout    [$category_id->categories.name]})
+   :explicit-join     (mt/mbql-query venues {:joins  [{:source-table $$categories
+                                                       :alias        "c"
+                                                       :condition    [:= $category_id &c.categories.id]
+                                                       :fields       [&c.categories.name]}]
+                                             :fields [$id]
+                                             :limit  2})})
+
+(deftest sandbox-joining-another-sandboxed-table-test
+  (testing "A sandbox whose query joins a table that has its own sandbox does not refuse queries on that table's columns"
+    (testing "both tables sandboxed"
+      (met/with-gtaps! {:gtaps      {:venues     {:query (venues-sandbox-joining-categories)}
+                                     :categories {:remappings {"cat" [:variable [:field (mt/id :categories :id) nil]]}}}
+                        :attributes {"cat" 50}}
+        (doseq [[label query] (queries-naming-categories-columns)]
+          (testing label
+            (is (=? {:status :completed} (run query)))))))
+    (testing "the joined table's sandbox hides NAME (and the VENUES sandbox filters on CATEGORIES.ID)"
+      (met/with-gtaps! {:gtaps {:venues     {:query (venues-sandbox-joining-categories (mt/id :categories :id) 0)}
+                                :categories {:query (mt/mbql-query categories {:fields [$id]})}}}
+        (testing "in a breakout through an implicit join"
+          (is (=? refused-hidden-column
+                  (run (mt/mbql-query venues {:aggregation [[:count]]
+                                              :breakout    [$category_id->categories.name]})))))
+        (testing "in :fields through an implicit join"
+          (let [result (run (mt/mbql-query venues {:fields [$id $category_id->categories.name], :limit 2}))]
+            (is (=? {:status :completed} result))
+            (is (= ["ID"] (col-names result)))))
+        (testing "as the only column of an explicit join's :fields"
+          (is (=? refused-hidden-column (run (:explicit-join (queries-naming-categories-columns))))))))
+    (testing "control: only VENUES sandboxed"
+      (met/with-gtaps! {:gtaps {:venues {:query (venues-sandbox-joining-categories)}}}
+        (data-perms/set-table-permission! &group (mt/id :categories) :perms/create-queries :query-builder)
+        (doseq [[label query] (queries-naming-categories-columns)]
+          (testing label
+            (is (=? {:status :completed} (run query)))))))))
+
+(deftest fk-remapping-sandbox-with-sandboxed-target-test
+  (testing "A sandbox that filters through an FK to a sandboxed table does not refuse columns of that table"
+    (met/with-gtaps! (mt/$ids orders {:attributes {"user_id" 1}
+                                      :gtaps      {:orders {:remappings {"user_id" [:dimension $user_id->people.id]}}
+                                                   :people {:remappings {"user_id" [:dimension $people.id]}}}})
+      (is (=? {:status :completed}
+              (run (mt/mbql-query orders {:aggregation [[:count]]}))))
+      (is (=? {:status :completed}
+              (run (mt/mbql-query orders {:fields [$id $user_id->people.name] :limit 2})))))))
+
+(deftest implicit-join-through-hidden-fk-test
+  (testing "A column reached through an implicit join on an FK the sandbox hides is dropped from :fields and refused elsewhere"
+    (met/with-gtaps! {:gtaps {:checkins {:query (mt/mbql-query checkins {:fields [$id $date $user_id]})}}}
+      (grant-query-access! &group)
+      (data-perms/set-table-permission! &group (mt/id :venues) :perms/view-data :unrestricted)
+      (data-perms/set-table-permission! &group (mt/id :venues) :perms/create-queries :query-builder)
+      (testing "positive control"
+        (is (= ["ID" "DATE" "USER_ID"]
+               (col-names (run (mt/mbql-query checkins {:order-by [[:asc $id]], :limit 2}))))))
+      (testing "in :fields"
+        (let [result (run (mt/mbql-query checkins {:fields [$id $venue_id->venues.name], :order-by [[:asc $id]], :limit 2}))]
+          (is (=? {:status :completed} result))
+          (is (= ["ID"] (col-names result)))))
+      (testing "in a breakout"
+        (is (=? refused-hidden-column
+                (run (mt/mbql-query checkins {:aggregation [[:count]]
+                                              :breakout    [$venue_id->venues.name]}))))))))
+
+(deftest every-field-dropped-is-refused-test
+  (testing "A query whose every selected column is hidden is refused, rather than selecting every column"
+    (do-with-each-policy!
+     (fn [{:keys [hides-columns?]}]
+       (doseq [[shape query] {:stage         (mt/mbql-query venues {:fields [$price], :limit 2})
+                              :implicit-join (mt/mbql-query checkins {:fields [$venue_id->venues.price], :limit 2})
+                              :explicit-join (mt/mbql-query checkins {:joins  [{:source-table $$venues
+                                                                                :alias        "v"
+                                                                                :condition    [:= $venue_id &v.venues.id]
+                                                                                :fields       [&v.venues.price]}]
+                                                                      :fields [$id]
+                                                                      :limit  2})}]
+         (testing shape
+           (if hides-columns?
+             (is (=? refused-hidden-column (run query)))
+             (is (=? {:status :completed} (run query))))))))))
+
+(deftest visible-column-does-not-take-dropped-column-metadata-test
+  (testing "A column that comes back under the name of a dropped column does not get the dropped column's metadata"
+    (do-with-each-policy!
+     (fn [{:keys [hides-columns?]}]
+       (let [result (run (mt/mbql-query venues {:fields   [$id $name $category_id->categories.name]
+                                                :order-by [[:asc $id]]
+                                                :limit    2}))]
+         (is (=? {:status :completed} result))
+         (if hides-columns?
+           (is (=? [{:id (mt/id :venues :id)}
+                    {:id (mt/id :categories :name), :table_id (mt/id :categories)}]
+                   (mt/cols result)))
+           (is (=? [{:id (mt/id :venues :id)}
+                    {:id (mt/id :venues :name)}
+                    {:id (mt/id :categories :name)}]
+                   (mt/cols result)))))))))
