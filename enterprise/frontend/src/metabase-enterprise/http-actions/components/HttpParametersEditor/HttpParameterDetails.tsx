@@ -1,4 +1,5 @@
 import { t } from "ttag";
+import _ from "underscore";
 
 import {
   Alert,
@@ -16,19 +17,29 @@ import {
   Title,
 } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
+import type { HttpActionParameter } from "metabase-types/api";
 
-import type { ParameterItem } from "../../hooks/use-http-request-form";
-import { SHORT_INPUT_WIDTH } from "../../utils";
-import { ErrorList, useFormErrors, useFormReadOnly } from "../HttpActionForm";
 import {
-  type HttpActionParameterFields,
-  ParameterLimitInputs,
-  ParameterValueField,
+  type HttpActionErrors,
+  type HttpActionParameterItem,
+  getErrorMessages,
+} from "../../hooks/use-http-action-draft";
+import { SHORT_INPUT_WIDTH } from "../../utils";
+import { HttpActionErrorList } from "../HttpActionErrorList";
+import {
+  HttpParameterLimitInputs,
+  HttpParameterListDefaultInput,
+  HttpParameterValueInput,
   getParameterLimits,
   getTextOrUndefined,
 } from "../HttpParameterInputs";
 
-import { getParameterTypeOptions } from "./utils";
+import {
+  type HttpActionParameterFields,
+  getListItemTypeOptions,
+  getParameterTypeOptions,
+  updateHttpActionParameter,
+} from "./utils";
 
 /** The fields that show their own errors; the pane lists the parameter's other errors above them. */
 const FIELDS_WITH_ERRORS = [
@@ -40,28 +51,45 @@ const FIELDS_WITH_ERRORS = [
   "min",
   "max",
   "max_length",
+  "items.values",
+  "items.min",
+  "items.max",
+  "items.max_length",
+  "min_items",
+  "max_items",
 ] as const;
 
 type FieldWithError = (typeof FIELDS_WITH_ERRORS)[number];
+type GetFieldError = (field: FieldWithError) => string | undefined;
 
 type HttpParameterDetailsProps = {
-  item: ParameterItem;
-  /** The key of the parameter among the form's errors: `http_action.parameters[i]`. */
+  item: HttpActionParameterItem;
+  errors: HttpActionErrors;
+  /** The key of the parameter among `errors`: `http_action.parameters[i]`. */
   errorKey: string;
-  onChange: (changes: Partial<HttpActionParameterFields>) => void;
+  readOnly: boolean;
+  onChange: (parameter: HttpActionParameter) => void;
   onRemove: () => void;
 };
 
 export function HttpParameterDetails({
   item: { parameter, isUsed },
+  errors,
   errorKey,
-  onChange: update,
+  readOnly,
+  onChange,
   onRemove,
 }: HttpParameterDetailsProps) {
-  const errors = useFormErrors();
-  const readOnly = useFormReadOnly();
-  const getFieldError = (field: FieldWithError) =>
+  const update = (changes: Partial<HttpActionParameterFields>) =>
+    onChange(updateHttpActionParameter(parameter, changes));
+  const getFieldError: GetFieldError = (field) =>
     errors[`${errorKey}.${field}`];
+  const fieldErrorKeys = FIELDS_WITH_ERRORS.map(
+    (field) => `${errorKey}.${field}`,
+  );
+  const otherErrors = _.omit(errors, (_message, key) =>
+    fieldErrorKeys.includes(key),
+  );
 
   return (
     <Stack gap="lg" data-testid="http-parameter-details">
@@ -83,10 +111,7 @@ export function HttpParameterDetails({
           {t`No placeholder in the request uses this parameter.`}
         </Alert>
       )}
-      <ErrorList
-        prefix={errorKey}
-        fieldKeys={FIELDS_WITH_ERRORS.map((field) => `${errorKey}.${field}`)}
-      />
+      <HttpActionErrorList messages={getErrorMessages(otherErrors, errorKey)} />
       <Stack gap="xs">
         <Text fw="bold">{t`Placeholder`}</Text>
         <Code w="fit-content">{`{{params.${parameter.slug}}}`}</Code>
@@ -133,6 +158,28 @@ export function HttpParameterDetails({
           onChange={(values) => update({ values })}
         />
       )}
+      {parameter.type === "list" && (
+        <Select
+          maw={SHORT_INPUT_WIDTH}
+          label={t`Item type`}
+          data={getListItemTypeOptions()}
+          value={parameter.items.type}
+          allowDeselect={false}
+          disabled={readOnly}
+          onChange={(type) => update({ items: { type } })}
+        />
+      )}
+      {parameter.type === "list" && parameter.items.type === "enum" && (
+        <TagsInput
+          maw={SHORT_INPUT_WIDTH}
+          label={t`Values`}
+          description={t`The values each item can have.`}
+          error={getFieldError("items.values")}
+          value={parameter.items.values}
+          disabled={readOnly}
+          onChange={(values) => update({ items: { values } })}
+        />
+      )}
       <Switch
         label={t`Required`}
         checked={parameter.required ?? false}
@@ -146,19 +193,45 @@ export function HttpParameterDetails({
         disabled={readOnly}
         onChange={(event) => update({ hidden: event.currentTarget.checked })}
       />
-      <ParameterValueField
-        parameter={parameter}
-        value={parameter.default}
-        label={t`Default`}
-        placeholder={t`No default`}
-        error={getFieldError("default")}
-        readOnly={readOnly}
-        onChange={(value) => update({ default: value })}
-      />
-      <ParameterLimitInputs
+      {parameter.type === "list" ? (
+        <HttpParameterListDefaultInput
+          itemType={parameter.items.type}
+          values={
+            parameter.items.type === "enum" ? parameter.items.values : undefined
+          }
+          value={parameter.default}
+          label={t`Default`}
+          placeholder={t`No default`}
+          error={getFieldError("default")}
+          disabled={readOnly}
+          onChange={(value) => update({ default: value })}
+        />
+      ) : (
+        <HttpParameterValueInput
+          type={parameter.type}
+          values={parameter.type === "enum" ? parameter.values : undefined}
+          value={parameter.default}
+          label={t`Default`}
+          placeholder={t`No default`}
+          error={getFieldError("default")}
+          disabled={readOnly}
+          onChange={(value) => update({ default: value })}
+        />
+      )}
+      {parameter.type === "list" && (
+        <HttpParameterLimitInputs
+          type={parameter.items.type}
+          limits={getParameterLimits(parameter.items)}
+          getFieldError={(field) => errors[`${errorKey}.items.${field}`]}
+          disabled={readOnly}
+          onChange={(items) => update({ items })}
+        />
+      )}
+      <HttpParameterLimitInputs
         type={parameter.type}
         limits={getParameterLimits(parameter)}
-        errorKey={errorKey}
+        getFieldError={getFieldError}
+        disabled={readOnly}
         onChange={update}
       />
     </Stack>

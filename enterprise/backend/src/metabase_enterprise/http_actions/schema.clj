@@ -1,5 +1,5 @@
 (ns metabase-enterprise.http-actions.schema
-  "The schemas of the definitions of HTTP actions, which [[metabase-enterprise.http-actions.resolve/validate!]] checks
+  "The schemas of the definitions of HTTP actions, which [[metabase-enterprise.http-actions.impl/validate!]] checks
   every write against, and of a test run of one."
   (:require
    [malli.core :as mc]
@@ -22,29 +22,6 @@
    [:fn {:error/message "must start with a letter and hold only letters, digits and underscores"}
     #(boolean (re-matches #"[A-Za-z][A-Za-z0-9_]*" (u/qualified-name %)))]])
 
-(def parameter-types
-  "What each type of typed parameter is: `:mb`, its Metabase parameter type, `:value`, the schema of its values and
-  default, and `:limits`, the schema of each limit it takes, of which `:required` are not optional."
-  {"string"   {:mb :string/=    :value :string  :limits {:max_length pos-int?}}
-   "integer"  {:mb :number/=    :value :int     :limits {:min :int :max :int}}
-   "number"   {:mb :number/=    :value number?  :limits {:min number? :max number?}}
-   "boolean"  {:mb :boolean/=   :value :boolean}
-   "date"     {:mb :date/single :value :string}
-   "datetime" {:mb :date/single :value :string}
-   "enum"     {:mb :string/=    :value :string  :limits {:values [:sequential {:min 1} :string]} :required #{:values}}})
-
-(defn limit-keys
-  "The limits a parameter of `type-name` takes."
-  [type-name]
-  (set (keys (:limits (parameter-types type-name)))))
-
-(defn- limit-entries
-  "The map entries of the limits of `type`, a row of [[parameter-types]]: the required ones, or the others."
-  [{:keys [limits required]} required?]
-  (for [[k schema] limits
-        :when      (= required? (contains? required k))]
-    (if required? [k schema] [k {:optional true} schema])))
-
 (defn- http-action-parameter
   "The schema of a typed parameter of an HTTP action of `type-name`, with the `entries` that type adds."
   [type-name & entries]
@@ -57,15 +34,64 @@
          [:hidden      {:optional true} :boolean]]
         entries))
 
+(def ^:private http-action-list-items-entries
+  "The entries of the items of a list parameter, by item type: that type's limits, which `items` takes in place of the
+  parameter's own, and no slug or name, which the list has."
+  {"string"   [[:max_length {:optional true} pos-int?]]
+   "integer"  [[:min {:optional true} :int]
+               [:max {:optional true} :int]]
+   "number"   [[:min {:optional true} number?]
+               [:max {:optional true} number?]]
+   "date"     []
+   "datetime" []
+   "enum"     [[:values [:sequential {:min 1} :string]]]})
+
+(mr/def ::http-action.list-items
+  "What each item of a list parameter is: a `type` and that type's limits. There are no lists of lists, and no
+  booleans."
+  (into [:multi {:dispatch (fn [items] (some-> (when (map? items) (:type items)) u/qualified-name))}]
+        (concat
+         (for [[type-name entries] http-action-list-items-entries]
+           [type-name (into [:map {:closed true} [:type [:= type-name]]] entries)])
+         [[::mc/default [:map
+                         [:type (into [:enum] (keys http-action-list-items-entries))]]]])))
+
+(mr/def ::http-action.list-default
+  "The default of a list parameter. Its items' type is a sibling's, `items.type`, which the schema can't read, so the
+  value check types the items; every item type is a string or a number in JSON."
+  [:sequential [:any {:json-schema {:type ["string" "number"]}}]])
+
 (mr/def ::http-action.parameter
   "A typed parameter of an HTTP action, which the server checks a value against before the call. `hidden` with a
   `default` makes a fixed value the caller can't set."
-  (into [:multi {:dispatch (fn [parameter] (some-> (when (map? parameter) (:type parameter)) u/qualified-name))}]
-        (concat
-         (for [[type-name {:keys [value] :as row}] parameter-types]
-           [type-name (apply http-action-parameter type-name
-                             (concat (limit-entries row true) [[:default {:optional true} value]] (limit-entries row false)))])
-         [[::mc/default [:map [:type (into [:enum] (keys parameter-types))]]]])))
+  [:multi {:dispatch (fn [parameter] (some-> (when (map? parameter) (:type parameter)) u/qualified-name))}
+   ["string"   (http-action-parameter "string"
+                                      [:default {:optional true} :string]
+                                      [:max_length {:optional true} pos-int?])]
+   ["integer"  (http-action-parameter "integer"
+                                      [:default {:optional true} :int]
+                                      [:min {:optional true} :int]
+                                      [:max {:optional true} :int])]
+   ["number"   (http-action-parameter "number"
+                                      [:default {:optional true} number?]
+                                      [:min {:optional true} number?]
+                                      [:max {:optional true} number?])]
+   ["boolean"  (http-action-parameter "boolean"
+                                      [:default {:optional true} :boolean])]
+   ["date"     (http-action-parameter "date"
+                                      [:default {:optional true} :string])]
+   ["datetime" (http-action-parameter "datetime"
+                                      [:default {:optional true} :string])]
+   ["enum"     (http-action-parameter "enum"
+                                      [:values [:sequential {:min 1} :string]]
+                                      [:default {:optional true} :string])]
+   ["list"     (http-action-parameter "list"
+                                      [:items [:ref ::http-action.list-items]]
+                                      [:min_items {:optional true} [:int {:min 0 :max 1000}]]
+                                      [:max_items {:optional true} [:int {:min 0 :max 1000}]]
+                                      [:default {:optional true} [:ref ::http-action.list-default]])]
+   [::mc/default [:map
+                  [:type [:enum "string" "integer" "number" "boolean" "date" "datetime" "enum" "list"]]]]])
 
 (mr/def ::http-action
   "The definition of an action of type `http_action`: its typed parameters, the names of the secrets and env values it
@@ -77,21 +103,25 @@
    [:request    ::http-request.schema/request-template]
    [:response   {:optional true} ::http-request.schema/response]])
 
-(def ^:private limit-overrides
-  "The map entries of the limits of every type, optional. A number's `min` and `max` come after an integer's in
-  [[parameter-types]], so they take either."
-  (for [[k schema] (into {} (mapcat :limits) (vals parameter-types))]
-    [k {:optional true} schema]))
-
 (mr/def ::http-action-provider.parameter
   "How an action of type `http_action_provider` narrows a parameter of its template."
-  (into [:map {:closed true}
-         [:name        {:optional true} :string]
-         [:description {:optional true} [:maybe :string]]
-         [:required    {:optional true} :boolean]
-         [:hidden      {:optional true} :boolean]
-         [:default     {:optional true} [:or :string number? :boolean]]]
-        limit-overrides))
+  [:map {:closed true}
+   [:name        {:optional true} :string]
+   [:description {:optional true} [:maybe :string]]
+   [:required    {:optional true} :boolean]
+   [:hidden      {:optional true} :boolean]
+   [:default     {:optional true} [:or :string number? :boolean [:ref ::http-action.list-default]]]
+   [:min         {:optional true} number?]
+   [:max         {:optional true} number?]
+   [:max_length  {:optional true} pos-int?]
+   [:values      {:optional true} [:sequential {:min 1} :string]]
+   [:min_items   {:optional true} [:int {:min 0 :max 1000}]]
+   [:max_items   {:optional true} [:int {:min 0 :max 1000}]]
+   [:items       {:optional true} [:map {:closed true}
+                                   [:min        {:optional true} number?]
+                                   [:max        {:optional true} number?]
+                                   [:max_length {:optional true} pos-int?]
+                                   [:values     {:optional true} [:sequential {:min 1} :string]]]]])
 
 (mr/def ::http-action-provider
   "The definition of an action of type `http_action_provider`: the template it uses, as `provider/template`, the values
@@ -137,6 +167,8 @@
   template fixes."
   [:and
    ::http-action.parameter
+   [:fn {:error/message "a config value is written into text once, so it can't be a list"}
+    #(not= "list" (some-> % :type u/qualified-name))]
    [:map [:name ms/NonBlankString]]])
 
 (mr/def ::provider.template

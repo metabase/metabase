@@ -24,22 +24,28 @@
    "datetime" "string"
    "json"     "unknown"})
 
-(defn- typed
-  "The schema of a value of `type`, with its `values` and whether it is `required`."
-  [{:keys [type values]} required]
-  (cond-> (array-map :type (u/qualified-name type) :jsType (js-types (u/qualified-name type)))
-    required (assoc :required true)
-    values   (assoc :values values)))
+(defn- value-schema
+  [value-type]
+  (let [value-type (u/qualified-name value-type)]
+    (array-map :type value-type :jsType (js-types value-type))))
 
 (defn- parameter-schema
-  "The schema of a parameter."
-  [{:keys [required] :as parameter}]
-  (typed parameter required))
+  "The schema of a parameter. A list's is `{type: \"list\", items}`, `items` being its items' schema without limits."
+  [{:keys [type required values items]}]
+  (if (= (u/qualified-name type) "list")
+    (cond-> (array-map :type "list" :items (cond-> (value-schema (:type items))
+                                             (:values items) (assoc :values (:values items))))
+      required (assoc :required true))
+    (cond-> (value-schema type)
+      required (assoc :required true)
+      values   (assoc :values values))))
 
 (defn- result-field-schema
   "The schema of a `result` field, written as its type alone or as `{type, path?, values?}`."
   [field]
-  (typed (if (map? field) field {:type field}) nil))
+  (let [{:keys [type values]} (if (map? field) field {:type field})]
+    (cond-> (value-schema type)
+      values (assoc :values values))))
 
 (defn http-action-schema
   "The schema of the HTTP `action`: its entity id and name, which is its key, and, by name, the parameters a caller can

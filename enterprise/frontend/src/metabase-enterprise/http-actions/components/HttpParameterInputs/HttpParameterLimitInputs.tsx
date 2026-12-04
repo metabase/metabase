@@ -7,6 +7,7 @@ import { NUMBER_INPUT_WIDTH } from "../../utils";
 import { OptionalNumberInput } from "../OptionalNumberInput";
 
 import {
+  DEFAULT_MAX_LIST_ITEMS,
   DEFAULT_MAX_STRING_LENGTH,
   type HttpParameterLimitField,
   type HttpParameterLimits,
@@ -17,7 +18,7 @@ import {
 type HttpParameterLimitInputsProps = {
   type: HttpParameterType;
   limits: HttpParameterLimits;
-  /** What an empty input means, by limit: none by default, and for the maximum length the server's cap. */
+  /** What an empty input means, by limit: none by default, and for a maximum length or count the server's cap. */
   placeholders?: HttpParameterLimitTexts;
   descriptions?: HttpParameterLimitTexts;
   getFieldError: (field: HttpParameterLimitField) => string | undefined;
@@ -30,7 +31,10 @@ type HttpParameterLimitInputsProps = {
 
 type HttpParameterLimitTexts = Partial<Record<HttpParameterLimitField, string>>;
 
-/** The limits a parameter of `type` can have: a minimum and a maximum for a number, a maximum length for a string. */
+/**
+ * The limits a parameter of `type` can have: a minimum and a maximum for a number, a maximum length for a string, and a
+ * minimum and a maximum number of items for a list.
+ */
 export function HttpParameterLimitInputs({
   type,
   limits,
@@ -90,6 +94,36 @@ export function HttpParameterLimitInputs({
         disabled={disabled}
         onChange={(max_length) => onChange({ max_length })}
       />
+    ))
+    .with("list", () => (
+      <Group align="flex-start">
+        <OptionalNumberInput
+          w={NUMBER_INPUT_WIDTH}
+          inputWrapperOrder={inputWrapperOrder}
+          label={t`Minimum items`}
+          description={descriptions.min_items}
+          error={getFieldError("min_items")}
+          placeholder={placeholders.min_items ?? t`No minimum`}
+          value={limits.min_items}
+          min={0}
+          allowDecimal={false}
+          disabled={disabled}
+          onChange={(min_items) => onChange({ min_items })}
+        />
+        <OptionalNumberInput
+          w={NUMBER_INPUT_WIDTH}
+          inputWrapperOrder={inputWrapperOrder}
+          label={t`Maximum items`}
+          description={descriptions.max_items}
+          error={getFieldError("max_items")}
+          placeholder={placeholders.max_items ?? String(DEFAULT_MAX_LIST_ITEMS)}
+          value={limits.max_items}
+          min={0}
+          allowDecimal={false}
+          disabled={disabled}
+          onChange={(max_items) => onChange({ max_items })}
+        />
+      </Group>
     ))
     .otherwise(() => null);
 }

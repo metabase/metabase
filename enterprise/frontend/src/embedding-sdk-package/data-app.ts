@@ -87,6 +87,7 @@ export type {
   DefinedAction,
   ExecuteHttpActionOptions,
   HttpActionDefinition,
+  HttpActionListParameterSchema,
   HttpActionParameterSchema,
   HttpActionParameters,
   HttpActionResult,

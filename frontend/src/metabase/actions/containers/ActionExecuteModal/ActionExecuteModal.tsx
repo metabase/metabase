@@ -7,6 +7,7 @@ import { useDispatch } from "metabase/redux";
 import { Modal } from "metabase/ui";
 import { checkNotNull } from "metabase/utils/types";
 import type {
+  ActionFormValues,
   ParametersForActionExecution,
   WritebackActionId,
 } from "metabase-types/api";
@@ -69,7 +70,7 @@ export const ActionExecuteModal = ({
   );
 
   const handleSubmitSuccess = useCallback(
-    (actions: FormikHelpers<ParametersForActionExecution>) => {
+    (actions: FormikHelpers<ActionFormValues>) => {
       onClose?.();
       onSuccess?.();
 

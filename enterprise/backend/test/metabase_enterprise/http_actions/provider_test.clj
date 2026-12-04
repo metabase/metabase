@@ -397,6 +397,73 @@
                            (update :type keyword))]
                       {:writer :import}))))))
 
+(def ^:private tagged
+  "A provider whose template takes a list of strings of at most 50 characters, 20 at most."
+  {:id        "tagged"
+   :name      "Tagged"
+   :icon      "document"
+   :templates [{:id          "add_tags"
+                :name        "Add tags"
+                :description "Tags on an entry"
+                :parameters  [{:slug "ids" :type "list" :items {:type "string" :max_length 50} :max_items 20}
+                              {:slug "more" :type "list" :items {:type "integer"} :min_items 2}
+                              {:slug "nums" :type "list" :items {:type "integer" :min 1 :max 10}}
+                              {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b" "c"]}}
+                              {:slug "plain" :type "string"}]
+                :request     {:method "POST"
+                              :url    "https://tags.example.com/tags"
+                              :body   {:type    "json"
+                                       :content {:ids   "{{params.ids}}"
+                                                 :more  "{{params.more}}"
+                                                 :nums  "{{params.nums}}"
+                                                 :kinds "{{params.kinds}}"
+                                                 :plain "{{params.plain}}"}}}
+                :response    {}}]})
+
+(deftest list-narrowing-test
+  (is (nil? (actions.http/provider-errors tagged)))
+  (with-redefs [providers/extra-providers [tagged]]
+    (mt/with-premium-features #{:data-apps}
+      (mt/with-model-cleanup [:model/Action]
+        (testing "overrides that narrow are accepted, and merge into the template's items"
+          (let [action (template-action "tagged/add_tags"
+                                        {:parameters {:ids {:max_items 10 :min_items 1 :items {:max_length 10}}}})]
+            (create! action)
+            (is (=? {:parameters [{:slug "ids" :type "list" :max_items 10 :min_items 1
+                                   :items {:type "string" :max_length 10}}
+                                  {:slug "more"}
+                                  {:slug "nums"}
+                                  {:slug "kinds"}
+                                  {:slug "plain"}]}
+                    (actions.http/resolve-definition (update (assoc action :id 1) :type keyword))))))
+        (testing "each override that loosens or doesn't fit is refused with its message"
+          (are [message parameter override]
+               (= message (get-in (create! (template-action "tagged/add_tags" {:parameters {parameter override}}) 400)
+                                  [:errors (keyword (str "http_action_provider.parameters." (name parameter)))]))
+            "max_items can only lower the template's 20."          :ids   {:max_items 30}
+            "min_items can only raise the template's 2."           :more  {:min_items 1}
+            "items.max_length can only lower the template's 50."   :ids   {:items {:max_length 60}}
+            "items.min can only raise the template's 1."           :nums  {:items {:min 0}}
+            "items.max can only lower the template's 10."          :nums  {:items {:max 11}}
+            "items.values can only keep some of the template's: a, b, c." :kinds {:items {:values ["a" "d"]}}
+            "max_items doesn't apply to a parameter of type string." :plain {:max_items 5}))
+        (testing "a min_items above the narrowed list's max_items, or above 100 without one, is refused under its slug"
+          (are [message parameter override]
+               (= {(keyword (str "http_action_provider.parameters." (name parameter) ".min_items")) message}
+                  (:errors (create! (template-action "tagged/add_tags" {:parameters {parameter override}}) 400)))
+            "min_items can't be more than max_items."            :ids  {:min_items 30}
+            "min_items can't be more than max_items."            :ids  {:min_items 10 :max_items 5}
+            "min_items can't be more than 100 without max_items." :more {:min_items 150}))
+        (testing "an items map can't change the item type"
+          (is (contains? (:errors (create! (template-action "tagged/add_tags" {:parameters {:ids {:items {:type "integer"}}}})
+                                           400))
+                         :http_action_provider.parameters.ids.items.type)))
+        (testing "without a max_items on the template, a list can't be raised above 100"
+          (is (= "max_items can only lower the template's 100."
+                 (get-in (create! (template-action "tagged/add_tags" {:parameters {:more {:max_items 101}}}) 400)
+                         [:errors :http_action_provider.parameters.more])))
+          (is (create! (template-action "tagged/add_tags" {:parameters {:more {:max_items 100}}}))))))))
+
 (def ^:private stamped
   "A provider whose template hides a parameter, which fixes its value."
   {:id        "stamped"

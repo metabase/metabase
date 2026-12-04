@@ -78,6 +78,11 @@
 
         :id
         (assoc (github) :id "GitHub")))
+    (testing "a config entry can't be a list"
+      (is (contains? (actions.http/provider-errors
+                      (assoc-in (github) [:templates 0 :config 0]
+                                {:slug "owner" :name "Owner" :type "list" :items {:type "string"}}))
+                     (keyword "templates[0].config[0]"))))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
       (is (= nil (http-actions.impl/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))
     (testing "a template's failure conditions are accepted"

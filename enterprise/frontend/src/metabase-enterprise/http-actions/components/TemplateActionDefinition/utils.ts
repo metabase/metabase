@@ -1,134 +1,147 @@
+import { match } from "ts-pattern";
 import { c, t } from "ttag";
 import _ from "underscore";
 
-import { getObjectKeys } from "metabase/utils/objects";
 import type {
-  ActionProviderTemplate,
+  ActionProviderEnvSlot,
+  HttpActionListItems,
   HttpActionParameter,
-  HttpActionProviderDefinition,
   HttpActionProviderParameter,
-  HttpProviderAction,
+  HttpParameterListValue,
+  HttpRequestEnv,
 } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
 
-import type { HttpActionTestParameter } from "../HttpActionTestPanel";
+import { isErrorKeyIn } from "../../hooks/use-http-action-draft";
 import {
+  CONFIG_KEY,
+  ENV_KEY,
+  PARAMETERS_KEY,
+  SECRETS_KEY,
+  TEMPLATE_KEY,
+} from "../../hooks/use-http-provider-action-draft";
+import { getUrlWithoutScheme } from "../../utils";
+import {
+  DEFAULT_MAX_LIST_ITEMS,
   DEFAULT_MAX_STRING_LENGTH,
+  type HttpParameterLimitField,
+  type HttpParameterLimits,
   getParameterLimits,
 } from "../HttpParameterInputs";
 
-// the keys of the parts of a template action, which its Formik paths and the server's errors share
-export const DEFINITION_KEY = "http_action_provider";
-export const TEMPLATE_KEY = `${DEFINITION_KEY}.template`;
-export const CONFIG_KEY = `${DEFINITION_KEY}.config`;
-export const PARAMETERS_KEY = `${DEFINITION_KEY}.parameters`;
-export const CACHE_KEY = `${DEFINITION_KEY}.cache`;
+const PLACED_KEYS = [
+  TEMPLATE_KEY,
+  CONFIG_KEY,
+  SECRETS_KEY,
+  ENV_KEY,
+  PARAMETERS_KEY,
+];
 
-/** `value` without its undefined values and its empty objects, which mean what leaving them out means. */
-export function compact(value: unknown): unknown {
-  if (!isObject(value) || Array.isArray(value)) {
-    return value;
-  }
-  const entries = Object.entries(value).flatMap(
-    ([key, entry]): [string, unknown][] => {
-      const compacted = compact(entry);
-      return compacted === undefined ? [] : [[key, compacted]];
-    },
-  );
-  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+/** Whether a section of the definition shows the error under `key`; the resolved request shows the others. */
+export function isPlacedErrorKey(key: string): boolean {
+  return PLACED_KEYS.some((prefix) => isErrorKeyIn(key, prefix));
 }
 
 /**
- * Why `definition` can't be resolved, saved or tested yet: a required config entry of `template` that has no value
- * and no default. Undefined when none is missing.
+ * The value an env slot reads from `name`, the variable it's bound to, without its scheme, as an API root reads most
+ * clearly: the one this instance has set, else the slot's default, which applies whatever the binding, else "Not set".
+ * Undefined while the variables load.
  */
-export function getMissingConfigMessage(
-  definition: HttpActionProviderDefinition,
-  template: ActionProviderTemplate,
+export function getEnvValueInUse(
+  slot: ActionProviderEnvSlot,
+  name: string,
+  envs: HttpRequestEnv[] | undefined,
 ): string | undefined {
-  const missing = (template.config ?? []).find(
-    ({ slug, required, default: defaultValue }) =>
-      required === true &&
-      defaultValue === undefined &&
-      definition.config?.[slug] === undefined,
-  );
-  return missing !== undefined ? t`${missing.name} needs a value.` : undefined;
+  if (envs === undefined) {
+    return undefined;
+  }
+  const env = envs.find((other) => other.name === name);
+  if (env?.set) {
+    return getUrlWithoutScheme(env.value);
+  }
+  return slot.default !== undefined
+    ? t`${getUrlWithoutScheme(slot.default)} (default)`
+    : t`Not set`;
 }
 
-/** Whether the saved `action` keeps results: a template without a cache keeps none, whatever the action's `cache`. */
-export function isActionCaching(
-  template: ActionProviderTemplate | undefined,
-  action: HttpProviderAction | undefined,
-): boolean {
-  return (
-    template?.response.cache !== undefined &&
-    action !== undefined &&
-    action.http_action_provider.cache !== false
-  );
-}
+const OVERRIDE_FIELDS = [
+  "required",
+  "hidden",
+  "default",
+  "min",
+  "max",
+  "max_length",
+  "values",
+  "min_items",
+  "max_items",
+] as const;
 
-/**
- * The typed parameter of a template as the action's override narrows it: what the override's default and a test value
- * must fit.
- */
-export function narrowParameter(
+type OverrideField = (typeof OVERRIDE_FIELDS)[number];
+/** The settings that an override changes, of a parameter or of a list's items. */
+type OverrideSettings = Pick<HttpActionProviderParameter, OverrideField>;
+export type TemplateHints = Partial<Record<OverrideField, string>>;
+
+export function getTemplateSettings(
   parameter: HttpActionParameter,
-  override: HttpActionProviderParameter | undefined,
-): HttpActionTestParameter {
-  return { ...parameter, ...override };
+): OverrideSettings {
+  return {
+    required: parameter.required ?? false,
+    hidden: parameter.hidden ?? false,
+    default: parameter.default,
+    ...getLimitSettings(parameter),
+  };
 }
 
-type OverrideField = keyof HttpActionProviderParameter;
-
-/** How a switch reads on and off; a template that leaves one out has it off. */
-const SWITCHES: Partial<
-  Record<OverrideField, () => [on: string, off: string]>
-> = {
-  required: () => [t`required`, t`not required`],
-  hidden: () => [t`hidden`, t`not hidden`],
-};
-
-/** The server's caps, which a limit the template leaves out has. */
-const CAPS: Partial<Record<OverrideField, number>> = {
-  max_length: DEFAULT_MAX_STRING_LENGTH,
-};
+export function getLimitSettings(
+  parameter: HttpActionParameter | HttpActionListItems,
+): OverrideSettings {
+  return {
+    ...getParameterLimits(parameter),
+    values: parameter.type === "enum" ? parameter.values : undefined,
+  };
+}
 
 /** "Template: …" for each setting of `override` that changes `template`'s, since its own value hides the template's. */
 export function getTemplateHints(
-  template: { type: string } & Partial<Record<OverrideField, unknown>>,
-  override: HttpActionProviderParameter = {},
-): Partial<Record<OverrideField, string>> {
+  template: OverrideSettings,
+  override: OverrideSettings,
+): TemplateHints {
+  const changedFields = OVERRIDE_FIELDS.filter(
+    (field) =>
+      override[field] !== undefined &&
+      !_.isEqual(override[field], template[field]),
+  );
   return Object.fromEntries(
-    getObjectKeys(override).flatMap((field) => {
-      const value = override[field];
-      const templateValue =
-        template[field] ?? (SWITCHES[field] !== undefined ? false : undefined);
-      if (value === undefined || _.isEqual(value, templateValue)) {
-        return [];
-      }
-      const setting = formatTemplateSetting(
-        field,
-        templateValue ?? CAPS[field],
-      );
-      return [
-        [
-          field,
-          c("{0} is the template's value of a parameter's setting, such as 50")
-            .t`Template: ${setting}`,
-        ],
-      ];
-    }),
+    changedFields.map((field) => [
+      field,
+      c("{0} is the template's value of a parameter's setting, such as 50")
+        .t`Template: ${formatTemplateSetting(template, field)}`,
+    ]),
   );
 }
 
-export function formatTemplateSetting(
+function formatTemplateSetting(
+  template: OverrideSettings,
   field: OverrideField,
-  value: unknown,
 ): string {
-  const switchLabels = SWITCHES[field]?.();
-  if (switchLabels !== undefined) {
-    return value ? switchLabels[0] : switchLabels[1];
-  }
+  return match(field)
+    .with("required", () => (template.required ? t`required` : t`not required`))
+    .with("hidden", () => (template.hidden ? t`hidden` : t`not hidden`))
+    .with("values", () => template.values?.join(", ") ?? t`none`)
+    .with("max_length", () =>
+      String(template.max_length ?? DEFAULT_MAX_STRING_LENGTH),
+    )
+    .with("max_items", () =>
+      String(template.max_items ?? DEFAULT_MAX_LIST_ITEMS),
+    )
+    .with("default", "min", "max", "min_items", (valueField) =>
+      formatTemplateValue(template[valueField]),
+    )
+    .exhaustive();
+}
+
+function formatTemplateValue(
+  value: HttpActionProviderParameter["default"],
+): string {
   if (value === undefined) {
     return t`none`;
   }
@@ -136,12 +149,27 @@ export function formatTemplateSetting(
     return value ? t`True` : t`False`;
   }
   if (Array.isArray(value)) {
-    return value.join(", ");
+    return value.length > 0 ? value.join(", ") : t`empty list`;
   }
   return String(value);
 }
 
+export function getTemplateListDefaultPlaceholder(
+  value: Readonly<HttpParameterListValue> | undefined,
+): string {
+  if (value === undefined) {
+    return t`No default`;
+  }
+  return value.length > 0 ? value.join(", ") : t`Empty list`;
+}
+
 /** The template's own limits, which an empty input of the action's leaves as they are. */
-export const getLimitPlaceholders = (
-  template: Parameters<typeof getParameterLimits>[0],
-) => _.mapObject(_.omit(getParameterLimits(template), _.isUndefined), String);
+export function getLimitPlaceholders(
+  limits: HttpParameterLimits,
+): Partial<Record<HttpParameterLimitField, string>> {
+  return Object.fromEntries(
+    Object.entries(limits).flatMap(([field, limit]) =>
+      limit !== undefined ? [[field, String(limit)]] : [],
+    ),
+  );
+}

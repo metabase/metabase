@@ -20,6 +20,7 @@ import {
   getStaleTestResponseMessage,
   getTestRequestParameters,
   getTestValue,
+  getTestValueError,
 } from "./utils";
 
 type HttpActionTestPanelProps = {
@@ -48,8 +49,10 @@ export function HttpActionTestPanel({
 }: HttpActionTestPanelProps) {
   const [testAction, { isLoading }] = useTestActionMutation();
   const formParameters = parameters.filter(({ hidden }) => hidden !== true);
-  const hasNotNumberValue = formParameters.some((parameter) =>
-    Number.isNaN(getTestValue(parameter, state.values)),
+  const hasNotNumberValue = formParameters.some(
+    (parameter) =>
+      getTestValueError(parameter, getTestValue(parameter, state.values)) !==
+      undefined,
   );
   const sendBlocker =
     blocker ??
