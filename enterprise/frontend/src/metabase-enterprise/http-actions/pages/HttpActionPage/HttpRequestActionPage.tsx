@@ -44,7 +44,6 @@ import { ManagedInGitBanner } from "../../components/ManagedInGitBanner";
 import {
   type HttpActionEditorDraft,
   getErrorMessages,
-  getHttpActionDefinition,
   getHttpActionEditorDraft,
   getHttpActionSaveErrors,
   getUnplacedErrorMessages,
@@ -92,6 +91,7 @@ export function HttpRequestActionPage({
   usePageTitle(action?.name ?? t`New HTTP action`);
   const {
     draft,
+    definition,
     parameterItems,
     errors,
     saveBlocker,
@@ -123,16 +123,12 @@ export function HttpRequestActionPage({
     values: {},
   });
   // the draft as the test endpoint runs it, so a new action and unsaved changes can be tested too
-  const testDefinition = useMemo(
-    () => getHttpActionDefinition(draft, action?.http_action),
-    [draft, action?.http_action],
-  );
   const testTarget = useMemo<HttpActionTestTarget | undefined>(
     () =>
-      testDefinition !== undefined
-        ? { action: { type: "http_action", http_action: testDefinition } }
+      definition !== undefined
+        ? { action: { type: "http_action", http_action: definition } }
         : undefined,
-    [testDefinition],
+    [definition],
   );
   const { lastRun } = testState;
 
@@ -186,10 +182,6 @@ export function HttpRequestActionPage({
 
   const handleSave = async () => {
     const submittedDraft = draft;
-    const definition = getHttpActionDefinition(
-      submittedDraft,
-      action?.http_action,
-    );
     if (definition === undefined) {
       return;
     }
@@ -337,8 +329,8 @@ export function HttpRequestActionPage({
               parameters={parameterItems.map(({ parameter }) => parameter)}
               target={testTarget}
               failureWhen={getEffectiveFailureWhen(
-                testDefinition?.request.body?.type,
-                testDefinition?.response?.failure_when,
+                definition?.request.body?.type,
+                definition?.response?.failure_when,
               )}
               blocker={testBlocker}
               state={testState}

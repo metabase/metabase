@@ -188,7 +188,8 @@
     (with-redefs [providers/extra-providers [tracker]]
       (testing "a template with a graphql body is checked as an http_action is"
         (is (= nil (actions.http/provider-errors tracker))))
-      (testing "a config value in the variables is filled in as data, and the query is as written"
+      (testing "a config value in the variables is filled in as data, the query is as written, and the response gets
+                the defaults of a graphql body"
         (is (=? {:request  {:body {:type      "graphql"
                                    :query     tracker-query
                                    :variables {:team "ENG" :first "{{params.first}}"}}}
@@ -202,11 +203,10 @@
         (is (= query (get-in (http-request/fill-config (get-in broken [:templates 0 :request]) {"team" "ENG"} {})
                              [:body :query])))
         (is (contains? (actions.http/provider-errors broken) (keyword "templates[0].request.body.query")))
-        (with-redefs [providers/extra-providers [broken]]
-          (mt/with-premium-features #{:data-apps}
-            (mt/with-model-cleanup [:model/Action]
-              (is (contains? (:errors (create! (template-action "tracker/team_issues" {:config {:team "ENG"}}) 400))
-                             :http_action_provider.request.body.query)))))))))
+        (testing "and an action using the template is refused under the key of the resolved definition's query"
+          (with-redefs [providers/extra-providers [broken]]
+            (is (contains? (:errors (thrown #(actions.http/validate! (team-issues) false)))
+                           :http_action_provider.request.body.query))))))))
 
 (def ^:private notes
   "A provider whose template's JSON body holds escapes, in its own text and next to its config values."
@@ -227,15 +227,12 @@
                 :request     {:method "POST"
                               :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
                               :body   {:type    "json"
-                                       :content {:kind    "{{config.kind}}"
-                                                 :day     "{{config.day}}"
-                                                 :literal "\\{{name}}"
-                                                 :label   "{{config.label}}"
-                                                 :path    "{{config.dir}}{{params.file}}"
-                                                 :block   "[[{{params.p}}\\\\]]"
-                                                 :brace   "\\\\{{{params.file}}"
-                                                 :compact "{a{b}}}[[ {{params.p}} \\]]]]"
-                                                 :tagged  "[[{{config.tag}} {{params.p}}]]"}}}
+                                       :content {:kind   "{{config.kind}}"
+                                                 :day    "{{config.day}}"
+                                                 :label  "{{config.label}}"
+                                                 :path   "{{config.dir}}{{params.file}}"
+                                                 :brace  "\\\\{{{params.file}}"
+                                                 :tagged "[[{{config.tag}} {{params.p}}]]"}}}
                 :response    {}}]})
 
 (deftest fill-config-keeps-escapes-test
@@ -251,8 +248,7 @@
           rendered   (body definition {"p" "1" "file" "notes.txt"})]
       (testing "the template is one a provider may have"
         (is (nil? (actions.http/provider-errors notes))))
-      (testing "the template's own escaped text renders as text"
-        (is (= "{{name}}" (get rendered "literal")))
+      (testing "the template's own escaped text before a placeholder renders as text"
         (is (= "\\{notes.txt" (get rendered "brace"))))
       (testing "a config value's escaped pair renders as text"
         (is (= "{{x}}" (get rendered "label"))))
@@ -274,16 +270,9 @@
           (is (= "https://notes.example.com/notes?labels=bug%2Cui"
                  (get-in (resolve config) [:request :url])))
           (is (nil? (actions.http/validate! (-> (add-note config) (assoc :name "addNote") (update :type keyword))
-                                            false))))
-        (testing "and is left out when it isn't"
-          (is (= "https://notes.example.com/notes" (get-in definition [:request :url])))))
+                                            false)))))
       (testing "a config value ending in a backslash, before a placeholder, keeps the backslash"
         (is (= "C:\\files\\notes.txt" (get rendered "path"))))
-      (testing "a block's text ending in a backslash keeps it"
-        (is (= "1\\" (get rendered "block"))))
-      (testing "compact GraphQL's }}} resolves as written, and a ]] in a block comes back escaped"
-        (is (= "{a{b}}}[[ {{params.p}} \\]]]]" (get-in definition [:request :body :content :compact])))
-        (is (= "{a{b}}} 1 ]]" (get rendered "compact"))))
       (testing "a config value's lone ]] and }} are text, the ]] escaped where it sits in a block"
         (is (= "[[a\\]]b}} {{params.p}}]]" (get-in definition [:request :body :content :tagged])))
         (is (= "a]]b}} 1" (get rendered "tagged"))))

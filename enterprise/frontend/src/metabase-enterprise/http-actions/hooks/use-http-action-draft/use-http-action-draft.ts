@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import _ from "underscore";
 
-import type { HttpActionDefinition } from "metabase-types/api";
+import type { HttpActionDefinition, HttpActionDraft } from "metabase-types/api";
 
 import {
   getFirstErrorMessage,
@@ -12,6 +12,7 @@ import {
   getVisibleServerErrors,
 } from "./errors";
 import type { HttpActionEditorDraft, HttpActionErrors } from "./types";
+import { useDraftResolution } from "./use-draft-resolution";
 import { useEditorDraft } from "./use-editor-draft";
 import { getHttpActionDefinition, getHttpActionParameterItems } from "./utils";
 
@@ -22,11 +23,12 @@ type UseHttpActionDraftOpts = {
 };
 
 /**
- * The editor state of an `http_action`, starting from the draft `getInitialDraft` returns: the draft, its parameters
- * with those its placeholders add, and its errors, those the editor finds and those of the last save it is still the
- * same for. `saveBlocker` is the first reason it can't be saved yet, undefined when it can, and `testBlocker` the first
- * reason it can't be tested, which a missing or invalid name isn't. `isDirty` says whether a
- * save would change what the action means, or the draft can't be saved, so a change that is undone doesn't count.
+ * The editor state of an `http_action`, starting from the draft `getInitialDraft` returns: the draft, the definition a
+ * save sends, undefined while the draft can't be one, its parameters with those its placeholders add, and its errors:
+ * those the editor finds, those the server finds in a changed draft once edits pause, and those of the last save it is
+ * still the same for. `saveBlocker` is the first reason it can't be saved yet, undefined when it can, and `testBlocker`
+ * the first reason it can't be tested, which a missing or invalid name isn't. `isDirty` says whether a save would change
+ * what the action means, or the draft can't be saved, so a change that is undone doesn't count.
  */
 export function useHttpActionDraft({
   getInitialDraft,
@@ -41,29 +43,41 @@ export function useHttpActionDraft({
     () => getHttpActionParameterItems(draft),
     [draft],
   );
-  const clientErrors = useMemo(() => getHttpActionClientErrors(draft), [draft]);
-  const errors = useMemo<HttpActionErrors>(
-    () => ({ ...saveErrors, ...clientErrors }),
-    [saveErrors, clientErrors],
+  const definition = useMemo(
+    () => getHttpActionDefinition(draft, stored),
+    [draft, stored],
   );
+  const clientErrors = useMemo(() => getHttpActionClientErrors(draft), [draft]);
   const isDirty = useMemo(
     () =>
       draft.name !== savedDraft.name ||
       // what a save would lose, such as a row without a name, is a change too
       Object.keys(clientErrors).length > 0 ||
-      !_.isEqual(
-        getHttpActionDefinition(draft, stored),
-        getHttpActionDefinition(savedDraft, stored),
-      ),
-    [draft, savedDraft, stored, clientErrors],
+      !_.isEqual(definition, getHttpActionDefinition(savedDraft, stored)),
+    [draft.name, savedDraft, stored, clientErrors, definition],
   );
   const saveBlocker =
     getMissingRequiredMessage(draft) ?? getFirstErrorMessage(clientErrors);
   const testBlocker =
     getMissingRequestMessage(draft) ?? getTestErrorMessage(clientErrors);
 
+  // the server checked the stored definition when it was saved
+  const resolvedAction = useMemo<HttpActionDraft | undefined>(
+    () =>
+      isDirty && definition !== undefined && testBlocker === undefined
+        ? { type: "http_action", http_action: definition }
+        : undefined,
+    [isDirty, definition, testBlocker],
+  );
+  const { errors: resolveErrors } = useDraftResolution(resolvedAction);
+  const errors = useMemo<HttpActionErrors>(
+    () => ({ ...saveErrors, ...resolveErrors, ...clientErrors }),
+    [saveErrors, resolveErrors, clientErrors],
+  );
+
   return {
     draft,
+    definition,
     parameterItems,
     errors,
     saveBlocker,
