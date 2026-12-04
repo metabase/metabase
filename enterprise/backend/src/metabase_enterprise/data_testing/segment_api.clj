@@ -24,11 +24,11 @@
   (data-testing.errors/refusing "segment-test" thunk))
 
 (mu/defn- validate-test! :- :nil
-  "Refuse a test of the Segment `segment-id` with `inputs` and `expectations` unless it could run."
-  [segment-id   :- ::lib.schema.id/segment
-   inputs       :- ::data-testing.schema/inputs
-   expectations :- ::data-testing.schema/expectations]
-  (refusing #(data-testing.models.segment-test/validate-test segment-id {:inputs inputs :expectations expectations})))
+  "Refuse a test of the Segment `segment-id` with the inputs, expectations and `now` of `definition` unless it could
+  run."
+  [segment-id :- ::lib.schema.id/segment
+   definition :- ::data-testing.runner/definition]
+  (refusing #(data-testing.models.segment-test/validate-test segment-id definition)))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::data-testing.schema/segment-test.response]
   "List the segment tests the caller can read, with their newest runs, optionally only those of one segment. The tests
@@ -85,9 +85,9 @@
   compiled."
   [_route-params
    _query-params
-   {:keys [segment_id inputs expectations] :as body} :- ::create-request]
+   {:keys [segment_id] :as body} :- ::create-request]
   (api/create-check :model/SegmentTest body)
-  (validate-test! segment_id inputs expectations)
+  (validate-test! segment_id (data-testing.runner/test-definition body))
   (first (data-testing.models.segment-test/create-segment-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/segment-test
@@ -113,23 +113,28 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a segment test. Needs read access to the test, permission to run its segment's definition, and native query
-  access to the database of that definition. These are checked before any refusal of the test. A definition that is
-  empty or cannot be read names no database, so a run of a test of it returns 403 for every user, admins included. A
-  run of a test of a segment on a table of the audit database returns 403 for every user, admins included: no one has
-  native query access to the audit database.
+  access to the database of that definition, with no connection impersonation there. These are checked before any
+  refusal of the test. A definition that is empty or cannot be read names no database, so a run of a test of it
+  returns 403 for every user, admins included. A run of a test of a segment on a table of the audit database returns
+  403 for every user, admins included: no one has native query access to the audit database.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
-  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
-  carries none.
+  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
+  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
+  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
+  including the 403 for a user whose connection to the database is impersonated; a missing test (404), missing read
+  or run permission (403) or missing feature (402) carries none.
 
   A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,
   or names a table that no longer exists, is refused as one whose query cannot be compiled."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [segment-test (api/read-check :model/SegmentTest id)]
+    (refusing #(data-testing.runner/check-not-impersonated
+                (data-testing.models.segment-test/segment-database-id
+                 (some-> (:segment_id segment-test) data-testing.db/segment))))
     (api/check-403 (mi/can-query? (t2/hydrate segment-test :can_query)))
     (refusing #(data-testing.runner/run-test! :segment
                                               (data-testing.models.segment-test/testable-segment

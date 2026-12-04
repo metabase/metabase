@@ -44,8 +44,10 @@
   - 5: Added source entity tracking in analysis_finding_error table
   - 6: Removed validate prefix from error_type in analysis_finding_error
   - 7: Only mark inactive (not missing) field refs in :fields as soft (GHY-3157)
-  - 8: Flag MBQL queries whose source-table is missing/inactive (e.g. dropped during sync)"
-  8)
+  - 8: Flag MBQL queries whose source-table is missing/inactive (e.g. dropped during sync)
+  - 9: Native SQL: a join in parentheses yields its tables' columns, `FROM (a)` reads `a`, and the name after a lock's
+       `OF` is not a table"
+  9)
 
 (mu/defn- error->finding-error-row :- ::deps.analysis-finding-error/error-input
   "Convert an error from lib/find-bad-refs-with-source to a row for analysis_finding_error table.

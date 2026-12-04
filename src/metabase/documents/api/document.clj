@@ -225,15 +225,13 @@
         new-document (t2/with-transaction [_conn]
                        (when collection_position
                          (collection/maybe-reconcile-collection-position! (select-keys document-data [:collection_id :collection_position])))
-                       (let [new-document-id (:id (first (m.document/create-documents! [document-data])))
-                             card-id-map (copy-cards-for-document! from-document-id new-document-id collection_id)]
-                         (rewire-copied-goals! new-document-id card-id-map)
-                         (when (seq card-id-map)
-                           (m.document/update-documents! [(assoc (m.document/update-cards-in-ast
-                                                                  {:document (:document existing-document)
-                                                                   :content_type (:content_type existing-document)}
-                                                                  card-id-map) :id new-document-id)]))
-                         (m.document/get-document new-document-id)))]
+                       (m.document/get-document
+                        (m.document/create-document-with-embedded-cards!
+                         document-data
+                         (fn [new-document-id]
+                           (let [card-id-map (copy-cards-for-document! from-document-id new-document-id collection_id)]
+                             (rewire-copied-goals! new-document-id card-id-map)
+                             card-id-map)))))]
     new-document))
 
 (api.macros/defendpoint :post "/:from-document-id/copy" :- [:map [:id ::documents.schema/document.id]]

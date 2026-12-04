@@ -55,7 +55,7 @@
   (data-testing.models/with-readable-subjects k card-tests :card_id
     (data-testing.db/cards-by-ids (into [] (comp (keep :card_id) (distinct)) card-tests))))
 
-(defn- card-database-id
+(defn card-database-id
   "The id of the Database of the query of `card`."
   [card]
   (data-testing.models/query-database-id (:dataset_query card)))
@@ -128,7 +128,8 @@
    :run-topics {:start   :event/card-test-run-start
                 :timeout :event/card-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal.
-   :subject    #(testable-card (:card_id %))})
+   :subject    #(testable-card (:card_id %))
+   :untested   data-testing.db/untested-cards})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -184,7 +185,7 @@
 (defmethod serialization/spec :model/CardTest [_]
   {:schema              ::data-testing.schema/external-card-test
    :insert!             create-card-tests!
-   :update!             #(update-card-tests! % {:writer :import})
+   :update!             #(do (update-card-tests! % {:writer :import}) %)
    :delete!             delete-card-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:card_id    (serialization/fk-transform :model/Card)

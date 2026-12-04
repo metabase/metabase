@@ -1,8 +1,11 @@
 import fetchMock from "fetch-mock";
 
 import { getNextId } from "__support__/utils";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import type {
+  Card,
   Dashboard,
+  DashboardCard,
   DashboardId,
   DashboardQueryMetadata,
   FieldId,
@@ -12,6 +15,10 @@ import type {
   ParameterValues,
 } from "metabase-types/api";
 import { createMockDashboard } from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
+
+import type { MockResponse } from "./types";
+import { getRouteRequestBodies, parseObjectRequestBody } from "./util";
 
 export function setupDashboardEndpoints(
   dashboard: Dashboard,
@@ -22,6 +29,138 @@ export function setupDashboardEndpoints(
     const lastCall = fetchMock.callHistory.lastCall(call.url);
     return createMockDashboard(await lastCall?.request?.json());
   });
+}
+
+/**
+ * Answers `GET /api/dashboard/:id` with `response`. A function builds the
+ * answer for each request.
+ */
+export function setupGetDashboardEndpoint(
+  dashboardId: DashboardId,
+  response: MockResponse<Dashboard>,
+) {
+  fetchMock.get(`path:/api/dashboard/${dashboardId}`, response);
+}
+
+/**
+ * Answers `PUT /api/dashboard/:id` with the dashboard that `buildDashboard`
+ * builds from the request body. It does not change what GET returns.
+ */
+export function setupUpdateDashboardEndpoint(
+  dashboardId: DashboardId,
+  buildDashboard: (body: Record<string, unknown>) => Dashboard,
+) {
+  fetchMock.put(`path:/api/dashboard/${dashboardId}`, (call) =>
+    buildDashboard(parseObjectRequestBody(call)),
+  );
+}
+
+type DashboardStoreOpts = {
+  /**
+   * With `cards`, PUT also stores the dashcards of the request: it drops the
+   * stored dashcards that the request does not list, and gives a question
+   * dashcard the card from `cards` that the request names.
+   */
+  cards?: Card[];
+  /**
+   * Builds the dashboard that PUT stores from the stored dashboard and the
+   * request body. It replaces the default merge.
+   */
+  updateDashboard?: (
+    storedDashboard: Dashboard,
+    body: Record<string, unknown>,
+  ) => Dashboard;
+  /**
+   * Builds the dashboard that GET and PUT answer with from the stored
+   * dashboard, such as one with values that other requests change. By
+   * default, they answer with the stored dashboard.
+   */
+  serveDashboard?: (storedDashboard: Dashboard) => Dashboard;
+};
+
+/**
+ * Serves the dashboard from a store that only the PUT handler changes, the way
+ * the backend stores an update: PUT merges the request body into the
+ * dashboard. Without `cards`, the stored dashcards stay as they are, because
+ * the request does not hydrate their cards.
+ *
+ * Register it before `setupDashboardEndpoints`: fetch-mock answers with the
+ * first route that matches.
+ */
+export function setupDashboardStoreEndpoints(
+  dashboard: Dashboard,
+  {
+    cards,
+    updateDashboard,
+    serveDashboard = (storedDashboard) => storedDashboard,
+  }: DashboardStoreOpts = {},
+) {
+  let storedDashboard = dashboard;
+  const mergeDashboard = (
+    current: Dashboard,
+    fields: Record<string | number | symbol, unknown>,
+  ) => {
+    const dashcards =
+      cards != null && Array.isArray(fields.dashcards)
+        ? updateStoredDashcards({
+            storedDashcards: current.dashcards,
+            requestedDashcards: fields.dashcards,
+            cards,
+          })
+        : current.dashcards;
+    return Object.assign({}, current, fields, { dashcards });
+  };
+  const updateRouteName = `dashboard-store-${dashboard.id}-put`;
+  fetchMock.get(
+    `path:/api/dashboard/${dashboard.id}`,
+    () => serveDashboard(storedDashboard),
+    { name: `dashboard-store-${dashboard.id}-get` },
+  );
+  fetchMock.put(
+    `path:/api/dashboard/${dashboard.id}`,
+    (call) => {
+      const fields = parseObjectRequestBody(call);
+      storedDashboard =
+        updateDashboard != null
+          ? updateDashboard(storedDashboard, fields)
+          : mergeDashboard(storedDashboard, fields);
+      return serveDashboard(storedDashboard);
+    },
+    { name: updateRouteName },
+  );
+
+  return {
+    /** The dashboard as the store keeps it now. */
+    getDashboard: () => storedDashboard,
+    /** The PUT bodies, in the order they arrived. */
+    getUpdateRequests: () => getRouteRequestBodies(updateRouteName),
+  };
+}
+
+function updateStoredDashcards({
+  storedDashcards,
+  requestedDashcards,
+  cards,
+}: {
+  storedDashcards: DashboardCard[];
+  requestedDashcards: unknown[];
+  cards: Card[];
+}): DashboardCard[] {
+  const requestedCardIds = new Map(
+    requestedDashcards
+      .filter(isObject)
+      .map((dashcard) => [dashcard.id, dashcard.card_id]),
+  );
+  return storedDashcards
+    .filter((dashcard) => requestedCardIds.has(dashcard.id))
+    .map((dashcard) => {
+      const card = cards.find(
+        ({ id }) => id === requestedCardIds.get(dashcard.id),
+      );
+      return card != null && isQuestionDashCard(dashcard)
+        ? { ...dashcard, card_id: card.id, card }
+        : dashcard;
+    });
 }
 
 export function setupAutoDashboardEndpoints(
@@ -51,7 +190,7 @@ export function setupDashboardCreateEndpoint(dashboard: Partial<Dashboard>) {
 
 export function setupDashboardQueryMetadataEndpoint(
   dashboard: Dashboard,
-  metadata: DashboardQueryMetadata,
+  metadata: MockResponse<DashboardQueryMetadata>,
   { delay }: { delay?: number } = {},
 ) {
   fetchMock.get(
@@ -100,48 +239,58 @@ export function setupValidFilterFieldsEndpoint(
 /**
  * Without `parameterId`, answers for every parameter of the dashboard, such as one created in the test.
  */
+type DashboardParameterBasePathOpts = {
+  /** Embedded dashboards serve the same endpoints under `/api/embed/dashboard`, with the token as `dashboardId`. */
+  basePath?: string;
+};
+
 export function setupDashboardParameterValuesEndpoint({
   dashboardId,
   parameterId,
   parameterValues,
+  basePath = "/api/dashboard",
+  delay,
 }: {
   dashboardId: DashboardId;
   parameterId?: ParameterId;
   parameterValues: ParameterValues;
-}) {
+  delay?: number;
+} & DashboardParameterBasePathOpts) {
   fetchMock.get(
     parameterId != null
-      ? `path:/api/dashboard/${dashboardId}/params/${parameterId}/values`
-      : `express:/api/dashboard/${dashboardId}/params/:parameterId/values`,
+      ? `path:${basePath}/${dashboardId}/params/${parameterId}/values`
+      : `express:${basePath}/${dashboardId}/params/:parameterId/values`,
     parameterValues,
+    { delay },
   );
 }
 
 /**
- * Like the real API, returns the values that contain the search query, ignoring case.
+ * Like the real API, returns the values whose value or display value contains the search query, ignoring case.
  * Without `parameterId`, answers for every parameter of the dashboard.
  */
 export function setupDashboardParameterSearchEndpoint({
   dashboardId,
   parameterId,
   parameterValues,
+  basePath = "/api/dashboard",
 }: {
   dashboardId: DashboardId;
   parameterId?: ParameterId;
   parameterValues: ParameterValues;
-}) {
+} & DashboardParameterBasePathOpts) {
   fetchMock.get(
     parameterId != null
-      ? `begin:http://localhost/api/dashboard/${dashboardId}/params/${parameterId}/search/`
-      : `express:/api/dashboard/${dashboardId}/params/:parameterId/search/:query`,
+      ? `begin:http://localhost${basePath}/${dashboardId}/params/${parameterId}/search/`
+      : `express:${basePath}/${dashboardId}/params/:parameterId/search/:query`,
     ({ url }) => {
       const query = decodeURIComponent(
         new URL(url).pathname.split("/").pop() ?? "",
       ).toLowerCase();
       return {
         ...parameterValues,
-        values: parameterValues.values.filter(([value]) =>
-          String(value).toLowerCase().includes(query),
+        values: parameterValues.values.filter((row) =>
+          row.some((value) => String(value).toLowerCase().includes(query)),
         ),
       };
     },
@@ -155,13 +304,14 @@ export function setupDashboardParameterRemappingEndpoint({
   dashboardId,
   parameterId,
   remappings,
+  basePath = "/api/dashboard",
 }: {
   dashboardId: DashboardId;
   parameterId: ParameterId;
   remappings: FieldValue[];
-}) {
+} & DashboardParameterBasePathOpts) {
   fetchMock.get(
-    `path:/api/dashboard/${dashboardId}/params/${parameterId}/remapping`,
+    `path:${basePath}/${dashboardId}/params/${parameterId}/remapping`,
     ({ url }) => {
       const value = new URL(url).searchParams.get("value");
       return (

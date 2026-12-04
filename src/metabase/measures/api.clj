@@ -4,7 +4,6 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.schema.measure :as lib.schema.measure]
    [metabase.measures.db :as measures.db]
    [metabase.measures.models.measure :as measure]
    [metabase.measures.schema :as measures.schema]
@@ -22,7 +21,7 @@
    [:id                  ms/PositiveInt]
    [:name                ms/NonBlankString]
    [:table_id            ms/PositiveInt]
-   [:definition          ::measures.schema/definition]
+   [:definition          ::measures.schema/measure.definition]
    [:description         {:optional true} [:maybe :string]]
    [:archived            :boolean]
    [:creator_id          ms/PositiveInt]
@@ -37,7 +36,7 @@
 (defn- checked-definition
   "The normalized `definition`, after checking that it fits a Measure, for every caller of this entry point."
   [definition]
-  (mu/validate-throw ::lib.schema.measure/definition (lib-be/normalize-query definition)))
+  (mu/validate-throw ::measures.schema/measure.definition (lib-be/normalize-query definition)))
 
 (defn create-measure!
   "Create-check and insert a new Measure and return the hydrated Measure."
@@ -56,7 +55,7 @@
    _query-params
    body :- [:map {:closed true}
             [:name        ::measures.schema/measure.name]
-            [:definition  ::measures.schema/definition]
+            [:definition  ::measures.schema/measure.definition]
             [:description {:optional true} [:maybe :string]]]]
   (create-measure! body))
 
@@ -119,7 +118,7 @@
    _query-params
    body :- [:map {:closed true}
             [:name                    {:optional true} [:maybe ::measures.schema/measure.name]]
-            [:definition              {:optional true} [:maybe ::measures.schema/definition]]
+            [:definition              {:optional true} [:maybe ::measures.schema/measure.definition]]
             [:revision_message        ms/NonBlankString]
             [:archived                {:optional true} [:maybe :boolean]]
             [:description             {:optional true} [:maybe :string]]]]

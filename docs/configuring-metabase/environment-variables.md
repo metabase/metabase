@@ -2336,7 +2336,7 @@ The branch of the repository to sync with, such as `main`.
 - Default: `60`
 - [Configuration file name](./config-file.md): `remote-sync-git-timeout-seconds`
 
-How long, in seconds, remote sync waits for the git repository to respond.
+How long, in seconds, git integration waits for the git repository to respond.
 
 ### `MB_REMOTE_SYNC_TASK_TIME_LIMIT_MS`
 
@@ -2346,7 +2346,7 @@ How long, in seconds, remote sync waits for the git repository to respond.
 - Default: `300000`
 - [Configuration file name](./config-file.md): `remote-sync-task-time-limit-ms`
 
-How long, in milliseconds, a remote sync task can go without a sign that it is still running before Metabase ends it.
+How long, in milliseconds, a git integration task can go without a sign that it is still running before Metabase ends it.
 
 ### `MB_REMOTE_SYNC_TOKEN`
 

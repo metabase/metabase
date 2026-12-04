@@ -40,7 +40,8 @@
   :model/Segment)
 
 (t2/deftransforms :model/SegmentTest
-  {:inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
+  {:now          data-testing.models/now-column
+   :inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
    :expectations (data-testing.util/json-column ::data-testing.schema/expectations)})
 
 (methodical/defmethod t2/batched-hydrate [:model/SegmentTest :last_run]
@@ -56,7 +57,7 @@
   (data-testing.models/with-readable-subjects k segment-tests :segment_id
     (data-testing.db/segments-by-ids (into [] (comp (keep :segment_id) (distinct)) segment-tests))))
 
-(defn- segment-database-id
+(defn segment-database-id
   "The id of the Database of the query of `segment`."
   [segment]
   (data-testing.models/query-database-id (:definition segment)))
@@ -105,8 +106,8 @@
     (data-testing.subject.segment/check-testable)))
 
 (mu/defn validate-test :- :nil
-  "Throws the typed refusal of a test of the Segment `segment-id` with the inputs and expectations of `definition`
-  that could not run."
+  "Throws the typed refusal of a test of the Segment `segment-id` with the inputs, expectations and `now` of
+  `definition` that could not run."
   [segment-id :- ::lib.schema.id/segment
    definition :- ::data-testing.runner/definition]
   (data-testing.runner/validate-test :segment (testable-segment segment-id) definition))
@@ -130,7 +131,8 @@
    :run-topics {:start   :event/segment-test-run-start
                 :timeout :event/segment-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal.
-   :subject    #(testable-segment (:segment_id %))})
+   :subject    #(testable-segment (:segment_id %))
+   :untested   data-testing.db/untested-segments})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -163,7 +165,7 @@
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 
 (def ^:private revision-columns
-  [:segment_id :name :description :inputs :expectations])
+  [:segment_id :name :description :now :inputs :expectations])
 
 (defn- revert-segment-test!
   [id _user-id snapshot]
@@ -186,11 +188,12 @@
 (defmethod serialization/spec :model/SegmentTest [_]
   {:schema              ::data-testing.schema/external-segment-test
    :insert!             create-segment-tests!
-   :update!             #(update-segment-tests! % {:writer :import})
+   :update!             #(do (update-segment-tests! % {:writer :import}) %)
    :delete!             delete-segment-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:segment_id (serialization/fk-transform :model/Segment)
-                         :creator_id serialization/user-transform}
+                         :creator_id serialization/user-transform
+                         :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/segment-test-storage-paths
    :import-dependencies data-testing.serialization/segment-test-import-dependencies})
 
@@ -208,6 +211,6 @@
    :revert!       revert-segment-test!})
 
 (defmethod audit/spec :model/SegmentTest [_model]
-  {:track          [:segment_id :name :description]
+  {:track          [:segment_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})

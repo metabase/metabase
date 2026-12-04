@@ -518,6 +518,39 @@
   [parser dialect sql replacements]
   (protocol/replace-names parser dialect sql replacements))
 
+(defn swap-tables
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
+  as its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes
+  its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. A name the dialect
+  reserves is quoted in both places. A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written.
+
+  Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
+  `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap; or
+  `\"ambiguous-table-name\"`, when two references in FROM or a JOIN without an alias share a table name and have
+  different replacements.
+
+  SECURITY: as for [[replace-names]], replacement values must be system-generated."
+  [parser dialect sql replacements]
+  (let [{:keys [reason reason_detail] swapped :sql} (protocol/swap-tables parser dialect sql replacements)]
+    (if reason
+      {:reason reason :detail reason_detail}
+      {:sql swapped})))
+
+(defn ambiguous-comment
+  "The comment form in `sql` that sqlglot and some database read differently, so that text is a comment to one and SQL
+  to the other, or nil when `sql` holds none. In every dialect, `:lone-carriage-return`: a carriage return with no
+  newline after it, where sqlglot ends a `--` or `#` comment and MySQL does not. It is reported also for a dialect
+  whose database ends the comment there, as Postgres does. In the MySQL family, `:executable-comment` (`/*!` or
+  `/*M!`, whose body the server runs) and `:bare-dash-comment` (`--` before anything but ASCII whitespace or the end
+  of `sql`; the server does not read such a `--` as the start of a comment, except before a control character, which
+  is reported too). In every dialect, `:nested-comment`: a `/* ... */` comment that holds a `/*`. Some databases nest
+  comments, and sqlglot does not end every such comment where they do. It is reported also for a dialect whose
+  database ends the comment at the first `*/`, and outside the `\"postgres\"` dialect for a `/*` in a line comment
+  that has another `/*` before the next `*/`. The tables that sqlglot reads in such SQL may not be those the database
+  reads. A form inside a string literal or a quoted name does not count."
+  [parser dialect sql]
+  (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
+
 ;;; --------------------------------------- Single-statement classification ----------------------------------------
 
 ;; Parsing time and memory grow with the length of the SQL, whatever it holds.
@@ -536,13 +569,16 @@
    generically-regenerated `:sql`, which is not the string that was checked."
   {:max-sql-chars        nil
    :literal-list-ceiling executable-literal-list-ceiling
-   :require-dialect?     true})
+   :require-dialect?     true
+   ;; The caller runs the rebuild.
+   :check-rebuild?       true})
 
 (def ^:private gate-limits
   "Limits for a caller that only reads the verdict and never executes its `:sql` — [[classify-stmt]]."
   {:max-sql-chars        max-gate-sql-chars
    :literal-list-ceiling literal-list-strip-threshold
-   :require-dialect?     false})
+   :require-dialect?     false
+   :check-rebuild?       false})
 
 (defn- unknown
   "A verdict that `sql` could not be checked, for `reason`."
@@ -567,7 +603,7 @@
 (defn- classify-single-stmt
   "Classify `sql` as a single statement of `stmt-type` for `dialect` with `parser`, spending no more than `limits` allow.
    Applies `limits` as given; it does not infer them from `stmt-type`."
-  [parser dialect sql stmt-type {:keys [max-sql-chars literal-list-ceiling require-dialect?]}]
+  [parser dialect sql stmt-type {:keys [max-sql-chars literal-list-ceiling require-dialect? check-rebuild?]}]
   (cond
     ;; The length is checked before anything scans the SQL: stripping literal lists is itself work that
     ;; grows with it.
@@ -585,7 +621,7 @@
     (unknown sql "large-literal-list")
 
     :else
-    (verdict sql (protocol/single-stmt-of-type parser dialect sql stmt-type))))
+    (verdict sql (protocol/single-stmt-of-type parser dialect sql stmt-type check-rebuild?))))
 
 (defn validate-executable-stmt
   "Whether `sql` is a single statement of `stmt-type` for `dialect`, for a caller that will **execute** the
@@ -595,7 +631,12 @@
   The `:sql` is reconstructed from the parsed AST, and only ever from `sql` itself — SQL that cannot be
   parsed as it stands comes back `:verdict :unknown` rather than parsed in a collapsed form and vouched
   for in its original one. See [[executable-limits]] for what that costs, and [[classify-stmt]] for the
-  same question asked by a caller that only needs a verdict."
+  same question asked by a caller that only needs a verdict.
+
+  The `:sql` must itself pass the same checks; otherwise the verdict is `:disallowed` with `:reason
+  \"rebuild-differs\"`, and with the reconstruction's own reason, when it has one, as `:detail`. On Postgres, it must
+  also read as one statement with `standard_conforming_strings` on, its default (else `:reason \"rebuild-differs\"`
+  with `:detail \"multiple-statements\"`)."
   [parser dialect sql stmt-type]
   (classify-single-stmt parser dialect sql stmt-type executable-limits))
 

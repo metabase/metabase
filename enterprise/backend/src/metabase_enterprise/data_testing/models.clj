@@ -65,10 +65,10 @@
 
 (mu/defn- remove-deleted-tests-from-suites! :- :nil
   "Remove the deleted `test-type` tests with `entity-ids` from every suite, publishing the delete event of their
-  members, and do nothing on an instance where remote sync keeps synced content read-only."
+  members, and do nothing where synced content is read-only."
   [test-type  :- ::data-testing.schema/test-type
    entity-ids :- [:sequential :string]]
-  (when-not (or (remote-sync/read-only?) (empty? entity-ids))
+  (when-not (or (remote-sync/current-worktree-read-only?) (empty? entity-ids))
     (test-suite/delete-test-suite-members-for-tests! test-type (vec entity-ids))))
 
 (defn with-last-runs
@@ -106,33 +106,35 @@
   [:inputs :expectations])
 
 (defn- run-check
-  "A predicate on any of `subjects`, hydrated with `:can_query`: whether the current user may run a test of it. They
-  must be able to run the subject and to run native SQL against its Database, whose id `subject->db-id` gives. No one
-  may, admins included, when that id is nil or is the audit Database's."
-  [subjects subject->db-id]
-  (let [native-ids (query-perms/native-query-database-ids (into [] (keep subject->db-id) subjects))]
+  "A predicate on one of `subjects`, which the caller has hydrated with `:can_query`: whether the current user may run
+  a test of it. They must be able to run the subject and to run native SQL against its Database, whose id
+  `subject->db-id` gives. No one may run a test of it, admins included, when that id is nil or is the audit Database's.
+  `permitted-db-ids` gives those of the Databases with given ids that they may run native SQL against."
+  [subjects subject->db-id permitted-db-ids]
+  (let [permitted (permitted-db-ids (into [] (keep subject->db-id) subjects))]
     #(and (mi/can-query? %)
-          (contains? native-ids (subject->db-id %)))))
+          (contains? permitted (subject->db-id %)))))
 
 (defn- subject-writable-where-read-only?
-  "Whether `subject` may take tests on an instance where remote sync keeps synced content read-only, which then needs
+  "Whether `subject` may take tests where synced content is read-only, which then needs
   that the current user may edit it, as its `:can_write` says, since that refuses a synced subject there."
   [subject]
-  (boolean (or (not (remote-sync/read-only?))
+  (boolean (or (not (remote-sync/current-worktree-read-only?))
                (some-> subject (t2/hydrate :can_write) mi/can-write?))))
 
 (defn can-create-test?
   "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
-  with `subject->db-id` giving its Database, and may edit it on a read-only instance."
+  with `subject->db-id` giving its Database, and may edit it where synced content is read-only."
   [subject subject->db-id]
   (boolean (and subject
-                ((run-check [subject] subject->db-id) (t2/hydrate subject :can_query))
+                ((run-check [subject] subject->db-id query-perms/native-query-database-ids)
+                 (t2/hydrate subject :can_query))
                 (subject-writable-where-read-only? subject))))
 
 (defn can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
-  `load-subject` loads by id: `writable?` holds, a change to its inputs or expectations needs native SQL on the
-  Database, which `subject->db-id` gives, of the subject it has after the change, and a change of subject needs
+  `load-subject` loads by id: `writable?` holds; a change to its inputs or expectations needs native SQL on the
+  Database, which `subject->db-id` gives, of the subject it has after the change; and a change of subject needs
   [[can-create-test?]] of the new one."
   [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
   (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
@@ -156,13 +158,15 @@
 (defn assoc-can-query
   "Each of the saved `tests`, nil ones left nil, with under `k` whether the current user may run it. They must be able
   to run its subject, as the subject's `:can_query` says, and to run native SQL against the subject's Database, whose
-  id `subject->db-id` gives. No one may, admins included, when that id is nil or is the audit Database's."
+  id `subject->db-id` gives, with a connection to it that is not impersonated. No one may, admins included, when that
+  id is nil or is the audit Database's."
   [tests k {:keys [subject-key subjects subject->db-id]}]
   (assoc-subject-answers tests k
                          {:subject-key   subject-key
                           :subjects      subjects
                           :subject-k     :can_query
-                          :subject-check (run-check subjects subject->db-id)}))
+                          :subject-check (run-check subjects subject->db-id
+                                                    data-testing.runner/runnable-database-ids)}))
 
 (defn with-readable-subjects
   "Add to each of the saved `tests` whether the current user can read its subject, as `:can_read` in its metadata, the
@@ -181,10 +185,10 @@
     (data-testing.db/transforms (into [] (comp (keep :transform_id) (distinct)) transform-tests))))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTest :can_write]
-  "Add whether the current user can write each transform test: they may edit its transform, on an instance where remote
-  sync does not keep synced content read-only, loading the transforms at once."
+  "Add whether the current user can write each transform test: they may edit its transform,
+  unless synced content is read-only here, loading the transforms at once."
   [_model k transform-tests]
-  (let [read-only? (remote-sync/read-only?)]
+  (let [read-only? (remote-sync/current-worktree-read-only?)]
     (assoc-subject-answers transform-tests k
                            {:subject-key   :transform_id
                             :subjects      (data-testing.db/transforms
@@ -305,7 +309,8 @@
   {:model      :model/TransformTest
    :run-topics {:start   :event/transform-test-run-start
                 :timeout :event/transform-test-run-timeout}
-   :subject    #(data-testing.db/transform (:transform_id %))})
+   :subject    #(data-testing.db/transform (:transform_id %))
+   :untested   data-testing.db/untested-transforms})
 
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 
@@ -360,7 +365,7 @@
 (defmethod serialization/spec :model/TransformTest [_]
   {:schema              ::data-testing.schema/external-transform-test
    :insert!             create-transform-tests!
-   :update!             #(update-transform-tests! % {:writer :import})
+   :update!             #(do (update-transform-tests! % {:writer :import}) %)
    :delete!             delete-transform-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:transform_id (serialization/fk-transform :model/Transform)

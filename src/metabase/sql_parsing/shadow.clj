@@ -65,6 +65,9 @@
      :replace-names)          (sql-tokens value)
     :field-references         (results/field-references value)
     :single-stmt-of-type      (-> value (update :sql sql-tokens) (update :error some?))
+    ;; Compared whole: this method's point is the characters it keeps.
+    :swap-tables              value
+    :ambiguous-comment        value
     :transpile-sql            (if (= "success" (:status value))
                                 (update value :transpiled_sql sql-tokens)
                                 (select-keys value [:status :reason]))))
@@ -143,15 +146,14 @@
       (.allowCoreThreadTimeOut true))))
 
 (defn- log-due?
-  "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap records the
-  time."
-  [last-logged method]
-  (let [now            (System/currentTimeMillis)
-        [before after] (swap-vals! last-logged
+  "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap sets the
+  method's next deadline."
+  [next-logged method]
+  (let [[before after] (swap-vals! next-logged
                                    (fn [logged]
                                      (cond-> logged
-                                       (<= difference-log-interval-ms (- now (get logged method 0)))
-                                       (assoc method now))))]
+                                       (u/deadline-passed? (get logged method))
+                                       (assoc method (u/deadline-in difference-log-interval-ms)))))]
     (not= before after)))
 
 (defn- sampled?
@@ -165,11 +167,11 @@
 
 (defn- report-difference!
   "Log the difference `result` at most once a minute for each method, and record it."
-  [{:keys [primary-backend shadow-backend last-logged log-difference! record-difference!]}
+  [{:keys [primary-backend shadow-backend next-logged log-difference! record-difference!]}
    {:keys [method dialect sql args caller-thread primary-outcome]}
    result
    shadow-outcome]
-  (when (log-due? last-logged method)
+  (when (log-due? next-logged method)
     (quietly #(log-difference! (difference-message result method dialect primary-backend shadow-backend
                                                    caller-thread))))
   (quietly #(record-difference! {:method          method
@@ -249,7 +251,7 @@
                    opts
                    {:executor    (executor)
                     :in-flight   (AtomicLong.)
-                    :last-logged (atom {})})]
+                    :next-logged (atom {})})]
     (reify protocol/SqlParser
       (referenced-tables [_ dialect sql]
         (run ctx :referenced-tables dialect sql [] #(protocol/referenced-tables % dialect sql)))
@@ -265,8 +267,13 @@
         (run ctx :field-references dialect sql [] #(protocol/field-references % dialect sql)))
       (replace-names [_ dialect sql replacements]
         (run ctx :replace-names dialect sql [replacements] #(protocol/replace-names % dialect sql replacements)))
-      (single-stmt-of-type [_ dialect sql stmt-type]
-        (run ctx :single-stmt-of-type dialect sql [stmt-type] #(protocol/single-stmt-of-type % dialect sql stmt-type)))
+      (swap-tables [_ dialect sql replacements]
+        (run ctx :swap-tables dialect sql [replacements] #(protocol/swap-tables % dialect sql replacements)))
+      (ambiguous-comment [_ dialect sql]
+        (run ctx :ambiguous-comment dialect sql [] #(protocol/ambiguous-comment % dialect sql)))
+      (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
+        (run ctx :single-stmt-of-type dialect sql [stmt-type]
+             #(protocol/single-stmt-of-type % dialect sql stmt-type check-rebuild?)))
       (transpile-sql [_ sql from-dialect to-dialect]
         (run ctx :transpile-sql from-dialect sql [to-dialect]
              #(protocol/transpile-sql % sql from-dialect to-dialect))))))

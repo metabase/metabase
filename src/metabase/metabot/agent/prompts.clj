@@ -131,8 +131,18 @@
 
 ;;; High-Level API
 
-(defn build-system-message-content
-  "Build complete system message content from profile and context.
+(def instance-variables
+  "The system prompt variables whose value is text of the instance or of the request, not text that Metabase ships:
+  the Metabot's name, the admin's custom instructions and the research plan of an exploration. The prompt fingerprint
+  leaves them out, so that it identifies the template (see [[metabase.metabot.agent.prompt-fingerprint]])."
+  {:metabot-name        :metabot_name
+   :custom-instructions :custom_instructions
+   :research-plan       :research_plan})
+
+(defn system-prompt-inputs
+  "The inputs of a system prompt: `{:template-name ... :template ... :variables ...}`. `:template` is nil when no
+  template has that name. The settings are read here, once, so that every rendering of these inputs holds the same
+  values (see [[render-system-prompt-inputs]]).
 
   Parameters:
   - profile: Profile map with :prompt-template key
@@ -141,7 +151,77 @@
     name any feature-specific key.
   - tools: Tool registry map (name -> tool def/var)
   - capabilities: Sequence of capability strings/keywords for the request, used to
-    gate which skills appear in the manifest.
+    gate which skills appear in the manifest."
+  [{:keys [prompt-template] :as profile} context tools capabilities]
+  (let [template-name (or prompt-template "internal.selmer")
+        template      (get-cached-system-prompt template-name)]
+    {:template-name template-name
+     :template      template
+     :variables
+     (if-not template
+       {:metabot_name (metabot.settings/metabot-name)}
+       (let [{:keys [always-on catalog]} (skills/build-skill-manifest profile (keys tools) capabilities)
+             perms                (or scope/*current-user-metabot-permissions*
+                                      scope/perm-type-defaults)
+             ;; The SQL guidance tells the model to load SQL skills and use the SQL tools, so gate it
+             ;; on those tools actually being active — the permission can be `:yes` while the request
+             ;; lacks the `permission:write_sql_queries` capability that registers them.
+             has-sql?             (and (= :yes (:permission/metabot-sql-generation perms))
+                                       (sql-generation-tools? tools))
+             has-nlq?             (= :yes (:permission/metabot-nlq perms))
+             ;; The NLQ permission does not by itself give the model the notebook builder (:internal-sql omits
+             ;; it), so guidance that names the builder needs the tool too, as the SQL guidance does.
+             has-notebook?        (and has-nlq? (contains? tools "construct_notebook_query"))
+             has-sql-execution?   (and (contains? tools "run_query")
+                                       has-sql?
+                                       (scope/sql-execution-allowed?))
+             template-context     {:metabot_name              (metabot.settings/metabot-name)
+                                   ;; `not-empty` so an empty catalog is nil (falsy) — Selmer treats
+                                   ;; an empty vector as truthy, which would render the "# Available
+                                   ;; skills … load the skill(s) you need" header with nothing to
+                                   ;; load, nudging the model into pointless `load_skill` calls.
+                                   :skill_catalog            (not-empty catalog)
+                                   :skill_always_on          (mapv :body always-on)
+                                   :has_sql_generation       has-sql?
+                                   :has_nlq                  has-nlq?
+                                   :has_notebook_query       has-notebook?
+                                   :has_query_tools          (or has-sql? has-notebook?)
+                                   :has_other_tools          (= :yes (:permission/metabot-other-tools perms))
+                                   :has_dashboard_write      (contains? tools "write_dashboard")
+                                   ;; run_query reads values only from a query the model can build and run: a
+                                   ;; notebook query, or SQL where run_query may run it.
+                                   :has_query_execution      (and (contains? tools "run_query")
+                                                                  (or has-notebook? has-sql-execution?))
+                                   :has_dashboard_card_run   (contains? tools "run_dashboard_card")
+                                   ;; The SQL guidance tells the model to write SQL and run it, so it needs the
+                                   ;; SQL tools as well as everything run_query checks before it runs SQL.
+                                   :has_sql_execution        has-sql-execution?
+                                   :custom_instructions      (not-empty
+                                                              (case template-name
+                                                                ;; both nlq templates (curated + general-search
+                                                                ;; fallback) take the nlq custom instructions
+                                                                ("natural-language-querying-only.selmer"
+                                                                 "natural-language-querying-fallback.selmer")
+                                                                (metabot.settings/metabot-nlq-system-prompt)
+                                                                "sql-querying-only.selmer"
+                                                                (metabot.settings/metabot-sql-system-prompt)
+                                                                ;; default: internal.selmer and any other templates
+                                                                (metabot.settings/metabot-chat-system-prompt)))}]
+         (merge context template-context)))}))
+
+(defn render-system-prompt-inputs
+  "Render the system message string from the `inputs` that [[system-prompt-inputs]] returns."
+  [{:keys [template-name template variables]}]
+  (if template
+    (render-system-prompt template variables)
+    ;; Fallback if template not found
+    (do
+      (log/error "System prompt template not found:" template-name)
+      (str "You are " (:metabot_name variables) ", a data analysis assistant for Metabase."))))
+
+(defn build-system-message-content
+  "Build complete system message content from profile and context. The parameters are those of
+  [[system-prompt-inputs]].
 
   Tool-specific instructions are no longer embedded in the prompt; instead a
   skills manifest (one line per available skill) is rendered, and bodies are
@@ -153,62 +233,8 @@
   [[metabase.metabot.agent.messages/render-context-block]]. This keeps the system prompt cacheable.
 
   Returns rendered system message string."
-  [{:keys [prompt-template] :as profile} context tools capabilities]
-  (let [template-name (or prompt-template "internal.selmer")
-        template      (get-cached-system-prompt template-name)]
-    (if template
-      (let [{:keys [always-on catalog]} (skills/build-skill-manifest profile (keys tools) capabilities)
-            perms                (or scope/*current-user-metabot-permissions*
-                                     scope/perm-type-defaults)
-            ;; The SQL guidance tells the model to load SQL skills and use the SQL tools, so gate it
-            ;; on those tools actually being active — the permission can be `:yes` while the request
-            ;; lacks the `permission:write_sql_queries` capability that registers them.
-            has-sql?             (and (= :yes (:permission/metabot-sql-generation perms))
-                                      (sql-generation-tools? tools))
-            has-nlq?             (= :yes (:permission/metabot-nlq perms))
-            ;; The NLQ permission does not by itself give the model the notebook builder (:internal-sql omits
-            ;; it), so guidance that names the builder needs the tool too, as the SQL guidance does.
-            has-notebook?        (and has-nlq? (contains? tools "construct_notebook_query"))
-            has-sql-execution?   (and (contains? tools "run_query")
-                                      has-sql?
-                                      (scope/sql-execution-allowed?))
-            template-context     {:metabot_name              (metabot.settings/metabot-name)
-                                  ;; `not-empty` so an empty catalog is nil (falsy) — Selmer treats
-                                  ;; an empty vector as truthy, which would render the "# Available
-                                  ;; skills … load the skill(s) you need" header with nothing to
-                                  ;; load, nudging the model into pointless `load_skill` calls.
-                                  :skill_catalog            (not-empty catalog)
-                                  :skill_always_on          (mapv :body always-on)
-                                  :has_sql_generation       has-sql?
-                                  :has_nlq                  has-nlq?
-                                  :has_notebook_query       has-notebook?
-                                  :has_query_tools          (or has-sql? has-notebook?)
-                                  :has_other_tools          (= :yes (:permission/metabot-other-tools perms))
-                                  :has_dashboard_write      (contains? tools "write_dashboard")
-                                  ;; run_query reads values only from a query the model can build and run: a
-                                  ;; notebook query, or SQL where run_query may run it.
-                                  :has_query_execution      (and (contains? tools "run_query")
-                                                                 (or has-notebook? has-sql-execution?))
-                                  :has_dashboard_card_run   (contains? tools "run_dashboard_card")
-                                  ;; The SQL guidance tells the model to write SQL and run it, so it needs the
-                                  ;; SQL tools as well as everything run_query checks before it runs SQL.
-                                  :has_sql_execution        has-sql-execution?
-                                  :custom_instructions      (not-empty
-                                                             (case template-name
-                                                               ;; both nlq templates (curated + general-search
-                                                               ;; fallback) take the nlq custom instructions
-                                                               ("natural-language-querying-only.selmer"
-                                                                "natural-language-querying-fallback.selmer")
-                                                               (metabot.settings/metabot-nlq-system-prompt)
-                                                               "sql-querying-only.selmer"
-                                                               (metabot.settings/metabot-sql-system-prompt)
-                                                               ;; default: internal.selmer and any other templates
-                                                               (metabot.settings/metabot-chat-system-prompt)))}]
-        (render-system-prompt template (merge context template-context)))
-      ;; Fallback if template not found
-      (do
-        (log/error "System prompt template not found:" template-name)
-        (str "You are " (metabot.settings/metabot-name) ", a data analysis assistant for Metabase.")))))
+  [profile context tools capabilities]
+  (render-system-prompt-inputs (system-prompt-inputs profile context tools capabilities)))
 
 (defn context-injection
   "The formatted context block that goes before the user's message, or nil when `context` has nothing to show."
