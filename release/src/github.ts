@@ -156,7 +156,9 @@ export async function getIssueWithCache({
   return issue?.data as Issue | null;
 }
 
-function checksPassed(checks: GithubCheck[]) {
+export const CI_THROTTLED_CHECK_NAME = "CI Throttled";
+
+export function checksPassed(checks: GithubCheck[]) {
   // we need to check total checks to make sure we didn't hit a temporary state where all checks are passing
   // because only a few checks have triggered
   const MIN_TOTAL_CHECKS = 95; // v49 has 96 checks, v50 has 99 checks
@@ -168,17 +170,94 @@ function checksPassed(checks: GithubCheck[]) {
   const pendingChecks = checks.filter(
     (check) => check.status === "in_progress",
   );
-  const totalChecks = checks.length;
+  const nonThrottledChecks = checks.filter(
+    (check) => check.name !== CI_THROTTLED_CHECK_NAME,
+  );
+  const passedChecks = nonThrottledChecks.filter(
+    (check) => check.conclusion === "success",
+  );
+  const hasThrottledCheck = checks.some(
+    (check: GithubCheck) =>
+      check.name === CI_THROTTLED_CHECK_NAME && check.conclusion === "skipped",
+  );
+  const totalChecks = nonThrottledChecks.length;
 
   const sha = checks[0]?.head_sha;
 
   console.log({ sha, totalChecks, failedChecks, pendingChecks });
+
+  if (hasThrottledCheck && passedChecks.length < MIN_TOTAL_CHECKS) {
+    return false;
+  }
 
   return (
     failedChecks.length === 0 &&
     pendingChecks.length === 0 &&
     totalChecks >= MIN_TOTAL_CHECKS
   );
+}
+
+/**
+ * True if `Run tests` was throttled (skipped) or never ran on `ref`.
+ * Returns false once a manual rerun (`run_attempt >= 2`) or a normal non-cancelled
+ * `Run tests` run exists, so release managers retain their manual override path
+ * for commits where CI ran with an unrelated flake.
+ */
+export async function isCommitThrottled({
+  github,
+  owner,
+  repo,
+  ref,
+}: GithubProps & { ref: string }): Promise<{
+  throttled: boolean;
+  reason: string;
+}> {
+  const [checks, runsResponse] = await Promise.all([
+    getChecksForRef({ github, owner, repo, ref }),
+    github.rest.actions.listWorkflowRunsForRepo({
+      owner,
+      repo,
+      head_sha: ref,
+      per_page: 100,
+    }),
+  ]);
+
+  const runTestsRuns = (runsResponse.data.workflow_runs ?? []).filter(
+    (run: { name?: string | null }) => run.name === "Run tests",
+  );
+
+  if (runTestsRuns.length === 0) {
+    return {
+      throttled: true,
+      reason: `No 'Run tests' workflow run found for commit ${ref.slice(0, 7)}.`,
+    };
+  }
+
+  const hasThrottledCheck = checks.some(
+    (check: GithubCheck) =>
+      check.name === CI_THROTTLED_CHECK_NAME && check.conclusion === "skipped",
+  );
+
+  const hasRealRun = runTestsRuns.some(
+    (run: {
+      run_attempt?: number;
+      status?: string | null;
+      conclusion?: string | null;
+    }) =>
+      (run.run_attempt ?? 1) >= 2 ||
+      (run.status === "completed" &&
+        run.conclusion !== "cancelled" &&
+        run.conclusion !== "skipped"),
+  );
+
+  if (hasThrottledCheck && !hasRealRun) {
+    return {
+      throttled: true,
+      reason: `CI was throttled (skipped) on commit ${ref.slice(0, 7)}. Re-run 'Run tests' before releasing.`,
+    };
+  }
+
+  return { throttled: false, reason: "ci-ran" };
 }
 
 export async function getChecksForRef({

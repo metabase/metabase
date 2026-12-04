@@ -161,6 +161,20 @@ jobs:
           && echo "Commit found in correct release branch") \
           || (echo "Commit not found in correct release branch" && exit 1)
         git checkout -
+    - name: Ensure CI was not skipped on the release commit
+      uses: actions/github-script@v9
+      with:
+        script: | # js
+          const { isCommitThrottled } = require('${{ github.workspace }}/release/dist/index.cjs');
+          const { throttled, reason } = await isCommitThrottled({
+            github,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            ref: '${{ inputs.commit }}',
+          });
+          if (throttled) {
+            core.setFailed(`Cannot release commit ${{ inputs.commit }}: ${reason}`);
+          }
 
   manage-milestones:
     # Close the milestone we're about to ship and open the next one BEFORE tagging,

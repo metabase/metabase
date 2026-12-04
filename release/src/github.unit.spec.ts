@@ -1,4 +1,9 @@
-import { hasCommitBeenReleased } from "./github";
+import {
+  CI_THROTTLED_CHECK_NAME,
+  checksPassed,
+  hasCommitBeenReleased,
+  isCommitThrottled,
+} from "./github";
 
 // release-x.61.x window for these tests: lastTagSha is at index 0 (oldest),
 // branch tip at the end. Commits NEWER than lastTagSha are those after it.
@@ -64,5 +69,134 @@ describe("hasCommitBeenReleased", () => {
         basehead: `${LAST_TAG_SHA}...refs/heads/release-x.61.x`,
       }),
     );
+  });
+});
+
+describe("checksPassed", () => {
+  const makeCheck = (
+    overrides: Partial<{
+      name: string;
+      status: string;
+      conclusion: string | null;
+      head_sha: string;
+    }> = {},
+  ) =>
+    ({
+      name: "be-tests",
+      status: "completed",
+      conclusion: "success",
+      head_sha: NEWER_1,
+      ...overrides,
+    }) as any;
+
+  it("rejects a throttled commit with fewer than 95 passing checks", () => {
+    const checks = [
+      makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }),
+      makeCheck({ name: "lint", conclusion: "success" }),
+      makeCheck({ name: "cljs", conclusion: "success" }),
+    ];
+    expect(checksPassed(checks)).toBe(false);
+  });
+
+  it("rejects a throttled commit even if 95+ skipped checks exist", () => {
+    const checks = [
+      makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }),
+      ...Array.from({ length: 100 }, (_, i) =>
+        makeCheck({ name: `job-${i}`, conclusion: "skipped" }),
+      ),
+    ];
+    expect(checksPassed(checks)).toBe(false);
+  });
+
+  it("accepts a previously throttled commit after manual rerun passes 95+ checks", () => {
+    const checks = [
+      makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }),
+      ...Array.from({ length: 96 }, (_, i) =>
+        makeCheck({ name: `job-${i}`, conclusion: "success" }),
+      ),
+    ];
+    expect(checksPassed(checks)).toBe(true);
+  });
+});
+
+describe("isCommitThrottled", () => {
+  const build = ({
+    checks = [],
+    runs = [],
+  }: {
+    checks?: Array<{
+      name: string;
+      conclusion: string | null;
+      status?: string;
+    }>;
+    runs?: Array<{
+      name: string;
+      run_attempt: number;
+      status: string;
+      conclusion: string | null;
+    }>;
+  }) => ({
+    paginate: jest.fn().mockResolvedValue(checks),
+    rest: {
+      checks: { listForRef: jest.fn() },
+      actions: {
+        listWorkflowRunsForRepo: jest
+          .fn()
+          .mockResolvedValue({ data: { workflow_runs: runs } }),
+      },
+    },
+  });
+
+  it("returns throttled=true when CI Throttled check exists and Run tests was cancelled on attempt 1", async () => {
+    const github = build({
+      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
+      runs: [
+        {
+          name: "Run tests",
+          run_attempt: 1,
+          status: "completed",
+          conclusion: "cancelled",
+        },
+      ],
+    });
+    const result = await isCommitThrottled({
+      github: github as any,
+      owner: "metabase",
+      repo: "metabase",
+      ref: NEWER_1,
+    });
+    expect(result.throttled).toBe(true);
+  });
+
+  it("returns throttled=true when no Run tests workflow run exists for the commit", async () => {
+    const github = build({ checks: [], runs: [] });
+    const result = await isCommitThrottled({
+      github: github as any,
+      owner: "metabase",
+      repo: "metabase",
+      ref: NEWER_1,
+    });
+    expect(result.throttled).toBe(true);
+  });
+
+  it("returns throttled=false after a manual rerun completes (even with a flaky failure)", async () => {
+    const github = build({
+      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
+      runs: [
+        {
+          name: "Run tests",
+          run_attempt: 2,
+          status: "completed",
+          conclusion: "failure",
+        },
+      ],
+    });
+    const result = await isCommitThrottled({
+      github: github as any,
+      owner: "metabase",
+      repo: "metabase",
+      ref: NEWER_1,
+    });
+    expect(result.throttled).toBe(false);
   });
 });
