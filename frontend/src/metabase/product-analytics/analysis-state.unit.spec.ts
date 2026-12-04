@@ -20,7 +20,7 @@ import {
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "./event-definition";
-import { getColumnUniqueKey, getHabitDrill } from "./test-utils";
+import { getColumnUniqueKey, getHabitDrill, getJsBreakout } from "./test-utils";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
@@ -34,6 +34,7 @@ const SETTINGS: HabitSettings = {
   drill: null,
   "habit.active": null,
   "habit.values": "count",
+  breakout: null,
 };
 
 const getStoredEvent = (minimumTotal: number) =>
@@ -245,6 +246,35 @@ describe("getAnalysisState", () => {
     ).toBe(false);
   });
 
+  it("builds a query that depends on the breakout", () => {
+    const buildQuery = (breakout: HabitSettings["breakout"]) =>
+      Lib.toJsQuery(
+        Lib.buildProductAnalyticsQuery(
+          setup({ settings: { ...SETTINGS, breakout } }),
+        ),
+      );
+    const byCategory = getJsBreakout(TABLE_QUERY, "Product → Category");
+
+    expect(
+      Lib.areQueriesEqual(buildQuery(byCategory), buildQuery(byCategory)),
+    ).toBe(true);
+    expect(Lib.areQueriesEqual(buildQuery(byCategory), buildQuery(null))).toBe(
+      false,
+    );
+    expect(
+      Lib.areQueriesEqual(
+        buildQuery(byCategory),
+        buildQuery(getJsBreakout(TABLE_QUERY, "Product → Vendor")),
+      ),
+    ).toBe(false);
+    expect(
+      Lib.areQueriesEqual(
+        buildQuery(getJsBreakout(TABLE_QUERY, "Created At", "month")),
+        buildQuery(getJsBreakout(TABLE_QUERY, "Created At", "year")),
+      ),
+    ).toBe(false);
+  });
+
   it("builds a query that depends on the drill", () => {
     const habitQuery = Lib.buildProductAnalyticsQuery(setup());
     const getDrill = (periods: number) => getHabitDrill(habitQuery, periods);
@@ -264,6 +294,35 @@ describe("getAnalysisState", () => {
     expect(
       Lib.areQueriesEqual(buildQuery(getDrill(6)), buildQuery(getDrill(7))),
     ).toBe(false);
+  });
+
+  it("builds a query that depends on a broken-out drill's group", () => {
+    const settings = {
+      ...SETTINGS,
+      breakout: getJsBreakout(TABLE_QUERY, "Product → Category"),
+    };
+    const habitQuery = Lib.buildProductAnalyticsQuery(setup({ settings }));
+    const buildQuery = (group: string | null) =>
+      Lib.toJsQuery(
+        Lib.buildProductAnalyticsQuery(
+          setup({
+            settings: {
+              ...settings,
+              drill: getHabitDrill(habitQuery, 6, group),
+            },
+          }),
+        ),
+      );
+
+    expect(
+      Lib.areQueriesEqual(buildQuery("Gadget"), buildQuery("Gadget")),
+    ).toBe(true);
+    expect(
+      Lib.areQueriesEqual(buildQuery("Gadget"), buildQuery("Widget")),
+    ).toBe(false);
+    expect(Lib.areQueriesEqual(buildQuery("Gadget"), buildQuery(null))).toBe(
+      false,
+    );
   });
 
   it("gives the planner no event when every event counts", () => {

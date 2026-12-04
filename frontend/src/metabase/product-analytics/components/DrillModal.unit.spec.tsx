@@ -13,6 +13,7 @@ const setup = ({ drill }: SetupOpts) => {
     <DrillModal
       title="People active on 6 days"
       drill={drill}
+      vizSettings={{}}
       onClose={jest.fn()}
     />,
   );

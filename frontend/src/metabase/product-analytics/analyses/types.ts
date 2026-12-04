@@ -11,6 +11,8 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import type { DrillValue } from "../drills/drill";
+
 /** The facts analysis settings are computed from. Choices belong in settings. */
 export type AnalysisContext = {
   /** The event table, with its event settings. */
@@ -30,8 +32,9 @@ export type CommonSettings = Pick<
   | "granularity"
   | "display.settings"
   | "display.colors"
+  | "breakout"
 > & {
-  /** A clicked cell whose actors show in a modal. */
+  /** A clicked cell, and what to show for it in a modal. */
   drill: Lib.AnalysisDrill | null;
 };
 
@@ -79,14 +82,20 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   ) => VisualizationSettings;
   /** The colors the user can pick, in the order the display panel lists them. */
   getColorSlots: (settings: AnalysisSettingsByKind[K]) => ColorSlot[];
-  /** Whether the analysis can describe a drill. */
-  isDrillValid: (drill: Lib.AnalysisDrill) => boolean;
   /**
-   * What a valid drill's actors have in common, e.g. "People active on 6 days".
-   * Throws for a drill that isn't valid.
+   * How a drill's result is shown, like titles for the analysis's own columns
+   * in it. `baseQuery` is the base query the settings were read from.
+   */
+  getDrillVizSettings: (
+    settings: AnalysisSettingsByKind[K],
+    baseQuery: Lib.Query,
+  ) => VisualizationSettings;
+  /**
+   * A title for what a drill shows, e.g. "People active on 6 days", from the
+   * drill's values by column name. Null when it can't say.
    */
   describeDrill: (
     settings: AnalysisSettingsByKind[K],
-    drill: Lib.AnalysisDrill,
-  ) => string;
+    values: ReadonlyMap<string, DrillValue>,
+  ) => string | null;
 };
