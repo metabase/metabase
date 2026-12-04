@@ -1355,9 +1355,7 @@
                         [:a.table_name :fk-table-name]
                         [:a.column_name :fk-column-name]]
                :from [[:information_schema.key_column_usage :a]]
-               :join [[:information_schema.table_constraints :b] [:using :constraint_schema :constraint_name :table_name]]
-               :where [:and [:= :b.constraint_type [:inline "FOREIGN KEY"]]
-                       [:!= :a.referenced_table_schema nil]
+               :where [:and [:!= :a.referenced_table_schema nil]
                        (when (seq table-names) [:in :a.table_name table-names])]
                :order-by [:a.table_name]}
               :dialect (sql.qp/quote-style driver)))
