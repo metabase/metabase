@@ -1100,6 +1100,18 @@
   (mdb/delete-batched! :model/Action ids
                        {:before-delete #(events/publish-event! :event/action-delete (events/delete-event %))}))
 
+(mu/defn invalidate-http-action-cache! :- [:maybe ms/TemporalInstant]
+  "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now, on
+  the JVM's wall clock that the cache stamps its entries with, and return that time, so that each lookup treats a
+  result stored before it as a miss; nil when no HTTP action has that id. The time is runtime state, like a Card's
+  `last_used_at`, and no edit: the statement goes to the table, so `updated_at` stays, and no update event is
+  published, so nothing that follows edits of actions, such as the dependency graph or search, reacts, and remote
+  sync, whose serialization skips the column, sees no change."
+  [action-id :- ::lib.schema.id/action]
+  (let [now (mi/current-timestamp)]
+    (when (pos? (actions.db/set-cache-invalidated-at! action-id now))
+      now)))
+
 (mu/defn update-actions-for-models!
   "Move the Actions of the model Cards, the keys of `model-id->collection-id`, to the Collection each maps to, nil for
   the root, in one pass over all of them with one statement for each Collection."
@@ -1151,7 +1163,7 @@
   {:schema              ::actions.schema/external-action
    :copy                [:archived :archived_directly :description :entity_id :name :public_uuid :type :http_action
                          :http_action_provider]
-   :skip                [:public_uuid_prefix]
+   :skip                [:public_uuid_prefix :cache_invalidated_at]
    :transform           {:creator_id             actions.serialization/creator-transform
                          :made_public_by_id      serialization/user-transform
                          :collection_id          (serialization/fk-transform :model/Collection)

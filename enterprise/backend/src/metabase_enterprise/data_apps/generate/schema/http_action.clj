@@ -43,23 +43,25 @@
 
 (defn http-action-schema
   "The schema of the HTTP `action`: its entity id and name, which is its key, and, by name, the parameters a caller can
-  set, those that aren't hidden, and the fields of its result. Throws what
-  [[metabase-enterprise.http-actions.core/resolve-definition]] throws."
+  set, those that aren't hidden, and the fields of its result; and, when its result is kept, for how many seconds, as
+  `:cache {:ttlSeconds n}`. Throws what [[metabase-enterprise.http-actions.core/resolve-definition]] throws."
   [{:keys [id entity_id] action-name :name :as action}]
-  (let [{:keys [parameters response]} (http-actions/resolve-definition action)]
-    {:type       "http-action"
-     :key        action-name
-     :id         id
-     :entityId   entity_id
-     :name       action-name
-     :parameters (into (ordered-map/ordered-map)
-                       (comp (remove :hidden)
-                             (map (juxt :slug parameter-schema)))
-                       parameters)
-     :result     (into (ordered-map/ordered-map)
-                       (map (fn [[field-name field]]
-                              [(u/qualified-name field-name) (result-field-schema field)]))
-                       (:result response))}))
+  (let [{:keys [parameters response] :as definition} (http-actions/resolve-definition action)
+        ttl-seconds                                  (http-actions/cache-ttl-seconds definition)]
+    (cond-> {:type       "http-action"
+             :key        action-name
+             :id         id
+             :entityId   entity_id
+             :name       action-name
+             :parameters (into (ordered-map/ordered-map)
+                               (comp (remove :hidden)
+                                     (map (juxt :slug parameter-schema)))
+                               parameters)
+             :result     (into (ordered-map/ordered-map)
+                               (map (fn [[field-name field]]
+                                      [(u/qualified-name field-name) (result-field-schema field)]))
+                               (:result response))}
+      ttl-seconds (assoc :cache {:ttlSeconds ttl-seconds}))))
 
 (defn- resolved-http-action-schema
   "The [[http-action-schema]] of `action`, or nil with a warning when its definition can't be resolved."

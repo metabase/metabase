@@ -58,8 +58,7 @@
   violate-unique-constraint]
  [metabase.actions.hierarchy
   derive!]
- [metabase.actions.http-action
-  check-enabled
+$1  check-enabled
   errors-summary
   http-type?
   with-statuses]

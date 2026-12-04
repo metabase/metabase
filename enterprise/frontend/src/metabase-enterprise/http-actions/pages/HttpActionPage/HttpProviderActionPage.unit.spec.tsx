@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupCreateHttpActionEndpoint,
   setupHttpActionsEndpoints,
+  setupInvalidateHttpActionCacheEndpoint,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
@@ -19,6 +20,7 @@ import {
   createMockActionProvider,
   createMockActionProviderTemplate,
   createMockActionTestResult,
+  createMockDataApp,
   createMockHttpProviderAction,
   createMockHttpRequestAction,
   createMockHttpRequestEnv,
@@ -154,6 +156,46 @@ const TRACKER_PROVIDER = createMockActionProvider({
 });
 
 const PROVIDERS = [SLACK_PROVIDER, TRACKER_PROVIDER];
+
+// a test-only provider whose template reads, and caches its result for 5 minutes
+const READER_PROVIDER = createMockActionProvider({
+  ...TRACKER_PROVIDER,
+  templates: [
+    createMockActionProviderTemplate({
+      id: "list_tickets",
+      name: "List tickets",
+      description: "List a project's tickets",
+      config: [
+        { slug: "project", name: "Project", type: "string", required: true },
+      ],
+      request: {
+        method: "GET",
+        url: "{{env.tracker_api_url}}/projects/{{config.project}}/tickets",
+        headers: { Authorization: "Bearer {{secrets.tracker_token}}" },
+      },
+      response: { result: { tickets: "json" }, cache: { ttl_seconds: 300 } },
+    }),
+  ],
+});
+
+const LIST_TICKETS = createMockHttpProviderAction({
+  id: 2,
+  name: "listTickets",
+  http_action_provider: {
+    template: "tracker/list_tickets",
+    config: { project: "web" },
+  },
+});
+
+const BOARD_APP = createMockDataApp({
+  id: 1,
+  slug: "board",
+  name: "Board",
+  allowed_actions: [LIST_TICKETS.entity_id],
+});
+
+const CACHE_OFF_MESSAGE =
+  "Apps that read this action on render (useActionQuery, useActionInfiniteQuery) will get not-cacheable errors until they switch to useAction. To keep it nearly fresh, set 1 second instead.";
 
 const POST_UPDATE = createMockHttpProviderAction({
   id: 2,
@@ -1295,6 +1337,228 @@ describe("HttpProviderActionPage", () => {
         await screen.findByRole("textbox", { name: "Text" }),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Send/ })).toBeEnabled();
+    });
+  });
+
+  describe("cache", () => {
+    async function findCacheRegion() {
+      return screen.findByRole("region", { name: "Cache" });
+    }
+
+    function getCacheInput() {
+      return within(getRegion("Cache")).getByRole("textbox", {
+        name: "Reuse a successful result for",
+      });
+    }
+
+    it("shows the template's cache and lets the action lower it or turn it off", async () => {
+      setup({ action: LIST_TICKETS, providers: [READER_PROVIDER] });
+
+      const cache = await findCacheRegion();
+      expect(
+        within(cache).getByText("5 minutes, from the template"),
+      ).toBeInTheDocument();
+      expect(getCacheInput()).toHaveValue("");
+      expect(getCacheInput()).toHaveAttribute("placeholder", "300");
+
+      await userEvent.type(getCacheInput(), "301");
+      expect(
+        within(cache).getByText(
+          "Enter a whole number of seconds from 1 to 300.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+      await replaceText(getCacheInput(), "60");
+      await save();
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "listTickets",
+          http_action_provider: {
+            ...LIST_TICKETS.http_action_provider,
+            cache: { ttl_seconds: 60 },
+          },
+        }),
+      );
+
+      await userEvent.click(
+        within(cache).getByRole("switch", { name: "Don't cache" }),
+      );
+      expect(getCacheInput()).toBeDisabled();
+      await save();
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "listTickets",
+          http_action_provider: {
+            ...LIST_TICKETS.http_action_provider,
+            cache: false,
+          },
+        }),
+      );
+    });
+
+    it("shows no cache row for a template that doesn't cache", async () => {
+      setup({ action: FILE_TICKET });
+
+      expect(
+        await screen.findByRole("region", { name: "Config" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("region", { name: "Cache" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps a template action's cache set in git when another field changes", async () => {
+      const action = createMockHttpProviderAction({
+        ...LIST_TICKETS,
+        http_action_provider: {
+          ...LIST_TICKETS.http_action_provider,
+          cache: { ttl_seconds: 60 },
+        },
+      });
+      setup({ action, providers: [READER_PROVIDER] });
+
+      expect(await findCacheRegion()).toBeInTheDocument();
+      expect(getCacheInput()).toHaveValue("60");
+      await replaceText(
+        screen.getByRole("textbox", { name: "Project" }),
+        "ops",
+      );
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "listTickets",
+          http_action_provider: {
+            ...action.http_action_provider,
+            config: { project: "ops" },
+          },
+        }),
+      );
+    });
+
+    it("warns before turning the cache off for an action an app lists, and saves once the admin confirms", async () => {
+      setup({
+        action: LIST_TICKETS,
+        providers: [READER_PROVIDER],
+        apps: [BOARD_APP],
+      });
+
+      const cache = await findCacheRegion();
+      await userEvent.click(
+        within(cache).getByRole("switch", { name: "Don't cache" }),
+      );
+      // the confirmation, which gates the save, is the one place that says it
+      expect(cache).not.toHaveTextContent(/not-cacheable/);
+      await save();
+
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent(CACHE_OFF_MESSAGE);
+      expect(screen.getAllByText("not-cacheable")).toHaveLength(1);
+      expect(within(dialog).getByText("Board")).toBeInTheDocument();
+      expect(getLastSaveBody()).toBeUndefined();
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Turn off and save" }),
+      );
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "listTickets",
+          http_action_provider: {
+            ...LIST_TICKETS.http_action_provider,
+            cache: false,
+          },
+        }),
+      );
+    });
+
+    it("turns the cache off without a warning when no app lists the action", async () => {
+      setup({ action: LIST_TICKETS, providers: [READER_PROVIDER] });
+
+      await userEvent.click(
+        within(await findCacheRegion()).getByRole("switch", {
+          name: "Don't cache",
+        }),
+      );
+      expect(screen.queryByText(/not-cacheable/)).not.toBeInTheDocument();
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "listTickets",
+          http_action_provider: {
+            ...LIST_TICKETS.http_action_provider,
+            cache: false,
+          },
+        }),
+      );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("clears the cache of a template action that caches, after confirming", async () => {
+      setup({
+        action: LIST_TICKETS,
+        providers: [READER_PROVIDER],
+        isRemoteSyncReadOnly: true,
+      });
+      setupInvalidateHttpActionCacheEndpoint(
+        LIST_TICKETS.id,
+        "2026-12-03T10:00:00Z",
+      );
+
+      const cache = await findCacheRegion();
+      expect(getCacheInput()).toBeDisabled();
+      await userEvent.click(
+        within(cache).getByRole("button", { name: "Clear cache" }),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Clear cache",
+        }),
+      );
+
+      expect(await screen.findByText("Cache cleared")).toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls("http-action-2-cache-invalidate"),
+      ).toHaveLength(1);
+      expect(
+        await within(cache).findByText(/^Last cleared .*2026/),
+      ).toBeInTheDocument();
+    });
+
+    it("offers no Clear cache for a template action that doesn't cache", async () => {
+      setup({
+        action: createMockHttpProviderAction({
+          ...LIST_TICKETS,
+          http_action_provider: {
+            ...LIST_TICKETS.http_action_provider,
+            cache: false,
+          },
+        }),
+        providers: [READER_PROVIDER],
+      });
+
+      const cache = await findCacheRegion();
+      expect(
+        within(cache).getByRole("switch", { name: "Don't cache" }),
+      ).toBeChecked();
+      expect(
+        within(cache).queryByRole("button", { name: "Clear cache" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("says that a test always calls the upstream for an action that caches", async () => {
+      setup({
+        action: LIST_TICKETS,
+        providers: [READER_PROVIDER],
+        initialRoute: `/data-studio/http-actions/${LIST_TICKETS.id}/test`,
+      });
+
+      expect(
+        await screen.findByText(
+          "A test always calls the service, even though the action caches its result.",
+        ),
+      ).toBeInTheDocument();
     });
   });
 

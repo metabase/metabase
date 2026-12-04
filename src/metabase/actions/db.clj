@@ -185,6 +185,14 @@
   (app-db/update-grouped! :model/Action updates)
   nil)
 
+(mu/defn set-cache-invalidated-at! :- :int
+  "Set `cache_invalidated_at` of the HTTP action with `action-id` to `invalidated-at` with a statement against its table,
+  which leaves `updated_at` as it is, returning the number updated: 0 when no HTTP action has that id."
+  [action-id      :- ::lib.schema.id/action
+   invalidated-at :- ms/TemporalInstant]
+  (t2/update! (t2/table-name :model/Action) :id action-id :type [:in http-type-names]
+              {:cache_invalidated_at invalidated-at}))
+
 (mu/defn insert-query-actions!
   "Insert the QueryAction `rows` and return the inserted instances."
   [rows :- [:sequential ::actions.schema/query-action.create]]

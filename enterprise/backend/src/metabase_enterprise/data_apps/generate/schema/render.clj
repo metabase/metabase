@@ -42,7 +42,7 @@
                       :metadata [:displayName :description :baseType :effectiveType :semanticType :unit]}
    :column           {:runtime  [:type :name :jsType]
                       :metadata [:displayName :description :baseType :effectiveType :semanticType :unit]}
-   :http-action      {:runtime  [:type :entityId :name :parameters :result]
+   :http-action      {:runtime  [:type :entityId :name :parameters :result :cache]
                       :metadata []}})
 
 ;; Nested entity kinds by parent kind and entry key. Map values hold keyed

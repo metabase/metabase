@@ -30,6 +30,8 @@ type HttpActionTestPanelProps = {
   failureWhen: readonly HttpActionFailureCondition[];
   /** Why the action can't be tested yet, shown next to Send. */
   blocker?: string;
+  /** Whether the action as it is caches its result, which a test doesn't read. */
+  isCaching: boolean;
   state: HttpActionTestState;
   onStateChange: Dispatch<SetStateAction<HttpActionTestState>>;
 };
@@ -39,6 +41,7 @@ export function HttpActionTestPanel({
   target,
   failureWhen,
   blocker,
+  isCaching,
   state,
   onStateChange,
 }: HttpActionTestPanelProps) {
@@ -117,6 +120,9 @@ export function HttpActionTestPanel({
               <Text c="text-secondary">{sendBlocker}</Text>
             )}
           </Group>
+          {isCaching && (
+            <Text c="text-secondary">{t`A test always calls the service, even though the action caches its result.`}</Text>
+          )}
         </Stack>
       </TitleSection>
       {isOutcomeStale && (

@@ -4,7 +4,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.generate.schema :as generate.schema]
    [metabase-enterprise.data-apps.generate.schema.http-action :as schemas.http-action]
-   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]))
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
+   [metabase-enterprise.http-actions.providers :as providers]))
 
 (use-fixtures :once provider-tu/do-with-fixture-providers!)
 
@@ -261,6 +262,49 @@
                                   :response   {:result {:issues {:path "data.issues" :type "json"}}}})))]
       (is (= (schema {:type "json" :content {:query "{ issues }" :variables {:team "{{params.team}}"}}})
              (schema {:type "graphql" :query "{ issues }" :variables {:team "{{params.team}}"}}))))))
+
+(def ^:private catalog
+  "A provider whose template caches its result for 300 seconds."
+  {:id        "catalog"
+   :name      "Catalog"
+   :icon      "list"
+   :templates [{:id          "list_items"
+                :name        "List items"
+                :description "The items of the catalog"
+                :request     {:method "GET" :url "https://catalog.example.com/items"}
+                :response    {:result {:items {:path "items" :type "json"}} :cache {:ttl_seconds 300}}}]})
+
+(deftest http-action-cache-entry-test
+  (let [cached     (http-action 41 "listDeals" {:request  {:method "GET" :url "https://crm.example.com/deals"}
+                                                :response {:result {:deals {:path "deals" :type "json"}}
+                                                           :cache  {:ttl_seconds 300}}})
+        uncached   (http-action 42 "listNotes" {:request  {:method "GET" :url "https://crm.example.com/notes"}
+                                                :response {:result {:notes {:path "notes" :type "json"}}}})
+        lowered    {:id                   43
+                    :entity_id            "httpAction00000000043"
+                    :name                 "listItems"
+                    :type                 :http_action_provider
+                    :http_action_provider {:template "catalog/list_items" :cache {:ttl_seconds 60}}}
+        ts         (fn [action]
+                     (typescript {:tables       []
+                                  :metrics      []
+                                  :http-actions [(schemas.http-action/http-action-schema action)]}))
+        cache-tail (fn [ttl]
+                     (str "  },\n"
+                          "  cache: {\n"
+                          "    ttlSeconds: " ttl "\n"
+                          "  }\n"
+                          "} as const;\n"))]
+    (testing "an action that caches its result says for how long after its result, and nothing of its request"
+      (is (str/includes? (ts cached) (str "      jsType: \"unknown\"\n    }\n" (cache-tail 300))))
+      (is (not (str/includes? (ts cached) "crm.example.com"))))
+    (testing "one that doesn't has no cache"
+      (is (not (contains? (schemas.http-action/http-action-schema uncached) :cache)))
+      (is (not (str/includes? (ts uncached) "cache"))))
+    (testing "a template action says the TTL it lowers its template's to"
+      (with-redefs [providers/extra-providers [catalog]]
+        (is (= {:ttlSeconds 60} (:cache (schemas.http-action/http-action-schema lowered))))
+        (is (str/includes? (ts lowered) (cache-tail 60)))))))
 
 (deftest template-action-resolved-test
   (let [action {:id                   21
