@@ -12,6 +12,7 @@
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -1453,6 +1454,29 @@
                             (database/delete-databases! @ids)))))]
         (counted 1)
         (is (= (counted 2) (counted 6)))))))
+
+(deftest delete-databases-with-measures-call-count-test
+  (testing "deleting Databases whose Tables have Measures with tests runs the same number of statements for 2 and 6 rows"
+    (let [counted (fn [n]
+                    (let [ids (create-test-databases! (str "Delete Measures Count " n) n)]
+                      (try
+                        (doseq [db-id ids]
+                          (let [table-id   (t2/insert-returning-pk! :model/Table {:db_id db-id :name "T" :active true})
+                                mp         (lib-be/application-database-metadata-provider db-id)
+                                measure-id (t2/insert-returning-pk! :model/Measure
+                                                                    {:name       "M"
+                                                                     :table_id   table-id
+                                                                     :creator_id (mt/user->id :crowberto)
+                                                                     :definition (lib/aggregate (lib/query mp (lib.metadata/table mp table-id))
+                                                                                                (lib/count))})]
+                            (when config/ee-available?
+                              (t2/insert! :model/MeasureTest {:measure_id measure-id :name "T" :inputs [] :expectations []
+                                                              :creator_id (mt/user->id :crowberto)}))))
+                        (events.tu/statement-count! #(database/delete-databases! ids))
+                        (finally
+                          (database/delete-databases! ids)))))]
+      (counted 1)
+      (is (= (counted 2) (counted 6))))))
 
 (deftest create-databases-grants-default-permissions-test
   (testing "every created Database gets the default permissions of its groups"
