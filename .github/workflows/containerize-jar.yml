@@ -4,6 +4,11 @@ run-name: Containerize ${{ inputs.edition }} ${{ inputs.tag }} Uberjar
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       edition:
         description: Metabase edition (ee or oss)
         type: string
@@ -78,11 +83,12 @@ jobs:
       contents: read
     with:
       workflow: containerize-jar.yml
+      map: ${{ inputs.runner-map }}
 
   containerize:
     name: containerize (${{ inputs.edition }})
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['containerize'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['containerize-jar - containerize'] }}
     timeout-minutes: 15
     outputs:
       full_image: ${{ steps.image.outputs.full_image }}
@@ -188,7 +194,7 @@ jobs:
       inputs.release &&
       inputs.registry != 'ecr'
     name: verify-docker-pull-amd64 (${{ inputs.edition }})
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['verify-docker-pull-amd64'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['containerize-jar - verify-docker-pull-amd64'] }}
     timeout-minutes: 15
     steps:
     - name: Login to Docker Hub

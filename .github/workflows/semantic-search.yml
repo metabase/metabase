@@ -2,6 +2,12 @@ name: Semantic Search Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-semantic-search
@@ -24,6 +30,7 @@ jobs:
       contents: read
     with:
       workflow: semantic-search.yml
+      map: ${{ inputs.runner-map }}
 
   # A CI run is a smoke run -- Postgres Latest alone, to keep PRs cheap -- unless the whole suite is
   # forced to run (master, release branches, `ci:run-all`).
@@ -35,7 +42,7 @@ jobs:
   semantic-search-tests-h2:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-h2'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-h2'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -80,7 +87,7 @@ jobs:
   semantic-search-tests-mariadb:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-mariadb'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -146,7 +153,7 @@ jobs:
   semantic-search-tests-mysql:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-mysql'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mysql'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -219,7 +226,7 @@ jobs:
   semantic-search-tests-postgres:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-postgres'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-postgres'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -291,7 +298,7 @@ jobs:
   semantic-search-tests-appdb-mode:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-appdb-mode'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-appdb-mode'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -342,14 +349,13 @@ jobs:
 
   semantic-search-tests-result:
     needs:
-      - runners
       - gate
       - semantic-search-tests-h2
       - semantic-search-tests-mariadb
       - semantic-search-tests-mysql
       - semantic-search-tests-postgres
       - semantic-search-tests-appdb-mode
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-result'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: semantic-search-tests-result
     if: ${{ !cancelled() }}

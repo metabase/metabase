@@ -2,6 +2,12 @@ name: Build scripts
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 jobs:
   runners:
@@ -10,6 +16,7 @@ jobs:
       contents: read
     with:
       workflow: build-scripts.yml
+      map: ${{ inputs.runner-map }}
 
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -19,7 +26,7 @@ jobs:
   test-embedder-plugin:
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedder_plugin') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['test-embedder-plugin'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build-scripts - test-embedder-plugin'] }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -70,7 +77,7 @@ jobs:
   test-build-scripts:
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_scripts') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['test-build-scripts'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build-scripts - test-build-scripts'] }}
     timeout-minutes: 40
     steps:
     - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3

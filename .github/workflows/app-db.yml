@@ -2,6 +2,12 @@ name: App DB Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-app-db
@@ -24,6 +30,7 @@ jobs:
       contents: read
     with:
       workflow: app-db.yml
+      map: ${{ inputs.runner-map }}
 
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -31,9 +38,9 @@ jobs:
       filters: backend_all app_db_snapshot
 
   app-db-matrix:
-    needs: [gate, runners]
+    needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db-matrix'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
@@ -154,7 +161,7 @@ jobs:
 
   be-tests-mariadb:
     needs: [app-db-matrix, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mariadb'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -218,7 +225,7 @@ jobs:
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mysql'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -278,7 +285,7 @@ jobs:
 
   be-tests-postgres:
     needs: [app-db-matrix, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-postgres'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-postgres'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -321,13 +328,12 @@ jobs:
 
   app-db-tests-result:
     needs:
-      - runners
       - gate
       - app-db-matrix
       - be-tests-mariadb
       - be-tests-mysql
       - be-tests-postgres
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db-tests-result'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: app-db-tests-result
     if: ${{ !cancelled() }}

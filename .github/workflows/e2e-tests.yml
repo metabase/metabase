@@ -3,6 +3,11 @@ name: E2E Tests
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       test-plan-artifact-id:
         description: "ID of this run's test-plan.json artifact, '' to run the full suite."
         type: string
@@ -20,6 +25,7 @@ jobs:
       contents: read
     with:
       workflow: e2e-tests.yml
+      map: ${{ inputs.runner-map }}
 
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -34,14 +40,14 @@ jobs:
       chunks: 50
       test-plan-artifact-id: ${{ inputs.test-plan-artifact-id }}
       # Every shard of the e2e-tests job below runs on this runner.
-      runner: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests'] }}
+      shard-runner: ${{ fromJSON(needs.runners.outputs.map)['e2e-test - e2e-tests'] }}
 
   e2e-snapshots:
     name: Generate E2E snapshots
     needs: [e2e-matrix-builder, runners]
     if: ${{ needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
     continue-on-error: true
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-snapshots'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests - e2e-snapshots'] }}
     timeout-minutes: 15
     env:
       MB_EDITION: ee
@@ -147,7 +153,7 @@ jobs:
 
   collect-timings:
     name: Collect E2E Timings
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['collect-timings'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests - collect-timings'] }}
     timeout-minutes: 10
     needs: [e2e-tests, runners]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
@@ -209,11 +215,10 @@ jobs:
 
   e2e-tests-result:
     needs:
-      - runners
       - gate
       - e2e-matrix-builder
       - e2e-tests
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests-result'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: e2e-tests-result
     if: ${{ !cancelled() }}
