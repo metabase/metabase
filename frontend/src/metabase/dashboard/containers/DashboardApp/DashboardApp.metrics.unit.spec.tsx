@@ -449,9 +449,9 @@ describe("DashboardApp > metrics", () => {
     });
     await userEvent.click(within(sidebar).getByText(TIMESERIES_METRIC.name));
     const searchCall = fetchMock.callHistory.lastCall("path:/api/search");
-    expect(new URL(String(searchCall?.url)).searchParams.get("q")).toBe(
-      TIMESERIES_METRIC.name,
-    );
+    const searchParams = new URL(String(searchCall?.url)).searchParams;
+    expect(searchParams.get("q")).toBe(TIMESERIES_METRIC.name);
+    expect(searchParams.getAll("models")).toContain("metric");
 
     await assertTwoScalarMetricsAndATimeseriesMetric();
     expect(cardQueries.getRequests()).toEqual([

@@ -39,6 +39,7 @@ import type {
   Field,
   FieldValue,
   Parameter,
+  ParameterId,
   ParameterValue,
   ParameterValues,
   TableId,
@@ -269,6 +270,14 @@ function getLastQueryParameters() {
   return getRequestParameters(
     parseBody(fetchMock.callHistory.lastCall(DASHCARD_QUERY_URL)?.options.body),
   );
+}
+
+function getLastSearchQuery(parameterId: ParameterId) {
+  const call = fetchMock.callHistory.lastCall(
+    `begin:${location.origin}/api/dashboard/${DASHBOARD_ID}/params/${parameterId}/search/`,
+  );
+  const pathname = new URL(String(call?.url)).pathname;
+  return decodeURIComponent(pathname.split("/").pop() ?? "");
 }
 
 const NUMBER_STATIC_VALUES: ParameterValue[] = [
@@ -812,6 +821,7 @@ describe("DashboardApp > filter values", () => {
       await userEvent.click(
         await screen.findByRole("option", { name: "Gizmo Label" }),
       );
+      expect(getLastSearchQuery(FILTER.parameter.id)).toBe("Gizmo Label");
       expect(
         await within(within(popover).getByTestId("token-field")).findByText(
           "Gizmo Label",
