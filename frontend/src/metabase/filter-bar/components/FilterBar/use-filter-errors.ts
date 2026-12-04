@@ -1,10 +1,10 @@
 import type { Editor } from "@tiptap/core";
 import { useCallback, useRef, useState } from "react";
 
-import { clearErrors, highlightErrors, normalizeDocument } from "../../editor";
+import { clearErrors, highlightErrors } from "../../editor";
 import type { ParseError } from "../../model";
 
-export const useFilterErrors = <F>() => {
+export const useFilterErrors = () => {
   const [error, setError] = useState<ParseError | null>(null);
   const isValidatingRef = useRef(false);
 
@@ -20,7 +20,6 @@ export const useFilterErrors = <F>() => {
   const settleErrors = useCallback(
     (editor: Editor) => {
       isValidatingRef.current = true;
-      normalizeDocument<F>(editor);
       showError(editor);
     },
     [showError],

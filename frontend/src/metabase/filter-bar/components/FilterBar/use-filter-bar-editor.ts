@@ -1,14 +1,12 @@
 import { useEditor, useEditorState } from "@tiptap/react";
-import {
-  useCallback,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useLatest } from "react-use";
 
-import { type DraftSuggestion, readTokens } from "../../editor";
+import {
+  type DraftSuggestion,
+  normalizeDocument,
+  readTokens,
+} from "../../editor";
 import { isPillToken } from "../../model";
 import type { FilterBarProps, FilterParts } from "../../types";
 import type { ListKeys } from "../FilterPopover/types";
@@ -26,9 +24,7 @@ export const useFilterBarEditor = <F>({
   ref,
 }: FilterBarProps<F>) => {
   const [suggestion, setSuggestion] = useState<DraftSuggestion<F> | null>(null);
-  const listKeysRef = useRef<ListKeys | null>(null);
-  const adapterRef = useLatest(adapter);
-  const { error, showError, settleErrors, resetErrors } = useFilterErrors<F>();
+  const { error, showError, settleErrors, resetErrors } = useFilterErrors();
   const { initialContent, emit, setValue } = useHostSync({
     defaultValue,
     adapter,
@@ -37,20 +33,17 @@ export const useFilterBarEditor = <F>({
   });
   const externalEditor = useExternalEditor(adapter);
 
-  const getAdapter = useCallback(() => adapterRef.current, [adapterRef]);
-  const handleSuggestionKeyDown = useCallback(
-    (event: KeyboardEvent) => listKeysRef.current?.(event) ?? false,
-    [],
-  );
+  const adapterRef = useLatest(adapter);
+  const listKeysRef = useRef<ListKeys | null>(null);
   const extensions = useMemo(
     () =>
       createExtensions({
-        getAdapter,
+        getAdapter: () => adapterRef.current,
         openExternalEditor: externalEditor.open,
         onSuggestionChange: setSuggestion,
-        onSuggestionKeyDown: handleSuggestionKeyDown,
+        onSuggestionKeyDown: (event) => listKeysRef.current?.(event) ?? false,
       }),
-    [getAdapter, externalEditor.open, handleSuggestionKeyDown],
+    [adapterRef, externalEditor.open, listKeysRef],
   );
 
   const editor = useEditor({
@@ -62,16 +55,17 @@ export const useFilterBarEditor = <F>({
       emit(editor);
       showError(editor);
     },
-    onBlur: ({ editor }) => settleErrors(editor),
+    onBlur: ({ editor }) => {
+      normalizeDocument<F>(editor);
+      settleErrors(editor);
+    },
   });
 
   useImperativeHandle(
     ref,
     () => ({
       setValue: (value) => {
-        if (editor) {
-          setValue(editor, value);
-        }
+        setValue(editor, value);
       },
     }),
     [editor, setValue],
@@ -79,8 +73,7 @@ export const useFilterBarEditor = <F>({
 
   const hasFilters = useEditorState({
     editor,
-    selector: ({ editor }) =>
-      editor ? readTokens<F>(editor).flat().some(isPillToken) : false,
+    selector: ({ editor }) => readTokens<F>(editor).flat().some(isPillToken),
   });
 
   const context = useMemo(
