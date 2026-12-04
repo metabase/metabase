@@ -18,11 +18,11 @@
   The parser reports the table an INSERT, UPDATE or DELETE writes among the tables a query reads, so both guards cover
   the tables a subject modifies.
 
-  Both guards and the swap find tables by the SQL parser's reading, so SQL of the query under test or of an
-  expectation is refused before them for text that the parser does not read as the database does. First, a comment
-  form the database reads differently ([[check-comments]]). Then, once the SQL has parsed, a statement the parser
-  keeps as text and reports no table for, such as `CALL` or MySQL's `REPLACE INTO` ([[check-statements]]). A table
-  named in such text would be neither replaced nor seen by a guard.
+  Both guards and the swap find tables by the SQL parser's reading. SQL of the query under test or of an expectation
+  is refused before them when it holds one of two kinds of text that the parser reads differently from some
+  database: a comment form ([[check-comments]]), and, once the SQL has parsed, a statement the parser keeps as text
+  and reports no table for, such as `CALL` or MySQL's `REPLACE INTO` ([[check-statements]]). A table named in such
+  text would be neither replaced nor seen by a guard.
 
   An input's SQL reads real tables, so no guard covers it and nothing in it is replaced. It is checked in one order:
   it must parse, and then it must hold no statement the parser keeps as text ([[check-statements]]). Its comments
@@ -202,7 +202,7 @@
                 (tru "The SQL of {0} holds a carriage return with no line feed after it. The test and the database can disagree on whether a comment ends there, so the test cannot tell which tables the SQL names. End each line with a line feed."
                      whose)
                 :nested-comment
-                (tru "The SQL of {0} holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner `/*`."
+                (tru "The SQL of {0} holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner comment, from its `/*` to its `*/`, or close the outer comment before the inner one opens."
                      whose))
               (merge {:form          (name form)
                       :response/keys #{:form}}
@@ -456,11 +456,11 @@
         inputs))
 
 (mu/defn validate :- [:map-of :string :string]
-  "Refuse the test unless it is complete against the query it tests, every query it will run reads only the run's
-  temp tables, the SQL of each input given as SQL parses and holds no statement that [[check-statements]] refuses,
-  and it has at least one expectation. When nothing is refused, returns, by expectation name, the SQL a
-  run executes for each expectation written in SQL; otherwise throws a typed refusal from
-  [[metabase-enterprise.data-testing.errors]].
+  "Refuse the test unless it is complete against the query it tests, the query under test and each expectation name
+  only the run's temp tables as the parser reads them, the SQL of each input given as SQL parses and holds no
+  statement that [[check-statements]] refuses, and it has at least one expectation. When nothing is refused, returns,
+  by expectation name, the SQL a run executes for each expectation written in SQL; otherwise throws a typed refusal
+  from [[metabase-enterprise.data-testing.errors]].
 
   `referenced-tables` are the tables the query under test reads, parsed before any replacement; `rewritten-query`
   is that query after it; `replacements` is the map both it and the expectations are rewritten with, whose values name

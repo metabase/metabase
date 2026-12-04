@@ -239,6 +239,16 @@
    :sql     "WITH orders AS (SELECT id, total FROM people) UPDATE orders SET total = 0"
    :tables  [[nil nil "people"]]}
 
+  {:name    "in MySQL an UPDATE whose target has the name of a CTE of its statement writes the CTE, which is no table"
+   :dialect "mysql"
+   :sql     "WITH orders AS (SELECT 1 AS id) UPDATE orders SET id = 2"
+   :tables  []}
+
+  {:name    "in MySQL a DELETE whose target has the name of a CTE of its statement deletes from the CTE, which is no table"
+   :dialect "mysql"
+   :sql     "WITH orders AS (SELECT 1 AS id) DELETE FROM orders"
+   :tables  []}
+
   {:name    "a view is the table it names, the tables behind it being the warehouse's business"
    :dialect "postgres"
    :sql     "SELECT ssn FROM masked_view"
