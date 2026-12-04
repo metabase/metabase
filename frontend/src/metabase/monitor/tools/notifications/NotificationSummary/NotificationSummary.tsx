@@ -13,7 +13,8 @@ type Props = {
 
 export const NotificationSummary = ({ run, isCompact }: Props) => {
   const isFailing = run?.status === "failing";
-  const error = isFailing ? run.error : null;
+  const isSkipped = run?.status === "skipped";
+  const error = isFailing || isSkipped ? run.error : null;
 
   if (!run) {
     return formatRelativeDate(null);
@@ -42,6 +43,11 @@ export const NotificationSummary = ({ run, isCompact }: Props) => {
           )}
           <FixedSizeIcon name="warning_round" c="feedback-negative" />
         </Flex>
+      )}
+      {!isCompact && isSkipped && error && (
+        <Text size="sm" c="text-secondary" className={S.ErrorText}>
+          {error}
+        </Text>
       )}
     </Stack>
   );

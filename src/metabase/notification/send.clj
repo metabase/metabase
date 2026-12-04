@@ -233,9 +233,19 @@
                                         (update :handlers models.notification/remove-disallowed-email-recipients))
               handlers              (:handlers hydrated-notification)
               failures              (volatile! [])]
-          (task-history/with-task-history {:task          "notification-send"
-                                           :task_details {:notification_id       id
-                                                          :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}}
+          (task-history/with-task-history {:task            "notification-send"
+                                           :task_details    {:notification_id       id
+                                                            :notification_handlers (map #(select-keys % [:id :channel_type :channel_id :template_id]) handlers)}
+                                           :on-success-info (fn [update-map result]
+                                                              ;; A skipped send still completes the task run
+                                                              ;; successfully, so without this the admin histories
+                                                              ;; would show it as a plain success with no hint
+                                                              ;; that nothing was delivered.
+                                                              (cond-> update-map
+                                                                (= :skipped (:status result))
+                                                                (update :task_details assoc
+                                                                        :skipped true
+                                                                        :skip_reason (:skip_reason result))))}
             ;; :handlers stays on the info so payload impls can tailor execution to them
             ;; (e.g. attachment-only dashboard subscriptions skip non-attached cards)
             (let [notification-payload (-> hydrated-notification

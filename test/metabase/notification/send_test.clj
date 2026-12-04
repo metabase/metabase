@@ -136,6 +136,28 @@
                 (t2/select [:model/TaskHistory :task :task_details] :task [:in ["channel-send" "notification-send"]]
                            {:order-by [[:started_at :asc]]})))))))
 
+(deftest send-notification-skipped-records-skip-in-task-history-test
+  (testing "a card alert skipped for empty results records :skipped + :skip_reason on the notification-send task history, and attempts no channel-send"
+    (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
+      (notification.tu/with-notification-testing-setup!
+        (notification.tu/with-card-notification
+          [notification {:card              {:dataset_query (mt/mbql-query orders {:filter [:= $id -1]})}
+                         :notification-card {:send_condition :has_result}
+                         :handlers          [{:channel_type notification.tu/test-channel-type
+                                              :channel_id   (:id chn)
+                                              :recipients   [{:type    :notification-recipient/user
+                                                               :user_id (mt/user->id :crowberto)}]}]}]
+          (t2/delete! :model/TaskHistory)
+          (let [result (#'notification.send/send-notification-sync! notification)]
+            (is (=? {:status :skipped :skip_reason "No results"} result))
+            (is (=? [{:task         "notification-send"
+                      :task_details {:notification_id (:id notification)
+                                     :skipped         true
+                                     :skip_reason     "No results"}}]
+                    (t2/select [:model/TaskHistory :task :task_details] :task "notification-send")))
+            (is (empty? (t2/select :model/TaskHistory :task "channel-send"))
+                "no channel-send is attempted for a skipped notification")))))))
+
 (deftest notification-send-retrying-test
   (notification.tu/with-notification-testing-setup!
     (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]

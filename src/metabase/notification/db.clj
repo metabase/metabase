@@ -457,6 +457,14 @@
                         :order-by [[:tr.started_at :desc] [:tr.id :desc]]
                         :limit    500}))
 
+(mu/defn notification-send-history-reducible
+  "Reducible notification-send TaskHistory rows for the runs of `run-type` for the Notification with
+  `notification-id`, newest run first — the same shape as [[channel-send-history-reducible]], used to
+  find the runs that were skipped (no channel-send rows exist for those ticks)."
+  [run-type        :- :string
+   notification-id :- ms/PositiveInt]
+  (channel-send-history-reducible run-type notification-id "notification-send"))
+
 (mu/defn latest-failed-task-history
   "The `:run_id` and `:task_details` of the single failed/abandoned TaskHistory row per run among `run-ids` (and, if
   given, restricted to `task-name`), preferring rows of `preferred-task` and then the latest by `ended_at`."
