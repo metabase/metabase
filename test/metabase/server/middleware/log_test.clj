@@ -159,16 +159,6 @@
                  identity)
         (is (= 42 (deref logged-user-id 1000 :timed-out)))))))
 
-(deftest ^:parallel route-family-test
-  (testing "the app DB statements metric is labelled by the API namespace of the matched route, never by path text"
-    (are [template expected] (= expected (#'mw.log/route-family
-                                          (cond-> {:request-method :get :uri "/api/whatever/123"}
-                                            template (assoc api.macros/route-template-carrier-key (volatile! template)))))
-      "/api/dashboard/:dashboard-id/dashcard/:dashcard-id/card/:card-id/query" "dashboard"
-      "/api/card/:id"                                                           "card"
-      "/api/ee/remote-sync/branches"                                            "ee/remote-sync"
-      nil                                                                       "other")))
-
 (defn- look-up-a-database-id
   "An app DB lookup in a named function, as the call site the request log should name."
   []

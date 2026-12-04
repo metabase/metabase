@@ -93,11 +93,6 @@
   "The `result-fn` provided by [[impl/do-with-serialization]]."
   nil)
 
-(defn- strategy-label
-  "The cache metrics' label for `strategy`, such as \"duration\"."
-  [strategy]
-  (or (some-> strategy :type name) "none"))
-
 (defn- serialized-bytes []
   (when *result-fn*
     (*result-fn*)))
@@ -150,8 +145,7 @@
        (let [stored? (boolean (when eligible?
                                 (cache-results! serialized-bytes query-hash)))]
          (analytics/inc! :metabase-query-processor/cache-writes
-                         {:outcome  (cond stored? "stored" eligible? "not-stored" :else "ineligible")
-                          :strategy (strategy-label strategy)})
+                         {:outcome (cond stored? "stored" eligible? "not-stored" :else "ineligible")})
          ;; fresh results weren't saved (too large, save error, or no longer cache-eligible): any existing entry is
          ;; outdated and the refresh lease is still held, so delete it rather than let it keep being served stale
          (when-not stored?
@@ -376,8 +370,7 @@
         ignore-cache?   (:ignore-cached-results? middleware)
         [status result] (maybe-serve-cached-results ignore-cache? query-hash cache-strategy rff)]
     (analytics/inc! :metabase-query-processor/cache-lookups
-                    {:outcome  (if ignore-cache? "ignored" (name status))
-                     :strategy (strategy-label cache-strategy)})
+                    {:outcome (if ignore-cache? "ignored" (name status))})
     (case status
       (::fresh ::stale) result
       ::canceled        ::canceled

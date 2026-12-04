@@ -4,7 +4,6 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [java-time.api :as t]
-   [metabase.analytics-interface.core :as analytics]
    [metabase.api-keys.usage :as api-keys.usage]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -139,25 +138,6 @@
     :log-fn         #(log/debug %)
     :include-stats? true}])
 
-(defn- route-family
-  "The metrics label for the route of `request`: the API namespace of the route template routing matched, such as
-  `dashboard` for `/api/dashboard/:id`, or `ee/<namespace>` under `/api/ee`. A request that no `defendpoint` handled
-  is `other`, so that the label's values are the API's namespaces and never anything taken from a path."
-  [request]
-  (or (when-let [template (some-> (get request api.macros/route-template-carrier-key) deref)]
-        (let [[a b] (->> (str/split template #"/") (remove str/blank?) (drop-while #{"api"}))]
-          (if (= a "ee") (str "ee/" b) a)))
-      "other"))
-
-(defn- record-app-db-statements!
-  "Add the app DB statements the request made to the total for its route family."
-  [{:keys [request call-count-fn]}]
-  (when call-count-fn
-    (try
-      (analytics/inc! :metabase-api/app-db-statements {:route-family (route-family request)} (call-count-fn))
-      (catch Throwable e
-        (log/debugf "Error recording app DB statements for API request: %s" (ex-message e))))))
-
 (defn- parse-call-site-threshold
   "The call-site threshold from the value of `MB_APP_DB_CALL_SITE_THRESHOLD`, or `default` when it is unset or not a
   whole number."
@@ -231,7 +211,6 @@
 
 (defn- log-info
   [{{:keys [status] :or {status -1}} :response, :as info}]
-  (record-app-db-statements! info)
   (log-call-sites! info)
   (try
     (let [{:keys [color log-fn]

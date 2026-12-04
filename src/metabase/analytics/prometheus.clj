@@ -325,17 +325,12 @@
    (prometheus/counter :metabase-query-processor/query
                        {:description "Did a query run by a specific driver succeed or fail"
                         :labels [:driver :status]})
-   ;; a counter by API namespace rather than a histogram by route: a few dozen series per instance instead of
-   ;; thousands; the request log names the call sites of individual heavy requests
-   (prometheus/counter :metabase-api/app-db-statements
-                       {:description "App DB statements made by API requests, by route family: the API namespace of the matched route, or other. A lower bound: statements outside Toucan 2 are not counted."
-                        :labels      [:route-family]})
    (prometheus/counter :metabase-query-processor/cache-lookups
-                       {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled) and cache strategy."
-                        :labels [:outcome :strategy]})
+                       {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled)."
+                        :labels [:outcome]})
    (prometheus/counter :metabase-query-processor/cache-writes
-                       {:description "Results-cache writes after a query ran, by outcome (stored, ineligible, not-stored) and cache strategy."
-                        :labels [:outcome :strategy]})
+                       {:description "Results-cache writes after a query ran, by outcome (stored, ineligible, not-stored)."
+                        :labels [:outcome]})
    (prometheus/counter :metabase-query-processor/cache-bytes-written
                        {:description "Serialized bytes of query results written to the results cache."})
    (prometheus/histogram :metabase-remote-sync/export-duration-ms
