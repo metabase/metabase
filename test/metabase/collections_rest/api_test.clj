@@ -2918,6 +2918,50 @@
                  (->> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items"))
                       (filter #(str/includes? (:name %) "Personal Collection"))))))))))
 
+(deftest fetch-root-items-include-personal-collection-test
+  (testing "GET /api/collection/root/items?include-personal-collection=true"
+    (let [own-collection   (collection/user->personal-collection (mt/user->id :crowberto))
+          other-collection (collection/user->personal-collection (mt/user->id :lucky))]
+      (mt/with-temp [:model/Collection _ {:name     "Crowberto's Sub-Collection"
+                                          :location (collection/children-location own-collection)}]
+        (let [ids-with-here (fn [& params]
+                              (->> (:data (apply mt/user-http-request :crowberto :get 200 "collection/root/items"
+                                                 :models "collection" params))
+                                   (map (juxt :id :here))
+                                   (into {})))]
+          (testing "The current user's own personal collection is included, with the types of the items it holds"
+            (is (= ["collection"]
+                   (get (ids-with-here :include-personal-collection true) (:id own-collection)))))
+          (testing "Other users' personal collections are not"
+            (is (not (contains? (ids-with-here :include-personal-collection true) (:id other-collection)))))
+          (testing "Without the flag, no personal collection is included"
+            (is (not (contains? (ids-with-here) (:id own-collection))))))))))
+
+(deftest fetch-root-items-is-sample-test
+  (testing "GET /api/collection/root/items marks the collections that hold the sample content"
+    (mt/with-temp [:model/Collection {sample-id :id}  {:name "Sample Collection" :is_sample true}
+                   :model/Collection {regular-id :id} {:name "Regular Collection"}]
+      (let [id->item (->> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items" :models "collection"))
+                          (map (juxt :id identity))
+                          (into {}))]
+        (is (true? (:is_sample (id->item sample-id))))
+        (is (not (contains? (id->item regular-id) :is_sample)))))))
+
+(deftest fetch-root-items-here-ignores-archived-child-collections-test
+  (testing "GET /api/collection/root/items lists `collection` in `here` only for child collections that are not archived"
+    (mt/with-temp [:model/Collection {archived-parent-id :id :as archived-parent} {:name "Parent of an archived collection"}
+                   :model/Collection {regular-parent-id :id :as regular-parent}   {:name "Parent of a collection"}
+                   :model/Collection _ {:name     "Archived child"
+                                        :archived true
+                                        :location (collection/children-location archived-parent)}
+                   :model/Collection _ {:name     "Child"
+                                        :location (collection/children-location regular-parent)}]
+      (let [id->here (->> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items" :models "collection"))
+                          (map (juxt :id :here))
+                          (into {}))]
+        (is (not (some #{"collection"} (id->here archived-parent-id))))
+        (is (= ["collection"] (id->here regular-parent-id)))))))
+
 (deftest ^:parallel fetch-root-items-archived-test
   (testing "GET /api/collection/root/items"
     (testing "Can we look for `archived` stuff with this endpoint?"

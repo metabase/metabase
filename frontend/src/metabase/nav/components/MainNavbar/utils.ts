@@ -1,12 +1,6 @@
 import { c, t } from "ttag";
 
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
-import {
-  buildCollectionTree,
-  coerceCollectionId,
-  getCollectionIcon,
-  isLibraryCollection,
-} from "metabase/common/collections/utils";
+import { coerceCollectionId } from "metabase/common/collections/utils";
 import {
   isCollectionPath,
   isDashboardPath,
@@ -15,7 +9,10 @@ import {
   isQuestionPath,
 } from "metabase/nav/utils";
 import * as Urls from "metabase/urls";
-import type { Collection, CollectionType } from "metabase-types/api";
+import type {
+  CollectionId,
+  ListCollectionItemsRequest,
+} from "metabase-types/api";
 
 import type {
   NavbarTab,
@@ -110,75 +107,10 @@ export function getSelectedItems({
   return { nonEntity: { url: pathname, type: "non-entity" } };
 }
 
-function getLibrarySectionTree(
-  libraryCollection: Collection,
-  tree: CollectionTreeItem[],
-  sectionType: CollectionType,
-  sectionName: string,
-): CollectionTreeItem | null {
-  const rootCollection = libraryCollection.children?.find(
-    (collection) =>
-      collection.type === sectionType && collection.is_library_root,
-  );
-
-  if (rootCollection) {
-    const [sectionTree] = buildCollectionTree([rootCollection]);
-    return sectionTree ?? null;
-  }
-
-  const promotedChildren = tree.filter(
-    (collection) =>
-      collection.type === sectionType && !collection.is_library_root,
-  );
-  const libraryChildren = (libraryCollection.children ?? []).filter(
-    (collection) =>
-      collection.type === sectionType && !collection.is_library_root,
-  );
-  const orphans = [...libraryChildren, ...promotedChildren];
-  if (orphans.length === 0) {
-    return null;
-  }
-
-  return {
-    id: `synthetic-${sectionType}`,
-    name: sectionName,
-    description: null,
-    icon: getCollectionIcon({ type: sectionType, is_library_root: true }),
-    children: buildCollectionTree(orphans),
-    nonNavigable: true,
-    type: sectionType,
-    is_library_root: true,
-    namespace: null,
-    location: null,
-    can_write: false,
-    can_restore: false,
-    can_delete: false,
-  };
-}
-
-export function getLibraryTree(
-  tree: CollectionTreeItem[],
-): CollectionTreeItem[] {
-  const libraryCollection = tree.find(isLibraryCollection);
-  if (!libraryCollection) {
-    return [];
-  }
-
-  return [
-    getLibrarySectionTree(libraryCollection, tree, "library-data", t`Data`),
-    getLibrarySectionTree(
-      libraryCollection,
-      tree,
-      "library-metrics",
-      t`Metrics`,
-    ),
-    getLibrarySectionTree(
-      libraryCollection,
-      tree,
-      "library-dashboards",
-      t`Dashboards`,
-    ),
-  ].filter((sectionTree) => sectionTree != null);
+export function getChildCollectionsRequest(
+  parentId: CollectionId,
+): ListCollectionItemsRequest {
+  return { id: parentId, models: ["collection"], "include-library": true };
 }
 
 export function getNavbarTabs({

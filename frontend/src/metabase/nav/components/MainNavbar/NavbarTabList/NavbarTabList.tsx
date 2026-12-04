@@ -63,6 +63,7 @@ function NavbarTabButton({ tab, isSelected, onSelect }: NavbarTabButtonProps) {
         <Flex align="center" p="xxs">
           <FixedSizeIcon
             name={tab.icon}
+            aria-hidden
             c={isSelected ? "text-primary-inverse" : "core-brand"}
           />
         </Flex>

@@ -2,34 +2,34 @@ import { useDisclosure } from "@mantine/hooks";
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import { useListCollectionItemsQuery } from "metabase/api";
 import { isExamplesCollection } from "metabase/common/collections/utils";
-import { Tree } from "metabase/common/components/tree";
 import { AddDataModal } from "metabase/nav/components/AddDataModal";
-import {
-  SidebarCollectionLink,
-  SidebarLink,
-} from "metabase/nav/components/SidebarItems";
-import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
+import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import * as Urls from "metabase/urls";
 
+import { CollectionTree } from "../CollectionTree";
 import {
   trackAddDataModalOpened,
   trackOnboardingChecklistOpened,
 } from "../analytics";
-import {
-  useCanAddData,
-  useNavbarCollectionTree,
-  useSelectedItems,
-} from "../hooks";
+import { ROOT_COLLECTIONS_REQUEST } from "../constants";
+import { useCanAddData, useSelectedItems } from "../hooks";
 
 export function GettingStartedTab() {
-  const tree = useNavbarCollectionTree();
-  const examplesCollection = useMemo(
-    () => tree.find(isExamplesCollection),
-    [tree],
+  const { examplesCollection } = useListCollectionItemsQuery(
+    ROOT_COLLECTIONS_REQUEST,
+    {
+      selectFromResult: ({ data }) => ({
+        examplesCollection: data?.data.find(isExamplesCollection),
+      }),
+    },
+  );
+  const examplesCollections = useMemo(
+    () => (examplesCollection ? [examplesCollection] : []),
+    [examplesCollection],
   );
   const selectedItems = useSelectedItems();
-  const handleItemSelect = useCloseNavbarOnSmallScreen();
   const canAddData = useCanAddData();
   const [isAddDataModalOpened, addDataModal] = useDisclosure(false);
 
@@ -54,16 +54,10 @@ export function GettingStartedTab() {
         {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- We only show this to non-whitelabelled instances */}
         {t`How to use Metabase`}
       </SidebarLink>
-      {examplesCollection && (
-        <Tree
-          data={[examplesCollection]}
-          selectedId={selectedItems.collection?.id}
-          onSelect={handleItemSelect}
-          TreeNode={SidebarCollectionLink}
-          role="tree"
-          aria-label="examples-collection-tree"
-        />
-      )}
+      <CollectionTree
+        collections={examplesCollections}
+        aria-label="examples-collection-tree"
+      />
       <AddDataModal
         opened={isAddDataModalOpened}
         onClose={addDataModal.close}

@@ -5,22 +5,13 @@ import {
   useGetCardQuery,
   useGetCollectionQuery,
   useListBookmarksQuery,
-  useListCollectionsTreeQuery,
+  useListCollectionItemsQuery,
   useListDatabasesQuery,
 } from "metabase/api";
-import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
-import {
-  buildCollectionTree,
-  currentUserPersonalCollections,
-  getCollectionIcon,
-  nonPersonalOrArchivedCollection,
-} from "metabase/common/collections/utils";
 import {
   canAccessSettings,
   getIsTenantUser,
   getUserCanWriteToCollections,
-  getUserId,
   getUserIsAdmin,
 } from "metabase/current-user";
 import { getCanUploadToDatabase } from "metabase/nav/components/AddDataModal";
@@ -34,12 +25,12 @@ import {
 } from "metabase/selectors/onboarding";
 import { useSetting, useUserSetting } from "metabase/settings";
 import { isWithinIframe } from "metabase/utils/iframe";
-import type { Collection } from "metabase-types/api";
+import type { CollectionId, CollectionItem } from "metabase-types/api";
 
 import {
   DEFAULT_NAVBAR_TAB_ID,
-  NAVBAR_COLLECTIONS_REQUEST,
-  SHARED_TENANT_COLLECTIONS_REQUEST,
+  ROOT_COLLECTIONS_REQUEST,
+  SHARED_TENANT_ROOT_COLLECTIONS_REQUEST,
 } from "./constants";
 import {
   getCurrentDashboardCollectionId,
@@ -56,7 +47,7 @@ import type {
   SelectedItems,
 } from "./types";
 import {
-  getLibraryTree,
+  getChildCollectionsRequest,
   getNavbarTabs,
   getSelectedEntityIds,
   getSelectedItems,
@@ -212,51 +203,33 @@ function useSelectedDashboard(): SelectedEntity | undefined {
   );
 }
 
-export function useNavbarCollectionTree(): CollectionTreeItem[] {
-  const userId = useSelector(getUserId);
-  const isTenantUser = useSelector(getIsTenantUser);
-  const { data: rootCollection } = useGetCollectionQuery({
-    id: ROOT_COLLECTION.id,
-  });
-  const { data: collections = [] } = useListCollectionsTreeQuery(
-    NAVBAR_COLLECTIONS_REQUEST,
-  );
-
-  return useMemo(() => {
-    const tree = buildCollectionTree(
-      [
-        ...(userId != null
-          ? currentUserPersonalCollections(collections, userId)
-          : []),
-        ...collections.filter(nonPersonalOrArchivedCollection),
-      ],
-      { isTenantUser },
-    );
-
-    if (!rootCollection) {
-      return tree;
-    }
-
-    const rootTreeItem: CollectionTreeItem = {
-      ...rootCollection,
-      icon: getCollectionIcon(rootCollection, { isTenantUser }),
-      children: [],
-    };
-    return [rootTreeItem, ...tree];
-  }, [collections, rootCollection, userId, isTenantUser]);
-}
-
-function useHasLibrary(): boolean {
-  const { hasLibrary } = useListCollectionsTreeQuery(
-    NAVBAR_COLLECTIONS_REQUEST,
+export function useLibraryCollectionId(): CollectionId | undefined {
+  const { libraryCollectionId } = useListCollectionItemsQuery(
+    ROOT_COLLECTIONS_REQUEST,
     {
       selectFromResult: ({ data }) => ({
-        hasLibrary: getLibraryTree(buildCollectionTree(data)).length > 0,
+        libraryCollectionId: data?.data.find(
+          (collection) => collection.type === "library",
+        )?.id,
       }),
     },
   );
+  return libraryCollectionId;
+}
 
-  return hasLibrary;
+function useHasLibrary(): boolean {
+  const libraryCollectionId = useLibraryCollectionId();
+  const { hasLibraryCollections } = useListCollectionItemsQuery(
+    libraryCollectionId != null
+      ? getChildCollectionsRequest(libraryCollectionId)
+      : skipToken,
+    {
+      selectFromResult: ({ data }) => ({
+        hasLibraryCollections: (data?.data.length ?? 0) > 0,
+      }),
+    },
+  );
+  return hasLibraryCollections;
 }
 
 export function useCanAddData(): boolean {
@@ -295,12 +268,12 @@ export function useIsTenantsActive(): boolean {
   return PLUGIN_TENANTS.isEnabled && useTenants;
 }
 
-export function useSharedTenantCollections(): Collection[] | undefined {
+export function useSharedTenantCollections(): CollectionItem[] | undefined {
   const isTenantsActive = useIsTenantsActive();
-  const { data } = useListCollectionsTreeQuery(
-    isTenantsActive ? SHARED_TENANT_COLLECTIONS_REQUEST : skipToken,
+  const { data } = useListCollectionItemsQuery(
+    isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
   );
-  return data;
+  return data?.data;
 }
 
 export function useCanCreateSharedCollection(): boolean {
@@ -336,11 +309,11 @@ function useIsExternalCollectionsTabVisible(): boolean {
   const canCreateSharedCollection = useCanCreateSharedCollection();
   const canAccessTenantSpecificCollections =
     useCanAccessTenantSpecificCollections();
-  const { hasSharedCollections } = useListCollectionsTreeQuery(
-    isTenantsActive ? SHARED_TENANT_COLLECTIONS_REQUEST : skipToken,
+  const { hasSharedCollections } = useListCollectionItemsQuery(
+    isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
     {
       selectFromResult: ({ data }) => ({
-        hasSharedCollections: (data?.length ?? 0) > 0,
+        hasSharedCollections: (data?.data.length ?? 0) > 0,
       }),
     },
   );

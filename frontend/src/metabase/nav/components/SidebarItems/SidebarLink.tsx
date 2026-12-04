@@ -60,9 +60,10 @@ function SidebarLinkIcon({ icon }: SidebarLinkIconProps) {
           iconUrl={iconProps.iconUrl}
           size="1rem"
           color="core-brand"
+          aria-hidden
         />
       ) : (
-        <Icon {...iconProps} />
+        <Icon {...iconProps} aria-hidden />
       )}
     </TreeNode.IconContainer>
   );

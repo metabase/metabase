@@ -11,6 +11,7 @@ import type {
   Bookmark,
   Collection,
   CollectionId,
+  CollectionItem,
   CollectionType,
 } from "metabase-types/api";
 
@@ -36,9 +37,9 @@ export function isRegularCollection({
 export function getCollectionType({
   authority_level,
   type,
-}: Partial<Collection>):
-  | CollectionAuthorityLevelConfig
-  | CollectionInstanceAnaltyicsConfig {
+}: Pick<Collection, "authority_level"> & {
+  type?: CollectionItem["type"];
+}): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
   return (
     COLLECTION_TYPES?.[String(type || authority_level)] ?? REGULAR_COLLECTION
   );

@@ -14,6 +14,7 @@ import type {
   Collection,
   CollectionEssentials,
   CollectionId,
+  CollectionItem,
 } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
@@ -68,7 +69,9 @@ const getDefaultPluginCollections = () => ({
   isRegularCollection: (_data: Partial<Collection> | Bookmark) => true,
   isSyncedCollection: (_data: Partial<Collection>) => false,
   getCollectionType: (
-    _collection: Partial<Collection>,
+    _collection: Pick<Collection, "authority_level"> & {
+      type?: CollectionItem["type"];
+    },
   ): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig =>
     AUTHORITY_LEVEL_REGULAR,
   // Unjustified type cast. FIXME

@@ -1,30 +1,22 @@
 import { useDisclosure } from "@mantine/hooks";
-import { useMemo } from "react";
 import { t } from "ttag";
 
-import { Tree } from "metabase/common/components/tree";
 import { AddDataModal } from "metabase/nav/components/AddDataModal";
 import { SidebarHeading } from "metabase/nav/components/Sidebar";
-import {
-  SidebarCollectionLink,
-  SidebarLink,
-} from "metabase/nav/components/SidebarItems";
+import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { Box } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
+import { CollectionTree } from "../CollectionTree";
 import { trackAddDataModalOpened } from "../analytics";
-import {
-  useDataLinks,
-  useNavbarCollectionTree,
-  useSelectedItems,
-} from "../hooks";
-import { getLibraryTree } from "../utils";
+import { useDataLinks, useSelectedItems } from "../hooks";
+
+import { useLibraryTree } from "./hooks";
 
 export function DataTab() {
   const links = useDataLinks();
-  const tree = useNavbarCollectionTree();
-  const libraryTree = useMemo(() => getLibraryTree(tree), [tree]);
+  const libraryTree = useLibraryTree();
   const selectedItems = useSelectedItems();
   const handleItemSelect = useCloseNavbarOnSmallScreen();
   const [isAddDataModalOpened, addDataModal] = useDisclosure(false);
@@ -78,12 +70,8 @@ export function DataTab() {
       {libraryTree.length > 0 && (
         <Box role="section" aria-label={t`Library`} mt="lg">
           <SidebarHeading mb="sm">{t`Library`}</SidebarHeading>
-          <Tree
-            data={libraryTree}
-            selectedId={selectedItems.collection?.id}
-            onSelect={handleItemSelect}
-            TreeNode={SidebarCollectionLink}
-            role="tree"
+          <CollectionTree
+            collections={libraryTree}
             aria-label="library-collection-tree"
           />
         </Box>

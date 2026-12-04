@@ -1397,9 +1397,7 @@
    & additional-honeysql-where-clauses :- [:* ::funnysql.schema/expr]]
   (into
    [:and
-    (effective-child-of-filter-clause collection collection-table-alias visibility-config)
-    ;; don't want personal collections in collection items. Only on the sidebar
-    [:= :personal_owner_id nil]]
+    (effective-child-of-filter-clause collection collection-table-alias visibility-config)]
    ;; (any additional conditions)
    additional-honeysql-where-clauses))
 
@@ -1442,7 +1440,8 @@
   (set (collections.db/effective-children (effective-children-where-clause collection
                                                                            (t2/table-name :model/Collection)
                                                                            (assoc default-visibility-config
-                                                                                  :root-namespace (:namespace collection))))))
+                                                                                  :root-namespace (:namespace collection))
+                                                                           [:= :personal_owner_id nil]))))
 
 (mi/define-simple-hydration-method effective-children
   :effective_children

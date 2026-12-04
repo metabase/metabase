@@ -143,17 +143,21 @@ export function isTransformsCollection(
   return collection.namespace === "transforms";
 }
 
-export function isSyncedCollection(collection: Partial<Collection>): boolean {
+export function isSyncedCollection(
+  collection: Pick<Collection, "is_remote_synced">,
+): boolean {
   return PLUGIN_COLLECTIONS.isSyncedCollection(collection);
 }
 
 export function isLibraryCollection(
-  collection: Pick<Collection, "type">,
+  collection: Pick<Collection, "type"> | Pick<CollectionItem, "type">,
 ): boolean {
   return PLUGIN_LIBRARY.isLibraryCollectionType(collection.type);
 }
 
-export function isExamplesCollection(collection: Collection): boolean {
+export function isExamplesCollection(
+  collection: Pick<Collection, "is_sample" | "name">,
+): boolean {
   return !!collection.is_sample && collection.name === "Examples";
 }
 
@@ -425,8 +429,19 @@ export const getCollectionPathAsArray = (collection: Collection): string[] => {
   return [...parentIds, String(collection.id)];
 };
 
+type CollectionIconSource = Pick<
+  Collection,
+  | "authority_level"
+  | "personal_owner_id"
+  | "is_remote_synced"
+  | "is_library_root"
+> & {
+  id?: CollectionId;
+  type?: CollectionItem["type"];
+};
+
 export function getCollectionIcon(
-  collection: Partial<Collection>,
+  collection: CollectionIconSource,
   { tooltip = "default", isTenantUser = false } = {},
 ): {
   name: IconName;

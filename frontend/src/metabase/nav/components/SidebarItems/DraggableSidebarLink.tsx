@@ -26,6 +26,7 @@ export function DraggableSidebarLink({
           <Icon
             className={cx(S.dragIcon, CS.cursorGrab)}
             name="grabber"
+            aria-hidden
             pos="absolute"
             left={2}
             top="50%"

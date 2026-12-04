@@ -391,6 +391,7 @@
   `snippets`, you can pass the `?namespace=` parameter.
 
   By default, library collections are excluded from the results; to include them, pass `?include-library=true`.
+  Personal collections are excluded too; pass `?include-personal-collection=true` to include the current user's own.
 
   Pass `?q=` to filter items by name or last editor. Pass `?include-available-models=true` to include the models that
   have at least one visible item in the requested scope.
@@ -400,13 +401,14 @@
   {:scope api-scope/data-app}
   [_route-params
    {:keys [models archived namespace pinned-state sort-column sort-direction official-collections-first
-           include-library collection-type show-dashboard-questions
+           include-library include-personal-collection collection-type show-dashboard-questions
            q include-available-models show-exploration-documents]} :- [:map {:closed true}
                                                                        [:models                      {:optional true} [:maybe collection-items/Models]]
                                                                        [:collection-type             {:optional true} collection-items/CollectionType]
                                                                        [:archived                    {:default false} [:maybe ms/BooleanValue]]
                                                                        [:namespace                   {:optional true} [:maybe ms/NonBlankString]]
                                                                        [:include-library             {:default false} [:maybe ms/BooleanValue]]
+                                                                       [:include-personal-collection {:default false} [:maybe ms/BooleanValue]]
                                                                        [:pinned-state                {:optional true} [:maybe (into [:enum] collection-items/valid-pinned-state-values)]]
                                                                        [:sort-column                 {:optional true} [:maybe (into [:enum] collection-items/valid-sort-columns)]]
                                                                        [:sort-direction              {:optional true} [:maybe (into [:enum] collection-items/valid-sort-directions)]]
@@ -428,6 +430,7 @@
                          :show-exploration-documents? (boolean show-exploration-documents)
                          :collection-types            (some-> collection-type hash-set)
                          :include-library?            include-library
+                         :include-personal-collection? include-personal-collection
                          :models                      (if-not (contains? collection-items/namespaces-holding-non-collection-types namespace)
                                                         #{:collection}
                                                         model-kwds)

@@ -39,6 +39,7 @@ import * as iframeUtils from "metabase/utils/iframe";
 import type { Collection, User } from "metabase-types/api";
 import {
   createMockCollection,
+  createMockCollectionItemFromCollection,
   createMockDashboard,
   createMockDatabase,
   createMockUser,
@@ -80,7 +81,7 @@ async function setup({
   setupSearchEndpoints([]);
   setupCollectionItemsEndpoint({
     collection: createMockCollection(ROOT_COLLECTION),
-    collectionItems: [],
+    collectionItems: collections.map(createMockCollectionItemFromCollection),
   });
   setupGdriveGetFolderEndpoint({ status: "active" });
   fetchMock.get("path:/api/bookmark", []);

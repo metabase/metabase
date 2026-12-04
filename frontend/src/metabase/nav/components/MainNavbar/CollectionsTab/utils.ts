@@ -1,53 +1,47 @@
 import { t } from "ttag";
 
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
 import {
-  buildCollectionTree,
-  getCollectionIcon,
   isExamplesCollection,
   isLibraryCollection,
+  isRootPersonalCollection,
 } from "metabase/common/collections/utils";
-import type { Collection, CollectionId } from "metabase-types/api";
+import type { NavbarCollection } from "metabase/nav/types";
+import type { CollectionId } from "metabase-types/api";
 
 type GetTabCollectionsOpts = {
-  tree: CollectionTreeItem[];
-  isTenantUser: boolean;
+  rootCollection: NavbarCollection | undefined;
+  rootCollections: NavbarCollection[];
+  sharedTenantCollections: NavbarCollection[] | undefined;
   tenantCollectionId: CollectionId | null | undefined;
-  sharedTenantCollections: Collection[] | undefined;
+  isTenantUser: boolean;
 };
 
 export function getTabCollections({
-  tree,
-  isTenantUser,
+  rootCollection,
+  rootCollections,
+  sharedTenantCollections = [],
   tenantCollectionId,
-  sharedTenantCollections,
-}: GetTabCollectionsOpts): CollectionTreeItem[] {
-  const regularCollections = tree.filter(
+  isTenantUser,
+}: GetTabCollectionsOpts): NavbarCollection[] {
+  const regularCollections = rootCollections.filter(
     (collection) =>
       !isExamplesCollection(collection) && !isLibraryCollection(collection),
   );
+  const collections = [
+    ...(rootCollection ? [rootCollection] : []),
+    ...regularCollections.filter(isRootPersonalCollection),
+    ...regularCollections.filter(
+      (collection) => !isRootPersonalCollection(collection),
+    ),
+  ];
 
   if (!isTenantUser || tenantCollectionId == null) {
-    return regularCollections;
+    return collections;
   }
 
-  const tenantCollection: CollectionTreeItem = {
-    id: tenantCollectionId,
-    name: t`Our data`,
-    description: null,
-    can_write: true,
-    can_restore: false,
-    can_delete: false,
-    archived: false,
-    namespace: null,
-    location: "/",
-    icon: getCollectionIcon({ id: tenantCollectionId }),
-    children: [],
-  };
-
   return [
-    ...buildCollectionTree(sharedTenantCollections),
-    tenantCollection,
-    ...regularCollections,
+    ...sharedTenantCollections,
+    { id: tenantCollectionId, name: t`Our data`, can_write: true },
+    ...collections,
   ];
 }
