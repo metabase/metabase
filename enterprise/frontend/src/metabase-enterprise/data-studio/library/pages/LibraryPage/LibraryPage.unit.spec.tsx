@@ -38,6 +38,7 @@ import {
   createMockCollection,
   createMockCollectionItem,
   createMockDatabase,
+  createMockLastEditInfo,
   createMockTable,
   createMockTokenFeatures,
   createMockUser,
@@ -457,6 +458,23 @@ function getRowCheckbox(name: string) {
 }
 
 describe("LibraryPage sections", () => {
+  it("opens a table when its Updated At cell is clicked", async () => {
+    const { router } = setupSections({
+      dataItems: [
+        {
+          ...createSectionTable(10, "Orders"),
+          "last-edit-info": createMockLastEditInfo(),
+        },
+      ],
+    });
+
+    const ordersRow = await screen.findByRole("row", { name: /Orders/ });
+    const updatedAtCell = within(ordersRow).getAllByRole("gridcell")[1];
+    await userEvent.click(updatedAtCell);
+
+    expect(router?.location.pathname).toBe(Urls.dataStudioTable(10));
+  });
+
   it("shows the empty state of each section with its action", async () => {
     setupSections();
 
