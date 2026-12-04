@@ -115,9 +115,9 @@ If you limit AI usage by message count, only prompts from these features count t
 - Metabot in [documents](../documents/introduction.md)
 - Generating a formula with AI in the query builder's **Summarize** step
 
-Other AI features don't add to the message count. They still stop working when a limit is reached, until the next reset.
+Other AI features don't add to the message count. Once usage reaches a limit, they stop working until the limit resets.
 
-If someone sends a prompt before they reach the message limit, Metabot finishes answering it, even if the answer takes several calls to the AI provider.
+If someone sends a prompt before reaching the message limit, Metabot finishes answering that prompt, even if the answer takes several calls to the AI provider.
 
 ### Group limits
 
