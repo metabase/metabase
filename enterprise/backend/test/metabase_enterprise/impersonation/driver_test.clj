@@ -1475,10 +1475,10 @@
                         nil
                         (catch clojure.lang.ExceptionInfo e (ex-message e)))))]
       (testing "an E'' string whose rebuild never ends"
-        (is (= "Invalid impersonated native query. Must be a single select statement that Metabase can check."
+        (is (= "Invalid impersonated native query. Must be a single select statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`, or, on Postgres, a string literal that ends in a backslash with a later string literal that holds a semicolon."
                (message "SELECT E'a\\\\' AS id FROM venues" false))))
       (testing "the same in a write"
-        (is (= "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check."
+        (is (= "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`, or, on Postgres, a string literal that ends in a backslash with a later string literal that holds a semicolon."
                (message "UPDATE venues SET name = E'a\\\\'" true)))))))
 
 (deftest validate-impersonated-query-is-enforced-for-all-impersonation-drivers-test

@@ -727,6 +727,38 @@
               (finally
                 (execute-on-test-data! (str "DROP SEQUENCE " sequence-name))))))))))
 
+(deftest input-sql-cannot-change-how-the-query-under-test-reads-its-strings-test
+  (mt/test-driver :postgres
+    ;; With standard_conforming_strings on, `'\'` is a whole string, and so is the rest of the line after `=`, so the
+    ;; card reads one table. With it off, `\'` does not end the string, and the card reads the venues table twice.
+    (let [venues   (data-testing.test-util/qualified :venues)
+          card-sql (str "SELECT id FROM " venues " WHERE '\\' = ' IS NOT NULL UNION ALL SELECT id FROM " venues
+                        " AS r -- '")
+          outcome  (fn [input-sql]
+                     (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                                card-sql)}
+                                    :model/CardTest card-test
+                                    {:card_id      card-id
+                                     :inputs       [{:table  (data-testing.test-util/table-ref :venues)
+                                                     :format :sql
+                                                     :sql    input-sql}]
+                                     :expectations [{:type :empty
+                                                     :name "only the input's venue"
+                                                     :sql  "SELECT * FROM {{output}} WHERE id <> 1"}]}]
+                       (data-testing.test-util/refusal-or
+                        #(data-testing.test-util/run-as-admin! :card (t2/select-one :model/Card :id card-id) card-test)
+                        identity)))
+          refused-or-passed? (fn [result]
+                               (or (some? (:error-type result)) (= :passed (:status result))))]
+      (testing "control: with an input that leaves the setting alone, the card reads the input's venue alone"
+        (is (=? {:status :passed} (outcome "SELECT 1 AS id"))))
+      (testing "an input that turns the setting off is refused, or the card still reads the input's venue alone"
+        (doseq [input-sql ["SELECT 1 AS id; SET standard_conforming_strings = off"
+                           "SELECT 1 AS id; SET LOCAL standard_conforming_strings = off"]]
+          (testing input-sql
+            (let [result (outcome input-sql)]
+              (is (refused-or-passed? result) (pr-str result)))))))))
+
 (deftest forms-a-rebuild-would-change-are-accepted-in-the-query-under-test-and-expectations-test
   (testing "a Postgres number that SQLGlot would rebuild with another value is accepted: the SQL runs as written"
     (mt/test-driver :postgres
