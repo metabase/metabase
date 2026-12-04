@@ -2,10 +2,10 @@
   (:require
    [clojure.java.io :as io]
    [metabase-enterprise.http-actions.api :as http-actions.api]
+   [metabase-enterprise.http-actions.cache :as http-cache]
    [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase.actions.core :as actions]
-   [metabase.actions.http-cache :as http-cache]
    [metabase.global-system.mutable-component :as mc]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]

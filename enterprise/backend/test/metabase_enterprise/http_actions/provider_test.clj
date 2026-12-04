@@ -436,22 +436,22 @@
 
 (deftest provider-cache-refused-test
   (testing "a template that writes or sends {{request.id}} can't cache its result"
-    (is (nil? (actions.http/provider-errors catalog)))
+    (is (nil? (http-actions.impl/provider-errors catalog)))
     (doseq [[path value message] [[[:method] "PUT" #".*\bPUT\b.*"]
                                   [[:headers :X-Idempotency-Key] "{{request.id}}" #".*\{\{request\.id\}\}.*"]]]
       (is (=? {(keyword "templates[0].response.cache") message}
-              (actions.http/provider-errors (assoc-in catalog (into [:templates 0 :request] path) value)))))))
+              (http-actions.impl/provider-errors (assoc-in catalog (into [:templates 0 :request] path) value)))))))
 
 (deftest template-cache-narrowing-test
   (with-redefs [providers/extra-providers [catalog]]
     (let [get-item   #(update (template-action "catalog/get_item" %) :type keyword)
-          definition #(actions.http/resolve-definition (get-item %))]
+          definition #(http-actions.impl/resolve-definition (get-item %))]
       (testing "a template action keeps its template's cache, or lowers it, or turns it off"
-        (is (= 300 (actions.http/cache-ttl-seconds (definition {}))))
-        (is (= 300 (actions.http/cache-ttl-seconds (definition {:cache {:ttl_seconds 300}}))))
+        (is (= 300 (http-actions.impl/cache-ttl-seconds (definition {}))))
+        (is (= 300 (http-actions.impl/cache-ttl-seconds (definition {:cache {:ttl_seconds 300}}))))
         (is (= {:ttl_seconds 60} (:cache (:response (definition {:cache {:ttl_seconds 60}})))))
         (is (= {:result {:name "string"}} (:response (definition {:cache false}))))
-        (is (nil? (actions.http/cache-ttl-seconds (definition {:cache false})))))
+        (is (nil? (http-actions.impl/cache-ttl-seconds (definition {:cache false})))))
       (testing "it can't raise it"
         (is (=? {:errors {:http_action_provider.cache #".*can only lower the template's 300.*"}}
                 (create! (template-action "catalog/get_item" {:cache {:ttl_seconds 600}}) 400))))
