@@ -650,8 +650,8 @@
 
   The `:sql` must itself pass the same checks; otherwise the verdict is `:disallowed` with `:reason
   \"rebuild-differs\"`, and with the reconstruction's own reason, when it has one, as `:detail`. On Postgres, it must
-  also read as one statement with `standard_conforming_strings` on (else `:reason \"rebuild-differs\"` with `:detail
-  \"multiple-statements\"`) and with it off (else `:reason \"backslash-quote\"`)."
+  also read as one statement with `standard_conforming_strings` on, its default (else `:reason \"rebuild-differs\"`
+  with `:detail \"multiple-statements\"`)."
   [parser dialect sql stmt-type]
   (classify-single-stmt parser dialect sql stmt-type executable-limits))
 

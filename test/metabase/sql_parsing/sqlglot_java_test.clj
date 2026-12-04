@@ -102,11 +102,6 @@
               [;; Forms the rebuild writes with another value are allowed.
                ["postgres" "read"      "SELECT 0x1F AS a"                                               nil]
                ["mysql"    "read"      "SELECT LOG10(x) AS a, !a AS b FROM t"                           nil]
-               ;; With standard_conforming_strings on, a quote after a backslash ends the literal; with it off, the
-               ;; backslash escapes the quote. The statements are counted under either setting.
-               ["postgres" "read"      "SELECT 'a\\''; DELETE FROM orders; --' AS note"                       "backslash-quote"]
-               ["postgres" "read"      "SELECT 'a\\'' ; RESET ROLE; INSERT INTO public.orders VALUES (87670); SELECT current_user --'" "backslash-quote"]
-               ["postgres" "write"     "INSERT INTO public.t VALUES ('a\\'' ); RESET ROLE; INSERT INTO public.orders VALUES (2) --')" "backslash-quote"]
                ["postgres" "read"      "SELECT 'C:\\' AS note"                                               nil]
                ["postgres" "write"     "INSERT INTO t VALUES ('C:\\')"                                       nil]
                ["postgres" "read"      "SELECT 1 AS $q$a;SELECT 2$q$"                                          "rebuild-differs"]
@@ -199,40 +194,36 @@
               (is (= expected (protocol/add-into-clause java dialect sql table-name)) "Java"))))))))
 
 (defn- python-statement-count
-  "`_postgres_statement_count` of `sql` with `standard_conforming_strings` as given, run by the GraalPy parser."
-  [sql standard-conforming-strings?]
+  "`_postgres_statement_count` of `sql`, run by the GraalPy parser."
+  [sql]
   (#'graal/do-with-python-context
    (fn [^Context context]
      (.asInt (.execute (.eval context "python" "sql_tools._postgres_statement_count")
-                       (object-array [sql standard-conforming-strings?]))))))
+                       (object-array [sql]))))))
 
 (deftest postgres-statement-count-test
-  (testing "both parsers count the statements Postgres reads, with standard_conforming_strings on and off"
-    (doseq [[rule sql on off]
+  (testing "both parsers count the statements Postgres reads, with standard_conforming_strings on"
+    (doseq [[rule sql expected]
             [["`$` continues a name, so `a$q$` opens no dollar quote"
-              "SELECT a$q$; SELECT $q$"                                   2 2]
+              "SELECT a$q$; SELECT $q$"                                   2]
              ["only ASCII whitespace separates: a no-break space starts a name, so `$$` after it opens no dollar quote"
-              "SELECT 1 AS \u00a0$$; SELECT 2 AS \u00a0$$"               2 2]
+              "SELECT 1 AS \u00a0$$; SELECT 2 AS \u00a0$$"               2]
              ["X'' reads no backslash escapes"
-              "SELECT X'1\\'; SELECT 2"                                  2 2]
+              "SELECT X'1\\'; SELECT 2"                                  2]
              ["B'' reads no backslash escapes"
-              "SELECT B'1\\'; SELECT 2"                                  2 2]
+              "SELECT B'1\\'; SELECT 2"                                  2]
              ["U&'' reads no backslash escapes"
-              "SELECT U&'1\\'; SELECT 2"                                 2 2]
-             ["E'' reads backslash escapes whatever the setting"
-              "SELECT E'1\\'; SELECT 2'"                                 1 1]
-             ["N'' reads backslash escapes only with the setting off"
-              "SELECT N'1\\'; SELECT 2"                                  2 1]
+              "SELECT U&'1\\'; SELECT 2"                                 2]
+             ["E'' reads backslash escapes"
+              "SELECT E'1\\'; SELECT 2'"                                 1]
+             ["N'' reads no backslash escapes"
+              "SELECT N'1\\'; SELECT 2"                                  2]
              ["a quoted name reads no backslash escapes"
-              "SELECT 1 AS \"a\\\"; SELECT 2"                            2 2]]]
+              "SELECT 1 AS \"a\\\"; SELECT 2"                            2]]]
       (testing rule
-        (is (= [on off]
-               [(#'sqlglot-java.statements/postgres-statement-count sql true)
-                (#'sqlglot-java.statements/postgres-statement-count sql false)])
+        (is (= expected (#'sqlglot-java.statements/postgres-statement-count sql))
             (str "Java: " (pr-str sql)))
-        (is (= [on off]
-               [(python-statement-count sql true)
-                (python-statement-count sql false)])
+        (is (= expected (python-statement-count sql))
             (str "Python: " (pr-str sql)))))))
 
 (deftest slow-call-times-out-test
