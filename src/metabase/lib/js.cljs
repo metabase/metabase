@@ -89,6 +89,7 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.order-by :as lib.order-by]
    [metabase.lib.query.test-spec :as lib.query.test-spec]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.types.isa :as lib.types.isa]
@@ -1610,6 +1611,13 @@
   > **Code health:** Healthy. Prefer this over [[ref]] for identifying columns in UI state."
   [column]
   (lib.metadata.column/column-unique-key column))
+
+(defn ^:export column-unique-key?
+  "Whether `x` is a key that [[column-unique-key]] returns, like one read back from a URL.
+
+  > **Code health:** Healthy."
+  [x]
+  (mr/validate ::lib.schema/column-unique-key x))
 
 (defn ^:export legacy-ref
   "Given a column metadata from eg. [[fieldable-columns]], return it as a legacy JSON field ref.

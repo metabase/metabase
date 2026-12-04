@@ -2,23 +2,14 @@ import type { CompleteSettingDefinitions } from "metabase/viz-core";
 import type * as Lib from "metabase-lib";
 import type {
   CardDisplayType,
-  DatasetQuery,
-  DateTimeAbsoluteUnit,
+  HabitAnalysis,
+  ProductAnalysis,
+  ProductAnalysisCounting,
+  ProductAnalysisGranularity,
   ProductAnalyticsKind,
   Table,
   VisualizationSettings,
 } from "metabase-types/api";
-
-import type { JsEventDefinition } from "../event-definition";
-
-/** What an analysis counts. */
-export type Grain = "person" | "session" | "event";
-
-/** The time unit an analysis buckets events by. */
-export type Granularity = Extract<
-  DateTimeAbsoluteUnit,
-  "day" | "week" | "month"
->;
 
 /** The facts analysis settings are computed from. Choices belong in settings. */
 export type AnalysisContext = {
@@ -27,33 +18,37 @@ export type AnalysisContext = {
   metadataProvider: Lib.MetadataProvider;
 };
 
-export type CommonSettings = {
-  /**
-   * A one-stage query on the event table that holds the analysis's filters.
-   * The date range isn't in it.
-   */
-  base_query: DatasetQuery;
-  /** A date filter in the format dashboard date filters use, e.g. "past90days". */
-  date_range: string;
-  counting: Grain;
-  granularity: Granularity;
+/**
+ * The settings every kind of analysis has: what it stores, without its kind
+ * and role columns, and a drill, which isn't saved.
+ */
+export type CommonSettings = Pick<
+  ProductAnalysis,
+  | "base_query"
+  | "date_range"
+  | "counting"
+  | "granularity"
+  | "display.settings"
+  | "display.colors"
+> & {
+  /** A clicked cell whose actors show in a modal. */
   drill: Lib.AnalysisDrill | null;
 };
 
-/** What a kind of analysis can count and bucket by. The first of each is the default. */
+/**
+ * The values a kind of analysis offers for each common setting. The first of
+ * each is the default.
+ */
 export type CommonSettingsOptions = {
-  grains: readonly [Grain, ...Grain[]];
-  granularities: readonly [Granularity, ...Granularity[]];
+  counting: readonly [ProductAnalysisCounting, ...ProductAnalysisCounting[]];
+  granularity: readonly [
+    ProductAnalysisGranularity,
+    ...ProductAnalysisGranularity[],
+  ];
 };
 
-/** How Habit shows how many people showed up in each number of periods. */
-export type HabitValues = "count" | "percent";
-
-export type HabitSettings = CommonSettings & {
-  /** The event that counts as showing up. `null` when every event counts. */
-  "habit.active": JsEventDefinition | null;
-  "habit.values": HabitValues;
-};
+export type HabitSettings = CommonSettings &
+  Pick<HabitAnalysis, "habit.active" | "habit.values">;
 
 export type AnalysisSettingsByKind = {
   habit: HabitSettings;
@@ -64,14 +59,26 @@ export type AnalysisSettingDefinitions<TSettings> = CompleteSettingDefinitions<
   TSettings
 >;
 
+/** A color of the chart that the user can pick. */
+export type ColorSlot = {
+  /** Its key in the `display.colors` setting. */
+  key: string;
+  label: string;
+  /** The picked color, or the chart's own. */
+  color: string;
+};
+
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: CommonSettingsOptions;
   settings: AnalysisSettingDefinitions<AnalysisSettingsByKind[K]>;
   getTitle: (settings: AnalysisSettingsByKind[K]) => string;
   getDisplay: (settings: AnalysisSettingsByKind[K]) => CardDisplayType;
+  /** The chart settings the analysis derives, with the picked colors. */
   getVizSettings: (
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
+  /** The colors the user can pick, in the order the display panel lists them. */
+  getColorSlots: (settings: AnalysisSettingsByKind[K]) => ColorSlot[];
   /** Whether the analysis can describe a drill. */
   isDrillValid: (drill: Lib.AnalysisDrill) => boolean;
   /**

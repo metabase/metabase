@@ -9,6 +9,11 @@ import {
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "../event-definition";
+import {
+  ORDERS_EVENT_TABLE,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 
 import { computeAnalysisSettings } from "./config";
 import type { AnalysisContext } from "./types";
@@ -47,20 +52,17 @@ const HABIT_DEFAULTS = {
   date_range: "past90days",
   counting: "person",
   granularity: "day",
+  "display.settings": {},
+  "display.colors": {},
   drill: null,
   "habit.active": null,
   "habit.values": "count",
 };
 
-const DRILL: Lib.AnalysisDrill = {
-  type: "actors",
-  dimensions: [
-    {
-      column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-      value: 6,
-    },
-  ],
-};
+const DRILL = getHabitDrill(
+  getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER),
+  6,
+);
 
 describe("computeAnalysisSettings", () => {
   it("gives every setting a default when nothing is stored", () => {
@@ -76,6 +78,8 @@ describe("computeAnalysisSettings", () => {
         date_range: "2026-01-01~2026-03-31",
         counting: "person",
         granularity: "week",
+        "display.settings": { "graph.show_values": true },
+        "display.colors": { series: "#EF8C8C" },
         drill: DRILL,
         "habit.active": EVENT,
         "habit.values": "percent",
@@ -85,6 +89,8 @@ describe("computeAnalysisSettings", () => {
       date_range: "2026-01-01~2026-03-31",
       counting: "person",
       granularity: "week",
+      "display.settings": { "graph.show_values": true },
+      "display.colors": { series: "#EF8C8C" },
       drill: DRILL,
       "habit.active": EVENT,
       "habit.values": "percent",
@@ -174,6 +180,13 @@ describe("computeAnalysisSettings", () => {
     ],
     ["an active event that isn't an object", { "habit.active": "signup" }],
     ["values Habit doesn't offer", { "habit.values": "ratio" }],
+    ["display settings that aren't a map", { "display.settings": "bar" }],
+    ["display settings in a list", { "display.settings": [] }],
+    ["display colors that aren't a map", { "display.colors": "#EF8C8C" }],
+    [
+      "a display color that isn't a string",
+      { "display.colors": { series: 1 } },
+    ],
     ["a drill without dimensions", { drill: { ...DRILL, dimensions: [] } }],
     ["a drill of an unknown type", { drill: { ...DRILL, type: "segment" } }],
     [

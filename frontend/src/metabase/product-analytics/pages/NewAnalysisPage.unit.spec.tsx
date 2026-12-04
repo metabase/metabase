@@ -3,8 +3,15 @@ import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  findRequestBodies,
   setupAdhocQueryEndpoint,
+  setupCardCreateEndpoint,
+  setupCardEndpoints,
+  setupCardQueryEndpoints,
+  setupCollectionByIdEndpoint,
+  setupCollectionsEndpoints,
   setupNativeDatasetEndpoint,
+  setupRecentViewsAndSelectionsEndpoints,
   setupTableEndpoints,
   setupTableQueryMetadataEndpointError,
   setupTablesEndpoints,
@@ -27,10 +34,13 @@ import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type { Dataset, Field, Table } from "metabase-types/api";
 import {
+  createMockCard,
+  createMockCollection,
   createMockColumn,
   createMockDatabase,
   createMockDataset,
   createMockField,
+  createMockProductAnalysis,
   createMockTable,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -41,6 +51,7 @@ import {
   toJsEventDefinition,
 } from "../event-definition";
 import { getRoutes } from "../routes";
+import { getHabitDrill, getHabitQuery } from "../test-utils";
 import { decodeSettings, encodeSettings } from "../url-state";
 
 registerVisualizations();
@@ -138,20 +149,25 @@ const UNFINISHED_TABLE = createMockTable({
   fields: createFields(2),
 });
 
+const ROOT_COLLECTION = createMockCollection({ id: "root", name: "Root" });
+
+const COLLECTION = createMockCollection({ id: 1, name: "Growth" });
+
 const USER_ID_FIELD_ID = checkNotNull(
   SET_UP_TABLE.fields?.find((field) => field.name === "user_id"),
 ).id;
 
-const getUserQuery = (filterValues: string[]) => {
-  const metadataProvider = createMetadataProvider({
-    databaseId: SET_UP_TABLE.db_id,
-    metadata: createMockMetadata({
-      databases: [
-        createMockDatabase({ id: SET_UP_TABLE.db_id, tables: [SET_UP_TABLE] }),
-      ],
-    }),
-  });
-  return Lib.createTestQuery(metadataProvider, {
+const METADATA_PROVIDER = createMetadataProvider({
+  databaseId: SET_UP_TABLE.db_id,
+  metadata: createMockMetadata({
+    databases: [
+      createMockDatabase({ id: SET_UP_TABLE.db_id, tables: [SET_UP_TABLE] }),
+    ],
+  }),
+});
+
+const getUserQuery = (filterValues: string[]) =>
+  Lib.createTestQuery(METADATA_PROVIDER, {
     stages: [
       {
         source: { type: "table", id: SET_UP_TABLE.id },
@@ -166,7 +182,6 @@ const getUserQuery = (filterValues: string[]) => {
       },
     ],
   });
-};
 
 const getBaseQuery = (filterValues: string[]) =>
   Lib.toJsQuery(getUserQuery(filterValues));
@@ -197,6 +212,7 @@ const setup = ({
   setupNativeDatasetEndpoint({ query: NATIVE_QUERY, params: null });
   const { router } = renderRoutes(toRouteObjects(getRoutes()), {
     initialRoute,
+    withUndos: true,
     storeInitialState: createMockState({
       currentUser: createMockUser({ is_superuser: isAdmin }),
     }),
@@ -620,15 +636,10 @@ describe("NewAnalysisPage", () => {
   });
 
   describe("drill", () => {
-    const DRILL: Lib.AnalysisDrill = {
-      type: "actors",
-      dimensions: [
-        {
-          column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-          value: 6,
-        },
-      ],
-    };
+    const DRILL = getHabitDrill(
+      getHabitQuery(SET_UP_TABLE, METADATA_PROVIDER),
+      6,
+    );
     const DRILL_LABEL = "People active on 6 days";
     const DRILLED_ROUTE = `${SET_UP_TABLE_ROUTE}#${encodeSettings({ drill: DRILL })}`;
 
@@ -674,7 +685,7 @@ describe("NewAnalysisPage", () => {
           screen.queryByRole("dialog", { name: DRILL_LABEL }),
         ).not.toBeInTheDocument(),
       );
-      expect(getStoredSettings(router)).toEqual({ drill: null });
+      expect(router?.location.hash).toBe("");
 
       act(() => router?.back());
       expect(
@@ -868,6 +879,63 @@ describe("NewAnalysisPage", () => {
       expect(
         screen.queryByRole("region", { name: "Setup" }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("saving", () => {
+    it("saves the analysis as a card, and opens it", async () => {
+      const savedCard = createMockCard({
+        id: 1,
+        name: "Habit analysis on Events",
+        type: "product-analysis",
+        table_id: SET_UP_TABLE.id,
+        product_analysis: createMockProductAnalysis({
+          base_query: getBaseQuery([]),
+        }),
+      });
+      setupCardCreateEndpoint();
+      setupCardEndpoints(savedCard);
+      setupCardQueryEndpoints(savedCard, createMockDataset());
+      setupCollectionByIdEndpoint({ collections: [COLLECTION] });
+      setupCollectionsEndpoints({
+        collections: [COLLECTION],
+        rootCollection: ROOT_COLLECTION,
+      });
+      setupRecentViewsAndSelectionsEndpoints([]);
+      setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
+      const { router } = setup({ initialRoute: SET_UP_TABLE_ROUTE });
+      await waitFor(() => expect(getRunRequests()).toHaveLength(1));
+
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByRole("heading", { name: "Save new analysis" }),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText("Name")).toHaveValue(
+        "Habit analysis on Events",
+      );
+      await userEvent.click(screen.getByTestId("save-question-button"));
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe("/product-analysis/1"),
+      );
+      const [request] = await findRequestBodies({
+        method: "POST",
+        urlSuffix: "/api/card",
+      });
+      expect(request).toMatchObject({
+        name: "Habit analysis on Events",
+        type: "product-analysis",
+        product_analysis: {
+          kind: "habit",
+          date_range: "past90days",
+          granularity: "day",
+          "columns.person": expect.any(String),
+          "columns.timestamp": expect.any(String),
+        },
+      });
+      expect(request).not.toHaveProperty("dataset_query");
+      expect(await screen.findByText("Saved")).toBeInTheDocument();
+      expect(screen.getByText("Add this to a dashboard")).toBeInTheDocument();
     });
   });
 });

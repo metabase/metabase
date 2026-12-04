@@ -1,18 +1,26 @@
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { EventTableSettings, Table } from "metabase-types/api";
-import { ORDERS_ID, createOrdersTable } from "metabase-types/api/mocks/presets";
+import type {
+  EventTableSettings,
+  ProductAnalysisEvent,
+  Table,
+} from "metabase-types/api";
+import {
+  ORDERS_ID,
+  PRODUCTS_ID,
+  createOrdersTable,
+} from "metabase-types/api/mocks/presets";
 
 import type { HabitSettings } from "./analyses/types";
-import { getAnalysisState } from "./analysis-state";
+import { type RoleColumnKeys, getAnalysisState } from "./analysis-state";
 import { getTableQuery } from "./base-query";
 import {
-  type JsEventDefinition,
   getEventQuery,
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "./event-definition";
+import { getColumnUniqueKey, getHabitDrill } from "./test-utils";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
@@ -21,6 +29,8 @@ const SETTINGS: HabitSettings = {
   date_range: "past90days",
   counting: "person",
   granularity: "week",
+  "display.settings": {},
+  "display.colors": {},
   drill: null,
   "habit.active": null,
   "habit.values": "count",
@@ -61,18 +71,36 @@ const EVENT_TABLE = createEventTable({
   "columns.person": "USER_ID",
 });
 
+const getColumnKey = (columnName: string) =>
+  Lib.columnUniqueKey(
+    checkNotNull(
+      Lib.returnedColumns(TABLE_QUERY, -1).find(
+        (column) =>
+          Lib.displayInfo(TABLE_QUERY, -1, column).name === columnName,
+      ),
+    ),
+  );
+
 type SetupOpts = {
   table?: Table;
   settings?: HabitSettings;
   baseQuery?: Lib.Query;
+  roleColumnKeys?: RoleColumnKeys;
 };
 
 const setup = ({
   table = EVENT_TABLE,
   settings = SETTINGS,
   baseQuery = TABLE_QUERY,
+  roleColumnKeys,
 }: SetupOpts = {}) =>
-  getAnalysisState({ kind: "habit", settings, table, baseQuery });
+  getAnalysisState({
+    kind: "habit",
+    settings,
+    table,
+    baseQuery,
+    roleColumnKeys,
+  });
 
 const getClauseNames = (
   query: Lib.Query,
@@ -93,6 +121,32 @@ describe("getAnalysisState", () => {
     expect(getClauseNames(query, 0, Lib.aggregations(query, 0))).toEqual([
       "Distinct values of Created At: Week",
     ]);
+  });
+
+  it("gives the planner a saved analysis's columns, not the table's", () => {
+    const buildQuery = (opts: SetupOpts) =>
+      Lib.toJsQuery(Lib.buildProductAnalyticsQuery(setup(opts)));
+    const tableWithOtherPerson = createEventTable({
+      "columns.timestamp": "CREATED_AT",
+      "columns.person": "PRODUCT_ID",
+    });
+    const roleColumnKeys = {
+      "columns.person": getColumnKey("USER_ID"),
+      "columns.timestamp": getColumnKey("CREATED_AT"),
+    };
+
+    const savedQuery = buildQuery({
+      table: tableWithOtherPerson,
+      roleColumnKeys,
+    });
+
+    expect(Lib.areQueriesEqual(savedQuery, buildQuery({}))).toBe(true);
+    expect(
+      Lib.areQueriesEqual(
+        savedQuery,
+        buildQuery({ table: tableWithOtherPerson }),
+      ),
+    ).toBe(false);
   });
 
   it("gives a query with the planner's result columns", () => {
@@ -151,7 +205,7 @@ describe("getAnalysisState", () => {
   });
 
   it("builds a query that depends on the active event", () => {
-    const buildQuery = (event: JsEventDefinition | null) =>
+    const buildQuery = (event: ProductAnalysisEvent | null) =>
       Lib.toJsQuery(
         Lib.buildProductAnalyticsQuery(
           setup({ settings: { ...SETTINGS, "habit.active": event } }),
@@ -192,15 +246,8 @@ describe("getAnalysisState", () => {
   });
 
   it("builds a query that depends on the drill", () => {
-    const getDrill = (periods: number): Lib.AnalysisDrill => ({
-      type: "actors",
-      dimensions: [
-        {
-          column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-          value: periods,
-        },
-      ],
-    });
+    const habitQuery = Lib.buildProductAnalyticsQuery(setup());
+    const getDrill = (periods: number) => getHabitDrill(habitQuery, periods);
     const buildQuery = (drill: Lib.AnalysisDrill | null) =>
       Lib.toJsQuery(
         Lib.buildProductAnalyticsQuery(
@@ -209,19 +256,13 @@ describe("getAnalysisState", () => {
       );
 
     expect(
-      Lib.areLegacyQueriesEqual(
-        buildQuery(getDrill(6)),
-        buildQuery(getDrill(6)),
-      ),
+      Lib.areQueriesEqual(buildQuery(getDrill(6)), buildQuery(getDrill(6))),
     ).toBe(true);
+    expect(Lib.areQueriesEqual(buildQuery(getDrill(6)), buildQuery(null))).toBe(
+      false,
+    );
     expect(
-      Lib.areLegacyQueriesEqual(buildQuery(getDrill(6)), buildQuery(null)),
-    ).toBe(false);
-    expect(
-      Lib.areLegacyQueriesEqual(
-        buildQuery(getDrill(6)),
-        buildQuery(getDrill(7)),
-      ),
+      Lib.areQueriesEqual(buildQuery(getDrill(6)), buildQuery(getDrill(7))),
     ).toBe(false);
   });
 
@@ -242,5 +283,17 @@ describe("getAnalysisState", () => {
     });
 
     expect(() => setup({ table })).toThrow("No person column");
+  });
+
+  it("throws when the query lacks a saved analysis's column", () => {
+    const roleColumnKeys = {
+      "columns.person": getColumnUniqueKey(
+        getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
+        "CATEGORY",
+      ),
+      "columns.timestamp": getColumnKey("CREATED_AT"),
+    };
+
+    expect(() => setup({ roleColumnKeys })).toThrow("No person column");
   });
 });

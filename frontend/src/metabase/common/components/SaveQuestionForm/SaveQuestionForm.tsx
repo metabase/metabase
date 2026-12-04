@@ -5,7 +5,10 @@ import { FormCollectionAndDashboardPicker } from "metabase/common/collections/co
 import { getEntityTypeFromCardType } from "metabase/common/collections/utils";
 import { FormDashboardTabSelect } from "metabase/common/components/FormDashboardTabSelect";
 import { FormFooter } from "metabase/common/components/FormFooter";
-import { getPlaceholder } from "metabase/common/components/SaveQuestionForm/util";
+import {
+  getPlaceholder,
+  isQuestionOrAnalysis,
+} from "metabase/common/components/SaveQuestionForm/util";
 import {
   Form,
   FormErrorMessage,
@@ -41,18 +44,27 @@ export const SaveQuestionForm = ({
 
   const nameInputPlaceholder = getPlaceholder(question.type());
   const isDashboardQuestion = !!question.dashboardId();
+  const isAnalysis = question.type() === "product-analysis";
+  const originalName = originalQuestion?.displayName();
 
   const title = isDashboardQuestion
     ? t`Save changes or save as new?`
     : t`Replace or save as new?`;
+  const replaceOptionName = isAnalysis
+    ? t`Replace original analysis, "${originalName}"`
+    : t`Replace original question, "${originalName}"`;
   const overwriteOptionName = isDashboardQuestion
     ? t`Save changes`
-    : t`Replace original question, "${originalQuestion?.displayName()}"`;
+    : replaceOptionName;
+  const createOptionName = isAnalysis
+    ? t`Save as new analysis`
+    : t`Save as new question`;
 
-  const models: OmniPickerItem["model"][] =
-    question.type() === "question"
-      ? ["collection", "dashboard"]
-      : ["collection"];
+  const models: OmniPickerItem["model"][] = isQuestionOrAnalysis(
+    question.type(),
+  )
+    ? ["collection", "dashboard"]
+    : ["collection"];
 
   const showPickerInput =
     values.saveType === "create" && !targetCollection && !saveToDashboard;
@@ -75,14 +87,14 @@ export const SaveQuestionForm = ({
                 }}
               />
               <Radio
-                name={t`Save as new question`}
+                name={createOptionName}
                 value="create"
                 classNames={{
                   label: cx(S.label, {
                     [S.labelActive]: values.saveType === "create",
                   }),
                 }}
-                label={t`Save as new question`}
+                label={createOptionName}
               />
             </Stack>
           </FormRadioGroup>

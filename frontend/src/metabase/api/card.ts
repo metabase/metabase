@@ -6,6 +6,7 @@ import type {
   CollectionItem,
   CreateCardFromCsvRequest,
   CreateCardRequest,
+  CreateProductAnalysisCardRequest,
   DashboardId,
   Dataset,
   FieldValue,
@@ -159,7 +160,10 @@ export const cardApi = Api.injectEndpoints({
         providesTags: (_response, _error, { paramId }) =>
           provideParameterValuesTags(paramId),
       }),
-      createCard: builder.mutation<Card, CreateCardRequest>({
+      createCard: builder.mutation<
+        Card,
+        CreateCardRequest | CreateProductAnalysisCardRequest
+      >({
         query: (body) => ({
           method: "POST",
           url: "/api/card",

@@ -3,6 +3,7 @@ import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery, readBaseQuery } from "../base-query";
 import { parseDateRange } from "../date-range";
+import { isDisplayColors, isDisplaySettings } from "../display-settings";
 import { isAnalysisDrill } from "../drills/drill";
 
 import type {
@@ -18,7 +19,7 @@ const DEFAULT_DATE_RANGE = "past90days";
  * drills it can describe.
  */
 export const getCommonSettings = (
-  { grains, granularities }: CommonSettingsOptions,
+  { counting, granularity }: CommonSettingsOptions,
   isDrillValid: (drill: Lib.AnalysisDrill) => boolean,
 ): AnalysisSettingDefinitions<CommonSettings> => ({
   base_query: {
@@ -33,13 +34,22 @@ export const getCommonSettings = (
       parseDateRange(settings.date_range) !== undefined,
   },
   counting: {
-    getDefault: () => grains[0],
-    isValid: (_context, settings) => isOneOf(grains, settings.counting),
+    getDefault: () => counting[0],
+    isValid: (_context, settings) => isOneOf(counting, settings.counting),
   },
   granularity: {
-    getDefault: () => granularities[0],
+    getDefault: () => granularity[0],
+    isValid: (_context, settings) => isOneOf(granularity, settings.granularity),
+  },
+  "display.settings": {
+    getDefault: () => ({}),
     isValid: (_context, settings) =>
-      isOneOf(granularities, settings.granularity),
+      isDisplaySettings(settings["display.settings"]),
+  },
+  "display.colors": {
+    getDefault: () => ({}),
+    isValid: (_context, settings) =>
+      isDisplayColors(settings["display.colors"]),
   },
   drill: {
     getDefault: () => null,

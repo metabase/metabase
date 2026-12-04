@@ -1,26 +1,28 @@
 import * as ML from "cljs/metabase.lib.js";
-import type {
-  DateTimeAbsoluteUnit,
-  DimensionReference,
-  ProductAnalyticsKind,
-  RowValue,
-} from "metabase-types/api";
+import type { ProductAnalysis, RowValue } from "metabase-types/api";
 
-import type { FilterClause, Query } from "./query/types";
+import type { ColumnUniqueKey, FilterClause, Query } from "./query/types";
 
-/** What the product analytics planner builds an analysis's query from. */
-export type AnalysisState = {
-  kind: ProductAnalyticsKind;
-  /** A query on the event table, with the analysis's filters. */
+/**
+ * What the product analytics planner builds an analysis's query from: a saved
+ * analysis, with its base query and event as `Lib` values, and an optional
+ * drill, which isn't saved. The date range is a filter in the base query.
+ * Habit only counts people, so the planner doesn't read `counting` yet. The
+ * display settings change the chart, not the query.
+ */
+export type AnalysisState = Omit<
+  ProductAnalysis,
+  | "base_query"
+  | "date_range"
+  | "counting"
+  | "display.settings"
+  | "display.colors"
+  | "habit.active"
+> & {
+  /** A query on the event table, with the analysis's filters and date range. */
   base_query: Query;
-  /** The `columnUniqueKey` of the query's column that identifies a person. */
-  "columns.person": string;
-  /** The `columnUniqueKey` of the query's column with each event's time. */
-  "columns.timestamp": string;
-  granularity: DateTimeAbsoluteUnit;
   drill: AnalysisDrill | null;
   "habit.active": AnalysisEvent | null;
-  "habit.values": "count" | "percent";
 };
 
 export type AnalysisDrill = {
@@ -29,10 +31,7 @@ export type AnalysisDrill = {
 };
 
 export type AnalysisDrillDimension = {
-  /**
-   * The clicked column's `field_ref` from the result dataset.
-   */
-  column_ref: DimensionReference;
+  column: ColumnUniqueKey;
   value: RowValue;
 };
 

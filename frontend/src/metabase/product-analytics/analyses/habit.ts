@@ -2,6 +2,7 @@ import { msgid, ngettext, t } from "ttag";
 
 import type { SegmentedControlItem } from "metabase/ui";
 import type * as Lib from "metabase-lib";
+import type { HabitAnalysisValues } from "metabase-types/api";
 import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery } from "../base-query";
@@ -13,36 +14,33 @@ import { getCommonSettings } from "./common-settings";
 import {
   getAxisTitleSettings,
   getPercentColumnSettings,
+  getSeriesColorSlot,
   getSeriesSettings,
 } from "./series-settings";
-import type {
-  AnalysisConfig,
-  CommonSettingsOptions,
-  HabitValues,
-} from "./types";
+import type { AnalysisConfig, CommonSettingsOptions } from "./types";
 import { withWidgetProps } from "./with-widget-props";
 
 /** The planner's result columns. */
 const PERIODS_COLUMN = "periods";
 const PEOPLE_COLUMN = "people";
 
-const HABIT_VALUES: readonly HabitValues[] = ["count", "percent"];
+const HABIT_VALUES: readonly HabitAnalysisValues[] = ["count", "percent"];
 
-const getHabitValuesItems = (): SegmentedControlItem<HabitValues>[] => [
+const getHabitValuesItems = (): SegmentedControlItem<HabitAnalysisValues>[] => [
   { label: t`People`, value: "count" },
   { label: t`Percent of total`, value: "percent" },
 ];
 
 const HABIT_OPTIONS: CommonSettingsOptions = {
-  grains: ["person"],
-  granularities: ["day", "week"],
+  counting: ["person"],
+  granularity: ["day", "week"],
 };
 
-const getDrillPeriods = ({ dimensions }: Lib.AnalysisDrill) =>
-  dimensions.find(
-    ({ column_ref }) =>
-      Array.isArray(column_ref) && column_ref[1] === PERIODS_COLUMN,
-  )?.value;
+/** A Habit chart's only dimension is the number of periods. */
+const getDrillPeriods = ({
+  dimensions: [periods, ...otherDimensions],
+}: Lib.AnalysisDrill) =>
+  otherDimensions.length === 0 ? periods?.value : undefined;
 
 const isHabitDrillValid = (drill: Lib.AnalysisDrill) =>
   typeof getDrillPeriods(drill) === "number";
@@ -66,7 +64,7 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
     "habit.values": withWidgetProps("habit.values", {
       getTitle: () => t`What value do you want to see?`,
       widget: SegmentedControlWidget,
-      getDefault: (): HabitValues => "count",
+      getDefault: (): HabitAnalysisValues => "count",
       isValid: (_context, settings) =>
         isOneOf(HABIT_VALUES, settings["habit.values"]),
       getProps: () => ({ data: getHabitValuesItems() }),
@@ -82,7 +80,11 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
     return {
       "graph.dimensions": [PERIODS_COLUMN],
       "graph.metrics": [PEOPLE_COLUMN],
-      ...getSeriesSettings(PEOPLE_COLUMN, t`People`),
+      ...getSeriesSettings(
+        PEOPLE_COLUMN,
+        t`People`,
+        settings["display.colors"],
+      ),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
       ...getAxisTitleSettings({
         x: settings.granularity === "week" ? t`Weeks active` : t`Days active`,
@@ -90,6 +92,7 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       }),
     };
   },
+  getColorSlots: (settings) => [getSeriesColorSlot(settings["display.colors"])],
   isDrillValid: isHabitDrillValid,
   describeDrill: ({ granularity }, drill) => {
     const periods = getDrillPeriods(drill);

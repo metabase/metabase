@@ -848,7 +848,16 @@
   [:map {:closed true}
    [:kind [:enum {:decode/normalize keyword} :habit]]
    [:base-query ::query]
+   [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:habit.values {:optional? true :decode/normalize keyword} [:enum :count :percent]]
-   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]])
+   [:habit.active {:optional true} [:maybe [:map
+                                            [:name :string]
+                                            [:conditions [:sequential {:min 1}
+                                                          ::expression/boolean]]]]]
+   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
+   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
+   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
+   ;; analysis's color slot.
+   [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
+   [:display.colors {:optional true} [:map-of :string :string]]])

@@ -198,12 +198,19 @@ export const getInitialValues = (
     dashboard_tab_id: undefined,
     saveType:
       originalQuestion &&
-      originalQuestion.type() === "question" &&
+      isQuestionOrAnalysis(originalQuestion.type()) &&
       originalQuestion.canWrite()
         ? "overwrite"
         : "create",
   };
 };
+
+/**
+ * Product analyses save like questions: into a collection or a dashboard,
+ * replacing the original by default.
+ */
+export const isQuestionOrAnalysis = (cardType: CardType): boolean =>
+  cardType === "question" || cardType === "product-analysis";
 
 export const getTitle = (
   cardType: CardType,
@@ -225,6 +232,12 @@ export const getTitle = (
     .with(["model", "multiStep", P._], () => t`First, save your model`)
     .with(["metric", "singleStep", P._], () => t`Save metric`)
     .with(["metric", "multiStep", P._], () => t`First, save your metric`)
+    .with(["product-analysis", "singleStep", true], () => t`Save analysis`)
+    .with(["product-analysis", "singleStep", false], () => t`Save new analysis`)
+    .with(
+      ["product-analysis", "multiStep", P._],
+      () => t`First, save your analysis`,
+    )
     .exhaustive();
 };
 
@@ -233,4 +246,5 @@ export const getPlaceholder = (cardType: CardType): string =>
     .with("question", () => t`What is the name of your question?`)
     .with("model", () => t`What is the name of your model?`)
     .with("metric", () => t`What is the name of your metric?`)
+    .with("product-analysis", () => t`What is the name of your analysis?`)
     .exhaustive();

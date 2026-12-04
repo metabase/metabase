@@ -29,6 +29,7 @@ import { SAVE_QUESTION_SCHEMA } from "./schema";
 import type { FormValues, SaveQuestionProps } from "./types";
 import {
   getInitialValues,
+  isQuestionOrAnalysis,
   resolveCollectionReference,
   submitQuestion,
 } from "./util";
@@ -135,7 +136,7 @@ export const SaveQuestionProvider = ({
     );
 
   const initialDashboardId =
-    question.type() === "question" &&
+    isQuestionOrAnalysis(question.type()) &&
     !isAnalytics &&
     // `userTargetCollection` and `userInitialCollectionId` come from the
     // `targetCollection` / `initialCollection` sdk props and should take

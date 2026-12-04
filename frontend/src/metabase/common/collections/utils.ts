@@ -33,6 +33,7 @@ export type EntityType = CollectionItemModel;
 export function getEntityTypeFromCardType(cardType: CardType): EntityType {
   switch (cardType) {
     case "question":
+    case "product-analysis":
       return "card";
     case "model":
       return "dataset";

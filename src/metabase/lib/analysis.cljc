@@ -1,21 +1,18 @@
 (ns metabase.lib.analysis
   (:require
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
-   [metabase.lib.equality :as lib.equality]
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
-   [metabase.lib.util :as lib.util]
    [metabase.util.malli.registry :as mr]))
 
 (mr/def ::drill.dimension
-  "A clicked cell's value in one of the analysis's result columns. `:column-ref` is the clicked column's reference.
-  The FE sends `DatasetColumn.field_ref` (legacy MBQL); the drill handler converts it at use-site."
+  "A clicked cell's value in one of the analysis's result columns. `:column` is the column's unique key."
   [:map {:decode/normalize lib.schema.common/normalize-map}
-   [:column-ref :any]
-   [:value      :any]])
+   [:column [:ref ::lib.schema/column-unique-key]]
+   [:value  :any]])
 
 (mr/def ::drill
   "A clicked cell of an analysis's result, and what to show for it instead of the result. `:actors` lists the actors
@@ -24,6 +21,10 @@
    [:type       [:ref ::lib.schema.common/keyword]]
    [:dimensions [:sequential [:ref ::drill.dimension]]]])
 
+;; this looks like the same thing as lib.schema/product-analysis, but it's
+;; subtly different: the name field under habit.active is not used here while
+;; it needs to be persisted, and this map accepts :drill while the other does
+;; not because it's never persisted.
 (mr/def ::analysis-state
   [:map {:decode/normalize lib.schema.common/normalize-map}
    [:kind         [:ref ::lib.schema.common/keyword]]
@@ -71,25 +72,16 @@
                     (lib/window (lib/sum (lib/count))
                                 {:partition-by []}))))
 
-(defn- resolve-dimension-column
-  "Convert `a-ref` to MBQL 5, then find the matching column in `columns`.
-
-  Skips the conversion for already-MBQL-5 refs used in tests."
-  [actors-query a-ref columns]
-  (let [mbql5 (cond->> a-ref
-                (not (lib.util/ref-clause? a-ref)) (lib.convert/legacy-ref->mbql5 actors-query -1))]
-    (or (lib.equality/find-matching-column mbql5 columns)
-        (throw (ex-info "A drill names a column the analysis doesn't have" {:column-ref a-ref})))))
-
 (defn- filter-to-cell
   "Filters the last stage of `actors-query`, which has a row per actor, to the actors in the clicked cell. Throws when
-  a dimension's `:column-ref` doesn't resolve to a column in the stage."
+  a dimension's `:column` isn't the key of a column the stage returns."
   [actors-query dimensions]
-  (let [columns (lib/filterable-columns actors-query)]
-    (reduce (fn [query {:keys [column-ref value]}]
-              (lib/filter query (lib/= (resolve-dimension-column actors-query column-ref columns) value)))
-            actors-query
-            dimensions)))
+  (reduce (fn [query {column-key :column, :keys [value]}]
+            (let [col (or (column/column-with-unique-key query column-key)
+                          (throw (ex-info "A drill names a column the analysis doesn't have" {:column column-key})))]
+              (lib/filter query (lib/= col value))))
+          actors-query
+          dimensions))
 
 (defn- project-visible-columns
   "Project the stage's visible columns, dropping each implicit-join target that an FK on the stage already carries."
@@ -134,8 +126,3 @@
             [periods-col] (filter #(= "periods" (:lib/original-name %))
                                   (lib/breakoutable-columns query -1))]
         (lib/breakout query periods-col)))))
-
-(defn raw->mbql
-  "Convert an analysis-state which contains a raw base query."
-  [metadata-provider analysis-state]
-  (->mbql (update analysis-state :base-query (partial lib/query metadata-provider))))

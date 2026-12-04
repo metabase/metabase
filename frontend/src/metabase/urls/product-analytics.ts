@@ -1,4 +1,4 @@
-import type { ProductAnalyticsKind, TableId } from "metabase-types/api";
+import type { CardId, ProductAnalyticsKind, TableId } from "metabase-types/api";
 
 export function newProductAnalysis(
   kind: ProductAnalyticsKind,
@@ -9,4 +9,8 @@ export function newProductAnalysis(
     params.set("table", String(tableId));
   }
   return `/product-analysis/new?${params.toString()}`;
+}
+
+export function productAnalysis(cardId: CardId): string {
+  return `/product-analysis/${cardId}`;
 }

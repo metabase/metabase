@@ -1,3 +1,4 @@
+import { color } from "metabase/ui/colors";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
@@ -5,6 +6,12 @@ import type { RowValue } from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "../base-query";
+import {
+  ORDERS_EVENT_TABLE,
+  getColumnUniqueKey,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 
 import { HABIT_CONFIG } from "./habit";
 import type { HabitSettings } from "./types";
@@ -15,9 +22,13 @@ const SETTINGS: HabitSettings = {
   counting: "person",
   granularity: "day",
   drill: null,
+  "display.settings": {},
+  "display.colors": {},
   "habit.active": null,
   "habit.values": "count",
 };
+
+const PICKED_COLOR = "#EF8C8C";
 
 const PEOPLE_KEY = getColumnKey({ name: "people" });
 
@@ -40,25 +51,56 @@ describe("HABIT_CONFIG.getVizSettings", () => {
       number_style: "percent",
     });
   });
+
+  it("shows people in the shared color, which follows the palette", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings(SETTINGS);
+
+    expect(vizSettings.series_settings?.people).toEqual({
+      title: "People",
+      color: color("accent0"),
+      color_name: "accent0",
+    });
+  });
+
+  it("shows people in the picked color", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings({
+      ...SETTINGS,
+      "display.colors": { series: PICKED_COLOR },
+    });
+
+    expect(vizSettings.series_settings?.people).toEqual({
+      title: "People",
+      color: PICKED_COLOR,
+    });
+  });
 });
 
-const getPeriodsDrill = (value: RowValue): Lib.AnalysisDrill => ({
-  type: "actors",
-  dimensions: [
-    {
-      column_ref: ["field", "periods", { "base-type": "type/Integer" }],
-      value,
-    },
-  ],
+describe("HABIT_CONFIG.getColorSlots", () => {
+  it("offers the chart's one color, which starts as the shared color", () => {
+    expect(HABIT_CONFIG.getColorSlots(SETTINGS)).toEqual([
+      { key: "series", label: "Color", color: color("accent0") },
+    ]);
+  });
+
+  it("gives the picked color", () => {
+    expect(
+      HABIT_CONFIG.getColorSlots({
+        ...SETTINGS,
+        "display.colors": { series: PICKED_COLOR },
+      }),
+    ).toEqual([{ key: "series", label: "Color", color: PICKED_COLOR }]);
+  });
 });
 
-const PEOPLE_DRILL: Lib.AnalysisDrill = {
+const HABIT_QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
+
+const getPeriodsDrill = (value: RowValue) => getHabitDrill(HABIT_QUERY, value);
+
+const TWO_DIMENSION_DRILL: Lib.AnalysisDrill = {
   type: "actors",
   dimensions: [
-    {
-      column_ref: ["field", "people", { "base-type": "type/Integer" }],
-      value: 6,
-    },
+    ...getPeriodsDrill(6).dimensions,
+    { column: getColumnUniqueKey(HABIT_QUERY, "people"), value: 120 },
   ],
 };
 
@@ -70,7 +112,7 @@ describe("HABIT_CONFIG.isDrillValid", () => {
   it.each([
     ["no number of periods", getPeriodsDrill(null)],
     ["periods that aren't a number", getPeriodsDrill("6")],
-    ["no periods column", PEOPLE_DRILL],
+    ["more than the number of periods", TWO_DIMENSION_DRILL],
   ])("rejects a drill with %s", (_description, drill) => {
     expect(HABIT_CONFIG.isDrillValid(drill)).toBe(false);
   });
@@ -98,6 +140,8 @@ describe("HABIT_CONFIG.describeDrill", () => {
     expect(() =>
       HABIT_CONFIG.describeDrill(SETTINGS, getPeriodsDrill(null)),
     ).toThrow();
-    expect(() => HABIT_CONFIG.describeDrill(SETTINGS, PEOPLE_DRILL)).toThrow();
+    expect(() =>
+      HABIT_CONFIG.describeDrill(SETTINGS, TWO_DIMENSION_DRILL),
+    ).toThrow();
   });
 });

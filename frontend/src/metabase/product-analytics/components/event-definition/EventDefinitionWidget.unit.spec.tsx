@@ -6,7 +6,7 @@ import { renderWithProviders, screen } from "__support__/ui";
 import { selectMetadataProvider } from "metabase/metadata-store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import type { TestFilterSpec } from "metabase-types/api";
+import type { ProductAnalysisEvent, TestFilterSpec } from "metabase-types/api";
 import {
   ORDERS_ID,
   createSampleDatabase,
@@ -14,7 +14,6 @@ import {
 
 import { getTableQuery } from "../../base-query";
 import {
-  type JsEventDefinition,
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "../../event-definition";
@@ -38,7 +37,7 @@ const TOTAL_ABOVE_100: TestFilterSpec = {
   ],
 };
 
-const createStoredEvent = (name: string | null): JsEventDefinition =>
+const createStoredEvent = (name: string | null): ProductAnalysisEvent =>
   toJsEventDefinition(
     getQueryEventDefinition(
       Lib.createTestQuery(PROVIDER, {
@@ -54,12 +53,12 @@ const createStoredEvent = (name: string | null): JsEventDefinition =>
   );
 
 type SetupOpts = {
-  value: JsEventDefinition | null;
+  value: ProductAnalysisEvent | null;
 };
 
 const setup = ({ value }: SetupOpts) => {
-  const onChange = jest.fn<void, [JsEventDefinition | null]>();
-  const renderWidget = (value: JsEventDefinition | null) => (
+  const onChange = jest.fn<void, [ProductAnalysisEvent | null]>();
+  const renderWidget = (value: ProductAnalysisEvent | null) => (
     <EventDefinitionWidget
       id="habit.active"
       value={value}
@@ -72,7 +71,7 @@ const setup = ({ value }: SetupOpts) => {
     storeInitialState: STATE,
   });
   const getNextValue = () => checkNotNull(onChange.mock.lastCall)[0];
-  const setValue = (newValue: JsEventDefinition | null) =>
+  const setValue = (newValue: ProductAnalysisEvent | null) =>
     rerender(renderWidget(newValue));
   return { onChange, getNextValue, setValue };
 };

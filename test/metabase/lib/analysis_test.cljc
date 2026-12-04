@@ -132,12 +132,11 @@
                       :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
                       :habit.values      :count
                       :granularity       :day}
-        ;; FE-side pattern: compile the chart, take the clicked column's ref from its returned columns.
         result-cols  (m/index-by :name (lib/returned-columns (analysis/->mbql analysis)))
-        periods-ref  (lib/ref (result-cols "periods"))
+        periods-key  (column/column-unique-key (result-cols "periods"))
         drill        (fn [dimensions] (assoc analysis :drill {:type :actors, :dimensions dimensions}))]
     (testing "an actors drill lists the people active on that many periods, instead of counting them"
-      (let [query (analysis/->mbql (drill [{:column-ref periods-ref, :value 6}]))]
+      (let [query (analysis/->mbql (drill [{:column periods-key, :value 6}]))]
         (is (=? {:stages [{:aggregation [[:distinct {:name "periods"} some?]]}
                           {:aggregation (symbol "nil #_\"key is not present.\"")
                            :breakout    (symbol "nil #_\"key is not present.\"")
@@ -150,23 +149,20 @@
                   "ADDRESS" "EMAIL" "PASSWORD" "NAME" "CITY" "LONGITUDE" "STATE"
                   "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT"]
                  (map :name (lib/returned-columns query)))))))
-    (testing "the drill can come in as JSON, with a legacy ref — the shape `DatasetColumn.field_ref` has on the FE"
+    (testing "the drill can come in as JSON"
       ;; Like `to-js-filter-clause`, then a JSON round trip.
       (let [->json (fn [x] (walk/postwalk #(cond-> % (keyword? %) u/qualified-name) x))
-            state  (-> analysis
+            state  (-> (drill [{:column periods-key, :value 6}])
                        (dissoc :base-query)
-                       (assoc :drill {:type :actors
-                                      :dimensions [{:column-ref [:field "periods" {:base-type :type/Integer}]
-                                                    :value 6}]})
                        ->json
                        (assoc "base_query" base))]
         (is (=? {:stages [{} {:filters [[:= {} [:field {} "periods"] 6]]}]}
                 (analysis/->mbql (lib.normalize/normalize ::analysis/analysis-state state))))))
-    (testing "a drill whose column-ref doesn't resolve in the analysis"
+    (testing "a drill whose column isn't one the actors have"
       ;; "people" only exists in the chart's final stage, not in the actors-query's.
-      (let [people-ref (lib/ref (result-cols "people"))]
+      (let [people-key (column/column-unique-key (result-cols "people"))]
         (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"names a column the analysis doesn't have"
-                              (analysis/->mbql (drill [{:column-ref people-ref, :value 6}]))))))
+                              (analysis/->mbql (drill [{:column people-key, :value 6}]))))))
     (testing "an unknown drill type"
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"unsupported drill type"
                             (analysis/->mbql (assoc analysis :drill {:type :unknown, :dimensions []})))))))

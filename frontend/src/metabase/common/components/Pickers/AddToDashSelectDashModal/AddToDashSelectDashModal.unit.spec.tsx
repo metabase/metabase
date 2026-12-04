@@ -354,6 +354,19 @@ describe("AddToDashSelectDashModal", () => {
     jest.restoreAllMocks();
   });
 
+  it.each([
+    { type: "question", title: "Add this question to a dashboard" },
+    { type: "model", title: "Add this model to a dashboard" },
+    { type: "metric", title: "Add this metric to a dashboard" },
+    { type: "product-analysis", title: "Add this analysis to a dashboard" },
+  ] as const)("should title the modal for a $type", async ({ type, title }) => {
+    await setup({ card: { ...CARD_IN_ROOT_COLLECTION, type } });
+
+    expect(
+      await screen.findByRole("heading", { name: title }),
+    ).toBeInTheDocument();
+  });
+
   it("should show the modal while loading", async () => {
     await setup({
       waitForContent: false,

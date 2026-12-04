@@ -1,34 +1,20 @@
-import type * as Lib from "metabase-lib";
-import type { FieldReference } from "metabase-types/api";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockColumn } from "metabase-types/api/mocks";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
+
+import { getTableQuery } from "../base-query";
+import {
+  ORDERS_EVENT_TABLE,
+  getColumnUniqueKey,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 
 import { getClickedDrill, isAnalysisDrill } from "./drill";
 
-const PERIODS_REF: FieldReference = [
-  "field",
-  "periods",
-  { "base-type": "type/Integer" },
-];
-const COHORT_REF: FieldReference = [
-  "field",
-  "cohort",
-  { "base-type": "type/Date" },
-];
-const BROWSER_REF: FieldReference = [
-  "field",
-  "browser",
-  { "base-type": "type/Text" },
-];
-const CONVERTED_REF: FieldReference = [
-  "field",
-  "converted",
-  { "base-type": "type/Boolean" },
-];
-
-const DRILL: Lib.AnalysisDrill = {
-  type: "actors",
-  dimensions: [{ column_ref: PERIODS_REF, value: 6 }],
-};
+const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
+const HABIT_QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
+const DRILL = getHabitDrill(HABIT_QUERY, 6);
 
 describe("isAnalysisDrill", () => {
   it.each([
@@ -36,9 +22,12 @@ describe("isAnalysisDrill", () => {
     {
       type: "actors",
       dimensions: [
-        { column_ref: COHORT_REF, value: "2026-10-05" },
-        { column_ref: BROWSER_REF, value: null },
-        { column_ref: CONVERTED_REF, value: true },
+        {
+          column: getColumnUniqueKey(TABLE_QUERY, "CREATED_AT"),
+          value: "2026-10-05",
+        },
+        { column: getColumnUniqueKey(TABLE_QUERY, "USER_ID"), value: null },
+        { column: getColumnUniqueKey(TABLE_QUERY, "TOTAL"), value: 12.5 },
       ],
     },
   ])("accepts a drill the planner can read", (value) => {
@@ -50,47 +39,51 @@ describe("isAnalysisDrill", () => {
     "actors",
     { ...DRILL, type: "unknown" },
     { ...DRILL, dimensions: [] },
-    { ...DRILL, dimensions: [{ column_ref: null, value: 6 }] },
-    { ...DRILL, dimensions: [{ column_ref: PERIODS_REF }] },
+    { ...DRILL, dimensions: [{ column: null, value: 6 }] },
+    { ...DRILL, dimensions: [{ column: "periods", value: 6 }] },
+    {
+      ...DRILL,
+      dimensions: [{ column: ["field", "periods", null], value: 6 }],
+    },
+    { ...DRILL, dimensions: [{ column: DRILL.dimensions[0].column }] },
   ])("rejects %j", (value) => {
     expect(isAnalysisDrill(value)).toBe(false);
   });
 });
 
 describe("getClickedDrill", () => {
-  it("drills to the clicked cell's values, by column ref", () => {
+  it("drills to the clicked cell's values, naming each column by its key in the query", () => {
     expect(
-      getClickedDrill({
+      getClickedDrill(HABIT_QUERY, {
         column: createMockColumn({ name: "people" }),
         value: 120,
         dimensions: [
-          {
-            column: createMockColumn({
-              name: "periods",
-              field_ref: PERIODS_REF,
-            }),
-            value: 6,
-          },
+          { column: createMockColumn({ name: "periods" }), value: 6 },
         ],
       }),
-    ).toEqual(DRILL);
+    ).toEqual({
+      type: "actors",
+      dimensions: [
+        { column: getColumnUniqueKey(HABIT_QUERY, "periods"), value: 6 },
+      ],
+    });
   });
 
   it("doesn't drill from a click without a cell's values", () => {
     expect(
-      getClickedDrill({
+      getClickedDrill(HABIT_QUERY, {
         column: createMockColumn({ name: "people" }),
         value: 120,
       }),
     ).toBeNull();
-    expect(getClickedDrill({ dimensions: [] })).toBeNull();
+    expect(getClickedDrill(HABIT_QUERY, { dimensions: [] })).toBeNull();
   });
 
-  it("doesn't drill from a click whose column has no field_ref", () => {
+  it("doesn't drill from a click on a column the query doesn't return", () => {
     expect(
-      getClickedDrill({
+      getClickedDrill(HABIT_QUERY, {
         dimensions: [
-          { column: createMockColumn({ name: "periods" }), value: 6 },
+          { column: createMockColumn({ name: "browser" }), value: "Firefox" },
         ],
       }),
     ).toBeNull();
