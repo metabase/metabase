@@ -59,4 +59,29 @@ describe("scenarios > embedding-sdk > analytics > performance", () => {
       },
     });
   });
+
+  it("sends the init request marks with the monolithic bundle", () => {
+    mountSdkContent(<StaticQuestion questionId={ORDERS_QUESTION_ID} />, {
+      sdkProviderProps: { useLegacyMonolithicBundle: true },
+    });
+    getSdkRoot().findByTestId("visualization-root").should("be.visible");
+
+    H.expectMetaplowEvent({
+      name: "embedding_sdk_first_component_performance",
+      data: {
+        result: "success",
+        bundle_mode: "monolithic",
+        sso_discovery_start: isNumber,
+        sso_discovery_end: isNumber,
+        jwt_acquisition_start: isNumber,
+        jwt_acquisition_end: isNumber,
+        jwt_exchange_start: isNumber,
+        jwt_exchange_end: isNumber,
+        current_user_start: isNumber,
+        current_user_end: isNumber,
+        session_properties_start: isNumber,
+        session_properties_end: isNumber,
+      },
+    });
+  });
 });
