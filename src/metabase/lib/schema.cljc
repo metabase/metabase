@@ -851,6 +851,7 @@
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
+   [:breakout {:optional true} ::breakout]
    [:habit.active {:optional true} [:maybe [:map
                                             [:name :string]
                                             [:conditions [:sequential {:min 1}

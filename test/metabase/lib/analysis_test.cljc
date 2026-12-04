@@ -17,6 +17,20 @@
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 
+(defn- orders-query []
+  (lib/query meta/metadata-provider (lib.metadata/table meta/metadata-provider
+                                                        (meta/id :orders))))
+
+(defn- make-analysis []
+  (let [base (orders-query)
+        columns (m/index-by :name (lib/returned-columns base))]
+    {:kind :habit
+     :base-query base
+     :columns.person (column/column-unique-key (columns "USER_ID"))
+     :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+     :habit.values :count
+     :granularity :day}))
+
 (deftest ^:parallel basic-habit-test
   (let [mp meta/metadata-provider
         table (lib.metadata/table mp (meta/id :orders))
@@ -61,9 +75,6 @@
                 (-> (analysis/->mbql analysis)
                     :stages
                     second)))))))
-
-(defn- orders-query []
-  (lib/query meta/metadata-provider (lib.metadata/table meta/metadata-provider (meta/id :orders))))
 
 (defn- filterable-column [query column-name]
   (m/find-first #(= column-name (:name %)) (lib/filterable-columns query)))
@@ -166,3 +177,23 @@
     (testing "an unknown drill type"
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"unsupported drill type"
                             (analysis/->mbql (assoc analysis :drill {:type :unknown, :dimensions []})))))))
+
+(deftest ^:parallel breakouts-test
+  (let [analysis (make-analysis)
+        columns (m/index-by :name (lib/returned-columns (:base-query analysis)))
+        analysis (assoc analysis :breakout (lib/ref (columns "DISCOUNT")))
+        [stage0 stage1 stage2] (:stages (analysis/->mbql analysis))]
+    (testing "window in stage 0"
+      (is (=? [:window {:lib/expression-name "breakout"}
+               [:first-value {} [:field {} (:id (columns "DISCOUNT"))]]
+               {:partition-by [[:field {} (:id (columns "USER_ID"))]]
+                :order-by [[[:not-null {} [:field {}
+                                           (:id (columns "DISCOUNT"))]] :asc]
+                           [[:field {} (:id (columns "CREATED_AT"))] :asc]]}]
+              (-> stage0 :expressions first))))
+    (testing "breakouts in stage 1"
+      (is (=? [:field {} "breakout"]
+              (-> stage1 :breakout second))))
+    (testing "breakouts in stage 2"
+      (is (=? [:field {} "breakout"]
+              (-> stage2 :breakout second))))))
