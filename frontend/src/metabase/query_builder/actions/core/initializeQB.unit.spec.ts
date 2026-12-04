@@ -473,18 +473,48 @@ describe("QB Actions > initializeQB", () => {
       expect(runQuestionQuerySpy).not.toHaveBeenCalled();
     });
 
+    function setupWithAnalysis(card: UnsavedCard) {
+      fetchMock.get(`path:/api/card/${analysisCard.id}`, analysisCard);
+      jest
+        .spyOn(cardActions, "loadCard")
+        .mockReturnValueOnce(Promise.resolve(analysisCard));
+      return setup({ card });
+    }
+
     it("opens an ad-hoc question based on an analysis", async () => {
       const navigateSpy = jest.spyOn(router, "navigate");
-      const adHocCard = createAdHocCard({
+      const adHocCard = createAdHocNativeCard({
         original_card_id: analysisCard.id,
       });
 
-      const { result } = await setup({ card: adHocCard });
+      const { result } = await setupWithAnalysis(adHocCard);
 
       expect(navigateSpy).not.toHaveBeenCalled();
+      expect(result.originalCard).toEqual(analysisCard);
       expect(result.card).toEqual(
-        expect.objectContaining({ original_card_id: 7 }),
+        expect.objectContaining({
+          original_card_id: analysisCard.id,
+          dataset_query: adHocCard.dataset_query,
+        }),
       );
+    });
+
+    it("redirects an ad-hoc question with its analysis's query to the analysis page", async () => {
+      const navigateSpy = jest.spyOn(router, "navigate");
+      const adHocCard = createAdHocCard({
+        original_card_id: analysisCard.id,
+        dataset_query: analysisCard.dataset_query,
+        display: analysisCard.display,
+        visualization_settings: analysisCard.visualization_settings,
+      });
+
+      const { result } = await setupWithAnalysis(adHocCard);
+
+      expect(navigateSpy).toHaveBeenCalledWith(
+        "/product-analysis/7-weekly-habit",
+        { replace: true },
+      );
+      expect(result).toBeNull();
     });
   });
 

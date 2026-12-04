@@ -575,10 +575,25 @@ describe("AppBar product analysis breadcrumbs", () => {
       isCardInQueryBuilder: false,
       withKBar: true,
       initialRoute: "/product-analysis/7-weekly-habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
     });
 
     expect(
       await within(getAppBar()).findByText(FOO_COLLECTION.name),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the root collection of an analysis in it", async () => {
+    setup({
+      card: { ...ANALYSIS_IN_COLLECTION, collection_id: null },
+      isCardInQueryBuilder: false,
+      withKBar: true,
+      initialRoute: "/product-analysis/7-weekly-habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+    });
+
+    expect(
+      await within(getAppBar()).findByRole("link", { name: /Our analytics/ }),
     ).toBeInTheDocument();
   });
 
@@ -588,6 +603,7 @@ describe("AppBar product analysis breadcrumbs", () => {
       isCardInQueryBuilder: false,
       withKBar: true,
       initialRoute: "/product-analysis/7-weekly-habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
     });
 
     expect(
@@ -603,11 +619,12 @@ describe("AppBar product analysis breadcrumbs", () => {
       isCardInQueryBuilder: false,
       withKBar: true,
       initialRoute: "/product-analysis/new?kind=habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
     });
 
     expect(await screen.findByTestId("app-bar")).toBeInTheDocument();
     expect(
-      within(getAppBar()).queryByText(FOO_COLLECTION.name),
+      within(getAppBar()).queryByText(/Our analytics/),
     ).not.toBeInTheDocument();
   });
 });
