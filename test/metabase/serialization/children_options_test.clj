@@ -46,7 +46,9 @@
    :copy     [:entity_id :kind]
    :skip     []
    :children {:parts {:model :model/SerdesTestPart :when (comp #{:with-parts} :kind)}}
-   :insert!  (insert-rows! :model/SerdesTestParent)})
+   :insert!  (insert-rows! :model/SerdesTestParent)
+   :update!  identity
+   :delete!  (delete-rows! :model/SerdesTestParent)})
 
 (defmethod serialization/spec :model/SerdesTestPart [_]
   {:schema    [:map {:closed true}
@@ -57,6 +59,7 @@
    :transform {:parent_id serialization/import-only-transform}
    :parent    {:model :model/SerdesTestParent :key :parent_id}
    :insert!   (insert-rows! :model/SerdesTestPart)
+   :update!   identity
    :delete!   (delete-rows! :model/SerdesTestPart)})
 
 (defn- peer-dependencies
@@ -77,7 +80,8 @@
                                            :omit-empty? true}}
    :import-dependencies peer-dependencies
    :insert!             (insert-rows! :model/SerdesTestApp)
-   :update!             identity})
+   :update!             identity
+   :delete!             (delete-rows! :model/SerdesTestApp)})
 
 (defmethod serialization/spec :model/SerdesTestAllowedAction [_]
   {:schema    [:map {:closed true}
@@ -89,6 +93,7 @@
    :transform {:app_id serialization/import-only-transform}
    :parent    {:model :model/SerdesTestApp :key :app_id :order :action_entity_id}
    :insert!   (insert-rows! :model/SerdesTestAllowedAction)
+   :update!   identity
    :delete!   (delete-rows! :model/SerdesTestAllowedAction)})
 
 (defn- rows-store
@@ -115,10 +120,11 @@
 
 (deftest ^:parallel children-map-form-matches-spec-schema-test
   (testing "a child is its model, or a map of its model and its options"
-    (is (mr/validate ::serialization.spec/spec (serialization/spec :model/SerdesTestParent)))
-    (is (mr/validate ::serialization.spec/spec {:schema :any :children {:parts :model/SerdesTestPart}}))
-    (is (not (mr/validate ::serialization.spec/spec {:schema   :any
-                                                     :children {:parts {:model :model/SerdesTestPart :if odd?}}})))))
+    (let [writes {:insert! identity :update! identity :delete! identity}]
+      (is (mr/validate ::serialization.spec/spec (serialization/spec :model/SerdesTestParent)))
+      (is (mr/validate ::serialization.spec/spec (assoc writes :schema :any :children {:parts :model/SerdesTestPart})))
+      (is (not (mr/validate ::serialization.spec/spec
+                            (assoc writes :schema :any :children {:parts {:model :model/SerdesTestPart :if odd?}})))))))
 
 (deftest ^:parallel when-false-omits-key-test
   (testing "a parent row the :when of a child refuses exports without the child's key, whether it has children or not"
