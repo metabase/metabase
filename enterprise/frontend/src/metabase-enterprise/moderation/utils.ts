@@ -17,5 +17,9 @@ export const getVerifyCardTitle = (card: Card): string => {
     return t`Verify this metric`;
   }
 
+  if (type === "product-analysis") {
+    return t`Verify this analysis`;
+  }
+
   throw new Error(`Unknown question.type(): ${type}`);
 };
