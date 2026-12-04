@@ -1,6 +1,7 @@
 const {
   CI_THROTTLED_CHECK_NAME,
   DEFAULT_THROTTLE_N,
+  applyMasterThrottle,
   crossedMultiple,
   decideThrottle,
   parseThrottleN,
@@ -44,6 +45,70 @@ describe("parseThrottleN", () => {
     ).toBeNull();
     expect(parseThrottleN('{"master": 3}', "release-x.54.x")).toBeNull();
     expect(parseThrottleN("3", "release-x.54.x")).toBeNull();
+  });
+});
+
+describe("applyMasterThrottle", () => {
+  const simulate = (dryRun, breakAt) => {
+    const fail = () => {
+      throw new Error(breakAt);
+    };
+    const github = {
+      graphql:
+        breakAt === "lookup"
+          ? fail
+          : async () => ({
+              repository: {
+                head: { history: { totalCount: 101 } },
+                before: { history: { totalCount: 100 } },
+              },
+            }),
+      rest: {
+        checks: {
+          create: jest.fn(breakAt === "marker" ? fail : async () => {}),
+        },
+        actions: { cancelWorkflowRun: jest.fn(fail) },
+      },
+    };
+    const core = { warning: jest.fn(), info: jest.fn(), setOutput: jest.fn() };
+    const result = applyMasterThrottle({
+      github,
+      core,
+      context: {
+        repo: { owner: "o", repo: "r" },
+        sha: "abc",
+        runId: 42,
+        eventName: "push",
+      },
+      env: {
+        CI_THROTTLE_CONFIG: "3",
+        CI_THROTTLE_DRY_RUN: String(dryRun),
+        BEFORE_SHA: "def",
+        REF_NAME: "master",
+        RUN_ATTEMPT: "1",
+      },
+    });
+    return { result, github, core };
+  };
+  it.each(["lookup", "marker"])(
+    "keeps normal CI on a dry-run %s error",
+    async (kind) => {
+      const { result, github, core } = simulate(true, kind);
+      await result;
+      expect(core.warning).toHaveBeenCalled();
+      expect(core.setOutput).not.toHaveBeenCalledWith(
+        "verdict",
+        "throttle-skip",
+      );
+      expect(github.rest.actions.cancelWorkflowRun).not.toHaveBeenCalled();
+    },
+  );
+  it("records the run ID and does not swallow a live cancellation error", async () => {
+    const { result, github } = simulate(false, "cancel");
+    await expect(result).rejects.toThrow("cancel");
+    expect(github.rest.checks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ external_id: "42", conclusion: "skipped" }),
+    );
   });
 });
 

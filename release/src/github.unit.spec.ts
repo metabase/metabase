@@ -1,6 +1,7 @@
+import { Octokit } from "@octokit/rest";
+
 import {
-  CI_THROTTLED_CHECK_NAME,
-  checksPassed,
+  getLatestGreenCommit,
   hasCommitBeenReleased,
   isCommitThrottled,
 } from "./github";
@@ -72,202 +73,205 @@ describe("hasCommitBeenReleased", () => {
   });
 });
 
-describe("checksPassed", () => {
-  const makeCheck = (
-    overrides: Partial<{
-      name: string;
-      status: string;
-      conclusion: string | null;
-      head_sha: string;
-    }> = {},
-  ) =>
-    ({
-      name: "be-tests",
-      status: "completed",
-      conclusion: "success",
-      head_sha: NEWER_1,
-      ...overrides,
-    }) as any;
+type Run = {
+  id: number;
+  run_attempt: number;
+  event: string;
+  head_branch: string;
+  head_sha: string;
+  status: string;
+  conclusion: string | null;
+};
+const master: Run = {
+  id: 42,
+  run_attempt: 2,
+  event: "push",
+  head_branch: "master",
+  head_sha: NEWER_1,
+  status: "completed",
+  conclusion: "success",
+};
 
-  it("accepts green checks with a neutral dry-run marker", () => {
-    const checks = Array.from({ length: 95 }, (_, i) =>
-      makeCheck({ name: `job-${i}` }),
-    );
-    expect(
-      checksPassed([
-        ...checks,
-        makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "neutral" }),
-      ]),
-    ).toBe(true);
-  });
-
-  it("rejects a throttled commit with fewer than 95 passing checks", () => {
-    const checks = [
-      makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }),
-      makeCheck({ name: "lint", conclusion: "success" }),
-      makeCheck({ name: "cljs", conclusion: "success" }),
-    ];
-    expect(checksPassed(checks)).toBe(false);
-  });
-
-  it("rejects a throttled commit even if 95+ skipped checks exist", () => {
-    const checks = [
-      makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }),
-      ...Array.from({ length: 100 }, (_, i) =>
-        makeCheck({ name: `job-${i}`, conclusion: "skipped" }),
-      ),
-    ];
-    expect(checksPassed(checks)).toBe(false);
-  });
-
-  it("accepts a previously throttled commit after manual rerun passes 95+ checks", () => {
-    const checks = [
-      makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }),
-      ...Array.from({ length: 96 }, (_, i) =>
-        makeCheck({ name: `job-${i}`, conclusion: "success" }),
-      ),
-    ];
-    expect(checksPassed(checks)).toBe(true);
-  });
-});
-
-describe("isCommitThrottled", () => {
-  const build = ({
-    checks = [],
-    runs = [],
-  }: {
-    checks?: Array<{
-      name: string;
-      conclusion: string | null;
-      status?: string;
-    }>;
-    runs?: Array<{
-      name: string;
-      run_attempt: number;
-      status: string;
-      conclusion: string | null;
-    }>;
-  }) => ({
-    paginate: jest.fn().mockResolvedValue(checks),
-    rest: {
-      checks: { listForRef: jest.fn() },
-      actions: {
-        listWorkflowRunsForRepo: jest
-          .fn()
-          .mockResolvedValue({ data: { workflow_runs: runs } }),
+function releaseClient({
+  marker = "skipped",
+  runs = [master],
+  testStep,
+  greenChecks = 95,
+  externalId = "42",
+}: {
+  marker?: string | null;
+  runs?: Run[];
+  testStep?: string;
+  greenChecks?: number;
+  externalId?: string | null;
+} = {}) {
+  const checks = Array.from({ length: greenChecks }, (_, i) => ({
+    name: `check-${i}`,
+    head_sha: NEWER_1,
+    conclusion: "success",
+    status: "completed",
+  }));
+  const github = new Octokit({
+    request: {
+      fetch: async (input: string | URL | Request) => {
+        const url = new URL(
+          typeof input === "string" || input instanceof URL ? input : input.url,
+        );
+        let body: unknown;
+        if (url.pathname.endsWith("/check-runs")) {
+          body = {
+            total_count: checks.length + Number(marker !== null),
+            check_runs:
+              marker === null
+                ? checks
+                : [
+                    ...checks,
+                    {
+                      name: "CI Throttled",
+                      head_sha: NEWER_1,
+                      external_id: externalId,
+                      conclusion: marker,
+                      status: "completed",
+                    },
+                  ],
+          };
+        } else if (url.pathname.includes("/compare/")) {
+          body = { commits: [{ sha: NEWER_1 }] };
+        } else if (url.pathname.endsWith("/jobs")) {
+          expect(url.pathname).toContain("/runs/42/attempts/2/jobs");
+          body = {
+            total_count: 2,
+            jobs: [
+              {
+                name: "driver-tests / gate / Detect changed files",
+                steps: [
+                  { name: "Test which files changed", conclusion: "success" },
+                ],
+              },
+              {
+                name: "frontend-tests / fe-tests-unit (1)",
+                steps: [
+                  { name: "Prepare environment", conclusion: "failure" },
+                  {
+                    name: "Run frontend unit tests",
+                    conclusion:
+                      testStep ??
+                      (runs[0]?.conclusion === "success"
+                        ? "success"
+                        : "skipped"),
+                  },
+                ],
+              },
+            ],
+          };
+        } else if (
+          url.pathname.endsWith("/actions/workflows/run-tests.yml/runs")
+        ) {
+          expect(url.searchParams.get("head_sha")).toBe(NEWER_1);
+          expect(url.searchParams.get("event")).toBe("push");
+          expect(url.searchParams.get("branch")).toBe("master");
+          const matching = runs.filter(
+            (r) =>
+              r.event === "push" &&
+              r.head_branch === "master" &&
+              r.head_sha === NEWER_1,
+          );
+          body = { total_count: matching.length, workflow_runs: matching };
+        } else {
+          throw new Error(`Unexpected GitHub request: ${url}`);
+        }
+        return Response.json(body);
       },
     },
   });
+  const args = { owner: "metabase", repo: "metabase", github };
+  return {
+    tag: () => isCommitThrottled({ ...args, ref: NEWER_1 }),
+    green: () => getLatestGreenCommit({ ...args, branch: "release-x.61.x" }),
+  };
+}
 
-  it.each(["cancelled", "failure"])(
-    "keeps a throttled commit blocked when attempt 1 ends in %s",
-    async (conclusion) => {
-      const github = build({
-        checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
-        runs: [
-          {
-            name: "Run tests",
-            run_attempt: 1,
-            status: "completed",
-            conclusion,
-          },
-        ],
-      });
-      const result = await isCommitThrottled({
-        github: github as any,
-        owner: "metabase",
-        repo: "metabase",
-        ref: NEWER_1,
-      });
-      expect(result.throttled).toBe(true);
+describe("release eligibility for throttled commits", () => {
+  it.each(["neutral", null])(
+    "ignores the %s marker for ordinary green commits",
+    async (marker) => {
+      const client = releaseClient({ marker, runs: [] });
+      expect((await client.tag()).throttled).toBe(false);
+      expect(await client.green()).toBe(NEWER_1);
     },
   );
 
-  it("returns throttled=false when no Run tests workflow run exists and no CI Throttled check is present (e.g. expired runs)", async () => {
-    const github = build({ checks: [], runs: [] });
-    const result = await isCommitThrottled({
-      github: github as any,
-      owner: "metabase",
-      repo: "metabase",
-      ref: NEWER_1,
-    });
-    expect(result.throttled).toBe(false);
+  it.each([
+    { reason: "missing run", runs: [] },
+    {
+      reason: "attempt 1 failure",
+      runs: [{ ...master, run_attempt: 1, conclusion: "failure" }],
+    },
+    {
+      reason: "attempt 1 cancellation",
+      runs: [{ ...master, run_attempt: 1, conclusion: "cancelled" }],
+    },
+    {
+      reason: "in-progress retry",
+      runs: [{ ...master, status: "in_progress", conclusion: null }],
+    },
+    {
+      reason: "cancelled retry",
+      runs: [{ ...master, conclusion: "cancelled" }],
+    },
+    {
+      reason: "startup failure",
+      runs: [{ ...master, conclusion: "startup_failure" }],
+    },
+    { reason: "failed setup", runs: [{ ...master, conclusion: "failure" }] },
+    { reason: "PR retry", runs: [{ ...master, event: "pull_request" }] },
+    {
+      reason: "release branch retry",
+      runs: [{ ...master, head_branch: "release-x.61.x" }],
+    },
+    {
+      reason: "different master push at the same SHA",
+      runs: [{ ...master, id: 41 }],
+    },
+  ])(
+    "does not tag or automatically select a commit with $reason",
+    async ({ runs }) => {
+      const client = releaseClient({ runs });
+      expect((await client.tag()).throttled).toBe(true);
+      expect(await client.green()).toBeNull();
+    },
+  );
+
+  it("does not treat a green retry with only skipped test steps as tested", async () => {
+    const client = releaseClient({ testStep: "skipped" });
+    expect((await client.tag()).throttled).toBe(true);
+    expect(await client.green()).toBeNull();
   });
 
-  it("returns throttled=true when CI Throttled check is present and no Run tests run exists", async () => {
-    const github = build({
-      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
-      runs: [],
+  it("allows the failed-test override, but not automatic green selection", async () => {
+    const client = releaseClient({
+      runs: [{ ...master, conclusion: "failure" }],
+      testStep: "failure",
     });
-    const result = await isCommitThrottled({
-      github: github as any,
-      owner: "metabase",
-      repo: "metabase",
-      ref: NEWER_1,
-    });
-    expect(result.throttled).toBe(true);
+    expect((await client.tag()).throttled).toBe(false);
+    expect(await client.green()).toBeNull();
   });
 
-  it("returns throttled=true when a manual rerun (attempt 2) is still in progress", async () => {
-    const github = build({
-      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
-      runs: [
-        {
-          name: "Run tests",
-          run_attempt: 2,
-          status: "in_progress",
-          conclusion: null,
-        },
-      ],
-    });
-    const result = await isCommitThrottled({
-      github: github as any,
-      owner: "metabase",
-      repo: "metabase",
-      ref: NEWER_1,
-    });
-    expect(result.throttled).toBe(true);
+  it("allows a successful master retry and still checks the other checks", async () => {
+    const client = releaseClient();
+    expect((await client.tag()).throttled).toBe(false);
+    expect(await client.green()).toBe(NEWER_1);
+    expect(await releaseClient({ greenChecks: 2 }).green()).toBeNull();
   });
 
-  it("returns throttled=true when a manual rerun (attempt 2) was cancelled", async () => {
-    const github = build({
-      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
-      runs: [
-        {
-          name: "Run tests",
-          run_attempt: 2,
-          status: "completed",
-          conclusion: "cancelled",
-        },
-      ],
+  it("never guesses between two pushes for a legacy marker without a run ID", async () => {
+    const client = releaseClient({
+      externalId: null,
+      runs: [master, { ...master, id: 43 }],
     });
-    const result = await isCommitThrottled({
-      github: github as any,
-      owner: "metabase",
-      repo: "metabase",
-      ref: NEWER_1,
-    });
-    expect(result.throttled).toBe(true);
-  });
-
-  it("returns throttled=false after a manual rerun completes (even with a flaky failure)", async () => {
-    const github = build({
-      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
-      runs: [
-        {
-          name: "Run tests",
-          run_attempt: 2,
-          status: "completed",
-          conclusion: "failure",
-        },
-      ],
-    });
-    const result = await isCommitThrottled({
-      github: github as any,
-      owner: "metabase",
-      repo: "metabase",
-      ref: NEWER_1,
-    });
-    expect(result.throttled).toBe(false);
+    expect((await client.tag()).throttled).toBe(true);
+    expect((await releaseClient({ externalId: null }).tag()).throttled).toBe(
+      false,
+    );
   });
 });
