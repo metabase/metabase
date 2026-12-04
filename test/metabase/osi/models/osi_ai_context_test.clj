@@ -111,20 +111,36 @@
     (is (mr/validate ::osi.schema/osi-ai-context.update {:entity_type "table"}))))
 
 (deftest import-requests-targeted-reconcile-test
-  (testing "an import of a new OsiAiContext nudges the reconcile of its entity once"
-    (mt/with-premium-features #{:serialization}
-      (mt/with-model-cleanup [:model/OsiAiContext]
-        (let [nudges   (atom [])
-              [entity] (serialization/export-batch :model/OsiAiContext
-                                                   [(t2/instance :model/OsiAiContext
-                                                                 {:entity_type     "table"
-                                                                  :entity_local_id (mt/id :checkins)
-                                                                  :entity_id       (u/generate-nano-id)
-                                                                  :ai_context      {:instructions "Check-ins"}})])]
-          (mt/with-dynamic-fn-redefs [mirror/request-entity-sync! (fn [entity-type entity-local-id]
-                                                                    (swap! nudges conj [entity-type entity-local-id])
-                                                                    nil)]
-            (serialization/with-import-transaction
-              (serialization/load :model/OsiAiContext [entity])))
-          (is (some? (by-key {:entity_type "table" :entity_local_id (mt/id :checkins)})))
-          (is (= [["table" (mt/id :checkins)]] @nudges)))))))
+  (mt/with-premium-features #{:serialization}
+    (mt/with-model-cleanup [:model/OsiAiContext]
+      (let [nudges   (atom [])
+            nudged   (fn [thunk]
+                       (reset! nudges [])
+                       (mt/with-dynamic-fn-redefs [mirror/request-entity-sync! (fn [entity-type entity-local-id]
+                                                                                 (swap! nudges conj [entity-type entity-local-id])
+                                                                                 nil)]
+                         (thunk))
+                       @nudges)
+            entities (serialization/export-batch :model/OsiAiContext
+                                                 (for [[table instructions] [[:checkins "Check-ins"] [:venues "Venues"]]]
+                                                   (t2/instance :model/OsiAiContext
+                                                                {:entity_type     "table"
+                                                                 :entity_local_id (mt/id table)
+                                                                 :entity_id       (u/generate-nano-id)
+                                                                 :ai_context      {:instructions instructions}})))
+            import!  #(serialization/with-import-transaction (serialization/load :model/OsiAiContext %))]
+        (testing "an import of new OsiAiContexts nudges the reconcile of each of their entities once"
+          (is (= (sort [["table" (mt/id :checkins)] ["table" (mt/id :venues)]])
+                 (sort (nudged #(import! entities)))))
+          (is (some? (by-key {:entity_type "table" :entity_local_id (mt/id :checkins)}))))
+        (testing "an import that changes one OsiAiContext nudges the reconcile of its entity only"
+          (is (= [["table" (mt/id :checkins)]]
+                 (nudged #(import! [(assoc (first entities) :ai_context {:instructions "Changed check-ins"})]))))
+          (is (= {:instructions "Changed check-ins"}
+                 (:ai_context (by-key {:entity_type "table" :entity_local_id (mt/id :checkins)})))))
+        (testing "a remote sync removal of one OsiAiContext nudges the reconcile of its entity only"
+          (let [id (:id (by-key {:entity_type "table" :entity_local_id (mt/id :venues)}))]
+            (is (= [["table" (mt/id :venues)]]
+                   (nudged #(t2/with-transaction [_conn]
+                              (serialization/delete! :model/OsiAiContext [id])))))
+            (is (nil? (by-key {:entity_type "table" :entity_local_id (mt/id :venues)})))))))))
