@@ -31,8 +31,16 @@ concurrency:
 # scheduling lives in the schedule-* trigger workflows, which decide what to
 # release and when.
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-auto.yml
+
   prepare:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['prepare'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       version: ${{ steps.compute.outputs.version }}

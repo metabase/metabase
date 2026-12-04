@@ -55,9 +55,17 @@ on:
         value: ${{ jobs.should-run.outputs.diff-base }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: test.gate.yml
+
   should-run:
     name: Decide whether to run
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['should-run'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
       verdict: ${{ steps.decide.outputs.verdict }}

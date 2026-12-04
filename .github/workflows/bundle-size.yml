@@ -13,6 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: bundle-size.yml
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -20,13 +27,13 @@ jobs:
 
   bundle-size-check:
     name: "Bundle size check"
-    needs: gate
+    needs: [gate, runners]
     # There is no base uberjar to compare against outside a pull request.
     if: >-
       ${{ github.event_name == 'pull_request'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['bundle-size-check'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     env:
       BUNDLE_SIZE_THRESHOLD_PERCENT: 2

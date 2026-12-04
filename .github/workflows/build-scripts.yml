@@ -4,15 +4,22 @@ on:
   workflow_call:
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: build-scripts.yml
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: build_scripts embedder_plugin
 
   test-embedder-plugin:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedder_plugin') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['test-embedder-plugin'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -61,9 +68,9 @@ jobs:
         '[metabase-enterprise.search.semantic.appdb-pgvector-mode-test/appdb-pgvector-in-process-embedder-round-trip-test]'
 
   test-build-scripts:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_scripts') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['test-build-scripts'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     steps:
     - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3

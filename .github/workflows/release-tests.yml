@@ -12,9 +12,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-tests.yml
+
   files-changed:
     name: Check which files changed
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['files-changed'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 3
     outputs:
       release_source: ${{ steps.changes.outputs.release_source }}
@@ -28,9 +36,9 @@ jobs:
           filters: .github/file-paths.yaml
 
   release-type-check:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['release-type-check'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -47,9 +55,9 @@ jobs:
         run: bun run --cwd release type-check
 
   release-tests-unit:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['release-tests-unit'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -66,9 +74,9 @@ jobs:
         run: bun run --cwd release test:unit
 
   ci-conductor-tests:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['ci-conductor-tests'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -87,9 +95,9 @@ jobs:
         run: bun run --cwd release/ci-conductor test
 
   release-test-build:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['release-test-build'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

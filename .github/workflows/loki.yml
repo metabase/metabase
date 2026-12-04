@@ -13,6 +13,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: loki.yml
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -20,9 +27,9 @@ jobs:
 
   # Without a plan there is nothing to narrow, so this is skipped and every story runs.
   story-selection:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' && inputs.test-plan-artifact-id != '' }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['story-selection'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       selection: ${{ steps.loki-selection.outputs.selection }}
@@ -49,7 +56,7 @@ jobs:
 
   visual-test:
     name: loki-run
-    needs: [gate, story-selection]
+    needs: [gate, story-selection, runners]
     # `!cancelled()` so a skipped selection (no plan) still runs every story. A missing job output
     # compares equal to '0' in GitHub expressions, so an empty selection is marked with a
     # non-numeric value.
@@ -57,7 +64,7 @@ jobs:
       ${{ !cancelled() && needs.gate.outputs.run == 'true'
       && needs.story-selection.result != 'failure'
       && needs.story-selection.outputs.selection != 'empty' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['visual-test'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     services:
       docker:
@@ -132,9 +139,9 @@ jobs:
 
   loki-tests-result:
     name: visual-test
-    needs: [gate, story-selection, visual-test]
+    needs: [gate, story-selection, visual-test, runners]
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['loki-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - name: Check Loki job status

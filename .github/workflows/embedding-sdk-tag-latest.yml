@@ -21,9 +21,17 @@ concurrency:
 permissions: {}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: embedding-sdk-tag-latest.yml
+
   tag-latest:
     name: Tag npm release as latest
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['tag-latest'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     env:
       VERSION: ${{ inputs.version }}

@@ -14,6 +14,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: e2e-tests.yml
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -29,10 +36,10 @@ jobs:
 
   e2e-snapshots:
     name: Generate E2E snapshots
-    needs: e2e-matrix-builder
+    needs: [e2e-matrix-builder, runners]
     if: ${{ needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-snapshots'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     env:
       MB_EDITION: ee
@@ -138,9 +145,9 @@ jobs:
 
   collect-timings:
     name: Collect E2E Timings
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['collect-timings'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
-    needs: e2e-tests
+    needs: [e2e-tests, runners]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -200,10 +207,11 @@ jobs:
 
   e2e-tests-result:
     needs:
+      - runners
       - gate
       - e2e-matrix-builder
       - e2e-tests
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     name: e2e-tests-result
     if: ${{ !cancelled() }}

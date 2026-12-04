@@ -24,8 +24,16 @@ on:
         required: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: pre-release.yml
+
   test-mode-config:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['test-mode-config'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       run_mode: ${{ fromJson(steps.config.outputs.result).runMode }}
@@ -71,7 +79,8 @@ jobs:
             });
 
   release-artifact:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['release-artifact'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -115,8 +124,8 @@ jobs:
             ./SHA256.sum
 
   check-uberjar-health:
-    needs: [release-artifact]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [release-artifact, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['check-uberjar-health'] || vars.DEFAULT_RUNNER_KEY }}
     name: Is ${{ matrix.edition }} (java ${{ matrix.java-version }}) healthy?
     timeout-minutes: 10
     strategy:
@@ -142,9 +151,9 @@ jobs:
         run: while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
 
   run-sanity-check:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['run-sanity-check'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 45
-    needs: [test-mode-config, release-artifact]
+    needs: [test-mode-config, release-artifact, runners]
     strategy:
       matrix:
         edition: [oss, ee]
@@ -290,13 +299,14 @@ jobs:
       release: true
 
   tests-complete-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['tests-complete-message'] || vars.DEFAULT_RUNNER_KEY }}
     needs:
       [
         run-sanity-check,
         check-uberjar-health,
         containerize-ee,
         containerize-oss,
+        runners,
       ]
     timeout-minutes: 5
     steps:
@@ -326,6 +336,7 @@ jobs:
 
   notify-failure:
     needs:
+      - runners
       - test-mode-config
       - release-artifact
       - check-uberjar-health
@@ -334,7 +345,7 @@ jobs:
       - containerize-ee
       - tests-complete-message
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['notify-failure'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
