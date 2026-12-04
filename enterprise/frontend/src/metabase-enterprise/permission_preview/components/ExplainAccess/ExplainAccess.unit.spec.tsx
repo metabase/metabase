@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDashboardEndpoints,
   setupDashboardNotFoundEndpoint,
+  setupDatabaseListEndpoint,
   setupPermissionDebugEndpoints,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
@@ -23,6 +24,7 @@ import {
   createMockCard,
   createMockCollection,
   createMockDashboard,
+  createMockDatabase,
 } from "metabase-types/api/mocks";
 
 import type { PreviewTarget } from "../types";
@@ -907,6 +909,47 @@ describe("ExplainAccess", () => {
     await userEvent.click(screen.getByRole("button", { name: /Warehouse$/ }));
 
     expect(screen.getByText("every table allows it")).toBeInTheDocument();
+  });
+
+  it("names a SQL download's database Warehouse when no table of the answer is in Warehouse", async () => {
+    const groups = [
+      {
+        "group-id": 9,
+        "group-name": "Sales",
+        value: "one-million-rows",
+        "limiting-table": null,
+      },
+    ];
+    setupDatabaseListEndpoint([
+      createMockDatabase({ id: 1, name: "Sample Database" }),
+      createMockDatabase({ id: 2, name: "Warehouse" }),
+    ]);
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables({
+          tables: [createTable()],
+          downloads: {
+            cards: [],
+            databases: [
+              { "db-id": 1, cards: 2, value: "ten-thousand-rows", groups },
+              { "db-id": 2, cards: 1, value: "one-million-rows", groups },
+            ],
+          },
+        }),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /SQL results · 3$/ }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Sample Database · 2$/ }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /Warehouse$/ }),
+    ).toBeInTheDocument();
   });
 
   it.each<{

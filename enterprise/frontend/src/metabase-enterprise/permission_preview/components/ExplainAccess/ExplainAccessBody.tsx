@@ -1,8 +1,10 @@
 import { Fragment, type ReactNode } from "react";
 import { jt, msgid, ngettext, t } from "ttag";
 
+import { skipToken, useListDatabasesQuery } from "metabase/api";
 import { Code, Flex, Stack } from "metabase/ui";
 import type {
+  DatabaseId,
   PermissionDebugAnswer,
   PermissionDebugCollection,
   PermissionDebugDownloads,
@@ -588,6 +590,21 @@ function DashboardDownloadCard({
   isRefused,
   onOpenDetail,
 }: DashboardDownloadCardProps) {
+  const getTableDatabaseName = (databaseId: DatabaseId) =>
+    tables.find((table) => table["db-id"] === databaseId)?.["db-name"];
+  const hasUnnamedDatabase =
+    databases.length > 1 &&
+    databases.some(
+      (database) => getTableDatabaseName(database["db-id"]) == null,
+    );
+  const { data: databaseList } = useListDatabasesQuery(
+    hasUnnamedDatabase ? undefined : skipToken,
+  );
+  const getDatabaseName = (databaseId: DatabaseId) =>
+    getTableDatabaseName(databaseId) ??
+    databaseList?.data.find((database) => database.id === databaseId)?.name ??
+    "";
+
   if (cards.length === 0 && databases.length === 0) {
     return null;
   }
@@ -647,10 +664,7 @@ function DashboardDownloadCard({
           isUnexplainedRefusal={isRefusedAbove(databases)}
         >
           {databases.map((database) => {
-            const name =
-              tables.find((table) => table["db-id"] === database["db-id"])?.[
-                "db-name"
-              ] ?? "";
+            const name = getDatabaseName(database["db-id"]);
 
             return (
               <DownloadRow
