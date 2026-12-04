@@ -33,6 +33,7 @@ import {
 } from "metabase/dashboard/context/mock-context";
 import * as dashboardSelectors from "metabase/dashboard/selectors";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
+import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import { reinitialize } from "metabase/plugins";
 import { SERVER_ERROR_TYPES } from "metabase/utils/errors";
 import { registerVisualizations } from "metabase/visualizations/register";
@@ -67,6 +68,7 @@ import {
   createMockNumericColumn,
   createMockParameter,
   createMockPlaceholderDashboardCard,
+  createMockProductAnalysis,
   createMockTextDashboardCard,
   createMockTimeline,
   createMockTimelineEvent,
@@ -980,6 +982,41 @@ describe("DashCard", () => {
         expect(getTitle()).toHaveAttribute("href", `/question/7-${slug}`);
       },
     );
+
+    it("should not link an analysis title in the SDK", async () => {
+      EMBEDDING_SDK_CONFIG.isEmbeddingSdk = true;
+      try {
+        const card = createMockCard({
+          id: 7,
+          name: "Weekly habit",
+          display: "line",
+          type: "product-analysis",
+          product_analysis: createMockProductAnalysis(),
+          dataset_query: ORDERS_QUERY,
+        });
+        const dashcard = createMockDashboardCard({ card_id: card.id, card });
+        const dataset = createMockDataset({
+          data: createMockDatasetData({
+            cols: [createdAtColumn, countColumn],
+            rows: [["2025-01-01T00:00:00Z", 10]],
+          }),
+        });
+
+        setup({
+          dashboard: createMockDashboard({ dashcards: [dashcard] }),
+          dashcard,
+          dashcardData: { [dashcard.id]: { [card.id]: dataset } },
+          withMetadata: true,
+        });
+
+        expect(await screen.findByText("Weekly habit")).toBeInTheDocument();
+        expect(
+          screen.queryByRole("link", { name: "Weekly habit" }),
+        ).not.toBeInTheDocument();
+      } finally {
+        EMBEDDING_SDK_CONFIG.isEmbeddingSdk = false;
+      }
+    });
 
     it("should keep the map title a placeholder link until it is hovered", async () => {
       const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });

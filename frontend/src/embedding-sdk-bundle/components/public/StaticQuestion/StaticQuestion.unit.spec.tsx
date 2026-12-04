@@ -59,6 +59,7 @@ const setup = async ({
   canManageSubscriptions = true,
   isSuperuser = true,
   isModel = false,
+  isProductAnalysis = false,
   notifications = [],
   collectionType,
   tokenFeatures,
@@ -102,10 +103,11 @@ const setup = async ({
   });
 
   const cardType = isModel ? "model" : "question";
+  const type = isProductAnalysis ? "product-analysis" : cardType;
   const card = createMockCard({
     id: TEST_CARD_ID,
     name: "My Question",
-    type: cardType,
+    type,
     collection_id: COLLECTION_ID,
     collection: TEST_COLLECTION,
     dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
@@ -166,6 +168,12 @@ describe("StaticQuestion", () => {
 
   beforeAll(() => {
     mockGetBoundingClientRect();
+  });
+
+  it("should show a product analysis", async () => {
+    await setup({ isProductAnalysis: true });
+
+    expect(screen.getByTestId("query-visualization-root")).toBeVisible();
   });
 
   it("should render a static question with the mocked data", async () => {

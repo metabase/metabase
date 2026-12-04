@@ -116,6 +116,7 @@ const STEP_BY_CARD_TYPE = {
   model: MODEL_STEP,
   question: SAVED_QUESTION_STEP,
   metric: METRIC_STEP,
+  "product-analysis": SAVED_QUESTION_STEP,
 } as const satisfies Record<CardType, DataSelectorStep>;
 
 // The trimmed search response withAvailableModels hands to connect; only its

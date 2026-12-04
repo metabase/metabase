@@ -76,6 +76,19 @@ const ENTITY_NAME_MAP: Partial<
   model: "dataset",
 };
 
+type BrowserItem = Omit<CollectionItem, "id"> & {
+  id: MetabaseCollectionItem["id"];
+};
+
+/** The browser doesn't list analyses, so no item has their card type. */
+const toMetabaseCollectionItem = ({
+  type,
+  ...item
+}: BrowserItem): MetabaseCollectionItem => ({
+  ...item,
+  type: type === "product-analysis" ? undefined : type,
+});
+
 /**
  * The API reports "Our analytics" as an ancestor of every top-level collection,
  * the personal one included. Under the virtual root they are siblings, so keep
@@ -239,8 +252,8 @@ export const CollectionBrowserInner = ({
     return <SdkLoader />;
   }
 
-  const onClickItem = (item: MetabaseCollectionItem) => {
-    onClick?.(item);
+  const onClickItem = (item: BrowserItem) => {
+    onClick?.(toMetabaseCollectionItem(item));
 
     if (item.model === "collection") {
       setPage(0);
