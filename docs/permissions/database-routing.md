@@ -33,6 +33,7 @@ Different databases have different setups, so _what_ you can route between (data
 - Athena: Only routing between different connections is supported (e.g., different buckets, roles, or catalogs).
 - BigQuery: Only routing between databases in different projects is supported.
 - Databricks: When multi-catalog is not enabled, you can route between catalogs on the same host. If multi-catalog is enabled, then you can only route between databases on separate hosts.
+- Oracle: You can route between pluggable databases (PDBs) or between servers. Metabase's queries refer to each table by its owner (its schema), like `SALES.ORDERS`, so each destination database must have the same owners and table names as the router database. For the same reason, you can't route between schemas in the same PDB: a destination in the router database's PDB returns the router database's rows.
 
 ### Functionality limitations
 
