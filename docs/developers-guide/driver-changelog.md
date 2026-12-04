@@ -152,12 +152,6 @@ summary: Changes to the Metabase driver interface, listed by release.
 - A table returned by `metabase.driver/describe-database` can no longer have a `:visibility_type` key. No bundled
   driver set it. Sync hides tables that match the cruft patterns itself.
 
-- `metabase.driver.sql-jdbc.execute/reducible-query` now cancels its `Statement` when a reduction stops before the
-  `ResultSet` runs out of rows, with `reduced` or an exception, as the query processor already does. A driver whose
-  `Statement.cancel` is not supported logs a warning for each such stop. On a driver whose
-  `metabase.driver.sql-jdbc.execute/cancelation-poisons-connection?` returns true, the pooled `Connection` is then
-  discarded. A `Connection` that the caller passes in as `:connection` is never canceled.
-
 ## Metabase 0.65.3
 
 - `metabase.driver.sql-jdbc.execute/impl-error-in-query?` `[driver exception]` identifies query errors raised while
