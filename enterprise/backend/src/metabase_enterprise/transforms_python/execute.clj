@@ -133,6 +133,8 @@
                                                        :run-id               run-id
                                                        :source-range-params  source-range-params
                                                        :message-log          message-log
+                                                       ;; the polling loop can miss a script that ends between polls
+                                                       :on-python-logs       #(save-log-to-transform-run-message! run-id message-log)
                                                        :with-stage-timing-fn (fn [rid stage thunk]
                                                                                (transforms.instrumentation/with-stage-timing [rid stage]
                                                                                  (thunk)))})]

@@ -262,13 +262,14 @@
    path is held to the same contract as the SQL `run-transform!` methods. Every non-success path throws.
 
    Options:
-   - `with-stage-timing-fn` - optional, (fn [run-id stage thunk] result) for instrumentation"
+   - `with-stage-timing-fn` - optional, (fn [run-id stage thunk] result) for instrumentation
+   - `on-python-logs` - optional, (fn []) called once the script's logs are in `message-log`"
   [{:keys [source] :as transform} :- ::transforms-base.schema/transform
    db :- ::lib.schema.metadata/database
    run-id :- pos-int?
    cancel-chan :- ::transforms-base.schema/chan
    message-log :- ::transforms-base.schema/atom
-   {:keys [with-stage-timing-fn source-range-params]}
+   {:keys [with-stage-timing-fn source-range-params on-python-logs]}
    :- ::transforms-base.schema/execute-base-options]
   ;; Resolve name-based source table refs to table IDs (throws if any not found)
   (let [resolved-source-tables (transforms-base.u/resolve-source-tables (:source-tables source))]
@@ -294,6 +295,7 @@
             output-manifest (python-runner/read-output-manifest @shared-storage-ref)
             events          (python-runner/read-events @shared-storage-ref)]
         (replace-python-logs! message-log events)
+        (when on-python-logs (on-python-logs))
         (if (not= 200 status)
           (throw (ex-info "Python runner call failed"
                           {:transform-message (i18n/tru "Python execution failure (exit code {0})" (:exit_code body "?"))
@@ -353,6 +355,7 @@
    - `:with-stage-timing-fn` - optional, (fn [run-id stage thunk] result)
    - `:message-log` - optional, pre-created message log atom (for scheduled execution log polling)
    - `:cancel-chan` - optional, pre-created promise-chan for cancellation (avoids bridging latency)
+   - `:on-python-logs` - optional, (fn []) called once the script's logs are in `:message-log`
 
    Returns:
    {:status :succeeded | :failed | :cancelled | :timeout
@@ -360,7 +363,7 @@
     :logs <string>
     :error <exception if failed>}"
   [transform :- ::transforms-base.schema/transform
-   {:keys [cancelled? run-id with-stage-timing-fn message-log cancel-chan source-range-params]} :- [:maybe ::transforms-base.schema/execute-base-options]]
+   {:keys [cancelled? run-id with-stage-timing-fn message-log cancel-chan source-range-params on-python-logs]} :- [:maybe ::transforms-base.schema/execute-base-options]]
   (assert (transforms-base.u/python-transform? transform) "Transform must be a python transform")
   (let [message-log (or message-log (empty-message-log))]
     (try
@@ -389,7 +392,8 @@
         (log/info "Executing Python transform" transform-id)
         (let [result (run-python-transform-impl! transform db effective-run-id cancel-chan message-log
                                                  {:with-stage-timing-fn with-stage-timing-fn
-                                                  :source-range-params  source-range-params})]
+                                                  :source-range-params  source-range-params
+                                                  :on-python-logs       on-python-logs})]
           (log! message-log (i18n/tru "Python execution finished successfully in {0}"
                                       (u.format/format-milliseconds (u/since-ms start-ms))))
           ;; Check cancellation after python
