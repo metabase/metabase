@@ -3,7 +3,7 @@
   model definitions and hydration methods."
   (:require
    [clojure.set :as set]
-   [metabase.actions.schema :as actions.schema]
+   [metabase.actions.core :as actions]
    [metabase.app-db.core :as mdb]
    [metabase.data-apps.core :as data-apps]
    [metabase.data-apps.schema :as data-apps.schema]
@@ -279,58 +279,10 @@
                         collection-ids)
     []))
 
-(mu/defn insert-allowed-actions! :- [:sequential ::data-apps.schema/data-app-allowed-action]
-  "Insert the DataAppAllowedAction `rows` and return the inserted instances."
-  [rows :- [:sequential ::data-apps.schema/data-app-allowed-action.create]]
-  (into [] (mapcat #(mdb/insert-returning-instances! :model/DataAppAllowedAction (vec %)))
-        (partition-all mdb/create-partition-size rows)))
-
-(mu/defn delete-allowed-actions!
-  "Delete the DataAppAllowedActions with `ids`, returning how many were deleted."
-  [ids :- [:sequential ms/PositiveInt]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/DataAppAllowedAction :id [:in %]) ids))
-
 (mu/defn allowed-actions-by-data-app-ids :- [:sequential ::data-apps.schema/data-app-allowed-action]
   "The DataAppAllowedActions of the DataApps with `data-app-ids`."
   [data-app-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/DataAppAllowedAction :data_app_id [:in %]) data-app-ids))
-
-(def ^:private http-action-types
-  "The HTTP action types, as the `type` column of Action stores them."
-  (mapv name actions.schema/http-types))
-
-(defn- live-http-actions-clause
-  "The condition of the unarchived HTTP actions named by `entity-ids`."
-  [entity-ids]
-  [:and
-   [:in :entity_id entity-ids]
-   [:in :type http-action-types]
-   [:= :archived false]])
-
-(mu/defn live-http-action-entity-ids :- [:maybe [:set ms/NanoIdString]]
-  "Those of `entity-ids` that name an unarchived HTTP action, or nil."
-  [entity-ids :- [:sequential ms/NanoIdString]]
-  (mdb/select-batched-set #(t2/select-fn-set :entity_id :model/Action {:where (live-http-actions-clause %)})
-                          entity-ids))
-
-(mu/defn http-action-ids-by-entity-id :- [:map-of ms/NanoIdString ms/PositiveInt]
-  "The ids of the unarchived HTTP actions named by `entity-ids`, by entity id."
-  [entity-ids :- [:sequential ms/NanoIdString]]
-  (into {}
-        (map (juxt :entity_id :id))
-        (mdb/select-batched #(t2/select [:model/Action :id :entity_id] {:where (live-http-actions-clause %)})
-                            entity-ids)))
-
-(mu/defn live-http-actions :- [:sequential [:map
-                                            [:id        ms/PositiveInt]
-                                            [:entity_id ms/NanoIdString]
-                                            [:name      :string]
-                                            [:type      :keyword]]]
-  "The unarchived HTTP actions named by `entity-ids`, with their definitions."
-  [entity-ids :- [:sequential ms/NanoIdString]]
-  (mdb/select-batched #(t2/select [:model/Action :id :entity_id :name :type :http_action :http_action_provider]
-                                  {:where (live-http-actions-clause %)})
-                      entity-ids))
 
 (mu/defn action-exists? :- :boolean
   "Whether an action of any type, archived or not, has the entity id `entity-id`."
@@ -359,8 +311,7 @@
                                   :from   [[(t2/table-name :model/Action) :a]]
                                   :where  [:and
                                            [:= :a.entity_id (u/qualified-key allowed-action-table :action_entity_id)]
-                                           [:in :a.type http-action-types]
-                                           [:= :a.archived false]]}]]]})
+                                           (actions/unarchived-http-action-clause :a)]}]]]})
      data-app-ids)))
 
 (mu/defn synced-data-app-items :- [:sequential ::data-apps.schema/data-app]

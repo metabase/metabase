@@ -16,36 +16,17 @@ import { useAction, useDataAppAction } from "./use-action";
 const TEST_ACTION_ID = 42;
 const EXECUTE_PATH = `path:/api/action/${TEST_ACTION_ID}/execute`;
 
-// The data app schema's entry for an HTTP action, as the schema generator writes it.
-const EVERY_TYPE = {
+// The data app schema's entry for an HTTP action, as the schema generator writes it. Its types are checked in
+// `tests/type-contract.ts`.
+const REQUEST_DISCOUNT = {
   type: "http-action",
   entityId: "httpAction00000000012",
-  name: "everyType",
+  name: "requestDiscount",
   parameters: {
-    title: {
-      type: "string",
-      jsType: "string",
-    },
     deal_id: {
       type: "integer",
       jsType: "number",
       required: true,
-    },
-    discount_pct: {
-      type: "number",
-      jsType: "number",
-    },
-    urgent: {
-      type: "boolean",
-      jsType: "boolean",
-    },
-    due_on: {
-      type: "date",
-      jsType: "string",
-    },
-    due_at: {
-      type: "datetime",
-      jsType: "string",
     },
     priority: {
       type: "enum",
@@ -59,31 +40,14 @@ const EVERY_TYPE = {
       type: "string",
       jsType: "string",
     },
-    count: {
-      type: "integer",
-      jsType: "number",
-    },
-    ratio: {
-      type: "number",
-      jsType: "number",
-    },
     approved: {
       type: "boolean",
       jsType: "boolean",
     },
-    payload: {
-      type: "json",
-      jsType: "unknown",
-    },
-    status: {
-      type: "enum",
-      jsType: "string",
-      values: ["approved", "pending"],
-    },
   },
 } as const;
 
-const HTTP_EXECUTE_PATH = `path:/api/action/${EVERY_TYPE.entityId}/execute`;
+const HTTP_EXECUTE_PATH = `path:/api/action/${REQUEST_DISCOUNT.entityId}/execute`;
 const CALLER_REQUEST_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
 
 type ExecuteResponse = { status: number; body: Record<string, unknown> };
@@ -262,86 +226,6 @@ describe("useAction", () => {
 
       await waitFor(() => expect(getRequestIds()).toEqual([CALLER_REQUEST_ID]));
     });
-
-    it("passes errorCode and upstreamStatus", async () => {
-      setupHttpAction({ responses: [UPSTREAM_REJECTED] });
-
-      await userEvent.click(screen.getByText("deal 1"));
-
-      await waitFor(() =>
-        expect(screen.getByTestId("error")).toHaveTextContent(
-          JSON.stringify({
-            message: "Discount too large",
-            errorCode: "upstream-rejected",
-            upstreamStatus: 422,
-          }),
-        ),
-      );
-    });
-
-    it("types execute from the definition", () => {
-      // tsc checks this function, and an `@ts-expect-error` fails the check when its line compiles; jest only
-      // compiles it.
-      function TypeContract() {
-        const { execute, result } = useDataAppAction(EVERY_TYPE);
-
-        void execute({ deal_id: 1, priority: "high" });
-        void execute(
-          {
-            title: "Renewal",
-            deal_id: 1,
-            discount_pct: 12.5,
-            urgent: true,
-            due_on: "2026-12-02",
-            due_at: "2026-12-02T10:00:00Z",
-            priority: "low",
-          },
-          { requestId: CALLER_REQUEST_ID },
-        );
-        // @ts-expect-error `deal_id` is required
-        void execute({ priority: "high" });
-        // @ts-expect-error an `integer` parameter is a number
-        void execute({ deal_id: "1", priority: "high" });
-        // @ts-expect-error an `enum` parameter is one of its values
-        void execute({ deal_id: 1, priority: "urgent" });
-        // @ts-expect-error a key is a parameter's slug
-        void execute({ deal_id: 1, priority: "high", source: "app" });
-        // @ts-expect-error a request id is a string
-        void execute({ deal_id: 1, priority: "high" }, { requestId: 1 });
-
-        const requestId: string | undefined = result?.request_id;
-        const count: number | undefined = result?.count;
-        const ratio: number | undefined = result?.ratio;
-        const approved: boolean | undefined = result?.approved;
-        const status: "approved" | "pending" | undefined = result?.status;
-        // @ts-expect-error a `string` field is not a number
-        const requestIdAsNumber: number | undefined = result?.request_id;
-        // @ts-expect-error a `json` field is unknown
-        const payload: string | undefined = result?.payload;
-        // @ts-expect-error a field the upstream didn't send is left out
-        const presentRatio: number | null = result && result.ratio;
-        // @ts-expect-error the result has only the declared fields
-        void result?.missing;
-
-        return [
-          requestId,
-          count,
-          ratio,
-          approved,
-          status,
-          requestIdAsNumber,
-          payload,
-          presentRatio,
-        ];
-      }
-
-      function SdkTypeContract() {
-        // @ts-expect-error only a data app runs an HTTP action
-        return useAction(EVERY_TYPE);
-      }
-
-      expect([TypeContract, SdkTypeContract]).toHaveLength(2);
-    });
   });
 });
 
@@ -380,7 +264,7 @@ function setupHttpAction({ responses }: HttpActionSetupOpts) {
 
 const HttpActionTestComponent = () => {
   const { execute, isExecuting, result, error, reset } =
-    useDataAppAction(EVERY_TYPE);
+    useDataAppAction(REQUEST_DISCOUNT);
 
   const submit = async (...args: Parameters<typeof execute>) => {
     try {

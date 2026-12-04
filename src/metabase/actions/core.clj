@@ -47,6 +47,7 @@
  [metabase.actions.audit
   with-audited-execution]
  [metabase.actions.db
+  unarchived-http-action-clause
   unarchived-http-actions]
  [metabase.actions.error
   incorrect-value-type
