@@ -84,7 +84,7 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
 const PLACEHOLDER = /\{\{\s*([A-Za-z]+)\.([A-Za-z0-9_]+)\s*\}\}/g;
 const OPEN_PLACEHOLDER = /\{\{\s*([A-Za-z0-9_.]*)$/;
 const OPTIONAL_BLOCK = /\[\[[\s\S]*?\]\]/g;
-// a run of backslashes right before a pair, read as `escape-pass` in metabase.http-request.render reads it
+// a run of backslashes right before a pair, read as `escape-pass` in metabase-enterprise.http-request.render reads it
 const ESCAPED_PAIR = /(\\+)(\{\{|\}\}|\[\[|\]\])/g;
 // a private-use character, as the backend puts in place of an escaped pair, which no placeholder or block holds
 const ESCAPED_PAIR_TEXT = "\uE000";
@@ -192,7 +192,7 @@ export const GRAPHQL_DEFAULT_ERROR_MESSAGE = "errors[0].message";
 
 /**
  * The conditions that fail a success status of an action whose body has `bodyType` and whose response has
- * `failureWhen`: its own, or the GraphQL default, as `effective-response` in metabase.http-request.response says.
+ * `failureWhen`: its own, or the GraphQL default, as `effective-response` in metabase-enterprise.http-request.response says.
  */
 export function getEffectiveFailureWhen(
   bodyType: HttpActionBody["type"] | undefined,

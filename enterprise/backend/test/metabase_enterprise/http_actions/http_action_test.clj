@@ -246,7 +246,7 @@
                   :error    {:message           "not_in_channel"
                              :error-code        "upstream-rejected"
                              :failure-condition {:index 0 :path "ok"}}}
-                 (mt/user-http-request :crowberto :post 200 "action/test"
+                 (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
                                        {:action_id (:id action) :parameters params}))))))))
 
 (def ^:private graphql-query
@@ -254,20 +254,20 @@
 
 (defn- graphql-action
   "An HTTP action, with a name no other action has, that sends a GraphQL query to the CRM test server and reads its
-  answer with `response`."
+  answer with `response`, or has no `response` when it is nil."
   [response]
   (named {:type        "http_action"
-          :http_action {:parameters [{:slug "team" :type "string" :required true}
-                                     {:slug "first" :type "integer"}]
-                        :secrets    ["crm_api_token"]
-                        :env        ["crm_base_url"]
-                        :request    {:method  "POST"
-                                     :url     "{{env.crm_base_url}}/graphql"
-                                     :headers {:Authorization "Bearer {{secrets.crm_api_token}}"}
-                                     :body    {:type      "graphql"
-                                               :query     graphql-query
-                                               :variables {:team "{{params.team}}" :first "{{params.first}}"}}}
-                        :response   response}}))
+          :http_action (cond-> {:parameters [{:slug "team" :type "string" :required true}
+                                             {:slug "first" :type "integer"}]
+                                :secrets    ["crm_api_token"]
+                                :env        ["crm_base_url"]
+                                :request    {:method  "POST"
+                                             :url     "{{env.crm_base_url}}/graphql"
+                                             :headers {:Authorization "Bearer {{secrets.crm_api_token}}"}
+                                             :body    {:type      "graphql"
+                                                       :query     graphql-query
+                                                       :variables {:team "{{params.team}}" :first "{{params.first}}"}}}}
+                         response (assoc :response response))}))
 
 (deftest graphql-body-validation-test
   (let [valid (graphql-action {})
