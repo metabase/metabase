@@ -95,7 +95,7 @@ These limits let you cap how much Metabot traffic Metabase allows — either acr
 
 - **How do you want to limit AI usage?** Choose between:
   - **By token usage** in millions of tokens, so `2` would be 2 million tokens. Tokens that the AI provider reads from its prompt cache don't count toward the limit. Tokens written to the cache do count.
-  - **By message count**. Each prompt someone sends counts as one message (not a conversation, but a single message), however many calls to the AI provider it takes to answer. See [What counts as a message](#what-counts-as-a-message).
+  - **By message count**. Each prompt someone sends counts as one message (not a conversation, but a single message), no matter how many calls to the AI provider it takes to answer. See [What counts as a message](#what-counts-as-a-message).
 - **When should usage limits reset?** The counter resets automatically; the limit values stay put. Pick from:
   - **Daily** (resets at midnight).
   - **Weekly** (resets on Monday).
