@@ -65,8 +65,8 @@
   (base-scorers search-ctx view-count-percentiles))
 
 (defn with-scores
-  "Add a bunch of SELECT columns for the individual and total scores, and a corresponding ORDER BY."
+  "Add score columns and order by total score, then stable entity identity."
   [{:keys [current-user-id] :as search-ctx} scorers qry]
   (-> (search.scoring/with-scores search-ctx scorers qry)
       (cond-> (:user-recency scorers) (search.scoring/join-user-recency current-user-id))
-      (sql.helpers/order-by [:total_score :desc])))
+      (sql.helpers/order-by [:total_score :desc] [:search_index.model :asc] [:search_index.model_id :asc])))
