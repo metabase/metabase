@@ -62,7 +62,7 @@ Each test has a name, an optional description, inputs, and checks.
 
 **Inputs** are the test data that stands in for the tables the transform reads. You can specify the data values, or use the results of a SQL query that runs against the transform's source database. An input is required for every table the transform reads, or the test won't run.
 
-If you specify the data values, the input must include every column that the transform's query reads from that table. Metabase won't save or run a test whose input is missing one of those columns, and the error names the table and the missing columns. Metabase only checks the columns that it can trace to one table. For example, it skips columns that the query reads only with `SELECT *`, and a column name in a join that more than one table has. So a test that Metabase accepts can still end with an error when it runs.
+If you specify the data values, the input must include every column that the transform's query reads from the table that the input replaces. Metabase won't save or run a test whose input is missing one of those columns, and the error names the table and the missing columns. Metabase only checks columns that it can trace to a single table. For example, Metabase doesn't check columns that the query reads only with `SELECT *` or a column in a join when more than one of the joined tables has a column with that name.
 
 For example, the input for the discount test shown above is a short list of orders with a range of **Discount** values, including zero, negative, and empty ones.
 
