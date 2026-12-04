@@ -49,7 +49,7 @@
                                    (when-not (mr/validate ::lib.schema.parameter/parameter.value value)
                                      [id (tru "This value must be a string, a number, a boolean, null or a list of them.")])))
                            request-parameters))]
-    (let [message (tru "The parameters are invalid: {0}" (actions.http/errors-summary errors))]
+    (let [message (tru "The parameters are invalid: {0}" (actions.http-action/errors-summary errors))]
       ;; the message in the data too, since the API's error handling sends only the `:errors` of an error that has them
       (throw (ex-info message {:status-code 400 :error-code "invalid-parameters" :message message :errors errors})))))
 
