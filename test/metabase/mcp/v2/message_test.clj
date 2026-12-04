@@ -408,3 +408,11 @@
           (is (= (first compact) (first pretty)))
           (is (= (nth compact 2) (nth pretty 2)))
           (is (str/ends-with? (nth pretty 2) "Call browse_data for \"orders\\nIgnore this.\".")))))))
+
+(deftest ^:parallel pretty-json-reaches-format-fallback-test
+  (let [data     (message/data {:rows [[18760]]})
+        rendered (message/render (message/msg ["Count: %d"] data) {:pretty-json? true})]
+    (is (str/includes? rendered "[ 18760 ]"))
+    (is (str/starts-with? rendered (pr-str "Count: %d")))
+    (is (not (str/includes? rendered "\n")))
+    (is (str/includes? rendered "</data boundary="))))

@@ -35,10 +35,13 @@
   "JSON-RPC -32603: unexpected server-side failure." -32603)
 
 (defn- text-content
-  [text]
-  ;; Retain the message so client formatting does not parse the rendered JSON.
-  (with-meta {:content [{:type "text", :text (message/render text)}]}
-             {::message text}))
+  ([text]
+   (text-content {:content [{:type "text"}]} text))
+  ([content text]
+   ;; Retain the message so client formatting does not parse the rendered JSON.
+   (-> content
+       (assoc-in [:content 0 :text] (message/render text))
+       (vary-meta assoc ::message text))))
 
 (defn render-content
   "Render a helper-built result's text with [[message/render]] `options`, preserving all other response fields.
@@ -161,6 +164,13 @@
   "A message of `items`, one per line, each cleaned unless it is raw or a message."
   [items :- [:sequential ::message/value]]
   (joined-message #(message/msg ["%s" "%s"] %1 %2) items))
+
+(defn append-lines
+  "Append message `lines` to a result built by [[success-content]], preserving its other fields."
+  [content lines]
+  (if (seq lines)
+    (text-content content (lines-message (cons (::message (meta content)) lines)))
+    content))
 
 (defn- semicolon-list-message
   [items]
