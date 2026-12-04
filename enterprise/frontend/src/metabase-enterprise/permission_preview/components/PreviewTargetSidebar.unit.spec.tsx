@@ -93,6 +93,7 @@ function setup({ users = USERS, selectedUser }: SetupOpts = {}) {
 
   renderWithProviders(
     <PreviewTargetSidebar
+      initialKind="user"
       target={selectedUser ? { kind: "user", user: selectedUser } : null}
       onSelect={onSelect}
     />,

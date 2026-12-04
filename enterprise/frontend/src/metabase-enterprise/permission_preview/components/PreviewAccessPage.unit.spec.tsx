@@ -7,6 +7,7 @@ import {
   setupGroupsEndpoint,
   setupPermissionDebugEndpoints,
   setupTenantEntpoints,
+  setupUserEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -26,6 +27,7 @@ import {
 } from "metabase/embedding/permission-preview/messages";
 import { setBasename } from "metabase/utils/basename";
 import { type Deferred, defer } from "metabase/utils/promise";
+import { checkNotNull } from "metabase/utils/types";
 import type { PermissionDebugAnswer } from "metabase-types/api";
 import {
   createMockCard,
@@ -46,6 +48,7 @@ const END_URL = "express:/api/ee/permission_debug/preview/session/:id";
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 const STAND_IN_ID = 100;
 const OWN_ORIGIN = window.location.origin;
+const PAGE_PATH = "/admin/permissions/preview-access";
 
 const USERS = [
   createMockUser({
@@ -76,6 +79,7 @@ interface SetupOpts {
   hasAllUsersRules?: boolean;
   /** The user attributes the Sales group's row and column security reads */
   policyAttributes?: string[];
+  initialRoute?: string;
 }
 
 function setup({
@@ -83,6 +87,7 @@ function setup({
   refusal,
   hasAllUsersRules = false,
   policyAttributes = ["region"],
+  initialRoute = PAGE_PATH,
 }: SetupOpts = {}) {
   setupUsersEndpoints(USERS);
   setupTenantEntpoints([]);
@@ -141,15 +146,18 @@ function setup({
   });
   fetchMock.delete(END_URL, 204);
 
-  const { unmount } = renderWithProviders(<PreviewAccessPage />, {
+  const { unmount, router } = renderWithProviders(<PreviewAccessPage />, {
     storeInitialState: createMockState({
       settings: mockSettings({ "use-tenants": false }),
       currentUser: createMockUser({ is_superuser: true }),
     }),
+    withRouter: true,
+    initialRoute,
   });
 
   return {
     unmount,
+    router: checkNotNull(router),
     releaseStart: () => startHeld.resolve(),
     holdNextStarts: () => {
       startHeld = defer<void>();
@@ -969,6 +977,74 @@ describe("PreviewAccessPage", () => {
       fireEvent(window, new Event("pagehide"));
       expect(endedPreviews()).toHaveLength(1);
     });
+  });
+
+  describe("the page's URL", () => {
+    it("starts the preview of the user it names", async () => {
+      setup({ initialRoute: `${PAGE_PATH}?user=2` });
+
+      expect(
+        await screen.findByRole("status", { name: "Previewing as" }),
+      ).toHaveTextContent("Previewing as Sandy Sales");
+      await getFrame("Sandy Sales");
+      expect(startedBodies()).toEqual([JSON.stringify({ user_id: 2 })]);
+    });
+
+    it("starts the preview of the group it names, with the list on its groups", async () => {
+      setup({ initialRoute: `${PAGE_PATH}?group=4` });
+
+      await getFrame("Sales");
+      expect(startedBodies()).toEqual([JSON.stringify({ group_id: 4 })]);
+      expect(screen.getByRole("radio", { name: "Group" })).toBeChecked();
+    });
+
+    it("names the user or group picked, and only that one", async () => {
+      const { router } = setup();
+
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      expect(router.location.search).toBe("?user=2");
+
+      await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+      await userEvent.click(await screen.findByText("Sales"));
+      expect(router.location.search).toBe("?group=4");
+    });
+
+    it.each([
+      [
+        "a user who doesn't exist",
+        "user=99",
+        "path:/api/user/99",
+        "Sandy Sales",
+      ],
+      [
+        "an admin, who can't be previewed",
+        "user=5",
+        "path:/api/user/5",
+        "Sandy Sales",
+      ],
+      [
+        "a group that doesn't exist",
+        "group=99",
+        "path:/api/permissions/group",
+        "Sales",
+      ],
+    ])(
+      "asks for a pick, and starts nothing, when it names %s",
+      async (_case, search, lookupUrl, listedName) => {
+        fetchMock.get("path:/api/user/99", 404);
+        setupUserEndpoints(createMockUser({ id: 5, is_superuser: true }));
+        setup({ initialRoute: `${PAGE_PATH}?${search}` });
+
+        await waitFor(() =>
+          expect(fetchMock.callHistory.calls(lookupUrl)).not.toEqual([]),
+        );
+        expect(await screen.findByText(listedName)).toBeInTheDocument();
+        expect(
+          screen.getByText("Select a user or group to see what they can open"),
+        ).toBeInTheDocument();
+        expect(startedBodies()).toEqual([]);
+      },
+    );
   });
 
   describe("leaving, reloading and closing the tab", () => {

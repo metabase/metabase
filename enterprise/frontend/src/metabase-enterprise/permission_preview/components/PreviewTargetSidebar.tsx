@@ -36,15 +36,17 @@ interface RowData {
 }
 
 interface PreviewTargetSidebarProps {
+  initialKind: PreviewTarget["kind"];
   target: PreviewTarget | null;
   onSelect: (target: PreviewTarget) => void;
 }
 
 export function PreviewTargetSidebar({
+  initialKind,
   target,
   onSelect,
 }: PreviewTargetSidebarProps) {
-  const [kind, setKind] = useState<PreviewTarget["kind"]>("user");
+  const [kind, setKind] = useState(initialKind);
   const [search, setSearch] = useState("");
 
   const searchLabel =
@@ -185,7 +187,7 @@ function UserList({ search, target, onSelect }: ListProps) {
 }
 
 /** Admins, and tenant users who can't sign in (their tenant is deactivated, or tenants are off), can't be previewed. */
-function isPreviewable(user: User, tenantNames: Map<number, string>) {
+export function isPreviewable(user: User, tenantNames: Map<number, string>) {
   if (user.is_superuser) {
     return false;
   }
@@ -227,8 +229,7 @@ function GroupList({ search, target, onSelect }: ListProps) {
   const previewableGroups = (groups ?? [])
     .filter(
       (group) =>
-        group.magic_group_type !== "admin" &&
-        !group.is_tenant_group &&
+        isPreviewableGroup(group) &&
         group.name.toLowerCase().includes(search.toLowerCase()),
     )
     .sort(
@@ -251,6 +252,11 @@ function GroupList({ search, target, onSelect }: ListProps) {
       onSelect={onSelect}
     />
   );
+}
+
+/** The Administrators group and tenant groups can't be previewed. */
+export function isPreviewableGroup(group: GroupInfo) {
+  return group.magic_group_type !== "admin" && !group.is_tenant_group;
 }
 
 function getGroupRows(groups: GroupInfo[]): RowData[] {

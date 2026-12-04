@@ -4,6 +4,11 @@ import { t } from "ttag";
 
 import { PermissionsEditorEmptyState } from "metabase/admin/permissions/components/PermissionsEditor";
 import { PermissionsPageLayout } from "metabase/admin/permissions/components/PermissionsPageLayout";
+import {
+  skipToken,
+  useGetUserQuery,
+  useListPermissionsGroupsQuery,
+} from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
 import {
@@ -11,34 +16,57 @@ import {
   NOT_FOUND_ITEM,
   getLinkText,
 } from "metabase/embedding/permission-preview/item";
+import { useLocation, useNavigate } from "metabase/router";
+import { useSetting } from "metabase/settings";
 import { Box, Flex, Loader, Text, useColorScheme } from "metabase/ui";
 import { getBasename } from "metabase/utils/basename";
 import {
   getPermissionPreviewSessionUrl,
   useEndPermissionPreviewMutation,
+  useListTenantsQuery,
   useStartPermissionPreviewMutation,
 } from "metabase-enterprise/api";
 import type { PermissionPreviewSession } from "metabase-types/api";
+
+import {
+  type TargetLink,
+  getTargetLink,
+  setTargetLink,
+} from "../utils/preview-url";
 
 import { AttributeBar } from "./AttributeBar";
 import { ExplainAccess } from "./ExplainAccess/ExplainAccess";
 import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
-import { PreviewTargetSidebar } from "./PreviewTargetSidebar";
+import {
+  PreviewTargetSidebar,
+  isPreviewable,
+  isPreviewableGroup,
+} from "./PreviewTargetSidebar";
 import { PreviewToolbar } from "./PreviewToolbar";
 import type { PreviewTarget } from "./types";
 
 export function PreviewAccessPage() {
-  const [target, setTarget] = useState<PreviewTarget | null>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [link] = useState(() =>
+    getTargetLink(new URLSearchParams(location.search)),
+  );
+  const linkedTarget = useLinkedTarget(link);
+  const [pickedTarget, setPickedTarget] = useState<PreviewTarget | null>(null);
+  const target = pickedTarget ?? linkedTarget;
   const [attributes, setAttributes] = useState<Record<string, string>>({});
   const isSmallScreen = useIsSmallScreen();
 
   // Values picked for a group don't follow to another row.
   function handleSelect(picked: PreviewTarget) {
+    const params = new URLSearchParams(location.search);
     if (!target || !isSameTarget(picked, target)) {
       setAttributes({});
     }
-    setTarget(picked);
+    setPickedTarget(picked);
+    setTargetLink(params, picked);
+    navigate(`${location.pathname}?${params}`, { replace: true });
   }
 
   function handleApplyAttribute(name: string, value: string) {
@@ -59,7 +87,11 @@ export function PreviewAccessPage() {
         />
       ) : (
         <>
-          <PreviewTargetSidebar target={target} onSelect={handleSelect} />
+          <PreviewTargetSidebar
+            initialKind={link?.kind ?? "user"}
+            target={target}
+            onSelect={handleSelect}
+          />
           <Flex flex={1} miw={0} mih={0} h="100%">
             {target ? (
               <Preview
@@ -78,6 +110,36 @@ export function PreviewAccessPage() {
       )}
     </PermissionsPageLayout>
   );
+}
+
+/** The user or group the page's URL names, or `null` while it loads and when it names no one who can be previewed. */
+function useLinkedTarget(link: TargetLink | null): PreviewTarget | null {
+  const hasTenants = useSetting("use-tenants");
+  const { data: user } = useGetUserQuery(
+    link?.kind === "user" ? link.id : skipToken,
+  );
+  const { data: tenants } = useListTenantsQuery(
+    { status: "active" },
+    { skip: link?.kind !== "user" || !hasTenants },
+  );
+  const { data: groups } = useListPermissionsGroupsQuery(
+    {},
+    { skip: link?.kind !== "group" },
+  );
+
+  if (link?.kind === "user" && user) {
+    const tenantNames = new Map(
+      tenants?.data.map((tenant) => [tenant.id, tenant.name]),
+    );
+    return user.is_active && isPreviewable(user, tenantNames)
+      ? { kind: "user", user }
+      : null;
+  }
+  const group = groups?.find((group) => group.id === link?.id);
+  if (link?.kind === "group" && group && isPreviewableGroup(group)) {
+    return { kind: "group", group };
+  }
+  return null;
 }
 
 function isSameTarget(first: PreviewTarget, second: PreviewTarget) {
