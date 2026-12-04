@@ -111,11 +111,16 @@
 
 (deftest ^:parallel import-shape-checker-vector-test
   (is (=? [{:type    :metabase/import-shape-checker
-            :message "Use a list, not a vector, for :import package forms [:metabase/import-shape-checker]"}]
+            :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"}]
           (lint-ns '(ns example (:import [java.util UUID]))
                    {:linters {:metabase/import-shape-checker {:level :warning}}}))))
 
-(deftest ^:parallel import-shape-checker-list-and-symbol-test
+(deftest ^:parallel import-shape-checker-symbol-test
+  (is (=? [{:type :metabase/import-shape-checker}]
+          (lint-ns '(ns example (:import java.util.UUID))
+                   {:linters {:metabase/import-shape-checker {:level :warning}}}))))
+
+(deftest ^:parallel import-shape-checker-list-test
   (is (= []
-         (lint-ns '(ns example (:import (java.util UUID) java.io.File))
+         (lint-ns '(ns example (:import (java.util UUID) (java.io File)))
                   {:linters {:metabase/import-shape-checker {:level :warning}}}))))

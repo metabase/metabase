@@ -127,13 +127,13 @@
         (:children ns-form-node)))
 
 (defn- lint-import-shapes
-  "Report vector `:import` forms."
+  "Report `:import` entries that aren't lists."
   [ns-form-node]
   (when-let [import-node (ns-form-node->import-node ns-form-node)]
     (doseq [node (rest (:children import-node))
-            :when (hooks/vector-node? node)]
+            :when (not (hooks/list-node? node))]
       (hooks/reg-finding! (assoc (meta node)
-                                 :message "Use a list, not a vector, for :import package forms [:metabase/import-shape-checker]"
+                                 :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"
                                  :type    :metabase/import-shape-checker)))))
 
 (defn- jsqlparser-import?
