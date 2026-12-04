@@ -11,6 +11,7 @@
    [java-time.api :as t]
    [metabase.actions.models :as action]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.api.open-api :as open-api]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
    [metabase.content-verification.models.moderation-review :as moderation-review]
@@ -3009,3 +3010,12 @@
                                                        :calculate_available_models true)]
                     (is (= #{card-id} (set (map :id (:data response)))))
                     (is (= #{"card"} (set (:available_models response))))))))))))))
+
+(deftest ^:parallel internal-search-options-are-not-documented-test
+  (let [spec (open-api/open-api-spec search.api/routes "/api/search")]
+    (doseq [path ["/api/search" "/api/search/debug"]
+            :let [operation (get-in spec [:paths path :get])]]
+      (is (some? operation))
+      (is (some #{"q"} (map :name (:parameters operation))))
+      (is (not-any? #(str/starts-with? (:name %) "vector_search_") (:parameters operation)))
+      (is (not (str/includes? (:description operation) "vector_search_"))))))

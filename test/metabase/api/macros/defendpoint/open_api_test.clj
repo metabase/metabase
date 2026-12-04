@@ -195,3 +195,18 @@
                                       :docstr "Get it."
                                       :params {}
                                       :body   []})))))))))
+
+(deftest ^:parallel hidden-parameters-test
+  (let [schema [:map
+                [:public :string]
+                [:documented {:openapi/hidden false} :string]
+                [:internal {:openapi/hidden true} ::non-blank-string]
+                [:optional-internal {:optional true, :openapi/hidden true} :int]]]
+    (binding [defendpoint.open-api/*definitions* (atom (sorted-map))]
+      (let [params (#'defendpoint.open-api/schema->params* schema (constantly :query) nil)]
+        (is (= #{"public" "documented"} (set (map :name params))))
+        (is (every? :required params))
+        (is (empty? @@#'defendpoint.open-api/*definitions*))))
+    (testing "documentation metadata does not change validation"
+      (is (mr/validate schema {:public "bird", :documented "tern", :internal "hidden"}))
+      (is (not (mr/validate schema {:public "bird", :documented "tern"}))))))

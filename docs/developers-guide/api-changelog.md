@@ -10,9 +10,6 @@ summary: Breaking changes to the Metabase API, listed by release.
 - The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
   only Official Collections receive `402 Payment Required`.
 
-- The `vector_search_strategy` parameter of `GET /api/search` requires an admin, as do the other `vector_search_*`
-  parameters. Requests from non-admins receive `403 Forbidden`.
-
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain

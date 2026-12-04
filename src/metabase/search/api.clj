@@ -219,12 +219,12 @@
    [:last_edited_by                      {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
    [:model_ancestors                     {:default false} [:maybe :boolean]]
    [:search_engine                       {:optional true} [:maybe string?]]
-   [:vector_search_strategy              {:optional true} [:maybe (into [:enum] (map name) search.config/vector-search-strategies)]]
+   [:vector_search_strategy              {:optional true, :openapi/hidden true} [:maybe (into [:enum] (map name) search.config/vector-search-strategies)]]
    ;; bounded to pgvector's GUC ranges so out-of-range values get a 400 instead of erroring the
    ;; SET LOCAL mid-transaction (a 500)
-   [:vector_search_ef_search             {:optional true} [:maybe [:int {:min 1 :max 1000}]]]
-   [:vector_search_max_scan_tuples       {:optional true} [:maybe [:int {:min 1 :max 2147483647}]]]
-   [:vector_search_explain               {:optional true} [:maybe :boolean]]
+   [:vector_search_ef_search             {:optional true, :openapi/hidden true} [:maybe [:int {:min 1 :max 1000}]]]
+   [:vector_search_max_scan_tuples       {:optional true, :openapi/hidden true} [:maybe [:int {:min 1 :max 2147483647}]]]
+   [:vector_search_explain               {:optional true, :openapi/hidden true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
    [:verified                            {:optional true} [:maybe true?]]
    [:ids                                 {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
@@ -311,13 +311,6 @@
   - `last_edited_at`: search for items last edited at a specific timestamp
   - `last_edited_by`: search for items last edited by a specific user
   - `search_native_query`: set to true to search the content of native queries
-  - `vector_search_strategy`: for the semantic engine: `hnsw` (approximate index search),
-    `brute-force` (exact filter-first search), or `hnsw-iterative-relaxed` / `hnsw-iterative-strict`
-    (index-backed iterative scans with inline filters). Defaults to the `semantic-search-vector-strategy` setting;
-    ignored by other engines (admin only)
-  - `vector_search_ef_search`: override pgvector's `hnsw.ef_search` (1-1000) for the iterative strategies; (admin only)
-  - `vector_search_max_scan_tuples`: override pgvector's `hnsw.max_scan_tuples` for the iterative strategies; (admin only)
-  - `vector_search_explain`: set to true to record vector-scan instrumentation for this search (expensive); (admin only)
   - `verified`: set to true to search for verified items only (requires the Content Management premium feature)
   - `ids`: search for items with those ids, works iff single value passed to `models`
   - `display_type`: search for cards/models with specific display types

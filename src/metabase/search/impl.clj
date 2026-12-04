@@ -30,13 +30,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defmulti ^:private check-permissions-for-model
-  "Whether the current user (per `search-ctx`) may see `search-result`, applying the per-model post-query
-  permission rules, including model-specific write restrictions for archived items and table / indexed-entity checks.
-  Used in the [[search]] pipeline and, via [[check-result-permissions]], by the search debug API."
-  {:arglists '([search-ctx search-result])}
-  (fn [_search-ctx search-result] ((comp keyword :model) search-result)))
-
 (defmacro ^:private with-search-user
   "Runs `body` with the user of `search-ctx` as the current user, whom `mi/can-read?` and `mi/can-write?` answer for."
   {:style/indent 1}
@@ -54,57 +47,27 @@
 (defn- can-query? [search-ctx instance]
   (with-search-user search-ctx (mi/can-query? (t2/hydrate instance :can_query))))
 
-(defmethod check-permissions-for-model :default
-  [search-ctx instance]
-  (if (= :write (search.permissions/permission-level search-ctx))
-    (can-write? search-ctx instance)
-    ;; We filter what we can (i.e., everything in a collection) out already when querying
-    true))
-
-(defmethod check-permissions-for-model :document
-  [search-ctx instance]
-  (if (= :write (search.permissions/permission-level search-ctx))
-    (can-write? search-ctx instance)
-    true))
-
-;; TODO: remove this implementation now that we check permissions in the SQL, leaving it in for now to guard against
-;; issue with new pure sql implementation
-(defmethod check-permissions-for-model :table
-  [search-ctx instance]
-  (can-query? search-ctx (assoc instance :db_id (:database_id instance))))
-
-;; Reads the `::queryable-database?` metadata that `hydrate-checks` sets, so the answer comes once per batch.
-;; An instance without it is denied and logged, since some path skipped `hydrate-checks`.
-(defmethod check-permissions-for-model :indexed-entity
-  [_search-ctx instance]
+(defn- indexed-entity-queryable? [instance]
+  ;; Hydration records this answer once per batch. Missing metadata denies the result.
   (let [answer (::queryable-database? (meta instance))]
     (when (nil? answer)
       (log/warn "Denying an indexed entity search result that was not tagged by hydrate-checks"))
     (boolean answer)))
 
-(defmethod check-permissions-for-model :metric
+(defn- check-permissions-for-model
+  "Whether the search user may see this result, including model-specific checks and archived write access."
   [search-ctx instance]
-  (if (= :write (search.permissions/permission-level search-ctx))
-    (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
-
-(defmethod check-permissions-for-model :segment
-  [search-ctx instance]
-  (if (= :write (search.permissions/permission-level search-ctx))
-    (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
-
-(defmethod check-permissions-for-model :measure
-  [search-ctx instance]
-  (if (= :write (search.permissions/permission-level search-ctx))
-    (can-write? search-ctx instance)
-    (can-read? search-ctx instance)))
-
-(defmethod check-permissions-for-model :database
-  [search-ctx instance]
-  (if (= :write (search.permissions/permission-level search-ctx))
-    (can-write? search-ctx instance)
-    (mi/can-read? instance)))
+  (let [model-type (keyword (:model instance))]
+    (case model-type
+      :table          (can-query? search-ctx (assoc instance :db_id (:database_id instance)))
+      :indexed-entity (indexed-entity-queryable? instance)
+      (if (= :write (search.permissions/permission-level search-ctx))
+        (can-write? search-ctx instance)
+        (case model-type
+          (:metric :segment :measure) (can-read? search-ctx instance)
+          :database                   (mi/can-read? instance)
+          ;; Collection-backed read permissions are checked in the search query.
+          true)))))
 
 (defn- hydrate-user-metadata
   "Hydrate common-name for last_edited_by and created_by for each result."
