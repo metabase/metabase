@@ -18,7 +18,6 @@ export type DraftSuggestion<F> = {
   editor: Editor;
   range: Range;
   query: string;
-  getCaretRect: () => DOMRect | null;
   pick: (item: DraftPick<F>) => void;
 };
 
@@ -60,18 +59,12 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
     editor,
     range,
     query,
-    clientRect,
     command,
   }: SuggestionProps<DraftPick<F>, DraftPick<F>>) =>
     context.onSuggestionChange({
       editor,
       range,
       query,
-      getCaretRect: () => {
-        const caret = editor.view.dom.querySelector("[data-caret-frame]");
-        const frame = caret?.closest("[data-editing]") ?? caret;
-        return frame?.getBoundingClientRect() ?? clientRect?.() ?? null;
-      },
       pick: command,
     });
 

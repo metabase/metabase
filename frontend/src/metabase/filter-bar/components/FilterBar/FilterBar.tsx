@@ -19,7 +19,6 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
     clear,
     suggestion,
     listKeysRef,
-    getExternalEditorRect,
     dismissExternalEditor,
     externalEditor,
     context,
@@ -48,10 +47,10 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
         </Text>
       )}
       <FilterPopover
+        editor={editor}
         adapter={adapter}
         suggestion={suggestion}
         externalEditor={externalEditor}
-        getExternalEditorRect={getExternalEditorRect}
         listKeys={listKeysRef}
         onDismiss={dismissExternalEditor}
       />

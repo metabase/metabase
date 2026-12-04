@@ -1,6 +1,6 @@
 export {
-  getPillRectAt,
   getNodeViewStage,
+  getPillRangeAt,
   getStageAt,
   normalizeDocument,
   placePillAt,

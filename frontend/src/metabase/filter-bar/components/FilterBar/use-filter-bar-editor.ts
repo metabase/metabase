@@ -103,7 +103,6 @@ export const useFilterBarEditor = <F>({
     },
     suggestion,
     listKeysRef,
-    getExternalEditorRect: () => externalEditor.getRect(editor),
     dismissExternalEditor: () => externalEditor.dismiss(editor),
     externalEditor: externalEditor.render(editor),
     context,
