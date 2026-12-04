@@ -344,4 +344,14 @@
             (is (re-find #"Invalid Segment"
                          (str (import-segment! (update-in entity [:definition :stages 0] assoc :aggregation [[:count {}]])
                                                "Imported segment with aggregation"))))
-            (is (not (t2/exists? :model/Segment :name "Imported segment with aggregation")))))))))
+            (is (not (t2/exists? :model/Segment :name "Imported segment with aggregation"))))
+          (testing "an import of a definition with a limit is refused"
+            (is (re-find #"Invalid Segment.*single-stage query"
+                         (str (import-segment! (update-in entity [:definition :stages 0] assoc :limit 10)
+                                               "Imported segment with limit"))))
+            (is (not (t2/exists? :model/Segment :name "Imported segment with limit"))))
+          (testing "an import of a definition with two stages is refused"
+            (is (re-find #"Invalid Segment.*single-stage query"
+                         (str (import-segment! (update-in entity [:definition :stages] conj {:lib/type :mbql.stage/mbql})
+                                               "Imported segment with two stages"))))
+            (is (not (t2/exists? :model/Segment :name "Imported segment with two stages")))))))))
