@@ -1,6 +1,7 @@
 (ns metabase.util.pool-test
   (:require
    [clojure.test :refer :all]
+   [metabase.util :as u]
    [metabase.util.pool :as u.pool])
   (:import
    (io.aleph.dirigiste Pool)
@@ -13,7 +14,7 @@
   returns them."
   [id]
   {:worker-id  id
-   :created-at (System/currentTimeMillis)})
+   :created-at (u/now-epoch-ms)})
 
 (defn- counting-generator
   "Returns a generator function that counts how many workers it has created."
