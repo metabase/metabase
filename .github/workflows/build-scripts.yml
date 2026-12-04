@@ -2,6 +2,10 @@ name: Build scripts
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
 
 jobs:
   gate:
@@ -12,7 +16,7 @@ jobs:
   test-embedder-plugin:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedder_plugin') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -63,7 +67,7 @@ jobs:
   test-build-scripts:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_scripts') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
     steps:
     - uses: actions/checkout@v7

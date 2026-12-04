@@ -18,4 +18,10 @@ jobs:
       contents: read
       actions: write
     uses: ./.github/workflows/perf-test.yml
+    with:
+      runner: >-
+        ${{ case(
+          startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+          vars.RUNNER_KEY_PR_MASTER
+        ) || vars.DEFAULT_RUNNER_KEY }}
     secrets: inherit

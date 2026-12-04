@@ -35,7 +35,7 @@ jobs:
     name: Create test plan
     if: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
     continue-on-error: true
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ needs.gate.outputs.runner }}
     timeout-minutes: 10
     outputs:
       # The artifact is uploaded before the planner's last steps, so a later failure would otherwise
@@ -61,10 +61,12 @@ jobs:
       contents: read
       actions: write
     uses: ./.github/workflows/uberjar.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   containerize:
-    needs: uberjar
+    needs: [gate, uberjar]
     if: >-
       ${{ (github.event_name == 'push' && github.ref_name == 'master')
       || (github.event_name == 'pull_request'
@@ -76,6 +78,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner: ${{ needs.gate.outputs.runner }}
       build-args: |
         GIT_COMMIT_SHA=${{ github.event.pull_request.head.sha || github.sha }}
       commit: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -85,15 +88,18 @@ jobs:
   # Should only run when we push an image to metabase/metabase-head
   cross-version-tests:
     name: Cross-version migration tests
-    needs: [containerize]
+    needs: [gate, containerize]
     uses: ./.github/workflows/cross-version.yml
     secrets: inherit
     with:
+      runner: ${{ needs.gate.outputs.runner }}
       digest: ${{ needs.containerize.outputs.digest-ee }}
 
   bundle-size:
-    needs: uberjar
+    needs: [gate, uberjar]
     uses: ./.github/workflows/bundle-size.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   # Compile CLJS in parallel with the uberjar and pass it to each e2e group.
@@ -102,7 +108,7 @@ jobs:
     name: Compile CLJS for e2e
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ needs.gate.outputs.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -129,6 +135,8 @@ jobs:
       ${{ needs.gate.outputs.verdict != 'force-skip'
       && needs.gate.outputs.verdict != 'stack-skip' }}
     uses: ./.github/workflows/static-viz.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
 
   # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
   # one keeps the suite out, so its required check stays pending instead of failing on a missing artifact.
@@ -141,6 +149,8 @@ jobs:
       needs.static-viz.result != 'failure' &&
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/backend.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   # These suites gate themselves; the only thing decided here is whether to call them at all.
@@ -148,6 +158,8 @@ jobs:
     needs: gate
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/semantic-search.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   app-db-tests:
@@ -160,12 +172,16 @@ jobs:
       needs.static-viz.result != 'failure' &&
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/app-db.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   driver-tests:
     needs: gate
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/drivers.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   frontend-tests:
@@ -177,6 +193,7 @@ jobs:
     uses: ./.github/workflows/frontend.yml
     secrets: inherit
     with:
+      runner: ${{ needs.gate.outputs.runner }}
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
@@ -188,6 +205,7 @@ jobs:
       && needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/loki.yml
     with:
+      runner: ${{ needs.gate.outputs.runner }}
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
@@ -210,6 +228,7 @@ jobs:
     uses: ./.github/workflows/e2e-tests.yml
     secrets: inherit
     with:
+      runner: ${{ needs.gate.outputs.runner }}
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
@@ -217,6 +236,8 @@ jobs:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package') }}
     uses: ./.github/workflows/embedding-sdk-package-build.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   sdk-tests:
@@ -233,10 +254,14 @@ jobs:
       needs.embedding-sdk-package.result != 'failure' &&
       needs.embedding-sdk-package.result != 'cancelled'
     uses: ./.github/workflows/embedding-sdk.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit
 
   build-scripts-tests:
     needs: gate
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/build-scripts.yml
+    with:
+      runner: ${{ needs.gate.outputs.runner }}
     secrets: inherit

@@ -2,6 +2,10 @@ name: SDK
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-sdk
@@ -19,7 +23,7 @@ jobs:
   embedding-sdk-cli-snippets-type-check:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -36,7 +40,7 @@ jobs:
   embedding-sdk-docs-snippets-type-check:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_documentation') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -53,7 +57,7 @@ jobs:
   embedding-sdk-api-documentation-generation-validation:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -105,6 +109,8 @@ jobs:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_components') }}
     uses: ./.github/workflows/embedding-sdk-component-tests.yml
+    with:
+      runner: ${{ inputs.runner }}
     secrets: inherit
 
   not-required-embedding-sdk-apps-compatibility-tests:
@@ -112,6 +118,8 @@ jobs:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_host_sample_apps') }}
     uses: ./.github/workflows/embedding-sdk-host-sample-apps-tests.yml
+    with:
+      runner: ${{ inputs.runner }}
     secrets: inherit
 
   embedding-sdk-tests-result:

@@ -3,6 +3,10 @@ run-name: Run perf test for ${{ github.ref_name }} by @${{ github.actor }}
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
 jobs:
   build:
     name: Build and dockerize Metabase image
@@ -13,12 +17,14 @@ jobs:
       # `actions: write` is passed down to uberjar.yml, which deletes an uploaded JAR that turns out not to start.
       actions: write
     uses: ./.github/workflows/build-private-ee-docker-image.yml
+    with:
+      runner: ${{ inputs.runner }}
     secrets:
       PR_ENV_IAM_ROLE: ${{ secrets.PR_ENV_IAM_ROLE }}
       PR_ENV_AWS_ACCOUNT_ID: ${{ secrets.PR_ENV_AWS_ACCOUNT_ID }}
   launch_perf_test:
     needs: [build]
-    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     name: Launch Perf Test
     # Only applies the deployment and does not wait for a rollout, so a few minutes is normal.
     timeout-minutes: 15
