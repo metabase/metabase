@@ -1,2 +1,2 @@
 export { AddDataModal } from "./AddDataModal";
-export { useAddDataState } from "./use-add-data-state";
+export { getCanUploadToDatabase } from "./utils";

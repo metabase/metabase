@@ -1,33 +1,35 @@
 import { useDisclosure } from "@mantine/hooks";
+import { useMemo } from "react";
 import { t } from "ttag";
 
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
+import { isExamplesCollection } from "metabase/common/collections/utils";
 import { Tree } from "metabase/common/components/tree";
 import { AddDataModal } from "metabase/nav/components/AddDataModal";
 import {
   SidebarCollectionLink,
   SidebarLink,
 } from "metabase/nav/components/SidebarItems";
+import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import * as Urls from "metabase/urls";
 
 import {
   trackAddDataModalOpened,
   trackOnboardingChecklistOpened,
 } from "../analytics";
-import { useCanAddData } from "../hooks";
-import type { SelectedItems } from "../types";
+import {
+  useCanAddData,
+  useNavbarCollectionTree,
+  useSelectedItems,
+} from "../hooks";
 
-type GettingStartedTabProps = {
-  examplesCollection: CollectionTreeItem | undefined;
-  selectedItems: SelectedItems;
-  onItemSelect: () => void;
-};
-
-export function GettingStartedTab({
-  examplesCollection,
-  selectedItems,
-  onItemSelect,
-}: GettingStartedTabProps) {
+export function GettingStartedTab() {
+  const tree = useNavbarCollectionTree();
+  const examplesCollection = useMemo(
+    () => tree.find(isExamplesCollection),
+    [tree],
+  );
+  const selectedItems = useSelectedItems();
+  const handleItemSelect = useCloseNavbarOnSmallScreen();
   const canAddData = useCanAddData();
   const [isAddDataModalOpened, addDataModal] = useDisclosure(false);
 
@@ -56,7 +58,7 @@ export function GettingStartedTab({
         <Tree
           data={[examplesCollection]}
           selectedId={selectedItems.collection?.id}
-          onSelect={onItemSelect}
+          onSelect={handleItemSelect}
           TreeNode={SidebarCollectionLink}
           role="tree"
           aria-label="examples-collection-tree"

@@ -14,6 +14,7 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -21,6 +22,7 @@ import { t } from "ttag";
 
 import {
   useDeleteBookmarkMutation,
+  useListBookmarksQuery,
   useReorderBookmarksMutation,
 } from "metabase/api";
 import { Sortable } from "metabase/common/components/Sortable";
@@ -29,6 +31,7 @@ import CS from "metabase/css/core/index.css";
 import { getIsTenantUser } from "metabase/current-user";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { DraggableSidebarLink } from "metabase/nav/components/SidebarItems";
+import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import { Icon, Tooltip } from "metabase/ui";
@@ -36,15 +39,10 @@ import * as Urls from "metabase/urls";
 import { isFocusVisible } from "metabase/utils/dom";
 import type { Bookmark } from "metabase-types/api";
 
-import type { SelectedItem, SelectedItems } from "../types";
+import { useSelectedItems } from "../hooks";
+import type { SelectedItem } from "../types";
 
 import S from "./BookmarksTab.module.css";
-
-type BookmarksTabProps = {
-  bookmarks: Bookmark[];
-  selectedItems: SelectedItems;
-  onItemSelect: () => void;
-};
 
 interface BookmarkItemProps {
   bookmark: Bookmark;
@@ -140,11 +138,11 @@ const BookmarkItem = ({
   );
 };
 
-export function BookmarksTab({
-  bookmarks,
-  selectedItems,
-  onItemSelect,
-}: BookmarksTabProps) {
+export function BookmarksTab() {
+  const { data } = useListBookmarksQuery();
+  const bookmarks = useMemo(() => data ?? [], [data]);
+  const selectedItems = useSelectedItems();
+  const handleItemSelect = useCloseNavbarOnSmallScreen();
   const selectedItem =
     selectedItems.card ?? selectedItems.dashboard ?? selectedItems.collection;
   const dispatch = useDispatch();
@@ -222,7 +220,7 @@ export function BookmarksTab({
               key={bookmark.id}
               index={index}
               selectedItem={selectedItem}
-              onSelect={onItemSelect}
+              onSelect={handleItemSelect}
               onDeleteBookmark={onDeleteBookmark}
             />
           ))}

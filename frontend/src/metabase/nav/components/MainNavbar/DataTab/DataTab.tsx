@@ -1,7 +1,7 @@
 import { useDisclosure } from "@mantine/hooks";
+import { useMemo } from "react";
 import { t } from "ttag";
 
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
 import { Tree } from "metabase/common/components/tree";
 import { AddDataModal } from "metabase/nav/components/AddDataModal";
 import { SidebarHeading } from "metabase/nav/components/Sidebar";
@@ -9,25 +9,24 @@ import {
   SidebarCollectionLink,
   SidebarLink,
 } from "metabase/nav/components/SidebarItems";
+import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { Box } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { trackAddDataModalOpened } from "../analytics";
-import type { DataLinks, SelectedItems } from "../types";
+import {
+  useDataLinks,
+  useNavbarCollectionTree,
+  useSelectedItems,
+} from "../hooks";
+import { getLibraryTree } from "../utils";
 
-type DataTabProps = {
-  links: DataLinks;
-  libraryTree: CollectionTreeItem[];
-  selectedItems: SelectedItems;
-  onItemSelect: () => void;
-};
-
-export function DataTab({
-  links,
-  libraryTree,
-  selectedItems,
-  onItemSelect,
-}: DataTabProps) {
+export function DataTab() {
+  const links = useDataLinks();
+  const tree = useNavbarCollectionTree();
+  const libraryTree = useMemo(() => getLibraryTree(tree), [tree]);
+  const selectedItems = useSelectedItems();
+  const handleItemSelect = useCloseNavbarOnSmallScreen();
   const [isAddDataModalOpened, addDataModal] = useDisclosure(false);
   const selectedUrl = selectedItems.nonEntity?.url;
 
@@ -48,7 +47,7 @@ export function DataTab({
           icon="database"
           url={Urls.browseDatabases()}
           isSelected={selectedUrl?.startsWith(Urls.browseDatabases())}
-          onClick={onItemSelect}
+          onClick={handleItemSelect}
           aria-label={t`Browse databases`}
         >
           {t`Databases`}
@@ -59,7 +58,7 @@ export function DataTab({
           icon="model"
           url={Urls.browseModels()}
           isSelected={selectedUrl?.startsWith(Urls.browseModels())}
-          onClick={onItemSelect}
+          onClick={handleItemSelect}
           aria-label={t`Browse models`}
         >
           {t`Models`}
@@ -70,7 +69,7 @@ export function DataTab({
           icon="metric"
           url={Urls.browseMetrics()}
           isSelected={selectedUrl?.startsWith(Urls.browseMetrics())}
-          onClick={onItemSelect}
+          onClick={handleItemSelect}
           aria-label={t`Browse metrics`}
         >
           {t`Metrics`}
@@ -82,7 +81,7 @@ export function DataTab({
           <Tree
             data={libraryTree}
             selectedId={selectedItems.collection?.id}
-            onSelect={onItemSelect}
+            onSelect={handleItemSelect}
             TreeNode={SidebarCollectionLink}
             role="tree"
             aria-label="library-collection-tree"

@@ -1,8 +1,8 @@
 import { useDisclosure } from "@mantine/hooks";
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import CreateCollectionModal from "metabase/common/collections/containers/CreateCollectionModal";
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
 import { Tree } from "metabase/common/components/tree";
 import { useShowOtherUsersCollections } from "metabase/common/hooks/use-show-other-users-collections";
 import {
@@ -13,31 +13,53 @@ import {
   SidebarCollectionLink,
   SidebarLink,
 } from "metabase/nav/components/SidebarItems";
+import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
 
 import { trackNewCollectionFromNavInitiated } from "../analytics";
-import type { SelectedItems } from "../types";
+import {
+  useIsTenantsActive,
+  useNavbarCollectionTree,
+  useSelectedItems,
+  useSharedTenantCollections,
+} from "../hooks";
 
-type CollectionsTabProps = {
-  collections: CollectionTreeItem[];
-  selectedItems: SelectedItems;
-  onItemSelect: () => void;
-};
+import { getUserTenantCollectionId } from "./selectors";
+import { getTabCollections } from "./utils";
 
-export function CollectionsTab({
-  collections,
-  selectedItems,
-  onItemSelect,
-}: CollectionsTabProps) {
+export function CollectionsTab() {
+  const tree = useNavbarCollectionTree();
+  const selectedItems = useSelectedItems();
+  const handleItemSelect = useCloseNavbarOnSmallScreen();
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
   const isTenantUser = useSelector(getIsTenantUser);
+  const isTenantsActive = useIsTenantsActive();
+  const tenantCollectionId = useSelector(getUserTenantCollectionId);
+  const sharedTenantCollections = useSharedTenantCollections();
   const showOtherUsersCollections = useShowOtherUsersCollections();
   const navigate = useNavigate();
   const [isModalOpened, modal] = useDisclosure(false);
   const canCreateCollection = canWriteToCollections === true && !isTenantUser;
+
+  const collections = useMemo(
+    () =>
+      getTabCollections({
+        tree,
+        isTenantUser: isTenantsActive && isTenantUser,
+        tenantCollectionId,
+        sharedTenantCollections,
+      }),
+    [
+      tree,
+      isTenantsActive,
+      isTenantUser,
+      tenantCollectionId,
+      sharedTenantCollections,
+    ],
+  );
 
   const handleNewCollectionClick = () => {
     trackNewCollectionFromNavInitiated();
@@ -59,7 +81,7 @@ export function CollectionsTab({
       <Tree
         data={collections}
         selectedId={selectedItems.collection?.id}
-        onSelect={onItemSelect}
+        onSelect={handleItemSelect}
         TreeNode={SidebarCollectionLink}
         role="tree"
         aria-label="collection-tree"

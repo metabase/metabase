@@ -1,13 +1,24 @@
-import { createSelector } from "@reduxjs/toolkit";
-
+import { getEntityTypes } from "metabase/redux/embedding-data-picker";
 import type { State, StoreDashboard } from "metabase/redux/store";
+import type { CollectionId, DashboardId } from "metabase-types/api";
 
-const getDashboardId = (state: State) => state.dashboard.dashboardId;
+const getCurrentDashboard = (state: State): StoreDashboard | undefined => {
+  const { dashboardId, dashboards } = state.dashboard;
+  return dashboardId !== null ? dashboards[dashboardId] : undefined;
+};
 
-const getDashboards = (state: State) => state.dashboard.dashboards;
+export const getCurrentDashboardId = (state: State): DashboardId | undefined =>
+  getCurrentDashboard(state)?.id;
 
-export const getCurrentDashboard = createSelector(
-  [getDashboardId, getDashboards],
-  (dashboardId, dashboards): StoreDashboard | undefined =>
-    dashboardId !== null ? dashboards[dashboardId] : undefined,
-);
+export const getCurrentDashboardCollectionId = (
+  state: State,
+): CollectionId | null | undefined => getCurrentDashboard(state)?.collection_id;
+
+export const getIsCurrentDashboardArchived = (state: State): boolean =>
+  getCurrentDashboard(state)?.archived ?? false;
+
+export const getHasTableEntityType = (state: State): boolean =>
+  getEntityTypes(state).includes("table");
+
+export const getHasModelEntityType = (state: State): boolean =>
+  getEntityTypes(state).includes("model");

@@ -1,5 +1,9 @@
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
-import type { IconName } from "metabase-types/api";
+import type {
+  CardId,
+  CollectionId,
+  DashboardId,
+  IconName,
+} from "metabase-types/api";
 
 export type SelectedItem = {
   type: "card" | "collection" | "dashboard" | "non-entity";
@@ -36,15 +40,15 @@ export type NavbarTabVisibility = {
   hasBookmarks: boolean;
 };
 
-export type NavbarCollections = {
-  collections: CollectionTreeItem[];
-  examplesCollection: CollectionTreeItem | undefined;
-  libraryTree: CollectionTreeItem[];
-};
-
 export type DataLinks = {
   hasDatabasesLink: boolean;
   hasModelsLink: boolean;
   hasMetricsLink: boolean;
   hasAddDataButton: boolean;
+};
+
+export type SelectedEntity = {
+  id: CardId | DashboardId;
+  collectionId: CollectionId | null | undefined;
+  isArchived: boolean;
 };

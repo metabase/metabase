@@ -4,11 +4,8 @@ import type { CollectionTreeItem } from "metabase/common/collections/utils";
 import {
   buildCollectionTree,
   coerceCollectionId,
-  currentUserPersonalCollections,
   getCollectionIcon,
-  isExamplesCollection,
   isLibraryCollection,
-  nonPersonalOrArchivedCollection,
 } from "metabase/common/collections/utils";
 import {
   isCollectionPath,
@@ -17,17 +14,14 @@ import {
   isModelPath,
   isQuestionPath,
 } from "metabase/nav/utils";
-import type { StoreDashboard } from "metabase/redux/store";
 import * as Urls from "metabase/urls";
-import type Question from "metabase-lib/v1/Question";
-import type { Collection, CollectionType, User } from "metabase-types/api";
+import type { Collection, CollectionType } from "metabase-types/api";
 
-import { DEFAULT_NAVBAR_TAB_ID } from "./constants";
 import type {
-  DataLinks,
   NavbarTab,
   NavbarTabId,
   NavbarTabVisibility,
+  SelectedEntity,
   SelectedItems,
 } from "./types";
 
@@ -36,36 +30,18 @@ type NavbarParams = {
   cardId?: string;
 };
 
+type SelectedEntityIds = {
+  cardId: number | undefined;
+  collectionId: number | undefined;
+};
+
 type GetSelectedItemsOpts = {
   pathname: string;
   params: NavbarParams;
-  question?: Question;
-  dashboard?: StoreDashboard;
-  collection?: Collection;
+  card: SelectedEntity | undefined;
+  dashboard: SelectedEntity | undefined;
+  isCollectionArchived: boolean;
 };
-
-function isTrashPath(pathname: string): boolean {
-  return pathname.startsWith("/trash");
-}
-
-function isUsersCollectionPath(pathname: string): boolean {
-  return pathname.startsWith("/collection/users");
-}
-
-function isInTrash({
-  pathname,
-  collection,
-  question,
-  dashboard,
-}: GetSelectedItemsOpts): boolean {
-  return (
-    isTrashPath(pathname) ||
-    collection?.archived ||
-    question?.isArchived() ||
-    dashboard?.archived ||
-    false
-  );
-}
 
 function isCardPath(pathname: string): boolean {
   return (
@@ -73,37 +49,40 @@ function isCardPath(pathname: string): boolean {
   );
 }
 
-export function getSelectedCardId(
+export function getSelectedEntityIds(
   pathname: string,
-  params: NavbarParams,
-): number | undefined {
-  if (!isCardPath(pathname)) {
-    return undefined;
-  }
-  return Urls.extractEntityId(
-    isMetricPath(pathname) ? params.cardId : params.slug,
-  );
+  { slug, cardId }: NavbarParams,
+): SelectedEntityIds {
+  return {
+    cardId: isCardPath(pathname)
+      ? Urls.extractEntityId(isMetricPath(pathname) ? cardId : slug)
+      : undefined,
+    collectionId: isCollectionPath(pathname)
+      ? Urls.extractEntityId(slug)
+      : undefined,
+  };
 }
 
-export function getSelectedCollectionId(
-  pathname: string,
-  params: NavbarParams,
-): number | undefined {
-  return isCollectionPath(pathname)
-    ? Urls.extractEntityId(params.slug)
-    : undefined;
-}
+export function getSelectedItems({
+  pathname,
+  params,
+  card,
+  dashboard,
+  isCollectionArchived,
+}: GetSelectedItemsOpts): SelectedItems {
+  const isInTrash =
+    pathname.startsWith("/trash") ||
+    isCollectionArchived ||
+    card?.isArchived === true ||
+    dashboard?.isArchived === true;
 
-export function getSelectedItems(opts: GetSelectedItemsOpts): SelectedItems {
-  const { pathname, params, question, dashboard } = opts;
-
-  if (isInTrash(opts)) {
+  if (isInTrash) {
     return { collection: { id: "trash", type: "collection" } };
   }
   if (isCollectionPath(pathname)) {
     return {
       collection: {
-        id: isUsersCollectionPath(pathname)
+        id: pathname.startsWith("/collection/users")
           ? "users"
           : Urls.extractCollectionId(params.slug),
         type: "collection",
@@ -114,81 +93,21 @@ export function getSelectedItems(opts: GetSelectedItemsOpts): SelectedItems {
     return {
       dashboard: { id: dashboard.id, type: "dashboard" },
       collection: {
-        id: coerceCollectionId(dashboard.collection_id),
+        id: coerceCollectionId(dashboard.collectionId),
         type: "collection",
       },
     };
   }
-  if (isCardPath(pathname) && question) {
+  if (isCardPath(pathname) && card) {
     return {
-      card: { id: question.id(), type: "card" },
+      card: { id: card.id, type: "card" },
       collection: {
-        id: coerceCollectionId(question.collectionId()),
+        id: coerceCollectionId(card.collectionId),
         type: "collection",
       },
     };
   }
   return { nonEntity: { url: pathname, type: "non-entity" } };
-}
-
-type GetNavbarCollectionTreeOpts = {
-  collections: Collection[];
-  rootCollection: Collection | undefined;
-  currentUser: User;
-  isTenantUser: boolean;
-};
-
-export function getNavbarCollectionTree({
-  collections,
-  rootCollection,
-  currentUser,
-  isTenantUser,
-}: GetNavbarCollectionTreeOpts): CollectionTreeItem[] {
-  const tree = buildCollectionTree(
-    [
-      ...currentUserPersonalCollections(collections, currentUser.id),
-      ...collections.filter(nonPersonalOrArchivedCollection),
-    ],
-    { isTenantUser },
-  );
-
-  if (!rootCollection) {
-    return tree;
-  }
-
-  const rootTreeItem: CollectionTreeItem = {
-    ...rootCollection,
-    icon: getCollectionIcon(rootCollection, { isTenantUser }),
-    children: [],
-  };
-  return [rootTreeItem, ...tree];
-}
-
-export function getExamplesCollection(
-  tree: CollectionTreeItem[],
-): CollectionTreeItem | undefined {
-  return tree.find(isExamplesCollection);
-}
-
-export function getRegularCollections(
-  tree: CollectionTreeItem[],
-): CollectionTreeItem[] {
-  return tree.filter(
-    (collection) =>
-      !isExamplesCollection(collection) && !isLibraryCollection(collection),
-  );
-}
-
-export function getTrashTreeItem(
-  trashCollection: Collection,
-  isTenantUser: boolean,
-): CollectionTreeItem {
-  return {
-    ...trashCollection,
-    id: "trash",
-    icon: getCollectionIcon(trashCollection, { isTenantUser }),
-    children: [],
-  };
 }
 
 function getLibrarySectionTree(
@@ -262,14 +181,6 @@ export function getLibraryTree(
   ].filter((sectionTree) => sectionTree != null);
 }
 
-export function hasAnyDataLink({
-  hasDatabasesLink,
-  hasModelsLink,
-  hasMetricsLink,
-}: DataLinks): boolean {
-  return hasDatabasesLink || hasModelsLink || hasMetricsLink;
-}
-
 export function getNavbarTabs({
   hasGettingStarted,
   hasExternalCollections,
@@ -311,19 +222,6 @@ export function getNavbarTabs({
   ];
 
   return tabs.filter((tab) => tab !== false);
-}
-
-export function getSelectedNavbarTabId(
-  tabs: NavbarTab[],
-  storedTabId: string | null | undefined,
-): NavbarTabId {
-  return (
-    tabs.find((tab) => tab.id === storedTabId)?.id ?? DEFAULT_NAVBAR_TAB_ID
-  );
-}
-
-export function isCollectionsTab(tabId: NavbarTabId): boolean {
-  return tabId === "collections" || tabId === "external-collections";
 }
 
 export function getNavbarTabElementId(tabId: NavbarTabId): string {

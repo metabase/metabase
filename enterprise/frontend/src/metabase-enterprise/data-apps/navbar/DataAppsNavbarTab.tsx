@@ -2,6 +2,7 @@ import { t } from "ttag";
 
 import { getUserIsAdmin } from "metabase/current-user";
 import { SidebarLink } from "metabase/nav/components/SidebarItems";
+import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { useSelector } from "metabase/redux";
 import { matchPath, useLocation } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -12,37 +13,25 @@ import { isDataAppOpenable } from "../utils";
 
 import { trackDataAppGuideOpened } from "./analytics";
 
-export function useIsDataAppsNavbarSectionVisible(): boolean {
-  const isAdmin = useSelector(getUserIsAdmin);
-  const { data: dataApps = [], isLoading } = useListDataAppsQuery();
-
-  return !isLoading && (isAdmin || dataApps.some(isDataAppOpenable));
-}
-
-export function DataAppsNavbarSection({
-  onItemSelect,
-}: {
-  onItemSelect: () => void;
-}) {
+export function DataAppsNavbarTab() {
   const isAdmin = useSelector(getUserIsAdmin);
   const { pathname } = useLocation();
-  const { data: allDataApps = [] } = useListDataAppsQuery();
-  const dataApps = allDataApps.filter(isDataAppOpenable);
+  const { data: dataApps = [] } = useListDataAppsQuery();
   const getCrossOriginHref = useCrossOriginDataAppHref();
-  const isGuideOpen = matchPath(Urls.dataAppsGuide(), pathname) !== null;
+  const handleItemSelect = useCloseNavbarOnSmallScreen();
 
-  const handleGuideOpen = () => {
+  const handleGuideClick = () => {
     trackDataAppGuideOpened();
-    onItemSelect();
+    handleItemSelect();
   };
 
   return (
     <>
-      {dataApps.map((dataApp) => (
+      {dataApps.filter(isDataAppOpenable).map((dataApp) => (
         <SidebarLink
           key={dataApp.slug}
           icon="app"
-          onClick={onItemSelect}
+          onClick={handleItemSelect}
           rel="noopener noreferrer"
           target="_blank"
           url={getCrossOriginHref(dataApp.slug) ?? Urls.dataApp(dataApp.slug)}
@@ -54,8 +43,8 @@ export function DataAppsNavbarSection({
         <SidebarLink
           icon="book_open"
           url={Urls.dataAppsGuide()}
-          isSelected={isGuideOpen}
-          onClick={handleGuideOpen}
+          isSelected={matchPath(Urls.dataAppsGuide(), pathname) !== null}
+          onClick={handleGuideClick}
         >
           {t`Guide`}
         </SidebarLink>

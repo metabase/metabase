@@ -5,6 +5,8 @@ import { type AttachedDwhInfo, getHasAttachedDwh } from "metabase/common/hooks";
 import { canAccessSettings, getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 
+import { getCanUploadToDatabase } from "./utils";
+
 interface AddDataState extends AttachedDwhInfo {
   areDatabasesLoading: boolean;
   areUploadsEnabled: boolean;
@@ -35,7 +37,7 @@ export function useAddDataState(): AddDataState {
     () => ({
       areDatabasesLoading,
       areUploadsEnabled: !!databases?.some((db) => db.uploads_enabled),
-      canUploadToDatabase: !!databases?.some((db) => db.can_upload),
+      canUploadToDatabase: getCanUploadToDatabase(databases),
       hasAttachedDwh: getHasAttachedDwh(databases),
       canManageUploads,
       isAdmin,
