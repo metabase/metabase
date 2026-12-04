@@ -20,6 +20,17 @@
   (specialization/batch-upsert! (index/active-table)
                                 (map (comp #'index/document->entry #'ingestion/->document) entities)))
 
+(defn- admin-context [models text limit]
+  (impl/search-context {:current-user-id       (mt/user->id :crowberto)
+                        :is-superuser?         true
+                        :is-impersonated-user? false
+                        :is-sandboxed-user?    false
+                        :is-routed-user?       false
+                        :models               models
+                        :search-string        text
+                        :search-engine        "appdb"
+                        :limit                limit}))
+
 (deftest stable-ties-across-query-plans-test
   (let [entities (vec (for [model ["card" "dashboard"], entity-id (range 1 101)]
                         {:model model, :id entity-id, :name "tied ranking"}))
@@ -28,18 +39,10 @@
                       (sort-by (fn [[model entity-id]] [(if (= entity-id "2") 0 1) model entity-id]))
                       (take 50)
                       vec)]
-    (doseq [rows [entities (vec (reverse entities))]]
+    (doseq [[insertion-order rows] [["forward" entities] ["reverse" (vec (reverse entities))]]]
       (search.tu/with-temp-index-table
         (insert-entities! rows)
-        (let [ctx (impl/search-context {:current-user-id       (mt/user->id :crowberto)
-                                        :is-superuser?         true
-                                        :is-impersonated-user? false
-                                        :is-sandboxed-user?    false
-                                        :is-routed-user?       false
-                                        :models               #{"card" "dashboard"}
-                                        :search-string        nil
-                                        :search-engine        "appdb"
-                                        :limit                50})
+        (let [ctx (admin-context #{"card" "dashboard"} nil 50)
               qry (scoring/with-scores
                     ctx
                     {:model [:case [:= :search_index.model_id "2"] [:inline 2] :else [:inline 1]]}
@@ -50,7 +53,7 @@
             (is (= expected
                    (mapv (juxt :entity_model :entity_id)
                          (mdb/query (cond-> qry sql-limit? (assoc :limit 50)) :max-rows 50)))
-                (str "Tied entities keep their identity order; SQL limit=" sql-limit?))))))))
+                (pr-str {:insertion-order insertion-order, :sql-limit? sql-limit?}))))))))
 
 (deftest postgres-textless-search-bounds-the-sql-sort-test
   (search.tu/with-temp-index-table
@@ -58,15 +61,7 @@
                         {:model "card", :id entity-id, :name "candidate cap"}))
     (let [original-query (mt/original-fn #'mdb/query)]
       (doseq [text [nil "candidate"]]
-        (let [ctx (impl/search-context {:current-user-id       (mt/user->id :crowberto)
-                                        :is-superuser?         true
-                                        :is-impersonated-user? false
-                                        :is-sandboxed-user?    false
-                                        :is-routed-user?       false
-                                        :models               #{"card"}
-                                        :search-string        text
-                                        :search-engine        "appdb"
-                                        :limit                20})
+        (let [ctx      (admin-context #{"card"} text 20)
               observed (atom [])]
           (binding [config/*db-max-results* 37]
             (mt/with-dynamic-fn-redefs [mdb/query
@@ -74,4 +69,5 @@
                                           (swap! observed conj qry)
                                           (apply original-query qry options))]
               (is (= 37 (count (db/scored-search-rows (index/active-table) ctx text {:model [:inline 1]})))))
-            (is (= [(when (and (nil? text) (= :postgres (mdb/db-type))) 37)] (mapv :limit @observed)))))))))
+            (is (= [(when (and (nil? text) (= :postgres (mdb/db-type))) 37)] (mapv :limit @observed))
+                (pr-str {:search-string text, :app-db-type (mdb/db-type)}))))))))
