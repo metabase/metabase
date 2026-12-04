@@ -12,6 +12,7 @@
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr])
   (:import
+   (java.net SocketTimeoutException)
    (javax.mail AuthenticationFailedException MessagingException)))
 
 (set! *warn-on-reflection* true)
@@ -55,7 +56,8 @@
       "no-recipients" {:recipients #{}}
       "auth-failed"   {:smtp (AuthenticationFailedException. "535 bad credentials")}
       "auth-failed"   {:smtp (MessagingException. "wrapped" (AuthenticationFailedException. "535"))}
-      "unreachable"   {:smtp (MessagingException. "Couldn't connect to host")}))
+      "unreachable"   {:smtp (MessagingException. "Couldn't connect to host")}
+      "error"         {:smtp (MessagingException. "Read timed out" (SocketTimeoutException. "Read timed out"))}))
   (testing "slack"
     (are [expected opts] (= {"slack" expected}
                             (results (apply probe! :email? false :slack-channel "#security" (mapcat identity opts))))

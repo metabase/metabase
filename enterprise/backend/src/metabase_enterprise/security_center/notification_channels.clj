@@ -18,6 +18,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms])
   (:import
+   (java.net SocketTimeoutException)
    (java.time OffsetDateTime)
    (javax.mail AuthenticationFailedException)))
 
@@ -61,11 +62,20 @@
       (email/check-smtp-connection)
       "ok"
       (catch Throwable e
-        (if (some #(instance? AuthenticationFailedException %) (u/full-exception-chain e))
-          (do (log/error e "Security Center notifications: the SMTP server didn't accept the login")
-              "auth-failed")
-          (do (log/warn e "Security Center notifications: couldn't connect to the SMTP server")
-              "unreachable"))))))
+        (let [chain (u/full-exception-chain e)]
+          (cond
+            (some #(instance? AuthenticationFailedException %) chain)
+            (do (log/error e "Security Center notifications: the SMTP server didn't accept the login")
+                "auth-failed")
+
+            ;; as for Slack, a timeout says the probe couldn't tell, not that sending fails
+            (some #(instance? SocketTimeoutException %) chain)
+            (do (log/warn e "Security Center notifications: the SMTP server didn't answer in time")
+                "error")
+
+            :else
+            (do (log/warn e "Security Center notifications: couldn't connect to the SMTP server")
+                "unreachable")))))))
 
 (defn- slack-connected?
   ;; as for sending: without a valid token the Slack handler is dropped
