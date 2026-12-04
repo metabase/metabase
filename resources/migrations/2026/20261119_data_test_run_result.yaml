@@ -1,5 +1,5 @@
-## Stores the result and the database of each data test run, so the history can show why a run failed. Adds two indexes
-## on start_time, and drops the test_type and test_id index that the first one covers.
+## Stores each data test run's result, so the history can show why a run failed, and its recorded database. Adds indexes
+## on (test_type, test_id, start_time) and start_time, and drops the (test_type, test_id) index the first covers.
 
 databaseChangeLog:
   - changeSet:
@@ -13,7 +13,7 @@ databaseChangeLog:
               - column:
                   name: result
                   type: ${text.type}
-                  remarks: JSON of the run's result or the refusal that ended it; null when none was stored or it was cleared
+                  remarks: JSON of what the run reported, the result of its expectations or the refusal that ended it, or null when none was stored
 
   - changeSet:
       id: k4wq9z

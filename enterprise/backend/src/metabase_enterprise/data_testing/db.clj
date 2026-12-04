@@ -317,7 +317,8 @@
                                           ::data-testing.schema/data-test-run
                                           [:map {:closed true}
                                            [:result [:maybe ::data-testing.schema/stored-run-result]]]]]
-  "The DataTestRun with `run-id` and its stored result, or nil unless it is a run of that `test-type` test."
+  "The DataTestRun with `run-id` and its stored result, or nil unless it is a run of the `test-type` test `test-id` that
+  started no earlier than the test was created."
   [test-type :- ::data-testing.schema/test-type
    test-id   :- ms/PositiveInt
    run-id    :- ms/PositiveInt]
@@ -389,7 +390,7 @@
                       :limit limit}))
 
 (mu/defn clear-test-run-results! :- :int
-  "Set the stored result of the DataTestRuns with `run-ids` to nil, and return how many rows changed."
+  "Set the stored result of the DataTestRuns with `run-ids` to nil, and return how many rows matched."
   [run-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (app-db/sum-batched app-db/update-partition-size
                       #(t2/update! :model/DataTestRun :id [:in %] {:result nil})

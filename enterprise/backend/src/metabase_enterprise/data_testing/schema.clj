@@ -59,8 +59,8 @@
    [:cast_type ::lib.schema.common/non-blank-string]])
 
 (mr/def ::result-column
-  "A column reported by a test run, with its database native type. The name can be empty: SQL Server names no column
-  of an unaliased expression."
+  "A column reported by a test run, with its database native type. Either can be empty; SQL Server gives an unaliased
+  expression an empty name."
   [:map {:closed true}
    [:name          :string]
    [:database_type :string]])
@@ -583,17 +583,17 @@
    [:error-code :string]])
 
 (mr/def ::stored-run-result
-  "What a finished run keeps: the result its caller received, or the refusal that ended it, with every string cut to
-  1,000 characters. A result over the size limit keeps its statuses, columns and row counts but no rows, which
-  `:truncated` counts."
+  "What a finished run keeps: the result its caller received, or the refusal that ended it, with every string value cut
+  to 1,000 characters. A result over the size limit keeps its statuses, columns and row counts; its row lists and
+  `:cell-mismatches` are empty, and `:truncated` counts the rows left out."
   [:or ::run-result ::run-refusal])
 
 (mr/def ::data-test-run.detail
   "One test run with the user who started it and its stored result. `:can_read_result` is whether the caller may see
   the result: an admin, or the user who started the run while they may still run the test and see every row of the
-  database it read. `:result` is nil when the caller may not, or when none is stored: the run is still started, timed
-  out or ended in an untyped error, predates stored results, was too large, could not be written or read, or was
-  cleared by retention."
+  database it recorded. `:result` is nil when the caller may not, or when none is readable: the run is still started,
+  timed out, ended in an untyped error or predates stored results, or its result was too large, unwritable, unreadable
+  or cleared by retention."
   [:merge
    ::data-test-run.response
    [:map {:closed true}

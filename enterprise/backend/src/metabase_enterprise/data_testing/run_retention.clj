@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.models.test-suite-run :as data-testing.models.test-suite-run]
    [metabase-enterprise.data-testing.run-tracking :as run-tracking]
    [metabase-enterprise.data-testing.settings :as data-testing.settings]
+   [metabase.app-db.core :as app-db]
    [metabase.task.core :as task]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -18,7 +19,7 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private batch-size 1000)
+(def ^:private batch-size app-db/update-partition-size)
 
 (mu/defn- cutoff :- [:maybe ms/TemporalInstant]
   "The instant `retention-days` days ago, or nil when it is 0 and nothing expires."
@@ -27,22 +28,22 @@
     (t/minus (t/offset-date-time) (t/days retention-days))))
 
 (mu/defn- in-batches! :- :int
-  "Call `handle-batch!` on each set of ids `batch-ids` returns, until it returns none or the same set twice, which
-  means `handle-batch!` changed nothing. Returns the sum of the row counts of `handle-batch!`."
+  "Call `handle-batch!` on each set of ids `batch-ids` returns, until one is empty or equals the one before, which
+  means `handle-batch!` changed nothing. Returns the sum of what `handle-batch!` returned."
   [batch-ids     :- [:=> [:cat] [:maybe [:set ms/PositiveInt]]]
    handle-batch! :- [:=> [:cat [:sequential ms/PositiveInt]] :int]]
   (loop [total 0, previous nil]
     (let [ids (batch-ids)]
       (if (or (empty? ids) (= ids previous))
         total
-        (recur (+ total (handle-batch! (vec ids))) ids)))))
+        (recur (+ total (long (handle-batch! (vec ids)))) ids)))))
 
 (mu/defn clear-expired-run-results! :- :int
   "Clear the stored result of every run older than `data-test-run-result-retention-days`, and return how many were
   cleared. Clears nothing when the setting is 0."
   []
-  (if-let [cutoff (cutoff (data-testing.settings/data-test-run-result-retention-days))]
-    (in-batches! #(data-testing.db/test-run-ids-with-result-before cutoff batch-size)
+  (if-let [result-cutoff (cutoff (data-testing.settings/data-test-run-result-retention-days))]
+    (in-batches! #(data-testing.db/test-run-ids-with-result-before result-cutoff batch-size)
                  data-testing.models.data-test-run/clear-results-of-runs!)
     0))
 
@@ -66,8 +67,8 @@
   "Delete every finished suite run that started before `run-cutoff`, and return how many were deleted. `run-cutoff`
   defaults to [[retention-cutoff]]; nil deletes nothing.
 
-  A suite run starts no later than the runs it names. Run before [[delete-expired-runs!]] with the same `run-cutoff`,
-  this leaves no suite run that names a deleted run."
+  A suite run starts no later than the runs it names. Called before [[delete-expired-runs!]] with the same
+  `run-cutoff`, this leaves no finished suite run naming a deleted run."
   ([]
    (delete-expired-suite-runs! (retention-cutoff)))
   ([run-cutoff :- [:maybe ms/TemporalInstant]]
@@ -78,12 +79,12 @@
 
 (task/defjob PruneTestRuns
   "Delete the test runs and suite runs older than `data-test-run-retention-days`, and clear the stored results of runs
-  older than `data-test-run-result-retention-days`. A failed step does not stop the others, except that runs are kept
-  when the suite runs could not be deleted: a kept suite run names its runs in a JSON column, which SQL cannot match."
+  older than `data-test-run-result-retention-days`. A failed step does not stop the others, except that no test run is
+  deleted when deleting suite runs failed: a kept suite run names its runs in JSON, which the run delete cannot read."
   {:saved-class    "metabase_enterprise.data_testing.run_retention.PruneTestRuns"
    :worktree-scope :each}
   [_]
-  ;; one cutoff for both steps, so that no run is deleted that a kept suite run names
+  ;; one cutoff for both steps, so that no run is deleted that a kept finished suite run names
   (let [run-cutoff (retention-cutoff)
         suite-runs (run-tracking/call-or-log-failure "delete expired suite runs"
                                                      #(delete-expired-suite-runs! run-cutoff))

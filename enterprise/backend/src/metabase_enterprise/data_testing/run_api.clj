@@ -85,7 +85,8 @@
   "Whether the current user may read the stored result of `run`, a run of `saved-test`.
 
   The result can hold rows that no data permission limited. So it goes to an admin, and to the user who started the
-  run while they may still run the test and see every row of its Database. A run with no Database is admin-only."
+  run while they may still run the test and see every row of the Database the run recorded, its `:database_id`. A run
+  with no `:database_id` is admin-only."
   [run        :- ::data-testing.schema/stored-data-test-run
    saved-test :- ::data-testing.schema/saved-test]
   (boolean
@@ -99,14 +100,14 @@
   "Get a run with the user who started it and its stored result. The caller needs read access to the run's test. The
   run of a deleted test is not found.
 
-  `:result` is nil and `:can_read_result` false unless [[can-read-result?]] allows the caller."
+  `:result` is nil and `:can_read_result` false unless the caller may see the result."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (let [{:keys [test_type test_id] :as run} (api/check-404 (data-testing.db/test-run id))
-        model                               (:model (data-testing.test-type/spec test_type))]
-    (api/check-404 (and model test_id))
-    (let [readable? (can-read-result? run (api/read-check model test_id))]
-      (-> (api/check-404 (data-testing.db/test-run-with-result test_type test_id id))
+  (let [{test-type :test_type, test-id :test_id, :as run} (api/check-404 (data-testing.db/test-run id))
+        model                                             (:model (data-testing.test-type/spec test-type))]
+    (api/check-404 (and model test-id))
+    (let [readable? (can-read-result? run (api/read-check model test-id))]
+      (-> (api/check-404 (data-testing.db/test-run-with-result test-type test-id id))
           (t2/hydrate :initiated_by_user)
           (cond-> (not readable?) (assoc :result nil))
           (assoc :can_read_result readable?)))))

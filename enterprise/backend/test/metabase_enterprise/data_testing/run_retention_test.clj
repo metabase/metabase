@@ -195,7 +195,7 @@
                                                            :start_time (days-ago 9)}]
           (mt/with-temporary-setting-values [data-test-run-retention-days        7
                                              data-test-run-result-retention-days 7]
-            (with-redefs-fn {failing-step (fn [] (throw (ex-info "step failed" {})))}
+            (with-redefs-fn {failing-step (fn [& _] (throw (ex-info "step failed" {})))}
               #(mdb/with-default-worktree-scope
                  (run-job!)))
             (testing "the runs are deleted, unless the suite runs could not be"

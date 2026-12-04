@@ -40,7 +40,8 @@
     :else           x))
 
 (defn- without-rows
-  "`result` with the rows of each expectation dropped and counted in its `:truncated`."
+  "`result` with the row lists and `:cell-mismatches` of each expectation emptied, and the rows left out added to its
+  `:truncated`."
   [result]
   (letfn [(drop-rows [expectation]
             (let [dropped (transduce (map #(count (get expectation %))) + 0 [:extra-rows :missing-rows :sample])]
@@ -52,7 +53,7 @@
       (:expectations result) (update :expectations #(mapv drop-rows %)))))
 
 (defn- text-length
-  "The characters in the strings of `x`, map keys included."
+  "The characters in the strings of `x`, string map keys included. Every other value counts 0."
   [x]
   (cond
     (string? x)     (count x)
@@ -62,7 +63,7 @@
 
 (defn- json-within-limit
   "The JSON of `x` if it fits [[max-stored-result-length]], else nil. The JSON is never shorter than the text of `x`, so
-  a large `x` is rejected without being serialized."
+  an `x` whose text alone exceeds the limit is rejected without being serialized."
   [x]
   (when (<= (text-length x) max-stored-result-length)
     (let [json (mi/json-in x)]
@@ -129,7 +130,7 @@
   (data-testing.db/finish-started-test-run! run-id status result))
 
 (mu/defn clear-results-of-runs! :- :int
-  "Set the stored result of the DataTestRuns with `ids` to nil, and return how many rows changed."
+  "Set the stored result of the DataTestRuns with `ids` to nil, and return how many rows matched."
   [ids :- [:sequential ms/PositiveInt]]
   (if (seq ids)
     ;; not `app-db/update-batched!`, which reads every row first, results included

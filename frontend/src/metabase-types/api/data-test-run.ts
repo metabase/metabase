@@ -19,6 +19,7 @@ export type DataTestRun = {
   test_type: DataTestType;
   test_id: DataTestId | null;
   initiated_by: UserId | null;
+  database_id: number | null;
   start_time: string;
   end_time: string | null;
   status: DataTestRunStatus;

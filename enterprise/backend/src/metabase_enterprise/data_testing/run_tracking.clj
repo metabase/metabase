@@ -70,9 +70,10 @@
              (throw e))
            (let [finished (data-testing.models.data-test-run/finish-data-test-run! run-id status nil)]
              ;; only the error type is logged: the message can quote row values
-             (log/warnf "Failed to store the result of test run %s%s: %s"
+             (log/warnf (if (pos? finished)
+                          "Failed to store the result of test run %s, finished the run without it: %s"
+                          "Writing the result of test run %s threw, and the run was already finished or timed out: %s")
                         run-id
-                        (if (pos? finished) ", finished the run without it" ", and the run was no longer started")
                         (or (:type (ex-data e)) (class e)))
              finished))))
      (finally

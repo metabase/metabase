@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [malli.core :as mc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -288,7 +289,7 @@
   {:table {:schema "PUBLIC" :name "PEOPLE"} :format :sql :sql "SELECT 1 AS ID, 'abc' AS NAME"})
 
 (def ^:private created-before-its-runs
-  "A `created_at` before the runs of a test made in a deftest: it is the JVM's clock, and the run's start time the app
+  "A `created_at` before the runs of a deftest's test: the default is the JVM's clock, and a run's start time the app
   DB's."
   #t "2025-01-01T00:00:00Z")
 
@@ -344,7 +345,15 @@
                  (fn [response run]
                    (is (= "error" (:status run)))
                    (is (= "transform-test.setup-failed" (:error-code response)))
-                   (is (= (select-keys response [:message :error-code]) (:result run)))))))))))
+                   (is (= (select-keys response [:message :error-code]) (:result run))))))
+          (testing "a run that ends in an untyped exception stores no result"
+            (mt/with-dynamic-fn-redefs [data-testing.executor/table-columns
+                                        (fn [& _] (throw (RuntimeException. "Connection reset")))]
+              (run 500
+                   {:inputs       [people-input]
+                    :expectations [{:type :empty :name "never reached" :sql "SELECT * FROM PUBLIC.PEOPLE_SUMMARY"}]}
+                   (fn [_response run]
+                     (is (=? {:status "error" :result nil} run)))))))))))
 
 (deftest card-test-run-stores-what-its-caller-received-test
   (mt/test-driver :h2
@@ -483,7 +492,7 @@
         (mt/with-data-analyst-role! (mt/user->id :lucky)
           (testing "a user who can run the test gets the stored result of a run they started"
             (is (=? visible (mt/user-http-request :lucky :get 200 (path own-id)))))
-          (testing "but not of a run someone else started, which read rows with that user's database access"
+          (testing "but not of a run someone else started"
             (is (=? hidden (mt/user-http-request :lucky :get 200 (path admin-id))))
             (is (=? hidden (mt/user-http-request :lucky :get 200 (path nobody-id)))))
           (testing "nor of their own run that stored no database"
@@ -540,7 +549,13 @@
                                                                :error-code "transform-test.query-failed"}}]
         (is (= {:message    (str (str/join (repeat 997 "x")) "...")
                 :error-code "transform-test.query-failed"}
-               (stored-result run-id)))))
+               (stored-result run-id))))
+      (doseq [[n stored-message] [[1000 (str/join (repeat 1000 "x"))]
+                                  [1001 (str (str/join (repeat 997 "x")) "...")]]]
+        (mt/with-temp [:model/DataTestRun {run-id :id} {:status :error
+                                                        :result {:message    (str/join (repeat n "x"))
+                                                                 :error-code "transform-test.query-failed"}}]
+          (is (= stored-message (:message (stored-result run-id)))))))
     (testing "a result that is still too large is stored without its rows, which its expectations count as truncated"
       (let [column-names (mapv #(str "C" %) (range 12))
             columns      (mapv (fn [column-name] {:name column-name :database_type "VARCHAR"}) column-names)
@@ -552,7 +567,7 @@
                           :row-counts      {:actual 60 :expected 57}
                           :extra-rows      (rows 50)
                           :missing-rows    (rows 50)
-                          :cell-mismatches []
+                          :cell-mismatches [{:column "C0" :expected "y" :actual "z"}]
                           :truncated       17}
             sample       {:name "none" :type :empty :status :failed :columns columns :sample (rows 2) :truncated 3}
             passed       {:name "passed" :type :empty :status :passed}
@@ -563,10 +578,29 @@
         (mt/with-dynamic-fn-redefs [mi/json-in (fn [x] (swap! serialized inc) (json-in x))]
           (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
             (is (= 1 @serialized))
-            (is (= (assoc result :expectations [(assoc equals :extra-rows [] :missing-rows [] :truncated 117)
+            (is (= (assoc result :expectations [(assoc equals
+                                                       :extra-rows [] :missing-rows [] :cell-mismatches []
+                                                       :truncated 117)
                                                 (assoc sample :sample [] :truncated 5)
                                                 passed])
                    (stored-result run-id)))))))
+    (testing "the limit is on the length of the JSON, not of the text"
+      (let [result      {:status       :failed
+                         :expectations [{:name      "n"
+                                         :type      :empty
+                                         :status    :failed
+                                         :columns   [{:name "A" :database_type "INTEGER"}]
+                                         :sample    (vec (repeat 30 {"A" 1000}))
+                                         :truncated 0}]
+                         :tables       {"mb_test_1" "T"}}
+            json-length (count (mi/json-in result))
+            stored      (fn [limit]
+                          (with-redefs [data-testing.models.data-test-run/max-stored-result-length limit]
+                            (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+                              (stored-result run-id))))]
+        (is (= result (stored json-length)))
+        (is (= (update-in result [:expectations 0] assoc :sample [] :truncated 30)
+               (stored (dec json-length))))))
     (testing "a result that is too large without its rows as well is not stored"
       (with-redefs [data-testing.models.data-test-run/max-stored-result-length 10]
         (mt/with-temp [:model/DataTestRun {run-id :id} {:status :error
@@ -620,6 +654,18 @@
               (is (=? {:status :started} (t2/select-one :model/DataTestRun :id run-id)))
               (is (not (logged-finish (messages)))))
             (finally
+              (t2/delete! :model/DataTestRun :id run-id)))))
+      (testing "an interrupt of the write is rethrown, and the run is not finished without its result"
+        (let [{run-id :id} (data-testing.run-tracking/start-run! :transform test-id)]
+          (try
+            (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run! (fn [run-id status result]
+                                                                                   (when result
+                                                                                     (throw (InterruptedException.)))
+                                                                                   (finish! run-id status result))]
+              (is (thrown? InterruptedException
+                           (data-testing.run-tracking/finish-run! run-id :failed result))))
+            (is (=? {:status :started} (t2/select-one :model/DataTestRun :id run-id)))
+            (finally
               (t2/delete! :model/DataTestRun :id run-id))))))))
 
 (deftest failed-write-of-a-result-keeps-its-rows-out-of-the-log-test
@@ -637,7 +683,7 @@
                 ;; a failed app DB write throws with the statement's parameters, the result among them, in its ex-data
                 (mt/with-dynamic-fn-redefs [data-testing.db/finish-started-test-run! (fn [run-id status result]
                                                                                        (when (and write-throws? result)
-                                                                                         (throw (ex-info "Packet too large"
+                                                                                         (throw (ex-info (str "Packet too large: " row-value)
                                                                                                          {:params [result]})))
                                                                                        (finish! run-id status result))]
                   (data-testing.run-tracking/finish-run! run-id :failed result))
