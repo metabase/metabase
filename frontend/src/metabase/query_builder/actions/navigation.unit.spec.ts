@@ -125,13 +125,13 @@ describe("locationChanged", () => {
     expect(dispatchedAThunk(dispatch)).toBe(true);
   });
 
-  it("does nothing on a POP that did not change the url", () => {
+  it("only cancels the pending formula requests on a POP that did not change the url", () => {
     const location = loc({ pathname: "/question/1" });
     const nextLocation = loc({ pathname: "/question/1" });
 
     locationChanged(location, nextLocation, {}, "POP")(dispatch);
 
     expect(initSpy).not.toHaveBeenCalled();
-    expect(dispatch).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledTimes(1);
   });
 });

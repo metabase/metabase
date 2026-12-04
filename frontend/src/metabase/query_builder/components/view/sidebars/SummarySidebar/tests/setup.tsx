@@ -189,6 +189,9 @@ export function setup({
         <button onClick={() => setPivotColumnSplit(undefined)}>
           Go back to a non-pivot question
         </button>
+        <button onClick={() => setQuery(initialQuery)}>
+          Go back to the first query
+        </button>
       </>
     );
   }

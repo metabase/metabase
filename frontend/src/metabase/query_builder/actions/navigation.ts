@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
 import _ from "underscore";
 
+import { metabotApi } from "metabase/metabot/api";
 import { createThunkAction } from "metabase/redux";
-import type { Dispatch } from "metabase/redux/store";
+import type { Dispatch, State } from "metabase/redux/store";
 import type { Action, Location } from "metabase/router";
+import { isNotNull } from "metabase/utils/types";
 
 import { resetUIControls } from "../store/actions";
 import {
@@ -21,6 +24,16 @@ import { cancelQuery } from "./querying";
 import { setCurrentState } from "./state";
 import { setQueryBuilderMode } from "./ui";
 import { zoomInRow } from "./zoom";
+
+/**
+ * Aborts the AI formula requests of the Summarize sidebar, so a response that arrives
+ * after a browser Back or Forward cannot change the question.
+ */
+const cancelSummaryFormulaRequests =
+  () => (dispatch: ThunkDispatch<State, unknown, UnknownAction>) =>
+    dispatch(metabotApi.util.getRunningMutationsThunk())
+      .filter(({ arg }) => arg.endpointName === "generateCustomExpression")
+      .forEach((request) => request.abort());
 
 export const POP_STATE = "metabase/qb/POP_STATE";
 export const popState = createThunkAction(
@@ -58,12 +71,23 @@ export const popState = createThunkAction(
           // Do not run the question as the query without data source is invalid.
           await dispatch(initializeQB(location, {}));
         } else {
+          const previousVisitId = getState().qb.currentState?.visitId;
+
           await dispatch(
             setCardAndRun(location.state.card, { shouldUpdateUrl: false }),
           );
           await dispatch(setCurrentState(location.state));
-          await dispatch(resetUIControls());
+
+          const isSameVisit =
+            isNotNull(previousVisitId) &&
+            previousVisitId === getState().qb.currentState?.visitId;
+          const isArchived = getCard(getState())?.archived;
+          await dispatch(
+            resetUIControls({ keepSummarySidebar: isSameVisit && !isArchived }),
+          );
         }
+      } else {
+        await dispatch(setCurrentState(location.state));
       }
     }
 
@@ -119,6 +143,7 @@ export const locationChanged =
         getURL(nextLocation, { includeMode: true }) !==
         getURL(location, { includeMode: true });
       if (navigationType === "POP") {
+        dispatch(cancelSummaryFormulaRequests());
         if (urlChanged) {
           // the browser forward/back button was pressed
           dispatch(popState(nextLocation));

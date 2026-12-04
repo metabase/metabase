@@ -154,5 +154,10 @@ export interface QueryBuilderState {
     card: Card;
     cardId?: number;
     serializedCard: string;
+    /**
+     * Shared by the history entries of one opening of a question. A reload, or a return to the
+     * question from another page, starts a new opening.
+     */
+    visitId?: string;
   } | null;
 }
