@@ -15,6 +15,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.segments.models.segment :as segment]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2])
@@ -390,3 +391,23 @@
                  (with 1)
                  (is (= (:statements (with 2)) (:statements (with 6))))
                  (is (= [true] (:values (with 6)))))))))))))
+
+(deftest import-of-changed-suite-restores-its-members-test
+  (mt/with-temp [:model/Card     {card-id :id}         {}
+                 :model/CardTest {test-a :entity_id}   {:card_id card-id}
+                 :model/CardTest {test-b :entity_id}   {:card_id card-id}]
+    (mt/with-model-cleanup [:model/TestSuite]
+      (let [{suite-id :id} (first (test-suite/create-test-suites!
+                                   [{:creator_id (mt/user->id :crowberto)
+                                     :name       "Imported suite"
+                                     :members    [{:test_type :card :test_entity_id test-a}
+                                                  {:test_type :card :test_entity_id test-b}]}]))
+            entity         (first (serialization/export-batch :model/TestSuite
+                                                              [(t2/select-one :model/TestSuite :id suite-id)]))]
+        (test-suite/update-test-suite! suite-id {:name    "Changed suite"
+                                                 :members [{:test_type :card :test_entity_id test-a}]})
+        (serialization/load :model/TestSuite [entity])
+        (testing "the import restores the name of the suite"
+          (is (= "Imported suite" (t2/select-one-fn :name :model/TestSuite :id suite-id))))
+        (testing "the import restores the members of the suite whose name it changed"
+          (is (= #{[:card test-a] [:card test-b]} (members suite-id))))))))

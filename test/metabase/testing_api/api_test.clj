@@ -19,7 +19,8 @@
    [metabase.testing-api.api :as testing]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
-   [metabase.util.queue :as queue]))
+   [metabase.util.queue :as queue]
+   [metabase.util.throttle :as u.throttle]))
 
 (set! *warn-on-reflection* true)
 
@@ -161,7 +162,7 @@
 (deftest reset-throttlers-test
   (let [throttler (:username @#'session.api/login-throttlers)]
     (try
-      (reset! (:attempts throttler) (list ["someone@metabase.test" (System/currentTimeMillis)]))
+      (reset! (:attempts throttler) (list ["someone@metabase.test" (u.throttle/now-ms)]))
       (testing "POST /api/testing/reset-throttlers clears accumulated throttle state"
         (is (= {:success true}
                (mt/user-http-request :rasta :post 200 "testing/reset-throttlers")))

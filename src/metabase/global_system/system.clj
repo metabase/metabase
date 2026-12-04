@@ -86,7 +86,7 @@
   (deref [_] (current-value k))
 
   mc/MutableComponentHandle
-  (binding [_ new-value thunk]
+  (call-with-binding [_ new-value thunk]
     (clojure.core/binding [*bound-boxes* (assoc *bound-boxes* k (atom new-value))]
       (thunk)))
   ;; Every write holds its slot's lock, so a [[mc/with-slot-lock]] read-check-write is never interleaved with one.

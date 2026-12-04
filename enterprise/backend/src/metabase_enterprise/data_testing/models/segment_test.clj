@@ -188,7 +188,7 @@
 (defmethod serialization/spec :model/SegmentTest [_]
   {:schema              ::data-testing.schema/external-segment-test
    :insert!             create-segment-tests!
-   :update!             #(update-segment-tests! % {:writer :import})
+   :update!             #(do (update-segment-tests! % {:writer :import}) %)
    :delete!             delete-segment-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:segment_id (serialization/fk-transform :model/Segment)

@@ -10,7 +10,6 @@
    [metabase-enterprise.remote-sync.task.table-cleanup]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase.collections.core :as collections]
-   [metabase.remote-sync.core :as remote-sync]
    [metabase.settings.core :as setting]
    [metabase.startup.core :as startup]
    [metabase.util.log :as log]))
@@ -19,7 +18,7 @@
 
 (defn- remote-sync-init!
   "Ends the tasks that stopped sending heartbeats, stops syncing every collection but the Library when remote sync is
-  off, and pulls the synced branch into a read-only instance."
+  off, and pulls the synced branch into the main app when it keeps synced content read-only."
   []
   (remote-sync.task/supersede-stale-tasks!)
   (cond
@@ -28,8 +27,8 @@
       (log/info "Remote sync is off: no collection but the Library is synced any more")
       (collections/clear-remote-synced-collection!))
 
-    (remote-sync/read-only?)
-    (let [branch (setting/get :remote-sync-branch)]
+    (remote-sync.settings/current-worktree-read-only?)
+    (let [branch (remote-sync.settings/remote-sync-branch)]
       (tasks/start! {:type "import" :branch branch :event :event/remote-sync-import}
                     (fn [report]
                       (with-open [repo (remote-sync.settings/repository)]

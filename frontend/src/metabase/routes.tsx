@@ -288,7 +288,7 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
               ...toRouteObjects(getMetabotRoutes()),
 
               ...(PLUGIN_DATA_APPS.isEnabled
-                ? toRouteObjects(PLUGIN_DATA_APPS.getRoutes())
+                ? toRouteObjects(PLUGIN_DATA_APPS.getRoutes(IsAdmin))
                 : []),
 
               // The global all hands routes, things in here are for all the folks
