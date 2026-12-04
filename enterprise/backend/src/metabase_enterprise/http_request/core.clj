@@ -1,14 +1,34 @@
 (ns metabase-enterprise.http-request.core
   (:require
    [metabase-enterprise.http-request.db :as http-request.db]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase-enterprise.http-request.send]
    [metabase-enterprise.http-request.settings]
+   [metabase.premium-features.core :refer [defenterprise-schema]]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [potemkin :as p]))
 
 (p/import-vars
+ [metabase-enterprise.http-request.send
+  allowed-origin?
+  origin
+  origin-string]
  [metabase-enterprise.http-request.settings
   http-request-allowed-networks
   http-request-identity-allowed-origins])
+
+(defenterprise-schema sign-identity :- :string
+  "A JWT for the `X-Metabase-Identity` header of a request: who `user` is, bound to the request's method, URL and
+  origin, the data app and action that send it, and the request id, valid for 60 seconds and signed with the JWT SSO
+  shared secret. It carries a marker claim that JWT login refuses, since the same secret verifies logins.
+
+  Throws a 400 `not-configured` without JWT authentication, when the shared secret isn't set, or when the URL's origin
+  isn't among `http-request-identity-allowed-origins`."
+  metabase-enterprise.http-request.identity
+  [_identity-request :- ::http-request.schema/identity-request]
+  (throw (ex-info (tru "Sending the user''s identity requires JWT authentication, which this instance doesn''t have.")
+                  {:status-code 400 :error-code "not-configured"})))
 
 (defmulti usages
   "The names of the secrets and env values that `consumer`, the keyword of a module whose items send HTTP requests,

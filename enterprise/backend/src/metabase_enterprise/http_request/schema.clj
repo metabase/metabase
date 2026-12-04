@@ -71,3 +71,18 @@
 (mr/def ::env
   "An HttpRequestEnv as selected from the app DB: every column of `:http_request_env`."
   ::env.update)
+
+(mr/def ::identity-request
+  "What [[metabase.http-request.core/sign-identity]] signs: the user, and the request their identity goes with."
+  [:map {:closed true}
+   [:user       [:map {:closed true}
+                 [:id         ::lib.schema.id/user]
+                 [:email      ms/NonBlankString]
+                 [:first_name {:optional true} [:maybe :string]]
+                 [:last_name  {:optional true} [:maybe :string]]
+                 [:groups     {:description "the names of the user's Metabase groups"} [:sequential :string]]]]
+   [:method     :keyword]
+   [:url        :string]
+   [:app        {:optional true :description "the slug of the data app that sends the request"} [:maybe :string]]
+   [:action     {:optional true :description "the entity id of the action"} [:maybe :string]]
+   [:request-id :string]])
