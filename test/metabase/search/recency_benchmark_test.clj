@@ -187,6 +187,42 @@
                   :updated_at (t/minus now (t/minutes i))
                   :view_count (mod i 101))))))
 
+(defn- count-personal-roots [user-ids]
+  (mdb/sum-batched mdb/select-partition-size
+                   #(t2/count :model/Collection :personal_owner_id [:in %] :location "/")
+                   user-ids))
+
+(defn- delete-fixture-ids! [model column ids]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! model column [:in %]) ids))
+
+(deftest fixture-id-batches-test
+  (let [ids (vec (range 1 65537))
+        counted (atom [])
+        deleted (atom [])]
+    (mt/with-dynamic-fn-redefs [t2/count (fn [_model _column [_ batch] & _]
+                                           (is (<= (count batch) mdb/select-partition-size))
+                                           (when (> (count batch) 65535)
+                                             (throw (ex-info "Too many JDBC parameters" {})))
+                                           (swap! counted into batch)
+                                           (count batch))
+                                t2/delete! (fn [model column [_ batch]]
+                                             (is (<= (count batch) mdb/delete-partition-size))
+                                             (when (> (count batch) 65535)
+                                               (throw (ex-info "Too many JDBC parameters" {})))
+                                             (swap! deleted conj [model column batch])
+                                             (count batch))]
+      (is (= (count ids) (count-personal-roots ids)))
+      (is (= ids @counted))
+      (doseq [[model column] [[:model/Collection :personal_owner_id] [:model/User :id] [:model/Collection :id]]]
+        (is (= (count ids) (delete-fixture-ids! model column ids)))
+        (is (= ids (into [] (mapcat #(nth % 2)) (filter #(= [model column] (subvec % 0 2)) @deleted)))))
+      (reset! counted [])
+      (reset! deleted [])
+      (is (zero? (count-personal-roots [])))
+      (is (zero? (delete-fixture-ids! :model/User :id [])))
+      (is (empty? @counted))
+      (is (empty? @deleted)))))
+
 (defn benchmark!
   "Compare appdb searches against `base-ref` on a test app DB.
   Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir`.
@@ -225,25 +261,24 @@
                 user-ids       (atom [])
                 view-ids       (atom [])]
             (try
-              (when (pos? extra-collections)
-                (reset! collection-ids
-                        (t2/insert-returning-pks! :model/Collection
-                                                  (mapv (fn [i] {:name (str "benchmark extra " i), :location "/"})
-                                                        (range extra-collections)))))
+              (doseq [batch (partition-all mdb/create-partition-size
+                                           (map (fn [i] {:name (str "benchmark extra " i), :location "/"})
+                                                (range extra-collections)))]
+                (swap! collection-ids into (t2/insert-returning-pks! :model/Collection batch)))
               (when (pos? extra-personal-collections)
                 ;; Inactive fixture users add real personal roots without consuming active-user seats.
                 (let [suffix (random-uuid)]
-                  (reset! user-ids
-                          (mapv :id (user/create-users!
-                                     (mapv (fn [i]
-                                             {:email      (str "search-benchmark-" suffix "-" i "@example.test")
-                                              :first_name "Benchmark"
-                                              :last_name  (str i)
-                                              :is_active  false})
-                                           (range extra-personal-collections)))))
+                  (doseq [batch (partition-all mdb/create-partition-size
+                                               (map (fn [i]
+                                                      {:email      (str "search-benchmark-" suffix "-" i "@example.test")
+                                                       :first_name "Benchmark"
+                                                       :last_name  (str i)
+                                                       :is_active  false})
+                                                    (range extra-personal-collections)))]
+                    (swap! user-ids into (mapv :id (user/create-users! batch))))
                   (collection/create-personal-collections! @user-ids)
                   (assert (= extra-personal-collections
-                             (t2/count :model/Collection :personal_owner_id [:in @user-ids] :location "/")))))
+                             (count-personal-roots @user-ids)))))
               (doseq [user [:crowberto :rasta]]
                 (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
                                                                (recent-views all-cards (mt/user->id user) now))))
@@ -266,11 +301,8 @@
                   (spit (io/file output-dir "results.edn") (pr-str report))
                   report))
               (finally
-                (when (seq @view-ids)
-                  (t2/delete! :model/RecentViews :id [:in @view-ids]))
+                (delete-fixture-ids! :model/RecentViews :id @view-ids)
                 (t2/delete! :model/Card :collection_id collection-id)
-                (when (seq @user-ids)
-                  (t2/delete! :model/Collection :personal_owner_id [:in @user-ids])
-                  (t2/delete! :model/User :id [:in @user-ids]))
-                (when (seq @collection-ids)
-                  (t2/delete! :model/Collection :id [:in @collection-ids]))))))))))
+                (delete-fixture-ids! :model/Collection :personal_owner_id @user-ids)
+                (delete-fixture-ids! :model/User :id @user-ids)
+                (delete-fixture-ids! :model/Collection :id @collection-ids)))))))))
