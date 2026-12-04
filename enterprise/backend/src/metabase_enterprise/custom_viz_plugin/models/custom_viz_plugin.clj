@@ -96,9 +96,12 @@
 
 (defmethod mi/can-update? :model/CustomVizPlugin
   [plugin changes]
-  (and api/*is-superuser?*
-       (or (not (remote-sync/synced-changes? :model/CustomVizPlugin plugin changes))
-           (not (remote-sync/read-only?)))))
+  (cond
+    (not api/*is-superuser?*)         false
+    (not (remote-sync/read-only?))    true
+    ;; a read-only instance runs only the repository's code: a plugin can be taken off a dev server, not put on one
+    (some? (:dev_bundle_url changes)) false
+    :else                             (not (remote-sync/synced-changes? :model/CustomVizPlugin plugin changes))))
 
 (methodical/defmethod mi/to-json :model/CustomVizPlugin
   "Never include the raw bundle bytes in JSON."

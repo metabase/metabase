@@ -222,8 +222,14 @@
                                        {:dev_bundle_url nil})))))
       (testing "`enabled` and existing dev-only plugins stay this instance's"
         (is (false? (:enabled (mt/user-http-request :crowberto :put 200 (str "ee/custom-viz-plugin/" id) {:enabled false}))))
-        (delete-plugin! 204 (t2/insert-returning-pk! :model/CustomVizPlugin
-                                                     {:identifier     "dev-only"
-                                                      :display_name   "dev-only"
-                                                      :status         :active
-                                                      :dev_bundle_url "http://localhost:5173"}))))))
+        (let [dev-id (t2/insert-returning-pk! :model/CustomVizPlugin
+                                              {:identifier     "dev-only"
+                                               :display_name   "dev-only"
+                                               :status         :active
+                                               :dev_bundle_url "http://localhost:5173"})]
+          (testing "but can't be pointed at another dev server"
+            (mt/with-dynamic-fn-redefs [custom-viz.settings/custom-viz-plugin-dev-mode-enabled (constantly true)]
+              (mt/user-http-request :crowberto :put 403 (str "ee/custom-viz-plugin/" dev-id "/dev-url")
+                                    {:dev_bundle_url "http://localhost:5174"})
+              (is (= "http://localhost:5173" (t2/select-one-fn :dev_bundle_url :model/CustomVizPlugin :id dev-id)))))
+          (delete-plugin! 204 dev-id))))))
