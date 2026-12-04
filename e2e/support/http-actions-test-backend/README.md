@@ -51,3 +51,7 @@ The backend listens on `127.0.0.1` only, so use that address rather than `localh
 | `request_discount.yaml` | the design's first example, with `discount_pct` up to 100 so that the CRM itself refuses over 50 |
 | `echo_types.yaml` | parameter types, URL encoding, optional `[[...]]` blocks |
 | `nested_error.yaml` | `error_message` paths |
+| `get_deal.yaml` | a cached read of a deal, for an app's `useActionQuery` |
+| `list_deal_activity.yaml` | a cached read of one page from the echo endpoint, for an app's `useActionInfiniteQuery` |
+| `post_deal_update.yaml` | the built-in `slack/post_message` template, pointed at the echo endpoint by the `slack_echo_url` variable |
+| `add_deal_tags.yaml` | a list parameter, sent as a repeated query key and as a JSON array |

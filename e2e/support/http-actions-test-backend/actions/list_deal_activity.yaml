@@ -1,0 +1,22 @@
+name: listDealActivity
+description: Read a page of a deal's activity from the echo endpoint, which answers with the page it was asked for
+entity_id: 5qArm5qgPsmgkiR2ut_Ee
+type: http_action
+http_action:
+  parameters:
+    - slug: page
+      type: integer
+      required: true
+      min: 1
+  env: [crm_base_url]
+  request:
+    method: GET
+    url: "{{env.crm_base_url}}/echo/deals/42/activity"
+    query:
+      page: "{{params.page}}"
+  response:
+    result:
+      page: { path: query.page, type: string }
+    cache: { ttl_seconds: 300 }
+serdes/meta:
+  - model: Action

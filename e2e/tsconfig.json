@@ -34,6 +34,7 @@
   "exclude": [
     "support/assets/data-apps",
     "support/assets/data-apps-http-actions",
+    "support/assets/data-apps-http-actions-deal-desk",
     "support/http-actions-test-backend",
     "embedding-sdk-host-apps"
   ]

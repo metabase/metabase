@@ -1,0 +1,11 @@
+name: postDealUpdate
+description: Post a deal's update through the built-in Slack template; the instance's slack_echo_url points it at the echo endpoint
+entity_id: 2lXHVJYT93B2XGiuHJn3X
+type: http_action_provider
+http_action_provider:
+  template: slack/post_message
+  config:
+    channel: C0123456789
+  env: { slack_api_url: slack_echo_url }
+serdes/meta:
+  - model: Action
