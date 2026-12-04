@@ -100,37 +100,38 @@
              [:in :subject.database_id database-ids]]
             synced-only?))
 
-(mu/defn untested-segments :- [:sequential ::untested-subject]
-  "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
-  ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
-  [{:keys [database-ids synced-only?]} :- ::untested-opts]
-  (untested :model/Segment "segment" false :model/SegmentTest :segment_id
+(mu/defn- untested-table-subjects :- [:sequential ::untested-subject]
+  "The rows of `subject-model`, each a `kind`, on the active Tables of the Databases with `database-ids` that no row
+  of `test-model` names in `subject-key`, leaving out archived ones and those whose definition is empty; with
+  `synced-only?`, only the ones remote sync syncs."
+  [subject-model                       :- :keyword
+   kind                                :- :string
+   test-model                          :- :keyword
+   subject-key                         :- :keyword
+   {:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested subject-model kind false test-model subject-key
             [:and
              [:= :subject.archived false]
              [:not= :subject.definition "{}"]
              [:exists ^:allow-subquery {:select [1]
-                                        :from   [[(t2/table-name :model/Table) :segment_table]]
+                                        :from   [[(t2/table-name :model/Table) :subject_table]]
                                         :where  [:and
-                                                 [:= :segment_table.id :subject.table_id]
-                                                 [:= :segment_table.active true]
-                                                 [:in :segment_table.db_id database-ids]]}]]
+                                                 [:= :subject_table.id :subject.table_id]
+                                                 [:= :subject_table.active true]
+                                                 [:in :subject_table.db_id database-ids]]}]]
             synced-only?))
+
+(mu/defn untested-segments :- [:sequential ::untested-subject]
+  "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
+  ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
+  [opts :- ::untested-opts]
+  (untested-table-subjects :model/Segment "segment" :model/SegmentTest :segment_id opts))
 
 (mu/defn untested-measures :- [:sequential ::untested-subject]
   "The measures of the active Tables of the Databases with `database-ids` that have no MeasureTest, leaving out archived
   ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
-  [{:keys [database-ids synced-only?]} :- ::untested-opts]
-  (untested :model/Measure "measure" false :model/MeasureTest :measure_id
-            [:and
-             [:= :subject.archived false]
-             [:not= :subject.definition "{}"]
-             [:exists ^:allow-subquery {:select [1]
-                                        :from   [[(t2/table-name :model/Table) :measure_table]]
-                                        :where  [:and
-                                                 [:= :measure_table.id :subject.table_id]
-                                                 [:= :measure_table.active true]
-                                                 [:in :measure_table.db_id database-ids]]}]]
-            synced-only?))
+  [opts :- ::untested-opts]
+  (untested-table-subjects :model/Measure "measure" :model/MeasureTest :measure_id opts))
 
 (mu/defn databases :- [:sequential [:map
                                     [:id       ::lib.schema.id/database]
