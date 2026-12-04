@@ -139,6 +139,8 @@
       (call #(rewrite/swap-tables dialect sql (json-shaped replacements))))
     (ambiguous-comment [_ dialect sql]
       (call #(statements/ambiguous-comment dialect sql)))
+    (unparsed-commands [_ dialect sql]
+      (call #(statements/unparsed-commands dialect sql)))
     (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
       (call #(statements/single-stmt-of-type dialect sql stmt-type check-rebuild?)))
     (transpile-sql [_ sql from-dialect to-dialect]
