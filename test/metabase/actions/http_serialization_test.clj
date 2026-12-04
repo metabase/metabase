@@ -76,6 +76,22 @@
         (is (= [[{:label "actions"} {:label (:name entity) :key eid}]]
                (serialization/batch-storage-paths [(export (:id (import! entity)))])))))))
 
+(deftest import-without-feature-test
+  (testing "without the data apps feature, an HTTP action imports and exports as it is, and the API refuses it"
+    (mt/with-premium-features #{}
+      (mt/with-model-cleanup [:model/Action]
+        (doseq [[file-name k eid] fixtures
+                :let [entity       (fixture file-name)
+                      {:keys [id]} (import! entity)]]
+          (testing file-name
+            (is (=? {:name (:name entity) :type (keyword (:type entity)) :entity_id eid k (get entity k)}
+                    (t2/select-one :model/Action :id id)))
+            (is (= (dissoc entity :serdes/meta)
+                   (dissoc (yaml/parse-string (yaml/generate-string (export id))) :serdes/meta)))
+            (mt/assert-has-premium-feature-error
+             "HTTP actions"
+             (mt/user-http-request :crowberto :get 402 (str "action/" id)))))))))
+
 (deftest import-round-trip-test
   (mt/with-model-cleanup [:model/Action]
     (let [{:keys [id] :as imported} (import! (fixture))

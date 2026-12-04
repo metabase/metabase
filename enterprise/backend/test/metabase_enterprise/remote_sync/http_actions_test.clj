@@ -47,12 +47,14 @@
               {v1 :version} (remote-sync.tu/push! url nil)]
           (testing "a push writes the HTTP action to its file"
             (is (contains? (remote-sync.tu/files! url "main") path)))
-          (mt/user-http-request :crowberto :put 200 (str "action/" id) {:archived true})
+          (mt/with-additional-premium-features #{:data-apps}
+            (mt/user-http-request :crowberto :put 200 (str "action/" id) {:archived true}))
           (let [{v2 :version :as result} (remote-sync.tu/push! url v1)]
             (testing "the push after it is archived removes its file"
               (is (=? {:status :success :outcome {:kind "pushed"}} result))
               (is (not (contains? (remote-sync.tu/files! url "main") path))))
-            (mt/user-http-request :crowberto :put 200 (str "action/" id) {:archived false})
+            (mt/with-additional-premium-features #{:data-apps}
+              (mt/user-http-request :crowberto :put 200 (str "action/" id) {:archived false}))
             (testing "the push after it is restored writes its file back"
               (is (=? {:status :success :outcome {:kind "pushed"}} (remote-sync.tu/push! url v2)))
               (is (contains? (remote-sync.tu/files! url "main") path)))))))))
