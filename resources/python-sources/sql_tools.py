@@ -2365,11 +2365,11 @@ _NESTED_COMMENT = re.compile(r"/\*(?=(?:(?!\*/).)*?/\*)", re.DOTALL)
 
 def _nested_comment(sql: str, dialect: str) -> bool:
     """Whether `sql` holds a `/* ... */` comment that holds a `/*`. For "postgres" the comment is looked for as
-    Postgres reads `sql`, with `standard_conforming_strings` on and with it off. For any other dialect, any `/*`
-    outside the string literals and quoted names sqlglot reads starts a comment, and the comment holds a `/*` when
-    one comes before the next `*/`. A `/*` in a line comment starts a comment too."""
+    Postgres reads `sql` with `standard_conforming_strings` on, which a data test sets before each statement. For any
+    other dialect, any `/*` outside the string literals and quoted names sqlglot reads starts a comment, and the
+    comment holds a `/*` when one comes before the next `*/`. A `/*` in a line comment starts a comment too."""
     if dialect == "postgres":
-        return _postgres_nested_comment(sql, True) or _postgres_nested_comment(sql, False)
+        return _postgres_nested_comment(sql)
     # sqlglot's reading of a comment that holds a `/*` does not make the spans wrong for this: before the first such
     # comment every comment ends at its first `*/`, for sqlglot and for the database, whether or not either nests.
     return _NESTED_COMMENT.search(sql) is not None and _outside(_NESTED_COMMENT, sql, _quoted_spans(sql, dialect))
@@ -2451,10 +2451,11 @@ def _pg_quoted_end(sql: str, i: int, quote: str, backslash_escapes: bool):
     return None
 
 
-def _pg_token_end(sql: str, i: int, standard_conforming_strings: bool):
-    """The index at which to resume scanning after index `i` of `sql`: the end of the word, literal, quoted name or
-    dollar quote that starts at `i`, else `i + 1`. The character at `i` is not whitespace, `;` or the start of a
-    comment. None when a literal, quoted name or dollar quote starting at `i` does not end."""
+def _pg_token_end(sql: str, i: int):
+    """The index at which to resume scanning after index `i` of `sql`, as Postgres reads it with
+    `standard_conforming_strings` on, its default: the end of the word, literal, quoted name or dollar quote that
+    starts at `i`, else `i + 1`. The character at `i` is not whitespace, `;` or the start of a comment. None when a
+    literal, quoted name or dollar quote starting at `i` does not end."""
     word = _PG_WORD.match(sql, i)
     if word is not None:
         prefix, end = word.group().lower(), word.end()
@@ -2468,9 +2469,9 @@ def _pg_token_end(sql: str, i: int, standard_conforming_strings: bool):
             return _pg_quoted_end(sql, end + 1, "'", False)
         if prefix == "u":
             return _pg_quoted_end(sql, end + 2, "'", False)
-        return _pg_quoted_end(sql, end + 1, "'", not standard_conforming_strings)
+        return _pg_quoted_end(sql, end + 1, "'", False)
     if sql[i] == "'":
-        return _pg_quoted_end(sql, i + 1, "'", not standard_conforming_strings)
+        return _pg_quoted_end(sql, i + 1, "'", False)
     if sql[i] == '"':
         return _pg_quoted_end(sql, i + 1, '"', False)
     dollar = _PG_DOLLAR_QUOTE.match(sql, i)
@@ -2519,14 +2520,14 @@ def _postgres_statement_count(sql: str) -> int:
             i, _ = _pg_block_comment(sql, i)
         else:
             content = True
-            i = _pg_token_end(sql, i, True)
+            i = _pg_token_end(sql, i)
             if i is None:
                 break
     return count + content
 
 
-def _postgres_nested_comment(sql: str, standard_conforming_strings: bool) -> bool:
-    """Whether Postgres, with `standard_conforming_strings` set as given, reads in `sql` a `/* ... */` comment that
+def _postgres_nested_comment(sql: str) -> bool:
+    """Whether Postgres, with `standard_conforming_strings` on, its default, reads in `sql` a `/* ... */` comment that
     holds a `/*`. The text after a literal or quoted name that does not end is not read."""
     i, n = 0, len(sql)
     while i < n:
@@ -2539,7 +2540,7 @@ def _postgres_nested_comment(sql: str, standard_conforming_strings: bool) -> boo
         elif sql[i] == ";" or sql[i] in _PG_SPACE:
             i += 1
         else:
-            i = _pg_token_end(sql, i, standard_conforming_strings)
+            i = _pg_token_end(sql, i)
             if i is None:
                 return False
     return False

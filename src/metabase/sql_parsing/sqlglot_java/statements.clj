@@ -385,10 +385,11 @@
             :else                             (recur (inc i))))))))
 
 (defn- pg-token-end
-  "The index at which to resume scanning after index `i` of `sql`: the end of the word, literal, quoted name or dollar
-  quote that starts at `i`, else `i + 1`. The character at `i` is not whitespace, `;` or the start of a comment. Nil
-  when a literal, quoted name or dollar quote starting at `i` does not end."
-  [^String sql i standard-conforming-strings?]
+  "The index at which to resume scanning after index `i` of `sql`, as Postgres reads it with
+  `standard_conforming_strings` on, its default: the end of the word, literal, quoted name or dollar quote that starts
+  at `i`, else `i + 1`. The character at `i` is not whitespace, `;` or the start of a comment. Nil when a literal,
+  quoted name or dollar quote starting at `i` does not end."
+  [^String sql i]
   (let [c (.charAt sql i)]
     (if-let [[word word-end] (looking-at pg-word sql i)]
       (let [prefix (u/lower-case-en word)]
@@ -401,10 +402,10 @@
           (= prefix "e")         (pg-quoted-end sql (inc word-end) \' true)
           (#{"b" "x"} prefix)    (pg-quoted-end sql (inc word-end) \' false)
           (= prefix "u")         (pg-quoted-end sql (+ word-end 2) \' false)
-          :else                  (pg-quoted-end sql (inc word-end) \' (not standard-conforming-strings?))))
+          :else                  (pg-quoted-end sql (inc word-end) \' false)))
       (cond
         (= c \')
-        (pg-quoted-end sql (inc i) \' (not standard-conforming-strings?))
+        (pg-quoted-end sql (inc i) \' false)
 
         (= c \")
         (pg-quoted-end sql (inc i) \" false)
@@ -450,15 +451,15 @@
             (pg-space c)             (recur (inc i) stmt-count content?)
             (.startsWith sql "--" i) (recur (line-comment-end sql i) stmt-count content?)
             (.startsWith sql "/*" i) (recur (long (first (block-comment sql i))) stmt-count content?)
-            :else                    (if-let [end (pg-token-end sql i true)]
+            :else                    (if-let [end (pg-token-end sql i)]
                                        (recur (long end) stmt-count true)
                                        (inc stmt-count))))))))
 
 (defn- postgres-nested-comment?
-  "Whether Postgres, with `standard_conforming_strings` set as given, reads in `sql` a `/* ... */` comment that holds a
-  `/*`. The text after a literal or quoted name that does not end is not read.
+  "Whether Postgres, with `standard_conforming_strings` on, its default, reads in `sql` a `/* ... */` comment that
+  holds a `/*`. The text after a literal or quoted name that does not end is not read.
   Port of `_postgres_nested_comment`."
-  [^String sql standard-conforming-strings?]
+  [^String sql]
   (let [n (count sql)]
     (loop [i 0]
       (if (>= i n)
@@ -469,7 +470,7 @@
             (.startsWith sql "/*" i) (let [[end nested?] (block-comment sql i)]
                                        (or nested? (recur (long end))))
             (or (= c \;) (pg-space c)) (recur (inc i))
-            :else                    (if-let [end (pg-token-end sql i standard-conforming-strings?)]
+            :else                    (if-let [end (pg-token-end sql i)]
                                        (recur (long end))
                                        false)))))))
 
@@ -479,12 +480,13 @@
 
 (defn- nested-comment?
   "Whether `sql` holds a `/* ... */` comment that holds a `/*`. For `\"postgres\"` the comment is looked for as
-  Postgres reads `sql`, with `standard_conforming_strings` on and with it off. For any other dialect, any `/*` outside
-  the string literals and quoted names sqlglot reads starts a comment, and the comment holds a `/*` when one comes
-  before the next `*/`. A `/*` in a line comment starts a comment too. Port of `_nested_comment`."
+  Postgres reads `sql` with `standard_conforming_strings` on, which a data test sets before each statement. For any
+  other dialect, any `/*` outside the string literals and quoted names sqlglot reads starts a comment, and the comment
+  holds a `/*` when one comes before the next `*/`. A `/*` in a line comment starts a comment too. Port of
+  `_nested_comment`."
   [dialect ^String sql]
   (if (= dialect "postgres")
-    (or (postgres-nested-comment? sql true) (postgres-nested-comment? sql false))
+    (postgres-nested-comment? sql)
     ;; sqlglot's reading of a comment that holds a `/*` does not make the spans wrong for this: before the first such
     ;; comment every comment ends at its first `*/`, for sqlglot and for the database, whether or not either nests.
     (boolean (and (re-find nested-comment-pattern sql)
