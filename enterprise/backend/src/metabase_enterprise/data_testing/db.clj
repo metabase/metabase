@@ -484,7 +484,7 @@
   "The ActionTests with `ids`, as remote sync lists them: each with its Action, in the shape remote sync lists Actions
   in."
   [ids :- [:sequential pos-int?]]
-  (let [rows    (t2/select [:model/ActionTest :id :name :action_id] :id [:in ids])
+  (let [rows    (app-db/select-batched #(t2/select [:model/ActionTest :id :name :action_id] :id [:in %]) ids)
         actions (when (seq rows)
                   (u/index-by :id ((:synced-items (remote-sync/spec :model/Action))
                                    (into [] (comp (map :action_id) (distinct)) rows))))]
