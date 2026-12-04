@@ -780,7 +780,7 @@
                          :source             transforms.serialization/source-transform
                          :target             transforms.serialization/target-transform}
    :insert!             create-transforms!
-   :update!             #(update-transforms! % {:writer :import})
+   :update!             #(do (update-transforms! % {:writer :import}) %)
    :delete!             delete-transforms!
    :children            {:tags    :model/TransformTransformTag
                          :indexes :model/TableIndex}

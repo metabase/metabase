@@ -361,7 +361,7 @@
 (defmethod serialization/spec :model/TransformTest [_]
   {:schema              ::data-testing.schema/external-transform-test
    :insert!             create-transform-tests!
-   :update!             #(update-transform-tests! % {:writer :import})
+   :update!             #(do (update-transform-tests! % {:writer :import}) %)
    :delete!             delete-transform-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:transform_id (serialization/fk-transform :model/Transform)

@@ -673,6 +673,17 @@
                                             :expected-status-code 400)
                  :errors vals first))))))
 
+(deftest dimension-human-readable-field-missing-test
+  (testing "POST /api/field/:id/dimension rejects human_readable_field_id of a Field that does not exist"
+    (mt/with-temp [:model/Database db1    {:name "db1" :engine :h2}
+                   :model/Table    table1 {:schema "PUBLIC" :name "t1" :db_id (:id db1)}
+                   :model/Field    field1 {:name "Field 1" :table_id (:id table1) :base_type :type/Integer}]
+      (is (= "Invalid target field"
+             (-> (create-dimension-via-API! (:id field1)
+                                            {:name "test dim" :type "external" :human_readable_field_id Integer/MAX_VALUE}
+                                            :expected-status-code 400)
+                 :errors vals first))))))
+
 (deftest dimension-human-readable-field-same-database-test
   (testing "POST /api/field/:id/dimension accepts human_readable_field_id from the same database"
     (mt/with-temp [:model/Database db1    {:name "db1" :engine :h2}
