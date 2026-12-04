@@ -534,8 +534,14 @@
         tags))
 
 (defn call-with-must-apply-check
-  "Call `(f tracker)`, which substitutes the parameters of native `stage`, and return its result. `f` records each tag it
-  substitutes with [[record-substituted-tag!]]. Throw if the tag of a must-apply parameter was not substituted."
+  "Call `(f tracker)`, which substitutes the parameters of native `stage`, and return its result. Throw if the tag of a
+  must-apply parameter was not substituted.
+
+  Every driver method of [[metabase.driver/substitute-native-parameters-in-stage-method]] must substitute inside this
+  function: the check on the query text runs only here. `f` records each tag it substitutes with
+  [[record-substituted-tag!]], and around each optional clause it takes [[substituted-tags]] before the clause and calls
+  [[reset-substituted-tags!]] when it leaves the clause out. `tracker` is nil when `stage` has no must-apply parameter;
+  the three functions do nothing then."
   [stage f]
   (let [tag->param (must-apply-tag->param stage)]
     (if-not (seq tag->param)
