@@ -15,7 +15,7 @@ jobs:
 
   open-backport-reminder:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['open-backport-reminder'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['open-backport-reminder'] }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@v7

@@ -26,7 +26,7 @@ jobs:
   build:
     name: Build static viz (${{ matrix.edition }})
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['build'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build'] }}
     timeout-minutes: 15
     strategy:
       matrix:

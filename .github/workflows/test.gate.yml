@@ -65,7 +65,7 @@ jobs:
   should-run:
     name: Decide whether to run
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['should-run'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['should-run'] }}
     timeout-minutes: 10
     outputs:
       verdict: ${{ steps.decide.outputs.verdict }}

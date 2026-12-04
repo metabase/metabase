@@ -17,7 +17,7 @@ jobs:
       contents: read
       id-token: write
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['cut'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['cut'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

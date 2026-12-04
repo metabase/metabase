@@ -33,7 +33,7 @@ jobs:
   app-db-matrix:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['app-db-matrix'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db-matrix'] }}
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
@@ -154,7 +154,7 @@ jobs:
 
   be-tests-mariadb:
     needs: [app-db-matrix, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests-mariadb'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -218,7 +218,7 @@ jobs:
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests-mysql'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mysql'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -278,7 +278,7 @@ jobs:
 
   be-tests-postgres:
     needs: [app-db-matrix, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests-postgres'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-postgres'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -327,7 +327,7 @@ jobs:
       - be-tests-mariadb
       - be-tests-mysql
       - be-tests-postgres
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['app-db-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db-tests-result'] }}
     timeout-minutes: 5
     name: app-db-tests-result
     if: ${{ !cancelled() }}

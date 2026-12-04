@@ -48,7 +48,7 @@ jobs:
             github.event.pull_request.head.repo.full_name == github.repository &&
             contains(github.event.pull_request.labels.*.name, 'ui-release-trigger'))) }}
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['determine-release'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['determine-release'] }}
     timeout-minutes: 5
     outputs:
       version: ${{ steps.resolve.outputs.version }}
@@ -103,7 +103,7 @@ jobs:
 
   smoke:
     needs: [determine-release, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['smoke'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['smoke'] }}
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -171,7 +171,7 @@ jobs:
     needs: [determine-release, smoke, runners]
     if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
     environment: ui-package-release
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['publish'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['publish'] }}
     timeout-minutes: 10
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing
@@ -223,7 +223,7 @@ jobs:
 
   tag-git:
     needs: [determine-release, publish, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['tag-git'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-git'] }}
     timeout-minutes: 5
     # The tag is pushed with the automation user's token, as the other release workflows do.
     permissions:

@@ -31,7 +31,7 @@ jobs:
   tag-latest:
     name: Tag npm release as latest
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['tag-latest'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-latest'] }}
     timeout-minutes: 5
     env:
       VERSION: ${{ inputs.version }}
