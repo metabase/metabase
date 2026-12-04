@@ -173,7 +173,7 @@
         (named (assoc-in valid [:http_action :parameters 1 :default] 60))
 
         (keyword "http_action.parameters[2].default")
-        (named (assoc-in valid [:http_action :parameters 2 :default] (apply str (repeat 501 "x"))))
+        (named (update-in valid [:http_action :parameters 2] assoc :max_length 500 :default (apply str (repeat 501 "x"))))
 
         :http_action_provider
         (named (assoc valid :http_action_provider (:http_action_provider file-bug-report)))
