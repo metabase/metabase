@@ -17,6 +17,7 @@ import type {
 import { createMockDashboard } from "metabase-types/api/mocks";
 import { isObject } from "metabase-types/guards";
 
+import type { MockResponse } from "./types";
 import { getRouteRequestBodies, parseRequestBody } from "./util";
 
 export function setupDashboardEndpoints(
@@ -37,6 +38,11 @@ type DashboardStoreOpts = {
    * dashcard the card from `cards` that the request names.
    */
   cards?: Card[];
+  /**
+   * Builds the dashboard that PUT stores from the stored dashboard and the
+   * request body. It replaces the default merge.
+   */
+  updateDashboard?: (storedDashboard: Dashboard, body: object) => Dashboard;
 };
 
 /**
@@ -50,9 +56,23 @@ type DashboardStoreOpts = {
  */
 export function setupDashboardStoreEndpoints(
   dashboard: Dashboard,
-  { cards }: DashboardStoreOpts = {},
+  { cards, updateDashboard }: DashboardStoreOpts = {},
 ) {
   let storedDashboard = dashboard;
+  const mergeDashboard = (
+    current: Dashboard,
+    fields: Record<string | number | symbol, unknown>,
+  ) => {
+    const dashcards =
+      cards != null && Array.isArray(fields.dashcards)
+        ? updateStoredDashcards({
+            storedDashcards: current.dashcards,
+            requestedDashcards: fields.dashcards,
+            cards,
+          })
+        : current.dashcards;
+    return Object.assign({}, current, fields, { dashcards });
+  };
   const updateRouteName = `dashboard-store-${dashboard.id}-put`;
   fetchMock.get(`path:/api/dashboard/${dashboard.id}`, () => storedDashboard, {
     name: `dashboard-store-${dashboard.id}-get`,
@@ -62,17 +82,10 @@ export function setupDashboardStoreEndpoints(
     (call) => {
       const body = parseRequestBody(call);
       const fields = isObject(body) ? body : {};
-      const dashcards =
-        cards != null && Array.isArray(fields.dashcards)
-          ? updateStoredDashcards({
-              storedDashcards: storedDashboard.dashcards,
-              requestedDashcards: fields.dashcards,
-              cards,
-            })
-          : storedDashboard.dashcards;
-      storedDashboard = Object.assign({}, storedDashboard, fields, {
-        dashcards,
-      });
+      storedDashboard =
+        updateDashboard != null
+          ? updateDashboard(storedDashboard, fields)
+          : mergeDashboard(storedDashboard, fields);
       return storedDashboard;
     },
     { name: updateRouteName },
@@ -139,7 +152,7 @@ export function setupDashboardCreateEndpoint(dashboard: Partial<Dashboard>) {
 
 export function setupDashboardQueryMetadataEndpoint(
   dashboard: Dashboard,
-  metadata: DashboardQueryMetadata,
+  metadata: MockResponse<DashboardQueryMetadata>,
   { delay }: { delay?: number } = {},
 ) {
   fetchMock.get(

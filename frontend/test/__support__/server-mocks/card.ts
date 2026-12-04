@@ -321,6 +321,43 @@ export function setupCardQueryEndpoints(
   });
 }
 
+type CardQueryRequest = {
+  cardId: CardId;
+  body: unknown;
+};
+
+/**
+ * Answers `POST /api/card/:id/query` for every card with the dataset, or the
+ * status code, that `getResponse` returns for the request.
+ */
+export function setupCardQueriesEndpoint(
+  getResponse: (request: CardQueryRequest) => Dataset | number,
+) {
+  const routeName = "card-queries";
+  fetchMock.post(
+    "express:/api/card/:cardId/query",
+    (call) =>
+      getResponse({
+        cardId: Number(call.expressParams?.cardId),
+        body: parseOptionalBody(call),
+      }),
+    { name: routeName },
+  );
+
+  return {
+    /** The card queries, in the order they arrived. */
+    getRequests: () =>
+      fetchMock.callHistory.calls(routeName).map((call) => ({
+        pathname: new URL(call.url).pathname,
+        body: parseOptionalBody(call),
+      })),
+  };
+}
+
+function parseOptionalBody(call: CallLog): unknown {
+  return JSON.parse(String(call.options.body ?? "{}"));
+}
+
 export function setupCardPivotQueryEndpoint(
   card: Card,
   response: MockResponse<Dataset | Promise<Dataset>>,

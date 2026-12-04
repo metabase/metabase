@@ -4,15 +4,20 @@ import fetchMock from "fetch-mock";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupBookmarksEndpoints,
+  setupCardQueriesEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupSearchEndpoints,
   setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -203,43 +208,32 @@ const DATASETS: Record<CardId, Dataset> = {
   }),
 };
 
-function parseBody(body: unknown): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(String(body ?? "{}"));
-  if (!isObject(parsed) || Array.isArray(parsed)) {
+function toObjectBody(body: unknown): Record<string, unknown> {
+  if (!isObject(body) || Array.isArray(body)) {
     throw new Error("Expected a JSON object body");
   }
-  return parsed;
+  return body;
 }
 
 function setupQueryEndpoints() {
   // Saved dashcards run through the dashcard endpoint
-  fetchMock.post(
-    new RegExp(`/api/dashboard/${DASHBOARD_ID}/dashcard/\\d+/card/\\d+/query$`),
-    (call) => {
-      const cardId = Number(call.url.match(/\/card\/(\d+)\/query$/)?.[1]);
-      return DATASETS[cardId] ?? { status: 404 };
-    },
-    { name: "dashcard-query" },
+  const dashcardQueries = setupDashcardQueriesEndpoint(
+    DASHBOARD_ID,
+    ({ cardId }) => DATASETS[cardId] ?? 404,
   );
   // A card added or swapped in during editing runs with the dashboard context
   // so the backend can apply the metric's default dimension (UXW-4769)
-  fetchMock.post(
-    /\/api\/card\/\d+\/query$/,
-    (call) => {
-      const cardId = Number(call.url.match(/\/card\/(\d+)\/query$/)?.[1]);
-      const body = parseBody(call.options.body);
-      if (body.dashboard_id !== DASHBOARD_ID) {
-        return { status: 400 };
-      }
-      return DATASETS[cardId] ?? { status: 404 };
-    },
-    { name: "card-query" },
-  );
+  const cardQueries = setupCardQueriesEndpoint(({ cardId, body }) => {
+    if (!isObject(body) || body.dashboard_id !== DASHBOARD_ID) {
+      return 400;
+    }
+    return DATASETS[cardId] ?? 404;
+  });
+  return { dashcardQueries, cardQueries };
 }
 
 // Like the real API, a PUT stores the dashcards it gets and gives new ones an id
 function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
-  let persistedDashboard = dashboard;
   let nextDashcardId = 100;
   const toStoredDashcard = (value: unknown): DashboardCard => {
     const card = CARDS.find(
@@ -263,49 +257,37 @@ function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
       visualization_settings: visualizationSettings,
     });
   };
-  fetchMock.get(
-    `path:/api/dashboard/${dashboard.id}`,
-    () => persistedDashboard,
-    { name: "get-dashboard" },
-  );
-  // Like the real API, the metadata lists the saved questions that the stored
-  // click behaviors link to
-  fetchMock.get(
-    `path:/api/dashboard/${dashboard.id}/query_metadata`,
-    () => {
-      const linkedCardIds = persistedDashboard.dashcards.flatMap(
-        ({ visualization_settings }) => {
-          const clickBehavior: unknown = visualization_settings?.click_behavior;
-          return isObject(clickBehavior) &&
-            clickBehavior.type === "link" &&
-            clickBehavior.linkType === "question" &&
-            typeof clickBehavior.targetId === "number"
-            ? [clickBehavior.targetId]
-            : [];
-        },
-      );
-      return createMockDashboardQueryMetadata({
-        databases: [DATABASE],
-        cards: CARDS.filter(({ id }) => linkedCardIds.includes(id)),
-      });
-    },
-    { name: "dashboard-query-metadata" },
-  );
-  fetchMock.put(
-    `path:/api/dashboard/${dashboard.id}`,
-    (call) => {
-      const body = parseBody(call.options.body);
-      const savedDashcards: unknown = body.dashcards;
-      persistedDashboard = {
-        ...persistedDashboard,
+  const dashboardStore = setupDashboardStoreEndpoints(dashboard, {
+    updateDashboard: (storedDashboard, body) => {
+      const savedDashcards = new Map(Object.entries(body)).get("dashcards");
+      return {
+        ...storedDashboard,
         dashcards: Array.isArray(savedDashcards)
           ? savedDashcards.map(toStoredDashcard)
-          : persistedDashboard.dashcards,
+          : storedDashboard.dashcards,
       };
-      return persistedDashboard;
     },
-    { name: "put-dashboard" },
-  );
+  });
+  // Like the real API, the metadata lists the saved questions that the stored
+  // click behaviors link to
+  setupDashboardQueryMetadataEndpoint(dashboard, () => {
+    const linkedCardIds = dashboardStore
+      .getDashboard()
+      .dashcards.flatMap(({ visualization_settings }) => {
+        const clickBehavior: unknown = visualization_settings?.click_behavior;
+        return isObject(clickBehavior) &&
+          clickBehavior.type === "link" &&
+          clickBehavior.linkType === "question" &&
+          typeof clickBehavior.targetId === "number"
+          ? [clickBehavior.targetId]
+          : [];
+      });
+    return createMockDashboardQueryMetadata({
+      databases: [DATABASE],
+      cards: CARDS.filter(({ id }) => linkedCardIds.includes(id)),
+    });
+  });
+  return dashboardStore;
 }
 
 function setup({
@@ -333,7 +315,7 @@ function setup({
 
   setupNotificationChannelsEndpoints({});
   setupDatabasesEndpoints([DATABASE]);
-  setupPersistedDashboardEndpoints(dashboard);
+  const dashboardStore = setupPersistedDashboardEndpoints(dashboard);
   setupCollectionsEndpoints({ collections: [rootCollection] });
   setupCollectionItemsEndpoint({
     collection: rootCollection,
@@ -362,7 +344,7 @@ function setup({
   );
   setupBookmarksEndpoints([]);
   setupUserAttributesEndpoint([]);
-  setupQueryEndpoints();
+  const { dashcardQueries, cardQueries } = setupQueryEndpoints();
 
   const { router } = renderWithProviders(
     <>
@@ -383,31 +365,23 @@ function setup({
     },
   );
 
-  return { router: checkNotNull(router) };
+  return {
+    router: checkNotNull(router),
+    dashboardStore,
+    dashcardQueries,
+    cardQueries,
+  };
 }
 
 function setupMetricSearchEndpoint() {
-  fetchMock.get(
-    "path:/api/search",
-    (call) => {
-      const params = new URL(call.url).searchParams;
-      const isMetricSearch =
-        params.get("q") === TIMESERIES_METRIC.name &&
-        params.getAll("models").includes("metric");
-      const data = isMetricSearch
-        ? [
-            createMockSearchResult({
-              id: TIMESERIES_METRIC.id,
-              name: TIMESERIES_METRIC.name,
-              model: "metric",
-              display: "line",
-            }),
-          ]
-        : [];
-      return { data, total: data.length, models: ["metric"] };
-    },
-    { name: "metric-search" },
-  );
+  setupSearchEndpoints([
+    createMockSearchResult({
+      id: TIMESERIES_METRIC.id,
+      name: TIMESERIES_METRIC.name,
+      model: "metric",
+      display: "line",
+    }),
+  ]);
 }
 
 function createDashcard(id: number, card: Card, row: number) {
@@ -438,7 +412,7 @@ describe("DashboardApp > metrics", () => {
   });
 
   it("adds scalar and timeseries metrics through the questions sidebar and keeps them after saving", async () => {
-    setup({
+    const { cardQueries, dashboardStore } = setup({
       dashcards: [
         createDashcard(10, ORDERS_QUESTION, 0),
         createDashcard(11, SCALAR_METRIC, 4),
@@ -471,25 +445,19 @@ describe("DashboardApp > metrics", () => {
       ).not.toBeInTheDocument();
     });
     await userEvent.click(within(sidebar).getByText(TIMESERIES_METRIC.name));
-    const searchCall = fetchMock.callHistory.lastCall("metric-search");
+    const searchCall = fetchMock.callHistory.lastCall("path:/api/search");
     expect(new URL(String(searchCall?.url)).searchParams.get("q")).toBe(
       TIMESERIES_METRIC.name,
     );
 
     await assertTwoScalarMetricsAndATimeseriesMetric();
-    const addedCardQueries = fetchMock.callHistory
-      .calls("card-query")
-      .map((call) => ({
-        url: new URL(call.url).pathname,
-        body: parseBody(call.options.body),
-      }));
-    expect(addedCardQueries).toEqual([
+    expect(cardQueries.getRequests()).toEqual([
       {
-        url: `/api/card/${SCALAR_METRIC.id}/query`,
+        pathname: `/api/card/${SCALAR_METRIC.id}/query`,
         body: expect.objectContaining({ dashboard_id: DASHBOARD_ID }),
       },
       {
-        url: `/api/card/${TIMESERIES_METRIC.id}/query`,
+        pathname: `/api/card/${TIMESERIES_METRIC.id}/query`,
         body: expect.objectContaining({ dashboard_id: DASHBOARD_ID }),
       },
     ]);
@@ -497,11 +465,9 @@ describe("DashboardApp > metrics", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(fetchMock.callHistory.calls("put-dashboard")).toHaveLength(1),
+      expect(dashboardStore.getUpdateRequests()).toHaveLength(1),
     );
-    const saveBody = parseBody(
-      fetchMock.callHistory.lastCall("put-dashboard")?.options.body,
-    );
+    const saveBody = toObjectBody(dashboardStore.getUpdateRequests().at(-1));
     expect(saveBody.dashcards).toEqual([
       expect.objectContaining({ id: 10, card_id: ORDERS_QUESTION.id }),
       expect.objectContaining({ id: 11, card_id: SCALAR_METRIC.id }),
@@ -523,7 +489,7 @@ describe("DashboardApp > metrics", () => {
   it("runs a card added during editing through the card endpoint after a filter is mapped and the tab changes (metabase#38245)", async () => {
     // The dashboard with a filter checks its subscriptions
     setupSubscriptionsEndpoint([]);
-    setup({
+    const { cardQueries } = setup({
       dashcards: [],
       parameters: [
         createMockParameter({
@@ -559,7 +525,7 @@ describe("DashboardApp > metrics", () => {
     expect(
       await within(screen.getByTestId("dashcard")).findByText("Order row"),
     ).toBeInTheDocument();
-    expect(fetchMock.callHistory.calls("card-query")).toHaveLength(1);
+    expect(cardQueries.getRequests()).toHaveLength(1);
 
     // Map the filter to the card that is not saved yet
     await userEvent.click(
@@ -595,21 +561,14 @@ describe("DashboardApp > metrics", () => {
     ).not.toBeInTheDocument();
     // The card is not saved to the dashboard yet, so it has no dashcard id
     // the dashcard endpoint could take
-    await waitFor(() =>
-      expect(fetchMock.callHistory.calls("card-query")).toHaveLength(2),
-    );
-    expect(
-      fetchMock.callHistory.calls("card-query").map((call) => ({
-        url: new URL(call.url).pathname,
-        body: parseBody(call.options.body),
-      })),
-    ).toEqual([
+    await waitFor(() => expect(cardQueries.getRequests()).toHaveLength(2));
+    expect(cardQueries.getRequests()).toEqual([
       {
-        url: `/api/card/${ORDERS_QUESTION.id}/query`,
+        pathname: `/api/card/${ORDERS_QUESTION.id}/query`,
         body: expect.objectContaining({ dashboard_id: DASHBOARD_ID }),
       },
       {
-        url: `/api/card/${ORDERS_QUESTION.id}/query`,
+        pathname: `/api/card/${ORDERS_QUESTION.id}/query`,
         body: expect.objectContaining({ dashboard_id: DASHBOARD_ID }),
       },
     ]);
@@ -621,7 +580,7 @@ describe("DashboardApp > metrics", () => {
   });
 
   it("replaces a question with a metric and the metric with a question", async () => {
-    setup({
+    const { cardQueries, dashcardQueries } = setup({
       dashcards: [
         createDashcard(10, PRODUCTS_QUESTION, 0),
         createDashcard(11, ORDERS_QUESTION, 4),
@@ -648,11 +607,9 @@ describe("DashboardApp > metrics", () => {
       within(getOrdersDashcard()).getByText(SCALAR_METRIC.name),
     ).toBeInTheDocument();
     expect(within(getDashcards()[0]).getByText("Products")).toBeInTheDocument();
-    const metricQuery = fetchMock.callHistory.lastCall("card-query");
-    expect(new URL(String(metricQuery?.url)).pathname).toBe(
-      `/api/card/${SCALAR_METRIC.id}/query`,
-    );
-    expect(parseBody(metricQuery?.options.body)).toEqual(
+    const metricQuery = cardQueries.getRequests().at(-1);
+    expect(metricQuery?.pathname).toBe(`/api/card/${SCALAR_METRIC.id}/query`);
+    expect(metricQuery?.body).toEqual(
       expect.objectContaining({ dashboard_id: DASHBOARD_ID }),
     );
 
@@ -674,9 +631,9 @@ describe("DashboardApp > metrics", () => {
     ).toBeInTheDocument();
     // Swapping the saved card back reruns it through its saved dashcard
     expect(
-      fetchMock.callHistory
-        .calls("dashcard-query")
-        .map((call) => new URL(call.url).pathname)
+      dashcardQueries
+        .getRequests()
+        .map(({ pathname }) => pathname)
         .filter((path) => path.includes("/dashcard/11/")),
     ).toEqual([
       `/api/dashboard/${DASHBOARD_ID}/dashcard/11/card/${ORDERS_QUESTION.id}/query`,
@@ -688,7 +645,7 @@ describe("DashboardApp > metrics", () => {
   });
 
   it("opens the saved question filtered by the clicked metric value after saving a click behavior", async () => {
-    const { router } = setup({
+    const { router, dashboardStore } = setup({
       dashcards: [
         createDashcard(10, PRODUCTS_QUESTION, 0),
         createDashcard(11, SCALAR_METRIC, 4),
@@ -719,11 +676,9 @@ describe("DashboardApp > metrics", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(fetchMock.callHistory.calls("put-dashboard")).toHaveLength(1),
+      expect(dashboardStore.getUpdateRequests()).toHaveLength(1),
     );
-    const saveBody = parseBody(
-      fetchMock.callHistory.lastCall("put-dashboard")?.options.body,
-    );
+    const saveBody = toObjectBody(dashboardStore.getUpdateRequests().at(-1));
     const userIdTarget = [
       "dimension",
       ["field", ORDERS.USER_ID, { "base-type": "type/Integer" }],
@@ -765,7 +720,9 @@ describe("DashboardApp > metrics", () => {
     // behavior for the click to drill
     await waitFor(() =>
       expect(
-        fetchMock.callHistory.calls("dashboard-query-metadata"),
+        fetchMock.callHistory.calls(
+          `path:/api/dashboard/${DASHBOARD_ID}/query_metadata`,
+        ),
       ).toHaveLength(2),
     );
     await waitForDashboardToLoad();
