@@ -4515,6 +4515,7 @@
    :api  #{metabase-enterprise.lint.api}
    :uses #{api
            lib.schema
+           settings
            util
            enterprise/dependencies}}
 
