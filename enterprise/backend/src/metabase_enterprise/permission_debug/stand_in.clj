@@ -53,7 +53,7 @@
 
 (defn- prepare-stand-in!
   "Make the stand-in user of `group` a member of the group and All Users only, with `attributes` as its login
-  attributes, and return its id. Written as no user, so that no Activity log row records it."
+  attributes, and return its id. The writes are made with no current user, so that no Activity log row records them."
   [{group-id :id} attributes]
   (binding [api/*current-user-id* nil]
     (let [{stand-in-id :id} (find-or-create-stand-in! group-id)]
@@ -67,9 +67,10 @@
                                   [:expires_at ms/TemporalInstant]
                                   [:user_id    ms/PositiveInt]]
   "Start a preview as the group `group-id` for the admin `admin-user-id`, whose live Session has the hashed key
-  `admin-session-key-hash`: find or create the group's stand-in user, write the picked `attributes` to it, replacing
-  the ones the last preview of the group wrote, and run `session/start-preview!` as it. Throws a 404 for a group that
-  doesn't exist and a 400 for one that can't be previewed."
+  `admin-session-key-hash`, through the group's stand-in user, created when the group has none. The picked
+  `attributes` replace the ones the last preview of the group set. Returns the preview as `session/start-preview!`
+  does, with the stand-in's `:user_id`. Throws a 404 for a group that doesn't exist and a 400 for one that can't be
+  previewed."
   [{:keys [group-id attributes admin-user-id admin-session-key-hash]}
    :- [:map {:closed true}
        [:group-id               ms/PositiveInt]

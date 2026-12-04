@@ -1,6 +1,7 @@
 (ns metabase.session.models.permission-preview-session
   "The state of a read-only preview: an admin running requests as another user with a token of the preview's own. The
-  token is no Session key, so no sign-in accepts it."
+  token is not a Session key, so neither the session cookie nor `X-Metabase-Session` accepts it: only the
+  `X-Metabase-Preview-Token` header does."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
@@ -33,7 +34,7 @@
   "mbpv_")
 
 (def ^:private lifetime-minutes
-  "How long a preview lasts, never renewed. An arbitrary value that can change."
+  "How long a preview lasts, never renewed."
   10)
 
 (defn- generate-token []
@@ -48,8 +49,7 @@
 ;; The rows only: batched, no checks, no events.
 
 (mu/defn create-permission-preview-sessions! :- [:sequential ::session.schema/permission-preview-session]
-  "Insert the previews `rows` and return them as stored. Publishes no event: `start-preview!` publishes the
-  preview's audit event."
+  "Insert the previews `rows` and return them as stored. Publishes no event."
   [rows :- [:sequential ::session.schema/permission-preview-session.create]]
   (app-db/create-batched! :model/PermissionPreviewSession rows {}))
 
@@ -93,9 +93,8 @@
                             [:expires_at ms/TemporalInstant]]
   "Start a preview as the User `user-id` for the admin `admin-user-id`, whose live Session has the hashed key
   `admin-session-key-hash`, and publish the audit event. Returns the preview's `:id`, its `:token`, which is shown only
-  here, and its `:expires_at`. With
-  `group-id` the User must be a stand-in user, not checked to be that group's, and the event names the group; without
-  it the User must be a person."
+  here, and its `:expires_at`. With `group-id` the User must be a stand-in user, not checked to be that group's, and
+  the event names the group; without it the User must be a person."
   [{:keys [user-id group-id admin-user-id admin-session-key-hash]} :- [:map {:closed true}
                                                                        [:user-id                ::lib.schema.id/user]
                                                                        [:group-id               {:optional true} ms/PositiveInt]
