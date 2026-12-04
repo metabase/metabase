@@ -2,9 +2,10 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
-   [metabase-enterprise.http-actions.test-util
-    :refer [app-grant create! do-with-http-setup! execute! github-config json-response template-action thrown]]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
+   [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-actions.test-util :refer [app-grant create! do-with-http-setup! execute! json-response thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
@@ -21,6 +22,8 @@
 
 (set! *warn-on-reflection* true)
 
+(use-fixtures :once provider-tu/do-with-fixture-providers)
+
 (use-fixtures :each (fn [thunk]
                       (mt/with-premium-features #{:data-apps}
                         (mt/with-model-cleanup [:model/Action]
@@ -31,6 +34,14 @@
   holds it."
   []
   (yaml/parse-string (slurp (io/resource "http_actions/file_bug_report.yaml"))))
+
+(defn- template-action
+  "An action that uses the template `template-ref` with `definition`, the rest of its `http_action_provider` map, as the
+  API takes it, with a name no other action has."
+  [template-ref definition]
+  {:name                 (str "a" (mt/random-name))
+   :type                 "http_action_provider"
+   :http_action_provider (assoc definition :template template-ref)})
 
 (defn- github-mock
   "GitHub's create-issue as the test backend mocks it under `/github`: 201 with the issue for the token
@@ -51,10 +62,7 @@
   `github_api_url` pointing at its `/github` and the secret `secret-name` holding the mock's token."
   [secret-name f]
   (do-with-http-setup! github-mock
-                       {:env-name     "github_api_url"
-                        :env-path     "/github"
-                        :secret-name  secret-name
-                        :secret-value "github-test-token"}
+                       {:env-name "github_api_url" :env-path "/github" :secret-name secret-name :secret-value "github-test-token"}
                        f))
 
 (defn- saved!
@@ -65,7 +73,7 @@
 (deftest resolve-github-test
   (testing "the fixture resolves to an `http_action`: its config filled in, its slots named, its parameters narrowed"
     (let [action     (update (fixture) :type keyword)
-          definition (http-actions.resolve/resolve-definition action)]
+          definition (http-actions.impl/resolve-definition action)]
       (is (= {:parameters [{:slug "title" :type "string" :required true :max_length 120}
                            {:slug "body" :type "string" :max_length 65536}]
               :secrets    ["github_token"]
@@ -82,21 +90,20 @@
                                             :url    {:path "html_url" :type "string"}}}}
              definition))
       (testing "which an `http_action` with that definition is too"
-        (is (nil? (http-actions.resolve/validate! {:name "fileBugReport" :type :http_action :http_action definition}
-                                                  false))))))
+        (is (nil? (http-actions.impl/validate! {:name "fileBugReport" :type :http_action :http_action definition} false))))))
   (testing "config values are filled in as data: url-encoded in the URL, typed where a value is the whole string"
     (is (=? {:request {:url "{{env.github_api_url}}/repos/a%2Fb%20c/x%3Fy/issues"}}
-            (http-actions.resolve/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config {:owner "a/b c" :repo "x?y"}}) :type keyword)))))
   (testing "a config value may name an env value, which the resolved definition declares"
     (is (=? {:env     ["github_api_url" "support_repo"]
              :request {:url "{{env.github_api_url}}/repos/metabase/{{env.support_repo}}/issues"}}
-            (http-actions.resolve/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config {:owner "metabase" :repo "{{env.support_repo}}"}})
                      :type keyword)))))
   (testing "the action's timeout and identity override the template's, in the request"
     (is (=? {:request {:timeout_ms 5000 :sign_identity true}}
-            (http-actions.resolve/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config        {:owner "metabase" :repo "support"}
                                                              :timeout_ms    5000
                                                              :sign_identity true})
@@ -137,17 +144,126 @@
     (do-with-github-mock!
      "github_token_support"
      (fn [_base-url requests]
-       (mt/with-temp [:model/HttpRequestSecret _ {:name          "github_token"
-                                                  :value         "other-token"
-                                                  :allowed_hosts ["https://x.example"]}]
+       (mt/with-temp [:model/HttpRequestSecret _ {:name "github_token" :value "other-token" :allowed_hosts ["https://x.example"]}]
          (let [action (saved! (template-action "github/create_issue"
                                                {:config  {:owner "metabase" :repo "support"}
                                                 :secrets {:github_token "github_token_support"}}))]
            (is (=? {:secrets ["github_token_support"]
                     :request {:headers {:Authorization "Bearer {{secrets.github_token_support}}"}}}
-                   (http-actions.resolve/resolve-definition action)))
+                   (http-actions.impl/resolve-definition action)))
            (is (=? {:number 1} (execute! :rasta action {"title" "Broken"} app-grant)))
            (is (= "Bearer github-test-token" (get-in (last @requests) [:headers "authorization"])))))))))
+
+(defn- error-keys!
+  "The keys of the `:errors` of the 400 that creating `action` gives."
+  [action]
+  (set (keys (:errors (create! action 400)))))
+
+(def ^:private github-config
+  {:owner "metabase" :repo "support"})
+
+(deftest narrowing-accepted-test
+  (testing "overrides that narrow are accepted"
+    (is (=? {:parameters [{:id "title" :name "Issue title" :required true}
+                          {:id "body" :required true}]}
+            (create! (template-action "github/create_issue"
+                                      {:config     github-config
+                                       :parameters {:title {:max_length 120 :name "Issue title"}
+                                                    :body  {:required true :max_length 1000}}}))))
+    (testing "a hidden parameter with the template's default is a fixed value"
+      (is (=? {:parameters [{:id "issue_number"}]}
+              (create! (template-action "github/close_issue"
+                                        {:config     github-config
+                                         :parameters {:issue_number {:min 10 :max 20}
+                                                      :reason       {:values ["completed"] :hidden true}}})))))))
+
+(deftest loosening-refused-test
+  (testing "each override that loosens or doesn't fit the template is refused, naming where"
+    (are [k template-ref definition] (contains? (error-keys! (template-action template-ref definition)) k)
+      :http_action_provider.parameters.title
+      "github/create_issue" {:config github-config :parameters {:title {:max_length 300}}}
+
+      :http_action_provider.parameters.body
+      "github/create_issue" {:config github-config :parameters {:body {:max_length 70000}}}
+
+      :http_action_provider.parameters.reason
+      "github/close_issue" {:config github-config :parameters {:reason {:values ["completed" "duplicate"]}}}
+
+      :http_action_provider.parameters.title
+      "github/create_issue" {:config github-config :parameters {:title {:required false}}}
+
+      :http_action_provider.parameters.body
+      "github/create_issue" {:config github-config :parameters {:body {:hidden true}}}
+
+      :http_action_provider.parameters.issue_number
+      "github/close_issue" {:config github-config :parameters {:issue_number {:min 0}}}
+
+      :http_action_provider.parameters.title
+      "github/create_issue" {:config github-config :parameters {:title {:min 1}}}
+
+      :http_action_provider.parameters.labels
+      "github/create_issue" {:config github-config :parameters {:labels {:required true}}}
+
+      :http_action_provider.parameters.title.default
+      "github/create_issue" {:config github-config :parameters {:title {:default 5}}}
+
+      :http_action_provider.parameters.reason.default
+      "github/close_issue" {:config github-config :parameters {:reason {:values ["not_planned"] :hidden true}}}
+
+      :http_action_provider.parameters.title.default
+      "github/create_issue" {:config github-config :parameters {:title {:max_length 3 :default "Broken"}}}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config {:owner "metabase"}}
+
+      :http_action_provider.config.team
+      "github/create_issue" {:config (assoc github-config :team "core")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo "{{params.title}}")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo "{{secrets.github_token}}")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo "a]]b")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo 5)}
+
+      :http_action_provider.secrets.slack_bot_token
+      "github/create_issue" {:config github-config :secrets {:slack_bot_token "x"}}
+
+      :http_action_provider.env.slack_api_url
+      "github/create_issue" {:config github-config :env {:slack_api_url "x"}})))
+
+(deftest loosening-refused-in-import-test
+  (testing "an import is refused too"
+    (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}
+            (thrown #(actions.models/create-actions!
+                      [(-> (template-action "github/create_issue"
+                                            {:config github-config :parameters {:title {:max_length 300}}})
+                           (update :type keyword))]
+                      {:writer :import}))))))
+
+(deftest unhide-refused-test
+  (testing "a parameter the template hides, which fixes its value, can't be shown"
+    (let [hidden-body (update (providers/template "github/create_issue") :parameters
+                              (fn [parameters]
+                                (mapv #(cond-> % (= "body" (:slug %)) (assoc :hidden true :default "From Metabase"))
+                                      parameters)))
+          errors      (fn [overrides]
+                        (mt/with-dynamic-fn-redefs [providers/template (constantly hidden-body)]
+                          (:errors (thrown #(http-actions.impl/validate!
+                                             {:name                 "fileBugReport"
+                                              :type                 :http_action_provider
+                                              :http_action_provider {:template   "github/create_issue"
+                                                                     :config     github-config
+                                                                     :parameters overrides}}
+                                             false)))))]
+      (is (nil? (errors {:body {:default "From the Ops app"}})))
+      (is (=? {:http_action_provider.parameters.body #".*fixes.*"}
+              (errors {:body {:hidden false}}))))))
 
 (deftest unknown-template-refused-test
   (testing "outside an import, an unknown template is refused, naming the template"
@@ -177,7 +293,7 @@
               action)))
     (testing "flagged broken"
       (is (=? {:status :broken :reasons [#".*github/no_such_template.*"]}
-              (http-actions.resolve/status action))))
+              (http-actions.impl/status action))))
     (testing "and isn't configured when it runs"
       (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/no_such_template.*"}
               (thrown #(mt/with-test-user :crowberto
@@ -208,17 +324,17 @@
               counts as set"
       (is (=? {:status  :needs-setup
                :reasons [#".*github_token.*" #".*support_repo.*"]}
-              (http-actions.resolve/status action)))
-      (is (not-any? #(re-find #"github_api_url" %) (:reasons (http-actions.resolve/status action)))))
+              (http-actions.impl/status action)))
+      (is (not-any? #(re-find #"github_api_url" %) (:reasons (http-actions.impl/status action)))))
     (testing "with both set, it is ok"
       (mt/with-temp [:model/HttpRequestSecret _ {:name          "github_token"
                                                  :value         "t"
                                                  :allowed_hosts ["https://api.github.com"]}
                      :model/HttpRequestEnv    _ {:name "support_repo" :value "support"}]
-        (is (= {:status :ok :reasons []} (http-actions.resolve/status action)))
+        (is (= {:status :ok :reasons []} (http-actions.impl/status action)))
         (testing "unless it signs the user's identity, which needs JWT SSO"
           (is (=? {:status :needs-setup :reasons [#".*JWT.*"]}
-                  (http-actions.resolve/status
+                  (http-actions.impl/status
                    (saved! (template-action "github/create_issue" {:config        github-config
                                                                    :sign_identity true}))))))))))
 

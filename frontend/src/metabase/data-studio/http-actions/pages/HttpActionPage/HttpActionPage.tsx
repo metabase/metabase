@@ -13,17 +13,36 @@ import { HttpRequestActionPage } from "./HttpRequestActionPage";
 
 type HttpActionPageParams = {
   actionId?: string;
+  providerId?: string;
+  templateId?: string;
   tab?: string;
 };
 
-/** The page of a new HTTP action, at `new/:tab?`, or of a saved one, at `:actionId/:tab?`. */
+/**
+ * The page of a saved HTTP action, at `:actionId/:tab?`, or of a new one: from a template at
+ * `new/template/:providerId/:templateId/:tab?`, or blank at `new/:tab?`.
+ */
 export function HttpActionPage() {
-  const { actionId, tab } = useParams<HttpActionPageParams>();
+  const { actionId, providerId, templateId, tab } =
+    useParams<HttpActionPageParams>();
 
-  return actionId === undefined ? (
+  if (actionId !== undefined) {
+    return <SavedHttpActionPage actionId={actionId} tabSegment={tab} />;
+  }
+  if (providerId !== undefined && templateId !== undefined) {
+    const templateRef = `${providerId}/${templateId}`;
+    return (
+      <HttpProviderActionPage
+        key={templateRef}
+        action={undefined}
+        templateRef={templateRef}
+        apps={[]}
+        tabSegment={tab}
+      />
+    );
+  }
+  return (
     <HttpRequestActionPage action={undefined} apps={[]} tabSegment={tab} />
-  ) : (
-    <SavedHttpActionPage actionId={actionId} tabSegment={tab} />
   );
 }
 
@@ -78,6 +97,7 @@ function SavedHttpActionPage({
         <HttpProviderActionPage
           key={action.id}
           action={action}
+          templateRef={action.http_action_provider.template}
           apps={apps}
           tabSegment={tabSegment}
         />

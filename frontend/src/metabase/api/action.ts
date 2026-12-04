@@ -15,6 +15,8 @@ import type {
   ParametersForActionExecution,
   PrefetchActionValuesRequest,
   PrefetchDashcardValuesRequest,
+  ResolveHttpActionRequest,
+  ResolvedHttpAction,
   TestHttpActionRequest,
   UpdateActionRequest,
   UpdateHttpActionRequest,
@@ -190,6 +192,17 @@ export const actionApi = Api.injectEndpoints({
         body,
       }),
     }),
+    // a query, though it's a POST: it reads only the built-in templates, so its answer is the same for the same body
+    resolveHttpAction: builder.query<
+      ResolvedHttpAction,
+      ResolveHttpActionRequest
+    >({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/action/resolve",
+        body,
+      }),
+    }),
     listPublicActions: builder.query<GetPublicAction[], void>({
       query: () => ({
         method: "GET",
@@ -304,6 +317,7 @@ export const {
   useCreateHttpActionMutation,
   useUpdateHttpActionMutation,
   useTestActionMutation,
+  useResolveHttpActionQuery,
   useCreateActionPublicLinkMutation,
   useDeleteActionPublicLinkMutation,
   useExecuteActionMutation,

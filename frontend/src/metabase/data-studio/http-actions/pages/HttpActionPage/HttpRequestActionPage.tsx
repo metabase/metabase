@@ -50,6 +50,7 @@ import {
   getUnplacedErrorMessages,
   useHttpActionDraft,
 } from "../../hooks/use-http-action-draft";
+import { HTTP_ACTION_NAME_MAX_LENGTH } from "../../utils";
 
 import {
   HttpActionArchivedBanner,
@@ -63,9 +64,6 @@ import {
   getHttpActionPageTab,
   getHttpActionPageTabUrl,
 } from "./tabs";
-
-// matches the backend's limit on an HTTP action name
-const NAME_MAX_LENGTH = 254;
 
 const NEW_ACTION_TABS: HttpActionPageTab[] = [
   "definition",
@@ -234,7 +232,7 @@ export function HttpRequestActionPage({
               <PaneHeaderInput
                 initialValue={draft.name}
                 placeholder={t`Name`}
-                maxLength={NAME_MAX_LENGTH}
+                maxLength={HTTP_ACTION_NAME_MAX_LENGTH}
                 // optional, so that clearing it doesn't put back a name the draft no longer has
                 isOptional
                 readOnly={readOnly}

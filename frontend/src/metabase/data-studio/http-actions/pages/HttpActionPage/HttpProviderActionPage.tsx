@@ -1,38 +1,59 @@
-import { useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
+import _ from "underscore";
 
-import { useListActionProvidersQuery } from "metabase/api";
+import {
+  useCreateHttpActionMutation,
+  useListActionProvidersQuery,
+  useUpdateHttpActionMutation,
+} from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils";
+import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { PanelHeaderTitle } from "metabase/common/data-studio/components/PaneHeader";
+import {
+  PaneHeaderActions,
+  PaneHeaderInput,
+} from "metabase/common/data-studio/components/PaneHeader";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { Navigate, useNavigate } from "metabase/router";
+import { type Location, Navigate, useNavigate } from "metabase/router";
 import { getApplicationName } from "metabase/selectors/whitelabel";
-import {
-  Alert,
-  Card,
-  Code,
-  Group,
-  Icon,
-  Stack,
-  Text,
-  isValidIconName,
-} from "metabase/ui";
+import { Alert, Card, Center, Code, Icon, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { DataApp, HttpProviderAction } from "metabase-types/api";
+import type {
+  DataApp,
+  HttpProviderAction,
+  ResolvedHttpAction,
+} from "metabase-types/api";
 
 import type { HttpActionArchiveChange } from "../../components/HttpActionArchiveModal";
+import { HttpActionErrorList } from "../../components/HttpActionErrorList";
 import {
   HttpActionTestPanel,
   type HttpActionTestState,
+  type HttpActionTestTarget,
   getProviderActionTestParameters,
 } from "../../components/HttpActionTestPanel";
 import { ManagedInGitBanner } from "../../components/ManagedInGitBanner";
-import { findProviderTemplate } from "../../utils";
+import {
+  TemplateActionDefinition,
+  TemplateActionDetachModal,
+} from "../../components/TemplateActionDefinition";
+import {
+  getErrorMessages,
+  getHttpActionSaveErrors,
+} from "../../hooks/use-http-action-draft";
+import {
+  type HttpProviderActionEditorDraft,
+  type HttpProviderActionResolution,
+  useHttpProviderActionDraft,
+} from "../../hooks/use-http-provider-action-draft";
+import { HTTP_ACTION_NAME_MAX_LENGTH, findProviderTemplate } from "../../utils";
 
 import {
   HttpActionArchivedBanner,
@@ -47,85 +68,247 @@ import {
   getHttpActionPageTabUrl,
 } from "./tabs";
 
-const PROVIDER_ACTION_TABS: HttpActionPageTab[] = [
-  "definition",
-  "test",
-  "used-by",
-];
+const NEW_ACTION_TABS: HttpActionPageTab[] = ["definition", "test"];
+const SAVED_ACTION_TABS: HttpActionPageTab[] = [...NEW_ACTION_TABS, "used-by"];
 
 type HttpProviderActionPageProps = {
-  action: HttpProviderAction;
+  /** Undefined for a new action. */
+  action: HttpProviderAction | undefined;
+  /** The template, `provider/template`: the action's, or the one a new action starts from. */
+  templateRef: string;
   apps: DataApp[];
   tabSegment: string | undefined;
 };
 
-/** The page of an action of type `http_action_provider`, which shows what it configures without editing it. */
+/** The page of an action of type `http_action_provider`, which edits its config, bindings and narrowing. */
 export function HttpProviderActionPage({
   action,
+  templateRef,
   apps,
   tabSegment,
 }: HttpProviderActionPageProps) {
-  usePageTitle(action.name);
+  usePageTitle(action?.name ?? t`New HTTP action`);
   const isRemoteSyncReadOnly = useSelector(
     PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
   );
-  const canChange = !isRemoteSyncReadOnly && action.can_write !== false;
+  const isArchived = action?.archived ?? false;
+  const canWrite = !isRemoteSyncReadOnly && action?.can_write !== false;
+  const readOnly = !canWrite || isArchived;
   const {
     data: providers,
     isSuccess: hasProviders,
     isLoading: isLoadingProviders,
     error: providersError,
   } = useListActionProvidersQuery();
-  const templateRef = action.http_action_provider.template;
   const found = findProviderTemplate(providers ?? [], templateRef);
+  const {
+    draft,
+    definition,
+    errors,
+    saveBlocker,
+    testBlocker,
+    isDirty,
+    resolution,
+    setDraft,
+    setSaveErrors,
+    setSaved,
+    discardChanges,
+  } = useHttpProviderActionDraft({
+    getInitialDraft: () => ({
+      name: action?.name ?? "",
+      definition: action?.http_action_provider ?? { template: templateRef },
+    }),
+    stored: action?.http_action_provider,
+    template: found?.template,
+  });
+  const [createHttpAction, { isLoading: isCreating }] =
+    useCreateHttpActionMutation();
+  const [updateHttpAction, { isLoading: isUpdating }] =
+    useUpdateHttpActionMutation();
+  const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
   const navigate = useNavigate();
+  const isLeavingRef = useRef(false);
   const [testState, setTestState] = useState<HttpActionTestState>({
     values: {},
   });
-  const tab = getHttpActionPageTab(tabSegment, PROVIDER_ACTION_TABS);
+  const [detachingResolved, setDetachingResolved] =
+    useState<ResolvedHttpAction>();
+  const testTarget = useMemo<HttpActionTestTarget | undefined>(
+    () =>
+      testBlocker === undefined
+        ? {
+            action: {
+              type: "http_action_provider",
+              http_action_provider: definition,
+            },
+          }
+        : undefined,
+    [testBlocker, definition],
+  );
+
+  const actionId = action?.id;
+  const newTemplateRef = action === undefined ? templateRef : undefined;
+  const tabs = action === undefined ? NEW_ACTION_TABS : SAVED_ACTION_TABS;
+  const tab = getHttpActionPageTab(tabSegment, tabs);
+
+  const leave = (url: string) => {
+    isLeavingRef.current = true;
+    navigate(url);
+  };
+
   const { openArchiveModal, archiveModal } = useHttpActionArchiveModal({
     action,
     apps,
+    hasUnsavedChanges: isDirty,
     onSuccess: (change: HttpActionArchiveChange) =>
       match(change)
-        .with("archive", () => navigate(Urls.dataStudioHttpActions()))
-        .with("delete", () => navigate(Urls.dataStudioArchivedHttpActions()))
+        .with("archive", () => leave(Urls.dataStudioHttpActions()))
+        .with("delete", () => leave(Urls.dataStudioArchivedHttpActions()))
         .with("restore", () => undefined)
         .exhaustive(),
   });
 
+  const isLocationAllowed = useCallback(
+    (location?: Location) =>
+      location === undefined ||
+      isLeavingRef.current ||
+      tabs.some(
+        (other) =>
+          getHttpActionPageTabUrl(actionId, other, newTemplateRef) ===
+          location.pathname,
+      ),
+    [actionId, newTemplateRef, tabs],
+  );
+
+  const saveDraft = (submittedDraft: HttpProviderActionEditorDraft) =>
+    action === undefined
+      ? createHttpAction({
+          name: submittedDraft.name,
+          type: "http_action_provider",
+          http_action_provider: definition,
+        }).unwrap()
+      : updateHttpAction({
+          id: action.id,
+          name: submittedDraft.name,
+          http_action_provider: definition,
+        }).unwrap();
+
+  const handleSave = async () => {
+    const submittedDraft = draft;
+    try {
+      const savedAction = await saveDraft(submittedDraft);
+      if (action === undefined) {
+        sendSuccessToast(t`HTTP action created`);
+        leave(getHttpActionPageTabUrl(savedAction.id, tab ?? "definition"));
+      } else {
+        setSaved(submittedDraft);
+        sendSuccessToast(t`HTTP action updated`);
+      }
+    } catch (error) {
+      const saveErrors = getHttpActionSaveErrors(error);
+      setSaveErrors(submittedDraft, saveErrors);
+      sendErrorToast(
+        Object.keys(saveErrors).length > 0
+          ? t`The HTTP action wasn't saved. Fix what's marked and save again.`
+          : t`Failed to save the HTTP action: ${getErrorMessage(error)}`,
+      );
+    }
+  };
+
+  const handleCancel = () => {
+    if (action === undefined) {
+      navigate(Urls.dataStudioHttpActions());
+    } else {
+      discardChanges();
+    }
+  };
+
+  const setName = (name: string) =>
+    setDraft((current) => ({ ...current, name }));
+
   if (tab === undefined) {
     return (
-      <Navigate to={getHttpActionPageTabUrl(action.id, "definition")} replace />
+      <Navigate
+        to={getHttpActionPageTabUrl(actionId, "definition", newTemplateRef)}
+        replace
+      />
     );
   }
+
+  if (action === undefined && hasProviders && found === undefined) {
+    return (
+      <Center h="100%">
+        <LoadingAndErrorWrapper
+          error={t`The template ${templateRef} doesn't exist.`}
+        />
+      </Center>
+    );
+  }
+
+  const providersLoader = (
+    <LoadingAndErrorWrapper
+      loading={isLoadingProviders}
+      error={providersError}
+    />
+  );
 
   return (
     <>
       <PageContainer data-testid="http-action-page" gap="xl">
         <HttpActionHeader
-          actionId={action.id}
-          breadcrumb={action.name}
-          title={<PanelHeaderTitle>{action.name}</PanelHeaderTitle>}
-          tabs={PROVIDER_ACTION_TABS}
-          appCount={apps.length}
+          actionId={actionId}
+          templateRef={newTemplateRef}
+          breadcrumb={action?.name ?? t`New HTTP action`}
+          title={
+            <Stack gap="xs">
+              <PaneHeaderInput
+                initialValue={draft.name}
+                placeholder={t`Name`}
+                maxLength={HTTP_ACTION_NAME_MAX_LENGTH}
+                // optional, so that clearing it doesn't put back a name the draft no longer has
+                isOptional
+                readOnly={readOnly}
+                onChange={setName}
+                onContentChange={setName}
+              />
+              <HttpActionErrorList
+                messages={getErrorMessages(errors, "name")}
+              />
+            </Stack>
+          }
+          tabs={tabs}
+          errors={errors}
+          appCount={action !== undefined ? apps.length : undefined}
           menu={
-            canChange &&
-            !action.archived && (
+            action !== undefined &&
+            !readOnly && (
               <HttpActionMoreMenu
                 onArchive={() => openArchiveModal("archive")}
               />
             )
           }
+          actions={
+            !readOnly && (
+              <PaneHeaderActions
+                errorMessage={saveBlocker}
+                isValid={saveBlocker === undefined}
+                isDirty={isDirty || action === undefined}
+                isSaving={isCreating || isUpdating}
+                alwaysVisible={action === undefined}
+                onSave={handleSave}
+                onCancel={handleCancel}
+              />
+            )
+          }
         />
         {isRemoteSyncReadOnly && <ManagedInGitBanner />}
-        {action.archived && (
+        {isArchived && (
           <HttpActionArchivedBanner
-            canChange={canChange}
+            canChange={canWrite}
             onChange={openArchiveModal}
           />
         )}
-        {action.status?.status === "broken" && (
+        {action?.status?.status === "broken" && (
           <HttpProviderActionBrokenBanner
             templateRef={templateRef}
             isTemplateUnknown={hasProviders && found === undefined}
@@ -133,25 +316,63 @@ export function HttpProviderActionPage({
           />
         )}
         {match(tab)
-          .with("definition", () => (
-            <HttpProviderActionSummary action={action} found={found} />
-          ))
+          .with("definition", () => {
+            if (found === undefined) {
+              return hasProviders ? (
+                <UnknownTemplateSection templateRef={templateRef} />
+              ) : (
+                providersLoader
+              );
+            }
+            return (
+              <TemplateActionDefinition
+                provider={found.provider}
+                template={found.template}
+                definition={draft.definition}
+                resolution={resolution}
+                resolveBlocker={testBlocker}
+                errors={errors}
+                readOnly={readOnly}
+                detach={
+                  action !== undefined && !readOnly
+                    ? {
+                        blocker: getDetachBlocker(
+                          isDirty,
+                          resolution,
+                          testBlocker,
+                        ),
+                        onDetach: () =>
+                          setDetachingResolved(
+                            resolution.isCurrent
+                              ? resolution.resolved
+                              : undefined,
+                          ),
+                      }
+                    : undefined
+                }
+                onChange={(nextDefinition) =>
+                  setDraft((current) => ({
+                    ...current,
+                    definition: nextDefinition,
+                  }))
+                }
+              />
+            );
+          })
           .with("test", () =>
             hasProviders ? (
               <HttpActionTestPanel
                 parameters={getProviderActionTestParameters(
                   found?.template,
-                  action.http_action_provider,
+                  definition,
                 )}
-                target={{ action_id: action.id }}
+                target={testTarget}
+                blocker={testBlocker}
                 state={testState}
                 onStateChange={setTestState}
               />
             ) : (
-              <LoadingAndErrorWrapper
-                loading={isLoadingProviders}
-                error={providersError}
-              />
+              providersLoader
             ),
           )
           .otherwise(() => (
@@ -159,7 +380,52 @@ export function HttpProviderActionPage({
           ))}
       </PageContainer>
       {archiveModal}
+      {action !== undefined && detachingResolved !== undefined && (
+        <TemplateActionDetachModal
+          action={action}
+          resolved={detachingResolved}
+          onClose={() => setDetachingResolved(undefined)}
+        />
+      )}
+      <LeaveRouteConfirmModal
+        isEnabled={isDirty}
+        isLocationAllowed={isLocationAllowed}
+      />
     </>
+  );
+}
+
+/** Why the saved, unchanged action can't be detached yet; undefined when it can. */
+function getDetachBlocker(
+  isDirty: boolean,
+  { isCurrent, error }: HttpProviderActionResolution,
+  resolveBlocker: string | undefined,
+): string | undefined {
+  if (isDirty) {
+    return t`Save or discard your changes to detach.`;
+  }
+  if (resolveBlocker !== undefined) {
+    return resolveBlocker;
+  }
+  if (error !== undefined) {
+    return _.isEmpty(getHttpActionSaveErrors(error))
+      ? t`The request couldn't be resolved, so the action can't be detached.`
+      : t`Fix what's marked to detach.`;
+  }
+  return isCurrent ? undefined : t`Wait for the request to resolve.`;
+}
+
+type UnknownTemplateSectionProps = {
+  templateRef: string;
+};
+
+function UnknownTemplateSection({ templateRef }: UnknownTemplateSectionProps) {
+  return (
+    <TitleSection label={t`Template`} withCard={false} asRegion>
+      <Card withBorder>
+        <Code>{templateRef}</Code>
+      </Card>
+    </TitleSection>
   );
 }
 
@@ -192,92 +458,5 @@ function HttpProviderActionBrokenBanner({
         <Text>{t`To fix it, choose a valid template in git, or archive the action.`}</Text>
       </Stack>
     </Alert>
-  );
-}
-
-type HttpProviderActionSummaryProps = {
-  action: HttpProviderAction;
-  found: ReturnType<typeof findProviderTemplate>;
-};
-
-function HttpProviderActionSummary({
-  action: { http_action_provider: definition },
-  found,
-}: HttpProviderActionSummaryProps) {
-  return (
-    <Stack gap="2.5rem" data-testid="http-provider-action-summary">
-      <TitleSection
-        label={t`Template`}
-        withCard={false}
-        description={t`A template that this instance ships defines the request, the parameters and the response.`}
-      >
-        <Card withBorder>
-          {found !== undefined ? (
-            <Group gap="md" wrap="nowrap" align="flex-start">
-              {isValidIconName(found.provider.icon) && (
-                <Icon name={found.provider.icon} size={24} />
-              )}
-              <Stack gap="xs">
-                <Text c="text-secondary">{found.provider.name}</Text>
-                <Text fw="bold">{found.template.name}</Text>
-                <Text>{found.template.description}</Text>
-              </Stack>
-            </Group>
-          ) : (
-            <Code>{definition.template}</Code>
-          )}
-        </Card>
-      </TitleSection>
-      <HttpProviderEntries
-        label={t`Config`}
-        emptyMessage={t`No config values`}
-        entries={Object.entries(definition.config ?? {})}
-      />
-      <HttpProviderEntries
-        label={t`Secret bindings`}
-        emptyMessage={t`Each secret slot reads the secret it names.`}
-        entries={Object.entries(definition.secrets ?? {})}
-      />
-      <HttpProviderEntries
-        label={t`Variable bindings`}
-        emptyMessage={t`Each variable slot reads the variable it names.`}
-        entries={Object.entries(definition.env ?? {})}
-      />
-    </Stack>
-  );
-}
-
-type HttpProviderEntriesProps = {
-  label: string;
-  emptyMessage: string;
-  entries: [string, string | number | boolean][];
-};
-
-function HttpProviderEntries({
-  label,
-  emptyMessage,
-  entries,
-}: HttpProviderEntriesProps) {
-  return (
-    <TitleSection label={label} withCard={false}>
-      {entries.length > 0 ? (
-        <Card p={0} withBorder>
-          <Stack component="dl" gap={0} m={0}>
-            {entries.map(([key, value]) => (
-              <Group key={key} gap="md" px="lg" py="sm" wrap="nowrap">
-                <Text component="dt" w="12rem" fw="bold">
-                  {key}
-                </Text>
-                <Text component="dd" m={0}>
-                  {String(value)}
-                </Text>
-              </Group>
-            ))}
-          </Stack>
-        </Card>
-      ) : (
-        <Text c="text-secondary">{emptyMessage}</Text>
-      )}
-    </TitleSection>
   );
 }

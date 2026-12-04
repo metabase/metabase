@@ -8,6 +8,7 @@ import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
+import { useNavigate } from "metabase/router";
 import {
   Button,
   Card,
@@ -29,6 +30,7 @@ import {
 } from "../../components/HttpActionTable";
 import { HttpActionsTabs } from "../../components/HttpActionsTabs";
 import { ManagedInGitBanner } from "../../components/ManagedInGitBanner";
+import { TemplatePickerModal } from "../../components/TemplatePickerModal";
 
 export function HttpActionListPage() {
   usePageTitle(t`HTTP actions`);
@@ -101,28 +103,40 @@ export function HttpActionListPage() {
 }
 
 function NewHttpActionMenu() {
+  const [isPickingTemplate, setIsPickingTemplate] = useState(false);
+  const navigate = useNavigate();
+
   return (
-    <Menu position="bottom-end">
-      <Menu.Target>
-        <Button leftSection={<Icon name="add" />}>{t`New`}</Button>
-      </Menu.Target>
-      <Menu.Dropdown>
-        <Menu.Item
-          component={ForwardRefLink}
-          to={Urls.newDataStudioHttpAction()}
-          leftSection={<FixedSizeIcon name="globe" />}
-        >
-          {t`HTTP request`}
-        </Menu.Item>
-        <Menu.Item
-          component={ForwardRefLink}
-          to={Urls.newDataStudioHttpActionFromTemplate()}
-          leftSection={<FixedSizeIcon name="copy" />}
-        >
-          {t`From a template…`}
-        </Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
+    <>
+      <Menu position="bottom-end">
+        <Menu.Target>
+          <Button leftSection={<Icon name="add" />}>{t`New`}</Button>
+        </Menu.Target>
+        <Menu.Dropdown>
+          <Menu.Item
+            component={ForwardRefLink}
+            to={Urls.newDataStudioHttpAction()}
+            leftSection={<FixedSizeIcon name="globe" />}
+          >
+            {t`HTTP request`}
+          </Menu.Item>
+          <Menu.Item
+            leftSection={<FixedSizeIcon name="copy" />}
+            onClick={() => setIsPickingTemplate(true)}
+          >
+            {t`From a template…`}
+          </Menu.Item>
+        </Menu.Dropdown>
+      </Menu>
+      {isPickingTemplate && (
+        <TemplatePickerModal
+          onSelect={(templateRef) =>
+            navigate(Urls.newDataStudioHttpActionFromTemplate(templateRef))
+          }
+          onClose={() => setIsPickingTemplate(false)}
+        />
+      )}
+    </>
   );
 }
 

@@ -6,6 +6,7 @@ import { Checkbox, Select, TextInput, Textarea } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
 
 import { NUMBER_INPUT_WIDTH, SHORT_INPUT_WIDTH } from "../../utils";
+import { getBooleanOptions, parseBooleanOption } from "../HttpParameterInputs";
 import { OptionalNumberInput } from "../OptionalNumberInput";
 
 import type { HttpActionTestParameter, HttpActionTestValue } from "./types";
@@ -62,15 +63,12 @@ export function HttpActionTestInput({
         <Select
           {...fieldProps}
           maw={SHORT_INPUT_WIDTH}
-          data={[
-            { value: "true", label: t`True` },
-            { value: "false", label: t`False` },
-          ]}
+          data={getBooleanOptions()}
           value={typeof value === "boolean" ? String(value) : null}
           placeholder={t`Not set`}
           clearable
           onChange={(selected: string | null) =>
-            onChange(selected === null ? undefined : selected === "true")
+            onChange(parseBooleanOption(selected))
           }
         />
       ) : (

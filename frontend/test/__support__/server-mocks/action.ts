@@ -8,7 +8,9 @@ import type {
   DashboardId,
   GetPublicAction,
   HttpAction,
+  HttpActionProviderDefinition,
   ParametersForActionExecution,
+  ResolvedHttpAction,
   WritebackAction,
   WritebackActionId,
 } from "metabase-types/api";
@@ -16,6 +18,7 @@ import {
   createMockImplicitQueryAction,
   createMockQueryAction,
 } from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
 
 export function setupActionEndpoints(action: WritebackAction) {
   const getName = `action-${action.id}-get`;
@@ -82,6 +85,43 @@ export function setupActionProvidersEndpoint(
   { delay }: { delay?: number } = {},
 ) {
   fetchMock.get("path:/api/action/template", providers, { delay });
+}
+
+type ResolveHttpActionRefusal = {
+  status: number;
+  body: { errors?: Record<string, string>; message?: string };
+};
+
+/**
+ * `POST /api/action/resolve` answers with what `resolve` returns for the definition it's sent: a resolution, or an
+ * error status and body, such as the 400 of a draft a save would refuse.
+ */
+export function setupResolveHttpActionEndpoint(
+  resolve: (
+    definition: HttpActionProviderDefinition,
+  ) => ResolvedHttpAction | ResolveHttpActionRefusal,
+) {
+  fetchMock.post(
+    "path:/api/action/resolve",
+    (call) => {
+      const body: unknown = JSON.parse(String(call.options.body ?? "{}"));
+      return resolve(getResolvedDefinition(body));
+    },
+    { name: "action-resolve" },
+  );
+}
+
+function getResolvedDefinition(body: unknown): HttpActionProviderDefinition {
+  if (
+    !isObject(body) ||
+    !isObject(body.action) ||
+    !isObject(body.action.http_action_provider) ||
+    typeof body.action.http_action_provider.template !== "string"
+  ) {
+    throw new Error("Not a body of POST /api/action/resolve");
+  }
+  // the request body is the one the endpoint's typed query builds
+  return body.action.http_action_provider as HttpActionProviderDefinition;
 }
 
 type TestActionRefusal = {

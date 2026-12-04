@@ -2,7 +2,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.definition :as http-actions.definition]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.test :as mt]))
@@ -10,25 +11,34 @@
 (set! *warn-on-reflection* true)
 
 (deftest all-built-ins-valid-test
-  (testing "Metabase ships the GitHub, Linear and Slack providers, by id"
-    (is (= ["github" "linear" "slack"]
-           (map :id (providers/all)))))
+  (testing "Metabase ships the Slack provider only"
+    (is (= ["slack"]
+           (map :id (providers/all))))
+    (is (nil? (providers/template "github/create_issue"))))
   (testing "each provider is one its schema accepts, and each of its templates is checked like an http_action"
     (doseq [provider (providers/all)]
       (testing (:id provider)
-        (is (= nil (http-actions.definition/provider-errors provider)))))))
+        (is (= nil (http-actions.impl/provider-errors provider)))))))
 
 (defn- github
-  "The GitHub provider."
+  "The GitHub fixture provider, which only tests have."
   []
-  (providers/provider "github"))
+  (first (provider-tu/fixture-providers)))
+
+(deftest fixture-provider-test
+  (testing "the GitHub fixture is visible only within `with-fixture-providers`, next to the shipped providers"
+    (is (nil? (providers/provider "github")))
+    (provider-tu/with-fixture-providers
+      (is (= ["github" "slack"] (map :id (providers/all))))
+      (is (some? (providers/template "github/create_issue"))))
+    (is (= ["slack"] (map :id (providers/all))))))
 
 (deftest provider-errors-test
   (let [broken (fn [f & args] (apply update-in (github) [:templates 0] f args))]
     (testing "the fixture itself is valid"
-      (is (= nil (http-actions.definition/provider-errors (github)))))
+      (is (= nil (http-actions.impl/provider-errors (github)))))
     (testing "each rule refuses the provider, naming where"
-      (are [k provider] (contains? (http-actions.definition/provider-errors provider) k)
+      (are [k provider] (contains? (http-actions.impl/provider-errors provider) k)
         :templates
         (update (github) :templates conj (first (:templates (github))))
 
@@ -73,11 +83,8 @@
 
         :id
         (assoc (github) :id "GitHub")))
-    (testing "a slot named twice is named as Data Studio names it"
-      (is (= "Each variable slot needs its own name: github_api_url."
-             (:env (http-actions.definition/provider-errors (update (github) :env conj (first (:env (github)))))))))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
-      (is (= nil (http-actions.definition/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
+      (is (= nil (http-actions.impl/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
 
 (deftest slots-prefixed-test
   (doseq [{provider-id :id :keys [secrets env]} (providers/all)
@@ -86,9 +93,9 @@
       (is (str/starts-with? slot (str provider-id "_"))))))
 
 (deftest env-slot-defaults-test
-  (testing "the GitHub API root defaults to the public API"
-    (is (= "https://api.github.com"
-           (some #(when (= "github_api_url" (:slot %)) (:default %)) (:env (github))))))
+  (testing "the Slack API root defaults to the public API"
+    (is (= "https://slack.com/api"
+           (some #(when (= "slack_api_url" (:slot %)) (:default %)) (:env (providers/provider "slack"))))))
   (testing "each secret of a provider may be sent to the default root of its env slots, so a provider works once its
             secrets are set"
     (doseq [{provider-id :id :keys [secrets env]} (providers/all)
@@ -99,27 +106,29 @@
         (is (http-request/allowed-origin? (http-request/origin default) allowed_hosts))))))
 
 (deftest template-lookup-test
-  (testing "a template by `provider/template`"
-    (is (=? {:id "create_issue" :request {:url "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues"}}
-            (providers/template "github/create_issue"))))
-  (testing "an unknown template or provider, or a reference that isn't `provider/template`"
-    (are [template-ref] (nil? (providers/template template-ref))
-      "github/no_such_template"
-      "no_such_provider/create_issue"
-      "github"
-      "github/create_issue/x"
-      "")))
+  (provider-tu/with-fixture-providers
+    (testing "a template by `provider/template`"
+      (is (=? {:id "create_issue" :request {:url "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues"}}
+              (providers/template "github/create_issue"))))
+    (testing "an unknown template or provider, or a reference that isn't `provider/template`"
+      (are [template-ref] (nil? (providers/template template-ref))
+        "github/no_such_template"
+        "no_such_provider/create_issue"
+        "github"
+        "github/create_issue/x"
+        ""))))
 
 (deftest endpoint-test
-  (mt/with-premium-features #{:data-apps}
-    (testing "an admin lists the providers, with their slots and templates"
-      (let [response (mt/user-http-request :crowberto :get 200 "ee/http-action/template")]
-        (is (= (map :id (providers/all))
-               (map :id response)))
-        (is (=? {:id        "github"
-                 :name      "GitHub"
-                 :icon      "github"
-                 :secrets   [{:slot "github_token" :allowed_hosts ["https://api.github.com"]}]
-                 :env       [{:slot "github_api_url" :default "https://api.github.com"}]
-                 :templates #(some (comp #{"create_issue"} :id) %)}
-                (first response)))))))
+  (provider-tu/with-fixture-providers
+    (mt/with-premium-features #{:data-apps}
+      (testing "an admin lists the providers, with their slots and templates"
+        (let [response (mt/user-http-request :crowberto :get 200 "ee/http-action/template")]
+          (is (= (map :id (providers/all))
+                 (map :id response)))
+          (is (=? {:id        "github"
+                   :name      "GitHub"
+                   :icon      "github"
+                   :secrets   [{:slot "github_token" :allowed_hosts ["https://api.github.com"]}]
+                   :env       [{:slot "github_api_url" :default "https://api.github.com"}]
+                   :templates #(some (comp #{"create_issue"} :id) %)}
+                  (first response))))))))

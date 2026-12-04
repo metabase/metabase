@@ -141,4 +141,36 @@ describe("actionApi HTTP actions", () => {
       expect(fetchMock.callHistory.calls("path:/api/action/1")).toHaveLength(2),
     );
   });
+
+  it("should post a template draft to the resolve endpoint once for the same draft", async () => {
+    const resolved = {
+      http_action: {
+        request: { method: "POST", url: "{{env.slack_api_url}}/x" },
+      },
+      env_defaults: { slack_api_url: "https://slack.com/api" },
+    };
+    fetchMock.post("path:/api/action/resolve", resolved);
+    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+      Api.middleware,
+    ]);
+    activeStore = store;
+    const request = {
+      action: {
+        type: "http_action_provider",
+        http_action_provider: { template: "slack/post_message" },
+      },
+    } as const;
+
+    const { data } = await store.dispatch(
+      actionApi.endpoints.resolveHttpAction.initiate(request),
+    );
+    await store.dispatch(
+      actionApi.endpoints.resolveHttpAction.initiate(request),
+    );
+
+    expect(data).toEqual(resolved);
+    const calls = fetchMock.callHistory.calls("path:/api/action/resolve");
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(String(calls[0].options.body))).toEqual(request);
+  });
 });
