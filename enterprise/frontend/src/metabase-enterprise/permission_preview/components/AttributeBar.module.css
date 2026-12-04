@@ -18,3 +18,7 @@
 .chip[aria-expanded="true"] {
   border-color: var(--mb-color-core-brand);
 }
+
+.footer {
+  border-top: 1px solid var(--mb-color-border-neutral);
+}

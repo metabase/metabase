@@ -139,6 +139,14 @@ describe("PreviewTargetSidebar", () => {
     expect(userListUrl).not.toMatch(/status=|include_deactivated=/);
   });
 
+  it("leaves 8px under each section title, as core's side sheet card titles do", async () => {
+    setup();
+
+    expect(await screen.findByText("Internal users")).toHaveStyle({
+      paddingBottom: "var(--mantine-spacing-sm)",
+    });
+  });
+
   it("marks and scrolls to the selected person, and picks another with the keyboard", async () => {
     const scrollIntoView = jest.fn();
     window.HTMLElement.prototype.scrollIntoView = scrollIntoView;

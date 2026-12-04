@@ -202,25 +202,27 @@ function AttributeChip({ attribute, value, onApply }: AttributeChipProps) {
           />
         </UnstyledButton>
       </Popover.Target>
-      <Popover.Dropdown p="md" w="20rem">
-        <TextInput
-          data-autofocus
-          label={attribute.name}
-          description={attribute.uses.map((use) => (
-            <Box component="span" display="block" key={use}>
-              {getUseDescription(use)}
-            </Box>
-          ))}
-          placeholder={t`No value`}
-          value={draft}
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              apply();
-            }
-          }}
-        />
-        <Flex justify="flex-end" mt="md">
+      <Popover.Dropdown p={0} w="20rem">
+        <Box m="sm">
+          <TextInput
+            data-autofocus
+            label={attribute.name}
+            description={attribute.uses.map((use) => (
+              <Box component="span" display="block" key={use}>
+                {getUseDescription(use)}
+              </Box>
+            ))}
+            placeholder={t`No value`}
+            value={draft}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                apply();
+              }
+            }}
+          />
+        </Box>
+        <Flex className={S.footer} justify="flex-end" p="sm">
           <Button variant="filled" onClick={apply}>{t`Apply`}</Button>
         </Flex>
       </Popover.Dropdown>

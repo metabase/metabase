@@ -296,7 +296,7 @@ function Section({ title, ...rowsProps }: SectionProps) {
   return (
     <>
       {title && (
-        <Text fw="bold" c="text-secondary" px="xl" pt="md" pb="xs">
+        <Text fw="bold" c="text-secondary" px="xl" pt="md" pb="sm">
           {title}
         </Text>
       )}
