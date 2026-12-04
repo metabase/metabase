@@ -118,14 +118,12 @@
       (is (=? {:prompt-template "explorations.selmer" :prompt-template-hash hex-64} a))
       (is (= a b none)))))
 
-(deftest nlq-fallback-template-name-test
-  (testing "an nlq turn that the fallback serves records the fallback template, under the profile id nlq"
-    (mt/with-dynamic-fn-redefs [entity-retrieval/entity-retrieval-available? (constantly false)]
-      (is (= "natural-language-querying-fallback.selmer"
-             (:prompt-template (turn-fingerprint! {:profile-id :nlq})))))
-    (mt/with-dynamic-fn-redefs [entity-retrieval/entity-retrieval-available? (constantly true)]
-      (is (= "natural-language-querying-only.selmer"
-             (:prompt-template (turn-fingerprint! {:profile-id :nlq})))))))
+(deftest nlq-template-name-test
+  (testing "an NLQ turn records the same template with and without entity retrieval"
+    (doseq [available? [false true]]
+      (mt/with-dynamic-fn-redefs [entity-retrieval/entity-retrieval-available? (constantly available?)]
+        (is (= "natural-language-querying-only.selmer"
+               (:prompt-template (turn-fingerprint! {:profile-id :nlq}))))))))
 
 (deftest run-query-changes-the-tools-hash-test
   (testing "a turn in a conversation open to others offers no run_query, and its tools hash differs"
