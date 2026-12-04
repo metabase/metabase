@@ -93,6 +93,11 @@
   [group-id :- ms/PositiveInt]
   (t2/select-fn-vec :user_id :model/PermissionsGroupMembership :group_id group-id))
 
+(mu/defn permission-preview-user?
+  "Whether the User with `user-id` is a permission preview's stand-in."
+  [user-id :- ms/PositiveInt]
+  (t2/exists? :model/User :id user-id :type :permission-preview))
+
 (mu/defn non-destination-database-ids
   "The ids of the Databases that are not routing destinations, excluding `excluded-database-id` (nil for no
   exclusion)."

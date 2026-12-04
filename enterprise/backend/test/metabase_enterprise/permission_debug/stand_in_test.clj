@@ -152,6 +152,27 @@
                       (some #(when (= group-id (:id %)) %))
                       :member_count)))))))
 
+(deftest group-manager-cannot-add-a-stand-in-to-another-group-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/PermissionsGroup {previewed-id :id} {}
+                   :model/PermissionsGroup {other-id :id :as other} {}
+                   :model/PermissionsGroupMembership _ {:group_id previewed-id :user_id (mt/user->id :rasta) :is_group_manager true}
+                   :model/PermissionsGroupMembership _ {:group_id other-id :user_id (mt/user->id :rasta) :is_group_manager true}
+                   :model/User {ordinary-id :id} {}
+                   :model/Collection {other-only-id :id :as other-only} {}]
+      (perms/grant-collection-read-permissions! other other-only)
+      (let [{:keys [token] stand-in-id :user_id} (start-group-preview! (admin-session-key) previewed-id nil)
+            member-of-other?                     (fn [user-id]
+                                                   (t2/exists? :model/PermissionsGroupMembership :group_id other-id :user_id user-id))]
+        (testing "the group manager adds an ordinary user to the other group"
+          (mt/user-http-request :rasta :post 200 "permissions/membership" {:group_id other-id :user_id ordinary-id})
+          (is (member-of-other? ordinary-id)))
+        (testing "the group manager can't add the stand-in to the other group"
+          (mt/user-http-request :rasta :post "permissions/membership" {:group_id other-id :user_id stand-in-id})
+          (is (not (member-of-other? stand-in-id))))
+        (testing "so the preview still can't read what only the other group reads"
+          (as-preview token :get 403 (str "collection/" other-only-id)))))))
+
 (deftest scim-group-push-keeps-the-stand-in-test
   (scim.test/with-scim-setup!
     (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
