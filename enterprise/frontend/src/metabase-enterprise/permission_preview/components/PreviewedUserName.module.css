@@ -1,5 +1,5 @@
 .name {
-  color: var(--mb-color-text-primary);
+  color: inherit;
   text-decoration: underline dotted;
   text-underline-offset: 0.2em;
 }

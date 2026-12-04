@@ -26,7 +26,7 @@ export function GroupPreviewInfo() {
     >
       <UnstyledButton
         mih="1.5rem"
-        c="text-primary"
+        c="inherit"
         display="flex"
         style={{ alignItems: "center", gap: "var(--mantine-spacing-xs)" }}
         aria-label={isWide ? undefined : t`How it works: group preview`}

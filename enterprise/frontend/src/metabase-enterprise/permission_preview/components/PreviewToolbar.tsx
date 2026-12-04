@@ -1,6 +1,14 @@
 import { jt, t } from "ttag";
 
-import { Badge, Button, Flex, Icon, Text, Tooltip } from "metabase/ui";
+import {
+  Badge,
+  Button,
+  Flex,
+  Icon,
+  Text,
+  Tooltip,
+  useColorScheme,
+} from "metabase/ui";
 
 import { AddressBox } from "./AddressBox";
 import { GroupPreviewInfo } from "./GroupPreviewInfo";
@@ -30,6 +38,9 @@ export function PreviewToolbar({
   isExplainOpen,
   onToggleExplain,
 }: PreviewToolbarProps) {
+  // Dark mode keeps the bright yellow, where the warning surface would be a dark mustard
+  const isDark = useColorScheme().resolvedColorScheme === "dark";
+
   return (
     <Flex
       role="status"
@@ -40,21 +51,32 @@ export function PreviewToolbar({
       rowGap="sm"
       px="lg"
       py="sm"
-      bg="feedback-warning"
+      bg={isDark ? "feedback-warning" : "background_surface-warning-strong"}
       bdrs="md"
     >
       {/* As tall as the controls, so a wrapped toolbar is 8 + 32 + 8 + 32 + 8. */}
-      <Flex wrap="wrap" align="center" columnGap="md" rowGap="sm" mih="2rem">
+      <Flex
+        wrap="wrap"
+        align="center"
+        columnGap="md"
+        rowGap="sm"
+        mih="2rem"
+        c={isDark ? "text-primary-inverse" : "text-primary"}
+      >
         <Flex align="center" gap="sm">
-          <Icon name="eye" c="text-primary" />
-          <Text fw="bold" c="text-primary">
+          <Icon name="eye" c="inherit" />
+          <Text fw="bold" c="inherit">
             {isStarted ? getSentence(target) : t`Starting the preview…`}
           </Text>
         </Flex>
         <Tooltip
           label={t`Nothing you change here is saved. Previews are recorded in the audit log.`}
         >
-          <Badge variant="outline" color="neutral">{t`Read-only`}</Badge>
+          <Badge
+            variant="outline"
+            color="neutral"
+            c="inherit"
+          >{t`Read-only`}</Badge>
         </Tooltip>
         {target.kind === "group" && <GroupPreviewInfo />}
       </Flex>

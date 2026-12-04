@@ -17,6 +17,7 @@ import {
   renderWithProviders,
   screen,
   waitFor,
+  within,
 } from "__support__/ui";
 import {
   createLocationMessage,
@@ -231,6 +232,42 @@ function mockScreen({ isSmall = false }: { isSmall?: boolean } = {}) {
   }
 
   return { setSmallScreen };
+}
+
+function mockDarkMode() {
+  window.matchMedia = (media: string) => ({
+    media,
+    matches: media === "(prefers-color-scheme: dark)",
+    onchange: null,
+    dispatchEvent: () => true,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  });
+}
+
+/** The text color of the eye icon, the person's name and the Read-only badge */
+function getToolbarTextColors(toolbar: HTMLElement) {
+  return [
+    within(toolbar).getByLabelText("eye icon"),
+    within(toolbar).getByText("Sandy Sales"),
+    within(toolbar).getByText("Read-only"),
+  ].map(getInheritedColor);
+}
+
+/** The nearest inline color that isn't `inherit`, since jsdom doesn't inherit it */
+function getInheritedColor(element: Element) {
+  let current: Element | null = element;
+  while (current instanceof HTMLElement || current instanceof SVGElement) {
+    const { color } = current.style;
+    if (color !== "" && color !== "inherit") {
+      return color;
+    }
+    // eslint-disable-next-line testing-library/no-node-access -- the color is set on an ancestor, which no Testing Library query reaches
+    current = current.parentElement;
+  }
+  return null;
 }
 
 function startedBodies() {
@@ -584,6 +621,48 @@ describe("PreviewAccessPage", () => {
       "/embed/permission-preview-content/collection/all",
     );
     expect(screen.getByLabelText("Address")).toHaveValue("/");
+  });
+
+  describe("the toolbar's colors", () => {
+    const lightModeMatchMedia = window.matchMedia;
+
+    afterEach(() => {
+      window.matchMedia = lightModeMatchMedia;
+    });
+
+    it("is the pale warning yellow with the usual dark text in light mode", async () => {
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      await getFrame("Sandy Sales");
+
+      const toolbar = screen.getByRole("status", { name: "Previewing as" });
+      expect(toolbar).toHaveStyle({
+        background:
+          "var(--mantine-color-background_surface-warning-strong-filled)",
+      });
+      expect(getToolbarTextColors(toolbar)).toEqual([
+        "var(--mantine-color-text-primary-text)",
+        "var(--mantine-color-text-primary-text)",
+        "var(--mantine-color-text-primary-text)",
+      ]);
+    });
+
+    it("stays the bright yellow, with the inverse dark text, in dark mode", async () => {
+      mockDarkMode();
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      await getFrame("Sandy Sales");
+
+      const toolbar = screen.getByRole("status", { name: "Previewing as" });
+      expect(toolbar).toHaveStyle({
+        background: "var(--mantine-color-feedback-warning-filled)",
+      });
+      expect(getToolbarTextColors(toolbar)).toEqual([
+        "var(--mantine-color-text-primary-inverse-text)",
+        "var(--mantine-color-text-primary-inverse-text)",
+        "var(--mantine-color-text-primary-inverse-text)",
+      ]);
+    });
   });
 
   it("shows the server's message, and no toolbar, frame or loading overlay, when it refuses to start a preview", async () => {
