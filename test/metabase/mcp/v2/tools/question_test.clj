@@ -312,12 +312,49 @@
               args      {:method "create"
                          :name   card-name
                          :query  (reaggregate-orders-query "unknown_count")}]
-          (doseq [scopes [#{"agent:content:write"} v2.tu/all-scopes]]
-            (let [result (call-tool scopes (str (random-uuid)) "question_write" args)
-                  text   (-> result :content first :text)]
-              (is (:isError result))
-              (is (= "Could not resolve the inline query. Check its column names and types." text))))
+          (let [result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write" args)
+                text   (-> result :content first :text)]
+            (is (:isError result))
+            (is (= "Could not resolve the inline query. Check its column names and types." text)))
+          (let [result (call-tool #{"agent:content:write" "agent:query:run"} (str (random-uuid)) "question_write" args)
+                text   (-> result :content first :text)]
+            (is (:isError result))
+            (is (str/includes? text "Available column names")))
           (is (not (t2/exists? :model/Card :name card-name))))))))
+
+(deftest inline-query-repair-details-require-execute-query-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :rasta)
+      (mt/with-temp [:model/Card {source-id :id} {:dataset_query (orders-query)}]
+        (let [mp   (lib-be/application-database-metadata-provider (mt/id))
+              base (lib/query mp (lib.metadata/card mp source-id))]
+          (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                                      :dataset_query (lib/aggregate base (lib/count))}]
+            (let [card-name "Incompatible card metric"
+                  query     (assoc-in (reaggregate-orders-query "count")
+                                      [:stages 0 :aggregation] [["metric" {} metric-id]])
+                  args      {:method "create"
+                             :name   card-name
+                             :query  query}
+                  read      #{"agent:content:read" "agent:content:write"}
+                  run       #{"agent:content:write" "agent:query:run"}
+                  policy    {"browse_data" "yes", "get_content" "yes"}]
+              (doseq [[label scopes execute-policy details?]
+                      ;; The metric's incompatible source is a saved card named only in its definition.
+                      [["query scope and tool allowed"  run  "yes" true]
+                       ["query scope and tool denied"   run  "no"  false]
+                       ["content read and tool allowed" read "yes" false]
+                       ["content read and tool denied"  read "no"  false]]]
+                (testing label
+                  (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy
+                                              (constantly [(assoc policy "execute_query" execute-policy)])]
+                    (let [result (call-tool scopes (str (random-uuid)) "question_write" args)
+                          text   (-> result :content first :text)]
+                      (is (:isError result))
+                      (if details?
+                        (is (str/includes? text (str "needs `\"source-card\": " source-id "`")) text)
+                        (is (= "Could not resolve the inline query. Check its column names and types." text)))))))
+              (is (not (t2/exists? :model/Card :name card-name))))))))))
 
 (deftest update-inline-query-rejects-unknown-previous-stage-column-test
   (mt/with-temp [:model/Card {card-id :id, before :dataset_query} {:dataset_query (orders-query)}]
