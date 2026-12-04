@@ -34,6 +34,10 @@ type Endpoint = {
 
 const NAME_COLUMN = "12rem";
 const COMPONENT_COLUMN = "minmax(11rem, 1fr)";
+const NAME_PLACEHOLDER = "Name this dimension";
+
+const isEmpty = (dimension: MetricDimension) =>
+  Object.keys(dimension.members).length === 0;
 
 /**
  * Components side by side, the metric's dimensions as rows across them: one
@@ -96,7 +100,11 @@ export function V4SideBySide({ example }: { example: SideBySideExample }) {
     setSelected(null);
   };
 
-  /** Drops the dragged column into a dimension, replacing that component's, or into a new one. */
+  /**
+   * Drops the dragged column into a dimension, replacing that component's, or
+   * into a new or empty one: there, every other component with exactly one
+   * free column of the same kind joins it too.
+   */
   const handleDrop = (dimension: MetricDimension | null, termId: string) => {
     if (dragging?.termId !== termId || dragging.from) {
       return;
@@ -104,8 +112,21 @@ export function V4SideBySide({ example }: { example: SideBySideExample }) {
     const { dimension: column } = dragging;
     setDragging(null);
     setSelected(null);
-    if (dimension) {
+    if (dimension && !isEmpty(dimension)) {
       setMember(dimension, termId, column);
+      return;
+    }
+    const members: Record<string, string> = { [termId]: column.id };
+    terms.forEach((term) => {
+      const fits = term.dimensions.filter(
+        ({ id, kind }) => kind === column.kind && !taken.has(id),
+      );
+      if (term.id !== termId && fits.length === 1) {
+        members[term.id] = fits[0].id;
+      }
+    });
+    if (dimension) {
+      replace(dimension.id, { kind: column.kind, auto: false, members });
       return;
     }
     setDimensions([
@@ -114,10 +135,20 @@ export function V4SideBySide({ example }: { example: SideBySideExample }) {
         id: `new-${Date.now()}`,
         name: column.columns[0]?.column ?? column.label,
         kind: column.kind,
-        members: { [termId]: column.id },
+        members,
       },
     ]);
   };
+  const handleAdd = () =>
+    setDimensions([
+      ...dimensions,
+      {
+        id: `new-${Date.now()}`,
+        name: "",
+        kind: terms[0]?.dimensions[0]?.kind ?? "string",
+        members: {},
+      },
+    ]);
 
   // Every item gets its row, so cells line up across components: the header,
   // a label, the dimensions, the row a drop starts, a label, the rest.
@@ -134,7 +165,7 @@ export function V4SideBySide({ example }: { example: SideBySideExample }) {
       onEdit={() => setEditingId(dimension.id)}
       onRename={(name) => {
         setEditingId(null);
-        if (name.trim()) {
+        if (name.trim() || isEmpty(dimension)) {
           replace(dimension.id, { name: name.trim() });
         }
       }}
@@ -191,7 +222,22 @@ export function V4SideBySide({ example }: { example: SideBySideExample }) {
             </DropCell>
           ))}
 
-        <SectionLabel row={newRow + 1}>Not in this metric</SectionLabel>
+        <Box style={{ gridRow: newRow + 1, gridColumn: 1 }}>
+          <UnstyledButton className={S.add} onClick={handleAdd}>
+            <Icon name="add" size={14} />
+            Add
+          </UnstyledButton>
+        </Box>
+
+        <Text
+          className={S.freeLabel}
+          size="sm"
+          fw="bold"
+          c="text-secondary"
+          style={{ gridRow: newRow + 2, gridColumn: 1 }}
+        >
+          Not in this metric
+        </Text>
         {terms.map((term, index) => (
           <DropCell
             key={term.id}
@@ -287,13 +333,16 @@ function DimensionRow({
     <>
       <Box className={S.band} style={{ gridRow: row }} />
       <Box className={S.nameCell} style={{ gridRow: row, gridColumn: 1 }}>
-        <Icon name={KIND_ICONS[dimension.kind]} c="text-secondary" />
+        {!isEmpty(dimension) && (
+          <Icon name={KIND_ICONS[dimension.kind]} c="text-secondary" />
+        )}
         {isEditing ? (
           <TextInput
             flex={1}
             size="sm"
             aria-label="Dimension name"
             defaultValue={dimension.name}
+            placeholder={NAME_PLACEHOLDER}
             autoFocus
             onFocus={(event) => event.currentTarget.select()}
             onBlur={(event) => onRename(event.currentTarget.value)}
@@ -305,12 +354,18 @@ function DimensionRow({
           />
         ) : (
           <UnstyledButton miw={0} onClick={onEdit}>
-            <Text fw="bold" truncate>
-              {dimension.name}
-            </Text>
+            {dimension.name ? (
+              <Text fw="bold" truncate>
+                {dimension.name}
+              </Text>
+            ) : (
+              <Text c="text-disabled" truncate>
+                {NAME_PLACEHOLDER}
+              </Text>
+            )}
           </UnstyledButton>
         )}
-        {missing.length > 0 && (
+        {missing.length > 0 && !isEmpty(dimension) && (
           <Tooltip
             label={`Not in ${missing.map(({ name }) => name).join(", ")}, so it only filters the components that have it`}
             multiline
@@ -325,7 +380,7 @@ function DimensionRow({
           variant="subtle"
           c="text-secondary"
           size="sm"
-          aria-label={`Remove ${dimension.name}`}
+          aria-label={`Remove ${dimension.name || "dimension"}`}
           onClick={onRemove}
         >
           <Icon name="close" size={14} />
@@ -343,7 +398,7 @@ function DimensionRow({
             canDrop={
               dragging?.termId === term.id &&
               !dragging.from &&
-              dragging.dimension.kind === dimension.kind
+              (isEmpty(dimension) || dragging.dimension.kind === dimension.kind)
             }
             onDrop={() => onDrop(term.id)}
           >

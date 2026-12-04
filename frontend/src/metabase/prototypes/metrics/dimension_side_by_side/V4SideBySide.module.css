@@ -24,6 +24,26 @@
   padding: 1.5rem 0 0.25rem;
 }
 
+/* Sits in the free columns' row, level with their first card. */
+.freeLabel {
+  align-self: start;
+  margin-top: 0.375rem;
+  line-height: 2.5rem;
+}
+
+.add {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.75rem 1rem;
+  color: var(--mb-color-text-brand);
+  font-weight: bold;
+}
+
+.add:hover {
+  text-decoration: underline;
+}
+
 /* A row of the metric: one band behind its name and cells. */
 .band {
   grid-column: 1 / -1;
