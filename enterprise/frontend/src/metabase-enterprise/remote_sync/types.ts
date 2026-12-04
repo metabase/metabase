@@ -6,5 +6,6 @@ export type SettingsFormValues = {
   type: RemoteSyncType;
   branch: string;
   autoImport: boolean;
+  protectMainBranch: boolean;
   collections: Record<RegularCollectionId, boolean>;
 };

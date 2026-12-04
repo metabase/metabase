@@ -4,6 +4,7 @@ self-hosted-runner:
   # or the `runner` input, and is not checked.
   labels:
     - arm-ubuntu-24-2core
+    - blacksmith-2vcpu-ubuntu-2604
 
 paths:
   # GitHub added parallel steps (`parallel`, `background`, `wait`, `wait-all`,

@@ -325,6 +325,7 @@ describe("scenarios > question > summarize sidebar > pivot and other visualizati
     cy.button("Pivot into rows and columns").click();
     H.addSummaryRow("Category");
     cy.wait("@pivotQuery");
+    H.summaryWell("columns").findByLabelText("Add a grouping by name").click();
     H.clickSummaryField("Created At", { section: "Orders" });
     cy.wait("@pivotQuery");
     assertPivotWells();
@@ -539,6 +540,7 @@ describe("scenarios > question > summarize sidebar > pivot round trip", () => {
     cy.wait("@pivotQuery");
     H.addSummaryRow("Category");
     cy.wait("@pivotQuery");
+    H.summaryWell("columns").findByLabelText("Add a grouping by name").click();
     H.clickSummaryField("Created At", { section: "Orders" });
     cy.wait("@pivotQuery");
     H.changeSummaryGroupingBucket("Created At: Month", "Year");

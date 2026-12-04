@@ -403,6 +403,7 @@ jobs:
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
     runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     # On slow runners MySQL Driver Tests run past 40 minutes and time out a few namespaces short of the end.
+    # `job-timeout-minutes` below must match.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -513,6 +514,7 @@ jobs:
         with:
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.version.name }}-${{ matrix.job.name }}
+          job-timeout-minutes: 50
           test-args: >-
             ${{ matrix.job.test-args }}
             :exclude-tags '[ ${{ matrix.job.exclude-tag }} ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]'

@@ -92,7 +92,7 @@
 
 (defmethod mi/can-create? :model/TransformTag
   [_model _instance]
-  (and (not (remote-sync/read-only?))
+  (and (not (remote-sync/current-worktree-read-only?))
        (api/entitled-data-analyst?)))
 
 (defmethod mi/can-update? :model/TransformTag
@@ -108,7 +108,7 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformTag :can_write]
   [_model k tags]
-  (let [open?       (and (not (remote-sync/read-only?))
+  (let [open?       (and (not (remote-sync/current-worktree-read-only?))
                          (or api/*is-superuser?* (api/entitled-data-analyst?)))
         by-transform (when (and open? (not api/*is-superuser?*) (seq tags))
                        (tag-id->writable (into #{} (map :id) tags)))]
