@@ -229,7 +229,7 @@
        :started_at        (t/zoned-date-time)
        :running_time      0
        :result_rows       0
-       :start_time_millis (System/currentTimeMillis)})))
+       :start_time_millis (u/now-epoch-ms)})))
 
 (defn- snapshot-execution-context
   "Reads the postprocessing-middleware dynamic vars (`*impersonation-role*`, `*destination-database-id*`) and

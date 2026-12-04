@@ -33,7 +33,6 @@
    [metabase.permissions.core :as perms]
    [metabase.public-sharing.validation :as public-sharing.validation]
    [metabase.queries.core :as queries]
-   [metabase.queries.models.card :as queries.card]
    [metabase.query-processor.api :as api.dataset]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.middleware.constraints :as qp.constraints]
@@ -677,22 +676,6 @@
    [:dashcards          {:optional true} [:maybe [:sequential TransientDashboardCard]]]
    [:tabs               {:optional true} [:maybe [:sequential UpdatedDashboardTab]]]])
 
-(defn- check-create-transient-dashboard-cards
-  "Checks the current user can create the new Cards of `dashboard` in the Collection `parent-collection-id`, asking
-  once for all of them and one by one only to throw the error of the one that cannot, and that their goals are valid."
-  [dashboard parent-collection-id]
-  (let [new-cards (into []
-                        (comp (mapcat (fn [{:keys [card series]}] (cons card series)))
-                              (filter #(and (map? %) (not (pos-int? (:id %))) (seq (:dataset_query %))))
-                              (map #(assoc % :collection_id parent-collection-id)))
-                        (:dashcards dashboard))
-        pairs     (mapv #(vector % nil) new-cards)]
-    (when-not (queries.card/can-create-all? pairs)
-      (doseq [new-card new-cards]
-        (api/create-check :model/Card new-card))
-      (api/check-403 false))
-    (queries.card/check-new-cards-goal-references pairs)))
-
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
@@ -704,7 +687,6 @@
    _query-params
    dashboard :- TransientDashboard]
   (api/create-check :model/Dashboard (assoc dashboard :collection_id parent-collection-id))
-  (check-create-transient-dashboard-cards dashboard parent-collection-id)
   (dashboards.write/save-transient-dashboard! dashboard parent-collection-id))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -721,7 +703,6 @@
                                      "/"
                                      (collection/children-location
                                       (dashboards-rest.db/personal-collection-for-user api/*current-user-id*)))))
-        _         (check-create-transient-dashboard-cards dashboard parent-collection-id)
         dashboard (dashboards.write/save-transient-dashboard! dashboard parent-collection-id)]
     dashboard))
 

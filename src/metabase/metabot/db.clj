@@ -1350,3 +1350,44 @@
   (let [collection-ids (distinct collection-ids)]
     (= (count collection-ids)
        (t2/count :model/Collection :id [:in collection-ids] :worktree_id mdb/default-worktree-id))))
+
+;;; ----------------------------------------------- Prompt snapshots -----------------------------------------------
+
+(mu/defn prompt-snapshot-exists? :- :boolean
+  "Whether a MetabotPromptSnapshot with `kind` and `hash` exists."
+  [kind  :- ::metabot.schema/metabot-prompt-snapshot.kind
+   hash  :- :string]
+  (t2/exists? :model/MetabotPromptSnapshot :kind kind :hash hash))
+
+(mu/defn prompt-snapshots :- [:sequential ::metabot.schema/metabot-prompt-snapshot]
+  "The MetabotPromptSnapshots with one of `kind+hashes`, a collection of `[kind hash]` pairs, in one statement."
+  [kind+hashes :- [:sequential [:tuple ::metabot.schema/metabot-prompt-snapshot.kind :string]]]
+  (if (empty? kind+hashes)
+    []
+    (t2/select :model/MetabotPromptSnapshot
+               {:where (into [:or]
+                             (map (fn [[kind hash]] [:and [:= :kind kind] [:= :hash hash]]))
+                             kind+hashes)})))
+
+(def ^:private prompt-snapshot-kind->message-column
+  "The `metabot_message` column that names the MetabotPromptSnapshots of each kind."
+  {"system_prompt"       :system_prompt_hash
+   "custom_instructions" :custom_instructions_hash
+   "tools"               :tools_hash})
+
+(mu/defn delete-unreferenced-prompt-snapshots! :- :int
+  "Delete the MetabotPromptSnapshots created before `cutoff` that no MetabotMessage names by the hash column of
+  their kind, one statement per kind. Returns the number of rows deleted."
+  [cutoff :- ms/TemporalInstant]
+  (transduce
+   (map (fn [[kind column]]
+          (t2/delete! :model/MetabotPromptSnapshot
+                      {:where [:and
+                               [:= :kind kind]
+                               [:< :created_at cutoff]
+                               [:not [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                                                                :from   [[:metabot_message :m]]
+                                                                :where  [:= (keyword (str "m." (name column)))
+                                                                         :metabot_prompt_snapshot.hash]}]]]})))
+   + 0
+   prompt-snapshot-kind->message-column))

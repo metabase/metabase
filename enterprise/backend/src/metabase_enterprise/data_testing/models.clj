@@ -67,10 +67,10 @@
 
 (mu/defn- remove-deleted-tests-from-suites! :- :nil
   "Remove the deleted `test-type` tests with `entity-ids` from every suite, publishing the delete event of their
-  members, and do nothing on an instance where remote sync keeps synced content read-only."
+  members, and do nothing where synced content is read-only."
   [test-type  :- ::data-testing.schema/test-type
    entity-ids :- [:sequential :string]]
-  (when-not (or (remote-sync/read-only?) (empty? entity-ids))
+  (when-not (or (remote-sync/current-worktree-read-only?) (empty? entity-ids))
     (test-suite/delete-test-suite-members-for-tests! test-type (vec entity-ids))))
 
 (defn- with-last-runs
@@ -118,16 +118,15 @@
   (boolean (some-> subject (t2/hydrate :can_write) mi/can-write?)))
 
 (defn- subject-writable-where-read-only?
-  "Whether `subject` may take tests on an instance where remote sync keeps synced content read-only, which then needs
+  "Whether `subject` may take tests where synced content is read-only, which then needs
   that the current user may edit it, as its `:can_write` says, since that refuses a synced subject there."
   [subject]
-  (or (not (remote-sync/read-only?))
+  (or (not (remote-sync/current-worktree-read-only?))
       (subject-writable? subject)))
 
 (defn- can-create-test?
-  "Whether the current user may create a test of `subject`, false when it is nil: they may run the subject, as its
-  `:can_query` says, and run native SQL against its Database, whose id `subject->db-id` gives (no one may when that id
-  is nil or is the audit Database's); and they may edit it on a read-only instance."
+  "Whether the current user may create a test of `subject`: they may run a test of it, as [[assoc-can-query]] says,
+  with `subject->db-id` giving its Database, and may edit it where synced content is read-only."
   [subject subject->db-id]
   (boolean (and subject
                 ((run-check [subject] subject->db-id query-perms/native-query-database-ids)
@@ -216,9 +215,9 @@
     :boolean]
    [:remote-sync-guard?
     {:optional    true
-     :description (str "True when, on an instance where remote sync keeps synced content read-only, the test's "
-                       "`:can_write` is false for every user, and an update needs that it changes no column remote "
-                       "sync exports and that the user may edit the subject.")}
+     :description (str "True when, where synced content is read-only, the test's `:can_write` is false for every user, "
+                       "and an update needs that it changes no column remote sync exports and that the user may "
+                       "edit the subject.")}
     :boolean]])
 
 (defmulti saved-test-spec
@@ -250,7 +249,8 @@
   does not refuse the write, loading the subjects at once."
   [model k saved-tests]
   (let [{:keys [subject-key remote-sync-guard?]} (saved-test-spec model)
-        refused?                                 (boolean (and remote-sync-guard? (remote-sync/read-only?)))]
+        refused?                                 (boolean (and remote-sync-guard?
+                                                               (remote-sync/current-worktree-read-only?)))]
     (vec (assoc-subject-answers saved-tests k
                                 {:subject-key   subject-key
                                  :subjects      (subjects-of model saved-tests)
@@ -459,7 +459,7 @@
 (defmethod serialization/spec :model/TransformTest [_]
   {:schema              ::data-testing.schema/external-transform-test
    :insert!             create-transform-tests!
-   :update!             #(update-transform-tests! % {:writer :import})
+   :update!             #(do (update-transform-tests! % {:writer :import}) %)
    :delete!             delete-transform-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:transform_id (serialization/fk-transform :model/Transform)

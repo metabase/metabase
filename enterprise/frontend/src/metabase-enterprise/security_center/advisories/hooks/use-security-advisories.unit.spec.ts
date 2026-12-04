@@ -1,19 +1,20 @@
 import { act } from "@testing-library/react";
-import fetchMock from "fetch-mock";
 
-import { findRequests } from "__support__/server-mocks";
+import {
+  findRequests,
+  setupAcknowledgeAdvisoriesEndpoint,
+  setupAcknowledgeAdvisoryEndpoint,
+  setupSecurityAdvisoriesEndpoint,
+} from "__support__/server-mocks";
 import { renderHookWithProviders, waitFor } from "__support__/ui";
 import { createAdvisory } from "metabase-types/api/mocks/security-center";
 
 import { useSecurityAdvisories } from "./use-security-advisories";
 
-const LIST_URL = "path:/api/ee/security-center/advisories";
-
 describe("useSecurityAdvisories", () => {
   it("returns the advisories and the sync status from the response", async () => {
     const advisory = createAdvisory({ advisory_id: "SA-001" });
-    fetchMock.get(LIST_URL, {
-      advisories: [advisory],
+    setupSecurityAdvisoriesEndpoint([advisory], {
       last_checked_at: "2026-09-10T00:00:00Z",
       last_sync_attempted_at: "2026-09-11T00:00:00Z",
       last_sync_error: "Connection refused",
@@ -33,7 +34,7 @@ describe("useSecurityAdvisories", () => {
   });
 
   it("returns an empty list and no sync status before the response arrives", () => {
-    fetchMock.get(LIST_URL, { advisories: [], last_checked_at: null });
+    setupSecurityAdvisoriesEndpoint([]);
 
     const { result } = renderHookWithProviders(
       () => useSecurityAdvisories(),
@@ -48,11 +49,8 @@ describe("useSecurityAdvisories", () => {
 
   it("acknowledges one advisory through the hook", async () => {
     const advisory = createAdvisory({ advisory_id: "SA-001" });
-    fetchMock.get(LIST_URL, { advisories: [advisory], last_checked_at: null });
-    fetchMock.post(
-      "path:/api/ee/security-center/advisories/SA-001/acknowledge",
-      advisory,
-    );
+    setupSecurityAdvisoriesEndpoint([advisory]);
+    setupAcknowledgeAdvisoryEndpoint("SA-001", advisory);
 
     const { result } = renderHookWithProviders(
       () => useSecurityAdvisories(),
@@ -72,8 +70,8 @@ describe("useSecurityAdvisories", () => {
   });
 
   it("acknowledges advisories in bulk through the hook", async () => {
-    fetchMock.get(LIST_URL, { advisories: [], last_checked_at: null });
-    fetchMock.post("path:/api/ee/security-center/advisories/acknowledge", []);
+    setupSecurityAdvisoriesEndpoint([]);
+    setupAcknowledgeAdvisoriesEndpoint([]);
 
     const { result } = renderHookWithProviders(
       () => useSecurityAdvisories(),

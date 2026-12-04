@@ -168,6 +168,10 @@ export function uploadsSettings() {
   return "/admin/settings/uploads";
 }
 
+export function remoteSyncSettings() {
+  return "/admin/settings/remote-sync";
+}
+
 export function publicSharingSettings() {
   return "/admin/settings/public-sharing";
 }
