@@ -15,6 +15,7 @@
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.string :as u.str]
    [metabase.warehouses.core :as warehouses]))
 
 (set! *warn-on-reflection* true)
@@ -58,10 +59,7 @@
   "`error` as one line of at most [[max-error-length]] characters. It joins the lines of a multi-line driver error, so
   the error stays on the line of its task, and it ends a shortened error with `...`. It does not remove secrets."
   [error]
-  (let [s (str/trim (str/replace (str error) #"\s+" " "))]
-    (if (> (count s) max-error-length)
-      (str (u/truncate s (- max-error-length 3)) "...")
-      s)))
+  (u.str/elide (str/trim (str/replace (str error) #"\s+" " ")) max-error-length))
 
 (def ^:private database-id-arg
   [:map {:closed true}
@@ -145,7 +143,7 @@
     (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
     [(str "Initial sync: " (or initial_sync_status "unknown"))]
     (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
-                (task-history/for-database id {:tasks sync-operation-tasks} recent-task-count))
+                (task-history/for-database id sync-operation-tasks recent-task-count))
     (task-lines (str "Newest failed tasks of this database, of every job and sync step, newest first (up to "
                      failed-task-count " of each task):")
                 (task-history/failed-for-database id failed-task-count))
@@ -214,19 +212,24 @@
   "The most databases that `database_overview` lists. It lists the databases with failed tasks first."
   50)
 
+(defn- failed-count
+  "How many tasks of the database with `summary` failed in the last [[overview-failure-days]] days."
+  [summary]
+  (:failed_count summary 0))
+
 (defn- overview-line
   "One database of `database_overview` as text: its engine, initial sync, sync schedule, newest successful sync and
   recent failed tasks."
   [{:keys [engine initial_sync_status metadata_sync_schedule is_sample is_stub] :as db}
-   {:keys [last_sync_ended_at failed_count newest_failed_at]}]
+   {:keys [last_sync_ended_at newest_failed_at] :as summary}]
   (str "- " (database-label db) ", " (name engine)
        (when is_sample ", the Sample Database")
        (when is_stub ", placeholder connection details")
        ": initial sync " (or initial_sync_status "unknown")
        ", sync schedule `" (or metadata_sync_schedule "unknown") "`"
        ", newest successful sync ended " (format-time last_sync_ended_at)
-       (if (pos? (or failed_count 0))
-         (str ", " failed_count " failed tasks in the last " overview-failure-days " days, newest started "
+       (if (pos? (failed-count summary))
+         (str ", " (failed-count summary) " failed tasks in the last " overview-failure-days " days, newest started "
               (format-time newest_failed_at))
          (str ", no failed tasks in the last " overview-failure-days " days"))))
 
@@ -235,10 +238,9 @@
   the databases with failed tasks first, as text for the model."
   []
   (let [dbs       (warehouses/non-audit-databases)
-        summaries (when (seq dbs)
-                    (task-history/sync-summaries-for-databases
-                     (map :id dbs) "sync" (t/minus (t/offset-date-time) (t/days overview-failure-days))))
-        failing?  #(pos? (get-in summaries [(:id %) :failed_count] 0))
+        summaries (task-history/sync-summaries-for-databases
+                   (map :id dbs) "sync" (t/minus (t/offset-date-time) (t/days overview-failure-days)))
+        failing?  #(pos? (failed-count (get summaries (:id %))))
         ;; `sort-by` is stable, so each group keeps the order by name.
         listed    (take max-overview-databases (sort-by (complement failing?) dbs))]
     (str/join

@@ -46,25 +46,21 @@
   (when-let [resource (io/resource resource-path)]
     (slurp resource)))
 
-(defn load-system-prompt-template
-  "Load a system prompt template from resources/metabot/prompts/system/.
-
-  Example: (load-system-prompt-template \"internal.selmer\")"
-  [template-name]
-  (let [path (str "metabot/prompts/system/" template-name)]
-    (or (load-resource path)
-        (do
-          (log/warn "System prompt template not found:" path)
-          nil))))
-
-(defn load-resource-prompt-template
-  "Load a system prompt template from the resource path `resource-path`, for a profile that keeps its prompt with
-  its own code (`:prompt-resource`)."
+(defn- load-resource-prompt-template
+  "Load a system prompt template from the resource path `resource-path`. A profile that keeps its prompt with its own
+  code names that path in `:prompt-resource`."
   [resource-path]
   (or (load-resource resource-path)
       (do
         (log/warn "System prompt template not found:" resource-path)
         nil)))
+
+(defn load-system-prompt-template
+  "Load a system prompt template from resources/metabot/prompts/system/.
+
+  Example: (load-system-prompt-template \"internal.selmer\")"
+  [template-name]
+  (load-resource-prompt-template (str "metabot/prompts/system/" template-name)))
 
 (defn load-llm-shape-template
   "Load the LLM-shape (output-side XML) template from resources/metabot/prompts/."
