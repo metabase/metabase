@@ -67,7 +67,8 @@ function CollectionTreeNode({
   const handleSelect = useCloseNavbarOnSmallScreen();
   const selectedRef = useScrollOnMount<HTMLLIElement>();
   const isSelected = collection.id === selection.selectedId;
-  const isOnSelectedPath = selection.ancestorIds.includes(collection.id);
+  const isOnSelectedPath =
+    isSelected || selection.ancestorIds.includes(collection.id);
   const [isExpanded, setIsExpanded] = useState(isOnSelectedPath);
   const hasChildren =
     collection.children != null

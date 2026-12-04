@@ -277,6 +277,37 @@ describe("nav > containers > Navbar > Core App", () => {
     });
   });
 
+  describe("collection tree expansion", () => {
+    const parentCollection = createMockCollection({
+      id: 2,
+      name: "Parent collection",
+      here: ["collection"],
+    });
+    const childCollection = createMockCollection({
+      id: 3,
+      name: "Child collection",
+      location: "/2/",
+    });
+
+    it("should show the child collections of the selected collection", async () => {
+      setupCollectionItemsEndpoint({
+        collection: parentCollection,
+        collectionItems: [
+          createMockCollectionItemFromCollection(childCollection),
+        ],
+      });
+      await setup({
+        route: "/collection/:slug",
+        pathname: `/collection/${parentCollection.id}`,
+        collections: [parentCollection],
+      });
+
+      expect(
+        await screen.findByRole("treeitem", { name: /Child collection/ }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe("small screens (metabase#15006)", () => {
     const collection = createMockCollection({
       id: 2,
