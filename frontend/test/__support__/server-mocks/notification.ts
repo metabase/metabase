@@ -3,23 +3,30 @@ import fetchMock from "fetch-mock";
 import type {
   ListNotificationsRequest,
   Notification,
+  UndoUnsubscribeResponse,
   UnsubscribeResponse,
 } from "metabase-types/api";
 
+import type { MockResponse } from "./types";
+
 export const setupUnsubscribeFromNotificationByEmailEndpoint = (
-  response: UnsubscribeResponse,
+  response: MockResponse<UnsubscribeResponse | UndoUnsubscribeResponse>,
   { status = 200 }: { status?: number } = {},
 ) => {
-  fetchMock.post("path:/api/notification/unsubscribe", {
+  fetchMock.post("path:/api/notification/unsubscribe", async (call) => ({
     status,
-    body: response,
-  });
+    body: typeof response === "function" ? await response(call) : response,
+  }));
 };
 
 export const setupUndoUnsubscribeFromNotificationByEmailEndpoint = (
-  response: UnsubscribeResponse,
+  response: MockResponse<UndoUnsubscribeResponse | string>,
+  { status = 200 }: { status?: number } = {},
 ) => {
-  fetchMock.post("path:/api/notification/unsubscribe/undo", response);
+  fetchMock.post("path:/api/notification/unsubscribe/undo", async (call) => ({
+    status,
+    body: typeof response === "function" ? await response(call) : response,
+  }));
 };
 
 export const setupListNotificationEndpoints = (

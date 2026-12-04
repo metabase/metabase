@@ -193,59 +193,12 @@ describe("scenarios > dashboard > subscriptions", () => {
     });
 
     describe("let non-users unsubscribe from subscriptions", () => {
-      it("should allow non-user to unsubscribe from subscription", () => {
-        const nonUserEmail = "non-user@example.com";
-        const dashboardName = "Orders in a dashboard";
-
+      it("omits the unsubscribe link from a preview of a saved subscription", () => {
         H.visitDashboard(ORDERS_DASHBOARD_ID);
-
-        H.setupSubscriptionWithRecipients([nonUserEmail]);
-
+        H.setupSubscriptionWithRecipients(["non-user@example.com"]);
         H.emailSubscriptionRecipients();
-
-        H.openEmailPage(dashboardName).then(() => {
-          cy.intercept("/api/pulse/unsubscribe").as("unsubscribe");
-          cy.findByRole("link", { name: "Unsubscribe" }).click();
-          cy.findByRole("button", { name: "Confirm unsubscribe" }).click();
-          cy.wait("@unsubscribe");
-          cy.findByRole("button", { name: "Undo" }).should("be.visible");
-        });
-
-        openDashboardSubscriptions();
-        H.openPulseSubscription();
-
-        H.sidebar().findByText(nonUserEmail).should("not.exist");
-      });
-
-      it("should allow non-user to undo-unsubscribe from subscription", () => {
-        const nonUserEmail = "non-user@example.com";
-        const dashboardName = "Orders in a dashboard";
-        H.visitDashboard(ORDERS_DASHBOARD_ID);
-
-        H.setupSubscriptionWithRecipients([nonUserEmail]);
-
-        H.emailSubscriptionRecipients();
-
-        H.openEmailPage(dashboardName).then(() => {
-          cy.intercept("/api/pulse/unsubscribe").as("unsubscribe");
-          cy.intercept("/api/pulse/unsubscribe/undo").as("resubscribe");
-
-          cy.findByRole("link", { name: "Unsubscribe" }).click();
-          cy.findByRole("button", { name: "Confirm unsubscribe" }).click();
-          cy.wait("@unsubscribe");
-
-          cy.findByRole("button", { name: "Undo" }).should("be.visible");
-
-          cy.findByText("Undo").click();
-          cy.wait("@resubscribe");
-
-          cy.findByRole("button", { name: "Unsubscribe" }).should("be.visible");
-        });
-
-        openDashboardSubscriptions();
-        H.openPulseSubscription();
-
-        H.sidebar().findByText(nonUserEmail).should("exist");
+        H.openEmailPage("Orders in a dashboard").should("be.visible");
+        cy.findByRole("link", { name: "Unsubscribe" }).should("not.exist");
       });
 
       it("should show 404 page when missing required parameters", () => {

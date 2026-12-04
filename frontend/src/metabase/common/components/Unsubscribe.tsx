@@ -1,6 +1,6 @@
 import type { Location } from "history";
-import { useMemo, useState } from "react";
-import { useAsync } from "react-use";
+import { useMemo } from "react";
+import { useAsyncFn } from "react-use";
 import { t } from "ttag";
 
 import Button from "metabase/common/components/Button";
@@ -15,6 +15,10 @@ import {
   PulseUnsubscribeApi,
 } from "metabase/services";
 import { Center, Stack, Text } from "metabase/ui";
+import type {
+  UnsubscribeRequest,
+  UnsubscribeResponse,
+} from "metabase-types/api";
 
 import {
   CheckmarkIcon,
@@ -25,41 +29,31 @@ import {
   StyledMetabotLogo,
 } from "./Unsubscribe.styled";
 
-const ERRORS = {
-  MISSING_REQUIRED_PARAMETERS: "missing required parameters",
-} as const;
+type UnsubscribeAction =
+  | { type: "unsubscribe" }
+  | { type: "undo"; undoToken: string };
 
-const SUBSCRIPTION = {
-  UNSUBSCRIBE: "unsubscribe",
-  RESUBSCRIBE: "resubscribe",
-} as const;
-
-type Subscription = (typeof SUBSCRIPTION)[keyof typeof SUBSCRIPTION];
+type UnsubscribeResult = { title?: UnsubscribeResponse["title"] } & (
+  | { type: "unsubscribe"; undo_token: UnsubscribeResponse["undo_token"] }
+  | { type: "undo" }
+);
 
 export const UnsubscribePage = ({
   location,
 }: UnsubscribeProps): JSX.Element => {
-  const [subscriptionChange, setSubscriptionChange] =
-    useState<Subscription | null>(null);
-
   const hash = location?.query?.hash;
   const email = location?.query?.email;
   const pulseId = location?.query?.["pulse-id"];
   const notificationHandlerId = location?.query?.["notification-handler-id"];
 
-  const { data, isLoading, error } = useUnsubscribeRequest({
-    hash,
-    email,
-    pulseId,
-    notificationHandlerId,
-    subscriptionChange,
-  });
+  const { data, isLoading, error, hasValidParams, changeSubscription } =
+    useUnsubscribeRequest({ hash, email, pulseId, notificationHandlerId });
 
-  if (error || !email) {
-    if (error?.message === ERRORS.MISSING_REQUIRED_PARAMETERS) {
-      return <NotFound />;
-    }
+  if (!hasValidParams) {
+    return <NotFound />;
+  }
 
+  if (error) {
     return (
       <UnsubscribeRoot>
         <ErrorDisplay />
@@ -75,7 +69,7 @@ export const UnsubscribePage = ({
     );
   }
 
-  if (subscriptionChange === null) {
+  if (!data) {
     return (
       <UnsubscribeRoot>
         <Stack align="center">
@@ -87,7 +81,7 @@ export const UnsubscribePage = ({
           </Text>
           <Button
             primary
-            onClick={() => setSubscriptionChange(SUBSCRIPTION.UNSUBSCRIBE)}
+            onClick={() => changeSubscription({ type: "unsubscribe" })}
           >
             {t`Confirm unsubscribe`}
           </Button>
@@ -98,15 +92,17 @@ export const UnsubscribePage = ({
 
   return (
     <UnsubscribeRoot>
-      {subscriptionChange === SUBSCRIPTION.UNSUBSCRIBE ? (
+      {data.type === "unsubscribe" ? (
         <SuccessfulUnsubscribe
           title={data?.title}
-          action={() => setSubscriptionChange(SUBSCRIPTION.RESUBSCRIBE)}
+          action={() =>
+            changeSubscription({ type: "undo", undoToken: data.undo_token })
+          }
         />
       ) : (
         <SuccessfulResubscribe
           title={data?.title}
-          action={() => setSubscriptionChange(SUBSCRIPTION.UNSUBSCRIBE)}
+          action={() => changeSubscription({ type: "unsubscribe" })}
         />
       )}
     </UnsubscribeRoot>
@@ -164,19 +160,10 @@ function useUnsubscribeRequest({
   email,
   pulseId,
   notificationHandlerId,
-  subscriptionChange,
-}: UseUnsubscribeProps): UseUnsubscribeResult {
-  const params = useMemo(() => {
+}: UseUnsubscribeProps) {
+  const params = useMemo<UnsubscribeRequest | undefined>(() => {
     if (!hash || !email) {
       return undefined;
-    }
-
-    if (pulseId) {
-      return {
-        hash,
-        email,
-        "pulse-id": pulseId,
-      };
     }
 
     if (notificationHandlerId) {
@@ -187,35 +174,68 @@ function useUnsubscribeRequest({
       };
     }
 
+    if (pulseId) {
+      return {
+        hash,
+        email,
+        "pulse-id": pulseId,
+      };
+    }
+
     return undefined;
   }, [hash, email, pulseId, notificationHandlerId]);
 
-  const {
-    value: data,
-    loading: isLoading,
+  const [{ value: data, loading: isLoading, error }, changeSubscription] =
+    useAsyncFn(
+      async (action: UnsubscribeAction): Promise<UnsubscribeResult> => {
+        if (!params) {
+          throw new Error("missing required parameters");
+        }
+
+        const api = notificationHandlerId
+          ? NotificationUnsubscribeApi
+          : PulseUnsubscribeApi;
+        const response: unknown =
+          action.type === "unsubscribe"
+            ? await api.unsubscribe(params)
+            : await api.undo_unsubscribe({ undo_token: action.undoToken });
+        const title =
+          response !== null &&
+          typeof response === "object" &&
+          "title" in response &&
+          typeof response.title === "string"
+            ? response.title
+            : undefined;
+
+        if (action.type === "undo") {
+          return { type: action.type, title };
+        }
+
+        if (
+          response === null ||
+          typeof response !== "object" ||
+          !("undo_token" in response) ||
+          typeof response.undo_token !== "string"
+        ) {
+          throw new Error("missing undo token");
+        }
+
+        return {
+          type: action.type,
+          title,
+          undo_token: response.undo_token,
+        };
+      },
+      [params, notificationHandlerId],
+    );
+
+  return {
+    data,
+    isLoading,
     error,
-  } = useAsync(async () => {
-    if (!params) {
-      throw new Error(ERRORS.MISSING_REQUIRED_PARAMETERS);
-    }
-
-    if (subscriptionChange === null) {
-      return;
-    }
-
-    const api = notificationHandlerId
-      ? NotificationUnsubscribeApi
-      : PulseUnsubscribeApi;
-
-    const method =
-      subscriptionChange === SUBSCRIPTION.UNSUBSCRIBE
-        ? api.unsubscribe
-        : api.undo_unsubscribe;
-
-    return await method(params);
-  }, [params, subscriptionChange]);
-
-  return { data, isLoading, error };
+    hasValidParams: Boolean(params),
+    changeSubscription,
+  };
 }
 
 function UnsubscribeRoot({ children }: { children: JSX.Element }) {
@@ -284,11 +304,4 @@ interface UseUnsubscribeProps {
   email: string | undefined;
   pulseId: string | undefined;
   notificationHandlerId: string | undefined;
-  subscriptionChange: Subscription | null;
-}
-
-interface UseUnsubscribeResult {
-  isLoading: boolean;
-  error?: Error | undefined;
-  data?: { title: string };
 }

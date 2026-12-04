@@ -579,17 +579,19 @@
                  (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) test-card-regex))))))))
 
 (deftest nonuser-email-test
-  (testing "Both users and Nonusers get an email, with unsubscribe text for nonusers"
+  (testing "A saved dashboard subscription includes an unsubscribe link for external recipients"
     (notification.tu/with-send-notification-sync
       (mt/with-temp [:model/Card                  {card-id :id} {:name          "Test card"
                                                                  :dataset_query {:database (mt/id)
                                                                                  :type     :native
                                                                                  :native   {:query "select * from checkins"}}
                                                                  :display       :table}
-                     :model/Pulse                 {pulse-id :id} {:name            "Pulse Name"
-                                                                  :alert_condition "rows"}
+                     :model/Dashboard             {dashboard-id :id} {}
+                     :model/DashboardCard         {dashcard-id :id} {:dashboard_id dashboard-id :card_id card-id}
+                     :model/Pulse                 {pulse-id :id} {:name "Pulse Name" :dashboard_id dashboard-id}
                      :model/PulseCard             _ {:pulse_id pulse-id
-                                                     :card_id  card-id}
+                                                     :card_id  card-id
+                                                     :dashboard_card_id dashcard-id}
                      :model/PulseChannel          {pc-id :id} {:pulse_id pulse-id
                                                                :details  {:emails ["nonuser@metabase.com"]}}
                      :model/PulseChannelRecipient _ {:user_id          (pulse.test-util/rasta-id)
@@ -597,7 +599,8 @@
         (pulse.test-util/email-test-setup!
          (pulse.send/send-pulse! (models.pulse/retrieve-notification pulse-id))
          (is (mt/received-email-body? :rasta #"Manage your subscriptions"))
-         (is (mt/received-email-body? "nonuser@metabase.com" #"Unsubscribe")))))))
+         (is (mt/received-email-body? "nonuser@metabase.com" #"Unsubscribe"))
+         (is (mt/received-email-body? "nonuser@metabase.com" (re-pattern (str "pulse-id(?:&#x3D;|=)" pulse-id)))))))))
 
 (deftest partial-channel-failure-will-deliver-all-that-success-test
   (testing "if a pulse is set to send to multiple channels and one of them fail, the other channels should still receive the message"

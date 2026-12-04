@@ -450,6 +450,8 @@
                                          [:alert_above_goal    {:optional true} [:maybe :boolean]]]
    request]
   (perms/check-has-application-permission :subscription false)
+  (when-let [dashboard-id (:dashboard_id body)]
+    (api/read-check :model/Dashboard dashboard-id))
   ;; Check permissions on cards that exist. Placeholders and iframes don't matter.
   (check-card-read-permissions
    (remove (fn [{:keys [id display]}]
@@ -461,6 +463,7 @@
     (pulse-channel/validate-email-domains channel))
   (notification/with-default-options {:notification/sync? true}
     (pulse.send/send-pulse! (-> body
+                                (dissoc :id)
                                 (assoc :creator_id api/*current-user-id*)
                                 (assoc :disable_links
                                        (embed.util/modular-embedding-or-modular-embedding-sdk-context?
