@@ -879,8 +879,9 @@
 
 (defn- detail-updates
   "The writes of the details that `rows`, updates of the stored Actions `stored`, change as
-  `{:replaced [...] :kept [...]}`, `details` mapping an Action id to its stored details, `:replaced` holding for an Action whose type changes
-  `{:id action-id, :old old-type, :new new-type, :row details-row}` and `:kept` holding for one whose details columns
+  `{:replaced [...] :created [...] :kept [...]}`, `details` mapping an Action id to its stored details, `:replaced` holding for an Action whose type changes
+  `{:id action-id, :old old-type, :new new-type, :row details-row}`, `:created` holding for one of the same type without stored details
+  `{:id action-id, :type action-type, :row details-row}` and `:kept` holding for one whose stored details columns
   change `{:id action-id, :type action-type, :row details-row}`."
   [stored details rows]
   (let [updates (for [row   rows
@@ -893,13 +894,20 @@
                                      (seq (changes-of (get details id) (assoc detail :id id)))))]
                   {:id id :old old-type :new new-type :row detail})]
     {:replaced (filterv #(not= (:old %) (:new %)) updates)
-     :kept     (into [] (comp (filter #(= (:old %) (:new %))) (map (fn [{:keys [id new row]}] {:id id :type new :row row}))) updates)}))
+     :created  (into [] (comp (filter #(and (= (:old %) (:new %)) (nil? (get details (:id %)))))
+                              (map (fn [{:keys [id new row]}] {:id id :type new :row row})))
+                     updates)
+     :kept     (into [] (comp (filter #(and (= (:old %) (:new %)) (some? (get details (:id %)))))
+                              (map (fn [{:keys [id new row]}] {:id id :type new :row row})))
+                     updates)}))
 
 (defn- write-details!
-  "Write the `:replaced` and `:kept` writes of `updates`, as [[detail-updates]] gives them."
-  [{:keys [replaced kept]}]
+  "Write the `:replaced`, `:created` and `:kept` writes of `updates`, as [[detail-updates]] gives them."
+  [{:keys [replaced created kept]}]
   (delete-details! (mapv (fn [{:keys [id old]}] {:type old :id id}) replaced))
-  (create-details! (mapv (fn [{:keys [new row]}] {:type new :row row}) replaced))
+  (create-details! (into (mapv (fn [{:keys [new row]}] {:type new :row row}) replaced)
+                         (map (fn [{:keys [type row]}] {:type type :row row}))
+                         created))
   (update-details! kept))
 
 (defn- publish-update!
@@ -927,7 +935,7 @@
   details by Action id."
   [stored details rows]
   (let [updates     (when details (detail-updates stored details rows))
-        edited      (into #{} (map :id) (concat (:replaced updates) (:kept updates)))
+        edited      (into #{} (map :id) (concat (:replaced updates) (:created updates) (:kept updates)))
         now         (OffsetDateTime/now)
         action-rows (mapv #(cond-> (select-keys % (conj actions.db/action-columns :id))
                              (contains? edited (:id %)) (assoc :updated_at now))
