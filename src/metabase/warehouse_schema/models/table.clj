@@ -578,8 +578,9 @@
   [:model/Measure :model/Segment])
 
 (defn- delete-table-content-and-publish!
-  "Delete what belongs to the Table rows `tables` (see [[delete-for-tables!]]), their Fields, nested ones first, and the
-  implicit Actions that write to them, then publish the Tables' delete event."
+  "Delete, for the Table rows `tables`, the rows of each model that implements [[delete-for-tables!]] (Measures and
+  Segments, with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, then
+  publish the Tables' delete event."
   [tables]
   (doseq [model table-follower-models]
     (t2/resolve-model model)
@@ -590,9 +591,9 @@
   (events/publish-event! :event/table-delete (events/delete-event tables)))
 
 (mu/defn delete-tables! :- :nil
-  "Delete the Tables with `ids`, what belongs to them (see [[delete-for-tables!]]), their Fields, nested ones first, and
-  the implicit Actions that write to them, in one transaction, publishing their delete event after those and before the
-  Tables' own statements."
+  "Delete the Tables with `ids`, the rows of each model that implements [[delete-for-tables!]] (Measures and Segments,
+  with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, in one
+  transaction, publishing the Tables' delete event after those and before the Tables' own statements."
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 

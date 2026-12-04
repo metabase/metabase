@@ -102,7 +102,7 @@
 
 (mu/defn untested-segments :- [:sequential ::untested-subject]
   "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
-  ones; with `synced-only?`, only the ones remote sync syncs."
+  ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
   [{:keys [database-ids synced-only?]} :- ::untested-opts]
   (untested :model/Segment "segment" false :model/SegmentTest :segment_id
             [:and
@@ -118,7 +118,7 @@
 
 (mu/defn untested-measures :- [:sequential ::untested-subject]
   "The measures of the active Tables of the Databases with `database-ids` that have no MeasureTest, leaving out archived
-  ones; with `synced-only?`, only the ones remote sync syncs."
+  ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
   [{:keys [database-ids synced-only?]} :- ::untested-opts]
   (untested :model/Measure "measure" false :model/MeasureTest :measure_id
             [:and
@@ -605,8 +605,8 @@
         (->> (mapv (fn [row] (update row :card #(some-> % (update :collection (fn [collection] (or collection root)))))))))))
 
 (mu/defn- synced-table-subject-test-items :- [:sequential ::data-testing.schema/saved-test]
-  "The saved tests of `model` with `ids`, each with the row that its `subject-key` column names under
-  `hydration-key`, that row's Table, and the Table's Collection and ancestors, as remote sync lists them."
+  "The saved tests of `model` with `ids`, each with, under `hydration-key`, the row that its `subject-key` column
+  names, with that row's Table and the Table's Collection and ancestors, as remote sync lists them."
   [model         :- :keyword
    subject-key   :- :keyword
    hydration-key :- :keyword

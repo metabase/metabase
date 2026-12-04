@@ -75,7 +75,8 @@
   A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps
   as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.
 
-  A test of an archived measure is refused.
+  A test of an archived measure is refused. A test is refused with 403 when the current user's connection to the
+  measure's database is impersonated.
 
   A test of a measure whose definition is empty or cannot be read returns 403 for every user, admins included: such a
   definition names no database to check native query access on. A test of a measure on a table of the audit database
@@ -90,8 +91,9 @@
   (first (data-testing.models.measure-test/create-measure-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/measure-test
-  "Update a measure test. An update that changes the measure, inputs, expectations or `now` is refused as a new test
-  with those values would be. Any other update is refused when it leaves the test on an archived measure."
+  "Update a measure test. An update that changes the measure, inputs, expectations or `now` is refused when a new test
+  with those values would be, as when the current user's connection to the measure's database is impersonated. Any
+  other update is refused when it leaves the test on an archived measure."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -113,9 +115,10 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query
-  access to the database of that definition, with no connection impersonation there. These are checked before any
-  refusal of the test. A definition that is empty or cannot be read names no database, so a run of a test of it
-  returns 403 for every user, admins included. A run of a test of a measure on a table of the audit database returns
+  access to the database of that definition. The checks come in this order: read access; a typed 403 for a user whose
+  connection to that database is impersonated; run permission and native query access; then the test's other
+  refusals. A definition that is empty or cannot be read names no database, so a run of a test of it returns 403 for
+  every user, admins included. A run of a test of a measure on a table of the audit database returns
   403 for every user, admins included: no one has native query access to the audit database.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
@@ -123,9 +126,9 @@
 
   A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
   and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
-  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
-  including the 403 for a user whose connection to the database is impersonated; a missing test (404), missing read
-  or run permission (403) or missing feature (402) carries none.
+  refused and nothing ran. A refusal carries the `:error-code` naming which refusal it was, including the 403 for a
+  user whose connection to the database is impersonated, except a missing test (404), missing read, run or native query
+  permission (403), or missing feature (402), which carries none.
 
   A run of a test whose measure is archived is refused. A run of a test of a measure whose definition names no table,
   names a table that no longer exists, or has other than one aggregation is refused as one whose query cannot be

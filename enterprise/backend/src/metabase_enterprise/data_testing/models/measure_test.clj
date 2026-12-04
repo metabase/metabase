@@ -66,8 +66,8 @@
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
 (mu/defn create-measure-tests! :- [:sequential ::data-testing.schema/measure-test]
-  "Insert the MeasureTests `rows`, returning the inserted tests, each row normalized and validated by the column
-  transforms of the model."
+  "Insert the MeasureTests `rows` in one transaction, publishing their create event, and return the inserted tests,
+  each row normalized and validated by the column transforms of the model."
   [rows :- [:sequential ::data-testing.schema/measure-test.create]]
   (data-testing.models/create-saved-tests! :model/MeasureTest rows))
 

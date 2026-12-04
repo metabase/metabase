@@ -1,5 +1,6 @@
 (ns metabase-enterprise.data-testing.subject.measure-test
-  "The `:measure` subject plan: the database, the compiled SQL and the output names of a measure. Postgres only: data tests refuse H2 until VER-182."
+  "The `:measure` subject plan: the database, the compiled SQL and the output names of a measure. Postgres only: data
+  tests refuse H2."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]

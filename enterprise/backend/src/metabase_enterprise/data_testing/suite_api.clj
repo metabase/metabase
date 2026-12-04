@@ -101,8 +101,8 @@
   when loading the test's subject or checking the caller's permission threw, or the run threw an exception that is not
   a refusal; `forbidden` when the caller may not run it (with no name when the caller cannot read it); `missing` when
   this instance has no such test, or the thing the test tests is gone. One exception: a member that the caller may
-  read, whose card has no query or whose segment's definition is empty or cannot be read, is `refused` as one whose
-  query cannot be compiled, where its run endpoint returns 403.
+  read, whose subject cannot be compiled, is `refused` as one whose query cannot be compiled before the caller's
+  permission to run it is checked, where its run endpoint can return 403.
 
   The suite's `status` is `timeout` when the server timed the run out while it ran, because its heartbeat stopped;
   otherwise `passed` when every member passed, and `failed` when not."

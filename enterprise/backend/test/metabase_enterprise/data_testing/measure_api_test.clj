@@ -250,7 +250,7 @@
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
-        ;; A run is listed only if it started after its test was created; see `run-saved-test-test`.
+        ;; A run is listed only if it started after its test was created, so the test is dated in the past.
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    {:measure_id measure-id :created_at #t "2025-01-01T00:00:00Z"}]
           (mt/with-model-cleanup [:model/DataTestRun]

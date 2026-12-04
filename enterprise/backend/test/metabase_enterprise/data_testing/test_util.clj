@@ -236,8 +236,7 @@
   (t2/query-one {:update (t2/table-name model) :set {:definition "{}"} :where [:= :id id]}))
 
 (defn allowed
-  "A map of each permission that a test of the saved-test model permissions checks to false, except the
-  permissions `ks`, which are true."
+  "A map from each permission that the saved-test permission tests check to false, except `ks`, which map to true."
   [& ks]
   (merge {:read false :read-pk false :run false :create false :update false :write false :write-pk false}
          (zipmap ks (repeat true))))
