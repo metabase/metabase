@@ -299,14 +299,18 @@
   "The HTTP action types, as the `type` column of Action stores them."
   (mapv name actions.schema/http-types))
 
+(defn- live-http-actions-clause
+  "The condition of the unarchived HTTP actions named by `entity-ids`."
+  [entity-ids]
+  [:and
+   [:in :entity_id entity-ids]
+   [:in :type http-action-types]
+   [:= :archived false]])
+
 (mu/defn live-http-action-entity-ids :- [:maybe [:set ms/NanoIdString]]
   "Those of `entity-ids` that name an unarchived HTTP action, or nil."
   [entity-ids :- [:sequential ms/NanoIdString]]
-  (mdb/select-batched-set #(t2/select-fn-set :entity_id :model/Action
-                                             {:where [:and
-                                                      [:in :entity_id %]
-                                                      [:in :type http-action-types]
-                                                      [:= :archived false]]})
+  (mdb/select-batched-set #(t2/select-fn-set :entity_id :model/Action {:where (live-http-actions-clause %)})
                           entity-ids))
 
 (mu/defn http-action-ids-by-entity-id :- [:map-of ms/NanoIdString ms/PositiveInt]
@@ -314,12 +318,24 @@
   [entity-ids :- [:sequential ms/NanoIdString]]
   (into {}
         (map (juxt :entity_id :id))
-        (mdb/select-batched #(t2/select [:model/Action :id :entity_id]
-                                        {:where [:and
-                                                 [:in :entity_id %]
-                                                 [:in :type http-action-types]
-                                                 [:= :archived false]]})
+        (mdb/select-batched #(t2/select [:model/Action :id :entity_id] {:where (live-http-actions-clause %)})
                             entity-ids)))
+
+(mu/defn live-http-actions :- [:sequential [:map
+                                            [:id        ms/PositiveInt]
+                                            [:entity_id ms/NanoIdString]
+                                            [:name      :string]
+                                            [:type      :keyword]]]
+  "The unarchived HTTP actions named by `entity-ids`, with their definitions."
+  [entity-ids :- [:sequential ms/NanoIdString]]
+  (mdb/select-batched #(t2/select [:model/Action :id :entity_id :name :type :http_action :http_action_provider]
+                                  {:where (live-http-actions-clause %)})
+                      entity-ids))
+
+(mu/defn action-exists? :- :boolean
+  "Whether an action of any type, archived or not, has the entity id `entity-id`."
+  [entity-id :- :string]
+  (t2/exists? :model/Action :entity_id entity-id))
 
 (mu/defn allows-action? :- :boolean
   "Whether the DataApp with `data-app-id` lists the action with `action-entity-id` among the HTTP actions it may call."

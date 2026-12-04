@@ -232,10 +232,10 @@
     (actions/execute-action! action (remap-parameter-keys action (update-keys parameters name)))))
 
 (defenterprise execute-http-action!
-  "Run the HTTP `action` with `parameters` for `request` and return the Ring response. Throws a 402 without the data
-  apps feature."
+  "Run the HTTP `action`, which `request` names by `action-id`, its id or entity id, with `parameters` for `request` and
+  return the Ring response. Throws a 402 without the data apps feature."
   metabase-enterprise.http-actions.api
-  [_request _action _parameters]
+  [_request _action _action-id _parameters]
   (throw (premium-features/ee-feature-error (tru "HTTP actions"))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -254,12 +254,12 @@
                                                [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
    request]
   (let [data-app    (data-apps/request-data-app request)
-        _           (some-> data-app (data-apps/check-listed-action-live id))
+        _           (when data-app (data-apps/check-listed-action-live request data-app id))
         resolved-id (eid-translation/->id-or-404 :action id)
         ;; archived ones too, so the type decides who checks it
         action      (api/check-404 (actions/select-action :id resolved-id))]
     (if (actions/http-type? action)
-      (execute-http-action! request action (update-keys parameters name))
+      (execute-http-action! request action id (update-keys parameters name))
       (let [_                         (some-> data-app (data-apps/check-action resolved-id))
             {:keys [type] :as action} (api/read-check (when-not (:archived action) action))]
         (analytics/track-event! :snowplow/action

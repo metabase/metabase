@@ -216,7 +216,7 @@
        (snowplow-test/with-fake-snowplow-collector
          (testing "from a data app"
            (mt/with-dynamic-fn-redefs [data-apps/http-action-grant
-                                       (fn [_request _action]
+                                       (fn [_request _action _action-id]
                                          {:http-grant :data-app :data-app {:id 1 :slug "crm" :entity_id "e"}})]
              (mt/user-http-request :rasta :post 200 (format "action/%d/execute" (:id action)) {:parameters params}))
            (let [[data :as events] (action-events!)]

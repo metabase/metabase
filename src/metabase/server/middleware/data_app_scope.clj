@@ -14,7 +14,9 @@
   the named app, so a viewer who forges both headers from devtools runs only what an app
   they can open would run for them anyway. Between apps, the grant trusts the identifier to
   name the app the viewer opened, so the host page's broker must set it itself rather than
-  forward the one the app's code sends.
+  forward the one the app's code sends. With the dev-preview header as well, the grant
+  covers any HTTP action named by entity id, but only for an admin's API key, which runs
+  any of them through the admin test already.
 
   When that header is present on an otherwise full-access request, this middleware sets
   `:token-scopes #{\"data-apps:base\"}`, so the endpoint scope middleware

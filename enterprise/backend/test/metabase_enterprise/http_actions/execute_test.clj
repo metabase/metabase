@@ -34,7 +34,7 @@
 (defmacro ^:private with-app-grant
   "Run `body` with every request granted as a data app's."
   [& body]
-  `(mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request# _action#] app-grant)]
+  `(mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request# _action# _action-id#] app-grant)]
      ~@body))
 
 (deftest no-grant-refused-test

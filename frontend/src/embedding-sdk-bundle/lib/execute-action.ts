@@ -4,6 +4,7 @@ import type {
   SdkActionDefinition,
   SdkActionId,
   SdkActionInput,
+  SdkHttpActionDefinition,
   SdkLegacyActionDefinition,
 } from "embedding-sdk-bundle/types/action";
 import {
@@ -24,15 +25,15 @@ type ActionParametersPayload = Record<string, unknown>;
 export type ExecuteActionParams = {
   actionId: SdkActionInput;
   parameters?: ActionParametersPayload;
+  /** The submission's id, which only an HTTP action sends. */
+  requestId?: string;
 };
 
 /**
  * Loose response shape from the execute-action endpoint. The body varies
  * by action kind (created-row / rows-updated / rows-deleted / rows-affected
- * success+counts). Per-kind discrimination happens in the package hook via the
- * generated `ActionResult<TAction>` type — this lib stays loose.
- *
- * HTTP actions are rejected at the backend and never reach this code path.
+ * success+counts, or an HTTP action's result fields). The package hook types
+ * it from the action's definition; this lib stays loose.
  */
 export type ExecuteActionResult = Record<string, unknown>;
 
@@ -50,6 +51,11 @@ const parseActionId = (
 
   throw new Error(`Invalid action id: ${actionId}`);
 };
+
+const isHttpActionDefinition = (
+  input: SdkActionInput,
+): input is SdkHttpActionDefinition =>
+  isObject(input) && "type" in input && input.type === "http-action";
 
 const isActionDefinition = (
   input: SdkActionInput,
@@ -96,6 +102,30 @@ async function executeDefinedAction(
   return executeSavedAction(reduxStore, definition.entityId, parameters);
 }
 
+/**
+ * Runs the saved HTTP action by its entity id, untranslated: the server tells
+ * an action the app lists but that no longer exists (`action-missing`) from
+ * one it doesn't know only by that id. The dev preview runs it the same way.
+ */
+async function executeHttpAction(
+  reduxStore: SdkStore,
+  definition: SdkHttpActionDefinition,
+  parameters: ActionParametersPayload,
+  requestId: string | undefined,
+): Promise<ExecuteActionResult> {
+  return reduxStore
+    .dispatch(
+      executeActionMutation.initiate({
+        id: parseActionId(definition.entityId),
+        // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
+        // endpoint validates the values server-side.
+        parameters: parameters as ParametersForActionExecution,
+        requestId,
+      }),
+    )
+    .unwrap();
+}
+
 async function executeSavedAction(
   reduxStore: SdkStore,
   actionId: SdkActionId,
@@ -130,7 +160,12 @@ export const executeAction =
   async ({
     actionId,
     parameters = {},
+    requestId,
   }: ExecuteActionParams): Promise<ExecuteActionResult> => {
+    if (isHttpActionDefinition(actionId)) {
+      return executeHttpAction(reduxStore, actionId, parameters, requestId);
+    }
+
     if (isActionDefinition(actionId)) {
       return executeDefinedAction(reduxStore, actionId, parameters);
     }
