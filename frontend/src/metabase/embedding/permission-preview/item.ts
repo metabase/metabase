@@ -37,12 +37,15 @@ export function getItemFromPreviewContentPath(pathname: string) {
 
 /**
  * The item a pasted link or path names (`dashboard/12`), or `NOT_FOUND_ITEM`
- * when it names none, as a link to another host does. The root path is All
- * collections; models and metrics open as questions.
+ * when it names none, as a link to another host does. Empty text and the root
+ * path are All collections; models and metrics open as questions.
  */
 export function getItemFromLink(input: string) {
   const text = input.trim();
-  const path = text === "" ? null : getPath(text);
+  if (text === "") {
+    return ALL_COLLECTIONS_ITEM;
+  }
+  const path = getPath(text);
   if (path == null || !isSameOrSiteUrlOrigin(text)) {
     return NOT_FOUND_ITEM;
   }

@@ -623,6 +623,29 @@ describe("PreviewAccessPage", () => {
     expect(screen.getByLabelText("Address")).toHaveValue("/");
   });
 
+  it("goes back to All collections when the address box is emptied and Enter is pressed", async () => {
+    setup();
+    await userEvent.click(await screen.findByText("Sandy Sales"));
+    await getFrame("Sandy Sales");
+    await userEvent.clear(screen.getByLabelText("Address"));
+    await userEvent.type(
+      screen.getByLabelText("Address"),
+      "/dashboard/3{Enter}",
+    );
+    expect(await getFrame("Sandy Sales")).toHaveAttribute(
+      "src",
+      "/embed/permission-preview-content/dashboard/3",
+    );
+
+    await userEvent.clear(screen.getByLabelText("Address"));
+    await userEvent.type(screen.getByLabelText("Address"), "{Enter}");
+
+    expect(await getFrame("Sandy Sales")).toHaveAttribute(
+      "src",
+      "/embed/permission-preview-content/collection/all",
+    );
+  });
+
   describe("the toolbar's colors", () => {
     const lightModeMatchMedia = window.matchMedia;
 

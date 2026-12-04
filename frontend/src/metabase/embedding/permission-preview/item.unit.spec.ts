@@ -9,7 +9,9 @@ describe("getItemFromLink", () => {
     ["/collection/7-reports?tab=1", "collection/7"],
     ["/collection/root", "collection/root"],
     ["http://localhost/", "collection/all"],
-  ])("reads %s as %s", (link, item) => {
+    ["", "collection/all"],
+    ["   ", "collection/all"],
+  ])("reads %p as %s", (link, item) => {
     expect(getItemFromLink(link)).toBe(item);
   });
 
@@ -25,7 +27,6 @@ describe("getItemFromLink", () => {
   });
 
   it.each([
-    "",
     "hello",
     "42",
     "abcdefghijklmnopqrstu",
