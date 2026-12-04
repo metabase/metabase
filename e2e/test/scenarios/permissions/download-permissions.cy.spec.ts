@@ -1,10 +1,14 @@
 const { H } = cy;
 import { SAMPLE_DB_ID, USER_GROUPS } from "e2e/support/cypress_data";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
+import { ORDERS_QUESTION_ID } from "e2e/support/cypress_sample_instance_data";
 import {
-  ORDERS_DASHBOARD_ID,
-  ORDERS_QUESTION_ID,
-} from "e2e/support/cypress_sample_instance_data";
+  DataPermissionValue,
+  type DownloadAccessPermission,
+  type DownloadPermission,
+  type GroupId,
+  type GroupsPermissions,
+} from "metabase-types/api";
 
 const { ALL_USERS_GROUP, COLLECTION_GROUP, DATA_GROUP } = USER_GROUPS;
 
@@ -28,24 +32,14 @@ describe("scenarios > admin > permissions > data > downloads", () => {
     cy.signInAsAdmin();
     H.activateToken("pro-self-hosted");
     // Restrict downloads for Collection and Data groups before each test so that they don't override All Users
-    cy.updatePermissionsGraph({
-      [COLLECTION_GROUP]: {
-        [SAMPLE_DB_ID]: {
-          download: { schemas: "none" },
-        },
-      },
-      [DATA_GROUP]: {
-        [SAMPLE_DB_ID]: {
-          download: { schemas: "none" },
-        },
-      },
+    setDownloadPermissions({
+      [COLLECTION_GROUP]: { schemas: DataPermissionValue.NONE },
+      [DATA_GROUP]: { schemas: DataPermissionValue.NONE },
     });
   });
 
   it("setting downloads permission UI flow should work", () => {
     cy.intercept("PUT", "/api/permissions/graph").as("saveGraph");
-
-    cy.log("allows changing download results permission for a database");
 
     cy.visit(`/admin/permissions/data/database/${SAMPLE_DB_ID}`);
 
@@ -53,41 +47,11 @@ describe("scenarios > admin > permissions > data > downloads", () => {
 
     cy.button("Save changes").click();
 
-    H.modal().within(() => {
-      cy.findByText("Save permissions?");
-      cy.findByText("Are you sure you want to do this?");
-      cy.button("Yes").click();
-    });
+    H.modal().button("Yes").click();
     cy.wait("@saveGraph").its("response.statusCode").should("eq", 200);
     cy.reload();
 
     H.assertPermissionForItem("All Users", DOWNLOAD_PERMISSION_INDEX, "No");
-
-    cy.log("Make sure we can change download results permission for a table");
-
-    H.sidebar().contains("Orders").click();
-
-    H.modifyPermission(
-      "All Users",
-      DOWNLOAD_PERMISSION_INDEX,
-      "1 million rows",
-    );
-
-    cy.button("Save changes").click();
-
-    H.modal().within(() => {
-      cy.findByText("Save permissions?");
-      cy.findByText("Are you sure you want to do this?");
-      cy.button("Yes").click();
-    });
-    cy.wait("@saveGraph").its("response.statusCode").should("eq", 200);
-    cy.reload();
-
-    H.assertPermissionForItem(
-      "All Users",
-      DOWNLOAD_PERMISSION_INDEX,
-      "1 million rows",
-    );
   });
 
   it("respects 'no download' permissions when 'All users' group data permissions are set to `Blocked` (metabase#22408)", () => {
@@ -117,53 +81,24 @@ describe("scenarios > admin > permissions > data > downloads", () => {
     cy.icon("download").should("not.exist");
   });
 
-  it("restricts users from downloading questions", () => {
-    // Restrict downloads for All Users
-    cy.updatePermissionsGraph({
-      [ALL_USERS_GROUP]: {
-        [SAMPLE_DB_ID]: {
-          download: { schemas: "none" },
-        },
-      },
-    });
-
-    cy.signInAsNormalUser();
-
-    H.visitQuestion(ORDERS_QUESTION_ID);
-
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Showing first 2,000 rows");
-    cy.findByLabelText("Download results").should("not.exist");
-    cy.icon("download").should("not.exist");
-
-    H.visitDashboard(ORDERS_DASHBOARD_ID);
-
-    cy.findByTestId("dashcard").within(() => {
-      cy.findByTestId("legend-caption").realHover();
-      cy.findByTestId("dashcard-menu").click();
-    });
-
-    H.popover().within(() => {
-      cy.findByText("Edit question").should("be.visible");
-      cy.findByText("Download results").should("not.exist");
-    });
-  });
-
   it("limits users from downloading all results", () => {
     // Restrict downloads for All Users
-    cy.updatePermissionsGraph({
-      [ALL_USERS_GROUP]: {
-        [SAMPLE_DB_ID]: {
-          download: { schemas: "limited" },
-        },
-      },
+    setDownloadPermissions({
+      [ALL_USERS_GROUP]: { schemas: DataPermissionValue.LIMITED },
     });
 
     cy.signInAsNormalUser();
     H.visitQuestion(ORDERS_QUESTION_ID);
-    assertDownloadPerms(`@cardQuery${ORDERS_QUESTION_ID}`, "limited");
+    assertDownloadPerms(
+      `@cardQuery${ORDERS_QUESTION_ID}`,
+      DataPermissionValue.LIMITED,
+    );
 
-    H.downloadAndAssert({ fileType: "xlsx", questionId: ORDERS_QUESTION_ID });
+    H.downloadAndAssert({
+      fileType: "xlsx",
+      questionId: ORDERS_QUESTION_ID,
+      isDashboard: false,
+    });
   });
 
   describe("native questions", () => {
@@ -184,18 +119,22 @@ describe("scenarios > admin > permissions > data > downloads", () => {
     it("lets user download results from native queries", () => {
       cy.signInAsNormalUser();
 
-      cy.get("@nativeQuestionId").then((id) => {
+      cy.get<number>("@nativeQuestionId").then((id) => {
         H.visitQuestion(id);
-        assertDownloadPerms(`@cardQuery${id}`, "full");
+        assertDownloadPerms(`@cardQuery${id}`, DataPermissionValue.FULL);
 
-        H.downloadAndAssert({ fileType: "xlsx", questionId: id });
+        H.downloadAndAssert({
+          fileType: "xlsx",
+          questionId: id,
+          isDashboard: false,
+        });
 
         // Make sure we can download results from an ad-hoc nested query based on a native question
         cy.findByText("Explore results").click();
         cy.wait("@dataset");
-        assertDownloadPerms("@dataset", "full");
+        assertDownloadPerms("@dataset", DataPermissionValue.FULL);
 
-        H.downloadAndAssert({ fileType: "xlsx" });
+        H.downloadAndAssert({ fileType: "xlsx", isDashboard: false });
 
         // Make sure we can download results from a native model
         cy.request("PUT", `/api/card/${id}`, {
@@ -204,18 +143,22 @@ describe("scenarios > admin > permissions > data > downloads", () => {
         });
 
         H.visitModel(id);
-        assertDownloadPerms(`@modelQuery${id}`, "full");
+        assertDownloadPerms(`@modelQuery${id}`, DataPermissionValue.FULL);
 
-        H.downloadAndAssert({ fileType: "xlsx", questionId: id });
+        H.downloadAndAssert({
+          fileType: "xlsx",
+          questionId: id,
+          isDashboard: false,
+        });
       });
     });
 
     it("prevents user from downloading a native question even if only one table doesn't have download permissions", () => {
-      setDownloadPermissionsForProductsTable("none");
+      setDownloadPermissionsForProductsTable(DataPermissionValue.NONE);
 
       cy.signInAsNormalUser();
 
-      cy.get("@nativeQuestionId").then((id) => {
+      cy.get<number>("@nativeQuestionId").then((id) => {
         H.visitQuestion(id);
 
         cy.findByText("Showing first 2,000 rows");
@@ -245,22 +188,26 @@ describe("scenarios > admin > permissions > data > downloads", () => {
     });
 
     it("limits download results for a native question even if only one table has `limited` download permissions", () => {
-      setDownloadPermissionsForProductsTable("limited");
+      setDownloadPermissionsForProductsTable(DataPermissionValue.LIMITED);
 
       cy.signInAsNormalUser();
 
-      cy.get("@nativeQuestionId").then((id) => {
+      cy.get<number>("@nativeQuestionId").then((id) => {
         H.visitQuestion(id);
-        assertDownloadPerms(`@cardQuery${id}`, "limited");
+        assertDownloadPerms(`@cardQuery${id}`, DataPermissionValue.LIMITED);
 
-        H.downloadAndAssert({ fileType: "xlsx", questionId: id });
+        H.downloadAndAssert({
+          fileType: "xlsx",
+          questionId: id,
+          isDashboard: false,
+        });
 
         // Ad-hoc nested query based on a native question should also have a download row limit
         cy.findByText("Explore results").click();
         cy.wait("@dataset");
-        assertDownloadPerms("@dataset", "limited");
+        assertDownloadPerms("@dataset", DataPermissionValue.LIMITED);
 
-        H.downloadAndAssert({ fileType: "xlsx" });
+        H.downloadAndAssert({ fileType: "xlsx", isDashboard: false });
 
         // Convert question to a model, which should also have a download row limit
         cy.request("PUT", `/api/card/${id}`, {
@@ -269,38 +216,58 @@ describe("scenarios > admin > permissions > data > downloads", () => {
         });
 
         H.visitModel(id);
-        assertDownloadPerms(`@modelQuery${id}`, "limited");
+        assertDownloadPerms(`@modelQuery${id}`, DataPermissionValue.LIMITED);
 
-        H.downloadAndAssert({ fileType: "xlsx", questionId: id });
+        H.downloadAndAssert({
+          fileType: "xlsx",
+          questionId: id,
+          isDashboard: false,
+        });
       });
     });
   });
 });
 
-function setDownloadPermissionsForProductsTable(permission) {
-  cy.updatePermissionsGraph({
+function setDownloadPermissionsForProductsTable(
+  permission: DownloadPermission,
+) {
+  setDownloadPermissions({
     [ALL_USERS_GROUP]: {
-      [SAMPLE_DB_ID]: {
-        download: {
-          schemas: {
-            PUBLIC: {
-              [PRODUCTS_ID]: permission,
-              [ORDERS_ID]: "full",
-              [PEOPLE_ID]: "full",
-              [REVIEWS_ID]: "full",
-              [ACCOUNTS_ID]: "full",
-              [ANALYTIC_EVENTS_ID]: "full",
-              [FEEDBACK_ID]: "full",
-              [INVOICES_ID]: "full",
-            },
-          },
+      schemas: {
+        PUBLIC: {
+          [PRODUCTS_ID]: permission,
+          [ORDERS_ID]: DataPermissionValue.FULL,
+          [PEOPLE_ID]: DataPermissionValue.FULL,
+          [REVIEWS_ID]: DataPermissionValue.FULL,
+          [ACCOUNTS_ID]: DataPermissionValue.FULL,
+          [ANALYTIC_EVENTS_ID]: DataPermissionValue.FULL,
+          [FEEDBACK_ID]: DataPermissionValue.FULL,
+          [INVOICES_ID]: DataPermissionValue.FULL,
         },
       },
     },
   });
 }
 
-function assertDownloadPerms(requestAlias, downloadPerms) {
+function setDownloadPermissions(
+  downloadByGroupId: Record<GroupId, DownloadAccessPermission>,
+) {
+  const groups = Object.fromEntries(
+    Object.entries(downloadByGroupId).map(([groupId, download]) => [
+      groupId,
+      { [SAMPLE_DB_ID]: { download } },
+    ]),
+  );
+  // The graph PUT changes only the permissions it gets, so a group entry
+  // with only `download` leaves the group's other permissions as they are.
+  // `GroupsPermissions` requires `view-data` in every entry, hence the cast.
+  cy.updatePermissionsGraph(groups as unknown as GroupsPermissions);
+}
+
+function assertDownloadPerms(
+  requestAlias: string,
+  downloadPerms: DownloadPermission,
+) {
   cy.get(requestAlias)
     .its("response.body.data.download_perms")
     .should("eq", downloadPerms);

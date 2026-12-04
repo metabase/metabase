@@ -197,19 +197,19 @@
   "The map from each model whose rows export nested in the entities of another model, at any depth, to the
   `{:model :key}` of its parent."
   []
-  (loop [pending (remote-sync/exported-models) parents {}]
+  (loop [pending (remote-sync/exported-models) model-parents {}]
     (if-let [model (first pending)]
-      (let [children (remove parents (vals (serialization/children model)))]
+      (let [children (remove model-parents (vals (serialization/children model)))]
         (recur (into (rest pending) children)
-               (into parents (map (juxt identity serialization/parent)) children)))
-      parents)))
+               (into model-parents (map (juxt identity serialization/parent)) children)))
+      model-parents)))
 
 (defn- fk-columns
   "The map from each referenced model to the `[model column]` pairs, of exported models and of the child models of
-  `parents`, whose column holds its ids, the rows that a delete of its rows can delete or change."
-  [parents]
+  `model-parents`, whose column holds its ids, the rows that a delete of its rows can delete or change."
+  [model-parents]
   (u/group-by (comp :fk peek) pop conj []
-              (for [model               (concat (remote-sync/exported-models) (keys parents))
+              (for [model               (concat (remote-sync/exported-models) (keys model-parents))
                     [column transform] (:transform (serialization/spec model))
                     :when               (:fk transform)]
                 [model column transform])))
@@ -217,11 +217,11 @@
 (mu/defn marked-events :- [:sequential :map]
   "Those of the row `events` that can change the YAML of a row remote sync syncs."
   [events :- [:sequential :map]]
-  (let [parents    (child-parents)
-        models     (-> (set (remote-sync/exported-models))
-                       (into (keys parents))
-                       (into (keys reference-columns)))
-        referenced (set (keys (fk-columns parents)))]
+  (let [model-parents (child-parents)
+        models        (-> (set (remote-sync/exported-models))
+                          (into (keys model-parents))
+                          (into (keys reference-columns)))
+        referenced    (set (keys (fk-columns model-parents)))]
     (filterv (fn [{:keys [model operation] :as event}]
                (or (models model)
                    (and (= :delete operation) (referenced model))
@@ -238,14 +238,14 @@
 (defn- owner-ids
   "The map from each exported model to the ids of its rows that `rows`, a map from model to the ids of rows of an
   exported or child model, are or belong to, reading the parents of the rows of child models a level at a time."
-  [parents rows]
+  [model-parents rows]
   (loop [rows rows owners {}]
     (if (empty? rows)
       owners
-      (let [{nested true own false} (group-by (comp boolean parents key) rows)]
+      (let [{nested true own false} (group-by (comp boolean model-parents key) rows)]
         (recur (apply merge-with into {}
                       (for [[model ids] nested
-                            :let        [{parent :model column :key} (parents model)]]
+                            :let        [{parent :model column :key} (model-parents model)]]
                         {parent (into #{} (remove nil?) (vals (dependencies.db/column-values model column (vec ids))))}))
                (merge-with into owners (into {} own)))))))
 
@@ -257,32 +257,32 @@
   [events :- [:sequential :map]]
   (if (some marks-all? events)
     (models.remote-sync-object/mark-all-remote-sync-objects-stale!)
-    (let [parents     (child-parents)
-          fks         (fk-columns parents)
-          exported    (set (remote-sync/exported-models))
-          own         (fn [{:keys [model operation object previous-object]}]
-                        (cond
-                          (and (exported model) (= :update operation))
-                          [[model (:id object)]]
+    (let [model-parents (child-parents)
+          fks           (fk-columns model-parents)
+          exported      (set (remote-sync/exported-models))
+          own           (fn [{:keys [model operation object previous-object]}]
+                          (cond
+                            (and (exported model) (= :update operation))
+                            [[model (:id object)]]
 
-                          (parents model)
-                          (let [{parent :model column :key} (parents model)]
-                            (for [row   [previous-object object]
-                                  :let  [id (get row column)]
-                                  :when id]
-                              [parent id]))))
-          deleted     (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
-          fk-rows     (for [[model ids]        deleted
-                            [referrer column] (fks model)
-                            id                (dependencies.db/remote-sync-object-referencing-ids referrer column (vec ids))]
-                        [referrer id])
-          models      (into exported (keys parents))
-          type->model (dependencies/type->model)
-          dependents  (when-let [nodes (seq (keep dependency-node events))]
-                        (for [[entity-type id] (into #{} cat (vals (models.dependency/direct-dependents (vec nodes))))
-                              :let             [model (type->model entity-type)]
-                              :when            (models model)]
-                          [model id]))
-          rows        (u/group-by first second conj #{} (concat (mapcat own events) fk-rows dependents))]
+                            (model-parents model)
+                            (let [{parent :model column :key} (model-parents model)]
+                              (for [row   [previous-object object]
+                                    :let  [id (get row column)]
+                                    :when id]
+                                [parent id]))))
+          deleted       (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
+          fk-rows       (for [[model ids]        deleted
+                              [referrer column] (fks model)
+                              id                (dependencies.db/remote-sync-object-referencing-ids referrer column (vec ids))]
+                          [referrer id])
+          models        (into exported (keys model-parents))
+          type->model   (dependencies/type->model)
+          dependents    (when-let [nodes (seq (keep dependency-node events))]
+                          (for [[entity-type id] (into #{} cat (vals (models.dependency/direct-dependents (vec nodes))))
+                                :let             [model (type->model entity-type)]
+                                :when            (models model)]
+                            [model id]))
+          rows          (u/group-by first second conj #{} (concat (mapcat own events) fk-rows dependents))]
       (when (seq rows)
-        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids parents rows))))))
+        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids model-parents rows))))))

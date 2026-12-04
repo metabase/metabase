@@ -185,6 +185,20 @@ jobs:
       - name: Run clj-kondo
         run: ./bin/mage kondo
 
+  # Source code only. Linting the tests takes about an hour, so they are linted weekly instead (eastwood.yml).
+  be-linter-eastwood:
+    needs: *backend-gate-needs
+    if: *backend-gate
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 45
+    name: Eastwood
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+      - name: Run Eastwood on the source code
+        run: clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
+
   be-tests:
     needs: *backend-gate-needs
     if: *backend-gate
@@ -448,6 +462,7 @@ jobs:
       - static-viz-files-changed
       - project-tests
       - be-linter-clj-kondo
+      - be-linter-eastwood
       - be-cljfmt
       - be-check
       - be-tests

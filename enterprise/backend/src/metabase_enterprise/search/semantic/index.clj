@@ -715,6 +715,11 @@
    [:last_viewed_at :last_viewed_at]
    [:legacy_input :legacy_input]])
 
+(def ^:private rank-tie-break
+  "The columns that break ties in each arm's rank window. `(model, model_id)` is unique in the index, so tied scores
+  get the same ranks, and so the same RRF scores, on every run instead of whatever order the scan returns them in."
+  "model, model_id")
+
 (defn- keyword-search-query [index search-context]
   (let [filters (search-filters search-context)
         ts-search-expr (search/to-tsquery-expr (:search-string search-context))
@@ -723,7 +728,8 @@
                         :text_search_with_native_query_vector
                         :text_search_vector)]
     {:select (into common-search-columns
-                   [[[:raw (format "row_number() OVER (ORDER BY ts_rank_cd(%s, query) DESC)" (name vector-column))]
+                   [[[:raw (format "row_number() OVER (ORDER BY ts_rank_cd(%s, query) DESC, %s)"
+                                   (name vector-column) rank-tie-break)]
                      :keyword_rank]])
      :from [(keyword (:table-name index))]
      ;; Using a join allows us to share the query expression between our SELECT and WHERE clauses.
@@ -757,7 +763,7 @@
         ;; `semantic_rank` feeds the RRF scorer; `semantic_distance` feeds the semantic-distance scorer.
         base-query {:with [[:vector_candidates hnsw-query]]
                     :select (into common-search-columns
-                                  [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
+                                  [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
                                    [:distance :semantic_distance]])
                     :from [:vector_candidates]
                     :where [:<= :distance max-cosine-distance]
@@ -782,7 +788,7 @@
                          filters (assoc :where filters))]
     {:with     [[:vector_candidates filtered-query :materialized]]
      :select   (into common-search-columns
-                     [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
+                     [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
                       [:distance :semantic_distance]])
      :from     [:vector_candidates]
      :where    [:<= :distance max-cosine-distance]
@@ -807,7 +813,7 @@
                 filters (assoc :where filters))]
     {:with     [[:vector_candidates inner]]
      :select   (into common-search-columns
-                     [[[:raw "row_number() OVER (ORDER BY distance ASC)"] :semantic_rank]
+                     [[[:raw (str "row_number() OVER (ORDER BY distance ASC, " rank-tie-break ")")] :semantic_rank]
                       [:distance :semantic_distance]])
      :from     [:vector_candidates]
      :where    [:<= :distance max-cosine-distance]
@@ -934,9 +940,10 @@
                              [[:v.semantic_rank :semantic_rank]
                               [:v.semantic_distance :semantic_distance]
                               [:t.keyword_rank :keyword_rank]])
+                    ;; No limit here: the join has no score to order by yet, so a limit would drop rows at random.
+                    ;; The scored query around it orders by score and applies the limit.
                     :from [[:vector_results :v]]
-                    :full-join [[:text_results :t] [:= :v.id :t.id]]
-                    :limit (semantic-settings/semantic-search-results-limit)}]
+                    :full-join [[:text_results :t] [:= :v.id :t.id]]}]
     full-query))
 
 (defn- scored-search-query
@@ -1323,6 +1330,19 @@
                                                (when where [where]))})
                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})))
 
+(defn- vector-arm-rank
+  [db index embedding search-context model id]
+  (let [{:keys [ctes query]} (flatten-ctes (semantic-search-query index embedding search-context))
+        sql (sql-format-quoted
+             {:with   (conj ctes [:ranked_vectors query])
+              :select [:semantic_rank]
+              :from   [:ranked_vectors]
+              :where  [:and [:= :model model] [:= :model_id (str id)]]})]
+    (run-in-vector-session!
+     db search-context
+     (fn [conn]
+       (:semantic_rank (jdbc/execute-one! conn sql {:builder-fn jdbc.rs/as-unqualified-lower-maps}))))))
+
 (defn diagnose-row
   "Engine-owned diagnostic stages for the semantic index: returns `{:type ..., :details ...}` for the first of
   `:missing-from-index` / `:filtered` / `:not-matching` that drops `(model, id)`, or `:candidate` if it survives
@@ -1349,19 +1369,44 @@
           (let [search-string (:search-string search-context)]
             (if (str/blank? search-string)
               {:type :candidate :details {}}
-              (let [embedding (embedding/get-embedding (:embedding-model index) search-string
+              (let [embedding-model (:embedding-model index)
+                    ;; Embed the query as [[query-index]] does, so the distance is the one a search sees.
+                    embedding (embedding/get-embedding embedding-model
+                                                       (embedding/prefix-search-query embedding-model search-string)
                                                        {:type :query :record-tokens? true})
+                    distance-sql (str "embedding <=> " (format-embedding embedding))
                     distance  (-> (jdbc/execute-one! db (sql-format-quoted
-                                                         {:select [[[:raw (str "embedding <=> " (format-embedding embedding))] :distance]]
+                                                         {:select [[[:raw distance-sql] :distance]]
                                                           :from   [table]
                                                           :where  [:and [:= :model model] [:= :model_id (str id)]]})
                                                      {:builder-fn jdbc.rs/as-unqualified-lower-maps})
-                                  :distance)]
+                                  :distance)
+                    filters   (search-filters search-context)
+                    ;; Keep the exact rank for cutoff analysis. The configured vector arm can use a different pool.
+                    precedes  [:< [:composite [:raw distance-sql] :model :model_id]
+                               [:composite distance model (str id)]]
+                    {:keys [closer within]} (when distance
+                                              (jdbc/execute-one!
+                                               db
+                                               (sql-format-quoted
+                                                (cond-> {:select [[[:filter :%count.* {:where precedes}] :closer]
+                                                                  [[:filter :%count.* {:where [:<= [:raw distance-sql]
+                                                                                               max-cosine-distance]}]
+                                                                   :within]]
+                                                         :from   [table]}
+                                                  filters (assoc :where filters)))
+                                               {:builder-fn jdbc.rs/as-unqualified-lower-maps}))
+                    details   (cond-> {:distance distance}
+                                closer (assoc :vector-rank (inc closer)
+                                              :within-cutoff within
+                                              :vector-strategy (vector-search-strategy search-context)
+                                              :vector-results-limit (semantic-settings/semantic-search-results-limit)
+                                              :vector-arm-rank (vector-arm-rank db index embedding search-context model id)))]
                 ;; A row beyond the cosine cutoff is dropped by the vector arm; the keyword arm may still surface it
                 ;; via RRF, so treat it as a candidate within the cutoff and only call it not-matching past it.
                 (if (and distance (> distance max-cosine-distance))
-                  {:type :not-matching :details {:max-cosine-distance max-cosine-distance :distance distance}}
-                  {:type :candidate :details {:distance distance}})))))))))
+                  {:type :not-matching :details (assoc details :max-cosine-distance max-cosine-distance)}
+                  {:type :candidate :details details})))))))))
 
 (comment
   (def embedding-model (embedding/get-configured-model))

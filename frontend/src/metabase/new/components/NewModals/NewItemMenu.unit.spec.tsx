@@ -50,6 +50,7 @@ type SetupOpts = {
   databases?: Database[];
   hasModels?: boolean;
   canWrite?: boolean;
+  canCreateQueries?: boolean;
   isConfigured?: boolean;
   metabotPermissions?: Partial<UserMetabotPermissions>;
 };
@@ -60,6 +61,7 @@ const COLLECTION = createMockCollection();
 async function setup({
   databases = [SAMPLE_DATABASE],
   canWrite = true,
+  canCreateQueries = true,
   isConfigured = true,
   metabotPermissions,
 }: SetupOpts = {}) {
@@ -93,8 +95,8 @@ async function setup({
         settings,
         currentUser: createMockUser({
           permissions: createMockUserPermissions({
-            can_create_queries: true,
-            can_create_native_queries: true,
+            can_create_queries: canCreateQueries,
+            can_create_native_queries: canCreateQueries,
           }),
           can_write_any_collection: canWrite,
         }),
@@ -120,6 +122,20 @@ describe("NewItemMenu", () => {
     expect(screen.queryByText("Collection")).not.toBeInTheDocument();
     expect(screen.queryByText("Model")).not.toBeInTheDocument();
     expect(screen.queryByText("Action")).not.toBeInTheDocument();
+  });
+
+  it("offers only a dashboard to users without data permissions (metabase#22447)", async () => {
+    await setup({ canCreateQueries: false });
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Dashboard/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Question/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /SQL query/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows AI exploration when NLQ access exists but AI is not configured", async () => {

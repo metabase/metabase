@@ -110,10 +110,10 @@
   [refs]
   (into {}
         (for [[model refs] (group-by first (distinct refs))
-              :let  [items (:synced-items (remote-sync/spec model))]
-              :when items
+              :let  [synced-items (:synced-items (remote-sync/spec model))]
+              :when synced-items
               pks   (partition-all serialization/batch-size (map second refs))
-              row   (items (vec pks))]
+              row   (synced-items (vec pks))]
           [(row-ref model row) row])))
 
 (defn- dirty-items

@@ -1,9 +1,9 @@
 name: Eastwood
 
-# Eastwood is too slow for PR CI: linting every test namespace takes about an hour. So it runs weekly, and on
-# master one open Linear issue lists the findings under the commit that most likely caused each one. Each run
-# compares with the previous one, so a finding still open from an earlier week keeps its cause and first-seen
-# date, and only the new ones are traced.
+# PR CI lints the source code (backend.yml), but linting every test namespace takes about an hour, too slow for
+# PR CI. So this workflow lints both weekly, and on master one open Linear issue lists the findings under the
+# commit that most likely caused each one. Each run compares with the previous one, so a finding still open from
+# an earlier week keeps its cause and first-seen date, and only the new ones are traced.
 # A manual run on another branch lints that branch and reports nothing.
 
 on:
