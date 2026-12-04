@@ -1048,11 +1048,14 @@
           (let [{a-pk :assistant-msg-id user-ext :user-external-id}
                 (metabot-persistence/start-turn! conversation-id "internal" {:role "user" :content "hi"})
                 _ (metabot-persistence/soft-delete-messages! {:id a-pk} (mt/user->id :rasta))
-                {:keys [assistant-external-id]}
+                {:keys [assistant-external-id assistant-created-at turn-timer]}
                 (metabot-persistence/retry-turn! conversation-id "internal" user-ext)
                 rows (t2/select :model/MetabotMessage :conversation_id conversation-id)]
             (is (= [a-pk] (map :id (filter :deleted_at rows)))
                 "retry soft-deleted nothing new")
+            (is (some? assistant-created-at))
+            (is (nat-int? (metabot-persistence/turn-elapsed-ms turn-timer))
+                "retry returns a timer, as start-turn! does")
             (is (= assistant-external-id
                    (metabot-persistence/leaf-external-id conversation-id)))))))))
 
