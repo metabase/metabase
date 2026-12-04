@@ -20,6 +20,8 @@ import {
   setConfigValue,
   updateParameterOverride,
 } from "../../hooks/use-http-provider-action-draft";
+import { getEffectiveFailureWhen } from "../../utils";
+import { FailureConditionSummary } from "../HttpResponseEditor";
 
 import { ResolvedRequestSection } from "./ResolvedRequestSection";
 import { TemplateCard } from "./TemplateCard";
@@ -60,6 +62,10 @@ export function TemplateActionDefinition({
   onChange,
 }: TemplateActionDefinitionProps) {
   const { data: envs } = useListHttpRequestEnvsQuery();
+  const failureWhen = getEffectiveFailureWhen(
+    template.request.body?.type,
+    template.response.failure_when,
+  );
   const unplacedErrorMessages = Object.entries(errors).flatMap(
     ([key, message]) =>
       message !== undefined && key !== "name" && !isPlacedErrorKey(key)
@@ -117,6 +123,16 @@ export function TemplateActionDefinition({
         errorMessages={unplacedErrorMessages}
         isDetachable={detach !== undefined}
       />
+      {failureWhen.length > 0 && (
+        <TitleSection
+          label={t`Failure when`}
+          withCard={false}
+          asRegion
+          description={t`From the template, which the action can't change. A success status still fails when one of these matches.`}
+        >
+          <FailureConditionSummary conditions={failureWhen} />
+        </TitleSection>
+      )}
       {detach !== undefined && (
         <TitleSection
           label={t`Detach`}

@@ -98,6 +98,7 @@ const SLACK_PROVIDER = createMockActionProvider({
       response: {
         success_status: [200],
         error_message: "error",
+        failure_when: [{ path: "ok", equals: false }],
         result: { ok: "boolean", error: "string", ts: "string" },
       },
     }),
@@ -579,6 +580,54 @@ describe("HttpProviderActionPage", () => {
           },
         },
       });
+    });
+
+    it("shows the template's failure conditions, read-only", async () => {
+      setup();
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText("ok equals false"),
+      ).toBeInTheDocument();
+      expect(within(failureWhen).queryAllByRole("textbox")).toEqual([]);
+      expect(within(failureWhen).queryAllByRole("button")).toEqual([]);
+    });
+
+    it("shows a GraphQL body of the resolved request, read-only", async () => {
+      const query = "query { viewer { id } }";
+      setup({
+        action: FILE_TICKET,
+        resolution: (definition) => {
+          const resolved = resolve(definition);
+          return {
+            ...resolved,
+            http_action: {
+              ...resolved.http_action,
+              request: {
+                ...resolved.http_action.request,
+                body: {
+                  type: "graphql",
+                  query,
+                  variables: { title: "{{params.text}}" },
+                },
+              },
+            },
+          };
+        },
+      });
+
+      const resolved = await screen.findByRole("region", {
+        name: "Resolved request",
+      });
+      const queryEditor =
+        await within(resolved).findByLabelText("GraphQL query");
+      expect(queryEditor).toHaveValue(query);
+      expect(queryEditor).toBeDisabled();
+      expect(
+        within(resolved).getByLabelText("GraphQL variables"),
+      ).toBeDisabled();
     });
 
     it("waits for typing to stop before resolving again", async () => {

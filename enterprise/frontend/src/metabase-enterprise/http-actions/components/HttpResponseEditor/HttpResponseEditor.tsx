@@ -24,11 +24,16 @@ import {
   type HttpResultFieldDraftType,
   getErrorMessages,
 } from "../../hooks/use-http-action-draft";
-import { SHORT_INPUT_WIDTH } from "../../utils";
+import { GRAPHQL_DEFAULT_ERROR_MESSAGE, SHORT_INPUT_WIDTH } from "../../utils";
 import { HttpActionErrorList } from "../HttpActionErrorList";
 
+import { HttpFailureWhenSection } from "./HttpFailureWhenSection";
 import { HttpResponsePathPicker } from "./HttpResponsePathPicker";
-import { type PickableResponse, getPickableResponse } from "./utils";
+import {
+  type PickableResponse,
+  acceptPartialData,
+  getPickableResponse,
+} from "./utils";
 
 const MIN_STATUS = 100;
 const MAX_STATUS = 599;
@@ -46,6 +51,8 @@ const PATH_EXAMPLES = "error.message, errors[0].text, error['detail.text']";
 
 type HttpResponseEditorProps = {
   response: HttpResponseDraft;
+  /** Whether the request has a GraphQL body, whose defaults apply to what the response doesn't set. */
+  isGraphqlBody: boolean;
   /** The last test that ran, whose response a result field's path can be picked from. */
   testRun: ActionTestResult | undefined;
   isTestRunStale: boolean;
@@ -56,6 +63,7 @@ type HttpResponseEditorProps = {
 
 export function HttpResponseEditor({
   response,
+  isGraphqlBody,
   testRun,
   isTestRunStale,
   errors,
@@ -95,12 +103,18 @@ export function HttpResponseEditor({
         withCard={false}
         asRegion
         label={t`Error message`}
-        description={t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`}
+        description={
+          isGraphqlBody
+            ? t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, it's ${GRAPHQL_DEFAULT_ERROR_MESSAGE}, as for any GraphQL body.`
+            : t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`
+        }
       >
         <TextInput
           maw={SHORT_INPUT_WIDTH}
           value={response.errorMessage}
-          placeholder="error.message"
+          placeholder={
+            isGraphqlBody ? GRAPHQL_DEFAULT_ERROR_MESSAGE : "error.message"
+          }
           disabled={readOnly}
           aria-label={t`Error message path`}
           onChange={(event) =>
@@ -147,6 +161,16 @@ export function HttpResponseEditor({
           messages={getErrorMessages(errors, RESULT_KEY, { withRows: false })}
         />
       </TitleSection>
+      <HttpFailureWhenSection
+        conditions={response.failureWhen}
+        isGraphqlBody={isGraphqlBody}
+        testResponse={testResponse}
+        isTestRunStale={isTestRunStale}
+        errors={errors}
+        readOnly={readOnly}
+        onChange={(failureWhen) => onChange({ ...response, failureWhen })}
+        onAcceptPartialData={() => onChange(acceptPartialData(response))}
+      />
     </Stack>
   );
 }

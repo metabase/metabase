@@ -23,6 +23,9 @@ export type HttpRequestDraft = {
   jsonBody: string;
   formBody: HttpActionEntry[];
   textBody: string;
+  graphqlQuery: string;
+  /** The JSON text of the GraphQL variables, empty for none. */
+  graphqlVariables: string;
   timeoutMs: number | undefined;
   /** Undefined when the action doesn't say, which means it doesn't send it. */
   signIdentity: boolean | undefined;
@@ -39,10 +42,22 @@ export type HttpResultFieldDraft = {
   values: string[];
 };
 
+/** What a `failure_when` condition matches at its path: a value that isn't empty, one that equals its value, or none. */
+export type HttpFailureConditionKind = "has-value" | "equals" | "absent";
+
+export type HttpFailureConditionDraft = {
+  path: string;
+  kind: HttpFailureConditionKind;
+  /** The JSON text of the value an `equals` compares with. */
+  value: string;
+};
+
 export type HttpResponseDraft = {
   /** Empty for any 2xx. */
   successStatus: number[];
   errorMessage: string;
+  /** Undefined while the action has no conditions of its own, so a GraphQL body's default applies. */
+  failureWhen: HttpFailureConditionDraft[] | undefined;
   result: HttpResultFieldDraft[];
 };
 

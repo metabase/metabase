@@ -50,7 +50,10 @@ import {
   getUnplacedErrorMessages,
   useHttpActionDraft,
 } from "../../hooks/use-http-action-draft";
-import { HTTP_ACTION_NAME_MAX_LENGTH } from "../../utils";
+import {
+  HTTP_ACTION_NAME_MAX_LENGTH,
+  getEffectiveFailureWhen,
+} from "../../utils";
 
 import {
   HttpActionArchivedBanner,
@@ -119,9 +122,17 @@ export function HttpRequestActionPage({
   const [testState, setTestState] = useState<HttpActionTestState>({
     values: {},
   });
-  const testTarget = useMemo(
-    () => getDraftTestTarget(draft, action?.http_action),
+  // the draft as the test endpoint runs it, so a new action and unsaved changes can be tested too
+  const testDefinition = useMemo(
+    () => getHttpActionDefinition(draft, action?.http_action),
     [draft, action?.http_action],
+  );
+  const testTarget = useMemo<HttpActionTestTarget | undefined>(
+    () =>
+      testDefinition !== undefined
+        ? { action: { type: "http_action", http_action: testDefinition } }
+        : undefined,
+    [testDefinition],
   );
   const { lastRun } = testState;
 
@@ -308,6 +319,7 @@ export function HttpRequestActionPage({
           .with("response", () => (
             <HttpResponseEditor
               response={draft.response}
+              isGraphqlBody={draft.request.bodyType === "graphql"}
               testRun={lastRun?.run}
               isTestRunStale={
                 lastRun !== undefined &&
@@ -324,6 +336,10 @@ export function HttpRequestActionPage({
             <HttpActionTestPanel
               parameters={parameterItems.map(({ parameter }) => parameter)}
               target={testTarget}
+              failureWhen={getEffectiveFailureWhen(
+                testDefinition?.request.body?.type,
+                testDefinition?.response?.failure_when,
+              )}
               blocker={testBlocker}
               state={testState}
               onStateChange={setTestState}
@@ -339,15 +355,4 @@ export function HttpRequestActionPage({
       />
     </>
   );
-}
-
-/** The draft as the test endpoint runs it, so a new action and unsaved changes can be tested too. */
-function getDraftTestTarget(
-  draft: HttpActionEditorDraft,
-  stored: HttpActionDefinition | undefined,
-): HttpActionTestTarget | undefined {
-  const definition = getHttpActionDefinition(draft, stored);
-  return definition !== undefined
-    ? { action: { type: "http_action", http_action: definition } }
-    : undefined;
 }

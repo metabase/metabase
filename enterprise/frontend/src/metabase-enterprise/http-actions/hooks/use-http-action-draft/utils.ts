@@ -4,6 +4,7 @@ import _ from "underscore";
 import type {
   HttpActionBody,
   HttpActionDefinition,
+  HttpActionFailureCondition,
   HttpActionParameter,
   HttpActionRequestTemplate,
   HttpActionResponse,
@@ -24,6 +25,8 @@ import type {
   HttpActionEditorDraft,
   HttpActionEntry,
   HttpActionParameterItem,
+  HttpFailureConditionDraft,
+  HttpFailureConditionKind,
   HttpRequestDraft,
   HttpResponseDraft,
   HttpResultFieldDraft,
@@ -71,6 +74,11 @@ function getRequestDraft(
       body?.type === "json" ? JSON.stringify(body.content, null, 2) : "",
     formBody: body?.type === "form" ? getEntries(body.content) : [],
     textBody: body?.type === "text" ? body.content : "",
+    graphqlQuery: body?.type === "graphql" ? body.query : "",
+    graphqlVariables:
+      body?.type === "graphql" && body.variables !== undefined
+        ? JSON.stringify(body.variables, null, 2)
+        : "",
     timeoutMs: request?.timeout_ms,
     signIdentity: request?.sign_identity,
   };
@@ -91,10 +99,24 @@ function getResponseDraft(
   return {
     successStatus: response?.success_status ?? [],
     errorMessage: response?.error_message ?? "",
+    failureWhen: response?.failure_when?.map(getFailureConditionDraft),
     result: Object.entries(response?.result ?? {}).map(([name, field]) =>
       getResultFieldDraft(name, field),
     ),
   };
+}
+
+export function getFailureConditionDraft(
+  condition: HttpActionFailureCondition,
+): HttpFailureConditionDraft {
+  const { path } = condition;
+  if ("absent" in condition) {
+    return { path, kind: "absent", value: "" };
+  }
+  if ("equals" in condition) {
+    return { path, kind: "equals", value: JSON.stringify(condition.equals) };
+  }
+  return { path, kind: "has-value", value: "" };
 }
 
 function getResultFieldDraft(
@@ -134,16 +156,26 @@ function hasBodyContent(request: HttpRequestDraft): boolean {
     .with("json", () => request.jsonBody.trim() !== "")
     .with("form", () => request.formBody.length > 0)
     .with("text", () => request.textBody !== "")
+    .with(
+      "graphql",
+      () =>
+        request.graphqlQuery.trim() !== "" ||
+        request.graphqlVariables.trim() !== "",
+    )
     .with("none", () => false)
     .exhaustive();
 }
 
-/** The templates of `request` that can hold placeholders: its URL, query and header values, and its body. */
+/**
+ * The templates of `request` that can hold placeholders: its URL, query and header values, and its body, which for a
+ * GraphQL body is its variables, as its query is sent as written.
+ */
 function getRequestTemplates(request: HttpRequestDraft): string[] {
   const bodyTemplates = match(request.bodyType)
     .with("json", () => getJsonBodyTemplates(request.jsonBody))
     .with("form", () => request.formBody.map(({ value }) => value))
     .with("text", () => [request.textBody])
+    .with("graphql", () => getJsonBodyTemplates(request.graphqlVariables))
     .with("none", () => [])
     .exhaustive();
   return [
@@ -205,8 +237,33 @@ export function getHttpActionParameterItems(
   }));
 }
 
-export function isRequestBodyValid(request: HttpRequestDraft): boolean {
-  return request.bodyType !== "json" || parseJsonBody(request.jsonBody).isValid;
+function isRequestBodyValid(request: HttpRequestDraft): boolean {
+  return match(request.bodyType)
+    .with("json", () => parseJsonBody(request.jsonBody).isValid)
+    .with(
+      "graphql",
+      () => parseGraphqlVariables(request.graphqlVariables).isValid,
+    )
+    .otherwise(() => true);
+}
+
+type ParsedGraphqlVariables =
+  | { isValid: true; variables?: Record<string, unknown> }
+  | { isValid: false; isJson: boolean };
+
+/** The GraphQL variables in `text`: none for blank text, and not valid for text that isn't a JSON object. */
+export function parseGraphqlVariables(text: string): ParsedGraphqlVariables {
+  const parsed = parseJsonBody(text);
+  if (!parsed.isValid) {
+    return { isValid: false, isJson: false };
+  }
+  const { content } = parsed;
+  if (content === undefined) {
+    return { isValid: true };
+  }
+  return isObject(content) && !Array.isArray(content)
+    ? { isValid: true, variables: content }
+    : { isValid: false, isJson: true };
 }
 
 function getBody(request: HttpRequestDraft): HttpActionBody | undefined {
@@ -222,6 +279,19 @@ function getBody(request: HttpRequestDraft): HttpActionBody | undefined {
       content: getTemplates(request.formBody),
     }))
     .with("text", () => ({ type: "text" as const, content: request.textBody }))
+    .with("graphql", (): HttpActionBody | undefined => {
+      const parsed = parseGraphqlVariables(request.graphqlVariables);
+      if (!parsed.isValid) {
+        return undefined;
+      }
+      return {
+        type: "graphql",
+        query: request.graphqlQuery,
+        ...(parsed.variables !== undefined
+          ? { variables: parsed.variables }
+          : {}),
+      };
+    })
     .with("none", () => undefined)
     .exhaustive();
 }
@@ -235,9 +305,10 @@ function getTemplates(entries: HttpActionEntry[]): Record<string, string> {
 }
 
 /**
- * The `http_action` map that `draft` saves, or undefined while its JSON body doesn't parse. A part that means what the
- * same part of `stored` means is written as it's stored, because the map is exported to git as it's sent, and a save
- * that rewrote parts it didn't change would conflict with edits made there.
+ * The `http_action` map that `draft` saves, or undefined while its JSON body or GraphQL variables don't parse or a
+ * condition's value isn't one it can compare with. A part that means what the same part of `stored` means is written as
+ * it's stored, because the map is exported to git as it's sent, and a save that rewrote parts it didn't change would
+ * conflict with edits made there.
  */
 export function getHttpActionDefinition(
   draft: HttpActionEditorDraft,
@@ -258,13 +329,14 @@ export function getHttpActionDefinition(
 function buildHttpActionDefinition(
   draft: HttpActionEditorDraft,
 ): HttpActionDefinition | undefined {
-  if (!isRequestBodyValid(draft.request)) {
+  const failureWhen = parseFailureWhen(draft.response.failureWhen);
+  if (!isRequestBodyValid(draft.request) || !failureWhen.isValid) {
     return undefined;
   }
   const parameters = getHttpActionParameterItems(draft).map(
     ({ parameter }) => parameter,
   );
-  const response = buildResponse(draft.response);
+  const response = buildResponse(draft.response, failureWhen.failureWhen);
   return {
     ...(parameters.length > 0 ? { parameters } : {}),
     ...(draft.secrets.length > 0 ? { secrets: draft.secrets } : {}),
@@ -293,6 +365,7 @@ function buildRequest(request: HttpRequestDraft): HttpActionRequestTemplate {
 
 function buildResponse(
   response: HttpResponseDraft,
+  failureWhen: HttpActionFailureCondition[] | undefined,
 ): HttpActionResponse | undefined {
   const errorMessage = response.errorMessage.trim();
   const result = Object.fromEntries(
@@ -305,9 +378,70 @@ function buildResponse(
       ? { success_status: response.successStatus }
       : {}),
     ...(errorMessage !== "" ? { error_message: errorMessage } : {}),
+    ...(failureWhen !== undefined ? { failure_when: failureWhen } : {}),
     ...(Object.keys(result).length > 0 ? { result } : {}),
   };
   return Object.keys(definition).length > 0 ? definition : undefined;
+}
+
+/** Whether a condition of `kind` can compare with `value`: one that isn't `equals` has none, and null equals nothing. */
+export function isFailureConditionValueValid(
+  kind: HttpFailureConditionKind,
+  value: string,
+): boolean {
+  return kind !== "equals" || parseConditionValue(value) !== undefined;
+}
+
+/** The JSON value in `text` that an `equals` compares with; undefined for text that isn't JSON, or is null. */
+function parseConditionValue(text: string): { value: unknown } | undefined {
+  const parsed = parseJsonBody(text);
+  return parsed.isValid &&
+    parsed.content !== undefined &&
+    parsed.content !== null
+    ? { value: parsed.content }
+    : undefined;
+}
+
+type ParsedFailureWhen =
+  | { isValid: true; failureWhen?: HttpActionFailureCondition[] }
+  | { isValid: false };
+
+/**
+ * The `failure_when` that `conditions` save: none while the action has none of its own, and not valid while one of them
+ * has a value it can't compare with.
+ */
+function parseFailureWhen(
+  conditions: HttpFailureConditionDraft[] | undefined,
+): ParsedFailureWhen {
+  if (conditions === undefined) {
+    return { isValid: true };
+  }
+  const failureWhen = conditions.map(parseFailureCondition);
+  return failureWhen.every(
+    (condition): condition is HttpActionFailureCondition =>
+      condition !== undefined,
+  )
+    ? { isValid: true, failureWhen }
+    : { isValid: false };
+}
+
+/** The condition `draft` saves; undefined while it's an `equals` whose value it can't compare with. */
+function parseFailureCondition({
+  path,
+  kind,
+  value,
+}: HttpFailureConditionDraft): HttpActionFailureCondition | undefined {
+  const trimmedPath = path.trim();
+  return match(kind)
+    .with("has-value", () => ({ path: trimmedPath }))
+    .with("equals", () => {
+      const equals = parseConditionValue(value);
+      return equals !== undefined
+        ? { path: trimmedPath, equals: equals.value }
+        : undefined;
+    })
+    .with("absent", () => ({ path: trimmedPath, absent: true as const }))
+    .exhaustive();
 }
 
 function buildResultField({
@@ -457,9 +591,20 @@ function keepStoredResponse(
           ),
         )
       : keep(built.result, storedAsBuilt?.result, stored?.result);
+  const failureWhen = _.isEqual(built.failure_when, storedAsBuilt?.failure_when)
+    ? stored?.failure_when
+    : built.failure_when?.map(
+        (condition, index) =>
+          keep(
+            condition,
+            storedAsBuilt?.failure_when?.[index],
+            stored?.failure_when?.[index],
+          ) ?? condition,
+      );
   const kept: HttpActionResponse = {
     ...(successStatus !== undefined ? { success_status: successStatus } : {}),
     ...(errorMessage !== undefined ? { error_message: errorMessage } : {}),
+    ...(failureWhen !== undefined ? { failure_when: failureWhen } : {}),
     ...(result !== undefined ? { result } : {}),
   };
   return Object.keys(kept).length > 0 ? kept : undefined;

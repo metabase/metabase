@@ -1,12 +1,16 @@
+import type { ReactNode } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Alert, Code, Group, Icon, Stack, Text } from "metabase/ui";
-import type { ActionTestResult } from "metabase-types/api";
+import type {
+  ActionTestResult,
+  HttpActionFailureCondition,
+} from "metabase-types/api";
 
 import type { HttpActionTestOutcome } from "./types";
-import { getRefusedTestError } from "./utils";
+import { getFailedConditionMessage, getRefusedTestError } from "./utils";
 
 const BODY_MAX_HEIGHT = "30rem";
 
@@ -18,7 +22,9 @@ export function HttpActionTestOutcomeView({
   outcome,
 }: HttpActionTestOutcomeViewProps) {
   return match(outcome)
-    .with({ type: "run" }, ({ run }) => <HttpActionTestRunView run={run} />)
+    .with({ type: "run" }, ({ run, failureWhen }) => (
+      <HttpActionTestRunView run={run} failureWhen={failureWhen} />
+    ))
     .with({ type: "refused" }, ({ error }) => (
       <HttpActionTestJsonSection
         label={t`Error`}
@@ -31,11 +37,14 @@ export function HttpActionTestOutcomeView({
 
 type HttpActionTestRunViewProps = {
   run: ActionTestResult;
+  failureWhen: readonly HttpActionFailureCondition[];
 };
 
 function HttpActionTestRunView({
   run: { request, response, result, error },
+  failureWhen,
 }: HttpActionTestRunViewProps) {
+  const failedCondition = error?.["failure-condition"];
   return (
     <>
       <TitleSection
@@ -82,7 +91,13 @@ function HttpActionTestRunView({
             : t`The result fields of the response.`
         }
         content={error ?? result ?? {}}
-      />
+      >
+        {failedCondition !== undefined && (
+          <Alert color="warning" icon={<Icon name="warning" />}>
+            {getFailedConditionMessage(failedCondition, failureWhen)}
+          </Alert>
+        )}
+      </HttpActionTestJsonSection>
     </>
   );
 }
@@ -91,12 +106,14 @@ type HttpActionTestJsonSectionProps = {
   label: string;
   description: string;
   content: unknown;
+  children?: ReactNode;
 };
 
 function HttpActionTestJsonSection({
   label,
   description,
   content,
+  children,
 }: HttpActionTestJsonSectionProps) {
   return (
     <TitleSection
@@ -105,6 +122,7 @@ function HttpActionTestJsonSection({
       label={label}
       description={description}
     >
+      {children}
       <HttpActionTestCode>
         {JSON.stringify(content, null, 2)}
       </HttpActionTestCode>

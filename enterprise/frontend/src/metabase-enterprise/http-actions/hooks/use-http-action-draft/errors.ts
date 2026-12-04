@@ -4,37 +4,50 @@ import _ from "underscore";
 import type { HttpActionParameter } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { isIdentifier } from "../../utils";
+import { findKnownPlaceholder, isIdentifier, parseJsonBody } from "../../utils";
 
 import type {
   HttpActionEditorDraft,
   HttpActionEntry,
   HttpActionErrors,
+  HttpFailureConditionDraft,
+  HttpRequestDraft,
   HttpResultFieldDraft,
   SubmittedErrors,
 } from "./types";
-import { getHttpActionParameterItems, isRequestBodyValid } from "./utils";
+import {
+  getHttpActionParameterItems,
+  isFailureConditionValueValid,
+  parseGraphqlVariables,
+} from "./utils";
+
+const BODY_KEY = "http_action.request.body";
+const FAILURE_WHEN_KEY = "http_action.response.failure_when";
 
 /**
- * What keeps `draft` from being saved before anything is wrong in it: a name or URL it doesn't have yet. Undefined when
- * it has both.
+ * What keeps `draft` from being saved before anything is wrong in it: a name, URL or GraphQL query it doesn't have
+ * yet. Undefined when it has them.
  */
 export function getMissingRequiredMessage(
   draft: HttpActionEditorDraft,
 ): string | undefined {
-  return getMissingNameMessage(draft.name) ?? getMissingUrlMessage(draft);
+  return getMissingNameMessage(draft.name) ?? getMissingRequestMessage(draft);
 }
 
 export function getMissingNameMessage(name: string): string | undefined {
   return name.trim() === "" ? t`The action needs a name.` : undefined;
 }
 
-export function getMissingUrlMessage(
-  draft: HttpActionEditorDraft,
-): string | undefined {
-  return draft.request.url.trim() === ""
-    ? t`The request needs a URL.`
-    : undefined;
+/** What keeps `draft` from being sent: a URL or a GraphQL query it doesn't have yet. */
+export function getMissingRequestMessage({
+  request,
+}: HttpActionEditorDraft): string | undefined {
+  if (request.url.trim() === "") {
+    return t`The request needs a URL.`;
+  }
+  const isQueryMissing =
+    request.bodyType === "graphql" && request.graphqlQuery.trim() === "";
+  return isQueryMissing ? t`The GraphQL body needs a query.` : undefined;
 }
 
 /**
@@ -52,9 +65,7 @@ export function getHttpActionClientErrors(
   const isForm = request.bodyType === "form";
   return {
     ...getHttpActionNameErrors(draft.name),
-    ...(isRequestBodyValid(request)
-      ? {}
-      : { "http_action.request.body": t`The body isn't valid JSON.` }),
+    ...getBodyErrors(request),
     ...getEntryErrors(
       "http_action.request.query",
       request.query,
@@ -87,7 +98,63 @@ export function getHttpActionClientErrors(
       hasResultFieldValue,
     ),
     ...getResultFieldErrors(response.result),
+    ...getFailureConditionErrors(response.failureWhen ?? []),
   };
+}
+
+function getBodyErrors(request: HttpRequestDraft): HttpActionErrors {
+  if (request.bodyType === "json") {
+    return parseJsonBody(request.jsonBody).isValid
+      ? {}
+      : { [BODY_KEY]: t`The body isn't valid JSON.` };
+  }
+  if (request.bodyType !== "graphql") {
+    return {};
+  }
+  const placeholder = findKnownPlaceholder(request.graphqlQuery);
+  const variables = parseGraphqlVariables(request.graphqlVariables);
+  return {
+    ...(placeholder !== undefined
+      ? {
+          [`${BODY_KEY}.query`]: t`The query is sent as written, so it can't hold ${placeholder}. Pass values as $name through variables.`,
+        }
+      : {}),
+    ...(variables.isValid
+      ? {}
+      : {
+          [`${BODY_KEY}.variables`]: variables.isJson
+            ? t`The variables must be a JSON object.`
+            : t`The variables aren't valid JSON.`,
+        }),
+  };
+}
+
+function getFailureConditionErrors(
+  conditions: HttpFailureConditionDraft[],
+): HttpActionErrors {
+  return Object.fromEntries(
+    conditions.flatMap(({ path, kind, value }, index) => {
+      const key = `${FAILURE_WHEN_KEY}[${index}]`;
+      const pathErrors: [string, string][] =
+        path.trim() === ""
+          ? [[`${key}.path`, t`Each condition needs a path.`]]
+          : [];
+      const valueErrors: [string, string][] = isFailureConditionValueValid(
+        kind,
+        value,
+      )
+        ? []
+        : [[`${key}.equals`, getConditionValueMessage(value)]];
+      return [...pathErrors, ...valueErrors];
+    }),
+  );
+}
+
+function getConditionValueMessage(value: string): string {
+  const parsed = parseJsonBody(value);
+  return parsed.isValid && parsed.content === null
+    ? t`A condition can't equal null. Choose is missing or null instead.`
+    : t`Enter a JSON value, such as false, 0 or "failed".`;
 }
 
 export function getHttpActionNameErrors(name: string): HttpActionErrors {
@@ -212,6 +279,8 @@ const ERROR_SECTIONS: [string, (draft: HttpActionEditorDraft) => unknown][] = [
       request.jsonBody,
       request.formBody,
       request.textBody,
+      request.graphqlQuery,
+      request.graphqlVariables,
     ],
   ],
   ["http_action.request.timeout_ms", ({ request }) => request.timeoutMs],
@@ -231,6 +300,7 @@ const ERROR_SECTIONS: [string, (draft: HttpActionEditorDraft) => unknown][] = [
     "http_action.response.error_message",
     ({ response }) => response.errorMessage,
   ],
+  ["http_action.response.failure_when", ({ response }) => response.failureWhen],
   ["http_action.response.result", ({ response }) => response.result],
 ];
 

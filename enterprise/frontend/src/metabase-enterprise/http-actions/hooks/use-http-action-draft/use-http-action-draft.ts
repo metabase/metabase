@@ -6,8 +6,8 @@ import type { HttpActionDefinition } from "metabase-types/api";
 import {
   getFirstErrorMessage,
   getHttpActionClientErrors,
+  getMissingRequestMessage,
   getMissingRequiredMessage,
-  getMissingUrlMessage,
   getTestErrorMessage,
   getVisibleServerErrors,
 } from "./errors";
@@ -60,7 +60,7 @@ export function useHttpActionDraft({
   const saveBlocker =
     getMissingRequiredMessage(draft) ?? getFirstErrorMessage(clientErrors);
   const testBlocker =
-    getMissingUrlMessage(draft) ?? getTestErrorMessage(clientErrors);
+    getMissingRequestMessage(draft) ?? getTestErrorMessage(clientErrors);
 
   return {
     draft,

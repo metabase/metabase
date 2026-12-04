@@ -4,6 +4,8 @@ export type {
   HttpActionEntry,
   HttpActionErrors,
   HttpActionParameterItem,
+  HttpFailureConditionDraft,
+  HttpFailureConditionKind,
   HttpRequestDraft,
   HttpResponseDraft,
   HttpResultFieldDraft,
@@ -26,6 +28,7 @@ export {
 export {
   DEFAULT_TIMEOUT_MS,
   MAX_TIMEOUT_MS,
+  getFailureConditionDraft,
   getHttpActionDefinition,
   getHttpActionEditorDraft,
   getRequestPlaceholderNames,

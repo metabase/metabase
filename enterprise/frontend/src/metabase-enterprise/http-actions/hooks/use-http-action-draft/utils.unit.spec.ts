@@ -1,3 +1,4 @@
+import { checkNotNull } from "metabase/utils/types";
 import type { HttpActionDefinition } from "metabase-types/api";
 
 import {
@@ -106,6 +107,120 @@ describe("getHttpActionDefinition", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("sends a GraphQL query as written, and its variables only when it has some", () => {
+    const draft = getHttpActionEditorDraft("");
+    const query = "  query { viewer { id } }\n";
+    const withQuery = {
+      ...draft,
+      request: { ...draft.request, bodyType: "graphql" as const },
+    };
+
+    expect(
+      getHttpActionDefinition({
+        ...withQuery,
+        request: {
+          ...withQuery.request,
+          graphqlQuery: query,
+          graphqlVariables: '{"id": "{{params.id}}"}',
+        },
+      })?.request.body,
+    ).toEqual({
+      type: "graphql",
+      query,
+      variables: { id: "{{params.id}}" },
+    });
+    expect(
+      getHttpActionDefinition({
+        ...withQuery,
+        request: { ...withQuery.request, graphqlQuery: query },
+      })?.request.body,
+    ).toEqual({ type: "graphql", query });
+  });
+
+  it("is undefined while the GraphQL variables aren't a JSON object", () => {
+    const draft = getHttpActionEditorDraft("");
+    const withVariables = (graphqlVariables: string) => ({
+      ...draft,
+      request: {
+        ...draft.request,
+        bodyType: "graphql" as const,
+        graphqlQuery: "{ viewer { id } }",
+        graphqlVariables,
+      },
+    });
+
+    expect(getHttpActionDefinition(withVariables("{"))).toBeUndefined();
+    expect(getHttpActionDefinition(withVariables("[1]"))).toBeUndefined();
+    expect(getHttpActionDefinition(withVariables("{}"))).toBeDefined();
+  });
+
+  it("builds failure_when from rows of a path and what it matches", () => {
+    const draft = getHttpActionEditorDraft("", {
+      request: { method: "GET", url: "https://slack.com/api/auth.test" },
+      response: {
+        failure_when: [
+          { path: "error" },
+          { path: "ok", equals: false },
+          { path: "data", absent: true },
+        ],
+      },
+    });
+
+    expect(draft.response.failureWhen).toEqual([
+      { path: "error", kind: "has-value", value: "" },
+      { path: "ok", kind: "equals", value: "false" },
+      { path: "data", kind: "absent", value: "" },
+    ]);
+    expect(
+      getHttpActionDefinition({
+        ...draft,
+        response: {
+          ...draft.response,
+          failureWhen: [
+            { path: " error.code ", kind: "has-value", value: "ignored" },
+            { path: "status", kind: "equals", value: ' {"a": [1, "x"]} ' },
+          ],
+        },
+      })?.response,
+    ).toEqual({
+      failure_when: [
+        { path: "error.code" },
+        { path: "status", equals: { a: [1, "x"] } },
+      ],
+    });
+  });
+
+  it("is undefined while a condition's value isn't JSON, or is null", () => {
+    const draft = getHttpActionEditorDraft("", {
+      request: { method: "GET", url: "https://slack.com/api/auth.test" },
+    });
+    const withValue = (value: string) => ({
+      ...draft,
+      response: {
+        ...draft.response,
+        failureWhen: [{ path: "ok", kind: "equals" as const, value }],
+      },
+    });
+
+    expect(getHttpActionDefinition(withValue("fals"))).toBeUndefined();
+    expect(getHttpActionDefinition(withValue("null"))).toBeUndefined();
+    expect(getHttpActionDefinition(withValue("0"))).toBeDefined();
+  });
+
+  it("writes an empty failure_when, which replaces a GraphQL default, and none without rows", () => {
+    const draft = getHttpActionEditorDraft("", {
+      request: { method: "GET", url: "https://slack.com/api/auth.test" },
+    });
+
+    expect(draft.response.failureWhen).toBeUndefined();
+    expect(
+      getHttpActionDefinition({
+        ...draft,
+        response: { ...draft.response, failureWhen: [] },
+      })?.response,
+    ).toEqual({ failure_when: [] });
+  });
 });
 
 describe("getHttpActionDefinition with the stored definition", () => {
@@ -188,6 +303,69 @@ describe("getHttpActionDefinition with the stored definition", () => {
         stored,
       )?.response,
     ).toEqual({ result: {} });
+  });
+
+  it("keeps a failure_when, a graphql body and escaped text as stored when another field changes", () => {
+    const stored: HttpActionDefinition = {
+      request: {
+        method: "POST",
+        url: "https://api.linear.app/graphql",
+        headers: { "X-Note": "\\{{as text}}" },
+        body: {
+          type: "graphql",
+          query: "query Team($id: String!) {\n  team(id: $id) { name }\n}",
+          variables: { id: "{{params.team_id}}", note: "\\{{literal}}" },
+        },
+      },
+      response: {
+        failure_when: [
+          { equals: { code: 1 }, path: "error" },
+          { path: "data.team", absent: true },
+        ],
+        result: { name: { path: "data.team.name", type: "string" } },
+      },
+    };
+    const draft = getHttpActionEditorDraft("teamName", stored);
+
+    const definition = getHttpActionDefinition(
+      { ...draft, request: { ...draft.request, timeoutMs: 5000 } },
+      stored,
+    );
+
+    expect(definition?.request.body).toBe(stored.request.body);
+    expect(definition?.request.headers).toBe(stored.request.headers);
+    expect(definition?.response?.failure_when).toBe(
+      stored.response?.failure_when,
+    );
+    expect(definition).toEqual({
+      ...stored,
+      request: { ...stored.request, timeout_ms: 5000 },
+    });
+  });
+
+  it("keeps the failure conditions an edit doesn't change as they're stored", () => {
+    const stored: HttpActionDefinition = {
+      request: { method: "GET", url: "https://slack.com/api/auth.test" },
+      response: {
+        failure_when: [{ equals: false, path: "ok" }, { path: "error" }],
+      },
+    };
+    const draft = getHttpActionEditorDraft("authTest", stored);
+    const [first, second] = checkNotNull(draft.response.failureWhen);
+
+    const failureWhen = getHttpActionDefinition(
+      {
+        ...draft,
+        response: {
+          ...draft.response,
+          failureWhen: [first, { ...second, path: "error.code" }],
+        },
+      },
+      stored,
+    )?.response?.failure_when;
+
+    expect(failureWhen?.[0]).toBe(stored.response?.failure_when?.[0]);
+    expect(failureWhen?.[1]).toEqual({ path: "error.code" });
   });
 
   it("writes back a JSON body that isn't edited as it's stored, and parses one that is", () => {
@@ -290,6 +468,24 @@ describe("getHttpActionParameterItems", () => {
       getHttpActionParameterItems(draft).map(({ parameter }) => parameter.slug),
     ).toEqual(["value"]);
   });
+
+  it("adds no parameter for an escaped placeholder or one in a GraphQL query", () => {
+    const draft = getHttpActionEditorDraft("", {
+      request: {
+        method: "POST",
+        url: "https://api.linear.app/graphql?note=\\{{params.escaped}}",
+        body: {
+          type: "graphql",
+          query: 'query { issue(id: "{{params.in_query}}") { title } }',
+          variables: { id: "{{params.id}}", note: "\\{{params.as_text}}" },
+        },
+      },
+    });
+
+    expect(
+      getHttpActionParameterItems(draft).map(({ parameter }) => parameter.slug),
+    ).toEqual(["id"]);
+  });
 });
 
 describe("getHttpActionClientErrors", () => {
@@ -364,6 +560,81 @@ describe("getHttpActionClientErrors", () => {
       });
     },
   );
+});
+
+describe("getHttpActionClientErrors on a GraphQL body and failure conditions", () => {
+  const draft = getHttpActionEditorDraft("teamName", {
+    request: {
+      method: "POST",
+      url: "https://api.linear.app/graphql",
+      body: { type: "graphql", query: "{ viewer { id } }" },
+    },
+  });
+
+  it("refuses a query that names a placeholder, and variables that aren't a JSON object", () => {
+    expect(
+      getHttpActionClientErrors({
+        ...draft,
+        request: {
+          ...draft.request,
+          graphqlQuery: '{ issue(id: "{{ params.id }}") { title } }',
+          graphqlVariables: '"id"',
+        },
+      }),
+    ).toEqual({
+      "http_action.request.body.query":
+        "The query is sent as written, so it can't hold {{ params.id }}. Pass values as $name through variables.",
+      "http_action.request.body.variables":
+        "The variables must be a JSON object.",
+    });
+    expect(
+      getHttpActionClientErrors({
+        ...draft,
+        request: { ...draft.request, graphqlVariables: "{" },
+      }),
+    ).toEqual({
+      "http_action.request.body.variables": "The variables aren't valid JSON.",
+    });
+  });
+
+  it("asks for a query without counting it as an error", () => {
+    const blank = {
+      ...draft,
+      request: { ...draft.request, graphqlQuery: " " },
+    };
+
+    expect(getMissingRequiredMessage(blank)).toBe(
+      "The GraphQL body needs a query.",
+    );
+    expect(getHttpActionClientErrors(blank)).toEqual({});
+  });
+
+  it("refuses a condition without a path, and an equals that isn't JSON, or null", () => {
+    expect(
+      getHttpActionClientErrors({
+        ...draft,
+        response: {
+          ...draft.response,
+          failureWhen: [
+            { path: "", kind: "has-value", value: "" },
+            { path: "ok", kind: "equals", value: "fals" },
+            { path: "ok", kind: "equals", value: "null" },
+            { path: "ok", kind: "equals", value: " " },
+            { path: "ok", kind: "equals", value: "false" },
+          ],
+        },
+      }),
+    ).toEqual({
+      "http_action.response.failure_when[0].path":
+        "Each condition needs a path.",
+      "http_action.response.failure_when[1].equals":
+        'Enter a JSON value, such as false, 0 or "failed".',
+      "http_action.response.failure_when[2].equals":
+        "A condition can't equal null. Choose is missing or null instead.",
+      "http_action.response.failure_when[3].equals":
+        'Enter a JSON value, such as false, 0 or "failed".',
+    });
+  });
 });
 
 describe("getHttpActionClientErrors on rows", () => {
