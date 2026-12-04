@@ -4,11 +4,10 @@
    [buddy.sign.util :as buddy-util]
    [clojure.test :refer :all]
    [metabase-enterprise.sso.test-setup :as sso.test-setup]
+   [metabase.actions-rest.test-util :refer [thrown]]
    [metabase.driver.util :as driver.util]
    [metabase.http-request.core :as http-request]
-   [metabase.test :as mt])
-  (:import
-   (clojure.lang ExceptionInfo)))
+   [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
 
@@ -41,13 +40,6 @@
 
 (defn- claims [token]
   (jwt/unsign token secret {:alg :hs256}))
-
-(defn- sign-error [request]
-  (try
-    (http-request/sign-identity request)
-    nil
-    (catch ExceptionInfo e
-      (assoc (ex-data e) :message (ex-message e)))))
 
 (deftest claims-test
   (with-identity-setup! ["https://crm.acme.com:8443"]
@@ -135,20 +127,20 @@
   (testing "an empty allowed list gives not-configured"
     (with-identity-setup! []
       (is (=? {:status-code 400 :error-code "not-configured"}
-              (sign-error (identity-request))))))
+              (thrown #(http-request/sign-identity (identity-request)))))))
   (testing "the request URL's origin is compared with each allowed origin, as for a secret"
     (with-identity-setup! ["HTTPS://CRM.acme.com"]
       (is (string? (http-request/sign-identity (identity-request :url "https://crm.acme.com:443/x"))))
       (is (=? {:status-code 400 :error-code "not-configured"}
-              (sign-error (identity-request :url "https://crm.acme.com.evil.com/x")))))))
+              (thrown #(http-request/sign-identity (identity-request :url "https://crm.acme.com.evil.com/x"))))))))
 
 (deftest not-configured-test
   (with-identity-setup! ["https://crm.acme.com:8443"]
     (testing "without the JWT shared secret"
       (mt/with-temporary-setting-values [jwt-shared-secret nil]
         (is (=? {:status-code 400 :error-code "not-configured"}
-                (sign-error (identity-request))))))
+                (thrown #(http-request/sign-identity (identity-request)))))))
     (testing "without the sso-jwt feature"
       (mt/with-premium-features #{}
         (is (=? {:status-code 400 :error-code "not-configured"}
-                (sign-error (identity-request))))))))
+                (thrown #(http-request/sign-identity (identity-request)))))))))

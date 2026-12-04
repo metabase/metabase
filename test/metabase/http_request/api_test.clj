@@ -10,6 +10,8 @@
 
 (set! *warn-on-reflection* true)
 
+(use-fixtures :each (fn [thunk] (mt/with-premium-features #{:data-apps} (thunk))))
+
 (def ^:private secret-body
   {:name "crm_api_token" :value "token-123" :allowed_hosts ["https://api.example.com"]})
 
@@ -194,3 +196,24 @@
           (is (= "scope_not_permitted"
                  (:error (refused :crowberto {:request-options {:headers {"x-metabase-client" "data-app"}}})))))))
     (is (= "token-123" (stored-value "crm_api_token")))))
+
+(deftest routes-need-feature-test
+  (mt/with-temp [:model/HttpRequestSecret {secret-id :id} {:name          "crm_api_token"
+                                                           :value         "token-123"
+                                                           :allowed_hosts ["https://api.example.com"]}
+                 :model/HttpRequestEnv    {env-id :id}    {:name "crm_base_url" :value "https://crm.example.com"}]
+    (let [stored (fn [] [(t2/select :model/HttpRequestSecret) (t2/select :model/HttpRequestEnv)])
+          before (stored)]
+      (mt/with-premium-features #{}
+        (doseq [[method path body] (routes secret-id env-id)]
+          (testing (str method " " path)
+            (testing "is refused to an admin without the data apps feature"
+              (mt/assert-has-premium-feature-error
+               "HTTP actions"
+               (apply mt/user-http-request :crowberto method 402 path (some-> body vector))))
+            (testing "and to a non-admin as before"
+              (apply mt/user-http-request :rasta method 403 path (some-> body vector))))))
+      (testing "and nothing changes"
+        (is (= before (stored)))
+        (is (= "token-123" (stored-value "crm_api_token")))
+        (is (= {"crm_base_url" "https://crm.example.com"} (http-request/env-values ["crm_base_url"])))))))

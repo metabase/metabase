@@ -14,7 +14,7 @@
 (defn do-with-fresh-http-action-throttle!
   "Call `thunk` with a new throttle on calls of HTTP actions, so the calls of earlier tests in the JVM don't count."
   [thunk]
-  (mc/binding (actions-rest.api/http-action-throttle-handle) (actions-rest.api/new-http-action-throttle) thunk))
+  (mc/with-bindings* {(actions-rest.api/http-action-throttle-handle) (actions-rest.api/new-http-action-throttle)} thunk))
 
 (defn request-discount
   "An HTTP action modelled on the test backend's `actions/request_discount.yaml`, with a hidden parameter, and a name no

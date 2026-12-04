@@ -389,8 +389,8 @@
   (do-with-http-action!
    (request-discount) approved
    (fn [action requests]
-     (mc/binding (actions-rest.api/http-action-throttle-handle)
-       (throttle/make-throttler :user-id :attempts-threshold 2)
+     (mc/with-bindings* {(actions-rest.api/http-action-throttle-handle)
+                         (throttle/make-throttler :user-id :attempts-threshold 2)}
        (fn []
          (with-app-grant
            (let [call! #(mt/user-http-request-full-response :rasta :post % (execute-path action)

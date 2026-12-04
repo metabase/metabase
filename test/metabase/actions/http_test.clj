@@ -10,6 +10,7 @@
    [metabase.http-request.core :as http-request]
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.test-util]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
@@ -248,10 +249,52 @@
   (testing "without the data apps feature, creating an HTTP action is refused"
     (mt/with-premium-features #{}
       (create! (request-discount) 402)))
-  (let [{:keys [id]} (create! (request-discount))]
-    (testing "and so is running one"
+  (doseq [action [(request-discount) (named file-bug-report)]
+          :let   [{:keys [id]} (create! action)
+                  path         (str "action/" id)
+                  stored       #(t2/select-one :model/Action :id id)
+                  before       (stored)]]
+    (testing (str "without the feature, a stored " (:type action) " is refused")
       (mt/with-premium-features #{}
-        (mt/user-http-request :crowberto :post 402 (format "action/%d/execute" id) {:parameters {}})))))
+        (doseq [[method route & args] [[:post (str path "/execute") {:parameters {}}]
+                                       [:get "action" :type (:type action)]
+                                       [:get path]
+                                       [:put path {:name "renamed"}]
+                                       [:delete path]]]
+          (testing (str method " " route " " (pr-str args))
+            (mt/assert-has-premium-feature-error
+             "HTTP actions"
+             (apply mt/user-http-request :crowberto method 402 route args))))
+        (testing "to a non-admin as before"
+          (mt/user-http-request :rasta :get 403 path)
+          (mt/user-http-request :rasta :put 403 path {:name "mine"})
+          (mt/user-http-request :rasta :delete 403 path)))
+      (testing "and stays as it was"
+        (is (= before (stored)))))
+    (testing (str "with the feature, an admin deletes a stored " (:type action))
+      (mt/user-http-request :crowberto :delete 204 path)
+      (mt/user-http-request :crowberto :get 404 path)
+      (is (nil? (stored))))))
+
+(deftest query-action-without-feature-test
+  (testing "a query action is created, read, listed, updated and deleted without the data apps feature"
+    (mt/with-actions-enabled
+      (mt/with-premium-features #{}
+        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action"
+                                                 {:name          "Rename venue"
+                                                  :type          "query"
+                                                  :dataset_query {:database (mt/id)
+                                                                  :type     "native"
+                                                                  :native   {:query "UPDATE venues SET name = 'x' WHERE id = 1"}}})
+              path         (str "action/" id)]
+          (is (=? {:id id :type "query"} (mt/user-http-request :crowberto :get 200 path)))
+          (is (some #{id} (map :id (mt/user-http-request :crowberto :get 200 "action"))))
+          (is (=? {:name "Renamed"} (mt/user-http-request :crowberto :put 200 path {:name "Renamed"})))
+          (testing "while making it an HTTP action is refused, with or without the feature"
+            (mt/user-http-request :crowberto :put 400 path {:type "http_action"})
+            (is (= :query (t2/select-one-fn :type :model/Action :id id))))
+          (mt/user-http-request :crowberto :delete 204 path)
+          (is (not (t2/exists? :model/Action :id id))))))))
 
 (deftest admin-in-app-scope-test
   (let [action       (request-discount)
@@ -274,6 +317,18 @@
         (is (not-any? #{id} (map :id (mt/user-http-request :rasta :get 200 "action" :type "http_action"))))
         (testing "nor write it"
           (mt/user-http-request :rasta :put 403 (str "action/" id) {:name "mine"}))))))
+
+(deftest read-only-remote-sync-test
+  (testing "where remote sync keeps HTTP actions read-only, even an admin can't change or delete one"
+    (let [{:keys [id]} (create! (request-discount))
+          path         (str "action/" id)
+          stored       #(t2/select-one :model/Action :id id)
+          before       (stored)]
+      (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+        (is (false? (:can_write (mt/user-http-request :crowberto :get 200 path))))
+        (mt/user-http-request :crowberto :put 403 path {:archived true})
+        (mt/user-http-request :crowberto :delete 403 path))
+      (is (= before (stored))))))
 
 (defn- listed!
   "The ids of the actions `GET /api/action` with `params` lists to an admin."
