@@ -7,7 +7,11 @@ import { useChosenExample } from "metabase/prototypes/metrics/definition_variant
 import { V3SideBySide } from "metabase/prototypes/metrics/dimension_side_by_side/V3SideBySide";
 import { V4AlienSpaceship } from "metabase/prototypes/metrics/dimension_side_by_side/V4AlienSpaceship";
 import { V4SideBySide } from "metabase/prototypes/metrics/dimension_side_by_side/V4SideBySide";
-import { sideBySideExample } from "metabase/prototypes/metrics/dimension_side_by_side/data";
+import { V5SideBySide } from "metabase/prototypes/metrics/dimension_side_by_side/V5SideBySide";
+import {
+  sideBySideExample,
+  v5SideBySideExample,
+} from "metabase/prototypes/metrics/dimension_side_by_side/data";
 import { useParams } from "metabase/router";
 import { Flex, Paper } from "metabase/ui";
 
@@ -18,17 +22,21 @@ const BODIES = {
   "v3-side-by-side": V3SideBySide,
   "v4-side-by-side": V4SideBySide,
   "v4-alien-spaceship": V4AlienSpaceship,
+  "v5-dimensions": V5SideBySide,
 };
 
 /** The Dimensions tab as a side-by-side mapping prototype. Nothing is saved. */
 export function SideBySideDimensions({
   variant,
 }: {
-  variant: Exclude<DimensionVariant, "none">;
+  variant: Exclude<DimensionVariant, "none"> | "v5-dimensions";
 }) {
   const { cardId } = useParams<MetricPageParams>();
   const [exampleId] = useChosenExample(variant, cardId ?? "");
-  const example = sideBySideExample(exampleId);
+  const example =
+    variant === "v5-dimensions"
+      ? v5SideBySideExample(exampleId)
+      : sideBySideExample(exampleId);
   const Body = BODIES[variant];
 
   return (

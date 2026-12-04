@@ -94,7 +94,11 @@ export function DefinitionVariantBar({
       {variant !== "current" && scope != null && (
         <ExamplePicker
           key={variant}
-          variant={variant}
+          variant={
+            withDimensionVariants && variant === "v5"
+              ? "v5-dimensions"
+              : variant
+          }
           cardId={scope}
           emptyLabel={emptyLabel}
         />

@@ -172,6 +172,72 @@ export const SIDE_BY_SIDE_EXAMPLES: SideBySideExample[] = [
   },
 ];
 
+const SHARED_ACCOUNT_COLUMNS = [
+  "Segment",
+  "Company size",
+  "City",
+  "Account owner",
+  "Lifecycle stage",
+  "Signup source",
+];
+
+const SHARED_OWN_COLUMNS = [
+  "Currency",
+  "Fiscal quarter",
+  "Business unit",
+  "Cost center",
+  "Legal entity",
+  "Sales channel",
+  "Campaign",
+  "Cohort",
+  "Tier",
+  "Language",
+  "Platform",
+];
+
+/** The six terms, sharing 17 more columns: 20 dimensions matched by themselves. */
+const SIX_TERMS_MANY_DIMENSIONS: Term[] = SIX_TERMS.map((sixTerm) => {
+  const table = sixTerm.dimensions[0]?.columns[0]?.table ?? sixTerm.name;
+  const via = { fk: "Account", table: "Accounts" };
+  return {
+    ...sixTerm,
+    dimensions: [
+      ...sixTerm.dimensions,
+      ...SHARED_ACCOUNT_COLUMNS.map((name) =>
+        column(table, name, "string", via),
+      ),
+      ...SHARED_OWN_COLUMNS.map((name) => column(table, name, "string")),
+    ],
+  };
+});
+
+const TERM_COUNTS: Record<string, string> = {
+  "revenue-per-active-user": "two terms",
+  "payments-per-utilized-seat": "three terms",
+  "gross-margin-ratio": "six terms",
+};
+
+/** V5's examples: the term count in each name, and one with many dimensions. */
+export const V5_SIDE_BY_SIDE_EXAMPLES: SideBySideExample[] = [
+  ...SIDE_BY_SIDE_EXAMPLES.map((example) => ({
+    ...example,
+    name: `${example.name} (${TERM_COUNTS[example.id]})`,
+  })),
+  {
+    id: "gross-margin-ratio-many-dimensions",
+    name: "Revenue to cost ratio (six terms, many dimensions)",
+    hint: "Six components sharing twenty dimensions, to show how the two halves scroll.",
+    terms: SIX_TERMS_MANY_DIMENSIONS,
+  },
+];
+
+export const v5SideBySideExample = (id: string | undefined) =>
+  V5_SIDE_BY_SIDE_EXAMPLES.find((example) => example.id === id) ??
+  V5_SIDE_BY_SIDE_EXAMPLES.find(
+    (example) => example.id === DEFAULT_SIDE_BY_SIDE_EXAMPLE,
+  ) ??
+  V5_SIDE_BY_SIDE_EXAMPLES[0];
+
 export const DEFAULT_SIDE_BY_SIDE_EXAMPLE = "gross-margin-ratio";
 
 export const sideBySideExample = (id: string | undefined) =>
