@@ -144,10 +144,15 @@ export const actionApi = Api.injectEndpoints({
       ActionExecutionResult,
       ExecuteActionRequest
     >({
-      query: ({ id, parameters }) => ({
+      query: ({ id, parameters, requestId }) => ({
         method: "POST",
         url: `/api/action/${id}/execute`,
         body: { parameters },
+        headers:
+          requestId === undefined
+            ? undefined
+            : // eslint-disable-next-line metabase/no-literal-metabase-strings -- HTTP header name
+              { "X-Metabase-Request-Id": requestId },
       }),
     }),
     executeUnsavedAction: builder.mutation<

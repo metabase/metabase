@@ -69,10 +69,18 @@ export type {
 } from "./hooks/public/use-metabase-query";
 export type {
   ActionDefinition,
+  ActionExecuteError,
   ActionKindFromDefinition,
   ActionParametersFromDefinition,
   DefinedAction,
+  ExecuteHttpActionOptions,
+  HttpActionDefinition,
+  HttpActionParameterSchema,
+  HttpActionParameters,
+  HttpActionResult,
+  HttpActionValueSchema,
   ImplicitActionDefinition,
+  UseHttpActionResult,
 } from "./hooks/public/use-action";
 export type {
   DataAppFactory,

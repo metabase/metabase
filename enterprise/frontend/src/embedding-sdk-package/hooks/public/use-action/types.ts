@@ -93,6 +93,10 @@ export type AnyActionResult =
  * `{ message: "Other rows refer to this row…", errors: {} }`).
  * `status` is absent for transport-layer failures (offline, aborted) where
  * no HTTP response was received.
+ * `error.data.errorCode` names the failure when the backend reports one, e.g.
+ * an HTTP action's `upstream-rejected` or `upstream-timeout`, and
+ * `error.data.upstreamStatus` is the status the action's upstream answered
+ * with, when it answered.
  *
  * @category useAction
  */
@@ -101,6 +105,8 @@ export type ActionExecuteError = {
   data: {
     message?: string;
     errors?: Record<string, string>;
+    errorCode?: string;
+    upstreamStatus?: number;
   };
   isCancelled: boolean;
 };
@@ -247,6 +253,139 @@ export type UseActionResult<
   reset: () => void;
 };
 
+// ============================================================================
+// HTTP actions
+// ----------------------------------------------------------------------------
+// A data app's schema declares each HTTP action the app may run under
+// `httpActions`, and `useAction` takes that export as it is.
+// ============================================================================
+
+/**
+ * The schema of a value of an HTTP action's parameter or result field: its
+ * type, the `jsType` that types it in TypeScript, and an `enum`'s `values`.
+ *
+ * @category useAction
+ */
+export type HttpActionValueSchema = {
+  type: string;
+  jsType: "string" | "number" | "boolean" | "unknown";
+  values?: readonly string[];
+};
+
+/**
+ * The schema of an HTTP action's parameter.
+ *
+ * @category useAction
+ */
+export type HttpActionParameterSchema = HttpActionValueSchema & {
+  required?: boolean;
+};
+
+/**
+ * An HTTP action as a data app's schema declares it under `httpActions`: the
+ * saved action `entityId` names, the parameters a caller sets, and the fields
+ * of its result.
+ *
+ * @category useAction
+ */
+export type HttpActionDefinition = {
+  type: "http-action";
+  entityId: string;
+  name: string;
+  parameters: Record<string, HttpActionParameterSchema>;
+  result: Record<string, HttpActionValueSchema>;
+};
+
+type HttpActionJsTypes = {
+  string: string;
+  number: number;
+  boolean: boolean;
+  unknown: unknown;
+};
+
+/** An `enum`'s values, or the TS type of the value's `jsType`. */
+type HttpActionValue<TSchema extends HttpActionValueSchema> = TSchema extends {
+  values: readonly (infer TValue)[];
+}
+  ? TValue
+  : HttpActionJsTypes[TSchema["jsType"]];
+
+/**
+ * An HTTP action's parameters by slug: a required parameter is a required
+ * key, and any other is optional.
+ *
+ * @category useAction
+ * @notExported HttpActionValue
+ */
+export type HttpActionParameters<
+  TParameters extends Record<string, HttpActionParameterSchema>,
+> = {
+  -readonly [TKey in keyof TParameters as TParameters[TKey] extends {
+    required: true;
+  }
+    ? TKey
+    : never]: HttpActionValue<TParameters[TKey]>;
+} & {
+  -readonly [TKey in keyof TParameters as TParameters[TKey] extends {
+    required: true;
+  }
+    ? never
+    : TKey]?: HttpActionValue<TParameters[TKey]>;
+};
+
+/**
+ * An HTTP action's result by field name. A field the upstream's response
+ * doesn't have is left out.
+ *
+ * @category useAction
+ * @notExported HttpActionValue
+ */
+export type HttpActionResult<
+  TResult extends Record<string, HttpActionValueSchema>,
+> = {
+  -readonly [TKey in keyof TResult]?: HttpActionValue<TResult[TKey]>;
+};
+
+/**
+ * @category useAction
+ */
+export type ExecuteHttpActionOptions = {
+  /**
+   * The request id to send in place of the one the hook keeps, e.g. one the
+   * app stored to resubmit after a reload.
+   */
+  requestId?: string;
+};
+
+/**
+ * @interface
+ * @expand
+ * @category useAction
+ */
+export type UseHttpActionResult<TDefinition extends HttpActionDefinition> = {
+  /**
+   * Run the action with the given parameters. Resolves to its result and
+   * throws on failure, like `UseActionResult`'s `execute`.
+   *
+   * Each call sends a request id, which the action's upstream can use to
+   * tell a resubmission from a new submission. A call reuses the id of the
+   * previous call while that call runs, or after it failed, as long as the
+   * parameters are equal: a double click or a retry is the same submission.
+   * A success, other parameters or `reset()` start a new one.
+   */
+  execute: (
+    parameters: HttpActionParameters<TDefinition["parameters"]>,
+    options?: ExecuteHttpActionOptions,
+  ) => Promise<HttpActionResult<TDefinition["result"]> | null>;
+  isExecuting: boolean;
+  /** Last result, or `null` before the first call and after `reset()`. */
+  result: HttpActionResult<TDefinition["result"]> | null;
+  /** Last thrown error, normalized to the public `ActionExecuteError` shape, or `null`. */
+  error: ActionExecuteError | null;
+  /** Clear `result` and `error`, and start a new submission. */
+  reset: () => void;
+};
+
 /**
  * Marks an action as declared through `defineAction`. A data app's `useAction`
  * accepts only marked definitions, so an inline definition object is a
@@ -278,7 +417,8 @@ export interface UseAction {
 }
 
 /**
- * A data app's `useAction`: only a `defineAction(...)` definition.
+ * A data app's `useAction`: a `defineAction(...)` definition, or an HTTP
+ * action from the app's schema.
  */
 export interface UseDataAppAction {
   <TDefinition extends DefinedAction & ActionDefinition>(
@@ -287,4 +427,8 @@ export interface UseDataAppAction {
     ActionParametersFromDefinition<TDefinition>,
     ActionKindFromDefinition<TDefinition>
   >;
+
+  <TDefinition extends HttpActionDefinition>(
+    action: TDefinition | null,
+  ): UseHttpActionResult<TDefinition>;
 }
