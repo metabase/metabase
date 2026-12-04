@@ -76,7 +76,7 @@ function receive({ data, origin, source }: MessageEventInit) {
 
 function receiveToken(parent: ParentStub) {
   receive({
-    data: createTokenMessage("mbpv_a"),
+    data: createTokenMessage("mbpv_a", "light"),
     origin: PARENT_ORIGIN,
     source: asWindow(parent),
   });
@@ -128,7 +128,7 @@ describe("PermissionPreviewEmbed", () => {
     const { parent } = setup();
 
     receive({
-      data: createTokenMessage("mbpv_b"),
+      data: createTokenMessage("mbpv_b", "light"),
       origin,
       source: isFromParent ? asWindow(parent) : window,
     });

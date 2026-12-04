@@ -9,6 +9,7 @@ import {
   createReadyMessage,
   isTokenMessage,
 } from "metabase/embedding/permission-preview/messages";
+import type { ResolvedColorScheme } from "metabase/utils/color-scheme";
 
 import { PermissionPreviewEmbedContent } from "./PermissionPreviewEmbedContent";
 import { ReadOnlyToast } from "./ReadOnlyToast";
@@ -16,6 +17,7 @@ import { installPreviewFetch, setPreviewToken } from "./preview-requests";
 
 export function PermissionPreviewEmbed() {
   const [hasToken, setHasToken] = useState(false);
+  const [colorScheme, setColorScheme] = useState<ResolvedColorScheme>("light");
   const [isToastOpen, setIsToastOpen] = useState(false);
   const [missingItem, setMissingItem] = useState<string | null>(null);
   const isOpenedDirectly = window.parent === window;
@@ -32,6 +34,7 @@ export function PermissionPreviewEmbed() {
 
       if (isFromParent && isTokenMessage(event.data)) {
         setPreviewToken(event.data.token);
+        setColorScheme(event.data.colorScheme);
         setHasToken(true);
       }
     }
@@ -72,6 +75,7 @@ export function PermissionPreviewEmbed() {
     <ComponentProvider
       authConfig={{ metabaseInstanceUrl: getCurrentMetabaseInstanceUrl() }}
       allowConsoleLog={false}
+      theme={{ preset: colorScheme }}
     >
       <PermissionPreviewEmbedContent
         initialItem={getItemFromPreviewContentPath(window.location.pathname)}

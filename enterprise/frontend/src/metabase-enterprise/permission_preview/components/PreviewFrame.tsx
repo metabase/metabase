@@ -7,7 +7,7 @@ import {
   isLocationMessage,
   isReadyMessage,
 } from "metabase/embedding/permission-preview/messages";
-import { Box } from "metabase/ui";
+import { Box, useColorScheme } from "metabase/ui";
 
 interface PreviewFrameProps {
   token: string;
@@ -27,6 +27,7 @@ export function PreviewFrame({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const contentObserverRef = useRef<MutationObserver | null>(null);
   const [source] = useState(() => getPreviewContentUrl(initialItem));
+  const { resolvedColorScheme } = useColorScheme();
 
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
@@ -41,7 +42,7 @@ export function PreviewFrame({
       }
       if (isReadyMessage(event.data)) {
         frameWindow.postMessage(
-          createTokenMessage(token),
+          createTokenMessage(token, resolvedColorScheme),
           window.location.origin,
         );
       }
@@ -52,7 +53,7 @@ export function PreviewFrame({
 
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [token, onLocationChange]);
+  }, [token, resolvedColorScheme, onLocationChange]);
 
   useEffect(() => () => contentObserverRef.current?.disconnect(), []);
 

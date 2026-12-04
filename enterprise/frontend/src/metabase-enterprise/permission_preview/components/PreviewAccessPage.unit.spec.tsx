@@ -669,7 +669,7 @@ describe("PreviewAccessPage", () => {
 
       expect(postMessage).toHaveBeenCalledTimes(1);
       expect(postMessage).toHaveBeenCalledWith(
-        createTokenMessage("mbpv_token-1"),
+        createTokenMessage("mbpv_token-1", "light"),
         OWN_ORIGIN,
       );
     });
