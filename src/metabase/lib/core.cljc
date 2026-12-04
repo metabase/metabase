@@ -114,6 +114,7 @@
    [metabase.lib.schema.util]
    [metabase.lib.segment :as lib.segment]
    [metabase.lib.serialize]
+   [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.stage :as lib.stage]
    [metabase.lib.swap :as lib.swap]
    [metabase.lib.table :as lib.table]
@@ -1543,6 +1544,12 @@
   ctes
   with-source-cte
   wrap-as-cte]
+ [lib.set-operation
+  query-for-branch
+  set-operation
+  set-operation?
+  union
+  union-all]
  [lib.database
   database-id]
  [metabase.lib.dispatch

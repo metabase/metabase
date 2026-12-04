@@ -546,6 +546,18 @@
       (or (empty? ctes)
           (apply distinct? (map :cte-name ctes))))]])
 
+(mr/def ::set-operation.op
+  "SQL set operation."
+  ;; :intersect, :except can be added later
+  [:enum {:decode/normalize common/normalize-keyword} :union-all :union])
+
+(mr/def ::set-operation
+  "A composite of branch queries combined with a \"set\" operation."
+  [:map
+   {:closed true}
+   [:op       [:ref ::set-operation.op]]
+   [:branches [:sequential {:min 1} [:ref ::query]]]])
+
 (defn- normalize-query [query]
   (when-let [query (common/normalize-map query)]
     (reduce-kv (fn [query k v]
@@ -719,7 +731,8 @@
                                 [true  ::id/saved-questions-virtual-database]
                                 [false ::id/database]]]
    [:ctes {:optional true} [:ref ::ctes]]
-   [:stages   [:ref ::stages]]
+   [:stages        {:optional true} [:ref ::stages]]
+   [:set-operation {:optional true} [:ref ::set-operation]]
    [:parameters {:optional true} [:ref ::lib.schema.parameter/parameters]]
    ;;
    ;; OPTIONS
@@ -799,6 +812,9 @@
    query-map
    ;;
    ;; CONSTRAINTS
+   [:fn
+    {:error/message "A query must have exactly one of :stages or :set-operation"}
+    (fn [q] (= 1 (count (filter #(contains? q %) [:stages :set-operation]))))]
    [:ref ::lib.schema.util/unique-uuids]
    [:ref ::pivot-only-on-last-stage]
    (common/disallowed-keys

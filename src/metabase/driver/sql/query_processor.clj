@@ -2387,7 +2387,7 @@
 
 (defn- nest-single-row-aggregation?
   [driver query]
-  (and (use-stage-ctes? driver (:stages query) query)
+  (and (use-stage-ctes? driver query)
        (driver/database-supports? driver
                                   :stage-ctes/nest-single-row-aggregation
                                   (driver-api/database (driver-api/metadata-provider)))))
@@ -2499,9 +2499,14 @@
   (stages->honeysql* driver stages))
 
 (defn- all-stages
-  "Gets all the stages of a query including the join stages."
-  [stages]
-  (mapcat #(cons % (mapcat (comp all-stages :stages) (:joins %))) stages))
+  "Every stage reachable from the query-like input: its own `:stages`, each stage's joins' stages, CTE bodies' stages,
+  and set-op branches' stages."
+  [{:keys [ctes stages set-operation]}]
+  (concat (mapcat (comp all-stages :query) ctes)
+          (mapcat all-stages (:branches set-operation))
+          (mapcat (fn [stage]
+                    (cons stage (mapcat all-stages (:joins stage))))
+                  stages)))
 
 (defn- hoist-ctes
   "Moves the `WITH` clauses of nested queries, e.g. multi-stage join sources, to one `WITH` clause at the top."
@@ -2514,9 +2519,10 @@
       (and (map? hsql) (seq @ctes)) (assoc :with @ctes))))
 
 (defn- assign-cte-names
-  "Gives each stage that compiles to a CTE a unique `::cte-name`. These are the stages of a query or join from the one
-  that [[first-compiled-stage-index]] returns, except the last one."
-  [stages]
+  "Gives each stage that compiles to a CTE a unique `::cte-name`. Walks every `:stages` vector in the query —
+  top-level, inside joins, inside CTE bodies, and inside set-op branches — and tags the compiled-stage range
+  returned by [[first-compiled-stage-index]] (all stages except the last of each pipeline)."
+  [query]
   (let [n (volatile! 0)]
     (letfn [(name-stage [stage]
               (let [cte-name (str stage-cte-prefix @n)]
@@ -2528,10 +2534,10 @@
                 (-> (subvec stages 0 first-idx)
                     (into (map name-stage) (subvec stages first-idx last-idx))
                     (into (subvec stages last-idx)))))]
-      (:stages (perf/postwalk (fn [form]
-                                (cond-> form
-                                  (and (map? form) (vector? (:stages form))) (update :stages name-stages)))
-                              {:stages stages})))))
+      (perf/postwalk (fn [form]
+                       (cond-> form
+                         (and (map? form) (vector? (:stages form))) (update :stages name-stages)))
+                     query))))
 
 (defn- native-stage-has-cte?
   "Whether the raw SQL of `stage` contains `WITH`. A false positive only makes the query use subselects."
@@ -2541,30 +2547,26 @@
     (boolean (and (string? sql) (re-find #"(?i)\bwith\b" sql)))))
 
 (defn- use-stage-ctes?
-  [driver stages query]
+  [driver query]
   (when-let [db (and (driver-api/initialized?) (driver-api/database (driver-api/metadata-provider)))]
     (and (driver/database-supports? driver :stage-ctes db)
          ;; A card reference like {{#123}} is compiled into a subquery of the native query, and a native stage with a
          ;; CTE would be in the body of a stage CTE. Use subselects for both, so we never put a `WITH` inside a query.
          (not (get-in query [:middleware :card-reference?]))
-         (not-any? native-stage-has-cte? (all-stages stages)))))
+         (not-any? native-stage-has-cte? (all-stages query)))))
 
 (defn- all-user-ctes
-  "Every user CTE reachable from `stages` and `ctes`: `ctes` themselves, any `:ctes` nested inside each CTE's body,
-  and any `:ctes` attached to joins anywhere in the tree (recursively). Ordered so that dependencies precede
-  dependents — body-nested CTEs come before their containing CTE. Deduplicated by `:lib/uuid` in case the same CTE
-  is reached through more than one path."
-  [ctes stages]
+  "Every user CTE reachable from the query-like input (a query, CTE body, join, or set-op branch). Walks
+  `:ctes`, each stage's `:joins`, and set-op `:branches` recursively. Ordered deepest-first so a body-nested CTE
+  precedes its container; deduplicated by `:lib/uuid`."
+  [{:keys [ctes stages set-operation]}]
   (m/distinct-by
    :lib/uuid
-   (concat (mapcat (fn [{body :query}]
-                     (all-user-ctes (:ctes body) (:stages body)))
-                   ctes)
+   (concat (mapcat (comp all-user-ctes :query) ctes)
            ctes
+           (mapcat all-user-ctes (:branches set-operation))
            (mapcat (fn [stage]
-                     (mapcat (fn [join]
-                               (all-user-ctes (:ctes join) (:stages join)))
-                             (:joins stage)))
+                     (mapcat all-user-ctes (:joins stage)))
                    stages))))
 
 (defn- build-cte-aliases
@@ -2576,27 +2578,55 @@
                     [cte-uuid (gen cte-uuid cte-name)]))
           all-ctes)))
 
+;; HoneySQL ships `:union` and `:union-all`. `:union-distinct` reuses the same formatter — the keyword's name
+;; feeds the emitted SQL op — so we just register it.
+(sql/register-clause! :union-distinct (get @@#'sql/clause-format :union) :union-all)
+
+(defmulti set-operation-honeysql-op
+  "The HoneySQL clause keyword to emit for an MBQL `:set-operation` `:op` on this driver. Defaults to the op
+  keyword itself (HoneySQL's `:union`, `:union-all`)."
+  {:arglists '([driver op])}
+  (fn [driver _op] (driver/dispatch-on-initialized-driver driver))
+  :hierarchy #'driver/hierarchy)
+
+(defmethod set-operation-honeysql-op :default
+  [_driver op]
+  op)
+
+(defn- compile-query-like
+  "Compile a `::lib.util/query-like` (a query, a CTE body, or a set-op branch) to HoneySQL, without top-level
+  stage-CTE `:with` assembly. (For that see [[compile-top-level]].)"
+  [driver query-like]
+  (if-let [{:keys [op branches]} (:set-operation query-like)]
+    (let [branch-hsqls (mapv #(compile-query-like driver %) branches)]
+      (if (= 1 (count branch-hsqls))
+        (first branch-hsqls)
+        {(set-operation-honeysql-op driver op) branch-hsqls}))
+    (stages->honeysql* driver (:stages query-like))))
+
 (defn- compile-user-ctes
   "Compile each user CTE body once, returning HoneySQL `:with` tuples `[alias body-hsql]`."
   [driver all-ctes]
   (let [aliases (cte-aliases)]
     (mapv (fn [{cte-uuid :lib/uuid, body-query :query}]
             [(get aliases cte-uuid)
-             (stages->honeysql* driver (:stages body-query))])
+             (compile-query-like driver body-query)])
           all-ctes)))
 
-(defn- stages->honeysql
-  [driver stages query]
-  (let [all-ctes   (all-user-ctes (:ctes query) stages)
+(defn- compile-top-level
+  "Compile a top-level MBQL query to HoneySQL: compile the body via [[compile-query-like]], splice any user-CTE
+  `:with` tuples, and handle stage-CTE naming/aliasing for pipeline queries."
+  [driver query]
+  (let [all-ctes   (all-user-ctes query)
         user-ctes? (seq all-ctes)
-        can-cte?   (use-stage-ctes? driver stages query)]
+        can-cte?   (use-stage-ctes? driver query)]
     (cond
       can-cte?
-      (let [tagged (assign-cte-names stages)]
+      (let [query' (assign-cte-names query)]
         (set-cte-aliases! (if user-ctes?
-                            (build-cte-aliases all-ctes (keep ::cte-name (all-stages tagged)))
+                            (build-cte-aliases all-ctes (keep ::cte-name (all-stages query')))
                             {}))
-        (let [main-hsql   (stages->honeysql* driver tagged)
+        (let [main-hsql   (compile-query-like driver query')
               user-tuples (when user-ctes? (compile-user-ctes driver all-ctes))]
           (hoist-ctes (cond-> main-hsql
                         user-ctes? (update :with #(into (vec user-tuples) %))))))
@@ -2606,16 +2636,16 @@
                       {:driver driver, :type driver-api/qp.error-type.driver}))
 
       :else
-      (stages->honeysql* driver stages))))
+      (compile-query-like driver query))))
 
 (mu/defn mbql->honeysql :- [:or :map [:tuple [:= :inline] :map]]
   "Build the HoneySQL form we will compile to SQL and execute."
   [driver :- :keyword
    query  :- ::lib.schema/query]
   (binding [driver/*driver* driver]
+    (log/trace "Compiling MBQL query")
     (let [preprocessed (preprocess driver query)]
-      (log/trace "Compiling MBQL query")
-      (u/prog1 (stages->honeysql driver (:stages preprocessed) preprocessed)
+      (u/prog1 (compile-top-level driver preprocessed)
         (log/debug "Compiled HoneySQL form")
         (driver-api/debug> (list '🍯 <>))))))
 

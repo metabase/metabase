@@ -55,6 +55,7 @@
                  :percentile-aggregations
                  :regex
                  :right-join
+                 :set-operations/union
                  :standard-deviation-aggregations
                  :window-functions
                  :window-functions/cumulative
