@@ -89,6 +89,18 @@ describe("checksPassed", () => {
       ...overrides,
     }) as any;
 
+  it("accepts green checks with a neutral dry-run marker", () => {
+    const checks = Array.from({ length: 95 }, (_, i) =>
+      makeCheck({ name: `job-${i}` }),
+    );
+    expect(
+      checksPassed([
+        ...checks,
+        makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "neutral" }),
+      ]),
+    ).toBe(true);
+  });
+
   it("rejects a throttled commit with fewer than 95 passing checks", () => {
     const checks = [
       makeCheck({ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }),
@@ -147,26 +159,29 @@ describe("isCommitThrottled", () => {
     },
   });
 
-  it("returns throttled=true when CI Throttled check exists and Run tests was cancelled on attempt 1", async () => {
-    const github = build({
-      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
-      runs: [
-        {
-          name: "Run tests",
-          run_attempt: 1,
-          status: "completed",
-          conclusion: "cancelled",
-        },
-      ],
-    });
-    const result = await isCommitThrottled({
-      github: github as any,
-      owner: "metabase",
-      repo: "metabase",
-      ref: NEWER_1,
-    });
-    expect(result.throttled).toBe(true);
-  });
+  it.each(["cancelled", "failure"])(
+    "keeps a throttled commit blocked when attempt 1 ends in %s",
+    async (conclusion) => {
+      const github = build({
+        checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
+        runs: [
+          {
+            name: "Run tests",
+            run_attempt: 1,
+            status: "completed",
+            conclusion,
+          },
+        ],
+      });
+      const result = await isCommitThrottled({
+        github: github as any,
+        owner: "metabase",
+        repo: "metabase",
+        ref: NEWER_1,
+      });
+      expect(result.throttled).toBe(true);
+    },
+  );
 
   it("returns throttled=false when no Run tests workflow run exists and no CI Throttled check is present (e.g. expired runs)", async () => {
     const github = build({ checks: [], runs: [] });

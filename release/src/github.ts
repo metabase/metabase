@@ -163,15 +163,15 @@ export function checksPassed(checks: GithubCheck[]) {
   // because only a few checks have triggered
   const MIN_TOTAL_CHECKS = 95; // v49 has 96 checks, v50 has 99 checks
 
-  const failedChecks = checks.filter(
+  const nonThrottledChecks = checks.filter(
+    (check) => check.name !== CI_THROTTLED_CHECK_NAME,
+  );
+  const failedChecks = nonThrottledChecks.filter(
     (check) => !["success", "skipped"].includes(check.conclusion ?? ""),
   );
 
-  const pendingChecks = checks.filter(
+  const pendingChecks = nonThrottledChecks.filter(
     (check) => check.status === "in_progress",
-  );
-  const nonThrottledChecks = checks.filter(
-    (check) => check.name !== CI_THROTTLED_CHECK_NAME,
   );
   const passedChecks = nonThrottledChecks.filter(
     (check) => check.conclusion === "success",
@@ -199,7 +199,7 @@ export function checksPassed(checks: GithubCheck[]) {
 
 /**
  * True if `ref` carries a `CI Throttled` (skipped) check run and has no
- * completed non-cancelled/non-skipped `Run tests` run.
+ * completed non-cancelled/non-skipped `Run tests` rerun.
  *
  * Only blocks when `CI Throttled` is actually present so tagging older commits
  * whose workflow runs have expired past GitHub's retention window is unaffected.
@@ -231,11 +231,12 @@ export async function isCommitThrottled({
   });
 
   const runTestsRuns = (runsResponse.data.workflow_runs ?? []).filter(
-    (run: { name?: string | null }) => run.name === "Run tests",
+    (run) => run.name === "Run tests",
   );
 
   const hasRealRun = runTestsRuns.some(
-    (run: { status?: string | null; conclusion?: string | null }) =>
+    (run) =>
+      (run.run_attempt ?? 0) > 1 &&
       run.status === "completed" &&
       run.conclusion !== "cancelled" &&
       run.conclusion !== "skipped",
