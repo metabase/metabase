@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import type { StaleCollectionItem } from "metabase-enterprise/collection_cleanup/types";
+import type { StaleCollectionItem } from "metabase-enterprise/collection-cleanup/types";
 import type {
   Collection,
   CollectionId,

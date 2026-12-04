@@ -13,9 +13,9 @@ import { initializePlugin as initializeApplicationPermissions } from "./applicat
 import { initializePlugin as initializeAuditApp } from "./audit_app";
 import { initializePlugin as initializeAuth } from "./auth";
 import { initializePlugin as initializeCaching } from "./caching";
-import { initializePlugin as initializeCollectionCleanup } from "./collection_cleanup";
+import { initializePlugin as initializeCollectionCleanup } from "./collection-cleanup";
+import { initializePlugin as initializeContentVerification } from "./content-verification";
 import { initializePlugin as initializeContentTranslation } from "./content_translation";
-import { initializePlugin as initializeContentVerification } from "./content_verification";
 import { initializePlugin as initializeCustomViz } from "./custom_viz";
 import { initializePlugin as initializeDataApps } from "./data-apps";
 import { initializePlugin as initializeLibrary } from "./data-studio/library";
@@ -37,7 +37,7 @@ import { initializePlugin as initializeMonitorDependencyDiagnostics } from "./mo
 import { initializePlugin as initializeMonitorSessionManagement } from "./monitor/session-management";
 import { initializePlugin as initializeTools } from "./monitor/tools";
 import { initializePlugin as initializeMultiFactorAuth } from "./multi_factor_auth";
-import { initializePlugin as initializeOfficialCollections } from "./official_collections";
+import { initializePlugin as initializeOfficialCollections } from "./official-collections";
 import { initializePlugin as initializeRemoteSync } from "./remote_sync";
 import { initializePlugin as initializeReplacement } from "./replacement";
 import { initializePlugin as initializeResourceDownloads } from "./resource_downloads";
