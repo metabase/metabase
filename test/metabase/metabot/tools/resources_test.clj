@@ -1934,15 +1934,24 @@
 (deftest read-database-schemas-test
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table _ {:db_id db-id :schema "PUBLIC"  :name "t1" :active true}
-                   :model/Table _ {:db_id db-id :schema "PRIVATE" :name "t2" :active true}]
+                   :model/Table _ {:db_id  db-id
+                                   :schema "PUBLIC"
+                                   :name   "t1"
+                                   :active true}
+                   :model/Table _ {:db_id  db-id
+                                   :schema "PRIVATE"
+                                   :name   "t2"
+                                   :active true}
+                   :model/Table _ {:db_id  db-id
+                                   :schema nil
+                                   :name   "t3"
+                                   :active true}]
       (testing "metabase://database/{id}/schemas emits a drill-in URI per schema"
-        (let [{:keys [output]} (read-uris
-                                {:uris [(str "metabase://database/" db-id "/schemas")]})]
-          (is (str/includes? output "PUBLIC"))
-          (is (str/includes? output "PRIVATE"))
-          (is (str/includes? output (str "uri=\"metabase://database/" db-id "/schemas/PUBLIC/tables\"")))
-          (is (str/includes? output (str "uri=\"metabase://database/" db-id "/schemas/PRIVATE/tables\""))))))))
+        (let [uri   (llm-shape/metabase-uri :database db-id "schemas")
+              items (get-in (read-uris {:uris [uri]}) [:resources 0 :content :structured-output :items])]
+          (is (=? [{:name "PRIVATE", :uri (str uri "/PRIVATE/tables")}
+                   {:name "PUBLIC",  :uri (str uri "/PUBLIC/tables")}]
+                  items)))))))
 
 (deftest read-database-schema-tables-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -1969,10 +1978,17 @@
       (perms/set-database-permission! group db-id :perms/view-data :unrestricted)
       (perms/set-table-permission! group public-id :perms/create-queries :query-builder)
       (mt/with-current-user (mt/user->id :rasta)
-        (is (=? [{:content {:structured-output {:total 1, :items [{:name "PUBLIC", :uri public-uri}]}}}
-                 {:content {:structured-output {:total 1, :items [{:id public-id}]}}}
-                 {:error #"(?s)Schema \"PRIVATE\" was not found.*"}]
-                (:resources (read-uris {:uris [schemas-uri public-uri private-uri]}))))))))
+        (let [args {:uris [schemas-uri public-uri private-uri]}]
+          (tools/with-batched-entries read-resource/read-resource-tool args read-ctx nil
+            (fn [[schemas public-tables private-tables]]
+              (testing "the listing includes schemas with a readable table"
+                (is (=? {:total 1, :items [{:name "PUBLIC", :uri public-uri}]}
+                        (:structured-output schemas))))
+              (testing "drilling into a schema lists its readable tables"
+                (is (=? {:total 1, :items [{:id public-id}]}
+                        (:structured-output public-tables))))
+              (testing "a schema with no readable tables returns the missing-schema error"
+                (is (= ::read-resource/missing-schema (get-in private-tables [:error :code])))))))))))
 
 (deftest read-database-schema-tables-with-slash-in-schema-name-test
   (testing "schema names containing '/' (which Postgres/Snowflake/etc. allow) survive URI round-trip"

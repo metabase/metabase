@@ -279,7 +279,7 @@
                :text (str "Read `metabase://database/" database-id "/tables` to find active tables.")}]})
 
 (tools/defrecoverable missing-schema!
-  "Report a database schema with no active tables."
+  "Report a schema with no active tables the current user can read."
   {:payload [:map {:closed true} [:database-id :int] [:schema :string]]
    :status-code 404}
   [{:keys [database-id schema]}]
@@ -495,6 +495,13 @@
    :description  description
    :uri          (llm-shape/metabase-uri :table id)})
 
+(defn- present-schema
+  [db-id schema]
+  {:type        "schema"
+   :name        schema
+   :database_id db-id
+   :uri         (llm-shape/metabase-uri :database db-id "schemas" schema "tables")})
+
 (defn- present-card
   "Cards (questions or models) — :type on a Card is :question / :model / :metric."
   [{:keys [id name type collection_id description database_id table_id]}]
@@ -657,13 +664,7 @@
         tables  (cond-> (mi/readable (metabot.db/active-table-schema-rows db-id))
                   (shared/curated-only?) curated-tables)
         schemas (into []
-                      (comp (keep :schema)
-                            (distinct)
-                            (map (fn [schema]
-                                   {:type        "schema"
-                                    :name        schema
-                                    :database_id db-id
-                                    :uri         (llm-shape/metabase-uri :database db-id "schemas" schema "tables")})))
+                      (comp (map :schema) (distinct) (map (partial present-schema db-id)))
                       tables)]
     (list-result :database-schemas schemas query-params)))
 

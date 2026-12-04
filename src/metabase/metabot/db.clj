@@ -667,11 +667,12 @@
              {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn active-table-schema-rows
-  "The schema and permission keys of active Tables in the Database with `database-id`, ordered by schema."
+  "Return `:id`, `:db_id`, and `:schema` for active Tables with a non-null schema in `database-id`, ordered by schema."
   [database-id :- ::lib.schema.id/database]
   (t2/select [:model/Table :id :db_id :schema]
              :db_id database-id
              :active true
+             :schema [:not= nil]
              {:order-by [[:schema :asc]]}))
 
 (def ^:private quoted-identifier-chars
