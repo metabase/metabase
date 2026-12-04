@@ -46,13 +46,6 @@ beforeEach(() => {
   jest.mocked(redirect).mockClear();
 });
 
-const typeConfirmation = async (text = "reset everyone") => {
-  await userEvent.type(
-    screen.getByRole("textbox", { name: /to confirm/ }),
-    text,
-  );
-};
-
 describe("EveryoneForcePasswordResetModal", () => {
   it("says nothing about reset emails when email is set up", async () => {
     setup();
@@ -75,37 +68,18 @@ describe("EveryoneForcePasswordResetModal", () => {
     expect(fetchMock.callHistory.calls(FORCE_RESET_PATH)).toHaveLength(0);
   });
 
-  it("only allows submitting once the confirmation phrase is typed", async () => {
-    setup();
-    const submit = screen.getByRole("button", { name: "Force password reset" });
-
-    expect(submit).toBeDisabled();
-    await typeConfirmation("reset every");
-    expect(submit).toBeDisabled();
-    await typeConfirmation("one");
-    expect(submit).toBeEnabled();
-
-    await userEvent.click(submit);
-    await waitFor(() =>
-      expect(fetchMock.callHistory.calls(FORCE_RESET_PATH)).toHaveLength(1),
-    );
-  });
-
-  it("does not reset anything without the confirmation phrase", async () => {
+  it("does not ask for a typed confirmation", async () => {
     setup();
 
-    await typeConfirmation("reset nobody");
-    await userEvent.click(
+    expect(
       screen.getByRole("button", { name: "Force password reset" }),
-    );
-
-    expect(fetchMock.callHistory.calls(FORCE_RESET_PATH)).toHaveLength(0);
+    ).toBeEnabled();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
   it("forces a reset for everyone and reports the result", async () => {
     const { onClose } = setup();
 
-    await typeConfirmation();
     await userEvent.click(
       screen.getByRole("button", { name: "Force password reset" }),
     );
@@ -127,12 +101,6 @@ describe("EveryoneForcePasswordResetModal", () => {
     expect(screen.getByText(/Everyone, except you,/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("checkbox", { name: "Include me" }));
     expect(screen.getByText(/Everyone, including you,/)).toBeInTheDocument();
-    expect(
-      screen.getByRole("textbox", {
-        name: 'Type "reset everyone including me" to confirm',
-      }),
-    ).toBeInTheDocument();
-    await typeConfirmation("reset everyone including me");
     await userEvent.click(
       screen.getByRole("button", { name: "Force password reset" }),
     );
@@ -143,20 +111,5 @@ describe("EveryoneForcePasswordResetModal", () => {
     const body: unknown = JSON.parse(String(calls[0].options.body));
     expect(body).toEqual({ all: true, include_self: true });
     expect(redirect).toHaveBeenCalledWith("/auth/login");
-  });
-
-  it("asks for the longer phrase once the current user is included", async () => {
-    setup();
-    const submit = screen.getByRole("button", { name: "Force password reset" });
-
-    await typeConfirmation("reset everyone");
-    expect(submit).toBeEnabled();
-
-    await userEvent.click(screen.getByRole("checkbox", { name: "Include me" }));
-    expect(submit).toBeDisabled();
-
-    await userEvent.clear(screen.getByRole("textbox", { name: /to confirm/ }));
-    await typeConfirmation("reset everyone including me");
-    expect(submit).toBeEnabled();
   });
 });

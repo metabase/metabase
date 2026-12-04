@@ -5,10 +5,10 @@ import { useForcePasswordResetMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { useToast } from "metabase/common/hooks/use-toast";
-import { Checkbox, Stack, Text, TextInput } from "metabase/ui";
+import { useSetting } from "metabase/settings";
+import { Checkbox, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { redirect } from "metabase/utils/dom";
-import MetabaseSettings from "metabase/utils/settings";
 import type { ForcePasswordResetResponse } from "metabase-types/api";
 
 const getResultMessage = ({ users_reset }: ForcePasswordResetResponse) =>
@@ -22,7 +22,6 @@ interface ForcePasswordResetConfirmModalProps {
   title: string;
   message: string;
   children?: ReactNode;
-  isConfirmDisabled?: boolean;
   onConfirm: () => Promise<ForcePasswordResetResponse>;
   onClose: () => void;
 }
@@ -31,7 +30,6 @@ const ForcePasswordResetConfirmModal = ({
   title,
   message,
   children,
-  isConfirmDisabled = false,
   onConfirm,
   onClose,
 }: ForcePasswordResetConfirmModalProps) => {
@@ -59,7 +57,6 @@ const ForcePasswordResetConfirmModal = ({
         </Stack>
       }
       confirmButtonText={t`Force password reset`}
-      confirmButtonProps={{ disabled: isConfirmDisabled }}
       errorMessage={errorMessage}
       onClose={onClose}
       onConfirm={handleConfirm}
@@ -79,7 +76,7 @@ interface EveryoneForcePasswordResetModalProps {
 export const EveryoneForcePasswordResetModal = ({
   onClose,
 }: EveryoneForcePasswordResetModalProps) => {
-  const isEmailConfigured = MetabaseSettings.isEmailConfigured();
+  const isEmailConfigured = useSetting("email-configured?");
 
   useEffect(() => {
     if (!isEmailConfigured) {
@@ -97,13 +94,6 @@ const EveryoneForcePasswordResetConfirmModal = ({
 }: EveryoneForcePasswordResetModalProps) => {
   const [forcePasswordReset] = useForcePasswordResetMutation();
   const [includeSelf, setIncludeSelf] = useState(false);
-  const [confirmationText, setConfirmationText] = useState("");
-  // including yourself locks you out too, so it takes a phrase that says so
-  const confirmationPhrase = includeSelf
-    ? t`reset everyone including me`
-    : t`reset everyone`;
-  const isConfirmed =
-    confirmationText.trim().toLowerCase() === confirmationPhrase.toLowerCase();
 
   const handleConfirm = async () => {
     const result = await forcePasswordReset({
@@ -124,7 +114,6 @@ const EveryoneForcePasswordResetConfirmModal = ({
           ? t`Everyone, including you, will be logged out right away and their current passwords will stop working. Nobody will be able to use Metabase again until they set a new password.`
           : t`Everyone, except you, will be logged out right away and their current passwords will stop working. Nobody will be able to use Metabase again until they set a new password.`
       }
-      isConfirmDisabled={!isConfirmed}
       onConfirm={handleConfirm}
       onClose={onClose}
     >
@@ -132,12 +121,6 @@ const EveryoneForcePasswordResetConfirmModal = ({
         label={t`Include me`}
         checked={includeSelf}
         onChange={(event) => setIncludeSelf(event.currentTarget.checked)}
-      />
-      <TextInput
-        label={t`Type "${confirmationPhrase}" to confirm`}
-        value={confirmationText}
-        autoComplete="off"
-        onChange={(event) => setConfirmationText(event.currentTarget.value)}
       />
     </ForcePasswordResetConfirmModal>
   );
