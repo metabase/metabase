@@ -104,6 +104,10 @@ const config = {
     {
       ...nodeProject,
       displayName: "ci-scripts",
+      moduleNameMapper: {
+        "^@actions/expressions$":
+          "<rootDir>/node_modules/@actions/expressions/dist/index.js",
+      },
       testMatch: ["<rootDir>/.github/**/*.unit.spec.{js,jsx,ts,tsx}"],
     },
     // Specs that fail on purpose, for the test of the node:test runner, which

@@ -86,7 +86,12 @@ jobs:
     name: Summary
     needs: detect-changed-stories
     if: needs.detect-changed-stories.outputs.should_run == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: &ci-runner >-
+      ${{ case(
+        github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        github.event_name == 'pull_request', vars.RUNNER_KEY_PR_MASTER,
+        ''
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - name: Generate workflow summary
@@ -121,7 +126,7 @@ jobs:
   stress-test-loki:
     needs: detect-changed-stories
     if: needs.detect-changed-stories.outputs.should_run == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: *ci-runner
     timeout-minutes: 60
     name: Stress test Loki visual tests
     services:

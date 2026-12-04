@@ -31,7 +31,13 @@ jobs:
   shared-tests-cljs:
     needs: files-changed
     if: needs.files-changed.outputs.cljs == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: >-
+      ${{ case(
+        github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        github.event_name == 'pull_request', vars.RUNNER_KEY_PR_MASTER,
+        github.ref == 'refs/heads/master', vars.RUNNER_KEY_PUSH_MASTER,
+        vars.RUNNER_KEY_PUSH_RELEASE
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7

@@ -6,8 +6,13 @@ on:
 
 jobs:
   check-label-and-update-snapshot:
+    timeout-minutes: 60
     if: contains(github.event.pull_request.labels.*.name, 'loki-update')
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: >-
+      ${{ case(
+        startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        vars.RUNNER_KEY_PR_MASTER
+      ) || vars.DEFAULT_RUNNER_KEY }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7

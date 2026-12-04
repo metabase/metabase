@@ -33,7 +33,7 @@ jobs:
     name: Publish module data
     # The site accepts uploads only from this repository's master, so a run anywhere else would fail at the end.
     if: ${{ github.repository == 'metabase/metabase' && github.ref == 'refs/heads/master' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'push' && vars.RUNNER_KEY_PUSH_MASTER) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     env:
       SITE_URL: https://module-explorer.metabase.workers.dev

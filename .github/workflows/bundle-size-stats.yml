@@ -54,7 +54,14 @@ jobs:
   bundle-size-stats:
     needs: [uberjar-built]
     if: ${{ needs.uberjar-built.outputs.found == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: >-
+      ${{ case(
+        github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        github.event_name == 'pull_request', vars.RUNNER_KEY_PR_MASTER,
+        github.event_name == 'push' && github.ref == 'refs/heads/master', vars.RUNNER_KEY_PUSH_MASTER,
+        github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-'), vars.RUNNER_KEY_PUSH_RELEASE,
+        ''
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     env:
       HEAD_SHA: ${{ inputs.commit || github.event.workflow_run.head_sha }}

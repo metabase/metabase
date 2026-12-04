@@ -8,6 +8,7 @@ on:
 
 jobs:
   rerun-on-failure:
+    timeout-minutes: 10
     name: "Re-run '${{ github.event.workflow_run.name }}' workflow"
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     # Do not re-run scheduled workflow runs

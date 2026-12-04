@@ -5,6 +5,7 @@
  * This list is used by both jest.config.js and jest.tz.unit.conf.js
  */
 const esmPackages = [
+  "@actions[+/]expressions",
   "@metabase\\+track",
   "@modelcontextprotocol\\+ext-apps",
   "bail",

@@ -16,6 +16,8 @@ on:
         required: false
   workflow_call:
     inputs:
+      runner:
+        type: string
       commit:
         description: "Optional full-length commit SHA-1 hash"
         type: string
@@ -90,7 +92,7 @@ jobs:
     needs: [setup]
     if: ${{ needs.setup.outputs.build_editions != '[]' }}
     name: build (${{ matrix.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     strategy:
       matrix:

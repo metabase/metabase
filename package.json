@@ -161,6 +161,7 @@
     "yup": "^0.32.11"
   },
   "devDependencies": {
+    "@actions/expressions": "0.3.62",
     "@babel/cli": "^7.23.0",
     "@babel/core": "7.29.7",
     "@babel/eslint-parser": "^7.25.1",

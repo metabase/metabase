@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   check-version:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
       ee: ${{ fromJson(steps.canonical_version.outputs.result).ee }}
@@ -118,7 +118,7 @@ jobs:
           }
 
   publish-start-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     needs: [check-version]
     timeout-minutes: 5
     steps:
@@ -149,7 +149,7 @@ jobs:
 
   download-uberjar:
     needs: check-version
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -218,7 +218,7 @@ jobs:
           ./version.properties
 
   upload-to-s3:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     needs: download-uberjar
     timeout-minutes: 15
     strategy:
@@ -269,7 +269,7 @@ jobs:
         --paths "/${{ steps.version_path.outputs.result }}/*"
 
   verify-s3-download:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     needs: upload-to-s3
     timeout-minutes: 15
     strategy:
@@ -306,6 +306,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
       edition: oss
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_REPO }}
@@ -317,6 +318,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
       edition: ee
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_REPO }}-enterprise
@@ -325,7 +327,7 @@ jobs:
 
   push-tags:
     needs: [verify-s3-download, containerize-oss, containerize-ee, check-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@v7
@@ -358,7 +360,7 @@ jobs:
 
   get-extra-tags:
     needs: [ check-version ]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
       extra_tags: ${{ steps.taglist.outputs.extra_tags }}
@@ -412,7 +414,7 @@ jobs:
 
   update-docker-readme:
     needs: [add-extra-tags]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     continue-on-error: true
     timeout-minutes: 10
     strategy:
@@ -471,7 +473,7 @@ jobs:
     # Only create issues in the cloud ops repository if this release happens in https://github.com/metabase/metabase.
     if: ${{ github.repository == 'metabase/metabase' && (needs.check-version.outputs.kind == 'minor' || needs.check-version.outputs.kind == 'major') }}
     needs: [push-tags, check-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -523,7 +525,7 @@ jobs:
     needs:
       - containerize-ee
       - verify-s3-download
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/github-script@v9
@@ -547,7 +549,7 @@ jobs:
     # Only create release notes if this release happens in https://github.com/metabase/metabase.
     if: ${{ github.repository == 'metabase/metabase' && (needs.check-version.outputs.kind == 'minor' || needs.check-version.outputs.kind == 'major') }}
     needs: [add-extra-tags, check-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     env:
       AWS_S3_DOWNLOADS_BUCKET: ${{ vars.AWS_S3_DOWNLOADS_BUCKET }}
@@ -591,7 +593,7 @@ jobs:
 
   publish-version-info:
     if: ${{ needs.check-version.outputs.kind == 'minor' || needs.check-version.outputs.kind == 'major' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     needs: [push-tags, check-version]
     timeout-minutes: 15
     strategy:
@@ -650,7 +652,7 @@ jobs:
         --paths "/version-info.json" "/version-info-ee.json"
 
   publish-complete-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     needs: [add-extra-tags]
     timeout-minutes: 5
     steps:
@@ -701,7 +703,7 @@ jobs:
       - trigger-ee-extra-pr
       - publish-version-info
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

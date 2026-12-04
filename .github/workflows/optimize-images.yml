@@ -7,7 +7,12 @@ on:
 
 jobs:
   optimize-images:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 60
+    runs-on: >-
+      ${{ case(
+        startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        vars.RUNNER_KEY_PR_MASTER
+      ) || vars.DEFAULT_RUNNER_KEY }}
     if: ${{ contains(github.event.pull_request.labels.*.name,'Type:Documentation') }}
     steps:
     - name: Checkout repository

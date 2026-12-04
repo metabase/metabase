@@ -3,6 +3,9 @@ name: Loki Visual Regression Testing
 on:
   workflow_call:
     inputs:
+      runner:
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
       test-plan-artifact-id:
         description: "ID of this run's test-plan.json artifact, or '' to run the full suite."
         type: string
@@ -57,7 +60,7 @@ jobs:
       ${{ !cancelled() && needs.gate.outputs.run == 'true'
       && needs.story-selection.result != 'failure'
       && needs.story-selection.outputs.selection != 'empty' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     services:
       docker:

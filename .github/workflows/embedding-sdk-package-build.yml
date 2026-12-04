@@ -2,6 +2,9 @@ name: Embedding SDK Package Build
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        type: string
   workflow_dispatch:
 
 concurrency:
@@ -10,7 +13,7 @@ concurrency:
 
 jobs:
   build-sdk-package:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7

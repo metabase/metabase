@@ -23,7 +23,11 @@ jobs:
     if: >-
       contains(github.event.pull_request.labels.*.name, 'flaky-test-fix') &&
       (github.event.action != 'labeled' || github.event.label.name == 'flaky-test-fix')
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: &ci-runner >-
+      ${{ case(
+        startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        vars.RUNNER_KEY_PR_MASTER
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       # JSON array of spec paths, consumed by the matrix below.
@@ -86,6 +90,7 @@ jobs:
     uses: ./.github/workflows/e2e-stress-test-flake-fix.yml
     secrets: inherit
     with:
+      runner: *ci-runner
       spec: ${{ matrix.spec }}
       burn_in: ${{ needs.detect-changed-specs.outputs.burn_in }}
       qa_db: true

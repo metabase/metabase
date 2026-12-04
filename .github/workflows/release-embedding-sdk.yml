@@ -93,7 +93,7 @@ jobs:
   build-release-scripts:
     name: Build release scripts
     needs: prepare-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -116,7 +116,7 @@ jobs:
     needs:
       - build-release-scripts
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       slackMessageId: ${{ steps.send-slack-message-start.outputs.result }}
@@ -166,7 +166,7 @@ jobs:
       - publish-npm
       - tag-latest
       - git-tag
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     env:
       slackMessageId: ${{ needs.send-slack-notification-start.outputs.slackMessageId }}
@@ -216,7 +216,7 @@ jobs:
       - read-sdk-release-metadata
       - send-slack-notification-start
       - publish-npm
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     env:
       slackMessageId: ${{ needs.send-slack-notification-start.outputs.slackMessageId }}
@@ -256,7 +256,7 @@ jobs:
   read-sdk-release-metadata:
     name: Read SDK release metadata
     needs: prepare-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       sdk_version: ${{ steps.metadata.outputs.sdk_version }}
@@ -310,7 +310,7 @@ jobs:
     needs:
       - prepare-release
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     env:
       tag: embedding-sdk-${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
@@ -336,7 +336,7 @@ jobs:
     needs:
       - prepare-release
       - check-git-tag
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - name: Check out the code using the provided branch
@@ -357,7 +357,7 @@ jobs:
     needs:
       - prepare-release
       - test
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - name: Check out the code using the provided branch
@@ -396,7 +396,7 @@ jobs:
       - prepare-release
       - build-sdk
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing
@@ -443,7 +443,7 @@ jobs:
       - prepare-release
       - publish-npm
       - read-sdk-release-metadata
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     env:
       tag: embedding-sdk-${{ needs.read-sdk-release-metadata.outputs.sdk_version }}

@@ -23,7 +23,7 @@ concurrency:
 jobs:
   bump-version:
     if: ${{ github.repository == 'metabase/metabase' && github.ref == 'refs/heads/master' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

@@ -27,9 +27,8 @@ on:
         required: false
         type: string
       runner:
-        required: false
+        required: true
         type: string
-        default: ${{ vars.DEFAULT_RUNNER_KEY }}
       total_chunks: # number of chunks
         required: false
         type: number

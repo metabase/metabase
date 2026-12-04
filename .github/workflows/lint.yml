@@ -39,7 +39,13 @@ jobs:
 
   lint:
     needs: files-changed
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: &ci-runner >-
+      ${{ case(
+        github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        github.event_name == 'pull_request', vars.RUNNER_KEY_PR_MASTER,
+        github.ref == 'refs/heads/master', vars.RUNNER_KEY_PUSH_MASTER,
+        vars.RUNNER_KEY_PUSH_RELEASE
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -115,7 +121,7 @@ jobs:
   i18n:
     needs: files-changed
     if: needs.files-changed.outputs.i18n == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: *ci-runner
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -138,7 +144,7 @@ jobs:
   snowplow:
     needs: files-changed
     if: needs.files-changed.outputs.snowplow == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: *ci-runner
     timeout-minutes: 10
     steps:
       - name: Checkout

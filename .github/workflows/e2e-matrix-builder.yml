@@ -3,6 +3,9 @@ name: E2E Matrix Builder
 on:
   workflow_call:
     inputs:
+      runner:
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
       chunks:
         required: false
         type: number
@@ -55,7 +58,7 @@ jobs:
         id: matrix
         env:
           JAVA_VERSION: 25
-          DEFAULT_RUNNER: ${{ vars.DEFAULT_RUNNER_KEY }}
+          DEFAULT_RUNNER: ${{ inputs.runner }}
           E2E_MAX_JOBS: ${{ inputs.chunks }}
           E2E_SPEC_PATHS_FILE: ${{ steps.selection.outputs.paths-file }}
           E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 8 }}

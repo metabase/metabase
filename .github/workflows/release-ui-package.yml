@@ -95,7 +95,7 @@ jobs:
 
   smoke:
     needs: determine-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
@@ -163,7 +163,7 @@ jobs:
     needs: [determine-release, smoke]
     if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
     environment: ui-package-release
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing

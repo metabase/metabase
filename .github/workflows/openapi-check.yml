@@ -10,7 +10,11 @@ concurrency:
 
 jobs:
   check-openapi-specs:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: >-
+      ${{ case(
+        startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        vars.RUNNER_KEY_PR_MASTER
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     if: contains(github.event.pull_request.labels.*.name, 'openapi-self-healing')
     steps:

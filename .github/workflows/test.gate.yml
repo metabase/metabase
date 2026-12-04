@@ -26,6 +26,9 @@ on:
         type: string
         default: ''
     outputs:
+      runner:
+        description: Runner label for jobs in the calling workflow.
+        value: ${{ jobs.should-run.outputs.runner }}
       run:
         description: Whether the calling suite should run.
         value: >-
@@ -60,6 +63,14 @@ jobs:
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
+      runner: >-
+        ${{ case(
+          github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+          github.event_name == 'pull_request', vars.RUNNER_KEY_PR_MASTER,
+          github.event_name == 'push' && github.ref == 'refs/heads/master', vars.RUNNER_KEY_PUSH_MASTER,
+          github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-'), vars.RUNNER_KEY_PUSH_RELEASE,
+          ''
+        ) || vars.DEFAULT_RUNNER_KEY }}
       verdict: ${{ steps.decide.outputs.verdict }}
       filters: ${{ steps.decide.outputs.filters }}
       diff-base: ${{ steps.diff-base.outputs.sha }}

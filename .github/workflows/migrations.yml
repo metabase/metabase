@@ -30,7 +30,11 @@ jobs:
   check-migration-versions:
     needs: files-changed
     if: needs.files-changed.outputs.migrations == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: >-
+      ${{ case(
+        startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        vars.RUNNER_KEY_PR_MASTER
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

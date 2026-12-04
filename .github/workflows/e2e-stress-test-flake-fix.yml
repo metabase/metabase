@@ -46,6 +46,8 @@ on:
   # both triggers read them via the `inputs` context.
   workflow_call:
     inputs:
+      runner:
+        type: string
       spec:
         description: "Relative path of the target spec"
         type: string
@@ -140,7 +142,7 @@ jobs:
 
   stress-test-flake-fix:
     needs: [determine-test-type]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 60
     name: Stress test E2E flake fix
     env:

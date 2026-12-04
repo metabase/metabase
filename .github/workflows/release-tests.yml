@@ -30,7 +30,12 @@ jobs:
   release-type-check:
     needs: files-changed
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: &ci-runner >-
+      ${{ case(
+        github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+        github.event_name == 'pull_request', vars.RUNNER_KEY_PR_MASTER,
+        vars.RUNNER_KEY_PUSH_MASTER
+      ) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -49,7 +54,7 @@ jobs:
   release-tests-unit:
     needs: files-changed
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: *ci-runner
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +73,7 @@ jobs:
   ci-conductor-tests:
     needs: files-changed
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: *ci-runner
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -89,7 +94,7 @@ jobs:
   release-test-build:
     needs: files-changed
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: *ci-runner
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

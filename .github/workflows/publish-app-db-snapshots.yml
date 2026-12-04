@@ -29,7 +29,7 @@ defaults:
 jobs:
   publish:
     if: github.repository == 'metabase/metabase' && github.ref == 'refs/heads/master'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'push' && vars.RUNNER_KEY_PUSH_MASTER) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 60
     env:
       BRANCH_NAME: update-app-db-snapshots-${{ github.run_id }}

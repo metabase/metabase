@@ -45,6 +45,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   sync-master:
+    timeout-minutes: 20
     # ONLY run on internal metabase org forks — NEVER on the public repo or external forks
     if: github.repository_owner == 'metabase' && github.repository != 'metabase/metabase'
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
@@ -102,6 +103,7 @@ jobs:
           fi
 
   list-release-branches:
+    timeout-minutes: 15
     # ONLY run on internal metabase org forks — NEVER on the public repo or external forks
     if: github.repository_owner == 'metabase' && github.repository != 'metabase/metabase'
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
@@ -138,6 +140,7 @@ jobs:
           echo "Release branches to sync: $json"
 
   sync-release-branch:
+    timeout-minutes: 20
     needs: list-release-branches
     if: needs.list-release-branches.outputs.branches != '[]'
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}

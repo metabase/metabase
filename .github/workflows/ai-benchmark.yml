@@ -179,6 +179,12 @@ jobs:
       PR_ENV_IAM_ROLE: ${{ secrets.PR_ENV_IAM_ROLE }}
       PR_ENV_AWS_ACCOUNT_ID: ${{ secrets.PR_ENV_AWS_ACCOUNT_ID }}
     with:
+      runner: >-
+        ${{ case(
+          github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-'), vars.RUNNER_KEY_PR_RELEASE,
+          github.event_name == 'pull_request', vars.RUNNER_KEY_PR_MASTER,
+          ''
+        ) || vars.DEFAULT_RUNNER_KEY }}
       commit: ${{ needs.prepare.outputs.sha }}
 
   dispatch:

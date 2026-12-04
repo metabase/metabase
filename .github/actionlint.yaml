@@ -1,6 +1,5 @@
 self-hosted-runner:
-  # Custom runner labels that actionlint cannot know about. Everything else is
-  # selected through `vars.DEFAULT_RUNNER_KEY` and is not checked.
+  # Custom labels used by the ARM image build and the cache-warming matrix.
   labels:
     - arm-ubuntu-24-2core
     - blacksmith-2vcpu-ubuntu-2604
