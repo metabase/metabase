@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { canDownloadResults } from "metabase/common/utils/dataset";
 import { editQuestion, openEventsSidebar } from "metabase/dashboard/actions";
 import { useDashboardContext } from "metabase/dashboard/context";
+import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { transformSdkQuestion } from "metabase/embedding-sdk/lib/transform-question";
 import type {
   DashCardMenuItem,
@@ -96,7 +97,8 @@ export const DashCardMenuItems = ({
           onClick: () => onEditQuestion(question, "query"),
         });
       }
-      if (type === "product-analysis") {
+      // The SDK has no page to open an analysis on.
+      if (type === "product-analysis" && !isEmbeddingSdk()) {
         items.push({
           key: "MB_EDIT_PRODUCT_ANALYSIS",
           iconName: "pencil",

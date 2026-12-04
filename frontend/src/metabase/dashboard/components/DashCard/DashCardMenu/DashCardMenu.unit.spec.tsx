@@ -13,6 +13,7 @@ import {
 import { createMockEntitiesState } from "__support__/store";
 import { getIcon, renderWithProviders, screen } from "__support__/ui";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
+import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import { Route } from "metabase/router";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -228,6 +229,22 @@ describe("DashCardMenu", () => {
 
     const pathname = router?.location.pathname;
     expect(pathname).toBe(`/product-analysis/${TEST_CARD_PRODUCT_ANALYSIS.id}`);
+  });
+
+  it("should not display a link to the analysis page in the SDK", async () => {
+    EMBEDDING_SDK_CONFIG.isEmbeddingSdk = true;
+    try {
+      setup({ card: TEST_CARD_PRODUCT_ANALYSIS });
+
+      await userEvent.click(getIcon("ellipsis"));
+
+      expect(await screen.findByText("Download results")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Edit product analysis"),
+      ).not.toBeInTheDocument();
+    } finally {
+      EMBEDDING_SDK_CONFIG.isEmbeddingSdk = false;
+    }
   });
 
   it("should not display a link to the notebook editor if the user does not have the collection write permission (metabase#35077)", async () => {
