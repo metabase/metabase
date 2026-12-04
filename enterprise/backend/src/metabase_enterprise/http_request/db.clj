@@ -1,8 +1,8 @@
 (ns metabase-enterprise.http-request.db
   "Application database queries for the http-request module."
   (:require
-   [metabase.app-db.core :as mdb]
    [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase.app-db.core :as mdb]
    [metabase.users.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -55,3 +55,8 @@
   at once."
   [rows :- [:sequential [:or ::http-request.schema/secret ::http-request.schema/env]]]
   (t2/hydrate rows :creator))
+
+(mu/defn user-tenant-id :- [:maybe ms/PositiveInt]
+  "The id of the Tenant of the User with `user-id`, or nil."
+  [user-id :- ms/PositiveInt]
+  (t2/select-one-fn :tenant_id :model/User :id user-id))

@@ -3,11 +3,13 @@
   (:require
    [metabase.actions.actions]
    [metabase.actions.args]
+   [metabase.actions.audit]
+   [metabase.actions.db]
    [metabase.actions.error]
    [metabase.actions.events]
    [metabase.actions.execution]
    [metabase.actions.hierarchy]
-   [metabase.actions.http]
+   [metabase.actions.http-action]
    [metabase.actions.models]
    [metabase.actions.row-actions]
    [metabase.actions.scope]
@@ -42,6 +44,10 @@
   action-arg-map-schema
   normalize-action-arg-map
   validate-inputs!]
+ [metabase.actions.audit
+  with-audited-execution]
+ [metabase.actions.db
+  unarchived-http-actions]
  [metabase.actions.error
   incorrect-value-type
   violate-check-constraint
@@ -51,10 +57,10 @@
   violate-unique-constraint]
  [metabase.actions.hierarchy
   derive!]
- [metabase.actions.http
+ [metabase.actions.http-action
   check-enabled
-  http-type?
-  test-http-action!]
+  errors-summary
+  http-type?]
  [metabase.actions.execution
   execute-action!
   execute-dashcard!

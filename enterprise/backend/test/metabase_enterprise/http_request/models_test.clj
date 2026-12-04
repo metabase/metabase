@@ -1,11 +1,11 @@
-(ns metabase.http-request.models-test
+(ns metabase-enterprise.http-request.models-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.http-request.core :as http-request]
+   [metabase-enterprise.http-request.models.env :as env]
+   [metabase-enterprise.http-request.models.secret :as secret]
    [metabase.app-db.core :as mdb]
    [metabase.events.test-util :as events.tu]
-   [metabase.http-request.core :as http-request]
-   [metabase.http-request.models.env :as env]
-   [metabase.http-request.models.secret :as secret]
    [metabase.test :as mt]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]

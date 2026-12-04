@@ -1,13 +1,13 @@
-(ns ^:synchronized metabase.actions.http-test
+(ns ^:synchronized metabase-enterprise.http-actions.http-action-test
   (:require
    [clojure.test :refer :all]
-   [metabase.actions-rest.test-util :refer [create! request-discount thrown]]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.test-util :refer [create! request-discount thrown]]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
-   [metabase.actions.http :as actions.http]
    [metabase.actions.models :as actions.models]
    [metabase.collections.models.collection :as collection]
    [metabase.events.test-util :as events.tu]
-   [metabase.http-request.core :as http-request]
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.remote-sync.core :as remote-sync]
@@ -82,7 +82,7 @@
              :required false}
             {:id "at" :slug "at" :name "When" :type :date/single :target [:variable [:template-tag "at"]]
              :required true}]
-           (actions.http/computed-parameters
+           (http-actions.impl/computed-parameters
             {:parameters [{:slug "flag" :type "boolean"}
                           {:slug "day" :type "date"}
                           {:slug "fixed" :type "string" :hidden true :default "x"}
@@ -275,6 +275,37 @@
       (mt/user-http-request :crowberto :delete 204 path)
       (mt/user-http-request :crowberto :get 404 path)
       (is (nil? (stored))))))
+
+(deftest hooks-without-feature-test
+  (let [{:keys [id]} (create! (request-discount))
+        stored       #(t2/select-one :model/Action :id id)
+        before       (stored)
+        new-action   #(update (request-discount) :type keyword)
+        unchecked    (assoc-in (:http_action (request-discount)) [:request :headers :X-Key] "{{secrets.undeclared}}")]
+    (mt/with-premium-features #{}
+      (testing "without the data apps feature, the write functions refuse to create or update an HTTP action"
+        (is (=? {:status-code 402} (thrown #(actions.models/create-actions! [(new-action)]))))
+        (is (=? {:status-code 402}
+                (thrown #(actions.models/update-actions!
+                          [{:id id :http_action (assoc-in (:http_action (new-action)) [:request :method] "PUT")}]))))
+        (is (= before (stored))))
+      (testing "an import creates and updates one without checking it"
+        (let [[{imported-id :id}] (actions.models/create-actions! [(assoc (new-action) :http_action unchecked)]
+                                                                  {:writer :import})]
+          (is (= unchecked (t2/select-one-fn :http_action :model/Action :id imported-id))))
+        (actions.models/update-actions! [{:id id :http_action unchecked}] {:writer :import})
+        (is (= unchecked (:http_action (stored)))))
+      (testing "an HTTP action has no parameters, as nothing computes them"
+        (is (= [] (:parameters (actions/select-action :id id)))))
+      (testing "running one is refused, whatever the grant"
+        (is (=? {:status-code 402}
+                (thrown #(mt/with-test-user :crowberto
+                           (actions/execute-action! (actions/select-action :id id) {} {:http-grant :admin-test}))))))
+      (testing "the list of actions leaves HTTP actions out, and asking for them by type is refused"
+        (is (not-any? (comp #{id} :id) (mt/user-http-request :crowberto :get 200 "action")))
+        (mt/assert-has-premium-feature-error
+         "HTTP actions"
+         (mt/user-http-request :crowberto :get 402 "action" :type "http_action"))))))
 
 (deftest query-action-without-feature-test
   (testing "a query action is created, read, listed, updated and deleted without the data apps feature"

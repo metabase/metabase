@@ -1,17 +1,18 @@
-(ns metabase.actions.http-execute-test
+(ns metabase-enterprise.http-actions.execute-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.actions-rest.api :as actions-rest.api]
-   [metabase.actions-rest.test-util
+   [metabase-enterprise.http-actions.api :as http-actions.api]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.test-util
     :refer [app-grant approved create! do-with-http-action! execute! json-response request-discount thrown]]
+   [metabase-enterprise.http-request.core :as http-request]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.core :as actions]
-   [metabase.actions.http :as actions.http]
    [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]
-   [metabase.http-request.core :as http-request]
-   [metabase.http-request.schema :as http-request.schema]
    [metabase.request.core :as request]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -184,10 +185,14 @@
     (do-with-http-action!
      (request-discount) approved
      (fn [action requests]
-       (doseq [[desc hidden] [["a default that breaks its own limits"
-                               {:slug "source" :type "string" :hidden true :default "metabase" :max_length 3}]
-                              ["a required one without a default"
-                               {:slug "source" :type "string" :hidden true :required true}]]]
+       (doseq [[desc hidden admin-message]
+               [["a default that breaks its own limits"
+                 {:slug "source" :type "string" :hidden true :default "metabase" :max_length 3}
+                 #".*source.*"]
+                ;; the definition check finds it, as it would have refused to save it
+                ["a required one without a default"
+                 {:slug "source" :type "string" :hidden true :required true}
+                 #".*http_action\.parameters\[4\].*"]]]
          (testing desc
            (let [action (assoc-in action [:http_action :parameters 4] hidden)]
              (testing "a viewer gets a message that names nothing"
@@ -195,7 +200,7 @@
                  (is (=? {:status-code 400 :error-code "not-configured"} error))
                  (is (not (str/includes? (:message error) "source")))))
              (testing "an admin gets the parameter"
-               (is (=? {:status-code 400 :error-code "not-configured" :message #".*source.*"}
+               (is (=? {:status-code 400 :error-code "not-configured" :message admin-message}
                        (thrown #(execute! :crowberto action {"deal_id" 5 "discount_pct" 10} app-grant))))))))
        (is (empty? @requests))))))
 
@@ -251,15 +256,15 @@
 (deftest ^:parallel request-id-test
   (let [client (str (random-uuid))]
     (testing "one user and one client UUID give one id, a name-based UUID"
-      (is (= (actions.http/request-id 1 client) (actions.http/request-id 1 client)))
-      (is (= 3 (.version ^java.util.UUID (parse-uuid (actions.http/request-id 1 client))))))
+      (is (= (http-actions.impl/request-id 1 client) (http-actions.impl/request-id 1 client)))
+      (is (= 3 (.version ^java.util.UUID (parse-uuid (http-actions.impl/request-id 1 client))))))
     (testing "another user gets another id"
-      (is (not= (actions.http/request-id 1 client) (actions.http/request-id 2 client))))
+      (is (not= (http-actions.impl/request-id 1 client) (http-actions.impl/request-id 2 client))))
     (testing "a header that isn't a canonical UUID, or none, gives a fresh id"
       (doseq [header ["not-a-uuid" "" nil "1-2-3-4-5" (str client "0")]]
-        (is (not= (actions.http/request-id 1 header) (actions.http/request-id 1 header)))))
+        (is (not= (http-actions.impl/request-id 1 header) (http-actions.impl/request-id 1 header)))))
     (testing "the id isn't the client's UUID itself"
-      (is (not= client (actions.http/request-id 1 client))))))
+      (is (not= client (http-actions.impl/request-id 1 client))))))
 
 (deftest double-submit-same-key-test
   (do-with-http-action!
@@ -275,7 +280,7 @@
          (is (= [{:request_id "req-1" :status "approved"} {:request_id "req-1" :status "approved"}] results))
          (let [keys-sent (map #(get-in % [:headers "x-idempotency-key"]) @requests)]
            (is (= 2 (count keys-sent)))
-           (is (apply = (actions.http/request-id (mt/user->id :rasta) client) keys-sent)))
+           (is (apply = (http-actions.impl/request-id (mt/user->id :rasta) client) keys-sent)))
          (testing "a call without the header gets a key of its own"
            (mt/user-http-request :rasta :post 200 (execute-path action) {:parameters {"deal_id" 5 "discount_pct" 10}})
            (is (not= (get-in (first @requests) [:headers "x-idempotency-key"])
@@ -389,7 +394,7 @@
   (do-with-http-action!
    (request-discount) approved
    (fn [action requests]
-     (mc/with-bindings* {(actions-rest.api/http-action-throttle-handle)
+     (mc/with-bindings* {(http-actions.api/http-action-throttle-handle)
                          (throttle/make-throttler :user-id :attempts-threshold 2)}
        (fn []
          (with-app-grant
@@ -453,3 +458,23 @@
                                                   :http_action_provider {:template "github/create_issue"}})]
           (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/create_issue.*"}
                   (thrown #(execute! :crowberto (actions/select-action :id id) {} app-grant)))))))))
+
+(deftest unchecked-import-not-configured-test
+  (testing "an HTTP action that an import without the data apps feature stored unchecked is not configured"
+    (do-with-http-action!
+     (request-discount) approved
+     (fn [action requests]
+       (let [entity   (-> (request-discount)
+                          (assoc-in [:http_action :request :url]
+                                    "http://{{params.host}}/api/v2/deals/{{params.deal_id}}/discounts")
+                          (update-in [:http_action :parameters] conj {:slug "host" :type "string" :required true})
+                          (assoc :entity_id (u/generate-nano-id) :serdes/meta [{:model "Action"}]))
+             imported (mt/with-premium-features #{}
+                        (first (serialization/load :model/Action [entity])))]
+         (is (=? {:status-code 400 :error-code "not-configured" :message #".*http_action\.request\.url.*"}
+                 (thrown #(execute! :crowberto (actions/select-action :id (:id imported))
+                                    {"deal_id" 5 "discount_pct" 10 "host" "127.0.0.1"} app-grant))))
+         (is (empty? @requests))
+         (testing "while a valid one still runs"
+           (is (= {:request_id "req-1" :status "approved"}
+                  (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)))))))))

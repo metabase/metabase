@@ -1,7 +1,7 @@
-(ns metabase.http-request.path-test
+(ns metabase-enterprise.http-request.path-test
   (:require
    [clojure.test :refer :all]
-   [metabase.http-request.path :as path]
+   [metabase-enterprise.http-request.path :as path]
    [metabase.util.malli.registry :as mr]))
 
 (deftest ^:parallel parse-path-test

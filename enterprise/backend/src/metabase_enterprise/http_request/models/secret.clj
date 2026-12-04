@@ -2,10 +2,10 @@
   "The HttpRequestSecret model: a named secret that HTTP requests send only to its allowed hosts. Its value is
   write-only: only [[metabase-enterprise.http-request.core/secret-values]] reads it."
   (:require
-   [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.app-db.core :as app-db]
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as app-db]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]

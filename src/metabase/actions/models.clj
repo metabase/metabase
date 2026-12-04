@@ -6,7 +6,7 @@
    [metabase.actions.collection-items :as actions.collection-items]
    [metabase.actions.db :as actions.db]
    [metabase.actions.dependencies :as actions.dependencies]
-   [metabase.actions.http :as actions.http]
+   [metabase.actions.http-action :as actions.http-action]
    [metabase.actions.schema :as actions.schema]
    [metabase.actions.serialization :as actions.serialization]
    [metabase.api.common :as api]
@@ -140,7 +140,7 @@
 (defn- check-collection-content
   "Throws unless `action` may go in `collection`, the row of its Collection, nil for none: an HTTP action goes in none."
   [action collection]
-  (when (and (actions.http/http-type? action) (some? (:collection_id action)))
+  (when (and (actions.http-action/http-type? action) (some? (:collection_id action)))
     (let [msg (tru "An HTTP action isn''t in a collection.")]
       (throw (ex-info msg {:status-code 400 :errors {:collection_id msg}}))))
   (when collection
@@ -260,7 +260,7 @@
         actions-root (delay (and (collection/can-write-collection-or-root? nil {:root-namespace collection/data-actions-ns})
                                  (not (remote-sync/current-worktree-read-only?))))]
     (fn [{model-id :model_id, own-collection-id :collection_id, :as action}]
-      (if (actions.http/http-type? action)
+      (if (actions.http-action/http-type? action)
         (not (remote-sync/current-worktree-read-only?))
         (let [{:keys [models collections writable]} @loaded
               collection-id (if model-id
@@ -303,7 +303,7 @@
     (for [action actions]
       (when action
         (let [readable? (cond
-                          (actions.http/http-type? action) (mi/superuser?)
+                          (actions.http-action/http-type? action) (mi/superuser?)
                           (model-less-root? action)        @root-readable
                           :else                            (contains? readable (:collection_id action)))]
           (vary-meta action assoc :can_read (boolean readable?)))))))
@@ -328,7 +328,7 @@
     (for [action actions]
       (when action
         (let [writable? (cond
-                          (actions.http/http-type? action) @read-write?
+                          (actions.http-action/http-type? action) @read-write?
                           (model-less-root? action)        @root-writable
                           :else                            (contains? writable (:collection_id action)))]
           (assoc action :can_write (boolean (and superuser? writable?))))))))
@@ -426,7 +426,7 @@
   (let [{:keys [query implicit]} (group-by :type actions)
         query-actions            (normalize-query-actions query)
         implicit-actions         (normalize-implicit-actions implicit)]
-    (sort-by :updated_at (concat query-actions implicit-actions (filter actions.http/http-type? actions)))))
+    (sort-by :updated_at (concat query-actions implicit-actions (filter actions.http-action/http-type? actions)))))
 
 (defn- select-actions-without-implicit-params
   "Select Actions and fill in sub type information. Don't use this if you need implicit parameters
@@ -607,7 +607,7 @@
   [actions]
   (for [action actions]
     (case (keyword (:type action))
-      :http_action          (assoc action :parameters (actions.http/computed-parameters (:http_action action)))
+      :http_action          (assoc action :parameters (actions.http-action/computed-parameters (:http_action action)))
       :http_action_provider (assoc action :parameters [])
       action)))
 
@@ -685,7 +685,7 @@
   [_model _k dashcards]
   (let [actions-by-id
         (when-let [action-ids (seq (keep :action_id dashcards))]
-          (as-> (remove actions.http/http-type? (select-actions-for-ids action-ids)) actions
+          (as-> (remove actions.http-action/http-type? (select-actions-for-ids action-ids)) actions
             (map-assoc-database-enable-actions actions)
             (t2/hydrate actions :can_write)
             (m/index-by :id actions)))]
@@ -844,17 +844,19 @@
           (throw (ex-info msg {:status-code 400 :errors {:name msg}})))))))
 
 (defn- check-action-creates
-  "Throw unless every one of `rows`, new Actions with the model `cards` and `collections` they read, satisfies these rules:
+  "Throw unless every one of `rows`, new Actions with the model `cards` and `collections` they read, written by
+  `writer`, satisfies these rules:
 
-  - an HTTP action passes [[actions.http/validate!]], and no other HTTP action has its name, ignoring case
+  - an HTTP action passes [[actions.http-action/validate!]], which an import without the data apps feature skips,
+    and no other HTTP action has its name, ignoring case
   - another type of action has no HTTP definition
   - an implicit Action of a model has a model Card that can hold implicit Actions
   - it fits the Collection it is in
   - an Action in a data app Collection is one a data app may hold"
-  [rows cards collections]
-  (let [{http-actions true other-actions false} (group-by actions.http/http-type? rows)]
+  [rows cards collections writer]
+  (let [{http-actions true other-actions false} (group-by actions.http-action/http-type? rows)]
     (run! check-no-http-definition other-actions)
-    (run! actions.http/validate! http-actions)
+    (run! #(actions.http-action/validate! % (= :import writer)) http-actions)
     (check-http-action-names http-actions))
   (doseq [{model-id :model_id, :as row} rows
           :let                          [collection (collection-of collections row)]]
@@ -881,7 +883,7 @@
   (let [cards       (placements-of batch)
         rows        (mapv #(cond-> % (:model_id %) (set-model-collection (get cards (:model_id %)))) batch)
         collections (collections-of rows)]
-    (check-action-creates rows cards collections)
+    (check-action-creates rows cards collections writer)
     (insert-actions! rows writer)))
 
 (mu/defn create-actions! :- [:sequential (ms/InstanceOf :model/Action)]
@@ -1006,36 +1008,36 @@
 (defn- check-http-type-unchanged
   "Throws a 400 when the update in `context` turns an HTTP action into another type of action, or the other way round."
   [{:keys [action stored-type]}]
-  (when (not= (actions.http/http-type? stored-type) (actions.http/http-type? action))
+  (when (not= (actions.http-action/http-type? stored-type) (actions.http-action/http-type? action))
     (let [msg (tru "An HTTP action can''t become another type of action, nor another type of action an HTTP action.")]
       (throw (ex-info msg {:status-code 400 :errors {:type msg}})))))
 
 (defn- check-http-updates
-  "Throw unless every one of `contexts`, updates of stored Actions, keeps an HTTP action one and another type of action
-  not one, gives another type of action no HTTP definition, and leaves an HTTP action that passes
-  [[actions.http/validate!]] when it changes a column that reads, with a name no other HTTP action has, ignoring case,
-  when it sets the name or type. An archive or a restore changes none of those columns, so it succeeds for a stored
-  definition that a later rule refuses."
-  [contexts]
+  "Throw unless every one of `contexts`, updates of stored Actions written by `writer`, keeps an HTTP action one and
+  another type of action not one, gives another type of action no HTTP definition, and leaves an HTTP action that
+  passes [[actions.http-action/validate!]], which an import without the data apps feature skips, when it changes a
+  column that reads, with a name no other HTTP action has, ignoring case, when it sets the name or type. An archive or
+  a restore changes none of those columns, so it succeeds for a stored definition that a later rule refuses."
+  [contexts writer]
   (run! check-http-type-unchanged contexts)
-  (let [{http-contexts true other-contexts false} (group-by (comp actions.http/http-type? :action) contexts)
+  (let [{http-contexts true other-contexts false} (group-by (comp actions.http-action/http-type? :action) contexts)
         changing (fn [columns] (filter #(some (partial contains? (:changes %)) columns) http-contexts))]
     (run! (comp check-no-http-definition :changes) other-contexts)
-    (run! (comp actions.http/validate! :action) (changing actions.http/checked-columns))
+    (run! #(actions.http-action/validate! (:action %) (= :import writer)) (changing actions.http-action/checked-columns))
     (check-http-action-names (mapv :action (changing [:name :type])))))
 
 (defn- check-action-updates
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has
   `:writer :cascade`:
 
-  - an HTTP action stays one, passes [[actions.http/validate!]] when a column that reads changes, and keeps a name
-    no other HTTP action has; another type of action gets no HTTP definition
+  - an HTTP action stays one, passes [[actions.http-action/validate!]] when a column that reads changes, and keeps a
+    name no other HTTP action has; another type of action gets no HTTP definition
   - an Action that moves or changes type fits the model Card and the Collection it goes to
   - an Action in a data app Collection is one a data app may hold
   - the model of an Action does not change, unless `opts` has a `:writer`"
   [contexts opts]
   (when-not (= :cascade (:writer opts))
-    (check-http-updates contexts)
+    (check-http-updates contexts (:writer opts))
     (let [cards       (placements-of (map :action (filter :placement? contexts)))
           query-ids   (into [] (comp (filter #(and (implicit? (:action %)) (contains? (:changes %) :type)))
                                      (keep :model-id)

@@ -1,12 +1,12 @@
-(ns metabase-enterprise.sso.http-identity-test
+(ns metabase-enterprise.http-request.identity-test
   (:require
    [buddy.sign.jwt :as jwt]
    [buddy.sign.util :as buddy-util]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.test-util :refer [thrown]]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.sso.test-setup :as sso.test-setup]
-   [metabase.actions-rest.test-util :refer [thrown]]
    [metabase.driver.util :as driver.util]
-   [metabase.http-request.core :as http-request]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
@@ -27,7 +27,8 @@
          overrides))
 
 (defn- do-with-identity-setup! [allowed-origins thunk]
-  (mt/with-additional-premium-features #{:sso-jwt}
+  ;; the allowed origins read as none without the data apps feature
+  (mt/with-additional-premium-features #{:sso-jwt :data-apps}
     (mt/with-temporary-setting-values [jwt-shared-secret                     secret
                                        site-url                              "https://metabase.example.com"
                                        http-request-identity-allowed-origins allowed-origins]

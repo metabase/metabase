@@ -6,7 +6,7 @@
    [metabase.actions.args :as actions.args]
    [metabase.actions.audit :as actions.audit]
    [metabase.actions.db :as actions.db]
-   [metabase.actions.http :as actions.http]
+   [metabase.actions.http-action :as actions.http-action]
    [metabase.actions.models :as action]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
@@ -316,7 +316,7 @@
 
 (mu/defn execute-action!
   "Execute the given action with the given parameters of shape `{<parameter-id> <value>}`. An HTTP action runs only
-  under the grant an endpoint puts in `opts`, as [[actions.http/execute!]] says."
+  under the grant an endpoint puts in `opts`, as [[actions.http-action/execute!]] says."
   ([action              :- ::actions.schema/action.executable
     request-parameters  :- RequestParameters]
    (execute-action! action request-parameters nil))
@@ -324,10 +324,10 @@
     request-parameters  :- RequestParameters
     opts                :- [:maybe ExecuteActionOpts]]
    (workspaces/check-not-in-workspace-mode! "Actions")
-   (if (actions.http/http-type? action)
+   (if (actions.http-action/http-type? action)
      ;; refused without a grant, so dashcards, public links and every other caller of this function are refused
      ;; without having to be found
-     (actions.http/execute! action request-parameters opts)
+     (actions.http-action/execute! action request-parameters opts)
      (let [request-parameters (with-default-values action request-parameters)]
        (case (:type action)
          :implicit

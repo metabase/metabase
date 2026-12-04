@@ -36,19 +36,19 @@ summary: Breaking changes to the Metabase API, listed by release.
     `Retry-After`) for a user who runs HTTP actions more than 60 times a minute.
   - `POST /api/action/execute` answers an ad-hoc HTTP action with `400` and the `error-code` `invalid-parameters`, and
     `POST /api/action/:id/public_link` answers an HTTP action with `400`.
-  - The new `POST /api/action/test` runs an HTTP action for a superuser: the saved one with `action_id`, or a draft,
-    `action: {type, http_action}` or `action: {type, http_action_provider}`, with `parameters`. A draft is checked as
-    a save would check it, but for its name, and is not saved. The answer is a `200` with `request: {method, url,
-    headers, body}`, the request as sent, `response: {status, headers, body, truncated}`, the raw response when one
-    arrived, and either `result`, the declared result fields, or `error: {message, error-code}` when the request
+  - The new `POST /api/ee/http-action/test` runs an HTTP action for a superuser: the saved one with `action_id`, or a
+    draft, `action: {type, http_action}` or `action: {type, http_action_provider}`, with `parameters`. A draft is
+    checked as a save would check it, but for its name, and is not saved. The answer is a `200` with `request: {method,
+    url, headers, body}`, the request as sent, `response: {status, headers, body, truncated}`, the raw response when
+    one arrived, and either `result`, the declared result fields, or `error: {message, error-code}` when the request
     failed. The values of the secrets that the request uses, and of the `X-Metabase-Identity` header, are `***`
     everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
     is answered as an error of the endpoint. A data app can't call it: it answers `403`.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it. The dashcards of `GET /api/dashboard/:id` have no `action` for one.
-  - The new `/api/http-request/secret` and `/api/http-request/env` endpoints manage, for superusers only, the secrets
-    and env values that HTTP actions name: `GET` lists them, `GET /:id` reads one, `POST` creates one, `PUT /:id`
-    changes one and `DELETE /:id` deletes one. A secret's `value` is never returned. Its `allowed_hosts`, origins
+  - The new `/api/ee/http-request/secret` and `/api/ee/http-request/env` endpoints manage, for superusers only, the
+    secrets and env values that HTTP actions name: `GET` lists them, `GET /:id` reads one, `POST` creates one,
+    `PUT /:id` changes one and `DELETE /:id` deletes one. A secret's `value` is never returned. Its `allowed_hosts`, origins
     such as `https://api.example.com`, are where it may be sent, and a `PUT` that changes them needs the `value`
     again. Each item has `set: true` and `used_by`, the actions that name it, and a list ends with
     `{name, set: false, used_by}` for each name that actions use and no item has.

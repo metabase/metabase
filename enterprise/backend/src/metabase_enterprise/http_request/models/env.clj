@@ -2,10 +2,10 @@
   "The HttpRequestEnv model: a named value that HTTP requests can use anywhere, such as the base URL of a service.
   Unlike a secret it is readable and bound to no host."
   (:require
-   [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.app-db.core :as app-db]
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as app-db]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
