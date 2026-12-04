@@ -33,7 +33,7 @@ jobs:
 
   test-mode-config:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['test-mode-config'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['test-mode-config'] }}
     timeout-minutes: 5
     outputs:
       run_mode: ${{ fromJson(steps.config.outputs.result).runMode }}
@@ -80,7 +80,7 @@ jobs:
 
   release-artifact:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['release-artifact'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-artifact'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -125,7 +125,7 @@ jobs:
 
   check-uberjar-health:
     needs: [release-artifact, runners]
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['check-uberjar-health'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['check-uberjar-health'] }}
     name: Is ${{ matrix.edition }} (java ${{ matrix.java-version }}) healthy?
     timeout-minutes: 10
     strategy:
@@ -151,7 +151,7 @@ jobs:
         run: while ! curl -s 'http://localhost:3000/api/health' | grep '{"status":"ok"}'; do sleep 1; done
 
   run-sanity-check:
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['run-sanity-check'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-sanity-check'] }}
     timeout-minutes: 45
     needs: [test-mode-config, release-artifact, runners]
     strategy:
@@ -299,7 +299,7 @@ jobs:
       release: true
 
   tests-complete-message:
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['tests-complete-message'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tests-complete-message'] }}
     needs:
       [
         run-sanity-check,
@@ -345,7 +345,7 @@ jobs:
       - containerize-ee
       - tests-complete-message
     if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['notify-failure'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['notify-failure'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

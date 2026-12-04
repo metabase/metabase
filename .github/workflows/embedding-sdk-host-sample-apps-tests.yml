@@ -20,7 +20,7 @@ jobs:
 
   get-sample-apps-data:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['get-sample-apps-data'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['get-sample-apps-data'] }}
     timeout-minutes: 10
     env:
       # we must support the last two stable releases
@@ -102,7 +102,7 @@ jobs:
         environment: ["production", "development"]
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-sample-apps-tests'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-sample-apps-tests'] }}
     timeout-minutes: 45
     name: e2e-sample-app-${{ matrix.test_suite }}-tests-${{ matrix.environment }}-bundle
     env:
@@ -214,7 +214,7 @@ jobs:
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success' &&
       (github.ref == 'refs/heads/master' || github.base_ref == 'master')
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-shoppy-tests'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-shoppy-tests'] }}
     timeout-minutes: 45
     name: e2e-sample-app-shoppy-e2e-tests-${{ matrix.environment }}-bundle
     env:
@@ -277,7 +277,7 @@ jobs:
       !cancelled() && needs.get-sample-apps-data.result == 'success' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/master'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-shoppy-synthetic-tests'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-shoppy-synthetic-tests'] }}
     timeout-minutes: 45
     name: e2e-shoppy-synthetic-monitoring-tests
     env:
@@ -368,7 +368,7 @@ jobs:
           ]
         environment: ["production", "development"]
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-host-apps-tests'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-host-apps-tests'] }}
     timeout-minutes: 45
     name: e2e-host-app-${{ matrix.test_suite }}-tests-${{ matrix.environment }}-bundle
     env:

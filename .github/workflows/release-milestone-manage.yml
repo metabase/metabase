@@ -36,7 +36,7 @@ jobs:
     if: github.repository == 'metabase/metabase'
     continue-on-error: true
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['manage-milestones'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['manage-milestones'] }}
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7

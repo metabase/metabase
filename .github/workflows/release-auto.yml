@@ -40,7 +40,7 @@ jobs:
 
   prepare:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['prepare'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['prepare'] }}
     timeout-minutes: 5
     outputs:
       version: ${{ steps.compute.outputs.version }}

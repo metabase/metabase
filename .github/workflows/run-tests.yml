@@ -42,7 +42,7 @@ jobs:
     name: Create test plan
     if: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
     continue-on-error: true
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['create-test-plan'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['create-test-plan'] }}
     timeout-minutes: 10
     outputs:
       # The artifact is uploaded before the planner's last steps, so a later failure would otherwise
@@ -109,7 +109,7 @@ jobs:
     name: Compile CLJS for e2e
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-cljs'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-cljs'] }}
     timeout-minutes: 15
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3

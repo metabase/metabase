@@ -32,7 +32,7 @@ jobs:
 
   setup:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['setup'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['setup'] }}
     timeout-minutes: 5
     outputs:
       build_editions: ${{ steps.matrix.outputs.build_editions }}
@@ -98,7 +98,7 @@ jobs:
     needs: [setup, runners]
     if: ${{ needs.setup.outputs.build_editions != '[]' }}
     name: build (${{ matrix.edition }})
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['build'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build'] }}
     timeout-minutes: 20
     strategy:
       matrix:

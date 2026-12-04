@@ -34,7 +34,7 @@ jobs:
 
   update-release-log:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['update-release-log'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['update-release-log'] }}
     timeout-minutes: 5
     # don't run this workflow for forks
     if: ${{ github.event_name != 'push' || github.repository == 'metabase/metabase' }}

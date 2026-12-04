@@ -39,7 +39,7 @@ jobs:
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-lint'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-lint'] }}
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -67,7 +67,7 @@ jobs:
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-type-check'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-type-check'] }}
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -91,7 +91,7 @@ jobs:
   fe-tests-unit:
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-tests-unit'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-tests-unit'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -163,7 +163,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'push'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-tests-unit-jest'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-tests-unit-jest'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -207,7 +207,7 @@ jobs:
   fe-tests-timezones:
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-tests-timezones'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-tests-timezones'] }}
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -220,7 +220,7 @@ jobs:
   fe-tests-ci-scripts:
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-tests-ci-scripts'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-tests-ci-scripts'] }}
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -236,7 +236,7 @@ jobs:
   fe-custom-viz:
     needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'custom_viz_all') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-custom-viz'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-custom-viz'] }}
     timeout-minutes: 10
     defaults:
       run:
@@ -268,7 +268,7 @@ jobs:
       - fe-tests-ci-scripts
       - fe-custom-viz
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['fe-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['fe-tests-result'] }}
     timeout-minutes: 5
     env:
       needs: ${{ toJson(needs) }}

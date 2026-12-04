@@ -33,7 +33,7 @@ jobs:
       ${{ github.event_name == 'pull_request'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
     continue-on-error: true
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['bundle-size-check'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['bundle-size-check'] }}
     timeout-minutes: 20
     env:
       BUNDLE_SIZE_THRESHOLD_PERCENT: 2

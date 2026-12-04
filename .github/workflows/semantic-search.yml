@@ -35,7 +35,7 @@ jobs:
   semantic-search-tests-h2:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['semantic-search-tests-h2'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-h2'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -80,7 +80,7 @@ jobs:
   semantic-search-tests-mariadb:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['semantic-search-tests-mariadb'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -146,7 +146,7 @@ jobs:
   semantic-search-tests-mysql:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['semantic-search-tests-mysql'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-mysql'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -219,7 +219,7 @@ jobs:
   semantic-search-tests-postgres:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['semantic-search-tests-postgres'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-postgres'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -291,7 +291,7 @@ jobs:
   semantic-search-tests-appdb-mode:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.force-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['semantic-search-tests-appdb-mode'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-appdb-mode'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -349,7 +349,7 @@ jobs:
       - semantic-search-tests-mysql
       - semantic-search-tests-postgres
       - semantic-search-tests-appdb-mode
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['semantic-search-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search-tests-result'] }}
     timeout-minutes: 5
     name: semantic-search-tests-result
     if: ${{ !cancelled() }}

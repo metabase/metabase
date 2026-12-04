@@ -33,7 +33,7 @@ jobs:
 
   build-matrix:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['build-matrix'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build-matrix'] }}
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.matrix.outputs.config }}

@@ -39,7 +39,7 @@ jobs:
     needs: [e2e-matrix-builder, runners]
     if: ${{ needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
     continue-on-error: true
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-snapshots'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-snapshots'] }}
     timeout-minutes: 15
     env:
       MB_EDITION: ee
@@ -145,7 +145,7 @@ jobs:
 
   collect-timings:
     name: Collect E2E Timings
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['collect-timings'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['collect-timings'] }}
     timeout-minutes: 10
     needs: [e2e-tests, runners]
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
@@ -211,7 +211,7 @@ jobs:
       - gate
       - e2e-matrix-builder
       - e2e-tests
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests-result'] }}
     timeout-minutes: 5
     name: e2e-tests-result
     if: ${{ !cancelled() }}

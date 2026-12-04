@@ -29,7 +29,7 @@ jobs:
   story-selection:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' && inputs.test-plan-artifact-id != '' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['story-selection'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['story-selection'] }}
     timeout-minutes: 5
     outputs:
       selection: ${{ steps.loki-selection.outputs.selection }}
@@ -64,7 +64,7 @@ jobs:
       ${{ !cancelled() && needs.gate.outputs.run == 'true'
       && needs.story-selection.result != 'failure'
       && needs.story-selection.outputs.selection != 'empty' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['visual-test'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['visual-test'] }}
     timeout-minutes: 30
     services:
       docker:
@@ -141,7 +141,7 @@ jobs:
     name: visual-test
     needs: [gate, story-selection, visual-test, runners]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['loki-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['loki-tests-result'] }}
     timeout-minutes: 5
     steps:
       - name: Check Loki job status
