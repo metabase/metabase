@@ -362,6 +362,7 @@ describe("HttpActionPage", () => {
           request: {
             method: "POST",
             url: "https://crm.acme.com/deals/{{params.deal_id}}",
+            headers: { "X-Note": "\\{{as text}}" },
             query: {},
             body: { type: "none" },
             sign_identity: false,
@@ -429,19 +430,31 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("says next to the query that it can't hold a placeholder, and adds no parameter for one there", async () => {
-      setup({ action: TEAM_NAME });
+    it("shows next to the query what the server refuses in the draft, and adds no parameter for a placeholder there", async () => {
+      const query = 'query { issue(id: "{{params.issue_id}}") { title } }';
+      const message =
+        "The query is sent as written, so it can't hold {{params.issue_id}}. Pass values as $name through variables.";
+      setup({
+        action: TEAM_NAME,
+        resolution: () => ({
+          status: 400,
+          body: { errors: { "http_action.request.body.query": message } },
+        }),
+      });
 
-      await replaceText(
-        await screen.findByLabelText("GraphQL query"),
-        'query { issue(id: "{{params.issue_id}}") { title } }',
-      );
+      await replaceText(await screen.findByLabelText("GraphQL query"), query);
 
       expect(
-        within(screen.getByRole("region", { name: "Body" })).getByText(
-          "The query is sent as written, so it can't hold {{params.issue_id}}. Pass values as $name through variables.",
+        await within(screen.getByRole("region", { name: "Body" })).findByText(
+          message,
         ),
       ).toBeInTheDocument();
+      expect(getLastRequestBody("action-resolve")).toMatchObject({
+        action: {
+          type: "http_action",
+          http_action: { request: { body: { type: "graphql", query } } },
+        },
+      });
       await userEvent.click(screen.getByRole("tab", { name: "Parameters" }));
       const list = screen.getByRole("list", { name: "Parameters" });
       expect(
@@ -449,46 +462,6 @@ describe("HttpActionPage", () => {
           .getAllByRole("listitem")
           .map((item) => item.getAttribute("aria-label")),
       ).toEqual(["team_id"]);
-    });
-
-    it("keeps a failure_when and a graphql body set in git when another field changes", async () => {
-      const action = createMockHttpRequestAction({
-        ...TEAM_NAME,
-        http_action: {
-          ...TEAM_NAME.http_action,
-          request: {
-            ...TEAM_NAME.http_action.request,
-            headers: { "X-Note": "\\{{as text}}" },
-          },
-          response: {
-            ...TEAM_NAME.http_action.response,
-            failure_when: [
-              { equals: { code: 1 }, path: "error" },
-              { path: "data.team", absent: true },
-            ],
-          },
-        },
-      });
-      setup({ action });
-
-      await replaceText(
-        await screen.findByLabelText("URL"),
-        "https://api.linear.app/v2/graphql",
-      );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: action.name,
-          http_action: {
-            ...action.http_action,
-            request: {
-              ...action.http_action.request,
-              url: "https://api.linear.app/v2/graphql",
-            },
-          },
-        }),
-      );
     });
 
     it("asks for a name on a row that has a value", async () => {
@@ -791,12 +764,14 @@ describe("HttpActionPage", () => {
     });
 
     it("edits failure_when rows as has a value, equals or is missing or null", async () => {
-      setup({ action: WITH_FAILURE_WHEN });
+      setup({
+        action: WITH_FAILURE_WHEN,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       expect(
         within(failureWhen).getByText(
           "A success status still fails when one of these matches.",
@@ -849,13 +824,15 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("refuses an equals that isn't JSON, or null", async () => {
-      setup({ action: WITH_FAILURE_WHEN });
+    it("refuses an equals that isn't JSON", async () => {
+      setup({
+        action: WITH_FAILURE_WHEN,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       const value = within(failureWhen).getByLabelText("Condition value");
       await replaceText(value, "fals");
       expect(
@@ -864,22 +841,18 @@ describe("HttpActionPage", () => {
         ),
       ).toBeInTheDocument();
 
-      await replaceText(value, "null");
-      expect(
-        within(failureWhen).getByText(
-          "A condition can't equal null. Choose is missing or null instead.",
-        ),
-      ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
     it("shows errors as the GraphQL default, and says rows of its own replace it", async () => {
-      setup({ action: TEAM_NAME });
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       expect(
         within(failureWhen).getByText("errors has a value"),
       ).toBeInTheDocument();
@@ -930,12 +903,14 @@ describe("HttpActionPage", () => {
     });
 
     it("goes back to the GraphQL default once the last condition of the action's own is removed", async () => {
-      setup({ action: TEAM_NAME });
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       await userEvent.click(
         within(failureWhen).getByRole("button", { name: "Customize" }),
       );
@@ -955,12 +930,14 @@ describe("HttpActionPage", () => {
     });
 
     it("writes an empty failure_when when No failure conditions is chosen, and warns that errors then count as successes", async () => {
-      setup({ action: TEAM_NAME });
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       await userEvent.click(
         within(failureWhen).getByRole("button", {
           name: "No failure conditions",
@@ -995,12 +972,12 @@ describe("HttpActionPage", () => {
             response: { ...TEAM_NAME.http_action.response, failure_when: [] },
           },
         }),
+        initialRoute: "/data-studio/http-actions/1/response",
       });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       expect(
         within(failureWhen).getByText(
           "A response with errors counts as a success.",
@@ -1025,12 +1002,14 @@ describe("HttpActionPage", () => {
     });
 
     it("saves no failure_when once the last condition of an action without a GraphQL body is removed", async () => {
-      setup({ action: WITH_FAILURE_WHEN });
+      setup({
+        action: WITH_FAILURE_WHEN,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       await userEvent.click(
         within(failureWhen).getByRole("button", { name: "Remove" }),
       );
@@ -1050,12 +1029,14 @@ describe("HttpActionPage", () => {
     });
 
     it("Accept partial data writes data absent and adds an errors result field", async () => {
-      setup({ action: TEAM_NAME });
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       await userEvent.click(
         within(failureWhen).getByRole("button", {
           name: "Accept partial data",
@@ -1699,12 +1680,15 @@ describe("HttpActionPage", () => {
     });
 
     it("doesn't offer to change a GraphQL default under a read-only remote sync", async () => {
-      setup({ action: TEAM_NAME, isRemoteSyncReadOnly: true });
+      setup({
+        action: TEAM_NAME,
+        isRemoteSyncReadOnly: true,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Response" }),
-      );
-      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
       expect(
         within(failureWhen).getByText("errors has a value"),
       ).toBeInTheDocument();

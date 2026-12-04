@@ -571,7 +571,7 @@ describe("getHttpActionClientErrors on a GraphQL body and failure conditions", (
     },
   });
 
-  it("refuses a query that names a placeholder, and variables that aren't a JSON object", () => {
+  it("refuses variables that aren't a JSON object, and leaves the query to the server", () => {
     expect(
       getHttpActionClientErrors({
         ...draft,
@@ -582,8 +582,6 @@ describe("getHttpActionClientErrors on a GraphQL body and failure conditions", (
         },
       }),
     ).toEqual({
-      "http_action.request.body.query":
-        "The query is sent as written, so it can't hold {{ params.id }}. Pass values as $name through variables.",
       "http_action.request.body.variables":
         "The variables must be a JSON object.",
     });

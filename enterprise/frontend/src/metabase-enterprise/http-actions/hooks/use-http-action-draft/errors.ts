@@ -4,7 +4,7 @@ import _ from "underscore";
 import type { HttpActionParameter } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { findKnownPlaceholder, isIdentifier, parseJsonBody } from "../../utils";
+import { isIdentifier, parseJsonBody } from "../../utils";
 
 import type {
   HttpActionEditorDraft,
@@ -111,21 +111,14 @@ function getBodyErrors(request: HttpRequestDraft): HttpActionErrors {
   if (request.bodyType !== "graphql") {
     return {};
   }
-  const placeholder = findKnownPlaceholder(request.graphqlQuery);
   const variables = parseGraphqlVariables(request.graphqlVariables);
+  if (variables.isValid) {
+    return {};
+  }
   return {
-    ...(placeholder !== undefined
-      ? {
-          [`${BODY_KEY}.query`]: t`The query is sent as written, so it can't hold ${placeholder}. Pass values as $name through variables.`,
-        }
-      : {}),
-    ...(variables.isValid
-      ? {}
-      : {
-          [`${BODY_KEY}.variables`]: variables.isJson
-            ? t`The variables must be a JSON object.`
-            : t`The variables aren't valid JSON.`,
-        }),
+    [`${BODY_KEY}.variables`]: variables.isJson
+      ? t`The variables must be a JSON object.`
+      : t`The variables aren't valid JSON.`,
   };
 }
 

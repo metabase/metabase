@@ -12,6 +12,7 @@ export type {
   HttpResultFieldDraftType,
   SubmittedErrors,
 } from "./types";
+export { useDraftResolution } from "./use-draft-resolution";
 export { useEditorDraft } from "./use-editor-draft";
 export { useHttpActionDraft } from "./use-http-action-draft";
 export {

@@ -182,17 +182,12 @@ export type UpdateHttpActionRequest = {
   http_action_provider?: HttpActionProviderDefinition | null;
 };
 
-export type HttpProviderActionDraft = Extract<
-  HttpActionDraft,
-  { type: "http_action_provider" }
->;
-
 export type ResolveHttpActionRequest = {
-  action: HttpProviderActionDraft;
+  action: HttpActionDraft;
 };
 
 export type ResolvedHttpAction = {
-  /** The definition the template resolves to, which an action of type `http_action` may have as it is. */
+  /** The definition the action runs as, its template's for a template action, which an `http_action` may have. */
   http_action: HttpActionDefinition;
   /** The defaults of the provider's env slots that the definition relies on, by env name. */
   env_defaults: Record<string, string>;

@@ -204,10 +204,14 @@ function resolve(definition: HttpActionProviderDefinition): ResolvedHttpAction {
   };
 }
 
-type SetupOpts = Partial<SetupHttpActionPageOpts> & {
+type SetupOpts = Omit<Partial<SetupHttpActionPageOpts>, "resolution"> & {
   action?: HttpProviderAction;
   /** What `GET /api/action/:id` answers once the action is detached. */
   detachedAction?: HttpRequestAction;
+  /** What `POST /api/action/resolve` answers for the definition of a template action. */
+  resolution?: (
+    definition: HttpActionProviderDefinition,
+  ) => ReturnType<SetupHttpActionPageOpts["resolution"]>;
 };
 
 function setup({
@@ -223,7 +227,17 @@ function setup({
   } else {
     setupHttpActionsEndpoints([action]);
   }
-  return setupHttpActionPage({ initialRoute, providers, resolution, ...opts });
+  return setupHttpActionPage({
+    initialRoute,
+    providers,
+    resolution: (draft) => {
+      if (draft.type !== "http_action_provider") {
+        throw new Error("Only a template action's draft is resolved here");
+      }
+      return resolution(draft.http_action_provider);
+    },
+    ...opts,
+  });
 }
 
 /** `GET /api/action/:id` answers with `action` until a `PUT` detaches it, and with `detachedAction` after. */

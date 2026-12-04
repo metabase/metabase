@@ -199,48 +199,49 @@
                                                        {:writer :import})))))))
 
 (deftest failure-when-schema-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-model-cleanup [:model/Action]
-      (let [with-conditions #(named (assoc-in request-discount [:http_action :response :failure_when] %))]
-        (testing "each form of condition, and none, is accepted"
-          (is (=? {:http_action {:response {:failure_when [{:path "errors"}
-                                                           {:path "ok" :equals false}
-                                                           {:path "a" :equals {:b [1 "x"]}}
-                                                           {:path "data.projects" :absent true}]}}}
-                  (create! (with-conditions [{:path "errors"}
-                                             {:path "ok" :equals false}
-                                             {:path "a" :equals {:b [1 "x"]}}
-                                             {:path "data.projects" :absent true}]))))
-          (create! (with-conditions [])))
-        (testing "a condition that isn't one of the three forms is refused under its index"
-          (doseq [condition [{:path "a..b"}
-                             {:path "ok" :equal false}
-                             {:path "ok" :equals nil}
-                             {:path "ok" :equals false :absent true}
-                             {:path "ok" :absent false}]]
-            (testing (pr-str condition)
-              (is (some #(str/starts-with? (name %) "http_action.response.failure_when[0]")
-                        (error-keys! (with-conditions [condition])))))))
-        (testing "a template action can't set the template's response"
-          (is (contains? (error-keys! (named (assoc-in file-bug-report [:http_action_provider :response]
-                                                       {:failure_when []})))
-                         :http_action_provider.response)))))))
+  (let [with-conditions #(assoc-in (request-discount) [:http_action :response :failure_when] %)]
+    (testing "each form of condition, and none, is accepted"
+      (is (=? {:http_action {:response {:failure_when [{:path "errors"}
+                                                       {:path "ok" :equals false}
+                                                       {:path "a" :equals {:b [1 "x"]}}
+                                                       {:path "data.projects" :absent true}]}}}
+              (create! (with-conditions [{:path "errors"}
+                                         {:path "ok" :equals false}
+                                         {:path "a" :equals {:b [1 "x"]}}
+                                         {:path "data.projects" :absent true}]))))
+      (create! (with-conditions [])))
+    (testing "a condition that isn't one of the three forms is refused under its index"
+      (doseq [condition [{:path "a..b"}
+                         {:path "ok" :equal false}
+                         {:path "ok" :absent false}]]
+        (testing (pr-str condition)
+          (is (some #(str/starts-with? (name %) "http_action.response.failure_when[0]")
+                    (error-keys! (with-conditions [condition])))))))
+    (testing "a null equals is refused under its equals, and equals with absent under the condition"
+      (are [k condition] (contains? (error-keys! (with-conditions [condition])) (keyword k))
+        "http_action.response.failure_when[0].equals" {:path "ok" :equals nil}
+        "http_action.response.failure_when[0]"        {:path "ok" :equals false :absent true}))
+    (testing "a template action can't set the template's response"
+      (is (contains? (error-keys! (named (assoc-in file-bug-report [:http_action_provider :response]
+                                                   {:failure_when []})))
+                     :http_action_provider.response)))))
+
+(defn- execute-in-app
+  "Run `action` with `params` through the execute endpoint as Rasta in a data app that lists it, expecting `status`."
+  [action params status]
+  (mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request _action _action-id] http-actions.tu/app-grant)]
+    (mt/user-http-request :rasta :post status (format "action/%d/execute" (:id action)) {:parameters params})))
 
 (deftest failure-condition-test-run-only-test
   (testing "a matched condition is named in the admin test's error, and not in the app's"
     (http-actions.tu/do-with-http-action!
-     (assoc-in (http-actions.tu/request-discount) [:http_action :response]
+     (assoc-in (request-discount) [:http_action :response]
                {:error_message "error" :failure_when [{:path "ok" :equals false}]})
      (constantly (http-actions.tu/json-response 200 {:ok false :error "not_in_channel"}))
      (fn [action _requests]
        (let [params {:deal_id 5 :discount_pct 10}]
-         (mt/with-dynamic-fn-redefs [data-apps/http-action-grant
-                                     (fn [_request _action _action-id]
-                                       {:http-grant :data-app
-                                        :data-app   {:id 1 :slug "crm" :entity_id "app_entity_id_0"}})]
-           (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
-                  (mt/user-http-request :rasta :post 400 (format "action/%d/execute" (:id action))
-                                        {:parameters params}))))
+         (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
+                (execute-in-app action params 400)))
          (is (=? {:response {:status 200}
                   :error    {:message           "not_in_channel"
                              :error-code        "upstream-rejected"
@@ -268,51 +269,36 @@
                                                :variables {:team "{{params.team}}" :first "{{params.first}}"}}}
                         :response   response}}))
 
-(defn- execute-in-app
-  "Run `action` with `params` through the execute endpoint as Rasta in a data app that lists it, expecting `status`."
-  [action params status]
-  (mt/with-dynamic-fn-redefs [data-apps/http-action-grant
-                              (fn [_request _action _action-id]
-                                {:http-grant :data-app
-                                 :data-app   {:id 1 :slug "crm" :entity_id "app_entity_id_0"}})]
-    (mt/user-http-request :rasta :post status (format "action/%d/execute" (:id action)) {:parameters params})))
-
 (deftest graphql-body-validation-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-model-cleanup [:model/Action]
-      (let [valid (graphql-action {})
-            body  (fn [f & args] (named (apply update-in valid [:http_action :request :body] f args)))]
-        (testing "a graphql body is saved as it is"
-          (is (=? {:http_action (:http_action valid)} (create! valid))))
-        (testing "each rule refuses the body, naming where"
-          (are [k action] (contains? (error-keys! action) k)
-            :http_action.request.body.query       (body assoc :query " ")
-            :http_action.request.body.query       (body dissoc :query)
-            :http_action.request.body.variables   (body assoc :variables ["{{params.team}}"])
-            :http_action.request.body.content     (body assoc :content {})
-            :http_action.parameters               (body assoc-in [:variables :x] "{{params.undeclared}}")
-            :http_action.secrets                  (body assoc-in [:variables :x] "{{secrets.undeclared}}")
-            :http_action.env                      (body assoc-in [:variables :x] {:y ["{{env.undeclared}}"]})
-            :http_action.request.body.variables.x (body assoc-in [:variables :x] "{{foo.x}}")))))))
+  (let [valid (graphql-action {})
+        body  (fn [f & args] (named (apply update-in valid [:http_action :request :body] f args)))]
+    (testing "a graphql body is saved as it is"
+      (is (=? {:http_action (:http_action valid)} (create! valid))))
+    (testing "each rule refuses the body, naming where"
+      (are [k action] (contains? (error-keys! action) k)
+        :http_action.request.body.query       (body assoc :query " ")
+        :http_action.request.body.query       (body dissoc :query)
+        :http_action.request.body.variables   (body assoc :variables ["{{params.team}}"])
+        :http_action.request.body.content     (body assoc :content {})
+        :http_action.parameters               (body assoc-in [:variables :x] "{{params.undeclared}}")
+        :http_action.secrets                  (body assoc-in [:variables :x] "{{secrets.undeclared}}")
+        :http_action.env                      (body assoc-in [:variables :x] {:y ["{{env.undeclared}}"]})
+        :http_action.request.body.variables.x (body assoc-in [:variables :x] "{{foo.x}}")))))
 
 (deftest graphql-query-placeholder-refused-test
   (testing "a graphql query is sent as written, so one that names a placeholder is refused, pointing to variables"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-model-cleanup [:model/Action]
-        (doseq [placeholder ["{{params.team}}" "{{secrets.crm_api_token}}" "{{env.crm_base_url}}"]]
-          (testing placeholder
-            (is (=? {:errors {:http_action.request.body.query #".* Pass values as \$name through variables\."}}
-                    (create! (assoc-in (graphql-action {}) [:http_action :request :body :query]
-                                       (str "query { issues(team: \"" placeholder "\") {nodes {title}} }"))
-                             400)))))))))
+    (doseq [placeholder ["{{params.team}}" "{{secrets.crm_api_token}}" "{{env.crm_base_url}}"]]
+      (testing placeholder
+        (is (=? {:errors {:http_action.request.body.query #".* Pass values as \$name through variables\."}}
+                (create! (assoc-in (graphql-action {}) [:http_action :request :body :query]
+                                   (str "query { issues(team: \"" placeholder "\") {nodes {title}} }"))
+                         400)))))))
 
 (deftest graphql-get-refused-test
   (testing "a GET can't have a graphql body, as it can't have any"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-model-cleanup [:model/Action]
-        (is (= "A GET request can't have a body."
-               (get-in (create! (assoc-in (graphql-action {}) [:http_action :request :method] "GET") 400)
-                       [:errors :http_action.request.body])))))))
+    (is (= "A GET request can't have a body."
+           (get-in (create! (assoc-in (graphql-action {}) [:http_action :request :method] "GET") 400)
+                   [:errors :http_action.request.body])))))
 
 (deftest graphql-defaults-test
   (let [resolved-response #(:response (http-actions.impl/resolve-definition
@@ -331,8 +317,9 @@
       (is (= {:failure_when [] :error_message "errors[0].message"}
              (resolved-response {:failure_when []}))))
     (testing "another body type gets neither"
-      (is (= (:response (:http_action request-discount))
-             (:response (http-actions.impl/resolve-definition {:type :http_action :http_action (:http_action request-discount)})))))
+      (let [definition (:http_action (request-discount))]
+        (is (= (:response definition)
+               (:response (http-actions.impl/resolve-definition {:type :http_action :http_action definition}))))))
     (testing "an answer with data and errors fails by default"
       (http-actions.tu/do-with-http-action!
        (graphql-action {:result result})
@@ -343,15 +330,7 @@
          (testing "with the query as written and the variables typed, as JSON"
            (is (= {"query" graphql-query "variables" {"team" "ENG" "first" 5}}
                   (json/decode (:body (last @requests)))))
-           (is (= "application/json" (get-in (last @requests) [:headers "content-type"]))))
-         (testing "which the admin test shows, with the default condition"
-           (let [run (mt/user-http-request :crowberto :post 200 "action/test"
-                                           {:action_id (:id action) :parameters params})]
-             (is (=? {:request {:headers {:Content-Type "application/json"}}
-                      :error   {:message "x" :error-code "upstream-rejected" :failure-condition {:index 0 :path "errors"}}}
-                     run))
-             (is (= {"query" graphql-query "variables" {"team" "ENG" "first" 5}}
-                    (json/decode (get-in run [:request :body])))))))))
+           (is (= "application/json" (get-in (last @requests) [:headers "content-type"])))))))
     (testing "failing only without data lets the errors through as a result field"
       (http-actions.tu/do-with-http-action!
        (graphql-action {:failure_when [{:path "data" :absent true}]

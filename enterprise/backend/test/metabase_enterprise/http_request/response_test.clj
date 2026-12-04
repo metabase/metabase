@@ -78,7 +78,7 @@
     (is (= {:result {:a "***"}}
            (response/map-response {:result {:a :string}} (resp 200 {:a "s3cr3t"}) ["s3cr3t"])))))
 
-(deftest failure-when-bare-test
+(deftest ^:parallel failure-when-bare-test
   (let [spec {:error_message "errors[0].message" :failure_when [{:path "errors"}]}]
     (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 200 :message "m"
             :failure-condition {:index 0 :path "errors"}}
@@ -100,7 +100,7 @@
   (testing "an empty list has no conditions"
     (is (= {:result {}} (response/map-response {:failure_when []} (resp 200 {:errors ["e"]}) [])))))
 
-(deftest failure-when-equals-test
+(deftest ^:parallel failure-when-equals-test
   (let [spec {:error_message "error" :failure_when [{:path "ok" :equals false}]}]
     (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 200 :message "channel_not_found"
             :failure-condition {:index 0 :path "ok"}}
@@ -121,7 +121,7 @@
     (is (= {:result {}}
            (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":\"1\"}") [])))))
 
-(deftest failure-when-absent-test
+(deftest ^:parallel failure-when-absent-test
   (let [spec {:failure_when [{:path "data" :absent true}]}]
     (doseq [body [{} {:data nil}]]
       (testing (pr-str body)
@@ -132,7 +132,7 @@
   (is (=? {:failure-condition {:index 0 :path "data.projects"}}
           (failure {:failure_when [{:path "data.projects" :absent true}]} (resp 200 {:data {:projects nil}}) []))))
 
-(deftest failure-when-default-message-test
+(deftest ^:parallel failure-when-default-message-test
   (let [spec {:failure_when [{:path "ok" :equals false}]}]
     (testing "a match with no error_message, in a JSON body"
       (is (= "The service reported an error."
@@ -141,14 +141,14 @@
       (is (= "{\"ok\":false}"
              (:message (failure spec (resp 200 "{\"ok\":false}" :headers {"Content-Type" "text/plain"}) [])))))))
 
-(deftest failure-when-success-only-test
+(deftest ^:parallel failure-when-success-only-test
   (testing "a status that isn't a success is the plain rejection, which no condition names"
     (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 422 :message "invalid_auth"}
            (failure {:error_message "error" :failure_when [{:path "ok" :equals false}]}
                     (resp 422 {:ok false :error "invalid_auth"})
                     [])))))
 
-(deftest failure-when-body-test
+(deftest ^:parallel failure-when-body-test
   (let [spec {:failure_when [{:path "data" :absent true}]}]
     (testing "conditions read the body without result fields"
       (is (=? {:failure-condition {:index 0}} (failure spec (resp 200 {}) []))))
