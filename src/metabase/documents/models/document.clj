@@ -651,6 +651,21 @@
          distinct
          vec)))
 
+(mu/defn create-document-with-embedded-cards! :- ms/PositiveInt
+  "Insert the Document `row`, rewrite its card embeds with the card id map `create-cards` returns for the new Document
+  id, and publish the create event of the Document as it then is, returning its id."
+  [row          :- ::documents.schema/document.create
+   create-cards :- ifn?]
+  (t2/with-transaction [_conn]
+    (let [document-id (:id (first (app-db/create-batched! :model/Document [row] {:before-create check-new-documents})))
+          card-id-map (create-cards document-id)]
+      (when (seq card-id-map)
+        (documents.db/update-document-columns! document-id
+                                               (update-cards-in-ast (select-keys row [:document :content_type])
+                                                                    card-id-map)))
+      (events/publish-event! :event/document-create (events/create-event [(documents.db/document document-id)]))
+      document-id)))
+
 (mu/defn create-document-with-cards!
   "Create a Document, clone any embedded cards the document does not own, and return the id of the created Document,
   leaving the permission checks (`api/create-check`) and the read of the result ([[get-document]]) to the caller."
@@ -665,24 +680,20 @@
     (when collection_position
       (collection/maybe-reconcile-collection-position! {:collection_id collection_id
                                                         :collection_position collection_position}))
-    (let [document-id (:id (first (create-documents! [{:name name
-                                                       :collection_id collection_id
-                                                       :collection_position collection_position
-                                                       :document document
-                                                       :content_type prose-mirror/prose-mirror-content-type
-                                                       :creator_id api/*current-user-id*}])))
-          cards-to-update-in-ast (merge (clone-cards-in-document! {:id document-id
-                                                                   :collection_id collection_id
-                                                                   :document document
-                                                                   :content_type prose-mirror/prose-mirror-content-type})
-                                        (when-not (empty? cards)
-                                          (create-cards-for-document! cards document-id collection_id @api/*current-user*)))]
-      (when (seq cards-to-update-in-ast)
-        (update-documents! [(assoc (update-cards-in-ast
-                                    {:document document
-                                     :content_type prose-mirror/prose-mirror-content-type}
-                                    cards-to-update-in-ast) :id document-id)]))
-      document-id)))
+    (create-document-with-embedded-cards!
+     {:name name
+      :collection_id collection_id
+      :collection_position collection_position
+      :document document
+      :content_type prose-mirror/prose-mirror-content-type
+      :creator_id api/*current-user-id*}
+     (fn [document-id]
+       (merge (clone-cards-in-document! {:id document-id
+                                         :collection_id collection_id
+                                         :document document
+                                         :content_type prose-mirror/prose-mirror-content-type})
+              (when-not (empty? cards)
+                (create-cards-for-document! cards document-id collection_id @api/*current-user*)))))))
 
 (mu/defn update-document-with-cards!
   "Apply `body`, any of `:name`, `:document`, `:collection_id`, `:collection_position`, `:cards` and `:archived`, to

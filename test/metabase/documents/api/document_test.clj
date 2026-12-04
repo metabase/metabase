@@ -612,6 +612,46 @@
               (is (= "Document with Generated Cards" (:name document)))
               (is (= col-id (:collection_id document))))))))))
 
+(defn- embedded-card-ids [ast]
+  (->> (tree-seq map? :content ast)
+       (filter #(= prose-mirror/card-embed-type (:type %)))
+       (map #(get-in % [:attrs :id]))))
+
+(defn- document-revisions
+  "The Revisions of the Document with `doc-id`, oldest first."
+  [doc-id]
+  (t2/select :model/Revision :model "Document" :model_id doc-id {:order-by [[:id :asc]]}))
+
+(deftest post-document-with-new-card-records-one-revision-naming-card-test
+  (testing "POST /api/document/ with a new card records one creation revision that embeds the created card"
+    (mt/with-model-cleanup [:model/Document :model/Card :model/Revision]
+      (let [mp      (mt/metadata-provider)
+            doc-id  (:id (mt/user-http-request :crowberto :post 200 "document/"
+                                               {:name     "Document with New Card"
+                                                :document (documents.test-util/cards->prose-mirror-ast [-1])
+                                                :cards    {-1 {:name                   "New Card"
+                                                               :display                :table
+                                                               :visualization_settings {}
+                                                               :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}}}))
+            card-id (t2/select-one-pk :model/Card :document_id doc-id)]
+        (is (=? [{:is_creation true}] (document-revisions doc-id)))
+        (is (= [card-id] (embedded-card-ids (:document (:object (first (document-revisions doc-id)))))))))))
+
+(deftest copy-document-records-one-revision-naming-copied-cards-test
+  (testing "POST /api/document/:id/copy records one creation revision that embeds the cards of the copy"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Document {doc-id :id} {:name         "Source Document"
+                                                   :content_type prose-mirror/prose-mirror-content-type}
+                     :model/Card {card-id :id} {:name          "Source Card"
+                                                :document_id   doc-id
+                                                :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}]
+        (mt/with-model-cleanup [:model/Document :model/Card :model/Revision]
+          (t2/update! :model/Document :id doc-id {:document (documents.test-util/cards->prose-mirror-ast [card-id])})
+          (let [copy-id      (:id (mt/user-http-request :crowberto :post 200 (format "document/%d/copy" doc-id) {}))
+                copy-card-id (t2/select-one-pk :model/Card :document_id copy-id)]
+            (is (=? [{:is_creation true}] (document-revisions copy-id)))
+            (is (= [copy-card-id] (embedded-card-ids (:document (:object (first (document-revisions copy-id)))))))))))))
+
 (deftest post-document-with-empty-cards-to-create-test
   (testing "POST /api/document/ - handle empty cards gracefully"
     (mt/with-model-cleanup [:model/Document]
@@ -2851,11 +2891,6 @@
                                                 :collection_id coll-id
                                                 :document      (card-embed-ast mbql-card-id)})]
               (is (t2/exists? :model/Card :document_id (:id result))))))))))
-
-(defn- embedded-card-ids [ast]
-  (->> (tree-seq map? :content ast)
-       (filter #(= prose-mirror/card-embed-type (:type %)))
-       (map #(get-in % [:attrs :id]))))
 
 (deftest add-card-to-document-test
   (mt/with-temp [:model/Document {document-id :id} {:name           "Test Document"
