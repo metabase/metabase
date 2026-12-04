@@ -113,7 +113,7 @@ export type FileDone = {
   /**
    * The files that its worker ran before this one, in order.
    */
-  earlierFiles: string[];
+  earlierFiles: readonly string[];
 };
 
 export type MessageToWorker = { type: "run"; file: string } | { type: "stop" };
