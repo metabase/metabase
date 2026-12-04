@@ -998,6 +998,42 @@ describe("PreviewAccessPage", () => {
       expect(screen.getByRole("radio", { name: "Group" })).toBeChecked();
     });
 
+    it("starts a group's preview with the attribute values it names, in a single start", async () => {
+      setup({ initialRoute: `${PAGE_PATH}?group=4&attribute.region=north` });
+
+      await getFrame("Sales");
+      expect(
+        await screen.findByRole("button", { name: "region: north" }),
+      ).toBeInTheDocument();
+      expect(startedBodies()).toEqual([
+        JSON.stringify({ group_id: 4, attributes: { region: "north" } }),
+      ]);
+    });
+
+    it("guard: starts a user's preview as the user, without the attribute values it names", async () => {
+      setup({ initialRoute: `${PAGE_PATH}?user=2&attribute.region=north` });
+
+      await getFrame("Sandy Sales");
+      expect(startedBodies()).toEqual([JSON.stringify({ user_id: 2 })]);
+    });
+
+    it("names a picked attribute value, and drops it when another row is picked", async () => {
+      const { router } = setup({ initialRoute: `${PAGE_PATH}?group=4` });
+      await getFrame("Sales");
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "region: No value" }),
+      );
+      await userEvent.type(
+        await screen.findByLabelText("region"),
+        "north{Enter}",
+      );
+      expect(router.location.search).toBe("?group=4&attribute.region=north");
+
+      await userEvent.click(screen.getByText("All Users"));
+      expect(router.location.search).toBe("?group=1");
+    });
+
     it("names the user or group picked, and only that one", async () => {
       const { router } = setup();
 

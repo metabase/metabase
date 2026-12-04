@@ -30,7 +30,9 @@ import type { PermissionPreviewSession } from "metabase-types/api";
 
 import {
   type TargetLink,
+  getAttributeValues,
   getTargetLink,
+  setAttributeValues,
   setTargetLink,
 } from "../utils/preview-url";
 
@@ -55,7 +57,9 @@ export function PreviewAccessPage() {
   const linkedTarget = useLinkedTarget(link);
   const [pickedTarget, setPickedTarget] = useState<PreviewTarget | null>(null);
   const target = pickedTarget ?? linkedTarget;
-  const [attributes, setAttributes] = useState<Record<string, string>>({});
+  const [attributes, setAttributes] = useState<Record<string, string>>(() =>
+    getAttributeValues(new URLSearchParams(location.search)),
+  );
   const isSmallScreen = useIsSmallScreen();
 
   // Values picked for a group don't follow to another row.
@@ -63,6 +67,7 @@ export function PreviewAccessPage() {
     const params = new URLSearchParams(location.search);
     if (!target || !isSameTarget(picked, target)) {
       setAttributes({});
+      setAttributeValues(params, {});
     }
     setPickedTarget(picked);
     setTargetLink(params, picked);
@@ -75,7 +80,11 @@ export function PreviewAccessPage() {
       return;
     }
     const { [name]: _replaced, ...others } = attributes;
-    setAttributes(value ? { ...others, [name]: value } : others);
+    const nextAttributes = value ? { ...others, [name]: value } : others;
+    const params = new URLSearchParams(location.search);
+    setAttributes(nextAttributes);
+    setAttributeValues(params, nextAttributes);
+    navigate(`${location.pathname}?${params}`, { replace: true });
   }
 
   return (

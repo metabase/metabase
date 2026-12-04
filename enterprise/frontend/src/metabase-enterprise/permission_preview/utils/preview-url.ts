@@ -27,6 +27,29 @@ export function setTargetLink(params: URLSearchParams, target: PreviewTarget) {
   );
 }
 
+const ATTRIBUTE_PREFIX = "attribute.";
+
+/** The attribute values picked for a group's stand-in: `?attribute.<name>=<value>`. */
+export function getAttributeValues(params: URLSearchParams) {
+  return Object.fromEntries(
+    Array.from(params)
+      .filter(([key]) => key.startsWith(ATTRIBUTE_PREFIX))
+      .map(([key, value]) => [key.slice(ATTRIBUTE_PREFIX.length), value]),
+  );
+}
+
+export function setAttributeValues(
+  params: URLSearchParams,
+  values: Record<string, string>,
+) {
+  Array.from(params.keys())
+    .filter((key) => key.startsWith(ATTRIBUTE_PREFIX))
+    .forEach((key) => params.delete(key));
+  Object.entries(values).forEach(([name, value]) =>
+    params.set(`${ATTRIBUTE_PREFIX}${name}`, value),
+  );
+}
+
 function parseId(value: string | null) {
   return value != null && /^\d+$/.test(value) ? Number(value) : null;
 }
