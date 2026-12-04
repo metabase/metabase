@@ -8,24 +8,33 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.db :as queries.db]))
 
-(set! *warn-on-reflection* true)
-
-(defn load-cards
-  "Load recent Cards with canonical curation verdicts, independent of search pagination."
-  [card-ids]
-  (let [models    (queries.db/recent-view-cards card-ids)
-        verified? (premium-features/has-feature? :content-verification)
+(defn- model-curation
+  [models]
+  (let [verified? (premium-features/has-feature? :content-verification)
         official? (premium-features/has-feature? :official-collections)
         library?  (premium-features/has-feature? :library)
         roots     (if library? (collection/root-collection-types models) (repeat nil))]
-    (mapv (fn [model root-type]
-            (assoc model :curated
-                   (curation/curated? {:model                "dataset"
-                                       :verified             (and verified? (= "verified" (:moderated-status model)))
-                                       :official_collection  (and official?
-                                                                  (= "official" (some-> (:collection_authority_level model) name)))
-                                       :root_collection_type (when library? root-type)})))
-          models roots)))
+    (into {}
+          (map (fn [model root-type]
+                 [(:id model)
+                  (curation/curated? {:model                "dataset"
+                                      :verified             (and verified? (= "verified" (:moderated-status model)))
+                                      :official_collection  (and official?
+                                                                 (= "official"
+                                                                    (some-> (:collection_authority_level model) name)))
+                                      :root_collection_type root-type})])
+               models roots))))
+
+(defn load-cards
+  "Load recent Cards with canonical curation verdicts for Models, independent of search pagination."
+  [card-ids]
+  (let [cards         (queries.db/recent-view-cards card-ids)
+        models        (filterv #(= :model (:type %)) cards)
+        curated-by-id (when (seq models) (model-curation models))]
+    (mapv (fn [card]
+            (cond-> card
+              (= :model (:type card)) (assoc :curated (get curated-by-id (:id card)))))
+          cards)))
 
 (defn render-card
   "The recent view item of the loaded Question `card`, or nil when it must not be shown."
