@@ -2,30 +2,27 @@ import { c, t } from "ttag";
 
 import { PLUGIN_CACHING, PLUGIN_MODERATION } from "metabase/plugins";
 import { Icon, Menu } from "metabase/ui";
-import type Question from "metabase-lib/v1/Question";
+import * as Lib from "metabase-lib";
 import type { Card } from "metabase-types/api";
 
 import type { AnalysisModalType } from "./types";
 
 type ManageMenuItemsProps = {
   card: Card;
-  question: Question;
-  canDuplicate: boolean;
+  baseQuery: Lib.Query | undefined;
   onOpenModal: (modal: AnalysisModalType) => void;
 };
 
 export const ManageMenuItems = ({
   card,
-  question,
-  canDuplicate,
+  baseQuery,
   onOpenModal,
 }: ManageMenuItemsProps) => {
   const moderationItems = PLUGIN_MODERATION.useCardMenuItems(card);
   const canWrite = card.can_write;
-  const canEditCaching =
-    canWrite &&
-    PLUGIN_CACHING.isGranularCachingEnabled() &&
-    PLUGIN_CACHING.hasQuestionCacheSection(question);
+  const canDuplicate =
+    baseQuery !== undefined && Lib.queryDisplayInfo(baseQuery).isEditable;
+  const canEditCaching = canWrite && PLUGIN_CACHING.isGranularCachingEnabled();
 
   return (
     <>

@@ -12,25 +12,24 @@ import { Sidesheet } from "metabase/common/components/Sidesheet";
 import { SidesheetEditableDescription } from "metabase/common/components/Sidesheet/components/SidesheetEditableDescription";
 import { ActivityTimeline } from "metabase/common/data-studio/components/ActivityTimelineCard";
 import { useToast } from "metabase/common/hooks";
+import { useQuestionFromCard } from "metabase/metadata-store";
 import { PLUGIN_MODERATION } from "metabase/plugins";
 import { QuestionDetails } from "metabase/questions/components/QuestionDetails";
 import { Stack } from "metabase/ui";
-import type Question from "metabase-lib/v1/Question";
 import type { Card } from "metabase-types/api";
 
 type AnalysisInfoSidesheetProps = {
   card: Card;
-  question: Question;
   onReverted: () => void;
   onClose: () => void;
 };
 
 export const AnalysisInfoSidesheet = ({
   card,
-  question,
   onReverted,
   onClose,
 }: AnalysisInfoSidesheetProps) => {
+  const question = useQuestionFromCard(card);
   const [updateCard] = useUpdateCardMutation();
   const [sendToast] = useToast();
   const canWrite = card.can_write && !card.archived;
@@ -70,8 +69,7 @@ export const AnalysisInfoSidesheet = ({
         <SidebarSection title={t`Description`} gap={0}>
           <Stack gap="sm">
             <SidesheetEditableDescription
-              // The input ignores a description that becomes empty, as a
-              // restore can make it.
+              // The input ignores a description that becomes empty.
               key={card.description}
               description={card.description}
               onChange={handleDescriptionChange}

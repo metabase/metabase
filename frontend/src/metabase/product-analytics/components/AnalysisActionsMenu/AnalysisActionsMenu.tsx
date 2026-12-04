@@ -2,13 +2,13 @@ import { useState } from "react";
 import { t } from "ttag";
 
 import { ToolbarButton } from "metabase/common/components/ToolbarButton";
-import { QuestionPublicLinkPopover } from "metabase/embedding/components/QuestionPublicLinkPopover/QuestionPublicLinkPopover";
+import { canDownloadResults } from "metabase/common/utils/dataset";
 import { useQuestionFromCard } from "metabase/metadata-store";
-import { useSetting } from "metabase/settings";
-import { Box, Flex, Icon, Menu } from "metabase/ui";
-import * as Urls from "metabase/urls";
-import * as Lib from "metabase-lib";
+import { Flex, Icon, Menu } from "metabase/ui";
+import type * as Lib from "metabase-lib";
 import type { Card, Dataset, RawSeries } from "metabase-types/api";
+
+import { useAddToDashboardToast } from "../../use-add-to-dashboard-toast";
 
 import { AnalysisModal } from "./AnalysisModal";
 import { CardMenuItems } from "./CardMenuItems";
@@ -34,28 +34,18 @@ export const AnalysisActionsMenu = ({
   const [isOpen, setIsOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [modal, setModal] = useState<AnalysisModalType>();
-  const savedQuestion = useQuestionFromCard(savedCard);
+  const { isPickerOpen, closePicker } = useAddToDashboardToast();
   const resultQuestion = useQuestionFromCard(rawSeries?.[0].card);
-  const siteUrl = useSetting("site-url");
 
   const result =
-    resultQuestion !== undefined && dataset !== undefined
+    resultQuestion !== undefined &&
+    dataset !== undefined &&
+    canDownloadResults(dataset)
       ? { question: resultQuestion, dataset }
       : undefined;
-  const saved =
-    savedCard !== undefined && savedQuestion !== undefined
-      ? { card: savedCard, question: savedQuestion }
-      : undefined;
-  const active =
-    saved !== undefined && !saved.card.archived ? saved : undefined;
-  const shareUrl =
-    savedCard !== undefined
-      ? `${siteUrl}${Urls.productAnalysis(savedCard.id)}`
-      : "";
-  // The stored query is generated, so the base query says whether the user
-  // can query the event table.
-  const canDuplicate =
-    baseQuery !== undefined && Lib.queryDisplayInfo(baseQuery).isEditable;
+  const activeCard =
+    savedCard !== undefined && !savedCard.archived ? savedCard : undefined;
+  const shownModal = modal ?? (isPickerOpen ? "add-to-dashboard" : undefined);
   const label = t`More options`;
 
   const handleOpenChange = (isOpen: boolean) => {
@@ -64,10 +54,12 @@ export const AnalysisActionsMenu = ({
       setIsDownloading(false);
     }
   };
-  const closeModal = () => setModal(undefined);
+  const closeModal = () => {
+    setModal(undefined);
+    closePicker();
+  };
 
   return (
-    // No gap, so that the public link popover opens under the button.
     <Flex>
       <Menu position="bottom-end" opened={isOpen} onChange={handleOpenChange}>
         <Menu.Target>
@@ -87,7 +79,7 @@ export const AnalysisActionsMenu = ({
             />
           ) : (
             <>
-              {saved !== undefined && (
+              {savedCard !== undefined && (
                 <>
                   <Menu.Item
                     leftSection={<Icon name="info" />}
@@ -98,23 +90,17 @@ export const AnalysisActionsMenu = ({
                   <Menu.Divider />
                 </>
               )}
-              {active !== undefined && (
-                <CardMenuItems
-                  card={active.card}
-                  question={active.question}
-                  shareUrl={shareUrl}
-                  onOpenModal={setModal}
-                />
+              {activeCard !== undefined && (
+                <CardMenuItems card={activeCard} onOpenModal={setModal} />
               )}
               <ResultMenuItems
                 result={result}
                 onStartDownload={() => setIsDownloading(true)}
               />
-              {active !== undefined && (
+              {activeCard !== undefined && (
                 <ManageMenuItems
-                  card={active.card}
-                  question={active.question}
-                  canDuplicate={canDuplicate}
+                  card={activeCard}
+                  baseQuery={baseQuery}
                   onOpenModal={setModal}
                 />
               )}
@@ -122,26 +108,14 @@ export const AnalysisActionsMenu = ({
           )}
         </Menu.Dropdown>
       </Menu>
-      {saved !== undefined && modal === "public-link" && (
-        <QuestionPublicLinkPopover
-          question={saved.question}
-          target={<Box h="2rem" />}
-          isOpen
+      {savedCard !== undefined && shownModal !== undefined && (
+        <AnalysisModal
+          card={savedCard}
+          modal={shownModal}
+          onReverted={onReverted}
           onClose={closeModal}
         />
       )}
-      {saved !== undefined &&
-        modal !== undefined &&
-        modal !== "public-link" && (
-          <AnalysisModal
-            card={saved.card}
-            question={saved.question}
-            modal={modal}
-            shareUrl={shareUrl}
-            onReverted={onReverted}
-            onClose={closeModal}
-          />
-        )}
     </Flex>
   );
 };

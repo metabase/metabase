@@ -38,12 +38,13 @@ import type {
   CardDisplayType,
   CardId,
   Dataset,
+  DownloadPermission,
   RawSeries,
   TokenFeatures,
 } from "metabase-types/api";
+import { DataPermissionValue } from "metabase-types/api";
 import {
   createMockBookmark,
-  createMockCard,
   createMockCollection,
   createMockDataset,
   createMockHabitDatasetData,
@@ -52,6 +53,8 @@ import {
   createMockUser,
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
+
+import { createMockAnalysisCard } from "../../test-utils";
 
 import { AnalysisActionsMenu } from "./AnalysisActionsMenu";
 
@@ -67,21 +70,14 @@ const ROOT_COLLECTION = createMockCollection({
   name: "Our analytics",
 });
 
-const createAnalysisCard = (opts: Partial<Card> = {}) =>
-  createMockCard({
-    id: 7,
-    name: "Weekly habit",
-    type: "product-analysis",
-    display: "bar",
-    can_write: true,
-    ...opts,
-  });
-
 const createResult = (
   card: Card | undefined,
   display: CardDisplayType = "bar",
+  downloadPerms?: DownloadPermission,
 ): { rawSeries: RawSeries; dataset: Dataset } => {
-  const dataset = createMockDataset({ data: createMockHabitDatasetData() });
+  const dataset = createMockDataset({
+    data: { ...createMockHabitDatasetData(), download_perms: downloadPerms },
+  });
   return {
     rawSeries: [
       {
@@ -117,6 +113,7 @@ type SetupOpts = {
   isCardLoaded?: boolean;
   hasResult?: boolean;
   display?: CardDisplayType;
+  downloadPerms?: DownloadPermission;
   baseQuery?: Lib.Query;
   isAdmin?: boolean;
   isPublicSharingEnabled?: boolean;
@@ -129,6 +126,7 @@ const setup = ({
   isCardLoaded = false,
   hasResult = true,
   display,
+  downloadPerms,
   baseQuery = BASE_QUERY,
   isAdmin = false,
   isPublicSharingEnabled = false,
@@ -158,7 +156,9 @@ const setup = ({
     setupEntityRevisionsEndpoint("card", card.id, []);
   }
 
-  const result = hasResult ? createResult(card, display) : undefined;
+  const result = hasResult
+    ? createResult(card, display, downloadPerms)
+    : undefined;
 
   return renderWithProviders(
     <>
@@ -180,7 +180,12 @@ const setup = ({
       />
       <Route path="/product-analysis/:cardId" element={<div />} />
     </>,
-    { storeInitialState: state, withRouter: true, initialRoute: "/" },
+    {
+      storeInitialState: state,
+      withRouter: true,
+      withUndos: true,
+      initialRoute: "/",
+    },
   );
 };
 
@@ -189,6 +194,12 @@ const openMenu = async () => {
     await screen.findByRole("button", { name: "More options" }),
   );
   return screen.findByRole("menu");
+};
+
+const openMenuOnceAlertsLoad = async () => {
+  const menu = await openMenu();
+  await within(menu).findByRole("menuitem", { name: /Create an alert/ });
+  return menu;
 };
 
 const getItemNames = (menu: HTMLElement) =>
@@ -260,9 +271,9 @@ describe("AnalysisActionsMenu", () => {
 
   describe("a saved analysis", () => {
     it("has the card items around the result items", async () => {
-      setup({ card: createAnalysisCard() });
+      setup({ card: createMockAnalysisCard() });
 
-      expect(getItemNames(await openMenu())).toEqual([
+      expect(getItemNames(await openMenuOnceAlertsLoad())).toEqual([
         "More info",
         "Add to dashboard",
         "Create an alert",
@@ -277,7 +288,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("downloads the card's result", async () => {
-      const card = createAnalysisCard();
+      const card = createMockAnalysisCard();
       setupCardQueryDownloadEndpoint(card, "csv");
       setup({ card });
       await openMenu();
@@ -297,7 +308,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("can't be added to a dashboard when it's saved in one", async () => {
-      setup({ card: createAnalysisCard({ dashboard_id: 3 }) });
+      setup({ card: createMockAnalysisCard({ dashboard_id: 3 }) });
       await openMenu();
 
       expect(
@@ -306,9 +317,9 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("can't be moved or put in the trash without write access", async () => {
-      setup({ card: createAnalysisCard({ can_write: false }) });
+      setup({ card: createMockAnalysisCard({ can_write: false }) });
 
-      expect(getItemNames(await openMenu())).toEqual([
+      expect(getItemNames(await openMenuOnceAlertsLoad())).toEqual([
         "More info",
         "Add to dashboard",
         "Create an alert",
@@ -322,7 +333,7 @@ describe("AnalysisActionsMenu", () => {
 
     it("can't be duplicated by a user who can't query the event table", async () => {
       setup({
-        card: createAnalysisCard(),
+        card: createMockAnalysisCard(),
         baseQuery: BASE_QUERY_WITHOUT_ACCESS,
       });
       await openMenu();
@@ -336,7 +347,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("keeps More info and the result items when it's in the trash", async () => {
-      setup({ card: createAnalysisCard({ archived: true }) });
+      setup({ card: createMockAnalysisCard({ archived: true }) });
 
       expect(getItemNames(await openMenu())).toEqual([
         "More info",
@@ -346,7 +357,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("opens the info sidesheet", async () => {
-      setup({ card: createAnalysisCard() });
+      setup({ card: createMockAnalysisCard() });
       await openMenu();
 
       await userEvent.click(
@@ -360,7 +371,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("bookmarks the card", async () => {
-      const card = createAnalysisCard();
+      const card = createMockAnalysisCard();
       setupCreateBookmarkEndpoint({ item_id: card.id, type: "card" });
       setup({ card });
       await openMenu();
@@ -377,7 +388,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("removes the card's bookmark", async () => {
-      const card = createAnalysisCard();
+      const card = createMockAnalysisCard();
       setupDeleteBookmarkEndpoint({ item_id: card.id, type: "card" });
       setup({
         card,
@@ -399,7 +410,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("asks before putting the analysis in the trash", async () => {
-      setup({ card: createAnalysisCard() });
+      setup({ card: createMockAnalysisCard() });
       await openMenu();
 
       await userEvent.click(
@@ -413,7 +424,7 @@ describe("AnalysisActionsMenu", () => {
       ).toBeInTheDocument();
     });
 
-    it("opens the copy as an analysis", async () => {
+    it("says the analysis was duplicated, and opens the copy as an analysis", async () => {
       setupCollectionsEndpoints({
         collections: [],
         rootCollection: ROOT_COLLECTION,
@@ -421,7 +432,7 @@ describe("AnalysisActionsMenu", () => {
       setupCollectionByIdEndpoint({ collections: [ROOT_COLLECTION] });
       setupCardCreateEndpoint();
       const { router } = setup({
-        card: createAnalysisCard({ collection_id: null }),
+        card: createMockAnalysisCard({ collection_id: null }),
       });
       await openMenu();
 
@@ -436,6 +447,7 @@ describe("AnalysisActionsMenu", () => {
       await waitFor(() =>
         expect(router?.location.pathname).toMatch(/^\/product-analysis\/\d+$/),
       );
+      expect(screen.getByText("Analysis duplicated")).toBeInTheDocument();
       const request = fetchMock.callHistory.lastCall("card-create")?.options;
       const body: unknown = JSON.parse(String(request?.body));
       expect(body).toMatchObject({
@@ -447,7 +459,7 @@ describe("AnalysisActionsMenu", () => {
 
   describe("share", () => {
     it("lets anyone copy the link to the analysis page", async () => {
-      setup({ card: createAnalysisCard() });
+      setup({ card: createMockAnalysisCard(), isPublicSharingEnabled: true });
       await openMenu();
 
       await userEvent.click(await openShareSubmenu());
@@ -468,7 +480,7 @@ describe("AnalysisActionsMenu", () => {
 
     it("lets a user copy a public link that exists", async () => {
       setup({
-        card: createAnalysisCard({ public_uuid: "abc" }),
+        card: createMockAnalysisCard({ public_uuid: "abc" }),
         isPublicSharingEnabled: true,
       });
       await openMenu();
@@ -481,7 +493,7 @@ describe("AnalysisActionsMenu", () => {
 
     it("lets an admin embed, invite and make a public link", async () => {
       setup({
-        card: createAnalysisCard(),
+        card: createMockAnalysisCard(),
         isAdmin: true,
         isPublicSharingEnabled: true,
       });
@@ -500,7 +512,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("refreshes the card when an admin makes a public link", async () => {
-      const card = createAnalysisCard();
+      const card = createMockAnalysisCard();
       setupCardEndpoints(card);
       setupCardPublicLinkEndpoints(card.id);
       setup({
@@ -524,7 +536,7 @@ describe("AnalysisActionsMenu", () => {
     });
 
     it("hides the public link from an admin when public sharing is off", async () => {
-      setup({ card: createAnalysisCard(), isAdmin: true });
+      setup({ card: createMockAnalysisCard(), isAdmin: true });
       await openMenu();
       await openShareSubmenu();
 
@@ -536,7 +548,7 @@ describe("AnalysisActionsMenu", () => {
     it("invites someone to view the analysis", async () => {
       setupGroupsEndpoint([]);
       fetchMock.get("path:/api/permissions/invite-group-ids", []);
-      setup({ card: createAnalysisCard(), isAdmin: true });
+      setup({ card: createMockAnalysisCard(), isAdmin: true });
       await openMenu();
       await openShareSubmenu();
 
@@ -560,12 +572,12 @@ describe("AnalysisActionsMenu", () => {
 
     it("lets an admin verify the analysis and set its caching", async () => {
       setup({
-        card: createAnalysisCard(),
+        card: createMockAnalysisCard(),
         isAdmin: true,
         tokenFeatures: TOKEN_FEATURES,
       });
 
-      expect(getItemNames(await openMenu())).toEqual([
+      expect(getItemNames(await openMenuOnceAlertsLoad())).toEqual([
         "More info",
         "Add to dashboard",
         "Create an alert",
@@ -581,9 +593,25 @@ describe("AnalysisActionsMenu", () => {
       ]);
     });
 
-    it("hides caching without write access", async () => {
+    it("disables copy and download for a user who can't download results", async () => {
       setup({
-        card: createAnalysisCard({ can_write: false }),
+        downloadPerms: DataPermissionValue.NONE,
+        tokenFeatures: { advanced_permissions: true },
+      });
+      await openMenu();
+
+      expect(
+        screen.getByRole("menuitem", { name: /Copy to clipboard/ }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("menuitem", { name: /Download results/ }),
+      ).toBeDisabled();
+    });
+
+    it("hides caching, but not verification, from an admin without write access", async () => {
+      setup({
+        card: createMockAnalysisCard({ can_write: false }),
+        isAdmin: true,
         tokenFeatures: TOKEN_FEATURES,
       });
       await openMenu();
@@ -592,13 +620,13 @@ describe("AnalysisActionsMenu", () => {
         screen.queryByRole("menuitem", { name: /Caching/ }),
       ).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("menuitem", { name: /Verify/ }),
-      ).not.toBeInTheDocument();
+        screen.getByRole("menuitem", { name: /Verify this analysis/ }),
+      ).toBeInTheDocument();
     });
 
     it("opens the caching settings as a question's", async () => {
       setupPerformanceEndpoints([]);
-      setup({ card: createAnalysisCard(), tokenFeatures: TOKEN_FEATURES });
+      setup({ card: createMockAnalysisCard(), tokenFeatures: TOKEN_FEATURES });
       await openMenu();
 
       await userEvent.click(screen.getByRole("menuitem", { name: /Caching/ }));

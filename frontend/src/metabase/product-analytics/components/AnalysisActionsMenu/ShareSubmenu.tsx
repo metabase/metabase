@@ -8,9 +8,7 @@ import {
 import { CopyPublicLinkMenuItem } from "metabase/embedding/components/SharingMenu/MenuItems/CopyPublicLinkMenuItem";
 import { InviteToViewMenuItem } from "metabase/embedding/components/SharingMenu/MenuItems/InviteToViewMenuItem";
 import { PublicLinkMenuItem } from "metabase/embedding/components/SharingMenu/MenuItems/PublicLinkMenuItem";
-import type { QuestionSharingModalType } from "metabase/embedding/components/SharingMenu/types";
-import { GUEST_EMBED_EMBEDDING_TYPE } from "metabase/embedding/constants";
-import { useSharingModal } from "metabase/embedding/hooks/use-sharing-modal";
+import { useOpenEmbedJsWizard } from "metabase/embedding/hooks/use-open-embed-js-wizard";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { CopyButton, Icon, Menu, Tooltip } from "metabase/ui";
@@ -21,22 +19,16 @@ import type { AnalysisModalType } from "./types";
 
 type ShareSubmenuProps = {
   card: Card;
-  shareUrl: string;
   onOpenModal: (modal: AnalysisModalType) => void;
 };
 
-export const ShareSubmenu = ({
-  card,
-  shareUrl,
-  onOpenModal,
-}: ShareSubmenuProps) => {
+export const ShareSubmenu = ({ card, onOpenModal }: ShareSubmenuProps) => {
   const isAdmin = useSelector(getUserIsAdmin);
   const isPublicSharingEnabled = useSetting("enable-public-sharing");
-  const { setModalType: setSharingModalType } =
-    useSharingModal<QuestionSharingModalType>({
-      resource: card,
-      resourceType: "question",
-    });
+  const shareUrl = Urls.productAnalysis(card.id, { includeSiteUrl: true });
+  const openEmbedJsWizard = useOpenEmbedJsWizard({
+    initialState: { resourceId: card.id, resourceType: "question" },
+  });
   const publicUuid = card.public_uuid;
   const hasPublicLink = publicUuid != null;
 
@@ -65,7 +57,7 @@ export const ShareSubmenu = ({
           <>
             <Menu.Item
               leftSection={<Icon name="embed" />}
-              onClick={() => setSharingModalType(GUEST_EMBED_EMBEDDING_TYPE)}
+              onClick={() => openEmbedJsWizard({})}
             >
               {t`Embed`}
             </Menu.Item>

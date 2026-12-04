@@ -3,12 +3,11 @@ import { useCallback, useMemo } from "react";
 
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
 import { SaveQuestionModal } from "metabase/common/components/SaveQuestionModal";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
 import { useMetadataProvider } from "metabase/metadata-store";
 import { isEventTableSetUp } from "metabase/product-analytics-core";
-import { useLocation, useNavigate } from "metabase/router";
+import { useLocation } from "metabase/router";
 import { Group, Paper, Stack } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type {
@@ -35,9 +34,9 @@ import {
   JUST_CREATED_WITH_DISPLAY_STATE,
   isJustCreated,
   isJustCreatedWithDisplay,
-  useAddToDashboardToast,
 } from "../use-add-to-dashboard-toast";
 import { useAnalysis } from "../use-analysis";
+import { useDiscardChangesOnReload } from "../use-discard-changes-on-reload";
 import { useSaveAnalysis } from "../use-save-analysis";
 import { useSettledValue } from "../use-settled-value";
 import { useStoredSettings } from "../use-stored-settings";
@@ -86,7 +85,6 @@ export const AnalysisWorkspace = ({
   onTableChange,
 }: AnalysisWorkspaceProps) => {
   const location = useLocation();
-  const navigate = useNavigate();
   // Filters can use the columns of the tables the event table links to.
   const { table, isLoading, error } = useLoadTableWithMetadata(tableId, {
     includeForeignTables: true,
@@ -125,6 +123,10 @@ export const AnalysisWorkspace = ({
     onChangeSettings,
     onDiscardChanges,
   } = useStoredSettings<Settings>(savedSettings);
+  const handleReverted = useDiscardChangesOnReload(
+    saved?.card,
+    onDiscardChanges,
+  );
   const {
     settings,
     baseQuery,
@@ -240,7 +242,6 @@ export const AnalysisWorkspace = ({
       ? JUST_CREATED_WITH_DISPLAY_STATE
       : JUST_CREATED_STATE,
   });
-  const { isPickerOpen, closePicker } = useAddToDashboardToast();
 
   const filterCount =
     baseQuery !== undefined ? Lib.filters(baseQuery, STAGE_INDEX).length : 0;
@@ -306,7 +307,7 @@ export const AnalysisWorkspace = ({
               rawSeries={rawSeries}
               dataset={dataset}
               baseQuery={baseQuery}
-              onReverted={onDiscardChanges}
+              onReverted={handleReverted}
             />
           }
           onTableChange={onTableChange}
@@ -385,15 +386,7 @@ export const AnalysisWorkspace = ({
           closeOnSuccess
         />
       )}
-      {saved !== undefined && isPickerOpen && (
-        <AddToDashSelectDashModal
-          card={saved.card}
-          onClose={closePicker}
-          onChangeLocation={navigate}
-        />
-      )}
       <LeaveRouteConfirmModal
-        // A trashed analysis can't be saved, so it has no changes to lose.
         isEnabled={
           saved !== undefined && !saved.card.archived && hasUnsavedChanges
         }

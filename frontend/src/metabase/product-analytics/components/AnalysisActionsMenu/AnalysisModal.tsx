@@ -1,15 +1,18 @@
 import { t } from "ttag";
 
 import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
+import { useToast } from "metabase/common/hooks";
+import { QuestionPublicLinkPopover } from "metabase/embedding/components/QuestionPublicLinkPopover/QuestionPublicLinkPopover";
 import { InviteToViewModal } from "metabase/embedding/components/SharingMenu/InviteToViewModal";
+import { useQuestionFromCard } from "metabase/metadata-store";
 import { QuestionAlertListModal } from "metabase/notifications/modals/QuestionAlertListModal";
 import { PLUGIN_CACHING } from "metabase/plugins";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { CardCopyModal } from "metabase/questions/components/CardCopyModal";
 import { MoveCardModal } from "metabase/questions/components/MoveCardModal";
 import { useNavigate } from "metabase/router";
+import { Box } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type Question from "metabase-lib/v1/Question";
 import type { Card } from "metabase-types/api";
 
 import { AnalysisInfoSidesheet } from "../AnalysisInfoSidesheet";
@@ -18,29 +21,26 @@ import type { AnalysisModalType } from "./types";
 
 type AnalysisModalProps = {
   card: Card;
-  question: Question;
-  modal: Exclude<AnalysisModalType, "public-link">;
-  shareUrl: string;
+  modal: AnalysisModalType;
   onReverted: () => void;
   onClose: () => void;
 };
 
 export const AnalysisModal = ({
   card,
-  question,
   modal,
-  shareUrl,
   onReverted,
   onClose,
 }: AnalysisModalProps) => {
   const navigate = useNavigate();
+  const [sendToast] = useToast();
+  const question = useQuestionFromCard(card);
 
   switch (modal) {
     case "info":
       return (
         <AnalysisInfoSidesheet
           card={card}
-          question={question}
           onReverted={onReverted}
           onClose={onClose}
         />
@@ -76,7 +76,10 @@ export const AnalysisModal = ({
       return (
         <CardCopyModal
           card={card}
-          onCopy={(copy) => navigate(Urls.productAnalysis(copy.id))}
+          onCopy={(copy) => {
+            sendToast({ message: t`Analysis duplicated`, icon: "check" });
+            navigate(Urls.productAnalysis(copy.id));
+          }}
           onClose={onClose}
         />
       );
@@ -86,9 +89,18 @@ export const AnalysisModal = ({
       return (
         <InviteToViewModal
           title={t`Invite someone to view this analysis`}
-          shareUrl={shareUrl}
+          shareUrl={Urls.productAnalysis(card.id, { includeSiteUrl: true })}
           triggeredFrom="question"
           inviteTarget={{ type: "question", id: card.id, name: card.name }}
+          onClose={onClose}
+        />
+      );
+    case "public-link":
+      return (
+        <QuestionPublicLinkPopover
+          question={question}
+          target={<Box h="2rem" />}
+          isOpen
           onClose={onClose}
         />
       );

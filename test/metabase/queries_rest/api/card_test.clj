@@ -6803,7 +6803,6 @@
                   (mt/user-http-request :crowberto :post 202 (str card-url "/query")))))))))
 
 (defn- create-analysis-card!
-  "Creates a product analysis card of `analysis` through the API, and returns its id."
   [analysis]
   (:id (mt/user-http-request :crowberto :post 200 "card"
                              (-> (card-with-name-and-query (mt/random-name) {})

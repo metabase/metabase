@@ -7,10 +7,10 @@ import {
   useListBookmarksQuery,
 } from "metabase/api";
 import { canManageSubscriptions as canManageSubscriptionsSelector } from "metabase/current-user";
+import { useQuestionFromCard } from "metabase/metadata-store";
 import { QuestionAlertsMenuItem } from "metabase/notifications/NotificationsActionsMenu/QuestionAlertsMenuItem";
 import { useSelector } from "metabase/redux";
 import { Icon, Menu } from "metabase/ui";
-import type Question from "metabase-lib/v1/Question";
 import type { Card } from "metabase-types/api";
 
 import { ShareSubmenu } from "./ShareSubmenu";
@@ -18,17 +18,11 @@ import type { AnalysisModalType } from "./types";
 
 type CardMenuItemsProps = {
   card: Card;
-  question: Question;
-  shareUrl: string;
   onOpenModal: (modal: AnalysisModalType) => void;
 };
 
-export const CardMenuItems = ({
-  card,
-  question,
-  shareUrl,
-  onOpenModal,
-}: CardMenuItemsProps) => {
+export const CardMenuItems = ({ card, onOpenModal }: CardMenuItemsProps) => {
+  const question = useQuestionFromCard(card);
   const canManageSubscriptions = useSelector(canManageSubscriptionsSelector);
   const { data: bookmarks = [] } = useListBookmarksQuery();
   const [createBookmark] = useCreateBookmarkMutation();
@@ -66,7 +60,7 @@ export const CardMenuItems = ({
       >
         {isBookmarked ? t`Remove from bookmarks` : t`Bookmark`}
       </Menu.Item>
-      <ShareSubmenu card={card} shareUrl={shareUrl} onOpenModal={onOpenModal} />
+      <ShareSubmenu card={card} onOpenModal={onOpenModal} />
     </>
   );
 };

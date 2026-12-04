@@ -149,6 +149,7 @@ const HABIT_DATASET: Dataset = createMockDataset({
 type SetupOpts = {
   card?: Card;
   dataset?: Dataset;
+  cardRun?: Dataset | Promise<Dataset>;
   /** The result of the analysis's own run. By default, `dataset`. */
   adhocRun?: MockResponse<Dataset>;
   initialRoute?: string;
@@ -157,12 +158,13 @@ type SetupOpts = {
 const setup = ({
   card = CARD,
   dataset = createMockDataset(),
+  cardRun = dataset,
   adhocRun = dataset,
   initialRoute = `/product-analysis/${card.id}`,
 }: SetupOpts = {}) => {
   setupTablesEndpoints([EVENT_TABLE]);
   setupCardEndpoints(card);
-  setupCardQueryEndpoints(card, dataset);
+  setupCardQueryEndpoints(card, cardRun);
   setupAdhocQueryEndpoint(adhocRun);
   // The save modal's collection picker.
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });
@@ -559,16 +561,23 @@ describe("SavedAnalysisPage", () => {
     expect(getQueryRuns()).toHaveLength(0);
   });
 
-  it("drops unsaved changes when a version is restored from More info", async () => {
+  it("drops unsaved changes once the card of a version restored from More info arrives", async () => {
     const created = createMockRevision({ id: 1 });
     const changed = createMockRevision({ id: 2, is_creation: false });
     setupEntityRevisionsEndpoint("card", CARD.id, [changed, created]);
     setupRevertRevisionEndpoint(created);
     setupBookmarksEndpoints([]);
     setupListNotificationEndpoints({ card_id: CARD.id }, []);
-    const { router } = setup();
+    const cardRun = defer<Dataset>();
+    const { router } = setup({ cardRun: cardRun.promise });
     await changeGranularity("week", "Day");
     expect(router.location.hash).not.toBe("");
+    fetchMock.modifyRoute(`card-${CARD.id}-get`, {
+      response: {
+        ...CARD,
+        product_analysis: { ...ANALYSIS, date_range: "past30days" },
+      },
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "More options" }));
     await userEvent.click(
@@ -576,11 +585,20 @@ describe("SavedAnalysisPage", () => {
     );
     await userEvent.click(await screen.findByTestId("question-revert-button"));
 
-    await waitFor(() => expect(router.location.hash).toBe(""));
     expect(
-      await screen.findByRole("button", { name: "by week" }),
+      await screen.findByRole("button", { name: /Previous 30 days/ }),
     ).toBeInTheDocument();
-    await waitFor(() => expect(getCardFetches()).toHaveLength(2));
+    await waitFor(() => expect(router.location.hash).toBe(""));
+    expect(screen.getByRole("button", { name: "by week" })).toBeInTheDocument();
+    await waitFor(() => expect(getCardRuns()).toHaveLength(2));
+    expect(screen.getByText("Doing science...")).toBeInTheDocument();
+
+    cardRun.resolve(HABIT_DATASET);
+
+    await waitFor(() =>
+      expect(screen.queryByText("Doing science...")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
   });
 

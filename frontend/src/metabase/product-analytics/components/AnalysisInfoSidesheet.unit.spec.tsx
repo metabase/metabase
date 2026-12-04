@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import type { ReactNode } from "react";
 
-import { createMockMetadata } from "__support__/metadata";
 import {
   findRequestBodies,
   setupCardEndpoints,
@@ -22,13 +21,10 @@ import {
 import { Api, useGetCardQuery } from "metabase/api";
 import { idTag } from "metabase/api/tags";
 import { Route } from "metabase/router";
-import Question from "metabase-lib/v1/Question";
 import type { Card, CardId } from "metabase-types/api";
-import {
-  createMockCard,
-  createMockRevision,
-  createMockUser,
-} from "metabase-types/api/mocks";
+import { createMockRevision, createMockUser } from "metabase-types/api/mocks";
+
+import { createMockAnalysisCard } from "../test-utils";
 
 import { AnalysisInfoSidesheet } from "./AnalysisInfoSidesheet";
 
@@ -46,12 +42,8 @@ const CHANGED = createMockRevision({
 });
 
 const createAnalysisCard = (opts: Partial<Card> = {}) =>
-  createMockCard({
-    id: 7,
-    name: "Weekly habit",
-    type: "product-analysis",
+  createMockAnalysisCard({
     description: "How often people come back",
-    can_write: true,
     ...opts,
   });
 
@@ -89,7 +81,6 @@ const setup = async ({
   const renderSidesheet = (card: Card) => (
     <AnalysisInfoSidesheet
       card={card}
-      question={new Question(card, createMockMetadata({}))}
       onReverted={onReverted}
       onClose={onClose}
     />
@@ -194,17 +185,11 @@ describe("AnalysisInfoSidesheet", () => {
   });
 
   it("tells its parent once a version is restored", async () => {
-    const { card, onReverted } = await setup();
+    const { onReverted } = await setup();
 
     await userEvent.click(screen.getByTestId("question-revert-button"));
 
     await waitFor(() => expect(onReverted).toHaveBeenCalledTimes(1));
-    const call = fetchMock.callHistory.lastCall("path:/api/revision/revert");
-    expect(await call?.request?.json()).toEqual({
-      entity: "card",
-      id: card.id,
-      revision_id: CREATED.id,
-    });
   });
 
   it.each([

@@ -1,8 +1,9 @@
 import { t } from "ttag";
 
-import { QuestionDownloadWidget } from "metabase/common/components/QuestionDownloadWidget";
-import { useDownloadData } from "metabase/common/components/QuestionDownloadWidget/use-download-data";
-import { canDownloadResults } from "metabase/common/utils/dataset";
+import {
+  QuestionDownloadWidget,
+  useDownloadData,
+} from "metabase/common/components/QuestionDownloadWidget";
 import {
   getCopyIneligibleReason,
   getCopyMode,
@@ -13,7 +14,7 @@ import { Icon, Menu } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
-export type AnalysisRunResult = {
+type AnalysisRunResult = {
   question: Question;
   dataset: Dataset;
 };
@@ -37,7 +38,7 @@ export const ResultMenuItems = ({
     )}
     <Menu.Item
       leftSection={<Icon name="download" />}
-      disabled={result === undefined || !canDownloadResults(result.dataset)}
+      disabled={result === undefined}
       closeMenuOnClick={false}
       onClick={onStartDownload}
     >
@@ -99,7 +100,6 @@ export const DownloadOptions = ({
     <QuestionDownloadWidget
       question={question}
       result={dataset}
-      p="sm"
       onDownload={async (opts) => {
         onDownload();
         await handleDownload(opts);

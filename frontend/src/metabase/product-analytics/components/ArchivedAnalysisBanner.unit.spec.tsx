@@ -6,6 +6,7 @@ import {
   setupBookmarksEndpoints,
   setupCardEndpoints,
   setupDeleteCardEndpoint,
+  setupUpdateCardEndpointWithError,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { useListBookmarksQuery } from "metabase/api";
@@ -15,17 +16,16 @@ import type {
 } from "metabase/common/components/Pickers/CollectionPicker";
 import { Route } from "metabase/router";
 import type { Card } from "metabase-types/api";
-import { createMockCard } from "metabase-types/api/mocks";
+
+import { createMockAnalysisCard } from "../test-utils";
 
 import { ArchivedAnalysisBanner } from "./ArchivedAnalysisBanner";
 
 const DESTINATIONS: CollectionPickerValueItem[] = [
   { id: 11, name: "Growth", model: "collection" },
   { id: "trash", name: "Trash", model: "collection", type: "trash" },
-  { id: 21, name: "KPIs", model: "dashboard", collection_id: 11 },
 ];
 
-// The picker itself is covered by its own specs and e2e tests.
 jest.mock("metabase/common/components/Pickers/CollectionPicker", () => ({
   CollectionPickerModal: ({ onChange }: CollectionPickerModalProps) => (
     <>
@@ -39,12 +39,8 @@ jest.mock("metabase/common/components/Pickers/CollectionPicker", () => ({
 }));
 
 const createTrashedCard = (opts: Partial<Card> = {}) =>
-  createMockCard({
-    id: 7,
-    name: "Weekly habit",
-    type: "product-analysis",
+  createMockAnalysisCard({
     archived: true,
-    can_write: true,
     can_restore: true,
     can_delete: true,
     ...opts,
@@ -57,13 +53,18 @@ const Bookmarks = () => {
 
 type SetupOpts = {
   card?: Card;
+  hasUpdateError?: boolean;
   hasDeleteError?: boolean;
 };
 
 const setup = ({
   card = createTrashedCard(),
+  hasUpdateError = false,
   hasDeleteError = false,
 }: SetupOpts = {}) => {
+  if (hasUpdateError) {
+    setupUpdateCardEndpointWithError(card.id);
+  }
   setupCardEndpoints(card);
   setupBookmarksEndpoints([]);
   if (hasDeleteError) {
@@ -148,23 +149,15 @@ describe("ArchivedAnalysisBanner", () => {
     {
       name: "to a collection, out of the trash",
       destination: "Growth",
-      urlSuffix: "/api/card/7",
       update: { collection_id: 11, dashboard_id: null, archived: false },
     },
     {
       name: "to the trash, where it stays trashed",
       destination: "Trash",
-      urlSuffix: "/api/card/7",
       update: { collection_id: null, dashboard_id: null, archived: true },
     },
-    {
-      name: "into a dashboard",
-      destination: "KPIs",
-      urlSuffix: "/api/card/7?delete_old_dashcards=true",
-      update: { dashboard_id: 21, archived: false },
-    },
-  ])("moves the analysis $name", async ({ destination, urlSuffix, update }) => {
-    setup();
+  ])("moves the analysis $name", async ({ destination, update }) => {
+    const { card } = setup();
 
     await userEvent.click(screen.getByText("Move"));
     await userEvent.click(
@@ -172,11 +165,41 @@ describe("ArchivedAnalysisBanner", () => {
     );
 
     await waitFor(async () =>
-      expect(await findRequestBodies({ method: "PUT", urlSuffix })).toEqual([
-        update,
-      ]),
+      expect(
+        await findRequestBodies({
+          method: "PUT",
+          urlSuffix: `/api/card/${card.id}`,
+        }),
+      ).toEqual([update]),
     );
     expect(await screen.findByText("Moved analysis")).toBeInTheDocument();
+    await waitFor(() => expect(getBookmarkFetches()).toHaveLength(2));
+  });
+
+  it("says so when the analysis can't be restored", async () => {
+    setup({ hasUpdateError: true });
+    await waitFor(() => expect(getBookmarkFetches()).toHaveLength(1));
+
+    await userEvent.click(screen.getByText("Restore"));
+
+    expect(
+      await screen.findByText("Couldn't restore this analysis"),
+    ).toBeInTheDocument();
+    expect(getBookmarkFetches()).toHaveLength(1);
+  });
+
+  it("says so when the analysis can't be moved", async () => {
+    setup({ hasUpdateError: true });
+
+    await userEvent.click(screen.getByText("Move"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Growth" }),
+    );
+
+    expect(
+      await screen.findByText("Couldn't move this analysis"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Moved analysis")).not.toBeInTheDocument();
   });
 
   it("deletes the analysis for good, and goes to the trash", async () => {

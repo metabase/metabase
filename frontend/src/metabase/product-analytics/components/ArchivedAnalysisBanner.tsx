@@ -1,16 +1,13 @@
 import { t } from "ttag";
 
-import {
-  Api,
-  useDeleteCardMutation,
-  useUpdateCardMutation,
-} from "metabase/api";
+import { Api, useUpdateCardMutation } from "metabase/api";
 import { listTag } from "metabase/api/tags";
+import { getErrorMessage } from "metabase/api/utils";
 import { ArchivedEntityBanner } from "metabase/archive/components/ArchivedEntityBanner";
+import { useDeleteItem } from "metabase/archive/hooks";
 import type { CollectionPickerValueItem } from "metabase/common/components/Pickers/CollectionPicker";
-import { useSetCollection } from "metabase/common/hooks";
+import { useSetCollection, useToast } from "metabase/common/hooks";
 import { useDispatch } from "metabase/redux";
-import { addUndo } from "metabase/redux/undo";
 import { useNavigate } from "metabase/router";
 import type { Card } from "metabase-types/api";
 
@@ -23,44 +20,48 @@ export const ArchivedAnalysisBanner = ({
 }: ArchivedAnalysisBannerProps) => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const [sendToast] = useToast();
   const [updateCard] = useUpdateCardMutation();
-  const [deleteCard] = useDeleteCardMutation();
+  const deleteItem = useDeleteItem();
   const setCollection = useSetCollection();
 
-  const handleUnarchive = async () => {
-    await updateCard({ id: card.id, archived: false });
-    // The bookmarks leave out a trashed card.
+  const reloadBookmarks = () =>
     dispatch(Api.util.invalidateTags([listTag("bookmark")]));
+
+  const showError = (error: unknown, fallback: string) =>
+    sendToast({ message: getErrorMessage(error, fallback), icon: "warning" });
+
+  const handleUnarchive = async () => {
+    try {
+      await updateCard({ id: card.id, archived: false }).unwrap();
+      reloadBookmarks();
+    } catch (error) {
+      showError(error, t`Couldn't restore this analysis`);
+    }
   };
 
-  const handleMove = (destination: CollectionPickerValueItem) =>
-    setCollection(
-      { model: "card", id: card.id },
-      destination.model === "dashboard"
-        ? { model: "dashboard", id: destination.id }
-        : {
-            model: "collection",
-            id: destination.id,
-            // A move into the trash keeps the card trashed.
-            type: destination.type === "trash" ? "trash" : undefined,
-          },
-      { message: t`Moved analysis` },
-    );
+  const handleMove = async (destination: CollectionPickerValueItem) => {
+    try {
+      await setCollection(
+        { model: "card", id: card.id },
+        {
+          id: destination.id,
+          type: destination.type === "trash" ? "trash" : undefined,
+        },
+        { message: t`Moved analysis` },
+      );
+      reloadBookmarks();
+    } catch (error) {
+      showError(error, t`Couldn't move this analysis`);
+    }
+  };
 
   const handleDeletePermanently = async () => {
     try {
-      await deleteCard(card.id).unwrap();
+      await deleteItem({ model: "card", id: card.id });
       navigate("/trash");
-      dispatch(
-        addUndo({ message: t`This item has been permanently deleted.` }),
-      );
-    } catch {
-      dispatch(
-        addUndo({
-          message: t`There was an error permanently deleting this item.`,
-          variant: "negative",
-        }),
-      );
+    } catch (error) {
+      showError(error, t`There was an error permanently deleting this item.`);
     }
   };
 
