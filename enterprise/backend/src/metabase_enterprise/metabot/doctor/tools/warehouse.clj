@@ -1,0 +1,297 @@
+(ns metabase-enterprise.metabot.doctor.tools.warehouse
+  "The doctor tools that read the databases of this instance, the warehouses: `database_overview` for all of them, and
+  `database_status` and `check_database_connection` for one.
+
+  Of the connection details, an output holds only those that [[connection-detail-keys]] names, which are not secret.
+  It also holds the error text of failed tasks and connection tests as the driver writes it, which [[error-text]]
+  only shortens. A driver error can quote a connection detail that is not in that list, for example a JDBC URL.
+  [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
+  (:require
+   [clojure.string :as str]
+   [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase.driver.settings :as driver.settings]
+   [metabase.metabot.tools.core :as tools]
+   [metabase.task-history.core :as task-history]
+   [metabase.util :as u]
+   [metabase.util.json :as json]
+   [metabase.util.string :as u.str]
+   [metabase.warehouses.core :as warehouses]))
+
+(set! *warn-on-reflection* true)
+
+;;; ------------------------------------------------ database_status ------------------------------------------------
+
+(def ^:private connection-detail-keys
+  "The connection details that a doctor tool may show, in this order. It is an allowlist: the sensitive fields of a
+  driver (`driver.u/sensitive-fields`) are a denylist, which misses a password in `additional-options` and a secret
+  that a driver declares as a `:string` property without adding it to the default set. A key that a driver names
+  differently is not shown. The `*-filters-*` keys hold the schema
+  filter, under the name of the driver's `:schema-filters` property. An H2 `:db` value is a connection string that
+  can hold credentials, so [[connection-detail-value]] removes them."
+  [:host :hostname :port :dbname :db :service-name :sid :catalog :http-path :region :workgroup :s3_staging_dir
+   :user :role :account :warehouse :project-id
+   :ssl :ssl-mode :tunnel-enabled :tunnel-host :tunnel-port :tunnel-user
+   :schema-filters-type :schema-filters-patterns :dataset-filters-type :dataset-filters-patterns
+   :db-filters-type :db-filters-patterns])
+
+(def ^:private sync-operation-tasks
+  "The task names of the sync operations, as `metabase.sync.util/run-sync-operation` writes them. Each operation has
+  one row, and each of its steps has a row of its own. One full sync writes more step rows than
+  [[recent-task-count]], and other jobs (for example `persist-refresh`) also write rows with the database id. So the
+  list of recent tasks shows only the operation rows, and the list of failed tasks shows the rows of every task."
+  #{"sync" "analyze" "field values scanning" "refingerprint database"})
+
+(def ^:private recent-task-count
+  "How many of the newest sync operation rows of a database `database_status` shows."
+  15)
+
+(def ^:private failed-task-count
+  "How many of the newest failed task history rows of each task of a database `database_status` shows. A limit for
+  each task, not for all rows, keeps a task that fails often from pushing the failures of the other tasks out."
+  5)
+
+(def ^:private max-error-length
+  "The longest error text that a doctor tool shows for one task or connection test."
+  500)
+
+(defn- error-text
+  "`error` as one line of at most [[max-error-length]] characters. It joins the lines of a multi-line driver error, so
+  the error stays on the line of its task, and it ends a shortened error with `...`. It does not remove secrets."
+  [error]
+  (u.str/elide (str/trim (str/replace (str error) #"\s+" " ")) max-error-length))
+
+(def ^:private database-id-arg
+  [:map {:closed true}
+   [:database_id [:int {:min         1
+                        :description "The id of the database. Call database_overview to find it."}]]])
+
+(defn- database
+  "The database with `id`, also a destination database of database routing. A missing database is the declared
+  `not-found` tool error."
+  [id]
+  (tools/with-entity {:kind :database :id id}
+    (warehouses/get-database id {:include-destination-databases? true})))
+
+(defn- database-label [{:keys [id name]}]
+  (str name " (id " id ")"))
+
+(defn- format-time [time]
+  (if time
+    (str (t/truncate-to (t/offset-date-time time) :seconds))
+    "not yet"))
+
+(def ^:private connection-string-credential-options
+  "The options of an H2 connection string that hold credentials, in lower case. H2 option names are case-insensitive."
+  #{"user" "password"})
+
+(defn- connection-detail-value
+  "The value of the connection detail `k` as Metabase can show it. For a string `:db` of any engine, it removes the
+  credential options from an H2 connection string such as `file:/data/h2;USER=sa;PASSWORD=secret`. It parses the
+  string as `metabase.driver.h2/connection-string->file+options` does, which is not in the `:api` of the driver module."
+  [k v]
+  (if (and (= :db k) (string? v))
+    (->> (str/split v #";+")
+         (remove #(contains? connection-string-credential-options
+                             (u/lower-case-en (first (str/split % #"=" 2)))))
+         (str/join ";"))
+    v))
+
+(defn- connection-detail-lines
+  "One line for each non-secret connection detail of `db` that is set."
+  [{:keys [details]}]
+  (for [k     connection-detail-keys
+        :let  [v (get details k)]
+        :when (some? v)]
+    (str "- " (name k) ": " (connection-detail-value k v))))
+
+(defn- error-entries
+  "The entries of `task-details` whose key names an error, as JSON, or nil when there are none. A job that does not
+  throw keeps its errors there, for example the model cache refresh in `:error-details`."
+  [task-details]
+  (let [entries (into {} (filter (fn [[k _]] (str/includes? (u/lower-case-en (name k)) "error"))) task-details)]
+    (when (seq entries)
+      (json/encode entries))))
+
+(defn- task-error
+  "The error of the failed task history row with `task-details`: the message of its exception, or the class of its
+  exception, or its entries that name an error."
+  [task-details]
+  (or (:message task-details) (:exception task-details) (error-entries task-details) "no error message"))
+
+(defn- task-line
+  "One task history row as text: the task, its status, its start and end, and the error of a failed row."
+  [{:keys [task status started_at ended_at task_details]}]
+  (str "- " task ": " (name status)
+       ", started " (format-time started_at)
+       ", ended " (format-time ended_at)
+       (when (= :failed status)
+         (str ": " (error-text (task-error task_details))))))
+
+(defn- task-lines [title rows]
+  (cons title (or (seq (map task-line rows)) ["- none"])))
+
+(defn- database-status
+  "The non-secret connection details, the sync state and the newest task history of `db`, as text for the model."
+  [{:keys [id engine initial_sync_status is_sample] :as db}]
+  (str/join
+   "\n"
+   (concat
+    [(str "Database: " (database-label db) (when is_sample ", the Sample Database"))
+     (str "Engine: " (name engine))
+     "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
+    (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
+    [(str "Initial sync: " (or initial_sync_status "unknown"))]
+    (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
+                (task-history/for-database id sync-operation-tasks recent-task-count))
+    (task-lines (str "Newest failed tasks of this database, of every job and sync step, newest first (up to "
+                     failed-task-count " of each task):")
+                (task-history/failed-for-database id failed-task-count))
+    ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
+     "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
+
+(defrecord DatabaseStatusTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "database_status"
+     :description (str "Read one database of this instance: its engine, its connection details that are not secret "
+                       "(host, port, database name, user, SSL, SSH tunnel, schema filter), the initial sync "
+                       "status, and its newest sync and scan tasks with the error of each failed task. Call this "
+                       "before you ask the admin for any of these.")
+     :scope       doctor.common/agent-doctor-read
+     :args        database-id-arg})
+  (handle [_ {:keys [database_id]} _ctx]
+    (doctor.common/tool-output (database-status (database database_id)))))
+
+(def database-status-tool
+  "The `database_status` tool."
+  (->DatabaseStatusTool))
+
+;;; -------------------------------------------- check_database_connection --------------------------------------------
+
+(defn- exception-chain
+  "Each exception of the chain of `e`, outermost first, as its class name and its message. An `ExceptionInfo` shows
+  only its message, because its class name tells nothing. The exceptions whose message is in `skip` are left out."
+  [^Throwable e skip]
+  (->> (take-while some? (iterate ex-cause e))
+       (remove #(some-> (ex-message %) skip))
+       (map (fn [^Throwable ex]
+              (let [message (ex-message ex)]
+                (cond
+                  (instance? clojure.lang.ExceptionInfo ex) message
+                  message                                   (str (.getSimpleName (class ex)) ": " message)
+                  :else                                     (.getSimpleName (class ex))))))
+       (remove str/blank?)
+       distinct))
+
+(defn- connection-error
+  "The error text of a connection test of `db` with its stored details, or nil when Metabase connects.
+  `test-database-connection` returns nil only when the connection succeeds. A failure can have a nil `:message`, for
+  example when the driver throws an exception with no message.
+
+  The text is the message of the driver, then the exception chain. The message of a driver is for a person who edits
+  the connection form, and it can hide the cause: the chain has it, for example an `UnknownHostException`."
+  [{:keys [engine details is_stub]}]
+  (if is_stub
+    "it has placeholder connection details. Replace them with real connection details."
+    ;; A scheduled sync tests an H2 or SQLite database too, so this test does the same.
+    (binding [driver.settings/*allow-testing-h2-connections*     true
+              driver.settings/*allow-testing-sqlite-connections* true]
+      (when-let [{:keys [message exception]} (warehouses/test-database-connection engine details
+                                                                                  :log-exception false
+                                                                                  :exception?    true)]
+        (let [chain (some-> exception (exception-chain #{message}))]
+          (cond-> (or message "the driver gave no error message.")
+            (seq chain) (str " Exceptions, outermost first: " (str/join " <- " chain))))))))
+
+(defrecord CheckDatabaseConnectionTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "check_database_connection"
+     :description (str "Test now whether Metabase connects to one database with its stored connection details, as a "
+                       "sync does. It opens a connection and changes nothing. It gives the error if the test fails. "
+                       "Call it again after the admin changes something.")
+     :scope       doctor.common/agent-doctor-read
+     :args        database-id-arg})
+  (handle [_ {:keys [database_id]} _ctx]
+    (let [db (database database_id)]
+      (doctor.common/tool-output
+       (if-let [error (connection-error db)]
+         (str "Metabase cannot connect to " (database-label db) ": " (error-text error))
+         (str "Metabase connects to " (database-label db) "."))))))
+
+(def check-database-connection-tool
+  "The `check_database_connection` tool."
+  (->CheckDatabaseConnectionTool))
+
+;;; ------------------------------------------------ database_overview ------------------------------------------------
+
+(def ^:private overview-failure-days
+  "How many days back `database_overview` counts the failed tasks of each database."
+  7)
+
+(def ^:private max-overview-databases
+  "The most databases that `database_overview` lists. It lists the databases with failed tasks first."
+  50)
+
+(defn- failed-count
+  "How many tasks of the database with `summary` failed in the last [[overview-failure-days]] days."
+  [summary]
+  (:failed_count summary 0))
+
+(defn- overview-line
+  "One database of `database_overview` as text: its engine, initial sync, sync schedule, newest successful sync and
+  recent failed tasks."
+  [{:keys [engine initial_sync_status metadata_sync_schedule is_sample is_stub] :as db}
+   {:keys [last_sync_ended_at newest_failed_at] :as summary}]
+  (str "- " (database-label db) ", " (name engine)
+       (when is_sample ", the Sample Database")
+       (when is_stub ", placeholder connection details")
+       ": initial sync " (or initial_sync_status "unknown")
+       ", sync schedule `" (or metadata_sync_schedule "unknown") "`"
+       ", newest successful sync ended " (format-time last_sync_ended_at)
+       (if (pos? (failed-count summary))
+         (str ", " (failed-count summary) " failed tasks in the last " overview-failure-days " days, newest started "
+              (format-time newest_failed_at))
+         (str ", no failed tasks in the last " overview-failure-days " days"))))
+
+(defn- database-overview
+  "Every database of this instance with its sync state and its failed tasks of the last [[overview-failure-days]] days,
+  the databases with failed tasks first, as text for the model."
+  []
+  (let [dbs       (warehouses/non-audit-databases)
+        summaries (task-history/sync-summaries-for-databases
+                   (map :id dbs) "sync" (t/minus (t/offset-date-time) (t/days overview-failure-days)))
+        failing?  #(pos? (failed-count (get summaries (:id %))))
+        ;; `sort-by` is stable, so each group keeps the order by name.
+        listed    (take max-overview-databases (sort-by (complement failing?) dbs))]
+    (str/join
+     "\n"
+     (concat
+      [(str "Databases of this instance (" (count dbs) "; destination databases of database routing are not listed),"
+            " the databases with failed tasks first:")]
+      (or (seq (for [db listed] (overview-line db (get summaries (:id db)))))
+          ["- none"])
+      (when (> (count dbs) max-overview-databases)
+        [(str "(" (- (count dbs) max-overview-databases) " more databases are not listed.)")])
+      ["The sync schedule is a Quartz cron expression in the time zone of the Metabase server."
+       (str "A scheduled sync that cannot connect writes no task. So a newest successful sync that is much older than "
+            "the sync schedule can show a failure that has no failed task.")
+       "Call database_status for the connection details and the errors of one database."]))))
+
+(defrecord DatabaseOverviewTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "database_overview"
+     :description (str "List every database of this instance with its engine, initial sync status, sync schedule, "
+                       "when its newest successful sync ended and how many of its tasks failed in the last "
+                       overview-failure-days " days. Call this when you do not know which database the admin "
+                       "means, or to find which databases have problems.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}]})
+  (handle [_ _args _ctx]
+    (doctor.common/tool-output (database-overview))))
+
+(def database-overview-tool
+  "The `database_overview` tool."
+  (->DatabaseOverviewTool))
