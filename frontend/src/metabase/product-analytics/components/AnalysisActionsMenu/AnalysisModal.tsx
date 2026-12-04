@@ -12,6 +12,8 @@ import * as Urls from "metabase/urls";
 import type Question from "metabase-lib/v1/Question";
 import type { Card } from "metabase-types/api";
 
+import { AnalysisInfoSidesheet } from "../AnalysisInfoSidesheet";
+
 import type { AnalysisModalType } from "./types";
 
 type AnalysisModalProps = {
@@ -19,6 +21,7 @@ type AnalysisModalProps = {
   question: Question;
   modal: Exclude<AnalysisModalType, "public-link">;
   shareUrl: string;
+  onReverted: () => void;
   onClose: () => void;
 };
 
@@ -27,11 +30,21 @@ export const AnalysisModal = ({
   question,
   modal,
   shareUrl,
+  onReverted,
   onClose,
 }: AnalysisModalProps) => {
   const navigate = useNavigate();
 
   switch (modal) {
+    case "info":
+      return (
+        <AnalysisInfoSidesheet
+          card={card}
+          question={question}
+          onReverted={onReverted}
+          onClose={onClose}
+        />
+      );
     case "add-to-dashboard":
       return (
         <AddToDashSelectDashModal

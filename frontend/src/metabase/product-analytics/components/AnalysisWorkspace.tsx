@@ -122,6 +122,7 @@ export const AnalysisWorkspace = ({
     hasUnsavedChanges,
     hasUnsavedQueryChanges,
     onChangeSettings,
+    onDiscardChanges,
   } = useStoredSettings<Settings>(savedSettings);
   const {
     settings,
@@ -303,6 +304,7 @@ export const AnalysisWorkspace = ({
               rawSeries={rawSeries}
               dataset={dataset}
               baseQuery={baseQuery}
+              onReverted={onDiscardChanges}
             />
           }
           onTableChange={onTableChange}

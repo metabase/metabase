@@ -13,6 +13,7 @@ import {
   setupCollectionsEndpoints,
   setupCreateBookmarkEndpoint,
   setupDeleteBookmarkEndpoint,
+  setupEntityRevisionsEndpoint,
   setupGroupsEndpoint,
   setupLastDownloadFormatEndpoints,
   setupPublicLinkRefusalEndpoint,
@@ -106,6 +107,7 @@ const LoadedCardMenu = ({ id }: { id: CardId }) => {
       rawSeries={null}
       dataset={undefined}
       baseQuery={BASE_QUERY}
+      onReverted={jest.fn()}
     />
   ) : null;
 };
@@ -153,6 +155,7 @@ const setup = ({
   if (card !== undefined) {
     setupListNotificationEndpoints({ card_id: card.id }, []);
     setupPublicLinkRefusalEndpoint({ model: "card", id: card.id });
+    setupEntityRevisionsEndpoint("card", card.id, []);
   }
 
   const result = hasResult ? createResult(card, display) : undefined;
@@ -170,6 +173,7 @@ const setup = ({
               rawSeries={result?.rawSeries ?? null}
               dataset={result?.dataset}
               baseQuery={baseQuery}
+              onReverted={jest.fn()}
             />
           )
         }
@@ -259,6 +263,7 @@ describe("AnalysisActionsMenu", () => {
       setup({ card: createAnalysisCard() });
 
       expect(getItemNames(await openMenu())).toEqual([
+        "More info",
         "Add to dashboard",
         "Create an alert",
         "Bookmark",
@@ -304,6 +309,7 @@ describe("AnalysisActionsMenu", () => {
       setup({ card: createAnalysisCard({ can_write: false }) });
 
       expect(getItemNames(await openMenu())).toEqual([
+        "More info",
         "Add to dashboard",
         "Create an alert",
         "Bookmark",
@@ -329,13 +335,28 @@ describe("AnalysisActionsMenu", () => {
       ).toBeInTheDocument();
     });
 
-    it("only has the result items when it's in the trash", async () => {
+    it("keeps More info and the result items when it's in the trash", async () => {
       setup({ card: createAnalysisCard({ archived: true }) });
 
       expect(getItemNames(await openMenu())).toEqual([
+        "More info",
         "Copy chart to clipboard",
         "Download results",
       ]);
+    });
+
+    it("opens the info sidesheet", async () => {
+      setup({ card: createAnalysisCard() });
+      await openMenu();
+
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: /More info/ }),
+      );
+
+      expect(
+        await screen.findByRole("heading", { name: "Info" }),
+      ).toBeInTheDocument();
+      expect(await screen.findByText("History")).toBeInTheDocument();
     });
 
     it("bookmarks the card", async () => {
@@ -545,6 +566,7 @@ describe("AnalysisActionsMenu", () => {
       });
 
       expect(getItemNames(await openMenu())).toEqual([
+        "More info",
         "Add to dashboard",
         "Create an alert",
         "Bookmark",

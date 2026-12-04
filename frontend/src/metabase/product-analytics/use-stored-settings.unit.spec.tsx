@@ -193,6 +193,27 @@ describe("useStoredSettings", () => {
       expect(result.current.hasUnsavedChanges).toBe(true);
     });
 
+    it("discards the unsaved changes", () => {
+      const { result, getHash } = setup({ savedSettings: SAVED });
+      act(() => result.current.onChangeSettings({ granularity: "day" }));
+      expect(result.current.hasUnsavedChanges).toBe(true);
+
+      act(() => result.current.onDiscardChanges());
+
+      expect(getHash()).toBe("");
+      expect(result.current.storedSettings).toEqual(SAVED);
+      expect(result.current.hasUnsavedChanges).toBe(false);
+    });
+
+    it("adds no history entry when there's nothing to discard", () => {
+      const { result, router } = setup({ savedSettings: SAVED });
+      const navigate = jest.spyOn(router, "navigate");
+
+      act(() => result.current.onDiscardChanges());
+
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
     it("drops a hash that holds the saved settings", () => {
       const { result, getHash } = setup({
         savedSettings: SAVED,

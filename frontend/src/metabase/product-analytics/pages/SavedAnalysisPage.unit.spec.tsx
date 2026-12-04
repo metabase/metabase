@@ -5,16 +5,20 @@ import { createMockMetadata } from "__support__/metadata";
 import {
   findRequestBodies,
   setupAdhocQueryEndpoint,
+  setupBookmarksEndpoints,
   setupCardCreateEndpoint,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupEntityRevisionsEndpoint,
   setupMostRecentlyViewedDashboard,
   setupRecentViewsAndSelectionsEndpoints,
+  setupRevertRevisionEndpoint,
   setupTablesEndpoints,
 } from "__support__/server-mocks";
+import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import type { MockResponse } from "__support__/server-mocks/types";
 import { createMockState } from "__support__/state";
 import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
@@ -36,6 +40,7 @@ import {
   createMockField,
   createMockHabitDatasetData,
   createMockProductAnalysis,
+  createMockRevision,
   createMockTable,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -551,6 +556,31 @@ describe("SavedAnalysisPage", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     await waitFor(() => expect(getCardRuns()).toHaveLength(2));
     expect(getQueryRuns()).toHaveLength(0);
+  });
+
+  it("drops unsaved changes when a version is restored from More info", async () => {
+    const created = createMockRevision({ id: 1 });
+    const changed = createMockRevision({ id: 2, is_creation: false });
+    setupEntityRevisionsEndpoint("card", CARD.id, [changed, created]);
+    setupRevertRevisionEndpoint(created);
+    setupBookmarksEndpoints([]);
+    setupListNotificationEndpoints({ card_id: CARD.id }, []);
+    const { router } = setup();
+    await changeGranularity("week", "Day");
+    expect(router.location.hash).not.toBe("");
+
+    await userEvent.click(screen.getByRole("button", { name: "More options" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /More info/ }),
+    );
+    await userEvent.click(await screen.findByTestId("question-revert-button"));
+
+    await waitFor(() => expect(router.location.hash).toBe(""));
+    expect(
+      await screen.findByRole("button", { name: "by week" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(getCardFetches()).toHaveLength(2));
+    expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
   });
 
   it("builds the analysis with the saved role columns, not the table's", async () => {

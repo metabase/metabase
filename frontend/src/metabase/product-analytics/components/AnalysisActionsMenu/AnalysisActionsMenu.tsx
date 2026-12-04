@@ -5,7 +5,7 @@ import { ToolbarButton } from "metabase/common/components/ToolbarButton";
 import { QuestionPublicLinkPopover } from "metabase/embedding/components/QuestionPublicLinkPopover/QuestionPublicLinkPopover";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import { useSetting } from "metabase/settings";
-import { Box, Flex, Menu } from "metabase/ui";
+import { Box, Flex, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
 import type { Card, Dataset, RawSeries } from "metabase-types/api";
@@ -21,6 +21,7 @@ type AnalysisActionsMenuProps = {
   rawSeries: RawSeries | null;
   dataset: Dataset | undefined;
   baseQuery: Lib.Query | undefined;
+  onReverted: () => void;
 };
 
 export const AnalysisActionsMenu = ({
@@ -28,6 +29,7 @@ export const AnalysisActionsMenu = ({
   rawSeries,
   dataset,
   baseQuery,
+  onReverted,
 }: AnalysisActionsMenuProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -85,6 +87,17 @@ export const AnalysisActionsMenu = ({
             />
           ) : (
             <>
+              {saved !== undefined && (
+                <>
+                  <Menu.Item
+                    leftSection={<Icon name="info" />}
+                    onClick={() => setModal("info")}
+                  >
+                    {t`More info`}
+                  </Menu.Item>
+                  <Menu.Divider />
+                </>
+              )}
               {active !== undefined && (
                 <CardMenuItems
                   card={active.card}
@@ -125,6 +138,7 @@ export const AnalysisActionsMenu = ({
             question={saved.question}
             modal={modal}
             shareUrl={shareUrl}
+            onReverted={onReverted}
             onClose={closeModal}
           />
         )}

@@ -28,6 +28,7 @@ type UseStoredSettingsResult<TSettings> = {
    */
   hasUnsavedQueryChanges: boolean;
   onChangeSettings: (changes: Partial<TSettings>) => void;
+  onDiscardChanges: () => void;
 };
 
 /**
@@ -39,7 +40,7 @@ type UseStoredSettingsResult<TSettings> = {
  * link opens what was saved. Once the saved settings catch up with the hash,
  * as when a save's card comes back, the hash is dropped. Anything that
  * replaces the saved settings and should drop unsaved changes, like restoring
- * a revision, clears the hash itself.
+ * a revision, calls `onDiscardChanges`.
  *
  * Settings the URL keeps but a save doesn't, like a drill, aren't unsaved
  * changes, and the hash keeps them while they're set.
@@ -91,6 +92,12 @@ export const useStoredSettings = <TSettings>(
     [storedSettings, isSaved, navigateToHash],
   );
 
+  const handleDiscardChanges = useCallback(() => {
+    if (hash !== "") {
+      navigateToHash("", { replace: true });
+    }
+  }, [hash, navigateToHash]);
+
   const isHashSaved = hash !== "" && isSaved(storedSettings);
   useEffect(() => {
     if (isHashSaved) {
@@ -103,5 +110,6 @@ export const useStoredSettings = <TSettings>(
     hasUnsavedChanges,
     hasUnsavedQueryChanges,
     onChangeSettings: handleChangeSettings,
+    onDiscardChanges: handleDiscardChanges,
   };
 };

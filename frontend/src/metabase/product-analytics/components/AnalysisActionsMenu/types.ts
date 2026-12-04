@@ -1,4 +1,5 @@
 export type AnalysisModalType =
+  | "info"
   | "add-to-dashboard"
   | "alert"
   | "caching"
