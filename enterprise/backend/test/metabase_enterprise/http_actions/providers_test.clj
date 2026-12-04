@@ -79,7 +79,7 @@
         :id
         (assoc (github) :id "GitHub")))
     (testing "a config entry can't be a list"
-      (is (contains? (actions.http/provider-errors
+      (is (contains? (http-actions.impl/provider-errors
                       (assoc-in (github) [:templates 0 :config 0]
                                 {:slug "owner" :name "Owner" :type "list" :items {:type "string"}}))
                      (keyword "templates[0].config[0]"))))
@@ -198,7 +198,7 @@
 (defn- linear-definition
   "The definition an action of the Linear template `template-ref` resolves to."
   [template-ref]
-  (actions.http/resolve-definition {:name                 "linearPage"
+  (http-actions.impl/resolve-definition {:name                 "linearPage"
                                     :type                 :http_action_provider
                                     :http_action_provider {:template template-ref}}))
 
@@ -226,7 +226,7 @@
           (is (= (count parameters) (count (:parameters definition)))))
         (testing "only reads, so it keeps its result for 5 minutes"
           (is (not (http-request/graphql-writes? (get-in definition [:request :body :query]))))
-          (is (= 300 (actions.http/cache-ttl-seconds definition))))))))
+          (is (= 300 (http-actions.impl/cache-ttl-seconds definition))))))))
 
 (def ^:private linear-server
   "The options of [[do-with-template-action!]] for the Linear provider, with an API key."
