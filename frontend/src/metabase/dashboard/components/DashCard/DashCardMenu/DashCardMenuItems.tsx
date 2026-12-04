@@ -10,7 +10,9 @@ import type {
   DashboardCardCustomMenuItem,
 } from "metabase/embedding-sdk/types/plugins";
 import { useDispatch } from "metabase/redux";
+import { openUrl } from "metabase/redux/app";
 import { Icon, Menu } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type Question from "metabase-lib/v1/Question";
 import type { DashCardId, Dataset } from "metabase-types/api";
 
@@ -92,6 +94,14 @@ export const DashCardMenuItems = ({
           iconName: "pencil",
           label: t`Edit metric`,
           onClick: () => onEditQuestion(question, "query"),
+        });
+      }
+      if (type === "product-analysis") {
+        items.push({
+          key: "MB_EDIT_PRODUCT_ANALYSIS",
+          iconName: "pencil",
+          label: t`Edit product analysis`,
+          onClick: () => dispatch(openUrl(Urls.productAnalysis(question.id()))),
         });
       }
     }

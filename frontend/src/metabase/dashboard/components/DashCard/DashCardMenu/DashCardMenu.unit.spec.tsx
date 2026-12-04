@@ -23,6 +23,7 @@ import {
   createMockDashboard,
   createMockDashboardCard,
   createMockDataset,
+  createMockProductAnalysis,
 } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
@@ -61,6 +62,13 @@ const TEST_CARD_MODEL = createMockCard({
 const TEST_CARD_METRIC = createMockCard({
   can_write: true,
   type: "metric",
+  dataset_query: ORDERS_QUERY,
+});
+
+const TEST_CARD_PRODUCT_ANALYSIS = createMockCard({
+  can_write: true,
+  type: "product-analysis",
+  product_analysis: createMockProductAnalysis(),
   dataset_query: ORDERS_QUERY,
 });
 
@@ -210,6 +218,16 @@ describe("DashCardMenu", () => {
 
     const pathname = router?.location.pathname;
     expect(pathname).toBe(`/metric/${TEST_CARD_SLUG}/query`);
+  });
+
+  it("should display a link to the analysis page for product analyses", async () => {
+    const { router } = setup({ card: TEST_CARD_PRODUCT_ANALYSIS });
+
+    await userEvent.click(getIcon("ellipsis"));
+    await userEvent.click(await screen.findByText("Edit product analysis"));
+
+    const pathname = router?.location.pathname;
+    expect(pathname).toBe(`/product-analysis/${TEST_CARD_PRODUCT_ANALYSIS.id}`);
   });
 
   it("should not display a link to the notebook editor if the user does not have the collection write permission (metabase#35077)", async () => {

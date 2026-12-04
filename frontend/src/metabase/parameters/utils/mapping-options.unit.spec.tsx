@@ -402,6 +402,23 @@ describe("parameters/utils/mapping-options", () => {
       });
     });
 
+    describe("product analysis", () => {
+      it("should not return mapping options", () => {
+        const card = {
+          ...structured({
+            stages: [{ source: { type: "table", id: REVIEWS_ID } }],
+          }),
+          type: "product-analysis" as const,
+        };
+        const options = getParameterMappingOptions(
+          new Question(card, metadata),
+          createMockParameter({ type: "date/single" }),
+          card,
+        );
+        expect(options).toEqual([]);
+      });
+    });
+
     describe("native query", () => {
       it("should return variables for non-dimension template-tags", () => {
         const card = native({
