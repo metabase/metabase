@@ -152,8 +152,12 @@
   (update-cards! (into []
                        (keep (fn [[metric dimensions dimension-mappings]]
                                (when-let [metric-id (:id metric)]
-                                 {:id metric-id :dimensions dimensions :dimension_mappings dimension-mappings})))
-                       changes)))
+                                 {:id                 metric-id
+                                  :dimensions         dimensions
+                                  :dimension_mappings dimension-mappings
+                                  :updated_at         :updated_at})))
+                       changes)
+                 {:writer :sync}))
 
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
@@ -334,12 +338,12 @@
   "`rows`, each with the `table_id` of the Card its query is built on, and its `database_id` when the query names the
   virtual saved-questions database, reading those Cards at once."
   [rows]
-  (let [source-card-id (comp :source-card lib-be/query-first-stage :dataset_query)
-        source-ids     (into #{} (keep source-card-id) rows)
-        sources        (when (seq source-ids)
-                         (u/index-by :id (queries.db/cards-table-ids source-ids)))]
+  (let [source-card-id-of (comp :source-card lib-be/query-first-stage :dataset_query)
+        source-ids        (into #{} (keep source-card-id-of) rows)
+        sources           (when (seq source-ids)
+                            (u/index-by :id (queries.db/cards-table-ids source-ids)))]
     (mapv (fn [row]
-            (if-let [id (source-card-id row)]
+            (if-let [id (source-card-id-of row)]
               (let [source (get sources id)]
                 (cond-> (assoc row :table_id (:table_id source))
                   (and (= lib.schema.id/saved-questions-virtual-database-id (:database (:dataset_query row)))
@@ -777,13 +781,30 @@
                 update)))
           updates)))
 
+(defn- changing-values
+  "The entries of `update`, an `:id` and columns, that change `card`, with the values the Card stores them as, a
+  column `card` does not have, such as `:verified-result-metadata?`, never counting."
+  [card update]
+  (let [transforms (t2/transforms :model/Card)]
+    (into {}
+          (keep (fn [[k v]]
+                  (when (and (not= k :id) (not= v :updated_at) (contains? card k))
+                    (let [stored (get card k)
+                          v'     (let [tvi (get-in transforms [k :in] identity)
+                                       tvo (get-in transforms [k :out] identity)]
+                                   (tvo (tvi v)))]
+                      (when (not= stored v')
+                        [k v'])))))
+          update)))
+
 (defn- assoc-inferred-result-metadata
   "`row`, a new Card or an update of the Card `stored`, with the result metadata inferred from its query when it gives
-  a query and no metadata."
+  a query and no metadata, an update only when its query differs from the stored one."
   [row stored]
   (if (and (seq (:dataset_query row))
            (if stored
-             (not (contains? row :result_metadata))
+             (and (not (contains? row :result_metadata))
+                  (contains? (changing-values stored (select-keys row [:dataset_query])) :dataset_query))
              (nil? (:result_metadata row))))
     (let [row' (update row :dataset_query lib-be/normalize-query)]
       (assoc row :result_metadata (:result_metadata (card.metadata/populate-result-metadata (merge stored row')
@@ -1390,11 +1411,11 @@
 
 (defn- can-update-apart-from-collection-and-sandboxes?
   "Whether the current user may apply `changes` to `card` as far as every rule but where its Collection changes and
-  sandboxing go, where `summary-owner-writable` answers an archive or restore of a Summary Card, which no user writes,
+  sandboxing go, where `owner-writable-fn` answers an archive or restore of a Summary Card, which no user writes,
   at its Exploration, `dashboard-move-permitted` is whether they may do what `changes` do to its Dashboard, and
   `goals-readable` is whether they read what the goals `changes` add reference."
-  [card changes summary-owner-writable dashboard-move-permitted goals-readable]
-  (and (let [owner-writable (when (mi/changes-only-archived? card changes) (summary-owner-writable card))]
+  [card changes owner-writable-fn dashboard-move-permitted goals-readable]
+  (and (let [owner-writable (when (mi/changes-only-archived? card changes) (owner-writable-fn card))]
          (if (some? owner-writable)
            owner-writable
            (or (changes-only-public-link? card changes) (mi/can-write? card))))
@@ -1756,12 +1777,13 @@
     (mdb/do-after-commit
      #(future
         (try
-          (let [deadline (+ (System/currentTimeMillis) metadata-async-timeout-ms)
+          (let [timer    (u/start-timer)
                 ready    (into []
                                (keep (fn [{metadata-future :future, card :card}]
                                        (let [id       (u/the-id card)
                                              metadata (deref metadata-future
-                                                             (max 0 (- deadline (System/currentTimeMillis)))
+                                                             (max 0 (- metadata-async-timeout-ms
+                                                                       (long (u/since-ms timer))))
                                                              ::timed-out)]
                                          (cond
                                            (= metadata ::timed-out)
@@ -1973,22 +1995,6 @@
        (log/info "Metadata not available soon enough. Saving new cards and asynchronously updating metadata")
        (save-metadata-async! (mapv (fn [[i metadata-future]] {:future metadata-future :card (nth cards i)}) futures)))
      cards)))
-
-(defn- changing-values
-  "The entries of `update`, an `:id` and columns, that change `card`, with the values the Card stores them as, a
-  column `card` does not have, such as `:verified-result-metadata?`, never counting."
-  [card update]
-  (let [transforms (t2/transforms :model/Card)]
-    (into {}
-          (keep (fn [[k v]]
-                  (when (and (not= k :id) (not= v :updated_at) (contains? card k))
-                    (let [stored (get card k)
-                          v'     (let [tvi (get-in transforms [k :in] identity)
-                                       tvo (get-in transforms [k :out] identity)]
-                                   (tvo (tvi v)))]
-                      (when (not= stored v')
-                        [k v'])))))
-          update)))
 
 (defn- columns-to-write
   "The `:id` and columns of the update of `entry` that its Card needs written: the ones that change it, the ones kept in
@@ -2708,19 +2714,6 @@
    time :- ms/TemporalInstant]
   (queries.db/set-card-last-used-at! id time))
 
-(defmethod collection/shift-positions-in-collection! :model/Card
-  [_model collection-id positions direction]
-  (t2/with-transaction [_conn]
-    (let [previous (vec (queries.db/cards-at-positions collection-id positions))]
-      (u/prog1 (queries.db/shift-card-positions! collection-id positions direction)
-        (events/publish-event! :event/card-update
-                               (events/update-event (u/index-by :id previous)
-                                                    (mapv (fn [card]
-                                                            {:id                  (:id card)
-                                                             :collection_position (({:+ inc :- dec} direction)
-                                                                                   (:collection_position card))})
-                                                          previous)))))))
-
 (defmethod collection/positioned-rows-in-collections :model/Card
   [_model collection-ids]
   (queries.db/positioned-cards-in-collections (vec collection-ids)))
@@ -3066,8 +3059,8 @@
    :revert!       revert-card!})
 
 (defmethod audit/spec :model/Card [_model]
-  {:track          [:name :description :database_id :table_id]
-   :track-redacted [:archived :archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
+  {:track          [:name :description :database_id :table_id :archived]
+   :track-redacted [:archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
                     :dataset_query :dataset_query_metrics_v2_migration_backup :dimension_mappings :dimensions :display
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
@@ -3077,7 +3070,7 @@
    :details        queries.audit/details
    :same?          {:result_metadata queries.revisions/same-result-metadata?}
    :topics         {:create :card-create
-                    :update queries.audit/update-topic
+                    :update :card-update
                     :delete :card-delete}
    :moments        [{:topic :card-public-link-created, :when queries.audit/public-link-created?}
                     {:topic :card-public-link-deleted, :when queries.audit/public-link-deleted?}]})

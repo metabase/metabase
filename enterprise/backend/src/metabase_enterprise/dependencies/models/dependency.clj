@@ -28,8 +28,10 @@
   - 6: Enabled native entity validation
   - 7: Native queries depend on the cards they reference but no longer on those cards' tables, and record whether
        they name tables that match nothing
-  - 8: Cards and dashboards depend on the cards and measures their dynamic goals read"
-  8)
+  - 8: Cards and dashboards depend on the cards and measures their dynamic goals read
+  - 9: Native SQL: `FROM (a)` reads `a`, a join in parentheses yields its tables' columns, and the name after a lock's
+       `OF` is not a table"
+  9)
 
 (methodical/defmethod t2/table-name :model/Dependency [_model] :dependency)
 

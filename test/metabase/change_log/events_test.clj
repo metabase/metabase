@@ -422,6 +422,7 @@
     :model/MetabotMessage
     :model/MetabotPermissions
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
     :model/MetabotToolCall
     :model/MetabotUsedTable
@@ -447,6 +448,7 @@
     :model/QueryField
     :model/QueryTable
     :model/RecentViews
+    :model/RemoteSyncObject
     :model/RemoteSyncTask
     :model/RemoteSyncWorktree
     :model/RemoteSyncWorktreeUser

@@ -4,8 +4,8 @@
   (:require
    [metabase.sql-parsing.sqlglot-java.ast :as ast])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Column Expressions$CTE Expressions$Identifier Expressions$Select
-                             Expressions$Star Expressions$Table Expressions$With)
+   (com.metabase.sqlglot.ast Expressions$Column Expressions$CTE Expressions$Identifier Expressions$Lock
+                             Expressions$Select Expressions$Star Expressions$Table Expressions$With)
    (com.metabase.sqlglot.reference Scope)))
 
 (set! *warn-on-reflection* true)
@@ -59,12 +59,14 @@
   (remove nil? (ast/parse sql dialect)))
 
 (defn table-references
-  "Every Table node in the statement `stmt` that names a table: CTE references, derived tables and table functions
-  are left out, and the table a statement writes is kept. This is the walk the rewrites replace by.
+  "Every Table node in the statement `stmt` that names a table: CTE references, derived tables, table functions and
+  the names after a lock's `OF` are left out, and the table a statement writes is kept.
   Port of `table_references`."
   [stmt]
   (for [table (ast/find-all stmt Expressions$Table)
         :when (table-parts table)
+        ;; `FOR UPDATE OF o` names a table or an alias of the query's FROM.
+        :when (not (instance? Expressions$Lock (ast/parent table)))
         :when (not (and (empty? (ast/text table "db"))
                         (empty? (ast/text table "catalog"))
                         (contains? (shadowing-cte-names table) (ast/lower (ast/node-name table)))))]

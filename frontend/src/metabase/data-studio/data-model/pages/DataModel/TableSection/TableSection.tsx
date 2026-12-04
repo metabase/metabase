@@ -76,7 +76,7 @@ const TableSectionBase = ({
   const isLibraryEnabled = PLUGIN_LIBRARY.isEnabled;
   const isDependencyGraphEnabled = PLUGIN_DEPENDENCIES.isEnabled;
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
 
   const getFieldHref = (fieldId: FieldId) => {
@@ -312,13 +312,7 @@ const TableSectionBase = ({
 };
 
 function TableLink({ table }: { table: Table }) {
-  const url =
-    Urls.modelToUrl({
-      id: Number(table.id),
-      name: table.name,
-      model: "table",
-      database: { id: table.db_id },
-    }) ?? "#";
+  const url = Urls.table({ id: table.id, name: table.display_name });
 
   return (
     <Tooltip label={t`Go to this table`} position="top">

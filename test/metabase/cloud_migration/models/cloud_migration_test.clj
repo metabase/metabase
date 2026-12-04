@@ -214,6 +214,7 @@
           :model/MetabotLlmCall
           :model/MetabotMessage
           :model/MetabotPrompt
+          :model/MetabotPromptSnapshot
           :model/MetabotSourceFeedback
           :model/MetabotToolCall
           :model/MetabotUsedTable

@@ -193,7 +193,8 @@
               {:status "completed"
                :data   (-> data
                            (perf/select-keys [:cols :rows])
-                           (project-columns columns))}))))
+                           (project-columns columns)
+                           (update :cols (partial perf/mapv #(perf/select-keys % [:name]))))}))))
       (catch Throwable e
         (log/warnf e "Failed to run goal source %s %s" source-type id)
         (failed (when (= 404 (:status-code (ex-data e))) "not-found")
@@ -270,25 +271,25 @@
 ;;; ------------------------------------------------- Chart sources --------------------------------------------------
 
 (defn- sources-in
-  "Runnable goal sources a chart with `display` shows in `viz-settings`, with toggles read from `effective-settings`."
-  [display viz-settings effective-settings]
+  "Runnable goal sources a chart with `display` shows in `viz-settings`."
+  [display viz-settings]
   (into []
         (comp (keep viz.dynamic-goals/goal-source)
               ;; a goal pointing at something we can't run is dropped rather than failing the chart
               (filter (comp source-models :type)))
-        (viz.dynamic-goals/shown-goal-values display viz-settings effective-settings)))
+        (viz.dynamic-goals/shown-goal-values display viz-settings)))
 
 (defn chart-goal-sources
   "Sources of the goals saved `card` draws on `dashcard` (nil for a lone card): `[{:type :id :columns}]`, one per entity.
-  Empty for a series card. Reads every settings map a renderer might read, not their merge: renderers disagree on which
-  half they consult."
+  Empty for a series card. Read from the effective settings of [[viz.dynamic-goals/goal-scope]], so a card goal the
+  dashcard overrides doesn't run."
   [card dashcard]
-  (if-let [{:keys [display viz-settings effective-settings]} (viz.dynamic-goals/goal-scope card dashcard)]
+  (if-let [{:keys [display effective-settings]} (viz.dynamic-goals/goal-scope card dashcard)]
     (perf/mapv (fn [[[source-type id] same]]
                  {:type    source-type
                   :id      id
                   :columns (vec (distinct (map :column same)))})
-               (group-by-source (mapcat #(sources-in display % effective-settings) viz-settings)))
+               (group-by-source (sources-in display effective-settings)))
     []))
 
 (defn- scrub-errors

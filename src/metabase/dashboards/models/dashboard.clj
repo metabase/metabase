@@ -439,16 +439,19 @@
   instance read before, with one statement for the rows that get the same changes, moving the dashboard questions of
   a Dashboard that moves, updating the ParameterCards of a change of `parameters` and archiving or restoring the
   dashboard questions of a change of `archived`, and return the rows with the `archived_directly` that the database
-  gave to those that change `archived`."
+  gave to those that change `archived`; the questions of a Dashboard the write restores move after its row is written."
   [id->stored rows]
   (let [moved           (filterv #(changed? (get id->stored (:id %)) % :collection_id) rows)
         reparameterised (filterv #(changed? (get id->stored (:id %)) % :parameters) rows)
-        archived        (filterv #(changed? (get id->stored (:id %)) % :archived) rows)]
-    (move-questions! moved)
+        archived        (filterv #(changed? (get id->stored (:id %)) % :archived) rows)
+        restored-ids    (into #{} (comp (remove :archived) (map :id)) archived)
+        restored?       #(contains? restored-ids (:id %))]
+    (move-questions! (filterv (complement restored?) moved))
     (when (seq reparameterised)
       (parameter-card/sync-parameter-cards!
        "dashboard" (mapv (juxt :id :parameters) reparameterised)))
     (dashboards.db/update-dashboards-by-changes! rows)
+    (move-questions! (filterv restored? moved))
     (set-questions-archived! archived)
     (if-let [ids (not-empty (into [] (comp (remove #(contains? % :archived_directly)) (map :id)) archived))]
       (let [fresh (dashboards.db/dashboards-by-ids ids)]
@@ -783,10 +786,6 @@
   [id   :- ::lib.schema.id/dashboard
    time :- ms/TemporalInstant]
   (dashboards.db/set-dashboard-last-viewed-at! id time))
-
-(defmethod collection/shift-positions-in-collection! :model/Dashboard
-  [_model collection-id positions direction]
-  (dashboards.db/shift-dashboard-positions! collection-id positions direction))
 
 (defmethod collection/positioned-rows-in-collections :model/Dashboard
   [_model collection-ids]

@@ -43,7 +43,9 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2])
   (:import
-   (java.io OutputStream)))
+   (java.io OutputStream)
+   (java.time OffsetDateTime)
+   (java.time.temporal ChronoUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -201,6 +203,9 @@
   `start` event's `messageId` so a client that omitted one can still tell what
   was persisted. `:user-external-id` is the turn's user row `external_id`,
   emitted as the `start` event's `messageMetadata.userMessageId`.
+  `:assistant-created-at` is the `created_at` of that row, the start of the turn: the `finish`
+  event's `messageMetadata.elapsedMs` counts from it, and the row's `finished_at` gets the time
+  it counts to, so a reload shows the client the same number.
   `:state` is the reconstructed [[metabot.persistence/conversation-state]] —
   it seeds the agent loop as the immutable baseline for this turn's state.
   `:full-context-replayed?` is true when `:history` replays a full `<context>` block
@@ -210,7 +215,7 @@
   (see [[metabot.persistence/replayed-skill-preloads]]), so this turn does not preload them again."
   [{:keys [metabot profile-id message context history conversation-id state debug?
            eval-session-id assistant-msg-id external-id user-external-id title-job full-context-replayed?
-           preloaded-skill-ids]}]
+           preloaded-skill-ids assistant-created-at]}]
   (let [enriched-context (metabot.context/create-context
                           ;; Server-authoritative: decided from the request's client header here, on the
                           ;; handler thread, before the agent moves to the streaming thread.
@@ -231,12 +236,24 @@
             ;; this, such turns finalize as `:finished true :error nil` — indistinguishable
             ;; from a clean success.
             thrown     (volatile! nil)
+            ;; When the turn ended, set by the first call of `elapsed-ms!`.
+            finished-at (volatile! nil)
+            ;; How long the turn took, for the `finish` event. The same two times go into the row, so
+            ;; `elapsedMs` of the stored message is the same number. The end has no part under a
+            ;; millisecond: the app database rounds `finished_at` to microseconds, and a round up over a
+            ;; millisecond would make the stored message read 1 ms more than the stream sent.
+            elapsed-ms! (fn []
+                          (metabot.persistence/elapsed-ms
+                           assistant-created-at
+                           (or @finished-at
+                               (vreset! finished-at (.truncatedTo (OffsetDateTime/now) ChronoUnit/MILLIS)))))
             ;; Read once, so the stream reports the same window the row's verdict is judged against.
             window     (metabot.self/context-window-tokens (metabot.settings/llm-metabot-provider))
             xf         (comp (u/tee-xf parts-atom)
                              (self.core/parts->aisdk-sse-xf
                               (cond-> {:message-id            external-id
-                                       :context-window-tokens window}
+                                       :context-window-tokens window
+                                       :elapsed-ms            elapsed-ms!}
                                 user-external-id (assoc :message-metadata {:userMessageId user-external-id})))
                              (inject-title-events-xf title-job conversation-id))]
         (try
@@ -281,7 +298,8 @@
             ;; client this very event.
             (try
               (.write os (.getBytes ^String (self.core/format-error-frames
-                                             {:error (metabot.persistence/throwable->error-payload t)})
+                                             {:error (metabot.persistence/throwable->error-payload t)}
+                                             (elapsed-ms!))
                                     "UTF-8"))
               (.flush os)
               (catch org.eclipse.jetty.io.EofException _
@@ -308,7 +326,10 @@
                  :context-block         (some-> @memory-atom memory/context-block)
                  :full-context?         (some-> @memory-atom memory/context-block-full?)
                  :preload-parts         (some-> @memory-atom memory/dialect-preload)
-                 :context-window-tokens window))
+                 :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+                 :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
+                 :context-window-tokens window
+                 :finished-at           @finished-at))
               (catch Exception e
                 (log/error "Failed to finalize assistant turn"
                            {:conversation-id  conversation-id
@@ -360,7 +381,7 @@
                                  (out-of-sync! :external-id-taken e)
                                  (throw e))))]
               {:messages messages :message-ids message-ids :turn turn}))
-          {:keys [assistant-msg-id assistant-external-id user-external-id]} turn
+          {:keys [assistant-msg-id assistant-external-id user-external-id assistant-created-at]} turn
           deleted?  (set message-ids)
           live      (remove #(deleted? (:id %)) messages)
           history   (metabot.persistence/history live)
@@ -371,7 +392,8 @@
                         (:content message))
           title-job (conversation-title/ensure-title!
                      conversation_id
-                     (metabot.usage/valid-usage-profile-id profile-id)
+                     {:audience   (metabot.config/metabot-audience metabot)
+                      :profile-id (some-> (metabot.usage/valid-usage-profile-id profile-id) keyword)}
                      first-msg)]
       (log/info "Using native Clojure agent" {:profile-id profile-id :debug? debug?})
       (native-agent-streaming-request
@@ -389,6 +411,7 @@
         :assistant-msg-id       assistant-msg-id
         :external-id            assistant-external-id
         :user-external-id       user-external-id
+        :assistant-created-at   assistant-created-at
         :title-job              title-job}))))
 
 (defn- legacy->modern-query

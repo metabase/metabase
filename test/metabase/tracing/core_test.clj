@@ -404,8 +404,8 @@
                                                                     (let [[sdk & more] @sdks]
                                                                       (reset! sdks more)
                                                                       sdk))
-                                  tracing/init-enabled-groups!    (fn [& args]
-                                                                    (apply enable-groups args)
+                                  tracing/init-enabled-groups!    (fn [groups-str log-level-str]
+                                                                    (enable-groups groups-str log-level-str)
                                                                     (tracing/with-span :tasks "task.during-start" {} nil))]
         (try
           (tracing/init!)

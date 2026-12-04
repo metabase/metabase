@@ -456,7 +456,11 @@
                                    (when on-data
                                      (on-data (vswap! data-idx inc)
                                               {:type  (:data-type part)
-                                               :value (:data part)}))
+                                               :value (:data part)
+                                               ;; A chart that this reply draws runs its query for this reply.
+                                               :link  {:metabot-conversation-id conversation-id
+                                                       :metabot-message-id      assistant-msg-id
+                                                       :metabot-rerun?          false}}))
 
                                    :error
                                    (when on-text
@@ -496,6 +500,12 @@
            :profile-id            "slackbot"
            :slack-msg-id          (when get-res-slack-msg-id (get-res-slack-msg-id))
            :turn-state            (some-> @memory-atom memory/turn-state)
+           ;; The `<context>` block the turn sent, stored so that the row tells what the model read. Slack
+           ;; does not replay it: every turn sends a full block, and the history comes from the thread.
+           :context-block         (some-> @memory-atom memory/context-block)
+           :full-context?         (some-> @memory-atom memory/context-block-full?)
+           :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+           :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
            :context-window-tokens window
            ;; A thrown error is more authoritative, but the agent loop catches most
            ;; failures internally and emits an `:error` part instead of throwing. Without
@@ -518,17 +528,17 @@
 
 (defn- generate-viz-output
   "Generate visualization output for a data-part. Called by the prefetch executor during streaming."
-  [{:keys [type value]}]
+  [{:keys [type value link]}]
   (case type
     "static_viz"
     (let [card-id (or (:entity_id value)
                       (throw (ex-info "static_viz missing entity_id" {:value value})))]
-      (slackbot.query/generate-card-output card-id))
+      (slackbot.query/generate-card-output card-id link))
     "adhoc_viz"
     (let [query   (or (:query value)
                       (throw (ex-info "adhoc_viz missing query" {:value value})))
           display (or (some-> (:display value) keyword) :table)]
-      (slackbot.query/generate-adhoc-output query :display display))))
+      (slackbot.query/generate-adhoc-output query :display display :link link))))
 
 (defn- viz-error-message
   "Classify a visualization exception into a user-friendly message."

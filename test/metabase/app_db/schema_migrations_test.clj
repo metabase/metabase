@@ -5786,3 +5786,148 @@
       (testing "worktree view shows data_layer of table"
         (is (= "final"
                (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest retire-authoritative-data-authority-test
+  (impl/test-migrations ["dsgsuy" "m6suhc"] [migrate!]
+    (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Data Authority DB"
+                                                                 :engine     "h2"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
+                                                                 :details    "{}"})
+          table!    (fn [values]
+                      (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                       :db_id      db-id
+                                                                       :name       (mt/random-name)
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
+                                                                      values)))
+          settings! (fn [table-id values]
+                      (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       values)))
+          upload    (table! {:is_upload true :data_authority "authoritative"})
+          admin-set (table! {:data_authority "authoritative"})
+          computed  (table! {:data_authority "computed"})
+          ingested  (table! {:data_authority "ingested"})
+          plain     (table! {:data_authority "unconfigured"})
+          ids       [upload admin-set computed ingested plain]]
+      (settings! upload {:data_authority "authoritative"})
+      (settings! admin-set {:data_authority "authoritative"})
+      (settings! computed {:data_authority "computed"})
+      (migrate!)
+      (testing "authoritative uploads become ingested, other authoritative tables unconfigured, the rest keep theirs"
+        (is (= {upload    "ingested"
+                admin-set "unconfigured"
+                computed  "computed"
+                ingested  "ingested"
+                plain     "unconfigured"}
+               (t2/select-pk->fn :data_authority :metabase_table :id [:in ids]))))
+      (testing "the retired value in settings is cleared, as not set by a user, and other values are kept"
+        (is (= {upload nil, admin-set nil, computed "computed"}
+               (t2/select-fn->fn :table_id :data_authority :metabase_table_user_settings :table_id [:in ids])))))))
+
+(deftest default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
+  (impl/test-migrations ["l9dowg" "qk7d1w"] [migrate!]
+    (t2/query [(if (= (mdb/db-type) :mysql)
+                 "ALTER TABLE remote_sync_worktree AUTO_INCREMENT = 5"
+                 "ALTER TABLE remote_sync_worktree ALTER COLUMN id RESTART WITH 5")])
+    (migrate!)
+    (testing "default worktree has id every worktree_id column defaults to"
+      (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
+    (testing "next worktree gets new id"
+      (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
+
+(deftest metabot-message-prompt-fingerprint-columns-test
+  (testing "kxr5bg to q7d2fz: metabot_message gains four nullable prompt fingerprint columns"
+    (impl/test-migrations ["kxr5bg" "q7d2fz"] [migrate!]
+      (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Prompt"
+                                                                 :last_name     "Fingerprint"
+                                                                 :email         "prompt-fingerprint@test.com"
+                                                                 :date_joined   [:now]
+                                                                 :password      "password"
+                                                                 :password_salt "salt"
+                                                                 :entity_id     (u/generate-nano-id)})
+            conversation-id (str (random-uuid))
+            _               (t2/insert! :metabot_conversation {:id conversation-id :user_id user-id})
+            message-id      (t2/insert-returning-pk! :metabot_message {:conversation_id conversation-id
+                                                                       :created_at      [:now]
+                                                                       :profile_id      "internal"
+                                                                       :role            "assistant"
+                                                                       :data            "[]"
+                                                                       :total_tokens    0
+                                                                       :data_version    2
+                                                                       :finished        true})
+            columns         [:prompt_template :prompt_template_hash :custom_instructions_hash :tools_hash]
+            ;; Read whole rows: naming a column in the query would make the pre-migration read a SQL error.
+            message         #(t2/select-one :metabot_message :id message-id)]
+        (is (not-any? #(contains? (message) %) columns))
+        (migrate!)
+        (testing "a row from before the migration holds NULL in all four columns and still loads"
+          (is (every? #(contains? (message) %) columns))
+          (is (every? nil? (map (message) columns)))
+          (is (true? (:finished (message)))))
+        (testing "the columns store a template name and three SHA-256 hex strings"
+          (let [values {:prompt_template          "natural-language-querying-fallback.selmer"
+                        :prompt_template_hash     (apply str (repeat 64 "a"))
+                        :custom_instructions_hash (apply str (repeat 64 "b"))
+                        :tools_hash               (apply str (repeat 64 "c"))}]
+            (t2/update! :metabot_message :id message-id values)
+            (is (= values (select-keys (message) columns)))))
+        (testing "rolling back drops the columns and keeps the row"
+          (migrate! :down 64)
+          (is (not-any? #(contains? (message) %) columns))
+          (is (true? (:finished (message)))))))))
+
+(deftest metabot-prompt-snapshot-test
+  (testing "ps4n01 to ps4n06: metabot_prompt_snapshot, and metabot_message.system_prompt_hash with its indexes"
+    (impl/test-migrations ["ps4n01" "ps4n06"] [migrate!]
+      (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Prompt"
+                                                                 :last_name     "Snapshot"
+                                                                 :email         "prompt-snapshot@test.com"
+                                                                 :date_joined   [:now]
+                                                                 :password      "password"
+                                                                 :password_salt "salt"
+                                                                 :entity_id     (u/generate-nano-id)})
+            conversation-id (str (random-uuid))
+            _               (t2/insert! :metabot_conversation {:id conversation-id :user_id user-id})
+            message-id      (t2/insert-returning-pk! :metabot_message {:conversation_id conversation-id
+                                                                       :created_at      [:now]
+                                                                       :profile_id      "internal"
+                                                                       :role            "assistant"
+                                                                       :data            "[]"
+                                                                       :total_tokens    0
+                                                                       :data_version    2
+                                                                       :finished        true
+                                                                       :tools_hash      (apply str (repeat 64 "c"))})
+            ;; Read whole rows: naming the column in the query would make the pre-migration read a SQL error.
+            message         #(t2/select-one :metabot_message :id message-id)
+            snapshot        (fn [kind hash column text]
+                              {:kind kind :hash hash column text :created_at [:now]})
+            hash-a          (apply str (repeat 64 "a"))]
+        (is (not (contains? (message) :system_prompt_hash)))
+        (migrate!)
+        (testing "a message from before the migration holds NULL in system_prompt_hash and still loads"
+          (is (contains? (message) :system_prompt_hash))
+          (is (nil? (:system_prompt_hash (message))))
+          (is (= (apply str (repeat 64 "c")) (:tools_hash (message)))))
+        (testing "the table stores a long plain text, and a text in the encrypted column"
+          (let [long-text (apply str (repeat 100000 "p"))]
+            (t2/insert! :metabot_prompt_snapshot (snapshot "system_prompt" hash-a :content long-text))
+            (t2/insert! :metabot_prompt_snapshot (snapshot "custom_instructions" hash-a :encrypted_content "secret"))
+            (is (= long-text
+                   (t2/select-one-fn :content :metabot_prompt_snapshot :kind "system_prompt" :hash hash-a)))
+            (is (=? {:content nil :encrypted_content "secret"}
+                    (t2/select-one :metabot_prompt_snapshot :kind "custom_instructions" :hash hash-a)))))
+        (testing "a kind and a hash name one row"
+          (is (thrown? Exception
+                       (t2/insert! :metabot_prompt_snapshot (snapshot "system_prompt" hash-a :content "other"))))
+          (is (= 2 (t2/count :metabot_prompt_snapshot))))
+        (testing "the message stores the hash"
+          (t2/update! :metabot_message :id message-id {:system_prompt_hash hash-a})
+          (is (= hash-a (:system_prompt_hash (message)))))
+        (testing "rolling back drops the table, the column and the indexes, and keeps the message"
+          (migrate! :down 64)
+          (is (thrown? Exception (t2/count :metabot_prompt_snapshot)))
+          (is (not (contains? (message) :system_prompt_hash)))
+          (is (true? (:finished (message)))))))))

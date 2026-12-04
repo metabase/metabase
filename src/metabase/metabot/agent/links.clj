@@ -41,16 +41,20 @@
 
   Any other value is returned unchanged: a legacy query from a conversation older than Metabot's MBQL 5 queries, a
   value that is not a query, a query without `:lib/type` that does not normalize into a valid one, and a query whose
-  normalization throws. A query that has its `:lib/type` is not validated."
+  normalization throws.
+  The last two are logged at warn.
+  A query that has its `:lib/type` is not validated."
   [query]
   (or (when (and (map? query) (or (:lib/type query) (:stages query)))
         (try
           (let [normalized (query-repair/normalize-query query)]
             ;; Normalizing a query that lost its `:lib/*` keys gives every clause a new `:lib/uuid`, which can leave
-            ;; a ref dangling. Such a query goes out as it came in.
-            (when (or (:lib/type query) (mr/validate :metabase.lib.schema/query normalized))
+            ;; a ref dangling. Such a query goes out as it came in, and the warning shows how often that happens.
+            (if (or (:lib/type query) (mr/validate :metabase.lib.schema/query normalized))
               (cond-> (lib/prepare-for-serialization normalized)
-                (:parameters normalized) (assoc :parameters (:parameters normalized)))))
+                (:parameters normalized) (assoc :parameters (:parameters normalized)))
+              (log/warn "Normalized MBQL 5 query for the frontend is not valid, so it goes out as it came in"
+                        {:stages (count (:stages query))})))
           (catch Exception e
             ;; A link to a query the frontend cannot open costs less than a failed agent turn.
             (log/warn e "Failed to normalize MBQL 5 query for the frontend")

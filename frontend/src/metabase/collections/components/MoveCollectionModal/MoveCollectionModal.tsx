@@ -6,6 +6,7 @@ import type {
   MoveDestination,
   OnMoveWithSourceAndDestination,
 } from "metabase/common/collections/types";
+import { canMoveCollection } from "metabase/common/collections/utils";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { MoveModal } from "metabase/common/components/Pickers/MoveModal/MoveModal";
 import { useSetCollection } from "metabase/common/hooks";
@@ -73,6 +74,10 @@ export const MoveCollectionModal = ({
 
   if (!collection || error) {
     return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
+  }
+
+  if (!canMoveCollection(collection)) {
+    return null;
   }
 
   return (

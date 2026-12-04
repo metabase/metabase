@@ -242,6 +242,21 @@
           (is (= 2 (t2/count :model/Action :id [:in [action-id-1 action-id-2]])))
           (is (= 2 (t2/count :model/ImplicitAction :action_id [:in [action-id-1 action-id-2]]))))))))
 
+(deftest revert-with-unchanged-native-query-keeps-result-metadata-test
+  (let [query    (lib/native-query (mt/metadata-provider) "SELECT 1 AS ONE")
+        metadata [{:name         "ONE"
+                   :display_name "ONE"
+                   :base_type    :type/Integer
+                   :field_ref    [:field "ONE" {:base-type :type/Integer}]}]]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query query :result_metadata metadata}]
+      (testing "a write of the stored query without metadata keeps the stored metadata"
+        (card/update-cards! [{:id card-id :name "Reverted" :dataset_query query}] {:writer :revert})
+        (is (= ["ONE"] (mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id)))))
+      (testing "a write of another query without metadata does not keep the stored metadata"
+        (card/update-cards! [{:id card-id :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 2 AS TWO")}]
+                            {:writer :revert})
+        (is (not= ["ONE"] (mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id))))))))
+
 (deftest validate-collection-namespace-test
   (mt/with-temp [:model/Collection {collection-id :id} {:namespace "currency"}]
     (testing "Shouldn't be able to create a Card in a non-normal Collection"
@@ -1036,6 +1051,20 @@
             (is (= [[(* 100 75)]]
                    (mt/rows (qp/process-query query))))))))))
 
+(deftest funnel-rows-with-numeric-keys-survive-save-test
+  (testing "funnel rows keyed by numbers keep their keys and names on insert, select and update"
+    (let [rows [{:key 2 :name 2 :enabled true}
+                {:key 1 :name 1 :enabled false}]]
+      (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                :visualization_settings {:funnel.dimension "STEP"
+                                                                         :funnel.metric    "count"
+                                                                         :funnel.rows      rows}}]
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))
+        (t2/update! :model/Card :id card-id {:name "Funnel Steps"})
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
+
 (deftest ^:parallel pie-percent-visibility-normalized-on-select-test
   (testing "the deprecated pie legend settings are normalized to the percent visibility on select"
     (mt/with-temp [:model/Card {card-id :id} {:visualization_settings {:pie.show_legend true}}]
@@ -1198,7 +1227,7 @@
                                      :cache_hit    false
                                      :running_time 950}]
         (is (= 50 (-> card (t2/hydrate :average_query_time) :average_query_time int)))
-        (is (= (.withNano yesterday 0)
+        (is (= (.withNano ^java.time.OffsetDateTime yesterday 0)
                (-> (-> card (t2/hydrate :last_query_start) :last_query_start)
                    t/offset-date-time
                    (.withNano 0))))))))
@@ -1448,12 +1477,14 @@
                                                                                                                                                                                                                                                                                                                   :dashboard_id dash-id
                                                                                                                                                                                                                                                                                                                   :collection_id nil))])))))
         (testing "But you can insert a card with the *same* collection_id"
-          (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
-                                                                                                                                                                                                                                                                                            :dashboard_id dash-id
-                                                                                                                                                                                                                                                                                            :collection_id coll-id))])))
+          (is (=? {:dashboard_id dash-id, :collection_id coll-id}
+                  (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
+                                                                                                                                                                                                                                                                                                    :dashboard_id dash-id
+                                                                                                                                                                                                                                                                                                    :collection_id coll-id))])))))
         (testing "... or no collection_id"
-          (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
-                                                                                                                                                                                                                                                                                            :dashboard_id dash-id))]))))
+          (is (=? {:dashboard_id dash-id, :collection_id coll-id}
+                  (first (card/create-cards! [(merge {:creator_id (mt/user->id :rasta) :database_id (mt/id) :dataset_query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues))) :display :table :name (mt/random-name) :visualization_settings {}} (assoc {}
+                                                                                                                                                                                                                                                                                                    :dashboard_id dash-id))]))))))
       (testing "You can't insert a card with a type other than `:question` as a dashboard-internal card"
         (testing "invalid"
           (doseq [invalid-type (disj queries.schema/card-types :question)]
@@ -2520,14 +2551,14 @@
 (deftest published-update-statement-count-test
   (testing "updating Cards as a user takes as many statements for many Cards as for few, for each kind of change"
     (mt/with-temp [:model/Collection {collection-id :id} {}]
-      (let [update (fn [changes n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (mt/with-current-user (mt/user->id :crowberto)
-                         (statement-count #(card/update-cards! (mapv (fn [id] (assoc changes :id id)) ids))))))]
+      (let [update-cards (fn [changes n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (mt/with-current-user (mt/user->id :crowberto)
+                               (statement-count #(card/update-cards! (mapv (fn [id] (assoc changes :id id)) ids))))))]
         (doseq [changes [{:name "Renamed"} {:display :bar} {:description "described"}]]
           (testing (pr-str (keys changes))
-            (update changes 2)
-            (is (= (update changes 2) (update changes 6)))))))))
+            (update-cards changes 2)
+            (is (= (update-cards changes 2) (update-cards changes 6)))))))))
 
 (deftest published-delete-statement-count-test
   (testing "deleting Cards as a user takes as many statements for many Cards as for few"
@@ -2562,24 +2593,24 @@
 (deftest card-hooks-run-no-statement-test
   (testing "plain writes of Cards take as many statements for many Cards as for few, since the hooks run none"
     (mt/with-temp [:model/Collection {collection-id :id} {}]
-      (let [insert (fn [n]
-                     (statement-count #(t2/insert! :model/Card (cards-with-metadata n collection-id))))
-            update (fn [n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (statement-count #(t2/update! :model/Card :id [:in ids] {:name "Renamed"}))))
-            delete (fn [n]
-                     (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
-                       (mt/with-dynamic-fn-redefs [card/delete-card-tests-for-cards! (fn [_card-id] nil)]
-                         (statement-count #(t2/delete! :model/Card :id [:in ids])))))]
+      (let [insert-cards (fn [n]
+                           (statement-count #(t2/insert! :model/Card (cards-with-metadata n collection-id))))
+            update-cards (fn [n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (statement-count #(t2/update! :model/Card :id [:in ids] {:name "Renamed"}))))
+            delete-cards (fn [n]
+                           (let [ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))]
+                             (mt/with-dynamic-fn-redefs [card/delete-card-tests-for-cards! (fn [_card-id] nil)]
+                               (statement-count #(t2/delete! :model/Card :id [:in ids])))))]
         (testing "inserting"
-          (insert 2)
-          (is (= (insert 2) (insert 6))))
+          (insert-cards 2)
+          (is (= (insert-cards 2) (insert-cards 6))))
         (testing "updating"
-          (update 2)
-          (is (= (update 2) (update 6))))
+          (update-cards 2)
+          (is (= (update-cards 2) (update-cards 6))))
         (testing "deleting"
-          (delete 2)
-          (is (= (delete 2) (delete 6))))))))
+          (delete-cards 2)
+          (is (= (delete-cards 2) (delete-cards 6))))))))
 
 (deftest create-cards-virtual-database-source-card-test
   (testing "create-cards! stores the database and table of the source card for a legacy query on the virtual database"

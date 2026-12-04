@@ -45,7 +45,7 @@
   which syncs every suite, does not keep synced content read-only."
   []
   (and (api/entitled-data-analyst?)
-       (not (remote-sync/read-only?))))
+       (not (remote-sync/current-worktree-read-only?))))
 
 (defmethod mi/can-create? :model/TestSuite
   [_model _suite]
@@ -277,7 +277,7 @@
    :transform     {:creator_id serialization/user-transform}
    :children      {:members :model/TestSuiteMember}
    :insert!       #(create-test-suites! % {:writer :import})
-   :update!       #(update-test-suites! % {:writer :import})
+   :update!       #(do (update-test-suites! % {:writer :import}) %)
    :delete!       delete-test-suites!
    :storage-paths data-testing.serialization/test-suite-storage-paths})
 

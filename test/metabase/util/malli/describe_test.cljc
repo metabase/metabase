@@ -36,17 +36,19 @@
    {:description "value must be an integer greater than zero."}
    ::positive-int*])
 
-(deftest ^:parallel preserve-resolved-descriptions-test
-  (are [schema] (= "value must be an integer greater than zero."
-                   (umd/describe schema))
-    ::positive-int
-    [:ref ::positive-int]
-    [:schema ::positive-int])
-  (let [PositiveInt [:schema
-                     {:description "value must be an integer greater than zero."}
-                     ::positive-int*]]
-    (is (= "value must be an integer greater than zero."
-           (umd/describe PositiveInt)))))
+;; Descriptions are removed in CLJS, don't run this test there.
+#(:clj
+  (deftest ^:parallel preserve-resolved-descriptions-test
+    (are [schema] (= "value must be an integer greater than zero."
+                     (umd/describe schema))
+      ::positive-int
+      [:ref ::positive-int]
+      [:schema ::positive-int])
+    (let [PositiveInt [:schema
+                       {:description "value must be an integer greater than zero."}
+                       ::positive-int*]]
+      (is (= "value must be an integer greater than zero."
+             (umd/describe PositiveInt))))))
 
 (mr/def ::cons
   [:maybe [:tuple any? [:ref ::cons]]])

@@ -26,8 +26,8 @@
 (defn- present-model-items
   "The API items of the stale rows of `model`, in no particular order: `present-items` keeps their order."
   [model rows]
-  (let [{:keys [load render]} (staleness/spec model)]
-    (map render (load (into #{} (map :id) rows)))))
+  (let [{:keys [render], load-rows :load} (staleness/spec model)]
+    (map render (load-rows (into #{} (map :id) rows)))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API

@@ -901,12 +901,10 @@
                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
                          nil
                          (catch clojure.lang.ExceptionInfo e e))]
-            (if thrown
-              (testing "a refused revoke carries a status code"
-                (is (some? (:status-code (ex-data thrown)))))
-              (do
-                (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
-                (expect-select-denied! driver user-spec (str "SELECT id FROM " t2-b) :select-t2-after-revoke))))
+            (testing "the admin login made both grants, so the revoke returns"
+              (is (nil? thrown) (some-> thrown ex-message)))
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)
+            (expect-select-denied! driver user-spec (str "SELECT id FROM " t2-b) :select-t2-after-revoke))
           (finally
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
@@ -915,7 +913,7 @@
 
 (deftest ^:synchronized revoke-read-access-leaves-no-database-wide-read-test
   (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
-    (testing "a revoke that returns leaves the schema unreadable, even through CONTROL granted on the whole database"
+    (testing "a revoke refuses (412) while CONTROL granted on the whole database still reads the schema"
       (let [driver     driver/*driver*
             database   (mt/db)
             details    (:details database)
@@ -925,8 +923,7 @@
             t-b        (qualify driver schema-b "t")
             workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
                                                                 :name (str "wsd-revoke-dbwide-" run-id)})
-            user       (-> workspace :database_details :user)
-            user-spec  (workspace-user-spec driver details workspace)]
+            user       (-> workspace :database_details :user)]
         (try
           (maybe-create-input-namespace! admin-spec driver database schema-b)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
@@ -938,15 +935,122 @@
                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
                          nil
                          (catch clojure.lang.ExceptionInfo e e))]
-            (if thrown
-              (testing "a refused revoke carries a status code"
-                (is (some? (:status-code (ex-data thrown)))))
-              (expect-select-denied! driver user-spec (str "SELECT id FROM " t-b) :select-t-after-revoke)))
+            (testing "CONTROL on the database is reported, not revoked: 412"
+              (is (= 412 (:status-code (ex-data thrown))))))
           (finally
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
             (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+
+(deftest ^:synchronized revoke-read-access-leaves-no-read-through-impersonation-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "a revoke refuses (412) while IMPERSONATE granted on a user that reads the schema remains"
+      (let [driver     driver/*driver*
+            database   (mt/db)
+            details    (:details database)
+            admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+            run-id     (random-suffix)
+            schema-b   (str "mb_iso_in_b_g2i_" run-id)
+            t-b        (qualify driver schema-b "t")
+            workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                                :name (str "wsd-revoke-imp-" run-id)})
+            user       (-> workspace :database_details :user)
+            user-spec  (workspace-user-spec driver details workspace)
+            ;; one session for EXECUTE AS, the read and REVERT
+            read-as    (fn [other]
+                         (jdbc/with-db-transaction [conn user-spec]
+                           (jdbc/execute! conn [(format "EXECUTE AS USER = '%s'" other)])
+                           (try
+                             (jdbc/query conn [(str "SELECT id FROM " t-b)])
+                             (finally (jdbc/execute! conn ["REVERT"])))))]
+        (try
+          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+          (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+          (init! driver database workspace)
+          (driver/grant-workspace-read-access! driver database workspace [schema-b])
+          (jdbc/execute! admin-spec [(format "GRANT IMPERSONATE ON USER::dbo TO [%s]" user)])
+          (testing "premise: through dbo, the workspace user reads B"
+            (is (= [{:id 1}] (read-as "dbo"))))
+          (let [thrown (try
+                         (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+            (testing "IMPERSONATE on a user is reported, not revoked: 412"
+              (is (= 412 (:status-code (ex-data thrown))))))
+          (finally
+            (try (jdbc/execute! admin-spec [(format "REVOKE IMPERSONATE ON USER::dbo FROM [%s]" user)])
+                 (catch Throwable _ nil))
+            (try (driver/destroy-workspace-isolation! driver database workspace)
+                 (catch Throwable t
+                   (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+
+(defn- do-with-role-reading-b!
+  "Calls `(f env)` on SQL Server with a provisioned workspace granted schema B, which holds a table
+  `t` of one row, and a database role that may SELECT on B and of which the workspace user is not a member. `env` holds
+  `:driver :database :workspace :admin-spec :user-spec :user :role :schema-b :t-b`. Tears everything down afterwards."
+  [f]
+  (let [driver     driver/*driver*
+        database   (mt/db)
+        details    (:details database)
+        admin-spec (sql-jdbc.conn/connection-details->spec driver details)
+        run-id     (random-suffix)
+        schema-b   (str "mb_iso_in_b_g2r_" run-id)
+        role       (str "mb_iso_role_g2r_" run-id)
+        t-b        (qualify driver schema-b "t")
+        workspace  (with-isolation-details driver database {:id   (Long/parseLong run-id 16)
+                                                            :name (str "wsd-revoke-role-" run-id)})
+        user       (-> workspace :database_details :user)]
+    (try
+      (maybe-create-input-namespace! admin-spec driver database schema-b)
+      (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
+      (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
+      (jdbc/execute! admin-spec [(format "CREATE ROLE [%s]" role)])
+      (jdbc/execute! admin-spec [(format "GRANT SELECT ON SCHEMA::[%s] TO [%s]" schema-b role)])
+      (init! driver database workspace)
+      (driver/grant-workspace-read-access! driver database workspace [schema-b])
+      (f {:driver     driver
+          :database   database
+          :workspace  workspace
+          :admin-spec admin-spec
+          :user-spec  (workspace-user-spec driver details workspace)
+          :user       user
+          :role       role
+          :schema-b   schema-b
+          :t-b        t-b})
+      (finally
+        (doseq [sql [(format "IF IS_ROLEMEMBER('%s', '%s') = 1 ALTER ROLE [%s] DROP MEMBER [%s]" role user role user)
+                     (format "DROP ROLE IF EXISTS [%s]" role)]]
+          (try (jdbc/execute! admin-spec [sql]) (catch Throwable _ nil)))
+        (try (driver/destroy-workspace-isolation! driver database workspace)
+             (catch Throwable t
+               (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
+        (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))
+
+(deftest ^:synchronized revoke-refusal-names-a-runnable-statement-for-control-on-a-role-test
+  (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
+    (testing "the 412 for CONTROL on a role names a statement that, run as the message says, takes the permission away"
+      (do-with-role-reading-b!
+       (fn [{:keys [driver database workspace admin-spec user role schema-b]}]
+         (jdbc/execute! admin-spec [(format "GRANT CONTROL ON ROLE::[%s] TO [%s]" role user)])
+         (let [e        (try
+                          (driver/revoke-workspace-read-access! driver database workspace [schema-b])
+                          nil
+                          (catch clojure.lang.ExceptionInfo e e))
+               ;; "... as [dbo]: <statement>. To finish the remove, ..."
+               statement (some->> (ex-message e) (re-find #"as \[dbo\]: (REVOKE [^.]*?)\. To finish") second)]
+           (testing "premise: CONTROL on the role is reported with 412"
+             (is (= 412 (:status-code (ex-data e))))
+             (is (some? statement) (ex-message e)))
+           (when statement
+             (testing "the named statement runs"
+               (is (nil? (try (jdbc/execute! admin-spec [statement]) nil
+                              (catch java.sql.SQLException sqle (ex-message sqle))))
+                   statement))
+             (testing "and once it has run, the revoke returns"
+               (is (nil? (driver/revoke-workspace-read-access! driver database workspace [schema-b])))))))))))
 
 ;; --- cross-database isolation -----------------------------------------------
 ;; Workspace tests above all live within a single `(mt/db)` database. SQL Server

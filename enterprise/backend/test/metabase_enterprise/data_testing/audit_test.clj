@@ -46,8 +46,12 @@
           (data-testing.models/update-transform-tests! [{:id transform-test-id :name "Renamed"}])
           (is (= {:model_id transform-test-id
                   :user_id  (mt/user->id :crowberto)
-                  :details  {:previous {:name "Original"}
-                             :new      {:name "Renamed"}}
+                  :details  {:transform_id transform-id
+                             :name         "Renamed"
+                             :description  "Checks output"
+                             :now          nil
+                             :previous     {:name "Original"}
+                             :new          {:name "Renamed"}}
                   :topic    :transform-test-update
                   :model    "TransformTest"}
                  (mt/latest-audit-log-entry :transform-test-update transform-test-id))))
@@ -162,8 +166,12 @@
           (data-testing.models.card-test/update-card-tests! [{:id card-test-id :name "Renamed"}])
           (is (= {:model_id card-test-id
                   :user_id  (mt/user->id :crowberto)
-                  :details  {:previous {:name "Original"}
-                             :new      {:name "Renamed"}}
+                  :details  {:card_id     card-id
+                             :name        "Renamed"
+                             :description "Checks output"
+                             :now         nil
+                             :previous    {:name "Original"}
+                             :new         {:name "Renamed"}}
                   :topic    :card-test-update
                   :model    "CardTest"}
                  (mt/latest-audit-log-entry :card-test-update card-test-id))))
@@ -231,13 +239,13 @@
                        :details  details
                        :topic    topic
                        :model    "SegmentTest"})
-              full  (fn [test-name] {:segment_id segment-id :name test-name :description "Checks output"})]
+              full  (fn [test-name] {:segment_id segment-id :name test-name :description "Checks output" :now nil})]
           (testing "create"
             (is (= (entry :segment-test-create (full "Original"))
                    (mt/latest-audit-log-entry :segment-test-create segment-test-id))))
           (testing "update"
             (data-testing.models.segment-test/update-segment-tests! [{:id segment-test-id :name "Renamed"}])
-            (is (= (entry :segment-test-update {:previous {:name "Original"} :new {:name "Renamed"}})
+            (is (= (entry :segment-test-update (assoc (full "Renamed") :previous {:name "Original"} :new {:name "Renamed"}))
                    (mt/latest-audit-log-entry :segment-test-update segment-test-id))))
           (testing "delete"
             (data-testing.models.segment-test/delete-segment-tests! [segment-test-id])

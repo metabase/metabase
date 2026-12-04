@@ -1361,7 +1361,7 @@
 ;;;   ["temporal-extract", {}, <col>, "day-of-week", "us"]    => ["get-day-of-week", {}, <col>]
 ;;;
 ;;; The pass was written when Metabot's links carried legacy MBQL: the unit lands in the legacy
-;;; `::TemporalExtractUnit` enum, which has no decoder, so a question that opened from legacy MBQL
+;;; `::TemporalExtractUnit` enum, which had no decoder then, so a question that opened from legacy MBQL
 ;;; 400'd. No query repaired here is read back from JSON as legacy MBQL any more (Pass 2.95's header
 ;;; says what is left), and the `/question#` link carries the clause intact as MBQL 5. The pass stays
 ;;; because `get-*` is the form the query builder writes and reads: its date filters
@@ -1646,11 +1646,11 @@
 ;;;   aggregation: [[sum, {}, [field, {}, [..., TOTAL]]]]
 ;;;   order-by:    [[desc, {}, [sum, {}, [field, {}, [..., TOTAL]]]]]   # <-- inline copy
 ;;;
-;;; In MBQL 5 / legacy MBQL the `order-by` direction must wrap an aggregation **reference**,
-;;; not the aggregation expression itself. The `lib.normalize` step accepts the inline form
-;;; structurally, but `lib/->legacy-MBQL` produces a query that fails legacy-schema validation
-;;; the moment something downstream re-loads it (e.g. when the chart is opened, the QP
-;;; round-trips through legacy MBQL and explodes with `Invalid output: {:query {:order-by ...}}`).
+;;; The query builder writes an aggregation **reference** in `order-by`, not the aggregation
+;;; expression itself. MBQL 5 accepts the inline form, but legacy MBQL allows only an
+;;; `aggregation`, `expression` or `field` ref there, so this matters only to a consumer that
+;;; converts the query to legacy MBQL: the converted query fails to load, with
+;;; `Invalid output: {:query {:order-by ...}}`.
 ;;;
 ;;; This pass detects the pattern, structurally matches each `order-by` inner clause against
 ;;; the stage's `aggregation` list (ignoring options-map differences), and:
@@ -3089,7 +3089,8 @@
   [problems]
   ;; Only the advice that applies: a ref to another table through a plain table join has nothing to do with display
   ;; labels or grouped joins. Outside the join, repair routes that ref through a foreign key once `join-alias` goes, or
-  ;; lib does when given both `source-field` options. A join's own `fields` can't take another table's column at all:
+  ;; lib does when both `source-field` options replace it: a ref that keeps `join-alias` gets no implicit join, and
+  ;; Pass 4.7 skips refs with `source-field`. A join's own `fields` can't take another table's column at all:
   ;; repair puts the alias back, and lib rejects an implicitly joined column there.
   (ex-info
    (str (format "Some join column references name a column their join doesn't return: %s."
@@ -3107,9 +3108,9 @@
         (when (some #(or (:other-table? %) (:other-table-in-fields? %)) problems)
           " A join of a single table returns only that table's columns.")
         (when (some :other-table? problems)
-          (str " To use another table's column, drop `join-alias` so the table is reached through a foreign key, or set"
-               " both `source-field` (the foreign key column on the joined table) and `source-field-join-alias` (the"
-               " join's alias)."))
+          (str " To use another table's column, drop `join-alias` so the table is reached through a foreign key, or"
+               " replace `join-alias` with both `source-field` (the foreign key column on the joined table) and"
+               " `source-field-join-alias` (the join's alias)."))
         (when (some :other-table-in-fields? problems)
           " To show another table's column, add a join on that table and list the column in that join's `fields`."))
    {:agent-error? true
@@ -3449,13 +3450,9 @@
 
     [\"count-where\", {}, [\">\", {}, <col>, [\"absolute-datetime\", {}, \"2025-01-01\", \"month\"]]]
 
-  The `absolute-datetime`, `during` and unit-carrying `value` clauses store their units in
-  `::DateUnit` / `::DateTimeUnit` slots in the legacy schema (`metabase.legacy-mbql.schema`, via
-  `::ValueTypeInfo` for `value`), and neither enum carries a `:decode/normalize`: after a JSON hop as
-  legacy MBQL the unit is a string and the
-  clause never normalizes back. The `/question#` link carries a structured query as MBQL 5, where the
-  clause survives the hop, but the query engine runs some of these clauses wrong by comparing the
-  column with the start of the literal's period. On the Sample Database, `count-where` with
+  The `/question#` link carries a structured query as MBQL 5, but the query engine runs some
+  `absolute-datetime`, `during` and unit-carrying `value` clauses wrong by comparing the column with
+  the start of the literal's period. On the Sample Database, `count-where` with
   `[\">\" CREATED_AT [\"absolute-datetime\" \"2026-01-01\" \"month\"]]` counts 18016 orders, though
   17811 are after January 2026, and
   `[\"=\" [\"absolute-datetime\" \"2026-03-01\" \"month\"] CREATED_AT]` counts none of the 256 orders
@@ -3463,12 +3460,11 @@
   Pass 2.6 expands date-only `day` / `default` bounds into ranges and unwraps `default` timestamps
   outside of filters, expressions and join conditions. This detector has the model rewrite the rest.
 
-  `relative-datetime` and `datetime-diff` units do carry `:decode/normalize`, so they survive the hop
-  and are not listed. `temporal-extract`'s `::TemporalExtractUnit` has no decoder either, but Pass
-  1.867 has already rewritten every one to a `get-*` clause by the time this runs -- narrow that pass
-  and this detector needs the head. `time` is excluded on purpose: it 400s in dev, but `->mbql5`
-  salvages the raw clause in prod (unit correctly keywordized, filter intact), so flagging it would
-  reject a query that works for customers.
+  `relative-datetime` and `datetime-diff` are not listed because they carry no literal whose period
+  start the engine compares against. `temporal-extract` is not listed because
+  Pass 1.867 has already rewritten every one to a `get-*` clause by the time this runs. `time` is
+  excluded on purpose: `->mbql5` carries the clause intact with its unit, so flagging it would reject
+  a query that works.
 
   Throws `:agent-error?` ex-info on the first offender."
   [form]
