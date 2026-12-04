@@ -42,6 +42,5 @@ function renderParagraph() {
 
 module.exports = {
   leaveReactStuck,
-  renderInto,
   renderParagraph,
 };
