@@ -6,13 +6,15 @@
   name of a Database, or the `[db-name schema table-name]` of a Table."
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
    [malli.util :as mut]
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
-   [metabase.util.malli.humanize :as mu.humanize]))
+   [metabase.util.malli.humanize :as mu.humanize]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -75,6 +77,30 @@
                                    (pr-str (or error (ex-message e))))
                            {:model model :error error}
                            e))))))))
+
+(defn- column-schema
+  "The form of the schema of the key `k` of an entity of `model` in the `:schema` of its spec, read in the global
+  registry rather than the registry of portable references the `:schema` declares."
+  [model k]
+  (let [schema (:schema (serialization.spec/spec-of model))]
+    (mr/cached ::column-schema [schema k]
+               (fn []
+                 (let [form (or (mr/registered-schema schema) schema)
+                       body (if (and (vector? form) (= :schema (first form))) (last form) form)]
+                   (some-> (mr/resolve-schema body) mc/deref-all (mut/get k) mc/form))))))
+
+(defn- check-imported-queries
+  "Throws unless each of the imported `values` of the column `k` of `entities` of `model`, with its references
+  resolved, matches the schema of `k` in the `:schema` of its spec."
+  [model entities k values]
+  (when-let [schema (column-schema model k)]
+    (dorun (map (fn [entity v]
+                  (when-let [explain (and (some? v) (mr/explain schema v))]
+                    (let [error (mu.humanize/humanize explain)]
+                      (throw (ex-info (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
+                                              (pr-str {k error}))
+                                      {:model model :error {k error}})))))
+                entities values))))
 
 (defn validate-export
   "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec."
@@ -158,9 +184,13 @@
         columns  (concat (for [k (:copy spec)]
                            [k true (mapv #(get % k) entities)])
                          (for [[k transform] (:transform spec)
-                               :when (:import transform)]
-                           [k (some? (:export transform))
-                            (transformed store entities (:as transform k) opts (:import transform))]))
+                               :when (:import transform)
+                               :let  [values (transformed store entities (:as transform k) opts (:import transform))]]
+                           (do
+                             (when (and (:validates-query? transform)
+                                        (not (or (:nested? opts) (:skip-schema-validation? opts))))
+                               (check-imported-queries model entities (:as transform k) values))
+                             [k (some? (:export transform)) values])))
         row      (fn [i]
                    (reduce (fn [row [k exported values]]
                              (let [v (nth values i)

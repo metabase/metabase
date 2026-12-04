@@ -1,6 +1,7 @@
 (ns metabase.segments.models.segment-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.segments.models.segment-test]}}}}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.lib.core :as lib]
@@ -11,7 +12,9 @@
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.request.session :as session]
    [metabase.segments.models.segment :as segment]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -312,3 +315,33 @@
              (session/with-current-user analyst-id
                (is (true? (mi/can-read? (t2/hydrate segment :can_read))))
                (is (false? (mi/can-query? (t2/hydrate segment :can_query))))))))))))
+
+(defn- import-segment!
+  "Import `entity`, an exported Segment, under a new entity id and `segment-name`, and return the messages of the error the
+  import threw and its causes, or nil."
+  [entity segment-name]
+  (try
+    (serialization/with-import-transaction
+      (serialization/load :model/Segment [(assoc entity :entity_id (u/generate-nano-id) :name segment-name)]))
+    nil
+    (catch Exception e
+      (str/join " / " (keep ex-message (take-while some? (iterate ex-cause e)))))))
+
+(deftest serialization-import-refuses-invalid-definitions-test
+  (mt/with-premium-features #{:serialization}
+    (mt/with-model-cleanup [:model/Segment]
+      (mt/with-temp [:model/Segment {id :id} {:name "Exported segment" :definition (price-definition)}]
+        (let [[entity] (serialization/export-batch :model/Segment [(t2/select-one :model/Segment :id id)])]
+          (testing "an import of a valid definition loads"
+            (is (nil? (import-segment! entity "Imported valid segment")))
+            (is (t2/exists? :model/Segment :name "Imported valid segment")))
+          (testing "an import of a definition without a filter is refused"
+            (is (re-find #"Invalid Segment"
+                         (str (import-segment! (update-in entity [:definition :stages 0] dissoc :filters)
+                                               "Imported segment without filter"))))
+            (is (not (t2/exists? :model/Segment :name "Imported segment without filter"))))
+          (testing "an import of a definition with an aggregation is refused"
+            (is (re-find #"Invalid Segment"
+                         (str (import-segment! (update-in entity [:definition :stages 0] assoc :aggregation [[:count {}]])
+                                               "Imported segment with aggregation"))))
+            (is (not (t2/exists? :model/Segment :name "Imported segment with aggregation")))))))))
