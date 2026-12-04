@@ -102,6 +102,16 @@ describe("HABIT_CONFIG.getColorSlots", () => {
       }),
     ).toEqual([{ key: "series", label: "Color", color: PICKED_COLOR }]);
   });
+
+  it("offers no color for a breakout, whose groups take the palette's", () => {
+    expect(
+      HABIT_CONFIG.getColorSlots({
+        ...SETTINGS,
+        breakout: BY_CATEGORY,
+        "display.colors": { series: PICKED_COLOR },
+      }),
+    ).toEqual([]);
+  });
 });
 
 describe("HABIT_CONFIG.getDrillVizSettings", () => {

@@ -110,7 +110,11 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       }),
     };
   },
-  getColorSlots: (settings) => [getSeriesColorSlot(settings["display.colors"])],
+  // A breakout's series are its groups, which the palette colors.
+  getColorSlots: (settings) =>
+    settings.breakout !== null
+      ? []
+      : [getSeriesColorSlot(settings["display.colors"])],
   getDrillVizSettings: (
     { granularity, breakout: storedBreakout },
     baseQuery,
