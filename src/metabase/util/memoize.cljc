@@ -1,29 +1,34 @@
 (ns metabase.util.memoize
-  "Cross-platform version of `clojure.core.memoize`.
+  "Memoization helpers.
 
-  In CLJ this re-exports some of the public functions from `clojure.core.memoize`.
-  In CLJS it implements the same design in CLJS.
+  The cross-platform primitives are [[fast-memo]] and [[fast-bounded]] for memoizing single-argument functions, and
+  [[fast-interner]] for interning (deduping equal values to one shared instance, rather than caching a function's
+  outputs). In CLJS these are backed by a plain map in an atom, since CLJS is single-threaded.
 
-  There are also extra caching primitives here: [[fast-memo]] and [[fast-bounded]] for
-  memoization, and [[fast-interner]] for interning (deduping equal values to one shared
-  instance, rather than caching a function's outputs)."
-  (:require
-   #?@(:clj  ([clojure.core.memoize :as memoize])
-       :cljs ([metabase.util.memoize.impl.js :as memoize]))
-   [metabase.util.memoize.impl.bounded :as bounded]
-   [metabase.util.namespaces :as shared.ns]))
+  In CLJ only, this also re-exports `memo`, `lru` and `memoizer` from `clojure.core.memoize`, and defines [[bounded]]
+  on top of them, for functions with several arguments or callers that need the `clojure.core.memoize` API (such as
+  `memo-clear!`)."
+  #?(:clj
+     (:require
+      [clojure.core.memoize :as memoize]
+      [metabase.util.memoize.impl.bounded :as bounded]
+      [metabase.util.namespaces :as shared.ns]))
+  #?(:clj
+     (:import (java.util.concurrent ConcurrentHashMap))))
 
-(shared.ns/import-fns
- [memoize
-  lru
-  memoizer
-  memo])
+#?(:clj
+   (shared.ns/import-fns
+    [memoize
+     lru
+     memoizer
+     memo]))
 
-(defn bounded
-  "Memoizes a function with zero overhead on a *hit*, but keeping to a bounded size.
+#?(:clj
+   (defn bounded
+     "Memoizes a function with zero overhead on a *hit*, but keeping to a bounded size.
 
-  This is intended for functions that have many calls and nearly always *hit*. We want to use [[memo]] but are concerned
-  about leaking memory if the set of inputs isn't bounded.
+  This is intended for functions that have many calls and nearly always *hit*. We want to use [[memo]] but are
+  concerned about leaking memory if the set of inputs isn't bounded.
 
   It works by checking the cache size only on a *miss*: if it has reached the (configurable) threshold, then **discard
   the cache** and start over with an empty map. There's no bookkeeping overhead on a *hit*, which keeps the frequent
@@ -35,31 +40,11 @@
   This is not quite a drop-in replacement for [[memo]] (or `clojure.core/memoize`) because those will *never* call the
   inner function twice for the same arguments, but this will.
 
-  Default `:bounded/threshold` is 1024."
-  ([f] (bounded f :bounded/threshold 1024))
-  ([f tkey threshold]
-   (assert (= tkey :bounded/threshold) (str "wrong parameter tkey " tkey))
-   (memoize/memoizer f (bounded/bounded-cache-factory {} threshold) {})))
-
-(defn fast-memo
-  "Variant of [[memo]] that optimizes a common special case: a function with only a single argument, where that
-  argument makes a good map key.
-
-  In CLJ, this uses `ConcurrentHashMap.computeIfAbsent` in Clojure for a significant speedup.
-  Note that this also doesn't support the memoization API like `memo-swap!`, `memoized?` etc.
-  The key should have a good `Object.hashCode`; Clojure values like strings and keywords have this built in.
-
-  See this thread for an analysis of the performance https://metaboat.slack.com/archives/C04CYTEL9N2/p1702671632956539
-
-  In CLJS, this is identical to [[memo]], but it's defined in both dialects for convenience."
-  [f]
-  #?(:clj  (let [cache      (java.util.concurrent.ConcurrentHashMap.)
-                 mapping-fn (reify java.util.function.Function
-                              (apply [_this k]
-                                (f k)))]
-             (fn [k]
-               (.computeIfAbsent cache k mapping-fn)))
-     :cljs (memoize/memo f)))
+  Default `:bounded/threshold` is 1024. CLJ only; in cross-platform code use [[fast-bounded]]."
+     ([f] (bounded f :bounded/threshold 1024))
+     ([f tkey threshold]
+      (assert (= tkey :bounded/threshold) (str "wrong parameter tkey " tkey))
+      (memoize/memoizer f (bounded/bounded-cache-factory {} threshold) {}))))
 
 (defn fast-interner
   "Interner: collapses `=`-equal values to a single shared (`identical?`) instance, optionally
@@ -83,7 +68,7 @@
   ([] (fast-interner identity))
   ([canon-fn]
    ;; `if-some` rather than `or` on the lookups so that a cached `false` counts as a hit
-   #?(:clj  (let [cache (java.util.concurrent.ConcurrentHashMap.)]
+   #?(:clj  (let [cache (ConcurrentHashMap.)]
               (fn [x]
                 (when (some? x)
                   (if-some [cached (.get cache x)]
@@ -103,25 +88,45 @@
                       (swap! cache assoc canon canon)
                       canon))))))))
 
+(def ^:private missing-sentinel #?(:clj (Object.) :cljs #js {}))
+
 (defn fast-bounded
-  "Variant of [[bounded]] that optimizes a common special case: a function with only a single argument, where that
-  argument makes a good map key.
-
-  In CLJ, this uses `ConcurrentHashMap.computeIfAbsent` in Clojure for a significant speedup.
-  Note that this also doesn't support the memoization API like `memo-swap!`, `memoized?` etc.
-  The key should have a good `Object.hashCode`; Clojure values like strings and keywords have this built in.
-
-  In CLJS, this is identical to [[bounded]], but it's defined in both dialects for convenience."
+  "Like [[fast-memo]], but keeping to a bounded size: when the cache reaches the threshold, it is emptied and starts
+  over. Use it where the set of inputs could grow without bound. The threshold is a safety valve, meant to be big
+  enough to hold every input normally. Default `:bounded/threshold` is 1024."
   ([f] (fast-bounded f :bounded/threshold 1024))
   ([f tkey threshold]
    (assert (= tkey :bounded/threshold) (str "wrong parameter tkey " tkey))
-   #?(:clj  (let [cache      (java.util.concurrent.ConcurrentHashMap.)
-                  mapping-fn (reify java.util.function.Function
-                               (apply [_this k]
-                                 (f k)))]
+   #?(:clj (let [cache (ConcurrentHashMap.)]
+             (fn [k]
+               (let [cached (.getOrDefault cache k missing-sentinel)]
+                 (if (identical? cached missing-sentinel)
+                   (let [v (f k)]
+                     (when (and threshold (>= (.size cache) threshold))
+                       ;; If the cache gets too large, empty it in place.
+                       (.clear cache))
+                     (when (some? v)
+                       (.put cache k v))
+                     v)
+                   cached))))
+      :cljs (let [cache (atom {})]
               (fn [k]
-                (when (>= (.size cache) threshold)
-                  ;; If the cache gets too large, empty it in place.
-                  (.clear cache))
-                (.computeIfAbsent cache k mapping-fn)))
-      :cljs (bounded f tkey threshold))))
+                (let [cached (get @cache k missing-sentinel)]
+                  (if (identical? cached missing-sentinel)
+                    (let [v (f k)]
+                      (when (and threshold (>= (count @cache) threshold))
+                        (reset! cache {}))
+                      (swap! cache assoc k v)
+                      v)
+                    cached)))))))
+
+(defn fast-memo
+  "Memoize a function with a single argument, where that argument makes a good map key. In CLJ, this uses
+  `ConcurrentHashMap` for a significant speedup. The key should have a good `Object.hashCode`. In CLJS, this is a
+  persistent map in an atom, compared with `=`.
+
+  See this thread for an analysis of the performance https://metaboat.slack.com/archives/C04CYTEL9N2/p1702671632956539
+
+  This doesn't support the `clojure.core.memoize` API like `memo-clear!`, `memoized?` etc."
+  [f]
+  (fast-bounded f :bounded/threshold nil))

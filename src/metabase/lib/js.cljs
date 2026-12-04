@@ -390,13 +390,13 @@
           x))
 
 (def ^:private display-info-map->js
-  (memoize/lru display-info-map->js* :lru/threshold 256))
+  (memoize/fast-bounded display-info-map->js* :bounded/threshold 256))
 
 (defn- display-info-seq->js* [x]
   (to-array (map display-info->js x)))
 
 (def ^:private display-info-seq->js
-  (memoize/lru display-info-seq->js* :lru/threshold 256))
+  (memoize/fast-bounded display-info-seq->js* :bounded/threshold 256))
 
 (defn- display-info->js
   "Converts CLJS [[lib.core/display-info]] results into JS objects for the FE to consume.
@@ -603,15 +603,15 @@
 
 (def ^:private aggregation-display-name-patterns-for-locale
   "Cached aggregation patterns, keyed by locale."
-  (memoize/lru (fn [_locale] (lib.aggregation/aggregation-display-name-patterns)) :lru/threshold 2))
+  (memoize/fast-bounded (fn [_locale] (lib.aggregation/aggregation-display-name-patterns)) :bounded/threshold 2))
 
 (def ^:private filter-display-name-patterns-for-locale
   "Cached filter patterns, keyed by locale."
-  (memoize/lru (fn [_locale] (lib.filter/filter-display-name-patterns)) :lru/threshold 2))
+  (memoize/fast-bounded (fn [_locale] (lib.filter/filter-display-name-patterns)) :bounded/threshold 2))
 
 (def ^:private compound-filter-conjunctions-for-locale
   "Cached compound filter conjunctions, keyed by locale."
-  (memoize/lru (fn [_locale] (lib.filter/compound-filter-conjunctions)) :lru/threshold 2))
+  (memoize/fast-bounded (fn [_locale] (lib.filter/compound-filter-conjunctions)) :bounded/threshold 2))
 
 (defn ^:export parse-column-display-name-parts
   "Parse a column display name into a flat list of parts for translation.
