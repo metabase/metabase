@@ -401,12 +401,12 @@
 (mr/def ::saved-test.create
   "What creating a saved test of any subject type takes."
   [:or ::transform-test.create ::card-test.create ::action-test.create ::segment-test.create
-       ::measure-test.create])
+   ::measure-test.create])
 
 (mr/def ::saved-test.update
   "What an update of a saved test of any subject type takes."
   [:or ::transform-test.update ::card-test.update ::action-test.update ::segment-test.update
-       ::measure-test.update])
+   ::measure-test.update])
 
 (mr/def ::saved-test
   "A saved test of any subject type."
