@@ -52,6 +52,7 @@
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses-rest.api :as api.database]
+   [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.util :as warehouses.util]
@@ -110,15 +111,14 @@
 (defn- table-details [table]
   (-> (merge (mt/obj->json->obj (mt/object-defaults :model/Table))
              (select-keys table [:active :created_at :db_id :description :display_name :entity_type
-                                 :id :name :rows :schema :updated_at :visibility_type :initial_sync_status
+                                 :id :name :rows :schema :updated_at :initial_sync_status
                                  :is_writable]))
       (update :entity_type #(when % (str "entity/" (name %))))
-      (update :visibility_type #(when % (name %)))
       (update :schema str)))
 
 (defn- expected-tables [db-or-id]
   (map table-details (t2/select :model/Table
-                                :db_id (u/the-id db-or-id), :active true, :visibility_type nil
+                                :db_id (u/the-id db-or-id), :active true, :data_layer [:not= :hidden]
                                 {:order-by [[[:lower :schema] :asc] [[:lower :display_name] :asc]]})))
 
 (defn- field-details [field]
@@ -158,7 +158,7 @@
     (mt/with-temp [:model/Database db  {:name "My DB" :engine ::test-driver}
                    :model/Table    t1  {:name "Table 1" :db_id (:id db)}
                    :model/Table    t2  {:name "Table 2" :db_id (:id db)}
-                   :model/Table    _t3 {:name "Table 3" :db_id (:id db) :visibility_type "hidden"}
+                   :model/Table    _t3 {:name "Table 3" :db_id (:id db) :data_layer :hidden}
                    :model/Field    f1  {:name "Field 1.1" :table_id (:id t1)}
                    :model/Field    f2  {:name "Field 2.1" :table_id (:id t2)}
                    :model/Field    f3  {:name "Field 2.2" :table_id (:id t2)}]
@@ -1219,7 +1219,7 @@
                                      :display_name        "Categories"
                                      :entity_type         "entity/GenericTable"
                                      :initial_sync_status "complete"
-                                     :data_layer          "hidden"
+                                     :data_layer          "internal"
                                      :fields              [(merge
                                                             (field-details (t2/select-one :model/Field :id (mt/id :categories :id)))
                                                             {:table_id          (mt/id :categories)
@@ -1323,7 +1323,7 @@
 
 (deftest fetch-database-metadata-include-hidden-test
   ;; NOTE: test for the exclude_uneditable parameter lives in metabase-enterprise.advanced-permissions.common-test
-  (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:visibility_type "hidden"}
+  (mt/with-temp-vals-in-db :model/Table (mt/id :categories) {:data_layer :hidden}
     (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:visibility_type "sensitive"}
       (let [metadata           (fn [user & params]
                                  (apply mt/user-http-request user :get 200 (format "database/%d/metadata" (mt/id)) params))
@@ -1574,6 +1574,28 @@
             (testing (format "Database %s %d %s" (:engine db) (u/the-id db) (pr-str (:name db)))
               (is (= expected-keys
                      (set (keys db)))))))))))
+
+(deftest databases-list-transforms-permissions-test
+  (testing "GET /api/database gives each Database the transforms permission that the current user has on it"
+    (mt/with-temp [:model/Database         {granted-id :id} {}
+                   :model/Database         {denied-id :id}  {}
+                   :model/PermissionsGroup {group-id :id}   {}
+                   :model/PermissionsGroupMembership _ {:user_id (mt/user->id :rasta) :group_id group-id}]
+      (mt/with-no-data-perms-for-all-users!
+        (mt/with-data-analyst-role! (mt/user->id :rasta)
+          (doseq [db-id [granted-id denied-id]]
+            (data-perms/set-database-permission! group-id db-id :perms/view-data :unrestricted)
+            (data-perms/set-database-permission! group-id db-id :perms/create-queries :query-builder-and-native))
+          (data-perms/set-database-permission! group-id granted-id :perms/transforms :yes)
+          (data-perms/set-database-permission! group-id denied-id :perms/transforms :no)
+          (let [dbs (->> (mt/user-http-request :rasta :get 200 "database")
+                         :data
+                         (filter (comp #{granted-id denied-id} :id))
+                         (map (juxt :id :transforms_permissions))
+                         (into {}))]
+            (is (= {granted-id "write"
+                    denied-id  "none"}
+                   dbs))))))))
 
 (defn- database-list-call-count
   "The number of app-db queries a `GET /api/database` by Rasta makes once its caches are warm."
@@ -2410,9 +2432,9 @@
      :model/Table    _ {:db_id db-id :schema "schema_1a" :name "table_1"}
      :model/Table    _ {:db_id db-id :schema "schema_1c" :name "table_1"} ;; out of order for sorting
      :model/Table    _ {:db_id db-id :schema "schema_1b" :name "table_1"}
-     ;; table is not visible. Any non-nil value of `visibility_type` means Table shouldn't be visible
-     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2a" :visibility_type "hidden"}
-     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2b" :visibility_type "cruft"}
+     ;; table is not visible. A hidden data_layer means Table shouldn't be visible
+     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2a" :data_layer :hidden}
+     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2b" :data_layer :hidden}
      ;; table is not active
      :model/Table    _ {:db_id db-id :schema "schema_3" :name "table_3" :active false}]
     (testing "GET /api/database/:id/schemas should not return schemas with no VISIBLE TABLES"
@@ -2500,7 +2522,7 @@
     (testing "should exclude hidden Tables"
       (mt/with-temp [:model/Database {database-id :id} {}
                      :model/Table    _ {:db_id database-id :schema "public" :name "table"}
-                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :visibility_type "hidden"}]
+                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :data_layer :hidden}]
         (is (= ["table"]
                (map :name (mt/user-http-request :rasta :get 200 (format "database/%s/schema/%s" database-id "public")))))))))
 
@@ -2509,7 +2531,7 @@
     (testing "should show hidden Tables when explicitly asked for"
       (mt/with-temp [:model/Database {database-id :id} {}
                      :model/Table    _ {:db_id database-id :schema "public" :name "table"}
-                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :visibility_type "hidden"}]
+                     :model/Table    _ {:db_id database-id :schema "public" :name "hidden-table" :data_layer :hidden}]
         (is (= #{"table" "hidden-table"}
                (set (map :name (mt/user-http-request :rasta :get 200 (format "database/%s/schema/%s" database-id "public")
                                                      :include_hidden true)))))))))
@@ -3237,6 +3259,15 @@
             (let [db (t2/select-one :model/Database :id db-id)]
               (is (= "new-write-host" (get-in db [:write_data_details :host])))
               (is (= "original-pass" (get-in db [:write_data_details :password]))))))))
+    (testing "Pro and Enterprise plans can set write_data_details with :writable-connection-basic"
+      (mt/with-premium-features #{:writable-connection-basic}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2
+                                                    :details {:host "localhost"}}]
+          (with-redefs [driver/can-connect? (constantly true)]
+            (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                  {:write_data_details {:host "write-host" :write-data-connection true}})
+            (is (= {:host "write-host" :write-data-connection true}
+                   (t2/select-one-fn :write_data_details :model/Database :id db-id)))))))
     (testing "Returns 402 without :writable-connection feature"
       (mt/with-dynamic-fn-redefs [premium-features/has-feature? (constantly false)]
         (mt/with-temp [:model/Database {db-id :id} {:engine :h2
@@ -3657,6 +3688,22 @@
           (is (= ["A" "C"] per-row))
           (is (= per-row listed))
           (is (= per-row included)))))))
+
+(deftest schemas-read-once-per-schema-test
+  (testing "GET /api/database?include=schemas reads one row per schema of each Database, not one per Table"
+    (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                   :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+      (mt/with-model-cleanup [:model/Database]
+        (let [[db-id] (insert-restricted-databases! 1 group-id ["A" "A" "A" "B" nil nil] #{"A" "B"})]
+          (is (= [[db-id nil] [db-id "A"] [db-id "B"]]
+                 (sort-by second
+                          (map (juxt :db_id :schema)
+                               (warehouses-rest.db/active-visible-schemas-for-databases [db-id])))))
+          (is (= ["A" "B"]
+                 (->> (mt/user-http-request :rasta :get 200 "database?include=schemas")
+                      :data
+                      (some #(when (= db-id (:id %)) %))
+                      :schemas))))))))
 
 (deftest schemas-statement-count-test
   (testing "GET /api/database/:id/schemas costs as many statements for 8 schemas as for 2"

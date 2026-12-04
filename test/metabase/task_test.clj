@@ -8,10 +8,13 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
+   [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.task.impl :as task.impl]
    [metabase.task.job-factory :as job-factory]
+   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
@@ -33,7 +36,8 @@
 ;; make sure we attempt to reschedule tasks so changes made in source are propogated to JDBC backend
 
 (task/defjob TestJob
-  {:saved-class "metabase.task_test.TestJob"}
+  {:saved-class "metabase.task_test.TestJob"
+   :worktree-scope :main}
   [_])
 
 (defn- job ^JobDetail []
@@ -168,21 +172,20 @@
                      (Thread/sleep 100)
                      (swap! attaches conj (some? (task/scheduler))))
           go       (promise)]
-      (mc/binding (task.impl/scheduler-handle) nil
-                  (fn []
-                    (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
-                                                task.impl/set-jdbc-backend-properties! (constantly nil)
-                                                task.impl/delete-jobs-with-no-class!   (constantly nil)
-                                                task.impl/reset-errored-triggers!      (constantly nil)
-                                                task.impl/init-tasks!                  (constantly nil)
-                                                job-factory/add-to-scheduler           attach]
-                      (let [racers (mapv (fn [_] (future @go (task/init-scheduler!))) (range 4))]
-                        (deliver go true)
-                        (run! deref racers))
-                      (is (= {:attaches-before-publishing [false]
-                              :published?                 true}
-                             {:attaches-before-publishing @attaches
-                              :published?                 (identical? quartz (task/scheduler))}))))))))
+      (mc/with-bindings {(task.impl/scheduler-handle) nil}
+        (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
+                                    task.impl/set-jdbc-backend-properties! (constantly nil)
+                                    task.impl/delete-jobs-with-no-class!   (constantly nil)
+                                    task.impl/reset-errored-triggers!      (constantly nil)
+                                    task.impl/init-tasks!                  (constantly nil)
+                                    job-factory/add-to-scheduler           attach]
+          (let [racers (mapv (fn [_] (future @go (task/init-scheduler!))) (range 4))]
+            (deliver go true)
+            (run! deref racers))
+          (is (= {:attaches-before-publishing [false]
+                  :published?                 true}
+                 {:attaches-before-publishing @attaches
+                  :published?                 (identical? quartz (task/scheduler))})))))))
 
 (defn- init-with-failing-setup!
   "Run [[task/init-scheduler!]] with a job factory that throws and a scheduler whose shutdown throws
@@ -195,20 +198,19 @@
                       (swap! shutdowns inc)
                       (some-> shutdown-error throw)))
         failure   (ex-info "attach failed" {})]
-    (mc/binding (task.impl/scheduler-handle) nil
-                (fn []
-                  (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
-                                              task.impl/set-jdbc-backend-properties! (constantly nil)
-                                              job-factory/add-to-scheduler           (fn [_] (throw failure))]
-                    (let [thrown (try
-                                   (task/init-scheduler!)
-                                   nil
-                                   (catch Throwable e
-                                     e))]
-                      {:setup-error-thrown? (identical? failure thrown)
-                       :suppressed          (some->> ^Throwable thrown .getSuppressed (mapv ex-message))
-                       :shutdowns           @shutdowns
-                       :published?          (some? (task/scheduler))}))))))
+    (mc/with-bindings {(task.impl/scheduler-handle) nil}
+      (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
+                                  task.impl/set-jdbc-backend-properties! (constantly nil)
+                                  job-factory/add-to-scheduler           (fn [_] (throw failure))]
+        (let [thrown (try
+                       (task/init-scheduler!)
+                       nil
+                       (catch Throwable e
+                         e))]
+          {:setup-error-thrown? (identical? failure thrown)
+           :suppressed          (some->> ^Throwable thrown .getSuppressed (mapv ex-message))
+           :shutdowns           @shutdowns
+           :published?          (some? (task/scheduler))})))))
 
 (deftest init-scheduler-shuts-down-a-scheduler-it-cannot-ready-test
   (testing "a scheduler whose setup fails is shut down and not published, and the setup's own exception is thrown"
@@ -289,7 +291,8 @@
 
 (task/defjob MovedJob
   "A job as it is after its namespace moved: its saved class name is not the one this namespace would give."
-  {:saved-class "metabase.task_test_before_the_move.MovedJob"}
+  {:saved-class "metabase.task_test_before_the_move.MovedJob"
+   :worktree-scope :main}
   [_]
   (swap! moved-job-runs inc))
 
@@ -340,11 +343,13 @@
   "A job with both Quartz annotations."
   {:saved-class   "metabase.task_test.AnnotatedJob"
    :concurrent?   false
-   :persist-data? true}
+   :persist-data? true
+   :worktree-scope :main}
   [_])
 
 (task/defjob DefaultsJob
-  {:saved-class "metabase.task_test.DefaultsJob", :concurrent? true, :persist-data? false}
+  {:saved-class "metabase.task_test.DefaultsJob", :concurrent? true, :persist-data? false
+   :worktree-scope :main}
   [_])
 
 (task/defjob-type InterruptableTestJob
@@ -404,34 +409,40 @@
 
 (deftest defjob-rejects-an-invalid-definition-test
   (is (=? {;; the entry to paste, with the class name that this namespace gives the type
-           :no-saved-class   #"(?s).*\n\n  :saved-class \"metabase\.task_test\.NewJob\"\n\n.*"
-           :no-options       #"(?s).*\n\n  \{:saved-class \"metabase\.task_test\.NewJob\"\}\n"
-           :unknown-option   #".*unknown options \[:durable\?\]\. The options are \[.*\]\."
-           :not-a-literal    #".*its `:saved-class` must be a string literal\."
-           :not-a-class-name #".*\"metabase\.task-test\.NewJob\" is not a fully qualified Java class name.*"
-           :no-package       #".*\"NewJob\" is not a fully qualified Java class name.*"
-           :not-a-boolean    #".*its `:concurrent\?` must be `true` or `false`\."
-           :metadata         #".*its type name has metadata\..*"
-           :two-arguments    #".*its argument vector takes one binding.*"
-           :valid            nil}
+           :no-saved-class        #"(?s).*\n\n  :saved-class \"metabase\.task_test\.NewJob\"\n\n.*"
+           :no-options            #"(?s).*\n\n  \{:saved-class \"metabase\.task_test\.NewJob\", :worktree-scope :main\}\n"
+           :unknown-option        #".*unknown options \[:durable\?\]\. The options are \[.*\]\."
+           :not-a-literal         #".*its `:saved-class` must be a string literal\."
+           :not-a-class-name      #".*\"metabase\.task-test\.NewJob\" is not a fully qualified Java class name.*"
+           :no-package            #".*\"NewJob\" is not a fully qualified Java class name.*"
+           :not-a-boolean         #".*its `:concurrent\?` must be `true` or `false`\."
+           :no-worktree-scope     #".*it needs a `:worktree-scope`, `:main` .* or `:each` .*"
+           :unknown-scope         #".*it needs a `:worktree-scope`, `:main` .* or `:each` .*"
+           :scope-of-type         #".*it takes no `:worktree-scope`.*"
+           :metadata              #".*its type name has metadata\..*"
+           :two-arguments         #".*its argument vector takes one binding.*"
+           :valid                 nil}
           (update-vals
-           '{:no-saved-class   (task/defjob NewJob {:concurrent? false} [_])
-             :no-options       (task/defjob NewJob [_])
-             :unknown-option   (task/defjob NewJob {:saved-class "a.NewJob", :durable? true} [_])
-             :not-a-literal    (task/defjob NewJob {:saved-class (str "a." "NewJob")} [_])
-             :not-a-class-name (task/defjob NewJob {:saved-class "metabase.task-test.NewJob"} [_])
-             :no-package       (task/defjob-type NewJob {:saved-class "NewJob"} org.quartz.Job)
-             :not-a-boolean    (task/defjob NewJob {:saved-class "a.NewJob", :concurrent? nil} [_])
-             :metadata         (task/defjob ^{:doc "A job."} NewJob {:saved-class "a.NewJob"} [_])
-             :two-arguments    (task/defjob NewJob {:saved-class "a.NewJob"} [_ _])
-             :valid            (task/defjob NewJob "A job." {:saved-class "a.NewJob"} [_])}
+           '{:no-saved-class    (task/defjob NewJob {:concurrent? false, :worktree-scope :main} [_])
+             :no-options        (task/defjob NewJob [_])
+             :unknown-option    (task/defjob NewJob {:saved-class "a.NewJob", :durable? true, :worktree-scope :main} [_])
+             :not-a-literal     (task/defjob NewJob {:saved-class (str "a." "NewJob"), :worktree-scope :main} [_])
+             :not-a-class-name  (task/defjob NewJob {:saved-class "metabase.task-test.NewJob", :worktree-scope :main} [_])
+             :no-package        (task/defjob-type NewJob {:saved-class "NewJob"} org.quartz.Job)
+             :not-a-boolean     (task/defjob NewJob {:saved-class "a.NewJob", :concurrent? nil, :worktree-scope :main} [_])
+             :no-worktree-scope (task/defjob NewJob {:saved-class "a.NewJob"} [_])
+             :unknown-scope     (task/defjob NewJob {:saved-class "a.NewJob", :worktree-scope :trigger} [_])
+             :scope-of-type     (task/defjob-type NewJob {:saved-class "a.NewJob", :worktree-scope :main} org.quartz.Job)
+             :metadata          (task/defjob ^{:doc "A job."} NewJob {:saved-class "a.NewJob", :worktree-scope :main} [_])
+             :two-arguments     (task/defjob NewJob {:saved-class "a.NewJob", :worktree-scope :main} [_ _])
+             :valid             (task/defjob NewJob "A job." {:saved-class "a.NewJob", :worktree-scope :main} [_])}
            definition-error))))
 
 (deftest defjob-allows-the-position-metadata-of-a-reader-test
   ;; Eastwood reads the source with a reader that puts the line and column on every symbol.
   (is (nil? (definition-error (list 'task/defjob
                                     (with-meta 'NewJob {:line 1, :column 14})
-                                    {:saved-class "a.NewJob"}
+                                    {:saved-class "a.NewJob", :worktree-scope :main}
                                     '[_])))))
 
 (def ^:private ^LinkedBlockingQueue blocking-job-started (LinkedBlockingQueue.))
@@ -440,7 +451,8 @@
 
 (task/defjob BlockingJob
   {:saved-class "metabase.task_test.BlockingJob"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [job-context]
   (.put blocking-job-started (.getName (.getKey (.getTrigger ^JobExecutionContext job-context))))
   (.take blocking-job-release))
@@ -550,14 +562,14 @@
                              (isInStandbyMode [_] false)
                              (^void scheduleJob [_ ^JobDetail _job ^java.util.Set _triggers ^boolean _replace]
                                (throw (SchedulerException. "job store is down"))))]
-    (mc/binding (task.impl/scheduler-handle) refusing-scheduler
-                (fn []
-                  (is (nil? (task/schedule-once! (blocking-job) (one-shot-trigger "first"))))))))
+    (mc/with-bindings {(task.impl/scheduler-handle) refusing-scheduler}
+      (is (nil? (task/schedule-once! (blocking-job) (one-shot-trigger "first")))))))
 
 (def ^:private ^LinkedBlockingQueue scope-job-scopes (LinkedBlockingQueue.))
 
 (task/defjob ScopeJob
-  {:saved-class "metabase.task_test.ScopeJob"}
+  {:saved-class "metabase.task_test.ScopeJob"
+   :worktree-scope :main}
   [_]
   (.put scope-job-scopes (mdb/worktree-scope)))
 
@@ -571,17 +583,6 @@
    (jobs/with-identity scope-job-key)
    (jobs/store-durably)))
 
-(defn- hourly-scope-trigger
-  "A trigger of the scope job that fires at the top of every hour."
-  ^Trigger []
-  (triggers/build
-   (triggers/with-identity scope-trigger-key)
-   (triggers/for-job scope-job-key)
-   (triggers/with-schedule
-    (cron/schedule
-     (cron/cron-schedule "0 0 * * * ? *")
-     (cron/with-misfire-handling-instruction-do-nothing)))))
-
 (defn- immediate-scope-trigger
   "A trigger of the scope job that fires now."
   ^Trigger []
@@ -590,47 +591,48 @@
    (triggers/for-job scope-job-key)
    (triggers/start-now)))
 
-(defn- trigger-worktree-id
-  "The worktree id the job data of the stored scope trigger names."
-  []
-  (.get (.getJobDataMap (.getTrigger (task/scheduler) scope-trigger-key)) "worktree-id"))
-
 (defn- next-scope-job-scope []
   (.poll scope-job-scopes 5 TimeUnit/SECONDS))
 
-(deftest trigger-added-in-worktree-runs-in-worktree-test
+(deftest job-scheduled-in-worktree-runs-in-default-worktree-test
   (mt/with-temp-scheduler!
     (.clear scope-job-scopes)
-    (task/add-job! (scope-job))
-    (testing "trigger added in worktree names it and its job runs in it"
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-        (task/add-trigger! (hourly-scope-trigger)))
-      (is (= 42 (trigger-worktree-id)))
-      (task/delete-trigger! scope-trigger-key)
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-        (task/add-trigger! (immediate-scope-trigger)))
-      (is (= {:type :worktree :worktree-id 42} (next-scope-job-scope))))
-    (testing "trigger added in default worktree runs its job in default worktree"
-      (task/delete-trigger! scope-trigger-key)
-      (task/add-trigger! (immediate-scope-trigger))
-      (is (= mdb/default-worktree-scope (next-scope-job-scope))))
-    (testing "task scheduled in worktree runs its job in it"
-      (task/delete-task! scope-job-key scope-trigger-key)
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-        (task/schedule-task! (scope-job) (immediate-scope-trigger)))
-      (is (= {:type :worktree :worktree-id 42} (next-scope-job-scope))))
+    (mdb/with-worktree-scope 42
+      (task/schedule-task! (scope-job) (immediate-scope-trigger)))
+    (is (= mdb/default-worktree-scope (next-scope-job-scope)))
     (task/delete-task! scope-job-key scope-trigger-key)))
 
-(deftest rescheduled-trigger-keeps-worktree-test
-  (mt/with-temp-scheduler!
-    (task/add-job! (scope-job))
-    (mdb/with-worktree-scope {:type :worktree :worktree-id 42}
-      (task/add-trigger! (hourly-scope-trigger)))
-    (testing "trigger rescheduled from default worktree keeps worktree of trigger it replaces"
-      (task/reschedule-trigger! (hourly-scope-trigger))
-      (is (= 42 (trigger-worktree-id))))
-    (testing "trigger rescheduled from another worktree takes that worktree"
-      (mdb/with-worktree-scope {:type :worktree :worktree-id 43}
-        (task/reschedule-trigger! (hourly-scope-trigger)))
-      (is (= 43 (trigger-worktree-id))))
-    (task/delete-task! scope-job-key scope-trigger-key)))
+(def ^:private each-scope-job-scopes (atom []))
+
+(task/defjob EachScopeJob
+  {:saved-class    "metabase.task_test.EachScopeJob"
+   :worktree-scope :each}
+  [_]
+  (swap! each-scope-job-scopes conj (mdb/worktree-id)))
+
+(deftest each-worktree-job-runs-in-every-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (worktree.tu/with-worktree [other-worktree-id]
+        (reset! each-scope-job-scopes [])
+        (mdb/with-worktree-scope worktree-id
+          (task.tu/execute-job! (EachScopeJob.)))
+        (let [scopes @each-scope-job-scopes]
+          (testing "job runs in default worktree first"
+            (is (= mdb/default-worktree-id (first scopes))))
+          (testing "job runs once in each worktree, whatever worktree its thread works in"
+            (is (= 1 (count (filter #{worktree-id} scopes))))
+            (is (= 1 (count (filter #{other-worktree-id} scopes))))
+            (is (= (count scopes) (count (distinct scopes))))))))))
+
+(deftest each-worktree-job-runs-in-every-worktree-when-one-throws-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [scopes (atom [])]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"default worktree failed"
+                              (task.impl/run-in-each-worktree
+                               (fn []
+                                 (swap! scopes conj (mdb/worktree-id))
+                                 (when (= mdb/default-worktree-id (mdb/worktree-id))
+                                   (throw (ex-info "default worktree failed" {})))))))
+        (is (some #{worktree-id} @scopes))))))

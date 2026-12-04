@@ -418,10 +418,13 @@
     :model/MetabotFeedback
     :model/MetabotGroupLimit
     :model/MetabotInstanceLimit
+    :model/MetabotLlmCall
     :model/MetabotMessage
     :model/MetabotPermissions
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
+    :model/MetabotToolCall
     :model/MetabotUsedTable
     :model/ModelIndex
     :model/ModelIndexValue
@@ -445,6 +448,7 @@
     :model/QueryField
     :model/QueryTable
     :model/RecentViews
+    :model/RemoteSyncObject
     :model/RemoteSyncTask
     :model/RemoteSyncWorktree
     :model/RemoteSyncWorktreeUser

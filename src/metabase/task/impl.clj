@@ -223,27 +223,13 @@
     (catch Throwable e
       (log/errorf "Error rescheduling job: %s" (ex-message e)))))
 
-(def ^:private worktree-id-key
-  "The key of the job data entry that names the remote sync worktree whose thread scheduled a trigger."
-  "worktree-id")
-
-(defn- in-worktree
-  "`trigger`, its job data naming the remote sync worktree other than the default one this thread works in, or
-  `previous`'s, when there is one."
-  ^Trigger [^Trigger trigger ^Trigger previous]
-  (when-let [worktree-id (or (when (mdb/non-default-worktree?) (mdb/worktree-id))
-                             (some-> previous .getJobDataMap (.get worktree-id-key)))]
-    (.put (.getJobDataMap trigger) ^String worktree-id-key ^Object worktree-id))
-  trigger)
-
 (mu/defn reschedule-trigger!
-  "Reschedule a trigger with the same key as the given trigger, in the remote sync worktree of the trigger it replaces.
+  "Reschedule a trigger with the same key as the given trigger.
 
   Used to update trigger properties like priority."
   [trigger :- (ms/InstanceOfClass Trigger)]
   (when-let [scheduler (scheduler)]
-    (let [trigger-key (.getKey ^Trigger trigger)]
-      (.rescheduleJob scheduler trigger-key (in-worktree trigger (.getTrigger scheduler trigger-key))))))
+    (.rescheduleJob scheduler (.getKey ^Trigger trigger) trigger)))
 
 (mu/defn schedule-task!
   "Add a given job and trigger to our scheduler."
@@ -255,7 +241,7 @@
     trigger   :- (ms/InstanceOfClass Trigger)]
    (when scheduler
      (try
-       (qs/schedule scheduler job (in-worktree trigger nil))
+       (qs/schedule scheduler job trigger)
        (catch ObjectAlreadyExistsException _
          (log/debug "Job already exists:" (-> ^JobDetail job .getKey .getName))
          (reschedule-task! scheduler job trigger))))))
@@ -307,11 +293,10 @@
     (qs/add-job scheduler job true)))
 
 (mu/defn add-trigger!
-  "Add a trigger, run in the remote sync worktree this thread works in. Assumes the trigger is already associated to a
-  job (i.e. `trigger/for-job`)"
+  "Add a trigger. Assumes the trigger is already associated to a job (i.e. `trigger/for-job`)"
   [trigger :- (ms/InstanceOfClass Trigger)]
   (when-let [scheduler (scheduler)]
-    (qs/add-trigger scheduler (in-worktree trigger nil))))
+    (qs/add-trigger scheduler trigger)))
 
 (mu/defn delete-trigger!
   "Remove `trigger-key` from the scheduler"
@@ -454,8 +439,9 @@
     (cond
       (not (map? options))
       (throw (error (format (str "its options map is missing. It goes after the optional docstring, and needs"
-                                 " the class name that Quartz stores for the job. For a new job, add:\n\n"
-                                 "  {:saved-class %s}\n")
+                                 " the class name that Quartz stores for the job and its worktree scope. For a new"
+                                 " job, add:\n\n"
+                                 "  {:saved-class %s, :worktree-scope :main}\n")
                             (pr-str default-name))
                     {}))
 
@@ -475,8 +461,15 @@
       (not (string? saved-class))
       (throw (error "its `:saved-class` must be a string literal." {:saved-class saved-class}))
 
-      (not (contains? #{nil :each} (:worktree-scope options)))
-      (throw (error "its `:worktree-scope` must be `:each`." {:worktree-scope (:worktree-scope options)}))
+      (and (= "defjob" macro-name) (not (contains? #{:main :each} (:worktree-scope options))))
+      (throw (error (str "it needs a `:worktree-scope`, `:main` to run in the default remote sync worktree, the main"
+                         " app, or `:each` to run once in each worktree, for a sweep of rows every worktree keeps for"
+                         " itself.")
+                    {:worktree-scope (:worktree-scope options)}))
+
+      (and (= "defjob-type" macro-name) (contains? options :worktree-scope))
+      (throw (error "it takes no `:worktree-scope`: its methods run in the default remote sync worktree."
+                    {:worktree-scope (:worktree-scope options)}))
 
       (not (re-matches #"[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+" saved-class))
       (throw (error (format (str "its `:saved-class` %s is not a fully qualified Java class name, such as %s."
@@ -560,28 +553,30 @@
   (let [{:keys [more], :as definition} (parse-job-definition "defjob-type" type-name args)]
     (job-type-form type-name definition more)))
 
-(defn job-worktree-scope
-  "The scope of the remote sync worktree whose thread scheduled the trigger that fired `job-context`, or of the default
-  worktree without one."
-  [^JobExecutionContext job-context]
-  (mdb/worktree-id->scope (or (some-> job-context .getMergedJobDataMap (.get worktree-id-key)) mdb/default-worktree-id)))
-
 (defn run-in-each-worktree
-  "Calls `thunk` once in each remote sync worktree, the default one first."
+  "Calls `thunk` once in each remote sync worktree, the default one first, in every worktree even when it throws in
+  one, rethrowing the first `Throwable` after."
   [thunk]
-  (doseq [worktree-id (into [mdb/default-worktree-id] (map :id) (remote-sync/non-default-worktrees))]
-    (mdb/with-worktree-scope (mdb/worktree-id->scope worktree-id)
-      (thunk))))
+  (when-let [e (->> (mapv :id (remote-sync/worktrees))
+                    (mapv (fn [worktree-id]
+                            (try
+                              (mdb/with-worktree-scope worktree-id
+                                (thunk))
+                              nil
+                              (catch Throwable e
+                                e))))
+                    (some identity))]
+    (throw e)))
 
 (defn- job-body-form
-  "The `body` of a [[defjob]] with the `job-context` binding, inside its log context, its tracing span and the remote
-  sync worktree that scheduled its trigger, or each worktree in turn with `worktree-scope` `:each`."
-  [type-name job-context worktree-scope body]
+  "The `body` of a [[defjob]], inside its log context, its tracing span and the default remote sync worktree, or each
+  worktree in turn with `worktree-scope` `:each`."
+  [type-name worktree-scope body]
   `(log/with-context {:quartz-job-type (quote ~type-name)}
      (tracing/with-span :tasks (str "task." (quote ~type-name)) {:task/name (str (quote ~type-name))}
        ~(if (= :each worktree-scope)
           `(run-in-each-worktree (fn [] ~@body))
-          `(mdb/with-worktree-scope (job-worktree-scope ~job-context)
+          `(mdb/with-default-worktree-scope
              ~@body)))))
 
 (defmacro defjob
@@ -590,8 +585,9 @@
 
     (task/defjob MyJob
       \"What the job does.\"
-      {:saved-class \"metabase.my_module.task.my_job.MyJob\"
-       :concurrent? false}
+      {:saved-class    \"metabase.my_module.task.my_job.MyJob\"
+       :concurrent?    false
+       :worktree-scope :main}
       [job-context]
       ...)
 
@@ -606,8 +602,8 @@
     `org.quartz.DisallowConcurrentExecution` does.
   - `:persist-data?` (default `false`): `true` saves the job's data map again after each execution, as
     `org.quartz.PersistJobDataAfterExecution` does.
-  - `:worktree-scope`: `:each` runs the job once in each remote sync worktree, for a sweep of rows that every
-    worktree keeps for itself; without it, the job runs in the worktree whose thread scheduled its trigger.
+  - `:worktree-scope` (required): `:main` runs the job in the default remote sync worktree, the main app; `:each` runs
+    it once in each worktree, the default one first, for a sweep of rows that every worktree keeps for itself.
 
   For a job that implements more than `org.quartz.Job`, see [[defjob-type]]."
   {:arglists '([type-name docstring? options args & body])}
@@ -621,7 +617,7 @@
                    definition
                    `[org.quartz.Job
                      (~'execute [~'_this ~@job-args]
-                                ~(job-body-form type-name (first job-args) (:worktree-scope options) body))])))
+                                ~(job-body-form type-name (:worktree-scope options) body))])))
 
 (defn add-job-listener!
   "Add a [Quartz Joblistener](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-07.html). That will

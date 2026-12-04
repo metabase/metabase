@@ -6,14 +6,18 @@ import _ from "underscore";
 
 import {
   setupBookmarksEndpoints,
+  setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupLastDownloadFormatEndpoints,
+  setupTimelineStoreEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
 import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
@@ -36,13 +40,13 @@ import { replaceCard } from "metabase/dashboard/actions";
 import { DashboardApp } from "metabase/dashboard/containers/DashboardApp/DashboardApp";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
 import { Route } from "metabase/router";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { VisualizationGridSize } from "metabase/viz-core";
 import type {
   Card,
   CardId,
   Dashboard,
-  DashboardCard,
   DashboardTab,
   Parameter,
   ParameterTarget,
@@ -69,6 +73,7 @@ import {
   createMockTimelineEvent,
   createMockUser,
 } from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
 
 // jsdom has no layout, and the global mock sizes every chart 1000x1000. This one sizes a
 // dashboard chart from its grid size instead, so a small card measures as small.
@@ -247,9 +252,6 @@ const HISTORY_TAB = createMockDashboardTab({
   name: "History",
 });
 
-const DASHCARD_QUERY_URL =
-  /\/api\/dashboard\/(\d+)\/dashcard\/(\d+)\/card\/(\d+)\/query$/;
-
 interface SetupOpts {
   dashcards: QuestionDashboardCard[];
   tabs?: DashboardTab[];
@@ -291,8 +293,6 @@ function setup({
     tabs,
     parameters,
   });
-  let storedDashcards = dashcards;
-  let storedTimelines = timelines;
 
   setupNotificationChannelsEndpoints({});
   setupDatabasesEndpoints([DATABASE]);
@@ -312,101 +312,40 @@ function setup({
   setupBookmarksEndpoints([]);
   setupLastDownloadFormatEndpoints();
 
-  const getStoredDashboard = () => ({
-    ...dashboard,
-    dashcards: storedDashcards,
+  const dashboardStore = setupDashboardStoreEndpoints(dashboard, { cards });
+  const timelineStore = setupTimelineStoreEndpoints({
+    timelines,
+    createdEventId: 999,
   });
-  fetchMock.get(`path:/api/dashboard/${DASHBOARD_ID}`, getStoredDashboard, {
-    name: "get-dashboard",
-  });
-  fetchMock.put(
-    `path:/api/dashboard/${DASHBOARD_ID}`,
-    async (call) => {
-      const body: { dashcards?: DashboardCard[] } = JSON.parse(
-        String(call.options.body),
-      );
-      if (body.dashcards) {
-        const savedIds = body.dashcards.map((dashcard) => dashcard.id);
-        const savedCardIds = new Map(
-          body.dashcards.map((dashcard) => [dashcard.id, dashcard.card_id]),
-        );
-        storedDashcards = storedDashcards
-          .filter((dashcard) => savedIds.includes(dashcard.id))
-          .map((dashcard) => {
-            const card = cards.find(
-              ({ id }) => id === savedCardIds.get(dashcard.id),
-            );
-            return card ? { ...dashcard, card_id: card.id, card } : dashcard;
-          });
-      }
-      return getStoredDashboard();
-    },
-    { name: "save-dashboard" },
-  );
-  // like the backend, a timeline carries its events only when the request asks for them
-  fetchMock.get(
-    "path:/api/timeline",
-    (call) =>
-      new URL(call.url).searchParams.get("include") === "events"
-        ? storedTimelines
-        : storedTimelines.map(({ events: _events, ...timeline }) => timeline),
-    { name: "list-timelines" },
-  );
-  fetchMock.post(
-    "path:/api/timeline-event",
-    (call) => {
-      const body: TimelineEvent = JSON.parse(String(call.options.body));
-      const created = createMockTimelineEvent({ ...body, id: 999 });
-      storedTimelines = storedTimelines.map((timeline) =>
-        timeline.id === body.timeline_id
-          ? { ...timeline, events: [...(timeline.events ?? []), created] }
-          : timeline,
-      );
-      return created;
-    },
-    { name: "create-event" },
-  );
-  fetchMock.post(
-    DASHCARD_QUERY_URL,
-    (call) => {
-      const [, dashboardId, dashcardId, cardId] =
-        call.url.match(DASHCARD_QUERY_URL) ?? [];
+  const dashcardQueries = setupDashcardQueriesEndpoint(
+    DASHBOARD_ID,
+    ({ dashcardId, cardId, body }) => {
       // like the backend, answer only a card that the addressed placement shows,
       // either as its question or as an added series
-      const placement = storedDashcards.find(
-        (dashcard) => dashcard.id === Number(dashcardId),
-      );
-      const placementCardIds = [
-        placement?.card_id,
-        ...(placement?.series ?? []).map((series) => series.id),
-      ];
-      if (
-        Number(dashboardId) !== DASHBOARD_ID ||
-        !placementCardIds.includes(Number(cardId))
-      ) {
-        return { status: 404 };
+      const placement = dashboardStore
+        .getDashboard()
+        .dashcards.find((dashcard) => dashcard.id === dashcardId);
+      const placementCardIds =
+        placement != null && isQuestionDashCard(placement)
+          ? [
+              placement.card_id,
+              ...(placement.series ?? []).map((series) => series.id),
+            ]
+          : [];
+      if (!placementCardIds.includes(cardId)) {
+        return 404;
       }
-      const body: { parameters?: unknown[] } = JSON.parse(
-        String(call.options.body ?? "{}"),
-      );
       // only the complete parameter (id, type, value and mapped target) filters the rows
       const isFiltered =
         filter != null &&
-        (body.parameters ?? []).some((parameter) =>
+        getRequestParameters(body).some((parameter) =>
           _.isEqual(parameter, filter.parameter),
         );
-      return createMonthlyDataset(
-        isFiltered ? filter.rows : getRows(Number(cardId)),
-      );
+      return createMonthlyDataset(isFiltered ? filter.rows : getRows(cardId));
     },
-    { name: "dashcard-query" },
   );
   cards.forEach((card) => {
-    fetchMock.post(
-      `path:/api/card/${card.id}/query`,
-      () => createMonthlyDataset(getRows(card.id)),
-      { name: `card-query-${card.id}` },
-    );
+    setupCardQueryEndpoints(card, () => createMonthlyDataset(getRows(card.id)));
   });
 
   // a fresh store, like a page reload
@@ -426,7 +365,25 @@ function setup({
       },
     );
 
-  return { ...renderApp(), renderApp };
+  return {
+    ...renderApp(),
+    renderApp,
+    dashboardStore,
+    timelineStore,
+    dashcardQueries,
+  };
+}
+
+function getRequestParameters(body: unknown): unknown[] {
+  return isObject(body) && Array.isArray(body.parameters)
+    ? body.parameters
+    : [];
+}
+
+function hasParameterValue(body: unknown) {
+  return getRequestParameters(body).some(
+    (parameter) => isObject(parameter) && parameter.value != null,
+  );
 }
 
 const getDashCard = (title: string) => {
@@ -550,7 +507,7 @@ describe("DashboardApp > timeline events", () => {
 
   it("closes the targeted panel and clears the selection when switching tabs, editing, and removing a card", async () => {
     const card = createTimeSeriesCard();
-    setup({
+    const { dashboardStore } = setup({
       tabs: [OVERVIEW_TAB, HISTORY_TAB],
       dashcards: [
         createPlacement(card, {
@@ -605,12 +562,9 @@ describe("DashboardApp > timeline events", () => {
     await waitFor(() =>
       expect(screen.queryByText("Copy A")).not.toBeInTheDocument(),
     );
-    const saveCall = fetchMock.callHistory.lastCall("save-dashboard");
-    expect(
-      JSON.parse(String(saveCall?.options.body)).dashcards.map(
-        ({ id }: DashboardCard) => id,
-      ),
-    ).toEqual([2, 3]);
+    expect(dashboardStore.getUpdateRequests().at(-1)).toMatchObject({
+      dashcards: [{ id: 2 }, { id: 3 }],
+    });
     expect(await findEventChip("Copy B", "RC1")).toHaveAttribute(
       "data-selected",
       "false",
@@ -761,7 +715,7 @@ describe("DashboardApp > timeline events", () => {
       "dimension",
       ["field", 1, { "base-type": "type/DateTime" }],
     ];
-    setup({
+    const { dashcardQueries } = setup({
       parameters: [parameter],
       dashcards: [
         createPlacement(card, {
@@ -806,19 +760,15 @@ describe("DashboardApp > timeline events", () => {
     // wait for the filtered chart to render before checking what it leaves out
     await waitFor(() =>
       expect(
-        fetchMock.callHistory
-          .calls("dashcard-query")
-          .some((call) =>
-            JSON.parse(String(call.options.body)).parameters?.some(
-              (parameter: { value?: unknown }) => parameter.value != null,
-            ),
-          ),
+        dashcardQueries
+          .getRequests()
+          .some(({ body }) => hasParameterValue(body)),
       ).toBe(true),
     );
     expect(await findEventChip(card.name, "RC1")).toBeInTheDocument();
     expect(queryEventChip(card.name, "Stable release")).not.toBeInTheDocument();
-    const filteredQuery = fetchMock.callHistory.lastCall("dashcard-query");
-    expect(JSON.parse(String(filteredQuery?.options.body)).parameters).toEqual([
+    const filteredQuery = dashcardQueries.getRequests().at(-1);
+    expect(getRequestParameters(filteredQuery?.body)).toEqual([
       {
         id: "date",
         type: "date/range",
@@ -844,12 +794,8 @@ describe("DashboardApp > timeline events", () => {
       await findEventChip(card.name, "Stable release"),
     ).toBeInTheDocument();
     expect(getEventChip(card.name, "RC1")).toBeInTheDocument();
-    const unfilteredQuery = fetchMock.callHistory.lastCall("dashcard-query");
-    expect(
-      (JSON.parse(String(unfilteredQuery?.options.body)).parameters ?? []).some(
-        (parameter: { value?: unknown }) => parameter.value != null,
-      ),
-    ).toBe(false);
+    const unfilteredQuery = dashcardQueries.getRequests().at(-1);
+    expect(hasParameterValue(unfilteredQuery?.body)).toBe(false);
     expect(
       within(getDashCard(card.name)).getByText("Created At: Month"),
     ).toBeInTheDocument();
@@ -862,7 +808,7 @@ describe("DashboardApp > timeline events", () => {
       name: "Orders by month",
       visualization_settings: {},
     });
-    setup({
+    const { dashcardQueries } = setup({
       // a placement id that matches neither card, so a query cannot address it by accident
       dashcards: [createPlacement(card, { id: 7, series: [series] })],
       rowsByCardId: { [card.id]: BEFORE_RELEASE_ROWS },
@@ -876,9 +822,9 @@ describe("DashboardApp > timeline events", () => {
       await within(await findEventsSidebar()).findByText("RC1"),
     ).toBeInTheDocument();
     expect(
-      fetchMock.callHistory
-        .calls("dashcard-query")
-        .map((call) => new URL(call.url).pathname)
+      dashcardQueries
+        .getRequests()
+        .map(({ pathname }) => pathname)
         .sort(),
     ).toEqual([
       `/api/dashboard/${DASHBOARD_ID}/dashcard/7/card/${card.id}/query`,
@@ -913,7 +859,9 @@ describe("DashboardApp > timeline events", () => {
     });
     await waitFor(() =>
       expect(
-        fetchMock.callHistory.calls(`card-query-${replacement.id}`),
+        fetchMock.callHistory.calls(`path:/api/card/${replacement.id}/query`, {
+          method: "POST",
+        }),
       ).toHaveLength(1),
     );
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -1018,7 +966,9 @@ describe("DashboardApp > timeline events", () => {
 
   it("shows the whole timeline when creating an event on a hidden timeline", async () => {
     const card = createTimeSeriesCard({ visualization_settings: {} });
-    setup({ dashcards: [createPlacement(card, { id: 1 })] });
+    const { timelineStore } = setup({
+      dashcards: [createPlacement(card, { id: 1 })],
+    });
     await waitForDashboardToLoad();
     await waitFor(() =>
       expect(
@@ -1037,8 +987,7 @@ describe("DashboardApp > timeline events", () => {
     );
     await createEventInModal("RC2", "12/15/2027");
 
-    const createCall = fetchMock.callHistory.lastCall("create-event");
-    expect(JSON.parse(String(createCall?.options.body))).toMatchObject({
+    expect(timelineStore.getCreateEventRequests().at(-1)).toMatchObject({
       name: "RC2",
       timeline_id: RELEASES_ID,
       source: "dashboard",
@@ -1058,7 +1007,7 @@ describe("DashboardApp > timeline events", () => {
       createPlacement(card, { id: 1, title: "Copy A" }),
       createPlacement(card, { id: 2, col: 12, title: "Copy B" }),
     ];
-    const { unmount, renderApp } = setup({ dashcards });
+    const { unmount, renderApp, timelineStore } = setup({ dashcards });
     await waitForDashboardToLoad();
     expect(await findEventChip("Copy A", "RC1")).toBeInTheDocument();
     expect(await findEventChip("Copy B", "RC1")).toBeInTheDocument();
@@ -1106,11 +1055,10 @@ describe("DashboardApp > timeline events", () => {
     await createEventInModal("RC2", "01/15/2028");
     expect(await findEventChip("Copy A", "RC2")).toBeInTheDocument();
     expect(await findEventChip("Copy B", "RC2")).toBeInTheDocument();
-    expect(
-      JSON.parse(
-        String(fetchMock.callHistory.lastCall("create-event")?.options.body),
-      ),
-    ).toMatchObject({ name: "RC2", source: "dashboard" });
+    expect(timelineStore.getCreateEventRequests().at(-1)).toMatchObject({
+      name: "RC2",
+      source: "dashboard",
+    });
     expect(getTrackedEvents("dashboard_events_shown")).toHaveLength(1);
 
     unmount();

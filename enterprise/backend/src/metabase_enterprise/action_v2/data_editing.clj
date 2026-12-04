@@ -11,7 +11,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.core :as qp]
-   [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.core :as sync]
    [metabase.util :as u]
    [metabase.util.queue :as queue])
   (:import
@@ -42,7 +42,7 @@
                          (partition-all invalidate-select-batch-size)
                          (mapcat (fn [batch]
                                    (action-v2.db/fields batch)))))]
-    (sync.field-values/sync-fields-grouped-by-table! fields)))
+    (sync/sync-fields-grouped-by-table! fields)))
 
 (defmethod queue/init-listener! ::FieldValueInvalidation [_]
   (queue/listen! "field-value-invalidate" global-field-value-invalidate-queue batch-invalidate-field-values!

@@ -1085,14 +1085,24 @@
 (deftest users-are-not-added-in-worktree-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Users can only be added in the default worktree"
                               (mt/with-temp [:model/User _ {}])))))))
 
 (deftest demoted-admin-loses-worktree-checkout-test
   (when config/ee-available?
-    (mt/with-temp [:model/User                   {user-id :id}     {:is_superuser true}
-                   :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
-                   :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
-      (user/update-users! [{:id user-id :is_superuser false}])
-      (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id))))))
+    (testing "admin demoted by user update"
+      (mt/with-temp [:model/User                   {user-id :id}     {:is_superuser true}
+                     :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                     :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+        (user/update-users! [{:id user-id :is_superuser false}])
+        (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id)))))
+    (testing "admin removed from Administrators group"
+      (mt/with-temp [:model/User                   {user-id :id}     {}
+                     :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                     :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+        (perms-group-membership/add-users-to-groups! [{:user user-id :group (perms-group/admin)}])
+        (is (true? (t2/select-one-fn :is_superuser :model/User :id user-id)))
+        (perms-group-membership/remove-users-from-groups! [user-id] [(perms-group/admin)])
+        (is (false? (t2/select-one-fn :is_superuser :model/User :id user-id)))
+        (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id)))))))

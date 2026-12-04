@@ -37,6 +37,7 @@
    [metabase.mq.queue.impl :as q.impl]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.task.core :as task]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    (java.util Date)
@@ -131,7 +132,8 @@
 
 (task/defjob QueueSlotNudgeJob
   "Never fires. Exists only to give [[wake-scheduler!]] a durable job key to call `resumeJob` on."
-  {:saved-class "metabase.mq.queue.quartz.QueueSlotNudgeJob"}
+  {:saved-class "metabase.mq.queue.quartz.QueueSlotNudgeJob"
+   :worktree-scope :main}
   [_ctx])
 
 (def ^:private nudge-job-key (jobs/key "queue-slot-nudge" job-group))
@@ -211,7 +213,7 @@
               (q.impl/handle-batch-failure-policy!
                queue payload attempt result
                #(schedule-message-trigger! scheduler queue payload next-attempt
-                                           (Date. (long (+ (System/currentTimeMillis) (retry-delay-ms next-attempt)))))
+                                           (Date. (long (u/wallclock-ms-in (retry-delay-ms next-attempt)))))
                (constantly nil))))))
       ;; `with-slot` has returned, so the slot is already released — and a freed slot is invisible to
       ;; Quartz's acquire loop, which may be parked for up to `idleWaitTime` with this queue filtered
@@ -230,14 +232,16 @@
 
 (task/defjob QueueMessageJob
   "Delivers a queue batch (non-exclusive queues; runs concurrently)."
-  {:saved-class "metabase.mq.queue.quartz.QueueMessageJob"}
+  {:saved-class "metabase.mq.queue.quartz.QueueMessageJob"
+   :worktree-scope :main}
   [ctx]
   (deliver-batch! ctx))
 
 (task/defjob ExclusiveQueueMessageJob
   "Delivers a batch for an :exclusive queue — at most one execution per queue cluster-wide."
   {:saved-class "metabase.mq.queue.quartz.ExclusiveQueueMessageJob"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [ctx]
   (deliver-batch! ctx))
 

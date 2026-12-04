@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.api.response :as api.response]
+   [metabase.app-db.core :as mdb]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
@@ -13,6 +14,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.util :as perms-util]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.session.models.session :as session]
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.test :as mt]
@@ -560,6 +562,23 @@
         (is (=? {:has_model false}
                 (mt/user-http-request :rasta :get 200 "user/current")))))))
 
+(deftest get-current-user-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (testing "admin without checkout works in main app"
+        (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
+                (mt/user-http-request :crowberto :get 200 "user/current"))))
+      (testing "admin who checked out worktree sees it"
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (try
+          (is (=? {:worktree {:id worktree-id :branch "test-branch"}}
+                  (mt/user-http-request :crowberto :get 200 "user/current")))
+          (finally
+            (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))))
+      (testing "checkout back to main app shows default worktree"
+        (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
+                (mt/user-http-request :crowberto :get 200 "user/current")))))))
+
 (deftest get-current-user-custom-homepage-test
   (testing "GET /api/user/current"
     (testing "Custom homepage"
@@ -891,6 +910,16 @@
                            (dissoc :user_group_memberships))))
                 (is (= [{:id (:id (perms-group/all-users))}]
                        (:user_group_memberships resp)))))))))))
+
+(deftest create-user-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [email "worktree-user@example.com"]
+        (mt/with-model-cleanup [:model/User]
+          (is (= "Users can only be added in the default worktree."
+                 (mt/user-http-request :crowberto :post 400 "user" (worktree.tu/worktree-request-options worktree-id)
+                                       {:first_name "Test" :last_name "User" :email email})))
+          (is (not (t2/exists? :model/User :email email))))))))
 
 (deftest create-user-creates-personal-collection-test
   (testing "POST /api/user"
@@ -2155,10 +2184,16 @@
                   :user_id (mt/user->id :crowberto)
                   :model "User"
                   :model_id id
-                  :details {:new {:first_name "Johnny"
-                                  :last_name "Appleseed"}
-                            :previous {:first_name "John"
-                                       :last_name "Cena"}}}
+                  :details {:first_name             "Johnny"
+                            :last_name              "Appleseed"
+                            :email                  (t2/select-one-fn :email :model/User :id id)
+                            :sso_source             nil
+                            :tenant_id              nil
+                            :user_group_memberships []
+                            :new                    {:first_name "Johnny"
+                                                     :last_name "Appleseed"}
+                            :previous               {:first_name "John"
+                                                     :last_name "Cena"}}}
                  (mt/latest-audit-log-entry :user-update id))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+

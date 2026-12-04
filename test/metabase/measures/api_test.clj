@@ -468,3 +468,15 @@
         (testing "the sync is not an update by the reader"
           (is (= [] (t2/select :model/AuditLog :id [:> before])))
           (is (= revs (t2/count :model/Revision :model "Measure" :model_id id))))))))
+
+(deftest get-measure-keeps-updated-at-test
+  (testing "GET /api/measure/:id syncs dimensions of measure without changing its updated_at"
+    (mt/with-temp [:model/Measure {id :id} {:name       "Measure"
+                                            :table_id   (mt/id :venues)
+                                            :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
+      (t2/update! :model/Measure :id id {:dimensions nil :dimension_mappings nil :updated_at #t "2000-01-01T00:00:00Z"})
+      (let [before (t2/select-one :model/Measure :id id)]
+        (mt/user-http-request :crowberto :get 200 (str "measure/" id))
+        (let [after (t2/select-one :model/Measure :id id)]
+          (is (seq (:dimensions after)))
+          (is (= (:updated_at before) (:updated_at after))))))))

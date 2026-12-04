@@ -971,18 +971,17 @@
   (testing "an early tick asked for under a bound state fills that state, not the root's"
     (do-with-refresher-started!
      (fn []
-       (mc/binding (token-check/state-handle) (token-check/initial-state)
-                   (fn []
-                     (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
-                       (with-fetch-for-every-thread! (fn [& _] {:status 200 :body (json/encode good-status)})
-                         (premium-features/has-feature? :sandboxes)
-                         (is (= {:bound-filled? true, :root-entry nil}
-                                {:bound-filled? (u/poll {:thunk       #(some? (:entry @@(token-check/state-handle)))
-                                                         :done?       true?
-                                                         :timeout-ms  5000
-                                                         :interval-ms 10})
-                                 :root-entry    (mc/without-binding (token-check/state-handle)
-                                                                    #(:entry @@(token-check/state-handle)))}))))))))))
+       (mc/with-bindings {(token-check/state-handle) (token-check/initial-state)}
+         (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
+           (with-fetch-for-every-thread! (fn [& _] {:status 200 :body (json/encode good-status)})
+             (premium-features/has-feature? :sandboxes)
+             (is (= {:bound-filled? true, :root-entry nil}
+                    {:bound-filled? (u/poll {:thunk       #(some? (:entry @@(token-check/state-handle)))
+                                             :done?       true?
+                                             :timeout-ms  5000
+                                             :interval-ms 10})
+                     :root-entry    (mc/without-binding (token-check/state-handle)
+                                                        #(:entry @@(token-check/state-handle)))})))))))))
 
 (deftest ^:synchronized refresh-stays-on-the-state-it-began-on-test
   (testing "a refresh whose state is replaced midway installs into, and cleans up, the state it began on"
@@ -1032,14 +1031,23 @@
                                                            :same-state? (identical? box @(token-check/state-handle))
                                                            :app-db      @app-db})]
         (global-system.tu/with-root @#'token-check/refresher-component (recording-executor tasks)
-          (mc/binding (token-check/state-handle) box
-                      (fn []
-                        (mt/with-current-user (mt/user->id :rasta)
-                          ;; nothing reads the app DB while the tick is asked for, so a stand-in can be bound
-                          (mc/binding app-db ::bound-app-db
-                                      #(#'token-check/tick-for-new-token! "new-token-hash"))))))
+          (mc/with-bindings {(token-check/state-handle) box}
+            (mt/with-current-user (mt/user->id :rasta)
+              ;; nothing reads the app DB while the tick is asked for, so a stand-in can be bound
+              (mc/with-bindings {app-db ::bound-app-db}
+                (#'token-check/tick-for-new-token! "new-token-hash")))))
         (doto (Thread. ^Runnable (first @tasks))
           (.start)
           (.join 5000)))
       (is (= {:user-id nil, :same-state? true, :app-db @app-db}
              (deref seen 1000 ::not-run))))))
+
+(deftest enable-writable-connection-test
+  (mt/when-ee-evailable
+   (testing "Writable Connection comes with the Advanced Transforms add-on or with Pro and Enterprise plans"
+     (doseq [[features expected] {#{}                           false
+                                  #{:writable-connection}       true
+                                  #{:writable-connection-basic} true}]
+       (mt/with-premium-features features
+         (is (= expected (premium-features/enable-writable-connection?)))
+         (is (= expected (:writable_connection (premium-features/token-features)))))))))

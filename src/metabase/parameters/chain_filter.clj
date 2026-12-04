@@ -155,7 +155,9 @@
         filter-op      (if (and (lib.types.isa/temporal? field)
                                 (string? value))
                          (try
-                           (params.dates/date-string->filter value field-id)
+                           (params.dates/date-string->filter
+                            (params.dates/date-string-for-type value ((some-fn :effective-type :base-type) field))
+                            field-id)
                            (catch Throwable e
                              (log/errorf "Error creating filter for date string: %s" (ex-message e))
                              nil))

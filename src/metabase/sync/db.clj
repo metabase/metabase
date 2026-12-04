@@ -22,12 +22,11 @@
                     :where  [:and (sync-tables-clause (t2/table-name :model/Table)) [:= :db_id database-id]]})
 
 (mu/defn- sync-tables-clause
-  "Honey SQL clause matching the Tables aliased `table-alias` that take part in sync: active, with no
-  `visibility_type`."
+  "Honey SQL clause matching the Tables aliased `table-alias` that take part in sync: active and not hidden."
   [table-alias :- :keyword]
   [:and
    [:= (u/qualified-key table-alias :active) true]
-   [:= (u/qualified-key table-alias :visibility_type) nil]])
+   [:not= (u/qualified-key table-alias :data_layer) "hidden"]])
 
 ;;; ------------------------------------------------ Database ------------------------------------------------
 
@@ -251,7 +250,7 @@
               :parent_id :id :description :database_position :nfc_path
               :database_is_auto_increment :database_required
               :database_default :database_is_generated :database_is_nullable :database_is_pk
-              :database_partitioned :json_unfolding :position :preview_display]
+              :database_partitioned :json_unfolding :position :preview_display :visibility_type]
              :table_id table-id
              :active true
              {:order-by [[:position :asc] [[:lower :name] :asc]]}))
@@ -264,7 +263,7 @@
                 :parent_id :id :description :database_position :nfc_path
                 :database_is_auto_increment :database_required
                 :database_default :database_is_generated :database_is_nullable :database_is_pk
-                :database_partitioned :json_unfolding :position :preview_display]
+                :database_partitioned :json_unfolding :position :preview_display :visibility_type]
                {:where [:and
                         [:in :table_id %]
                         [:= :active true]]})
@@ -353,7 +352,7 @@
   [database-id :- ::lib.schema.id/database]
   (t2/count :model/Field {:where (unscored-fields-clause database-id)}))
 
-(mu/defn fields-for-interestingness-scoring :- [:sequential (ms/InstanceOf :model/Field)]
+(mu/defn fields-for-interestingness-scoring :- [:sequential ::warehouse-schema.schema/field]
   "The Fields with `field-ids`, for interestingness scoring."
   [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select :model/Field :id [:in %]) field-ids))
@@ -450,7 +449,7 @@
                                                             [:= :f.active true]
                                                             [:not= :f.visibility_type "retired"]
                                                             [:= :t.active true]
-                                                            [:= :t.visibility_type nil]]
+                                                            [:not= :t.data_layer "hidden"]]
                                                 :order-by  [[:f.id :asc]]})
                                     table-names))
           lowest      (fn [rows] (reduce (fn [m {:keys [id schema table column]}]
@@ -471,13 +470,13 @@
                             entries)]
       (if (empty? resolved)
         []
-        (let [fields   (u/index-by :id (app-db/select-batched #(t2/select [:model/Field :id :fk_target_field_id :has_field_values]
-                                                                          :id [:in %])
-                                                              (mapv :id resolved)))
-              settings (u/index-by :field_id (field-user-settings-for-fields (mapv :id resolved)))]
+        (let [id->field (u/index-by :id (app-db/select-batched #(t2/select [:model/Field :id :fk_target_field_id :has_field_values]
+                                                                           :id [:in %])
+                                                               (mapv :id resolved)))
+              settings  (u/index-by :field_id (field-user-settings-for-fields (mapv :id resolved)))]
           (into []
                 (keep (fn [{:keys [id pk-id entry]}]
-                        (let [field    (fields id)
+                        (let [field    (id->field id)
                               user-set (warehouse-schema.user-settings/user-set-field-columns (settings id))]
                           (when (and (not (user-set :fk_target_field_id)) (not= pk-id (:fk_target_field_id field)))
                             {:id      id

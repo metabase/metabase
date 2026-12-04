@@ -22,11 +22,6 @@
   [worktree-id :- ms/PositiveInt]
   (t2/select-one :model/RemoteSyncWorktree :id worktree-id))
 
-(mu/defn non-default-worktree :- [:maybe ::remote-sync.schema/worktree]
-  "The worktree other than the default one with `worktree-id`, or nil."
-  [worktree-id :- ms/PositiveInt]
-  (t2/select-one :model/RemoteSyncWorktree :id worktree-id :is_default false))
-
 (mu/defn synced-rows
   "The rows of `model` remote sync syncs with the columns its export takes, ordered by primary key."
   [model :- :keyword]
@@ -196,6 +191,11 @@
                 :order-by [[(col :id) :asc]]})))
 
 (mu/defn worktrees :- [:sequential ::remote-sync.schema/worktree]
+  "Every worktree, the default one first, then by branch."
+  []
+  (t2/select :model/RemoteSyncWorktree {:order-by [[:is_default :desc] [:branch :asc] [:id :asc]]}))
+
+(mu/defn non-default-worktrees :- [:sequential ::remote-sync.schema/worktree]
   "Every worktree but the default one, by branch."
   []
   (t2/select :model/RemoteSyncWorktree :is_default false {:order-by [[:branch :asc] [:id :asc]]}))
@@ -216,10 +216,12 @@
    changes     :- ::remote-sync.schema/worktree.update]
   (t2/update! :model/RemoteSyncWorktree :id worktree-id changes))
 
-(mu/defn delete-worktree!
-  "Delete the worktree with `worktree-id`, the database deleting its content and the checkouts of it."
-  [worktree-id :- ms/PositiveInt]
-  (t2/delete! :model/RemoteSyncWorktree :id worktree-id))
+(mu/defn delete-worktrees! :- :nil
+  "Delete the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (when (seq worktree-ids)
+    (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids]))
+  nil)
 
 (mu/defn delete-checkout!
   "Delete the checkout of the user with `user-id`, who then works in the main app."

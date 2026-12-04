@@ -211,9 +211,12 @@
           :model/Metabot
           :model/MetabotConversation
           :model/MetabotFeedback
+          :model/MetabotLlmCall
           :model/MetabotMessage
           :model/MetabotPrompt
+          :model/MetabotPromptSnapshot
           :model/MetabotSourceFeedback
+          :model/MetabotToolCall
           :model/MetabotUsedTable
           :model/ModelIndex
           :model/ModelIndexValue

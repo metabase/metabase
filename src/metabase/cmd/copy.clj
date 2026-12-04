@@ -140,7 +140,10 @@
     :model/MetabotFeedback
     :model/MetabotSourceFeedback
     :model/MetabotUsedTable
+    :model/MetabotLlmCall
+    :model/MetabotToolCall
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/OsiAiContext
     ;; 61+, by table name: migrations create and seed it on every edition, but its model is EE-only
     :metabot_permissions
@@ -532,5 +535,5 @@
    source-data-source :- (ms/InstanceOfClass javax.sql.DataSource)
    target-db-type     :- [:enum :h2 :postgres :mysql]
    target-data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
-  (mdb/with-worktree-scope {:type :all}
+  (mdb/with-all-worktrees-scope
     (copy-application-db! source-db-type source-data-source target-db-type target-data-source)))

@@ -320,19 +320,57 @@
     (assoc (process-query (ast/this source-expr) outside-sources withs)
            :names (when (seq (ast/node-alias source-expr)) {:table_alias (ast/node-alias source-expr)}))))
 
+(defn- parenthesized-join
+  "The node inside the parentheses when `source-expr` is a parenthesized join without an alias, `(a JOIN b ON ...)`,
+  or one table in parentheses, `(a)`, else nil. The node is the first item inside and holds the JOINs. An alias on the
+  parentheses hides the names of the tables inside, so such a join is not one of these.
+  Port of `FieldReferenceWalker._parenthesized_join`."
+  [source-expr]
+  (when (and (instance? Expressions$Subquery source-expr)
+             (empty? (ast/node-alias source-expr))
+             (or (instance? Expressions$Table (ast/this source-expr))
+                 (instance? Expressions$Subquery (ast/this source-expr))))
+    (ast/this source-expr)))
+
+(defn- source-items
+  "The tables and subqueries a query can name through `source-expr`, the item of a FROM or JOIN: the item itself, or
+  the items inside it when it is a parenthesized join without an alias, its JOINs first.
+  Port of `FieldReferenceWalker._source_items`."
+  [source-expr]
+  (if-let [inner (parenthesized-join source-expr)]
+    (concat (mapcat (comp source-items ast/this) (ast/arg inner "joins"))
+            (source-items inner))
+    [source-expr]))
+
+(defn- inner-joins
+  "The JOINs inside `source-expr`, at any depth, when it is a parenthesized join without an alias, else none.
+  Port of `FieldReferenceWalker._inner_joins`."
+  [source-expr]
+  (when-let [inner (parenthesized-join source-expr)]
+    (concat (mapcat (fn [join] (cons join (inner-joins (ast/this join)))) (ast/arg inner "joins"))
+            (inner-joins inner))))
+
+(defn- joins
+  "The JOINs of `select-expr`, those inside its parenthesized joins included.
+  Port of `FieldReferenceWalker._joins`."
+  [select-expr]
+  (concat (mapcat (fn [join] (cons join (inner-joins (ast/this join)))) (ast/arg select-expr "joins"))
+          (some-> (ast/arg select-expr "from_") ast/this inner-joins)))
+
 (defn- build-sources
   "The sources of `select-expr`: its JOINs, then its FROM, the order Macaw expands wildcards in.
   Port of `FieldReferenceWalker._build_sources`."
   [select-expr outside-sources withs]
   (into []
-        (keep #(process-source % outside-sources withs))
+        (comp (mapcat source-items)
+              (keep #(process-source % outside-sources withs)))
         (concat (map ast/this (ast/arg select-expr "joins"))
                 (some-> (ast/arg select-expr "from_") ast/this vector))))
 
 (defn- process-ctes
-  "`withs` with the CTEs `select-expr` declares added, and the errors their bodies hold."
-  [select-expr outside-sources withs]
-  (let [with-clause (ast/arg select-expr "with_")
+  "`withs` with the CTEs the SELECT or UNION `query-expr` declares added, and the errors their bodies hold."
+  [query-expr outside-sources withs]
+  (let [with-clause (ast/arg query-expr "with_")
         recursive?  (some-> with-clause (ast/arg "recursive"))]
     (reduce (fn [[withs errors] cte]
               (let [cte-name         (ast/node-alias cte)
@@ -371,7 +409,7 @@
                                   (mapcat #(find-used-fields % combined-sources local-withs) (ast/expressions select-expr))
                                   (mapcat #(find-used-fields % sources-with-select local-withs)
                                           (concat [(ast/arg select-expr "where")]
-                                                  (map #(ast/arg % "on") (ast/arg select-expr "joins"))
+                                                  (map #(ast/arg % "on") (joins select-expr))
                                                   [(ast/arg select-expr "group")
                                                    (ast/arg select-expr "order")
                                                    (ast/arg select-expr "having")])))]
@@ -384,11 +422,12 @@
                           (into (mapcat :errors) used))}))
 
 (defn- process-union
-  "A UNION's fields: each returned field is the composite of the fields both sides return in its place.
-  Port of `FieldReferenceWalker._process_union`."
+  "A UNION's fields: each returned field is the composite of the fields both sides return in its place, with the CTEs
+  of its WITH clause in scope on both sides. Port of `FieldReferenceWalker._process_union`."
   [union-expr outside-sources withs]
-  (let [left  (process-query (ast/this union-expr) outside-sources withs)
-        right (process-query (ast/arg union-expr "expression") outside-sources withs)
+  (let [[local-withs cte-errors] (process-ctes union-expr outside-sources withs)
+        left  (process-query (ast/this union-expr) outside-sources local-withs)
+        right (process-query (ast/arg union-expr "expression") outside-sources local-withs)
         [left-fields right-fields] (map :returned_fields [left right])]
     {:used_fields     (into (set (:used_fields left)) (:used_fields right))
      :returned_fields (vec (for [i (range (max (count left-fields) (count right-fields)))
@@ -398,7 +437,9 @@
                              {:type          "composite_field"
                               :alias         (or (not-empty (:alias named)) (:column named))
                               :member_fields (vec (remove nil? [left-field right-field]))}))
-     :errors          (into (set (:errors left)) (:errors right))}))
+     :errors          (-> cte-errors
+                          (into (:errors left))
+                          (into (:errors right)))}))
 
 (defn- process-query
   "The fields of the query `expr`: a SELECT or a UNION. Anything else is a syntax error.
