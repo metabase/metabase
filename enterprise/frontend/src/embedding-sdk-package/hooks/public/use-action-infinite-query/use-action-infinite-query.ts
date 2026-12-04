@@ -429,7 +429,9 @@ export function useHttpActionPages<
  * Reads an HTTP action that caches page after page: the first page on mount
  * and whenever `params` change, and each next page on `fetchNextPage`, with
  * the parameters `getNextParams` gives. Each page is kept and shared like a
- * `useActionQuery` read of the same parameters.
+ * `useActionQuery` read of the same parameters. While `enabled` is `false`, it
+ * reads nothing, `fetchNextPage` and `refetch` do nothing, and it isn't
+ * loading.
  *
  * @function
  * @category useActionInfiniteQuery
@@ -442,7 +444,7 @@ const useActionInfiniteQueryImpl = <
 ): UseActionInfiniteQueryResult<TDefinition> =>
   useHttpActionPages(definition, {
     ...options,
-    enabled: true,
+    enabled: options.enabled ?? true,
     hookName: "useActionInfiniteQuery",
   });
 

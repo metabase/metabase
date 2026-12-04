@@ -334,7 +334,7 @@ describe("HttpProviderActionPage", () => {
 
       await userEvent.click(await screen.findByRole("button", { name: /New/ }));
       await userEvent.click(
-        screen.getByRole("menuitem", { name: /From a template…/ }),
+        screen.getByRole("menuitem", { name: /From template/ }),
       );
       const dialog = await screen.findByRole("dialog");
       expect(
@@ -633,6 +633,21 @@ describe("HttpProviderActionPage", () => {
           },
         },
       });
+    });
+
+    it("shows the template's default for a variable of the resolved request that isn't set", async () => {
+      setup({ action: FILE_TICKET });
+
+      const resolved = await screen.findByRole("region", {
+        name: "Resolved request",
+      });
+      const variable = await within(resolved).findByRole("listitem", {
+        name: "tracker_api_url",
+      });
+      expect(
+        await within(variable).findByText("Default: api.tracker.test/v1"),
+      ).toBeInTheDocument();
+      expect(within(variable).queryByText("Not set")).not.toBeInTheDocument();
     });
 
     it("shows the template's failure conditions, read-only", async () => {

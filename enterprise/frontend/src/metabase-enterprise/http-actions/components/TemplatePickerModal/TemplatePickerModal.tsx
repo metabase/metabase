@@ -51,7 +51,7 @@ export function TemplatePickerModal({
           h="24rem"
           mt="sm"
         >
-          <Tabs.List w="12rem">
+          <Tabs.List w="12rem" flex="none">
             {providers.map((provider) => (
               <Tabs.Tab
                 key={provider.id}

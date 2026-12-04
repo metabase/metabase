@@ -1,21 +1,17 @@
+import type { ReactNode } from "react";
 import { match } from "ts-pattern";
 import { c, msgid, ngettext, t } from "ttag";
 
 import {
+  Badge,
   Ellipsified,
-  FixedSizeIcon,
-  Menu,
+  Group,
   type TreeTableColumnDef,
 } from "metabase/ui";
 import type { ActionProvider, HttpAction } from "metabase-types/api";
 
 import type { HttpActionUsages } from "../../hooks/use-http-action-usages";
 import { findProviderTemplate, getUrlTemplateHost } from "../../utils";
-import {
-  type HttpActionArchiveChange,
-  getHttpActionChangeLabel,
-} from "../HttpActionArchiveModal";
-import { HttpListRowMenu } from "../HttpListTable";
 
 import { HttpActionStatusBadge } from "./HttpActionStatusBadge";
 import type { HttpActionRow } from "./types";
@@ -64,14 +60,11 @@ export function getTypeAndRequestLabels(
 }
 
 type GetColumnsOpts = {
-  /** What each row's menu offers; nothing leaves the menu out. */
-  changes: readonly HttpActionArchiveChange[];
-  onChange: (row: HttpActionRow, change: HttpActionArchiveChange) => void;
+  renderRowMenu?: (row: HttpActionRow) => ReactNode;
 };
 
 export function getColumns({
-  changes,
-  onChange,
+  renderRowMenu,
 }: GetColumnsOpts): TreeTableColumnDef<HttpActionRow>[] {
   const columns: TreeTableColumnDef<HttpActionRow>[] = [
     {
@@ -86,7 +79,14 @@ export function getColumns({
       accessorKey: "typeLabel",
       header: t`Type`,
       minWidth: 160,
-      cell: ({ row }) => <Ellipsified>{row.original.typeLabel}</Ellipsified>,
+      cell: ({ row }) => (
+        <Group gap="sm" wrap="nowrap">
+          {row.original.action.type === "http_action_provider" && (
+            <Badge variant="outline" flex="none">{t`Template`}</Badge>
+          )}
+          <Ellipsified>{row.original.typeLabel}</Ellipsified>
+        </Group>
+      ),
     },
     {
       id: "request",
@@ -118,7 +118,7 @@ export function getColumns({
     },
   ];
 
-  if (changes.length === 0) {
+  if (renderRowMenu === undefined) {
     return columns;
   }
   return [
@@ -127,22 +127,7 @@ export function getColumns({
       id: "menu",
       header: "",
       width: MENU_COLUMN_WIDTH,
-      cell: ({ row }) => (
-        <HttpListRowMenu name={row.original.name}>
-          {changes.map((change) => {
-            const { icon, label } = getHttpActionChangeLabel(change);
-            return (
-              <Menu.Item
-                key={change}
-                leftSection={<FixedSizeIcon name={icon} />}
-                onClick={() => onChange(row.original, change)}
-              >
-                {label}
-              </Menu.Item>
-            );
-          })}
-        </HttpListRowMenu>
-      ),
+      cell: ({ row }) => renderRowMenu(row.original),
     },
   ];
 }

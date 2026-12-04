@@ -1,71 +1,126 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { t } from "ttag";
-import _ from "underscore";
 
-import { Ellipsified, Text, type TreeTableColumnDef } from "metabase/ui";
+import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
+import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { usePageTitle } from "metabase/hooks/use-page-title";
+import {
+  Badge,
+  Button,
+  Card,
+  Ellipsified,
+  Flex,
+  Icon,
+  Stack,
+  Text,
+  TextInput,
+  type TreeTableColumnDef,
+} from "metabase/ui";
 import {
   useDeleteHttpRequestEnvMutation,
   useListHttpRequestEnvsQuery,
 } from "metabase-enterprise/api";
-import type { HttpRequestEnv, StoredHttpRequestEnv } from "metabase-types/api";
+import type { StoredHttpRequestEnv } from "metabase-types/api";
 
+import { HttpActionsTabs } from "../../components/HttpActionsTabs";
+import { HttpListTable } from "../../components/HttpListTable";
+import { HttpRequestDeleteModal } from "../../components/HttpRequestDeleteModal";
 import { HttpRequestEnvModal } from "../../components/HttpRequestEnvModal";
 import {
-  HttpRequestValueList,
+  type HttpRequestValueModal,
   type HttpRequestValueRow,
+  getActionsColumn,
+  getHttpRequestValueRows,
   getNameColumn,
   getUsedByColumn,
 } from "../../components/HttpRequestValueTable";
 import { getUrlWithoutScheme } from "../../utils";
 
+import { getEnvDefaults } from "./utils";
+
+type EnvRow = HttpRequestValueRow<StoredHttpRequestEnv>;
+type EnvModal = HttpRequestValueModal<StoredHttpRequestEnv>;
+
+// Variables are set per instance and never synced, so a read-only remote sync leaves them editable: an action imported
+// from git waits for this instance's values.
 export function HttpRequestEnvListPage() {
-  const { data, isLoading, error } = useListHttpRequestEnvsQuery();
+  usePageTitle(t`Variables`);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [modal, setModal] = useState<EnvModal>();
+  const { data: envs, isLoading, error } = useListHttpRequestEnvsQuery();
   const [deleteEnv] = useDeleteHttpRequestEnvMutation();
-  const columns = useMemo(
-    () => getColumns(getEnvDefaultLabels(data ?? [])),
-    [data],
+  const rows = useMemo(
+    () => getHttpRequestValueRows<StoredHttpRequestEnv>(envs ?? []),
+    [envs],
   );
+  const columns = useMemo(
+    () => getColumns(getEnvDefaults(envs ?? []), setModal),
+    [envs],
+  );
+  const closeModal = () => setModal(undefined);
 
   return (
-    <HttpRequestValueList
-      kind="env"
-      items={data}
-      isLoading={isLoading}
-      error={error}
-      columns={columns}
-      renderModal={({ stored, name, onClose }) => (
-        <HttpRequestEnvModal
-          env={stored}
-          initialName={name}
-          onClose={onClose}
+    <PageContainer data-testid="http-action-variables-page" gap={0}>
+      <PaneHeader
+        breadcrumbs={
+          <DataStudioBreadcrumbs>{t`HTTP actions`}</DataStudioBreadcrumbs>
+        }
+        tabs={<HttpActionsTabs />}
+        mb="lg"
+      />
+      <Stack>
+        <Flex gap="sm">
+          <TextInput
+            placeholder={t`Search...`}
+            leftSection={<Icon name="search" />}
+            bdrs="sm"
+            flex="1"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+          <Button
+            leftSection={<Icon name="add" />}
+            onClick={() => setModal({ type: "create", name: "" })}
+          >
+            {t`New variable`}
+          </Button>
+        </Flex>
+        <Card withBorder p={0}>
+          <HttpListTable
+            rows={rows}
+            columns={columns}
+            isLoading={isLoading}
+            error={error}
+            searchQuery={searchQuery}
+            emptyMessage={t`No variables yet`}
+            notFoundMessage={t`No variables found`}
+            onSearchQueryChange={setSearchQuery}
+          />
+        </Card>
+      </Stack>
+      {modal?.type === "create" && (
+        <HttpRequestEnvModal initialName={modal.name} onClose={closeModal} />
+      )}
+      {modal?.type === "edit" && (
+        <HttpRequestEnvModal env={modal.stored} onClose={closeModal} />
+      )}
+      {modal?.type === "delete" && (
+        <HttpRequestDeleteModal
+          name={modal.stored.name}
+          usedBy={modal.stored.used_by}
+          onDelete={() => deleteEnv(modal.stored.id).unwrap()}
+          onClose={closeModal}
         />
       )}
-      onDelete={(env) => deleteEnv(env.id).unwrap()}
-    />
-  );
-}
-
-/**
- * The defaults that apply to each variable while it isn't set, as a label by name: only for one that every action using
- * it has a default for, such as its template's API root, since an action without one fails instead.
- */
-function getEnvDefaultLabels(envs: HttpRequestEnv[]): Map<string, string> {
-  return new Map(
-    envs.flatMap((env): [string, string][] => {
-      const defaults = env.used_by.flatMap((usage) =>
-        usage.default !== undefined ? [usage.default] : [],
-      );
-      const hasDefaultForEveryAction =
-        defaults.length > 0 && defaults.length === env.used_by.length;
-      const label = _.uniq(defaults).map(getUrlWithoutScheme).join(", ");
-      return hasDefaultForEveryAction ? [[env.name, label]] : [];
-    }),
+    </PageContainer>
   );
 }
 
 function getColumns(
-  defaultLabels: Map<string, string>,
-): TreeTableColumnDef<HttpRequestValueRow<StoredHttpRequestEnv>>[] {
+  envDefaults: Map<string, string[]>,
+  onOpenModal: (modal: EnvModal) => void,
+): TreeTableColumnDef<EnvRow>[] {
   return [
     getNameColumn("env"),
     {
@@ -73,18 +128,69 @@ function getColumns(
       accessorFn: (row) => row.stored?.value ?? "",
       header: t`Value`,
       minWidth: 200,
-      cell: ({ row: { original } }) => {
-        const defaultLabel = defaultLabels.get(original.name);
-        if (original.stored !== undefined) {
-          return <Ellipsified>{original.stored.value}</Ellipsified>;
-        }
-        return defaultLabel === undefined ? (
-          <Text c="text-secondary">{t`Not set`}</Text>
-        ) : (
-          <Text c="text-secondary">{t`Default: ${defaultLabel}`}</Text>
-        );
-      },
+      cell: ({ row }) => (
+        <EnvValue
+          row={row.original}
+          defaults={envDefaults.get(row.original.name)}
+        />
+      ),
+    },
+    {
+      id: "status",
+      header: t`Status`,
+      minWidth: 100,
+      cell: ({ row }) => (
+        <EnvStatus
+          isSet={row.original.stored !== undefined}
+          hasDefault={envDefaults.has(row.original.name)}
+        />
+      ),
     },
     getUsedByColumn(),
+    getActionsColumn({ onOpenModal }),
   ];
+}
+
+type EnvStatusProps = {
+  isSet: boolean;
+  hasDefault: boolean;
+};
+
+function EnvStatus({ isSet, hasDefault }: EnvStatusProps) {
+  if (isSet) {
+    return (
+      <Badge variant="light" color="positive">
+        {t`Set`}
+      </Badge>
+    );
+  }
+  if (hasDefault) {
+    return (
+      <Badge variant="light" color="neutral">
+        {t`Default in use`}
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="light" color="warning">
+      {t`Not set`}
+    </Badge>
+  );
+}
+
+type EnvValueProps = {
+  row: EnvRow;
+  /** The defaults that apply while the variable isn't set. */
+  defaults: string[] | undefined;
+};
+
+function EnvValue({ row, defaults }: EnvValueProps) {
+  if (row.stored !== undefined) {
+    return <Ellipsified>{row.stored.value}</Ellipsified>;
+  }
+  if (defaults === undefined) {
+    return null;
+  }
+  const defaultLabels = defaults.map(getUrlWithoutScheme).join(", ");
+  return <Text c="text-secondary">{t`Default: ${defaultLabels}`}</Text>;
 }

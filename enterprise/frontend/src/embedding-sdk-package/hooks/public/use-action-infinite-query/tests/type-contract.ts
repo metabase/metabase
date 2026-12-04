@@ -49,6 +49,21 @@ export function useTypedNextParamsResult() {
   });
 }
 
+export function useEnabledOption(enabled: boolean) {
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    // @ts-expect-error `enabled` is a boolean
+    enabled: "yes",
+  });
+
+  return useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    enabled,
+  });
+}
+
 export function useUncachedPages() {
   // @ts-expect-error a read takes only a schema entry with a cache; `useAction` runs the others
   return useActionInfiniteQuery(REQUEST_DISCOUNT, {

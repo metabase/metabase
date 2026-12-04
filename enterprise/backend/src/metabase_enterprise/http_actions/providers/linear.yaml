@@ -1,0 +1,198 @@
+# Template ids are append-only: actions name a template by id and resolve it at run time, so a breaking change to a
+# template ships as a new id, and the old one stays.
+id: linear
+name: Linear
+icon: linear
+secrets:
+  - slot: linear_api_key
+    name: Linear API key
+    description: A personal API key with Read permission, from Settings > Account > Security & Access in Linear. Calls see what its user can see
+    allowed_hosts: [https://api.linear.app]
+env:
+  - slot: linear_api_url
+    name: Linear API URL
+    description: The API root
+    default: https://api.linear.app
+templates:
+  # Linear takes a personal API key as it is: `Bearer` goes only before an OAuth token.
+  # With `first`, Linear returns the newest first, so `projectUpdates(first: 1, orderBy: createdAt)` is the latest.
+  # A filter whose value isn't given is no filter: an optional value that is missing isn't sent, and GraphQL leaves out
+  # an input field whose variable isn't sent. A probe with a key (2026-12-03) showed Linear agrees: `projects` with
+  # `filter: {status: {type: {eq: $st}}}`, and `issues` with `filter: {project: {id: {eq: $pid}}}`, sent with no
+  # variables, returned the same 250 as with no filter, the issues without a project included.
+  - id: list_projects
+    name: List projects
+    description: A page of the workspace's projects, newest first, with their status, health, lead, teams, initiatives and latest update
+    # A response over 1 MB fails, and the latest update's body is Markdown of any length. With 2 KB of fields and 2 KB
+    # of body a project, a page of 50 is about 200 KB, and it stays under 1 MB while bodies average under about 18 KB.
+    parameters:
+      - { slug: first,            type: integer, min: 1, max: 50, default: 50, description: "How many projects to return, at most 50, as each carries its latest update's text" }
+      - { slug: after,            type: string,  description: "The end_cursor of the previous page, to read the next one" }
+      - { slug: include_archived, type: boolean, default: false, description: Whether to return archived projects too }
+      - { slug: status_type,      type: enum,    values: [backlog, planned, started, paused, completed, canceled], description: "Only projects whose status has this type. An app that reads planned and started projects calls once for each" }
+    request:
+      method: POST
+      url: "{{env.linear_api_url}}/graphql"
+      headers:
+        Authorization: "{{secrets.linear_api_key}}"
+      # Linear refuses a query over 10,000 complexity points. A page of 50 projects costs about 1,740, as long as each
+      # project lists at most 10 teams and 10 initiatives; their `hasNextPage` says when a project has more.
+      body:
+        type: graphql
+        query: |
+          query ListProjects($first: Int!, $after: String, $includeArchived: Boolean, $statusType: String) {
+            projects(
+              first: $first
+              after: $after
+              includeArchived: $includeArchived
+              filter: { status: { type: { eq: $statusType } } }
+            ) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                id
+                name
+                description
+                url
+                icon
+                color
+                status { name type }
+                health
+                progress
+                startDate
+                targetDate
+                createdAt
+                updatedAt
+                completedAt
+                canceledAt
+                lead { id name email }
+                teams(first: 10) { pageInfo { hasNextPage } nodes { id key name } }
+                initiatives(first: 10) { pageInfo { hasNextPage } nodes { id name } }
+                projectUpdates(first: 1, orderBy: createdAt) { nodes { id createdAt health body url user { name } } }
+              }
+            }
+          }
+        variables:
+          first: "{{params.first}}"
+          after: "{{params.after}}"
+          includeArchived: "{{params.include_archived}}"
+          statusType: "{{params.status_type}}"
+    response:
+      cache: { ttl_seconds: 300 }
+      result:
+        nodes:         { path: data.projects.nodes, type: json }
+        has_next_page: { path: data.projects.pageInfo.hasNextPage, type: boolean }
+        end_cursor:    { path: data.projects.pageInfo.endCursor, type: string }
+  - id: list_project_updates
+    name: List project updates
+    description: A page of the workspace's project updates, newest first, with their author and project
+    # A response over 1 MB fails, and an update's body is Markdown of any length. With 0.6 KB of fields and 2 KB of
+    # body an update, a page of 50 is about 130 KB, and it stays under 1 MB while bodies average under about 19 KB.
+    parameters:
+      - { slug: first, type: integer, min: 1, max: 50, default: 50, description: "How many updates to return, at most 50, as each carries its text" }
+      - { slug: after, type: string,  description: "The end_cursor of the previous page, to read the next one" }
+      - { slug: project_id, type: string, description: "Only the updates of this project, such as for its detail page" }
+      - { slug: project_status_type, type: enum, values: [backlog, planned, started, paused, completed, canceled], description: "Only the updates of projects whose status has this type, in full pages: far fewer calls than one per project" }
+    request:
+      method: POST
+      url: "{{env.linear_api_url}}/graphql"
+      headers:
+        Authorization: "{{secrets.linear_api_key}}"
+      body:
+        type: graphql
+        query: |
+          query ListProjectUpdates($first: Int!, $after: String, $projectId: ID, $projectStatusType: String) {
+            projectUpdates(
+              first: $first
+              after: $after
+              orderBy: createdAt
+              filter: { project: { id: { eq: $projectId }, status: { type: { eq: $projectStatusType } } } }
+            ) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                id
+                createdAt
+                updatedAt
+                health
+                body
+                url
+                user { id name email }
+                project { id name url }
+              }
+            }
+          }
+        variables:
+          first: "{{params.first}}"
+          after: "{{params.after}}"
+          projectId: "{{params.project_id}}"
+          projectStatusType: "{{params.project_status_type}}"
+    response:
+      cache: { ttl_seconds: 300 }
+      result:
+        nodes:         { path: data.projectUpdates.nodes, type: json }
+        has_next_page: { path: data.projectUpdates.pageInfo.hasNextPage, type: boolean }
+        end_cursor:    { path: data.projectUpdates.pageInfo.endCursor, type: string }
+  - id: list_issues
+    name: List issues
+    description: A page of the workspace's issues, newest first, with their state, team, project, assignee and labels. Linear has no issue count, so to count a project's issues, page through all of them, filtered by project_id or project_status_type, with include_archived when archived issues count
+    # No `description` field: it is Markdown of any length. Without it an issue is about 1.2 KB, so a page of 250,
+    # Linear's own maximum, is about 300 KB, and about 530 KB with 255-character titles and 10 labels an issue.
+    parameters:
+      - { slug: first,            type: integer, min: 1, max: 250, default: 50, description: "How many issues to return, at most 250" }
+      - { slug: after,            type: string,  description: "The end_cursor of the previous page, to read the next one" }
+      - { slug: include_archived, type: boolean, default: false, description: "Whether to return archived issues too. Trashed issues are archived, with trashed true" }
+      - { slug: project_id,       type: string,  description: "Only the issues of this project, such as for its detail page" }
+      - { slug: project_status_type, type: enum, values: [backlog, planned, started, paused, completed, canceled], description: "Only the issues of projects whose status has this type, in full pages: far fewer calls than one per project" }
+    request:
+      method: POST
+      url: "{{env.linear_api_url}}/graphql"
+      headers:
+        Authorization: "{{secrets.linear_api_key}}"
+      # A page of 250 issues costs about 5,180 of Linear's 10,000 complexity points, as long as each issue lists at most
+      # 10 labels; their `hasNextPage` says when an issue has more.
+      body:
+        type: graphql
+        query: |
+          query ListIssues($first: Int!, $after: String, $includeArchived: Boolean, $projectId: ID, $projectStatusType: String) {
+            issues(
+              first: $first
+              after: $after
+              includeArchived: $includeArchived
+              filter: { project: { id: { eq: $projectId }, status: { type: { eq: $projectStatusType } } } }
+            ) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                id
+                identifier
+                title
+                url
+                priority
+                priorityLabel
+                estimate
+                createdAt
+                updatedAt
+                startedAt
+                completedAt
+                canceledAt
+                archivedAt
+                dueDate
+                trashed
+                state { id name type }
+                team { id key name }
+                project { id name }
+                assignee { id name email }
+                labels(first: 10) { pageInfo { hasNextPage } nodes { id name } }
+              }
+            }
+          }
+        variables:
+          first: "{{params.first}}"
+          after: "{{params.after}}"
+          includeArchived: "{{params.include_archived}}"
+          projectId: "{{params.project_id}}"
+          projectStatusType: "{{params.project_status_type}}"
+    response:
+      cache: { ttl_seconds: 300 }
+      result:
+        nodes:         { path: data.issues.nodes, type: json }
+        has_next_page: { path: data.issues.pageInfo.hasNextPage, type: boolean }
+        end_cursor:    { path: data.issues.pageInfo.endCursor, type: string }

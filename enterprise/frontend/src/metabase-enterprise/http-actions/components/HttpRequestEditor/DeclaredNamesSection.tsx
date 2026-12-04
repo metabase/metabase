@@ -14,37 +14,45 @@ import {
   TextInput,
 } from "metabase/ui";
 
-import { SHORT_INPUT_WIDTH, isIdentifier } from "../../utils";
-import { ErrorList, useHttpActionField } from "../HttpActionForm";
+import {
+  SHORT_INPUT_WIDTH,
+  getUrlWithoutScheme,
+  isIdentifier,
+} from "../../utils";
+import { HttpActionErrorList } from "../HttpActionErrorList";
 import { HttpRequestValueStatusBadge } from "../HttpRequestValueTable";
 
 type DeclaredNamesSectionProps = {
-  /** The Formik path of the names the action declares, where their errors are too. */
-  name: string;
   label: string;
   description: string;
   addLabel: string;
   emptyMessage: string;
+  /** The names the action declares. */
+  names: string[];
   /** The names its placeholders use. */
   usedNames: string[];
   /** The names that have a value on this instance; undefined while they load. */
   setNames: ReadonlySet<string> | undefined;
+  /** What a name falls back to while it isn't set, by name. */
+  defaults?: Readonly<Record<string, string>>;
+  errorMessages: string[];
+  readOnly: boolean;
+  onChange: (names: string[]) => void;
 };
 
 export function DeclaredNamesSection({
-  name: fieldName,
   label,
   description,
   addLabel,
   emptyMessage,
+  names,
   usedNames,
   setNames,
+  defaults,
+  errorMessages,
+  readOnly,
+  onChange,
 }: DeclaredNamesSectionProps) {
-  const {
-    value: names = [],
-    setValue: onChange,
-    readOnly,
-  } = useHttpActionField<string[]>(fieldName);
   const [newName, setNewName] = useState("");
   const [isNewNameInvalid, setIsNewNameInvalid] = useState(false);
   const undeclaredNames = usedNames.filter((name) => !names.includes(name));
@@ -83,6 +91,7 @@ export function DeclaredNamesSection({
               key={name}
               name={name}
               isSet={setNames?.has(name)}
+              defaultValue={defaults?.[name]}
               isUsed={usedNames.includes(name)}
               readOnly={readOnly}
               onRemove={() => onChange(names.filter((other) => other !== name))}
@@ -126,7 +135,7 @@ export function DeclaredNamesSection({
           )}
         </Stack>
       )}
-      <ErrorList prefix={fieldName} />
+      <HttpActionErrorList messages={errorMessages} />
     </TitleSection>
   );
 }
@@ -134,6 +143,8 @@ export function DeclaredNamesSection({
 type DeclaredNameChipProps = {
   name: string;
   isSet: boolean | undefined;
+  /** What the name falls back to while it isn't set. */
+  defaultValue: string | undefined;
   isUsed: boolean;
   readOnly: boolean;
   onRemove: () => void;
@@ -142,6 +153,7 @@ type DeclaredNameChipProps = {
 function DeclaredNameChip({
   name,
   isSet,
+  defaultValue,
   isUsed,
   readOnly,
   onRemove,
@@ -158,7 +170,9 @@ function DeclaredNameChip({
       bdrs="xl"
     >
       <Text fw="bold">{name}</Text>
-      {isSet !== undefined && <HttpRequestValueStatusBadge isSet={isSet} />}
+      {isSet !== undefined && (
+        <DeclaredNameStatus isSet={isSet} defaultValue={defaultValue} />
+      )}
       {!isUsed && (
         <Badge variant="light" color="neutral">
           {t`Not used`}
@@ -176,4 +190,20 @@ function DeclaredNameChip({
       )}
     </Group>
   );
+}
+
+type DeclaredNameStatusProps = {
+  isSet: boolean;
+  defaultValue: string | undefined;
+};
+
+function DeclaredNameStatus({ isSet, defaultValue }: DeclaredNameStatusProps) {
+  if (!isSet && defaultValue !== undefined) {
+    return (
+      <Badge variant="light" color="neutral">
+        {t`Default: ${getUrlWithoutScheme(defaultValue)}`}
+      </Badge>
+    );
+  }
+  return <HttpRequestValueStatusBadge isSet={isSet} />;
 }

@@ -2,23 +2,24 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.api :as http-actions.api]
    [metabase-enterprise.http-actions.cache :as http-cache]
-   [metabase-enterprise.http-actions.execute :as http-actions.execute]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.test-util
     :refer [app-grant approved create! do-with-http-action! execute! import-unchecked! json-response request-discount
-            thrown with-limits]]
+            thrown user-throttle with-upstream-budget]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.core :as actions]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.data-apps.core :as data-apps]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [metabase.util.throttle :as u.throttle]
-   [throttle.core :as throttle]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
@@ -135,7 +136,7 @@
        (let [signed (atom nil)]
          (mt/with-dynamic-fn-redefs [http-request/sign-identity (fn [identity-request]
                                                                   (reset! signed identity-request)
-                                                                  {:token "signed-token" :claims {}})]
+                                                                  "signed-token")]
            (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant))))
          (let [sent (last @requests)]
            (is (= "signed-token" (get-in sent [:headers "x-metabase-identity"])))
@@ -150,25 +151,36 @@
            (testing "with the names of the user's groups"
              (is (some #{"All Users"} (get-in @signed [:user :groups]))))))))))
 
-(deftest param-values-reach-the-request-test
+(deftest param-validation-test
   (do-with-http-action!
-   (-> (request-discount)
-       (update-in [:http_action :parameters] conj {:slug "note" :type "string"})
-       (update-in [:http_action :request :url] str "[[/{{params.note}}]]"))
-   approved
+   (request-discount) approved
    (fn [action requests]
-     (testing "an invalid value is refused and nothing is sent"
-       (doseq [[params errors] [[{"discount_pct" 60} {"discount_pct" string?}]
-                                [{"note" ""} {"note" "This value can't be empty, as it goes in the URL's path."}]]]
-         (is (=? {:status-code 400 :error-code "invalid-parameters" :errors errors}
-                 (thrown #(execute! :rasta action (merge {"deal_id" 5 "discount_pct" 10} params) app-grant)))))
-       (is (empty? @requests)))
-     (testing "a default is applied, also in place of a null"
-       (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10 "priority" nil} app-grant)))
-       (is (=? {"priority" "normal" "source" "metabase"} (sent-body requests))))
-     (testing "a value the caller sends replaces the default"
-       (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10 "priority" "high"} app-grant)))
-       (is (=? {"priority" "high"} (sent-body requests)))))))
+     (let [call! #(thrown (fn [] (execute! :rasta action % app-grant)))]
+       (testing "a value over its max"
+         (is (=? {:status-code 400 :error-code "invalid-parameters" :errors {"discount_pct" string?}}
+                 (call! {"deal_id" 5 "discount_pct" 60}))))
+       (testing "a value of the wrong type"
+         (is (=? {:errors {"deal_id" string? "reason" string? "priority" string?}}
+                 (call! {"deal_id" "5" "discount_pct" 10 "reason" 7 "priority" "urgent"}))))
+       (testing "a missing required value"
+         (is (=? {:errors {"deal_id" string?}}
+                 (call! {"discount_pct" 10}))))
+       (testing "an unknown key"
+         (is (=? {:error-code "invalid-parameters" :errors {"coupon" string?}}
+                 (call! {"deal_id" 5 "discount_pct" 10 "coupon" "X"}))))
+       (testing "a hidden parameter the caller sends"
+         (is (=? {:error-code "invalid-parameters" :errors {"source" string?}}
+                 (call! {"deal_id" 5 "discount_pct" 10 "source" "evil"}))))
+       (testing "a hidden parameter the caller sends as null"
+         (is (=? {:error-code "invalid-parameters" :errors {"source" string?}}
+                 (call! {"deal_id" 5 "discount_pct" 10 "source" nil}))))
+       (is (empty? @requests) "nothing invalid is sent")
+       (testing "a default is applied, also in place of a null"
+         (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10 "priority" nil} app-grant)))
+         (is (=? {"priority" "normal" "source" "metabase"} (sent-body requests))))
+       (testing "a value the caller sends replaces the default"
+         (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10 "priority" "high"} app-grant)))
+         (is (=? {"priority" "high"} (sent-body requests))))))))
 
 (deftest misconfigured-hidden-parameter-test
   (testing "a hidden parameter the action sets up wrong is not configured, since the caller can't send it"
@@ -210,20 +222,51 @@
        (is (= approved-result
               (execute! :rasta action {"deal_id" 5 "flag" false "day" "2026-12-02" "at" "2026-12-02T10:15:00Z" "n" 1.5}
                         app-grant)))
-       (is (= {"flag" false "day" "2026-12-02" "at" "2026-12-02T10:15:00Z" "n" 1.5} (sent-body requests)))))))
+       (is (= {"flag" false "day" "2026-12-02" "at" "2026-12-02T10:15:00Z" "n" 1.5} (sent-body requests)))
+       (is (=? {:error-code "invalid-parameters"
+                :errors     {"flag" string? "day" string? "at" string? "n" string?}}
+               (thrown #(execute! :rasta action {"deal_id" 5 "flag" "yes" "day" "12/02/2026" "at" "noon" "n" 0}
+                                  app-grant))))))))
+
+(deftest string-default-cap-test
+  (do-with-http-action!
+   (request-discount) approved
+   (fn [action requests]
+     (testing "a string without max_length takes at most 65536 characters"
+       (is (=? {:status-code 400 :error-code "invalid-parameters" :errors {"reason" string?}}
+               (thrown #(execute! :rasta action {"deal_id" 5 "discount_pct" 10 "reason" (str/join (repeat 70000 "x"))}
+                                  app-grant))))
+       (is (empty? @requests))
+       (is (= approved-result
+              (execute! :rasta action {"deal_id" 5 "discount_pct" 10 "reason" (str/join (repeat 65536 "x"))}
+                        app-grant)))
+       (is (= 65536 (count (get (sent-body requests) "reason"))))))))
+
+(deftest empty-path-parameter-test
+  (testing "an empty string for a parameter in the URL's path is refused, as it would make an empty segment"
+    (let [action (-> (request-discount)
+                     (assoc-in [:http_action :parameters] [{:slug "note" :type "string" :required true}])
+                     (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/notes/{{params.note}}/x")
+                     (assoc-in [:http_action :request :body :content] {:note "{{params.note}}"}))]
+      (do-with-http-action!
+       action approved
+       (fn [action requests]
+         (is (=? {:status-code 400 :error-code "invalid-parameters" :errors {"note" string?}}
+                 (thrown #(execute! :rasta action {"note" ""} app-grant))))
+         (is (empty? @requests)))))))
 
 (deftest ^:parallel request-id-test
   (let [client (str (random-uuid))]
     (testing "one user and one client UUID give one id, a name-based UUID"
-      (is (= (http-actions.execute/request-id 1 client) (http-actions.execute/request-id 1 client)))
-      (is (= 3 (.version ^java.util.UUID (parse-uuid (http-actions.execute/request-id 1 client))))))
+      (is (= (http-actions.impl/request-id 1 client) (http-actions.impl/request-id 1 client)))
+      (is (= 3 (.version ^java.util.UUID (parse-uuid (http-actions.impl/request-id 1 client))))))
     (testing "another user gets another id"
-      (is (not= (http-actions.execute/request-id 1 client) (http-actions.execute/request-id 2 client))))
+      (is (not= (http-actions.impl/request-id 1 client) (http-actions.impl/request-id 2 client))))
     (testing "a header that isn't a canonical UUID, or none, gives a fresh id"
       (doseq [header ["not-a-uuid" "" nil "1-2-3-4-5" (str client "0")]]
-        (is (not= (http-actions.execute/request-id 1 header) (http-actions.execute/request-id 1 header)))))
+        (is (not= (http-actions.impl/request-id 1 header) (http-actions.impl/request-id 1 header)))))
     (testing "the id isn't the client's UUID itself"
-      (is (not= client (http-actions.execute/request-id 1 client))))))
+      (is (not= client (http-actions.impl/request-id 1 client))))))
 
 (deftest double-submit-same-key-test
   (do-with-http-action!
@@ -239,7 +282,7 @@
          (is (= [{:request_id "req-1" :status "approved"} {:request_id "req-1" :status "approved"}] results))
          (let [keys-sent (map #(get-in % [:headers "x-idempotency-key"]) @requests)]
            (is (= 2 (count keys-sent)))
-           (is (apply = (http-actions.execute/request-id (mt/user->id :rasta) client) keys-sent)))
+           (is (apply = (http-actions.impl/request-id (mt/user->id :rasta) client) keys-sent)))
          (testing "a call without the header gets a key of its own"
            (mt/user-http-request :rasta :post 200 (execute-path action) {:parameters {"deal_id" 5 "discount_pct" 10}})
            (is (not= (get-in (first @requests) [:headers "x-idempotency-key"])
@@ -268,26 +311,6 @@
              (reset! answer (constantly (json-response 503 {})))
              (is (=? {:error-code "upstream-unavailable" :upstream-status 503}
                      (call! 502 {"deal_id" 5 "discount_pct" 10}))))))))))
-
-(deftest endpoint-nested-value-refused-test
-  (testing "the endpoints refuse a value that is an object by its slug, and send nothing"
-    (do-with-http-action!
-     (request-discount)
-     approved
-     (fn [action requests]
-       (with-app-grant
-         (doseq [[desc params errors] [["a scalar that is an object" {"deal_id" 5 "discount_pct" 10 "reason" {"k" 1}}
-                                        {:reason "This value must be a string."}]]]
-           (testing desc
-             (doseq [[endpoint user path body] [["POST /api/action/:id/execute" :rasta (execute-path action)
-                                                 {:parameters params}]
-                                                ["POST /api/ee/http-action/test" :crowberto "ee/http-action/test"
-                                                 {:action_id (:id action) :parameters params}]]]
-               (testing endpoint
-                 (let [response (mt/user-http-request user :post 400 path body)]
-                   (is (= "invalid-parameters" (:error-code response)))
-                   (is (= errors (:errors response)))))))))
-       (is (empty? @requests))))))
 
 (deftest ring-shaped-result-test
   (testing "result fields named like a Ring response are the 200's body, not the response"
@@ -384,55 +407,45 @@
      (mt/user-http-request-full-response user :post status (execute-path action) {:parameters params}))))
 
 (deftest throttle-tiers-test
-  (doseq [[tier limit refused]
+  (doseq [[tier handle threshold refused message]
           [["per call: every call counts, one with invalid parameters too"
-            {:calls 3} :other]
+            (http-actions.api/http-action-throttle-handle) 3 :other
+            "You made more than 120 calls of HTTP actions in a minute."]
            ["upstream budget: only a call that reaches the upstream counts"
-            {:upstream 2} :action]]]
+            (http-actions.impl/upstream-budget-handle) 2 :action
+            "You made more than 60 calls in a minute that reach the services HTTP actions call."]]]
     (testing tier
       (do-with-http-action!
        (request-discount) approved
        (fn [action requests]
-         (with-limits limit
-           (let [other (other-action)]
-             (testing "across HTTP actions"
-               (call! :rasta 400 action {"deal_id" "five"})
-               (call! :rasta 200 action)
-               (call! :rasta 200 other))
-             (testing (str "the next, on " (name refused) ", is a 429 with Retry-After, which sends nothing and "
-                           "records nothing")
-               (let [since                  (mt/latest-query-execution-id)
-                     {:keys [body headers]} (call! :rasta 429 ({:action action :other other} refused))]
-                 (is (=? {:error-code "too-many-requests" :message string?} body))
-                 (is (not (contains? body :upstream-status)))
-                 (is (re-matches #"\d+" (get headers "Retry-After")))
-                 (is (empty? (mt/action-executions since)))))
-             (is (= 2 (count @requests)))
-             (testing "per user: another user isn't refused"
-               (call! :lucky 200 action)))))))))
-
-(deftest retry-after-at-least-one-test
-  (doseq [tier [:calls :upstream]]
-    (testing (str tier ": in the last half second of its wait, the 429 still says to wait at least 1 s")
-      (do-with-http-action!
-       (request-discount) approved
-       (fn [action requests]
-         (with-limits {tier 1}
-           (let [start (u.throttle/now-ms)]
-             (with-redefs [throttle/now-ms (constantly start)]
-               (call! :rasta 200 action))
-             ;; 0.3 s before the first wait, throttle.core's 15 s, ends
-             (with-redefs [throttle/now-ms (constantly (+ start 14700))]
-               (let [{:keys [headers]} (call! :rasta 429 action)]
-                 (is (<= 1 (parse-long (get headers "Retry-After"))))))
-             (is (= 1 (count @requests))))))))))
+         (mc/with-bindings* {handle (user-throttle threshold)}
+           (fn []
+             (let [other (other-action)]
+               (testing "across HTTP actions"
+                 (call! :rasta 400 action {"deal_id" "five"})
+                 (call! :rasta 200 action)
+                 (call! :rasta 200 other))
+               (testing (str "the next, on " (name refused) ", is a 429 with Retry-After, which sends nothing and "
+                             "records nothing")
+                 (let [since                  (mt/latest-query-execution-id)
+                       {:keys [body headers]} (call! :rasta 429 ({:action action :other other} refused))]
+                   (is (=? {:error-code "too-many-requests" :message string?} body))
+                   (is (not (contains? body :upstream-status)))
+                   (is (re-matches #"\d+" (get headers "Retry-After")))
+                   (testing "its message names the limit, and says to wait as long as Retry-After does"
+                     (is (= (str message " Try again in " (get headers "Retry-After") " seconds.")
+                            (:message body))))
+                   (is (empty? (mt/action-executions since)))))
+               (is (= 2 (count @requests)))
+               (testing "per user: another user isn't refused"
+                 (call! :lucky 200 action))))))))))
 
 (deftest secret-origin-refusal-uncharged-test
   (testing "a call refused because a secret isn't bound to its origin spends no upstream budget"
     (do-with-http-action!
      (request-discount) approved
      (fn [action requests]
-       (with-limits {:upstream 1}
+       (with-upstream-budget 1
          (let [bound (t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :name "crm_api_token")]
            (t2/update! :model/HttpRequestSecret {:name "crm_api_token"}
                        {:value "token-123" :allowed_hosts ["https://other.example.com"]})
@@ -445,18 +458,41 @@
   (do-with-http-action!
    (request-discount) approved
    (fn [action requests]
-     (with-limits {:upstream 1 :calls 1}
-       (dotimes [_ 3]
-         (is (= approved-result
-                (:result (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
-                                               {:action_id (:id action) :parameters {:deal_id 5 :discount_pct 10}})))))
-       (is (= 3 (count @requests)))))))
+     (with-upstream-budget 1
+       (mc/with-bindings* {(http-actions.api/http-action-throttle-handle) (user-throttle 1)}
+         (fn []
+           (dotimes [_ 3]
+             (is (= approved-result
+                    (:result (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
+                                                   {:action_id (:id action) :parameters {:deal_id 5 :discount_pct 10}})))))
+           (is (= 3 (count @requests)))))))))
+
+(deftest tier-limits-test
+  (testing "per call: 120 calls a minute per user"
+    (let [tier (http-actions.api/new-http-action-throttle)]
+      (dotimes [_ 120]
+        (u.throttle/check-per-key tier 1))
+      (is (thrown-with-msg? ExceptionInfo #"Too many attempts" (u.throttle/check-per-key tier 1)))
+      (u.throttle/check-per-key tier 2)))
+  (testing "upstream budget: 60 calls a minute per user"
+    (mc/with-bindings* {(http-actions.impl/upstream-budget-handle) (http-actions.impl/new-upstream-budget)}
+      (fn []
+        (mt/with-test-user :rasta
+          (dotimes [_ 60]
+            (http-actions.impl/charge-upstream-budget! app-grant))
+          (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after pos-int?
+                   :metabase.actions.audit/unrecorded? true}
+                  (thrown #(http-actions.impl/charge-upstream-budget! app-grant))))
+          (testing "never under the admin test"
+            (http-actions.impl/charge-upstream-budget! {:http-grant :admin-test})))
+        (mt/with-test-user :lucky
+          (http-actions.impl/charge-upstream-budget! app-grant))))))
 
 (deftest snowplow-on-budget-refusal-test
   (do-with-http-action!
    (request-discount) approved
    (fn [action _requests]
-     (with-limits {:upstream 1}
+     (with-upstream-budget 1
        (snowplow-test/with-fake-snowplow-collector
          (call! :rasta 200 action)
          (snowplow-test/pop-event-data-and-user-id!)

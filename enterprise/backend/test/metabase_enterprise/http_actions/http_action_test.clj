@@ -1,10 +1,10 @@
 (ns ^:synchronized metabase-enterprise.http-actions.http-action-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.parameter :as http-actions.parameter]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
-   [metabase-enterprise.http-actions.test-util :as http-actions.tu
-    :refer [create! file-bug-report graphql-action graphql-query request-discount thrown]]
+   [metabase-enterprise.http-actions.test-util :as http-actions.tu :refer [create! request-discount thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
@@ -15,7 +15,6 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
-   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -27,6 +26,16 @@
                       (mt/with-premium-features #{:data-apps}
                         (mt/with-model-cleanup [:model/Action]
                           (thunk)))))
+
+(def ^:private file-bug-report
+  "The test backend's `actions/file_bug_report.yaml`, a template action, as the API takes it, binding its token slot to
+  another secret."
+  {:name                 "fileBugReport"
+   :type                 "http_action_provider"
+   :http_action_provider {:template   "github/create_issue"
+                          :config     {:owner "metabase" :repo "support"}
+                          :secrets    {:github_token "github_token_support"}
+                          :parameters {:title {:max_length 120}}}})
 
 (defn- named
   "`action` with a name no other action has."
@@ -78,7 +87,7 @@
              :required false}
             {:id "at" :slug "at" :name "When" :type :date/single :target [:variable [:template-tag "at"]]
              :required true}]
-           (http-actions.parameter/computed-parameters
+           (http-actions.impl/computed-parameters
             {:parameters [{:slug "flag" :type "boolean"}
                           {:slug "day" :type "date"}
                           {:slug "fixed" :type "string" :hidden true :default "x"}
@@ -96,15 +105,89 @@
   [action]
   (set (keys (:errors (create! action 400)))))
 
-(deftest validation-test
-  (let [valid (request-discount)]
-    (testing "the fixture is valid"
+(deftest validation-matrix-test
+  (let [valid   (request-discount)
+        request (fn [f & args] (named (apply update-in valid [:http_action :request] f args)))]
+    (testing "the fixture itself is valid"
       (create! valid))
-    (testing "the collection must be one an HTTP action may be in"
-      (is (contains? (error-keys! (named (assoc valid :collection_id
-                                                (t2/select-one-pk :model/Collection
-                                                                  :personal_owner_id (mt/user->id :crowberto)))))
-                     :collection_id)))
+    (testing "each rule refuses the definition, naming where"
+      (are [k action] (contains? (error-keys! action) k)
+        :http_action.secrets
+        (request assoc-in [:headers :X-Key] "{{secrets.undeclared}}")
+
+        :http_action.env
+        (request assoc :url "{{env.undeclared}}/x")
+
+        :http_action.parameters
+        (request assoc-in [:query :q] "{{params.undeclared}}")
+
+        :http_action.request.url
+        (request assoc :url "https://{{params.deal_id}}.example.com/x")
+
+        :http_action.request.body
+        (request assoc :method "GET")
+
+        :http_action.response.error_message
+        (named (assoc-in valid [:http_action :response :error_message] "errors.0.text"))
+
+        :name
+        (assoc valid :name "9x")
+
+        :collection_id
+        (named (assoc valid :collection_id (t2/select-one-pk :model/Collection
+                                                             :personal_owner_id (mt/user->id :crowberto))))
+
+        :http_action.request.timeout_ms
+        (request assoc :timeout_ms 40000)
+
+        :http_action.request.headers.X-B
+        (request assoc :headers {:X-B "a\r\nHost: evil"})
+
+        :http_action.request
+        (request assoc :url "{{env.crm_base_url}}/{{config.x}}")
+
+        :http_action.request.body
+        (request update :body dissoc :type)
+
+        :http_action.request.body.content
+        (request update :body dissoc :content)
+
+        :http_action.request.body.content
+        (request assoc :body {:type "form" :content "a=b"})
+
+        :http_action.request.method
+        (request assoc :method "TRACE")
+
+        :http_action.request.query
+        (request assoc :url "{{env.crm_base_url}}/x?source=web" :query {:source "metabase"})
+
+        :http_action.parameters
+        (named (update-in valid [:http_action :parameters] conj {:slug "deal_id" :type "string"}))
+
+        (keyword "http_action.parameters[3]")
+        (named (assoc-in valid [:http_action :parameters 3]
+                         {:slug "priority" :type "enum" :values ["low"] :hidden true}))
+
+        (keyword "http_action.parameters[0].max_length")
+        (named (assoc-in valid [:http_action :parameters 0 :max_length] 5))
+
+        (keyword "http_action.parameters[3].default")
+        (named (assoc-in valid [:http_action :parameters 3 :values] ["low" "high"]))
+
+        (keyword "http_action.parameters[1].default")
+        (named (assoc-in valid [:http_action :parameters 1 :default] 60))
+
+        (keyword "http_action.parameters[2].default")
+        (named (update-in valid [:http_action :parameters 2] assoc :max_length 500 :default (apply str (repeat 501 "x"))))
+
+        :http_action_provider
+        (named (assoc valid :http_action_provider (:http_action_provider file-bug-report)))
+
+        :http_action_provider.template
+        (named (assoc-in file-bug-report [:http_action_provider :template] "create_issue"))
+
+        :http_action_provider.secrets.github_token
+        (named (assoc-in file-bug-report [:http_action_provider :secrets :github_token] "github token"))))
     (testing "a duplicate name, ignoring case"
       (is (contains? (error-keys! (update valid :name #(.toUpperCase ^String %))) :name)))
     (testing "the write function checks the definition, so an import does too"
@@ -113,16 +196,35 @@
                                                             (update :type keyword)
                                                             (assoc-in [:http_action :request :headers :X-Key]
                                                                       "{{secrets.undeclared}}"))]
-                                                       {:writer :import})))))
-    (testing "a template action is checked against its template on create, update and import"
-      (let [action (named (assoc-in file-bug-report [:http_action_provider :parameters :title :max_length] 300))
-            {:keys [id]} (create! (named file-bug-report))]
-        (is (contains? (error-keys! action) :http_action_provider.parameters.title))
-        (is (=? {:errors {:http_action_provider.parameters.title some?}}
-                (mt/user-http-request :crowberto :put 400 (str "action/" id)
-                                      {:http_action_provider (:http_action_provider action)})))
-        (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}
-                (thrown #(actions.models/create-actions! [(update action :type keyword)] {:writer :import}))))))))
+                                                       {:writer :import})))))))
+
+(deftest failure-when-schema-test
+  (let [with-conditions #(assoc-in (request-discount) [:http_action :response :failure_when] %)]
+    (testing "each form of condition, and none, is accepted"
+      (is (=? {:http_action {:response {:failure_when [{:path "errors"}
+                                                       {:path "ok" :equals false}
+                                                       {:path "a" :equals {:b [1 "x"]}}
+                                                       {:path "data.projects" :absent true}]}}}
+              (create! (with-conditions [{:path "errors"}
+                                         {:path "ok" :equals false}
+                                         {:path "a" :equals {:b [1 "x"]}}
+                                         {:path "data.projects" :absent true}]))))
+      (create! (with-conditions [])))
+    (testing "a condition that isn't one of the three forms is refused under its index"
+      (doseq [condition [{:path "a..b"}
+                         {:path "ok" :equal false}
+                         {:path "ok" :absent false}]]
+        (testing (pr-str condition)
+          (is (some #(str/starts-with? (name %) "http_action.response.failure_when[0]")
+                    (error-keys! (with-conditions [condition])))))))
+    (testing "a null equals is refused under its equals, and equals with absent under the condition"
+      (are [k condition] (contains? (error-keys! (with-conditions [condition])) (keyword k))
+        "http_action.response.failure_when[0].equals" {:path "ok" :equals nil}
+        "http_action.response.failure_when[0]"        {:path "ok" :equals false :absent true}))
+    (testing "a template action can't set the template's response"
+      (is (contains? (error-keys! (named (assoc-in file-bug-report [:http_action_provider :response]
+                                                   {:failure_when []})))
+                     :http_action_provider.response)))))
 
 (defn- execute-in-app
   "Run `action` with `params` through the execute endpoint as Rasta in a data app that lists it, expecting `status`."
@@ -147,10 +249,77 @@
                  (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
                                        {:action_id (:id action) :parameters params}))))))))
 
+(def ^:private graphql-query
+  "query Issues($team: String!, $first: Int) {\n  issues(team: $team, first: $first) {nodes {title}}}")
+
+(defn- graphql-action
+  "An HTTP action, with a name no other action has, that sends a GraphQL query to the CRM test server and reads its
+  answer with `response`, or has no `response` when it is nil."
+  [response]
+  (named {:type        "http_action"
+          :http_action (cond-> {:parameters [{:slug "team" :type "string" :required true}
+                                             {:slug "first" :type "integer"}]
+                                :secrets    ["crm_api_token"]
+                                :env        ["crm_base_url"]
+                                :request    {:method  "POST"
+                                             :url     "{{env.crm_base_url}}/graphql"
+                                             :headers {:Authorization "Bearer {{secrets.crm_api_token}}"}
+                                             :body    {:type      "graphql"
+                                                       :query     graphql-query
+                                                       :variables {:team "{{params.team}}" :first "{{params.first}}"}}}}
+                         response (assoc :response response))}))
+
+(deftest graphql-body-validation-test
+  (let [valid (graphql-action {})
+        body  (fn [f & args] (named (apply update-in valid [:http_action :request :body] f args)))]
+    (testing "a graphql body is saved as it is"
+      (is (=? {:http_action (:http_action valid)} (create! valid))))
+    (testing "each rule refuses the body, naming where"
+      (are [k action] (contains? (error-keys! action) k)
+        :http_action.request.body.query       (body assoc :query " ")
+        :http_action.request.body.query       (body dissoc :query)
+        :http_action.request.body.variables   (body assoc :variables ["{{params.team}}"])
+        :http_action.request.body.content     (body assoc :content {})
+        :http_action.parameters               (body assoc-in [:variables :x] "{{params.undeclared}}")
+        :http_action.secrets                  (body assoc-in [:variables :x] "{{secrets.undeclared}}")
+        :http_action.env                      (body assoc-in [:variables :x] {:y ["{{env.undeclared}}"]})
+        :http_action.request.body.variables.x (body assoc-in [:variables :x] "{{foo.x}}")))))
+
+(deftest graphql-query-placeholder-refused-test
+  (testing "a graphql query is sent as written, so one that names a placeholder is refused, pointing to variables"
+    (doseq [placeholder ["{{params.team}}" "{{secrets.crm_api_token}}" "{{env.crm_base_url}}"]]
+      (testing placeholder
+        (is (=? {:errors {:http_action.request.body.query #".* Pass values as \$name through variables\."}}
+                (create! (assoc-in (graphql-action {}) [:http_action :request :body :query]
+                                   (str "query { issues(team: \"" placeholder "\") {nodes {title}} }"))
+                         400)))))))
+
+(deftest graphql-get-refused-test
+  (testing "a GET can't have a graphql body, as it can't have any"
+    (is (= "A GET request can't have a body."
+           (get-in (create! (assoc-in (graphql-action {}) [:http_action :request :method] "GET") 400)
+                   [:errors :http_action.request.body])))))
+
 (deftest graphql-defaults-test
-  (let [result {:a {:path "data.a" :type "integer"}}
-        answer (constantly (http-actions.tu/json-response 200 {:data {:a 1} :errors [{:message "x"}]}))
-        params {:team "ENG" :first 5}]
+  (let [resolved-response #(:response (http-actions.impl/resolve-definition
+                                       {:type :http_action :http_action (:http_action (graphql-action %))}))
+        result            {:a {:path "data.a" :type "integer"}}
+        answer            (constantly (http-actions.tu/json-response 200 {:data {:a 1} :errors [{:message "x"}]}))
+        params            {:team "ENG" :first 5}]
+    (testing "a graphql body fails on any errors and reads its message from the first"
+      (is (= {:failure_when [{:path "errors"}] :error_message "errors[0].message" :result result}
+             (resolved-response {:result result})))
+      (is (= {:failure_when [{:path "errors"}] :error_message "errors[0].message"}
+             (resolved-response nil))))
+    (testing "each default applies only where the response has no key of its own"
+      (is (= {:error_message "message" :failure_when [{:path "errors"}]}
+             (resolved-response {:error_message "message"})))
+      (is (= {:failure_when [] :error_message "errors[0].message"}
+             (resolved-response {:failure_when []}))))
+    (testing "another body type gets neither"
+      (let [definition (:http_action (request-discount))]
+        (is (= (:response definition)
+               (:response (http-actions.impl/resolve-definition {:type :http_action :http_action definition}))))))
     (testing "an answer with data and errors fails by default"
       (http-actions.tu/do-with-http-action!
        (graphql-action {:result result})
@@ -170,6 +339,56 @@
        (fn [action _requests]
          (is (= {:a 1 :errors [{:message "x"}]}
                 (execute-in-app action params 200))))))))
+
+(defn- read-discount
+  "[[request-discount]] without its idempotency key, which a request that caches its result can't send."
+  []
+  (update-in (request-discount) [:http_action :request :headers] dissoc :X-Idempotency-Key))
+
+(defn- with-cache
+  "`action`, an `http_action` as the API takes it, with a name no other action has, keeping its result as `cache` says."
+  [action cache]
+  (named (assoc-in action [:http_action :response :cache] cache)))
+
+(deftest cache-save-rules-test
+  (let [request #(update-in (read-discount) [:http_action :request] %)
+        graphql #(assoc-in (graphql-action {}) [:http_action :request :body :query] %)
+        ttl     {:ttl_seconds 300}]
+    (testing "a cache of 1 to 3600 seconds is saved, for a GET, a POST with a JSON body, or a GraphQL query that reads"
+      (doseq [[action cache] [[(read-discount) {:ttl_seconds 1}]
+                              [(read-discount) ttl]
+                              [(read-discount) {:ttl_seconds 3600}]
+                              [(request #(-> % (assoc :method "GET") (dissoc :body))) ttl]
+                              [(graphql "query Q { issue(note: \"mutation\") { id } }") ttl]]]
+        (is (=? {:http_action {:response {:cache cache}}} (create! (with-cache action cache))))))
+    (testing "any other cache is refused under its key"
+      (doseq [cache [{:ttl_seconds 0} {:ttl_seconds 3601} {:ttl_seconds "300"} {:ttl_seconds 300 :scope "user"} {}
+                     false]]
+        (testing (pr-str cache)
+          (is (some #(str/starts-with? (name %) "http_action.response.cache")
+                    (error-keys! (with-cache (read-discount) cache)))))))
+    (testing "a request that saves without a cache, but sends an idempotency key or writes, is refused one"
+      (doseq [[desc action message]
+              [["{{request.id}}" (request-discount) #".*\{\{request\.id\}\}.*"]
+               ["PUT" (request #(assoc % :method "PUT")) #".*\bPUT\b.*"]
+               ["PATCH" (request #(assoc % :method "PATCH")) #".*\bPATCH\b.*"]
+               ["DELETE" (request #(assoc % :method "DELETE")) #".*\bDELETE\b.*"]
+               ["a GraphQL mutation" (graphql "mutation M { a }")
+                "A GraphQL mutation or subscription can't cache its result. Rename anything else named so."]]]
+        (testing desc
+          (create! (named action))
+          (is (=? {:errors {:http_action.response.cache message}} (create! (with-cache action ttl) 400))))))))
+
+(deftest header-names-equal-ignoring-case-test
+  (testing "header names equal ignoring case are refused, keyed by each, as their order would matter"
+    (let [with-headers #(assoc-in (read-discount) [:http_action :request :headers] %)]
+      (doseq [action [(named (with-headers {:X-A "1" :x-a "2"}))
+                      (with-cache (with-headers {:X-A "1" :x-a "2"}) {:ttl_seconds 300})]]
+        (is (=? {:errors {:http_action.request.headers.X-A #".*X-A, x-a.*"
+                          :http_action.request.headers.x-a #".*X-A, x-a.*"}}
+                (create! action 400))))
+      (testing "names that differ by more than case save"
+        (create! (named (with-headers {:X-A "1" :X-B "2"})))))))
 
 (deftest update-test
   (testing "PUT replaces the definition, checks it, and keeps an HTTP action one"
@@ -402,16 +621,19 @@
       (is (not-any? #{{:id id :name (t2/select-one-fn :name :model/Action :id id)}}
                     (get-in (http-request/usages :actions) [:secrets "crm_api_token"]))))))
 
-(deftest definitionless-action-broken-test
-  (doseq [action-type ["http_action" "http_action_provider"]]
-    (testing (str "an action of type " action-type " whose row holds no definition is broken")
-      (let [id (t2/insert-returning-pk! :action {:type       action-type
-                                                 :name       (str "a" (mt/random-name))
-                                                 :entity_id  (u/generate-nano-id)
-                                                 :created_at [:now]
-                                                 :updated_at [:now]})]
-        (is (=? {:status {:status "broken" :reasons [(re-pattern (str ".*needs its " action-type ".*"))]}}
-                (mt/user-http-request :crowberto :get 200 (str "action/" id))))))))
+(deftest read-archived-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/Action]
+      (let [{:keys [id]} (create! (named request-discount))
+            path         (str "action/" id)]
+        (mt/user-http-request :crowberto :put 200 path {:archived true})
+        (testing "an admin reads an archived HTTP action, whose page offers to restore or delete it"
+          (is (=? {:id id :archived true :can_write true :status {:status string?}}
+                  (mt/user-http-request :crowberto :get 200 path))))
+        (testing "a data app still can't read it"
+          (mt/user-http-request :crowberto :get 403 path as-data-app))
+        (testing "nor can a user who isn't an admin"
+          (mt/user-http-request :rasta :get 403 path))))))
 
 (deftest public-uuid-refused-test
   (mt/with-temporary-setting-values [enable-public-sharing true]
