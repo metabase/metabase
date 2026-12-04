@@ -172,7 +172,7 @@ const AGGREGATION = defineClauses(
       displayName: "Share",
       type: "aggregation",
       description: () =>
-        t`Returns the percent of rows in the data that match the condition, as a decimal: the number of matching rows divided by the total number of rows.`,
+        t`Returns the percentage of rows that match the condition, as a decimal`,
       args: () => [
         {
           name: t`condition`,
