@@ -17,6 +17,7 @@ const QUESTION_MODELS: CacheableModel[] = ["question"];
 export function MetricCachingModal({
   cardId,
   cardName,
+  targetModel = "metric",
   onClose,
 }: MetricCachingModalProps) {
   // Metric cache configs live under the `question` model on the API.
@@ -29,7 +30,7 @@ export function MetricCachingModal({
     (config) => config.model_id === cardId,
   )?.strategy;
 
-  const saveStrategy = useSaveStrategy(cardId, "metric");
+  const saveStrategy = useSaveStrategy(cardId, targetModel);
 
   const {
     confirmationModal,
@@ -66,7 +67,7 @@ export function MetricCachingModal({
       <DelayedLoadingAndErrorWrapper loading={isLoading} error={error}>
         <StrategyForm
           targetId={cardId}
-          targetModel="metric"
+          targetModel={targetModel}
           targetName={cardName}
           setIsDirty={setIsStrategyFormDirty}
           saveStrategy={handleSaveAndClose}

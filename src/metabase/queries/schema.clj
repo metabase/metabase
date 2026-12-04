@@ -246,7 +246,11 @@
                           (and (map? snapshot) (contains? snapshot :dataset))
                           (-> (dissoc :dataset)
                               (assoc :type (if (:dataset snapshot) :model :question)))))}
-   ::card.update
+   ;; A revert drops the keys that a map schema doesn't list, so the bare `:map` of `::card.update` would empty the
+   ;; analysis.
+   [:merge
+    ::card.update
+    [:map [:product_analysis {:optional true} [:maybe [:ref ::lib.schema/product-analysis]]]]]
    [:name :description :display :type :dataset_query :visualization_settings :parameters :parameter_mappings :cache_ttl
     :result_metadata :card_schema :collection_id :dashboard_id :database_id :table_id :query_type :source_card_id
     :archived :archived_directly :dataset_query_metrics_v2_migration_backup :product_analysis]])

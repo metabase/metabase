@@ -8,6 +8,7 @@ import {
   canManageSubscriptions as canManageSubscriptionsSelector,
   useUserAcknowledgement,
 } from "metabase/current-user";
+import { QuestionAlertsMenuItem } from "metabase/notifications/NotificationsActionsMenu/QuestionAlertsMenuItem";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { PLUGIN_MODERATION } from "metabase/plugins";
 import { MODAL_TYPES } from "metabase/querying/constants";
@@ -34,7 +35,6 @@ import { DatasetMetadataStrengthIndicator } from "../../../../sidebars/DatasetMa
 import { shouldShowQuestionSettingsSidebar } from "../../../../sidebars/QuestionSettingsSidebar";
 
 import QuestionActionsS from "./QuestionActions.module.css";
-import { QuestionAlertsMenuItem } from "./QuestionAlertsMenuItem";
 
 const ADD_TO_DASH_TESTID = "add-to-dashboard-button";
 const MOVE_TESTID = "move-button";
