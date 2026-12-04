@@ -82,8 +82,9 @@
       (testing strategy
         (let [[sql] (semantic.index/sql-format-quoted
                      (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
-                                                           {:search-string "pasta" :archived? false
-                                                            :vector-search-strategy strategy}))
+                                                           {:search-string "pasta"
+                                                            :archived?     false
+                                                            :vector-search {:strategy strategy}}))
               windows (re-seq #"row_number\(\) OVER \(ORDER BY (?:[^()]|\([^()]*\))*\)" sql)]
           (is (= 2 (count windows)) "one keyword window and one vector window")
           (is (every? #(str/ends-with? % ", model, model_id)") windows)))))))

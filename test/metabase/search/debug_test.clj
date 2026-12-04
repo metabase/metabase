@@ -32,7 +32,9 @@
             :context               :default
             :search-string         nil
             :models                search.config/all-models
-            :data-lens-restricted? (perms-util/data-lens-restricted?)}
+            :is-impersonated-user? (perms-util/impersonated-user?)
+            :is-sandboxed-user?    (perms-util/sandboxed-user?)
+            :is-routed-user?       (perms-util/routed-user?)}
            overrides))
    expected-model expected-id))
 

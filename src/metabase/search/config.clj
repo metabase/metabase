@@ -480,7 +480,9 @@
   [:map {:closed true}
    [:current-user-id                     pos-int?]
    [:is-superuser?                       :boolean]
-   [:data-lens-restricted?               :boolean]
+   [:is-impersonated-user?                :boolean]
+   [:is-sandboxed-user?                   :boolean]
+   [:is-routed-user?                      :boolean]
    [:archived?                           [:maybe :boolean]]
    [:models                              [:set SearchableModel]]
    [:filters                             ::filters]

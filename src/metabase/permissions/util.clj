@@ -387,8 +387,3 @@
   []
   (or (sandboxed-user?)
       (impersonated-user?)))
-
-(defn data-lens-restricted?
-  "Whether sandboxing, impersonation, or routing restricts the current user's view of warehouse data."
-  []
-  (boolean (or (sandboxed-or-impersonated-user?) (routed-user?))))

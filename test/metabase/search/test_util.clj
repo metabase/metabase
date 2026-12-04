@@ -127,8 +127,10 @@
          (request/with-current-user user-id# ~@body)
          (binding [*user-ctx* (merge {:current-user-id       user-id#
                                       :is-superuser?         true
-                                      :data-lens-restricted? false}
-                                     (select-keys raw-ctx# [:is-superuser? :data-lens-restricted?]))]
+                                      :is-impersonated-user? false
+                                      :is-sandboxed-user?    false
+                                      :is-routed-user?       false}
+                                     (select-keys raw-ctx# [:is-superuser? :is-impersonated-user? :is-sandboxed-user? :is-routed-user?]))]
            ~@body))
        (mt/with-test-user :crowberto ~@body))))
 
@@ -143,7 +145,9 @@
                         (or *user-ctx*
                             {:current-user-id       api/*current-user-id*
                              :is-superuser?         api/*is-superuser?*
-                             :data-lens-restricted? (perms-util/data-lens-restricted?)})
+                             :is-impersonated-user? (perms-util/impersonated-user?)
+                             :is-sandboxed-user?    (perms-util/sandboxed-user?)
+                             :is-routed-user?       (perms-util/routed-user?)})
                         {:archived?     false
                          :context       :default
                          :search-string search-string

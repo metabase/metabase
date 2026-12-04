@@ -199,7 +199,8 @@
         (for [[k & entry] (drop 2 SearchContext)
               :let [props (if (map? (first entry)) (first entry) {})
                     schema (last entry)
-                    required? (contains? #{:current-user-id :is-superuser? :data-lens-restricted?} k)
+                    required? (contains? #{:current-user-id    :is-superuser? :is-impersonated-user?
+                                           :is-sandboxed-user? :is-routed-user?} k)
                     schema (case k
                              :filters ::search.config/filters.input
                              :search-engine [:or :keyword :string]
@@ -212,9 +213,11 @@
 
 (mu/defn search-context :- SearchContext
   "Normalize search options, apply defaults, and restrict models to those that support the requested filters."
-  [{:keys [current-user-id data-lens-restricted? context models search-engine filters vector-search]
+  [{:keys [current-user-id is-impersonated-user? is-sandboxed-user? is-routed-user?
+           context models search-engine filters vector-search]
     :as   options} :- ::search-context.input]
-  {:pre [(pos-int? current-user-id) (boolean? data-lens-restricted?)]}
+  {:pre [(pos-int? current-user-id)
+         (every? boolean? [is-impersonated-user? is-sandboxed-user? is-routed-user?])]}
   (when (:verified filters)
     (premium-features/assert-has-feature :content-verification (deferred-tru "Content Management")))
   (let [context (some-> context search.config/normalized-context)

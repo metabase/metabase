@@ -9,7 +9,6 @@
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
-   [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -22,7 +21,9 @@
 (def ^:private params
   {:current-user-id       1
    :is-superuser?         true
-   :data-lens-restricted? false
+   :is-impersonated-user? false
+   :is-sandboxed-user?    false
+   :is-routed-user?       false
    :models                #{"card" "dashboard"}
    :search-string         "bird"})
 
@@ -33,9 +34,9 @@
                     :vector-search {:strategy :brute-force, :explain? false}))]
     (is (= {:creator-id #{1}, :id #{2}} (:filters ctx)))
     (is (= {:strategy :brute-force, :explain? false} (:vector-search ctx)))
-    (is (false? (:data-lens-restricted? ctx)))
-    (is (not-any? #(contains? ctx %) [:is-data-analyst? :is-sandboxed-user? :is-impersonated-user?
-                                      :is-routed-user? :model-ancestors? :created-by :ids]))
+    (is (= [false false false]
+           ((juxt :is-impersonated-user? :is-sandboxed-user? :is-routed-user?) ctx)))
+    (is (not-any? #(contains? ctx %) [:is-data-analyst? :model-ancestors? :created-by :ids]))
     (is (mr/validate search.config/SearchContext ctx))))
 
 (deftest empty-options-test
@@ -46,18 +47,21 @@
     (is (not (contains? ctx :vector-search)))
     (is (not (contains? ctx :search-native-query)))))
 
-(deftest lens-required-test
+(deftest restriction-flags-required-test
   (mu/disable-enforcement
-    (doseq [value [nil :missing]]
+    (doseq [flag [:is-impersonated-user? :is-sandboxed-user? :is-routed-user?]
+            value [nil :missing]]
       (is (thrown? AssertionError
                    (search.impl/search-context (if (= value :missing)
-                                                 (dissoc params :data-lens-restricted?)
-                                                 (assoc params :data-lens-restricted? value))))))))
+                                                 (dissoc params flag)
+                                                 (assoc params flag value))))))))
 
-(deftest lens-fails-closed-test
-  (is (search.permissions/data-lens-restricted? {}))
-  (is (search.permissions/data-lens-restricted? {:data-lens-restricted? true}))
-  (is (not (search.permissions/data-lens-restricted? {:data-lens-restricted? false}))))
+(deftest restriction-flags-are-preserved-test
+  (doseq [flag [:is-impersonated-user? :is-sandboxed-user? :is-routed-user?]]
+    (let [ctx (search.impl/search-context (assoc params flag true))]
+      (is (true? (get ctx flag)))
+      (is (= [flag] (filter #(true? (get ctx %))
+                            [:is-impersonated-user? :is-sandboxed-user? :is-routed-user?]))))))
 
 (defn do-with-filter-fixture!
   "Call a test runner with search options, expected hits, and matching index rows for every registered filter."

@@ -587,11 +587,13 @@
     (search.impl/search-context
      {:current-user-id       api/*current-user-id*
       :is-superuser?         api/*is-superuser?*
-      :data-lens-restricted? (perms/data-lens-restricted?)
-      :archived?            false
+      :is-impersonated-user? (perms/impersonated-user?)
+      :is-sandboxed-user?    (perms/sandboxed-user?)
+      :is-routed-user?       (perms/routed-user?)
+      :archived?             false
       :context               :default
       :search-string         search-string
-      :models               models})))
+      :models                models})))
 
 (defn search!
   "Execute a search and return the results.

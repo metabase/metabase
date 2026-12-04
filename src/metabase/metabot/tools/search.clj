@@ -437,12 +437,14 @@
         ;; never returns them, even though the search tools list them as entity types.
         collection-id   (or confined-id collection-id)
         limit           (or limit 50)
-        ;; the user's data lens, computed once for every context built below
-        lens            {:data-lens-restricted? (perms/data-lens-restricted?)}
+        ;; Reuse the same user restrictions across the per-query and fused-result contexts.
+        restrictions    {:is-impersonated-user? (perms/impersonated-user?)
+                         :is-sandboxed-user?    (perms/sandboxed-user?)
+                         :is-routed-user?       (perms/routed-user?)}
         ranked-fn       (fn [search-string search-engine]
                           (let [search-context (search/search-context
                                                 (cond-> (merge
-                                                         lens
+                                                         restrictions
                                                          {:search-string                       search-string
                                                           :models                              search-models
                                                           :filters
@@ -518,7 +520,7 @@
         ;; [offset, offset+limit) and reports `:total` as the size of the full fused set — so the
         ;; total is knowable even under multi-query fusion, and only the returned page is hydrated.
         {:keys [data total]} (search/search-results
-                              (search/search-context (merge lens
+                              (search/search-context (merge restrictions
                                                             {:search-string   nil
                                                              :models          search-models
                                                              :current-user-id api/*current-user-id*

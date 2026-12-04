@@ -59,10 +59,10 @@
           (mt/with-temporary-setting-values [semantic.settings/semantic-search-results-limit 1]
             (let [dog-id  (t2/select-one-pk :model/Card :name "Dog Training Guide")
                   bird-id (t2/select-one-pk :model/Card :name "Bird Watching Tips")
-                  context {:models                 ["card"]
-                           :archived?              false
-                           :search-string          "puppy"
-                           :vector-search-strategy :brute-force}
+                  context {:models        ["card"]
+                           :archived?     false
+                           :search-string "puppy"
+                           :vector-search {:strategy :brute-force}}
                   [first-id second-id] (sort-by str [dog-id bird-id])]
               (is (=? {:vector-rank 1, :vector-arm-rank 1, :vector-results-limit 1}
                       (:details (diagnose-row! context "card" first-id))))

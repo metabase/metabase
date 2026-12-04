@@ -284,7 +284,9 @@
                     (assoc-in options path (http-param-value path value)))))
               {:current-user-id       api/*current-user-id*
                :is-superuser?         api/*is-superuser?*
-               :data-lens-restricted? (perms/data-lens-restricted?)
+               :is-impersonated-user? (perms/impersonated-user?)
+               :is-sandboxed-user?    (perms/sandboxed-user?)
+               :is-routed-user?       (perms/routed-user?)
                :limit-int             (request/limit)
                :offset-int            (request/offset)}
               params)))

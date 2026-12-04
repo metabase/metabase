@@ -21,7 +21,7 @@
   [search-ctx {:keys [visibility] :as _spec}]
   (case visibility
     :all       true
-    :app-user  (not (search.permissions/data-lens-restricted? search-ctx))
+    :app-user  (not (search.permissions/sandboxed-impersonated-or-routed-user? search-ctx))
     :superuser (:is-superuser? search-ctx)))
 
 (defn filter-values

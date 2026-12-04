@@ -43,7 +43,9 @@
   (mt/with-current-user (mt/user->id user)
     (-> (search/search-context {:current-user-id       api/*current-user-id*
                                 :is-superuser?         api/*is-superuser?*
-                                :data-lens-restricted? false
+                                :is-impersonated-user? false
+                                :is-sandboxed-user?    false
+                                :is-routed-user?       false
                                 :models                nil
                                 :search-string         search-term})
         (assoc :search-engine :search.engine/semantic)

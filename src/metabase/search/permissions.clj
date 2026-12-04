@@ -5,10 +5,12 @@
    [metabase.search.config :as search.config :refer [SearchContext]]
    [metabase.util.malli :as mu]))
 
-(defn data-lens-restricted?
-  "Whether the context has a restricted data lens. A missing flag counts as restricted."
-  [search-ctx]
-  (not (false? (:data-lens-restricted? search-ctx))))
+(defn sandboxed-impersonated-or-routed-user?
+  "Whether sandboxing, impersonation, or routing restricts the context's data access. Missing flags count as restricted."
+  [{:keys [is-impersonated-user? is-sandboxed-user? is-routed-user?]}]
+  (not (and (false? is-impersonated-user?)
+            (false? is-sandboxed-user?)
+            (false? is-routed-user?))))
 
 (mu/defn user-info :- [:map {:closed true}
                        [:user-id pos-int?]

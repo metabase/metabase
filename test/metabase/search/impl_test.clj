@@ -46,7 +46,9 @@
   ;; break by adding an innocent-looking :default
   (let [ctx (search.impl/search-context {:current-user-id       1
                                          :is-superuser?         true
-                                         :data-lens-restricted? false
+                                         :is-impersonated-user? false
+                                         :is-sandboxed-user?    false
+                                         :is-routed-user?       false
                                          :models                nil
                                          :search-string         "x"})]
     (is (not (contains? ctx :vector-search)))))
@@ -108,7 +110,9 @@
                                         :models                search.config/all-models
                                         :current-user-id       (mt/user->id :crowberto)
                                         :is-superuser?         true
-                                        :data-lens-restricted? false
+                                        :is-impersonated-user? false
+                                        :is-sandboxed-user?    false
+                                        :is-routed-user?       false
                                         :limit-int             100})]
                               (t2/with-call-count [call-count]
                                 (let [results (search.impl/search ctx)]
@@ -183,7 +187,9 @@
                                                                   :models                search.config/all-models
                                                                   :current-user-id       (mt/user->id :crowberto)
                                                                   :is-superuser?         true
-                                                                  :data-lens-restricted? false
+                                                                  :is-impersonated-user? false
+                                                                  :is-sandboxed-user?    false
+                                                                  :is-routed-user?       false
                                                                   :filters               {:created-at created-at}}))
                                             :data
                                             (map (juxt :model :id))
@@ -269,7 +275,9 @@
                                                                   :models                search.config/all-models
                                                                   :current-user-id       (mt/user->id :crowberto)
                                                                   :is-superuser?         true
-                                                                  :data-lens-restricted? false
+                                                                  :is-impersonated-user? false
+                                                                  :is-sandboxed-user?    false
+                                                                  :is-routed-user?       false
                                                                   :filters
                                                                   {:last-edited-at last-edited-at}}))
                                             :data
@@ -322,7 +330,9 @@
                                                     :models                search.config/all-models
                                                     :current-user-id       (mt/user->id :crowberto)
                                                     :is-superuser?         true
-                                                    :data-lens-restricted? false}))
+                                                    :is-impersonated-user? false
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
                               :data
                               (map (juxt :model :id))
                               set))))
@@ -336,7 +346,9 @@
                                                     :models                search.config/all-models
                                                     :current-user-id       (mt/user->id :crowberto)
                                                     :is-superuser?         true
-                                                    :data-lens-restricted? false}))
+                                                    :is-impersonated-user? false
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
                               :data
                               (map (juxt :model :id))
                               set))))))))))))
@@ -372,7 +384,9 @@
                                                     :models                search.config/all-models
                                                     :current-user-id       (mt/user->id :crowberto)
                                                     :is-superuser?         true
-                                                    :data-lens-restricted? false}))
+                                                    :is-impersonated-user? false
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
                               :data
                               (map (juxt :model :id))
                               set)]
@@ -387,7 +401,9 @@
       (is (false? (#'search.impl/check-permissions-for-model
                    {:current-user-id       (mt/user->id :crowberto)
                     :is-superuser?         true
-                    :data-lens-restricted? false}
+                    :is-impersonated-user? false
+                    :is-sandboxed-user?    false
+                    :is-routed-user?       false}
                    {:model "indexed-entity", :id 1, :database_id (mt/id)})))
       (is (=? [{:message #"Denying an indexed entity search result that was not tagged by hydrate-checks"}]
               (messages))))))
@@ -397,7 +413,9 @@
     (mt/with-log-messages-for-level [messages [metabase.search.impl :warn]]
       (let [search-ctx {:current-user-id       (mt/user->id :crowberto)
                         :is-superuser?         true
-                        :data-lens-restricted? false}
+                        :is-impersonated-user? false
+                        :is-sandboxed-user?    false
+                        :is-routed-user?       false}
             [row]      (#'search.impl/hydrate-checks search-ctx :read [{:model "indexed-entity", :id 1, :database_id nil}])]
         (is (false? (#'search.impl/check-permissions-for-model search-ctx row)))
         (is (= [] (messages)))))))
@@ -421,7 +439,9 @@
                                                   :models                #{"card"}
                                                   :current-user-id       (mt/user->id :crowberto)
                                                   :is-superuser?         true
-                                                  :data-lens-restricted? false}))
+                                                  :is-impersonated-user? false
+                                                  :is-sandboxed-user?    false
+                                                  :is-routed-user?       false}))
                             :data
                             (map :id)
                             (filter #{main-card-id card-id})
@@ -431,7 +451,9 @@
   (doseq [allow-missing? [false true]]
     (let [ctx (search.impl/search-context {:current-user-id       1
                                            :is-superuser?         true
-                                           :data-lens-restricted? false
+                                           :is-impersonated-user? false
+                                           :is-sandboxed-user?    false
+                                           :is-routed-user?       false
                                            :models                nil
                                            :search-string         "x"
                                            :vector-search         {:allow-missing-index? allow-missing?}})]
@@ -443,7 +465,9 @@
       (testing engine
         (let [params {:current-user-id       1
                       :is-superuser?         true
-                      :data-lens-restricted? false
+                      :is-impersonated-user? false
+                      :is-sandboxed-user?    false
+                      :is-routed-user?       false
                       :models                #{"card"
                                                "collection"
                                                "dashboard"

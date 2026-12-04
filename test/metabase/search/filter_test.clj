@@ -35,13 +35,16 @@
          :enabled-transform-source-types #{"mbql"}))
 
 (defn- with-all-models-and-regular-user [search-ctx]
-  (with-all-models (assoc search-ctx :data-lens-restricted? false)))
+  (with-all-models (assoc search-ctx
+                          :is-impersonated-user? false
+                          :is-sandboxed-user?    false
+                          :is-routed-user?       false)))
 
 (defn- with-all-models-and-sandboxed-user [search-ctx]
-  (with-all-models (assoc search-ctx :data-lens-restricted? true)))
+  (assoc (with-all-models-and-regular-user search-ctx) :is-sandboxed-user? true))
 
 (defn- with-all-models-and-routed-user [search-ctx]
-  (with-all-models (assoc search-ctx :data-lens-restricted? true)))
+  (assoc (with-all-models-and-regular-user search-ctx) :is-routed-user? true))
 
 (defn- with-all-models-and-superuser [search-ctx]
   (-> search-ctx
