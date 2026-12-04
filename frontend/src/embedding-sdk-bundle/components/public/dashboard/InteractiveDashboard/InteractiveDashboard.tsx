@@ -4,7 +4,10 @@ import { useTrackSdkComponentMount } from "embedding-sdk-bundle/analytics/compon
 import { withPublicComponentWrapper } from "embedding-sdk-bundle/components/private/PublicComponentWrapper";
 import { SdkInternalNavigationProvider } from "embedding-sdk-bundle/components/private/SdkInternalNavigation/SdkInternalNavigationProvider";
 import { useSdkInternalNavigation } from "embedding-sdk-bundle/components/private/SdkInternalNavigation/context";
-import { createEmbeddingSdkMode } from "embedding-sdk-bundle/lib/modes/EmbeddingSdkMode";
+import {
+  createEmbeddingSdkMode,
+  createEmbeddingSdkProductAnalysisMode,
+} from "embedding-sdk-bundle/lib/modes/EmbeddingSdkMode";
 import { getEmbeddingMode } from "embedding-sdk-bundle/lib/modes/getEmbeddingMode";
 import { useSdkSelector } from "embedding-sdk-bundle/store";
 import { getPlugins } from "embedding-sdk-bundle/store/selectors";
@@ -60,6 +63,9 @@ export const InteractiveDashboardContent = (
     () =>
       getEmbeddingMode({
         queryMode: createEmbeddingSdkMode({ pushNavigation }),
+        productAnalysisQueryMode: createEmbeddingSdkProductAnalysisMode({
+          pushNavigation,
+        }),
         // Unjustified type cast. FIXME
         plugins: plugins as InternalMetabasePluginsConfig,
       }),
