@@ -24,21 +24,21 @@ This page is the reference for data apps. To set up your tools and build your fi
 - An AI coding agent, like Claude Code or Codex.
 - The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.10 or later. To update the CLI, run `mb upgrade`.
 - Node.js 22.12 or later on your computer.
-- A Git repository that your Metabases connect to with [Remote sync](../data-modeling/semantic-layer/remote-sync.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
+- A Git repository that your Metabases connect to with [Git integration](../data-modeling/semantic-layer/git-integration.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
 - A Metabase where your agent builds each app. See [Choose where to build apps](#choose-where-to-build-apps).
-- A [semantic layer](../data-modeling/semantic-layer/library.md) with the [published tables](../data-modeling/semantic-layer/published-tables.md) and metrics that your apps read. Your agent can publish tables and create metrics on a Metabase in Read-write mode while it builds an app. See [Publish tables to your semantic layer](#publish-tables-to-your-semantic-layer).
+- A [semantic layer](../data-modeling/semantic-layer/library.md) with the [published tables](../data-modeling/semantic-layer/published-tables.md) and metrics that your apps read. Your agent can publish tables and create metrics on a Metabase that uses git-backed version control while it builds an app. See [Publish tables to your semantic layer](#publish-tables-to-your-semantic-layer).
 - If your apps write data, a PostgreSQL or MySQL database with [data actions turned on](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database). Only these databases support actions. An app that only shows data can read from any database that Metabase connects to.
 
 ## Choose where to build apps
 
 Your agent builds and ships each app from a Metabase that it logs in to. You can set this up in two ways:
 
-- **A development Metabase and a production Metabase (recommended).** Set up two Metabases: one for trying things out, and one for the content that people rely on. Your agent builds each app on the development Metabase, where it can also publish tables and create metrics for the app. You review the app before it reaches production. To set this up, connect both Metabases to the same Git repository with [Remote sync](../data-modeling/semantic-layer/remote-sync.md): your development Metabase in Read-write mode, and your production Metabase in Read-only mode.
+- **A development Metabase and a production Metabase (recommended).** Set up two Metabases: one for trying things out, and one for the content that people rely on. Your agent builds each app on the development Metabase, where it can also publish tables and create metrics for the app. You review the app before it reaches production. To set this up, connect both Metabases to the same Git repository with [Git integration](../data-modeling/semantic-layer/git-integration.md): your development Metabase with git-backed version control, and your production Metabase with Publish from Git.
 - **Only your production Metabase.** This setup has fewer steps, but each change that your agent ships goes to production without review. [Getting started with data apps](./getting-started.md) uses this setup.
 
 The rest of this page uses a development Metabase and a production Metabase. Here's how an app gets from your agent to the people who open it:
 
-![A flow diagram of the development to production workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through a development Metabase. The agent also pushes the app to a Git repository. If the development Metabase has changes to tables or metrics, it pushes those changes to the repository too. First, the development Metabase, in Read-write mode, pulls the app's branch, and you check the app. Then you merge the branch, and a production Metabase, in Read-only mode, pulls the app. You set permissions on the production Metabase, and people open the app.](./images/data-app-flow.png)
+![A flow diagram of the development to production workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through a development Metabase. The agent also pushes the app to a Git repository. If the development Metabase has changes to tables or metrics, it pushes those changes to the repository too. First, the development Metabase, using git-backed version control, pulls the app's branch, and you check the app. Then you merge the branch, and a production Metabase, publishing from Git, pulls the app. You set permissions on the production Metabase, and people open the app.](./images/data-app-flow.png)
 
 To see how this works with only one Metabase, check out the [single Metabase workflow](./getting-started.md).
 
@@ -49,8 +49,8 @@ Your agent builds your app on the tables that are [published](../data-modeling/s
 If your app needs a table that isn't published, your agent stops and tells you what's missing. How you publish depends on how your Metabase syncs with your Git repository:
 
 - **No repository yet.** Ideally, publish your tables now, before you connect a repository. You can [publish the tables yourself](../data-modeling/semantic-layer/published-tables.md#publish-a-table-from-the-semantic-layer). Or start your agent in any folder, and ask it to create your semantic layer and publish the tables that your app needs.
-- **Read-write mode** (Metabase can also write to the repository). Publish the tables yourself, or ask your agent to publish them. Your agent pushes the tables to the repository when it [ships the app](#ship-the-app-to-your-development-metabase).
-- **Read-only mode** (Metabase only reads from the repository). You can't change your semantic layer in Metabase directly. You (or your agent) can only change the semantic layer via Remote sync.
+- **Git-backed version control** (Metabase can also write to the repository). Publish the tables yourself, or ask your agent to publish them. Your agent pushes the tables to the repository when it [ships the app](#ship-the-app-to-your-development-metabase).
+- **Publish from Git** (Metabase only reads from the repository). You can't change your semantic layer in Metabase directly. You (or your agent) can only change the semantic layer via Git integration.
 
 ## What a data app can read and write
 
@@ -87,7 +87,7 @@ The app's collection changes only when Metabase pulls it from your repository. Y
 For every step, from installing your tools to opening the app, check out [Getting started with data apps](./getting-started.md). That guide builds on one Metabase. With a development Metabase, do these things differently:
 
 - **Log the CLI in to your development Metabase**, not your production Metabase.
-- **Build each app on its own branch.** Ask your agent to create the branch on your development Metabase and in your clone, or [create a branch](../data-modeling/semantic-layer/remote-sync.md#creating-a-branch) on your development Metabase and switch your clone to it. If you build on the branch that your production Metabase pulls from (by default, your main branch), the app goes to production without review.
+- **Build each app on its own branch.** Ask your agent to create the branch on your development Metabase and in your clone, or [create a worktree](../data-modeling/semantic-layer/git-integration.md#create-a-worktree) for a new branch on your development Metabase and switch your clone to that branch. If you build on the branch that your production Metabase pulls from (by default, your main branch), the app goes to production without review.
 
 The agent stops if the directory isn't a clone of the repository that your development Metabase syncs with, or if the clone isn't on the branch that your development Metabase tracks. See [what syncs with a data app](#what-syncs-with-a-data-app).
 
@@ -130,9 +130,9 @@ Ship the app to my development Metabase.
 
 The agent does these steps for you, for a new app and for each change to an app:
 
-1. If your development Metabase has changes to synced content that the app reads, like a table that your agent just published, [push your changes](../data-modeling/semantic-layer/remote-sync.md#pushing-changes-to-git) to the app's branch. Then pull the branch in your local clone.
+1. If your development Metabase has changes to synced content that the app reads, like a table that your agent just published, [push your changes](../data-modeling/semantic-layer/git-integration.md#pushing-changes-to-git) to the app's branch. Then pull the branch in your local clone.
 2. Commit the app's directory, `data_apps/<slug>/`, and the `collections/data_apps/` directory, which holds the app's collection, together, and push the branch.
-3. On your development Metabase, [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git).
+3. On your development Metabase, [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git).
 
 Then check the app at `/apps/<slug>` on your development Metabase.
 
@@ -140,13 +140,13 @@ Then check the app at `/apps/<slug>` on your development Metabase.
 
 After you check the app on your development Metabase, do these steps yourself:
 
-1. Merge your branch into the branch that your production Metabase pulls from, for example with a [pull request](../data-modeling/semantic-layer/remote-sync.md#step-4-create-a-pull-request).
-2. On your production Metabase (in Read-only mode), [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git). If your production Metabase uses [auto-sync](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-automatically), it pulls the changes on its own within five minutes.
+1. Merge your branch into the branch that your production Metabase pulls from, for example with a [pull request](../data-modeling/semantic-layer/git-integration.md#step-4-create-a-pull-request).
+2. On your production Metabase, [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). If [automatic pulls](../data-modeling/semantic-layer/git-integration.md#pulling-changes-automatically) are on, your production Metabase pulls the changes on its own within five minutes.
 3. The first time that you move an app to production, [add the groups](./manage.md#choose-who-can-open-an-app) that can open the app on your production Metabase. Then check the **Data access** column on the app's **Permissions** tab. If it says **Missing N tables**, [give the group access to those tables](./manage.md#check-that-groups-can-see-the-apps-data).
 
 Metabase doesn't sync an app's group access or its [status](./manage.md#make-an-app-live-or-a-draft) (live or draft), so each Metabase keeps its own. The first pull creates the app on your production Metabase as live, and only admins can open it until you add groups there. Later pulls keep the app's status on production, so you can make the app a draft on production without changing it on development.
 
-Your production Metabase also needs the tables and metrics that the app reads. They go to production with the app when you pull in the changes from the repo via Remote sync. If your app uses actions, you must [turn on data actions](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database) on the production databases that the app writes to.
+Your production Metabase also needs the tables and metrics that the app reads. They go to production with the app when you pull in the changes from the repo via Git integration. If your app uses actions, you must [turn on data actions](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database) on the production databases that the app writes to.
 
 ## What syncs with a data app
 
@@ -171,7 +171,7 @@ Then [move the app to production](#move-the-app-to-production).
 
 To set up the branch yourself before you start your agent:
 
-1. On your development Metabase, [switch to the branch](../data-modeling/semantic-layer/remote-sync.md#switching-branches) that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git). Then [create a branch](../data-modeling/semantic-layer/remote-sync.md#creating-a-branch) for the change.
+1. On your development Metabase, [check out the main branch](../data-modeling/semantic-layer/git-integration.md#switch-worktrees), and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). Then [create a worktree](../data-modeling/semantic-layer/git-integration.md#create-a-worktree) for the change.
 2. In your local clone of your Git repository, pull the latest changes, and switch to the new branch.
 
 Your repository keeps each version of the app, with the bundle and the source code that it was built from. To go back to an earlier version, revert the change in your repository, merge the revert, and pull the changes into your Metabases. If two people change the same app on different branches, the app's bundle and collection conflict when you merge the second branch. Merge the source code, and ask your agent to generate the collection and build the app again.

@@ -24,7 +24,7 @@ To see all segments on a table, select the table in **Data Studio > Connected da
 
 ## Create segments
 
-> If your instance is in read-only [remote sync](./remote-sync.md) mode, you will not be able to create segments on tables published in the Library while in read-only mode.
+> If your Metabase [publishes from Git](./git-integration.md), you can't create segments on tables published in the Library.
 
 Segments are created in [Data Studio](../data-studio.md).
 
@@ -73,7 +73,7 @@ To **use** a segment, people need to:
 
 ## Only segments on published tables are synced to Git
 
-When using [Remote Sync](./remote-sync.md):
+When using [Git integration](./git-integration.md):
 
 - Segments on tables that are _not_ published to the [Library](./library.md) are _not_ synced;
 - Segments on published tables sync with the Library.

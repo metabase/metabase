@@ -19,7 +19,7 @@ The basic workflow:
 - You can preview the app on your machine.
 - When you're happy with it, your agent saves the app to a Git repository, and your Metabase gets the app from that repository. A Git repository stores your app's code, and keeps each version of it.
 
-![A flow diagram of the single Metabase workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through your production Metabase. The agent also pushes the app to a Git repository. Your production Metabase, in Read-only mode, pulls the app from the repository. You set permissions on your production Metabase, and people open the app.](./images/data-app-flow-one-metabase.png)
+![A flow diagram of the single Metabase workflow for a data app. An AI coding agent starts a local app preview, which reads and writes data through your production Metabase. The agent also pushes the app to a Git repository. Your production Metabase, publishing from Git, pulls the app from the repository. You set permissions on your production Metabase, and people open the app.](./images/data-app-flow-one-metabase.png)
 
 This guide uses a single Metabase. To review each app before it reaches production, check out the [development to production workflow](./build.md#choose-where-to-build-apps).
 
@@ -77,7 +77,7 @@ If you can't add the skill to your agent, tell your agent to run `mb skills get 
 
 Your agent builds your app on the tables that are [published](../data-modeling/semantic-layer/published-tables.md) to your semantic layer. The [semantic layer](../data-modeling/semantic-layer/library.md) is your set of curated tables and metrics: the data that you've checked, and that people and AI should use. Building on it means your app shows the same vetted numbers as the rest of your Metabase. So publish trusted tables that are ready for analysis.
 
-Your agent can create your semantic layer and publish tables for you, but only if you ask. To see how publishing works in each Remote sync mode, check out [Publish tables to your semantic layer](./build.md#publish-tables-to-your-semantic-layer).
+Your agent can create your semantic layer and publish tables for you, but only if you ask. To see how publishing works in each Git integration mode, check out [Publish tables to your semantic layer](./build.md#publish-tables-to-your-semantic-layer).
 
 You can also create your semantic layer and add tables manually:
 
@@ -90,26 +90,26 @@ You can also create your semantic layer and add tables manually:
 
 Skip this step if your Metabase already syncs with a Git repository.
 
-Your Metabase connects to a repository with a feature called [Remote sync](../data-modeling/semantic-layer/remote-sync.md), which has two modes:
+Your Metabase connects to a repository with a feature called [Git integration](../data-modeling/semantic-layer/git-integration.md), which has two modes:
 
-- **Read-only**: Metabase only reads from the repository. You and your agent can't change the semantic layer in Metabase. Changes come only from the repository. Use this mode for a production Metabase that people rely on.
-- **Read-write**: Metabase can also write to the repository, and you and your agent can change the semantic layer in Metabase. Use this mode if you're only trying out data apps.
+- **Publish from Git**: Metabase only reads from the repository. You and your agent can't change the semantic layer in Metabase. Changes come only from the repository. Use this mode for a production Metabase that people rely on.
+- **Use git-backed version control**: Metabase can also write to the repository, and you and your agent can change the semantic layer in Metabase. Use this mode if you're only trying out data apps.
 
 Choose a mode now, because each mode needs a different access token.
 
-1. Create a new repository on GitHub, GitLab, or Bitbucket, and initialize it with a README file. See [Set up a repository](../data-modeling/semantic-layer/remote-sync.md#1-set-up-a-repository-to-store-your-content).
-2. Create an access token for the repository. For Read-only mode, see [Create a token for your production Metabase](../data-modeling/semantic-layer/remote-sync.md#5-create-a-token-for-your-production-metabase). For Read-write mode, see [Create a token for your development Metabase](../data-modeling/semantic-layer/remote-sync.md#2-create-a-token-for-your-development-metabase).
-3. On your Metabase, go to **Admin** > **Settings** > **Remote sync**.
-4. In **Repository URL**, enter the repository's URL, for example `https://github.com/your-org/your-repo`.
-5. Select the mode that you chose.
-6. In **Access Token**, paste the token.
-7. Click **Set up remote sync**.
+1. Create a new repository on GitHub, GitLab, or Bitbucket, and initialize it with a README file. See [Set up a repository](../data-modeling/semantic-layer/git-integration.md#1-set-up-a-repository-to-store-your-content).
+2. Create an access token for the repository. For Publish from Git, see [Create a token for your production Metabase](../data-modeling/semantic-layer/git-integration.md#5-create-a-token-for-your-production-metabase). For git-backed version control, see [Create a token for your development Metabase](../data-modeling/semantic-layer/git-integration.md#2-create-a-token-for-your-development-metabase).
+3. On your Metabase, go to **Admin** > **Settings** > **Git integration**.
+4. Under **How do you want to sync with git?**, select the mode that you chose.
+5. In **Repository URL**, enter the repository's URL, for example `https://github.com/your-org/your-repo`.
+6. In **Access token**, paste the token.
+7. Click **Set up git integration**.
 
 Metabase pulls from the repository's default branch, usually `main`.
 
 **Anyone who can push to the repository can change the content in your Metabase, so give write access only to people that you trust as admins.**
 
-The rest of this guide assumes that your Metabase is in Read-only mode.
+The rest of this guide assumes that your Metabase publishes from Git.
 
 ### 6. Clone the repository
 
@@ -120,7 +120,7 @@ git clone https://github.com/your-org/your-repo
 cd your-repo
 ```
 
-Your agent works in this folder, on the branch that your production Metabase pulls from. To find that branch, go to **Admin** > **Settings** > **Remote sync** on your production Metabase, and look at **Sync branch**. It's probably `main` or `master`.
+Your agent works in this folder, on the branch that your production Metabase pulls from. To find that branch, go to **Admin** > **Settings** > **Git integration** on your production Metabase, expand **Advanced**, and look at **Branch**. It's probably `main` or `master`.
 
 ## Build the app
 
@@ -176,7 +176,7 @@ git commit -m "Add the <slug> data app"
 git push
 ```
 
-Then, on your production Metabase, [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git).
+Then, on your production Metabase, [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git).
 
 Open the app at `/apps/<slug>` on your production Metabase, for example `https://metabase.example.com/apps/orders-overview`.
 

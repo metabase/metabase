@@ -100,10 +100,10 @@ On a test's **Overview** tab, you'll see the status of the last run and the test
 
 You can have CI run your transform tests before changes reach production. For example, a GitHub Action can start a temporary Metabase instance in Docker, import the content from the pull request's commit, and use the Metabase CLI to run every test.
 
-If you use [Remote Sync](../semantic-layer/remote-sync.md), your transform tests are exported to your Git repository along with the transforms they test, so CI can import and run them.
+If you use [Git integration](../semantic-layer/git-integration.md), your transform tests are exported to your Git repository along with the transforms they test, so CI can import and run them.
 
 ## Further reading
 
 - [Transforms overview](transforms-overview.md)
 - [Transform inspector](inspector.md)
-- [Remote Sync](../semantic-layer/remote-sync.md)
+- [Git integration](../semantic-layer/git-integration.md)

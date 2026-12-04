@@ -1,6 +1,6 @@
 ---
 title: Agent-driven development
-summary: "Use a coding agent and the Metabase CLI to create Metabase content, then version that content as YAML files with Remote Sync."
+summary: "Use a coding agent and the Metabase CLI to create Metabase content, then version that content as YAML files with Git integration."
 redirect_from:
   - /docs/latest/ai/file-based-development
 ---
@@ -11,7 +11,7 @@ redirect_from:
 
 Now that we have actual genies, you can just ask the genies to create the content for you (call it "lamp-rubbing development").
 
-Give an agent the [Metabase CLI](../installation-and-operation/metabase-cli.md), and it can create content for you. But since LLMs can be unpredictable, we recommend developing content in a dev instance of Metabase, then using [Remote Sync](../data-modeling/semantic-layer/remote-sync.md) to get your changes into production.
+Give an agent the [Metabase CLI](../installation-and-operation/metabase-cli.md), and it can create content for you. But since LLMs can be unpredictable, we recommend developing content in a dev instance of Metabase, then using [Git integration](../data-modeling/semantic-layer/git-integration.md) to get your changes into production.
 
 With this set up, a typical workflow using an agent with a development instance of Metabase would be:
 
@@ -19,10 +19,10 @@ With this set up, a typical workflow using an agent with a development instance 
 2. Agent creates questions and a dashboard.
 3. View the dashboard in your dev instance.
 4. Iterate either in your Metabase or via the agent until you're happy with the dashboard.
-5. Use Remote Sync to push your changes to a repo.
+5. Use Git integration to push your changes to a repo.
 6. Create a PR.
 7. Merge the changes.
-8. Once merged, your production Metabase pulls in the changes via Remote Sync.
+8. Once merged, your production Metabase pulls in the changes via Git integration.
 
 ## The agent-driven development toolkit
 
@@ -31,7 +31,7 @@ To develop your Metabase content with an agent, we've put together a set of tool
 - A Metabase instance to use for development.
 - [**Metabase CLI**](../installation-and-operation/metabase-cli.md): a command-line client (`mb`) your agent uses to create content directly in your Metabase. Use the CLI with the [`/metabase-cli` skill](https://github.com/metabase/agent-skills/tree/main/skills/metabase-cli).
 - [**Metabase Representation Format**](https://github.com/metabase/representations): the YAML schema and spec for every Metabase entity (questions, dashboards, collections, transforms, and so on). This is the format your content takes once you version it as files.
-- [**Remote Sync**](../data-modeling/semantic-layer/remote-sync.md): push content from a Read-write Metabase into a git repo, and pull it into a Read-only Metabase in production.
+- [**Git integration**](../data-modeling/semantic-layer/git-integration.md): push content from a development Metabase into a git repo, and pull it into a production Metabase that publishes from Git.
 
 ## Initial setup
 
@@ -48,7 +48,7 @@ Once you have these set up, you can step through the example workflow.
 
 1. Set up a Metabase instance to check your work before pushing changes to production. This Metabase should connect to the same data warehouse(s) your production Metabase connects to. A [config file](../configuring-metabase/config-file.md) will come in handy here.
 
-2. Make sure the agent can log in as an admin, so it can create content and work with Remote Sync. The CLI can sign in through your browser with an admin account. If you'll run the CLI from a script, create an [API key](../people-and-groups/api-keys.md#create-an-api-key) in this development Metabase and assign it to the Admin group.
+2. Make sure the agent can log in as an admin, so it can create content and work with Git integration. The CLI can sign in through your browser with an admin account. If you'll run the CLI from a script, create an [API key](../people-and-groups/api-keys.md#create-an-api-key) in this development Metabase and assign it to the Admin group.
 
 3. We also recommend turning off the sample content and usage analytics, so they don't pollute the data model. If you're using a [docker compose file](../installation-and-operation/running-metabase-on-docker.md), add these [environment variables](../configuring-metabase/environment-variables.md):
 
@@ -59,7 +59,7 @@ MB_INSTALL_ANALYTICS_DATABASE: "false"
 
 ### Set up a repository to version your YAML files
 
-Create a new git repository for your Metabase content. You'll point Remote Sync at this repo when you configure it, and clone the repo locally to review changes and open pull requests.
+Create a new git repository for your Metabase content. You'll point Git integration at this repo when you configure it, and clone the repo locally to review changes and open pull requests.
 
 ### Install and authenticate the Metabase CLI
 
@@ -105,19 +105,19 @@ The agent writes the CLI commands and creates the questions and dashboard for yo
 
 ## Example workflow
 
-### 1. Configure Remote Sync on both Metabase instances
+### 1. Configure Git integration on both Metabase instances
 
-In your development Metabase, configure [Remote Sync in Read-write mode](../data-modeling/semantic-layer/remote-sync.md#setting-up-remote-sync) pointed at your repo.
+In your development Metabase, configure [Git integration with git-backed version control](../data-modeling/semantic-layer/git-integration.md#setting-up-git-integration) pointed at your repo.
 
-Set up Remote Sync in your production Metabase in Read-only mode pointed at the same repo.
+Set up Git integration in your production Metabase with **Publish from Git**, pointed at the same repo.
 
-### 2. Create a branch from the Metabase UI
+### 2. Create a worktree from the Metabase UI
 
-In your development Metabase, [create a new branch](../data-modeling/semantic-layer/remote-sync.md#creating-a-branch) for your work, like `feature/support-dashboard`. Metabase switches to the new branch. Your local Git checkout doesn't change which branch Metabase pushes to and pulls from.
+In your development Metabase, [create a worktree](../data-modeling/semantic-layer/git-integration.md#create-a-worktree) for a new branch, like `feature/support-dashboard`. Metabase checks out the worktree for you. Your local Git checkout doesn't change which branch Metabase pushes to and pulls from.
 
 ### 3. Ask the agent to create content
 
-Run the `/metabase-cli` skill and prompt the agent to build your questions and dashboards in a [synced collection](../data-modeling/semantic-layer/remote-sync.md#syncing-other-collections). The agent creates the content directly in your development Metabase.
+Run the `/metabase-cli` skill and prompt the agent to build your questions and dashboards in a [synced collection](../data-modeling/semantic-layer/git-integration.md#syncing-other-collections). The agent creates the content directly in your development Metabase.
 
 ### 4. Verify the content in your development Metabase
 
@@ -125,15 +125,15 @@ Open your development Metabase and confirm the dashboard renders correctly and t
 
 ### 5. If you make any changes in your Metabase, push the new content to the branch
 
-To commit the work, [push the change from your Metabase](../data-modeling/semantic-layer/remote-sync.md#committing-and-pushing-your-changes). If you don't push your changes from your Metabase to your repo, you could lose work the next time you pull changes into that Metabase.
+To commit the work, [push the change from your Metabase](../data-modeling/semantic-layer/git-integration.md#committing-and-pushing-your-changes). If you don't push your changes from your Metabase to your repo, you could lose work the next time you pull changes into that Metabase.
 
 ### 6. Open a pull request
 
-Open a pull request so your team can review the YAML diff. They can also use Remote Sync to pull the branch into a development Metabase and see the changes live.
+Open a pull request so your team can review the YAML diff. They can also use Git integration to pull the branch into a development Metabase and see the changes live.
 
 ### 7. Merge the PR so production picks up the changes
 
-If you've enabled [auto-sync](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-automatically), your production Metabase (in Read-only mode) will pull the new main branch automatically on its next interval.
+If [automatic pulls](../data-modeling/semantic-layer/git-integration.md#pulling-changes-automatically) are on, your production Metabase pulls the new main branch automatically on its next interval.
 
 ## Undoing the agent's changes
 
@@ -144,9 +144,9 @@ Since the agent uses the CLI to create content directly in Metabase, to undo cha
 
 ## Further reading
 
-- [Remote Sync](../data-modeling/semantic-layer/remote-sync.md)
+- [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Metabase CLI](../installation-and-operation/metabase-cli.md)
-- [Data apps](../data-apps/start.md): custom apps that your agent builds on your semantic layer, and ships with Remote Sync.
+- [Data apps](../data-apps/start.md): custom apps that your agent builds on your semantic layer, and ships with Git integration.
 - [Metabase Representation Format](https://github.com/metabase/representations)
 - [Agent skills](https://github.com/metabase/agent-skills)
 - [MCP server](./mcp.md): for agents that need live metadata lookups outside the agent-driven workflow.

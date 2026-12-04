@@ -17,7 +17,7 @@ You can define measures on any table. Measures on [published tables](published-t
 
 ## Create measures
 
-> If your instance is in read-only [remote sync](./remote-sync.md) mode, you will not be able to create measures on tables published in the Library while in read-only mode.
+> If your Metabase [publishes from Git](./git-integration.md), you can't create measures on tables published in the Library.
 
 Measures are created in [Data Studio](../data-studio.md).
 
@@ -84,7 +84,7 @@ To **use** a measure, people need to:
 
 ## Only measures on published tables are synced to Git
 
-When using [Remote Sync](./remote-sync.md):
+When using [Git integration](./git-integration.md):
 
 - Measures on tables that are _not_ published to the [Library](./library.md) are _not_ synced;
 - Measures on published tables sync with the Library.
