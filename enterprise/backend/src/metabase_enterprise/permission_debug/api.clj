@@ -105,8 +105,8 @@
   that its rules read, through the group's stand-in user: the last preview of a group to start sets the values of
   every open preview of it. Returns the preview's `id`, its `token` and when it expires. The token is shown only here:
   send it as the `X-Metabase-Preview-Token` header, and every request that carries it runs as that person. A preview
-  lasts 10 minutes, is never renewed, and ends with the admin's session. It records one Activity log row: the admin,
-  and the person or group previewed."
+  lasts 10 minutes, is never renewed, and ends with the admin's session. When the Activity log is enabled, it records
+  one row: the admin, and the person or group previewed."
   [_route-params
    _query-params
    {:keys [user_id group_id attributes] :as body} :- [:map {:closed true}
