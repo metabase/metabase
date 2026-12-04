@@ -1,4 +1,4 @@
-import fetchMock from "fetch-mock";
+import fetchMock, { type CallLog } from "fetch-mock";
 
 import type {
   Card,
@@ -29,8 +29,12 @@ export function setupCardEndpoints(card: Card) {
     },
     { name: `card-${card.id}-put` },
   );
-  fetchMock.get(`path:/api/card/${card.id}/series`, [], {
-    name: `card-${card.id}-series`,
+  setupCardSeriesEndpoint(card.id);
+}
+
+export function setupCardSeriesEndpoint(cardId: CardId, series: Card[] = []) {
+  fetchMock.get(`path:/api/card/${cardId}/series`, series, {
+    name: `card-${cardId}-series`,
   });
 }
 
@@ -106,6 +110,106 @@ export function setupCardCreateEndpoint() {
     },
     { name: "card-create" },
   );
+}
+
+type CardStoreOpts = {
+  cards?: Card[];
+  /**
+   * The id of the card that POST /api/card creates. Without it, the store does
+   * not answer POST /api/card.
+   */
+  createdCardId?: CardId;
+  /**
+   * Builds the created card from the request body, or returns `undefined` to
+   * reject the request with a 400.
+   */
+  buildCreatedCard?: (body: object) => Card | undefined;
+};
+
+/**
+ * Serves cards from a store that the write handlers change, the way the
+ * backend stores a write: PUT merges the request body into the card, and
+ * POST stores the card it creates. A card that is not in the store gets a 404.
+ *
+ * Register it before `setupCardEndpoints` and `setupCardCreateEndpoint`:
+ * fetch-mock answers with the first route that matches.
+ */
+export function setupCardStoreEndpoints({
+  cards: initialCards = [],
+  createdCardId,
+  buildCreatedCard = (body) =>
+    createMockCard(Object.assign({}, body, { id: createdCardId })),
+}: CardStoreOpts) {
+  const cards = new Map(initialCards.map((card) => [card.id, card]));
+  const cardIds = [
+    ...cards.keys(),
+    ...(createdCardId != null ? [createdCardId] : []),
+  ];
+  const getRouteName = (cardId: CardId) => `card-store-${cardId}-put`;
+  const createRouteName = `card-store-create-${createdCardId}`;
+  const notFound = { status: 404, body: {} };
+
+  cardIds.forEach((cardId) => {
+    fetchMock.get(
+      `path:/api/card/${cardId}`,
+      () => cards.get(cardId) ?? notFound,
+      { name: `card-store-${cardId}-get` },
+    );
+    fetchMock.put(
+      `path:/api/card/${cardId}`,
+      (call) => {
+        const storedCard = cards.get(cardId);
+        if (storedCard == null) {
+          return notFound;
+        }
+        const updatedCard = Object.assign(
+          {},
+          storedCard,
+          parseObjectBody(call),
+        );
+        cards.set(cardId, updatedCard);
+        return updatedCard;
+      },
+      { name: getRouteName(cardId) },
+    );
+  });
+
+  if (createdCardId != null) {
+    fetchMock.post(
+      "path:/api/card",
+      (call) => {
+        const createdCard = buildCreatedCard(parseObjectBody(call));
+        if (createdCard == null) {
+          return { status: 400, body: {} };
+        }
+        cards.set(createdCardId, createdCard);
+        return createdCard;
+      },
+      { name: createRouteName },
+    );
+  }
+
+  const updateRouteNames = new Set(cardIds.map(getRouteName));
+
+  return {
+    /** The PUT requests for the stored cards, in the order they arrived. */
+    getUpdateRequests: () =>
+      fetchMock.callHistory
+        .calls()
+        .filter((call) => updateRouteNames.has(call.route?.config.name ?? ""))
+        .map((call) => ({
+          url: new URL(call.url).pathname,
+          body: parseObjectBody(call),
+        })),
+    /** The POST bodies, in the order they arrived. */
+    getCreateRequests: () =>
+      fetchMock.callHistory.calls(createRouteName).map(parseObjectBody),
+  };
+}
+
+function parseObjectBody(call: CallLog): object {
+  const body: unknown = JSON.parse(String(call.options.body));
+  return typeof body === "object" && body != null ? body : {};
 }
 
 export function setupUnauthorizedCardEndpoints(card: Card) {

@@ -94,6 +94,33 @@ export function setupUserAcknowledgementEndpoints({
   });
 }
 
+/**
+ * Serves the acknowledgement from a store that the PUT handler changes, so a
+ * later GET returns what the app stored.
+ */
+export function setupUserAcknowledgementStoreEndpoints({
+  key,
+  value,
+}: {
+  key: string;
+  value: boolean;
+}) {
+  const url = `path:/api/user-key-value/namespace/user_acknowledgement/key/${key}`;
+  let storedValue: unknown = value;
+  fetchMock.get(url, () => jsonResponse(storedValue));
+  fetchMock.put(url, (call) => {
+    storedValue = JSON.parse(String(call.options.body)) ?? storedValue;
+    return jsonResponse(storedValue);
+  });
+}
+
+function jsonResponse(value: unknown) {
+  return new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 export function setupLastDownloadFormatEndpoints({
   last_download_format = "csv" as const,
   last_table_download_format = "csv" as const,
