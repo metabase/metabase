@@ -129,7 +129,7 @@ interop, the file gets the line, itself inside a reader conditional:
 ... (u.date/parse "2024-01-01") ...
 ```
 
-Only `(:import java.time.X)` when interop with a Java method genuinely needs the class.
+Only `(:import (java.time X))` when interop with a Java method genuinely needs the class.
 
 **A branch that yields `nil` is a `when` or `when-not`, not an `if` with a `nil` arm:**
 
