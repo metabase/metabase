@@ -243,7 +243,7 @@
              {:id "ids" :type :number/= :isMultiSelect true}
              {:id "kinds" :type :string/= :isMultiSelect true
               :values_source_type :static-list :values_source_config {:values ["a" "b"]}}]
-            (actions.http/computed-parameters
+            (http-actions.impl/computed-parameters
              {:parameters [{:slug "tags" :type "list" :items {:type "string"}}
                            {:slug "ids" :type "list" :items {:type "integer"}}
                            {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b"]}}]})))))

@@ -421,7 +421,7 @@
                 :response    {}}]})
 
 (deftest list-narrowing-test
-  (is (nil? (actions.http/provider-errors tagged)))
+  (is (nil? (http-actions.impl/provider-errors tagged)))
   (with-redefs [providers/extra-providers [tagged]]
     (testing "overrides that narrow are accepted, and merge into the template's items"
       (let [action (template-action "tagged/add_tags"
@@ -433,7 +433,7 @@
                               {:slug "nums"}
                               {:slug "kinds"}
                               {:slug "plain"}]}
-                (actions.http/resolve-definition (update (assoc action :id 1) :type keyword))))))
+                (http-actions.impl/resolve-definition (update (assoc action :id 1) :type keyword))))))
     (testing "each override that loosens or doesn't fit is refused with its message"
       (are [message parameter override]
            (= message (get-in (create! (template-action "tagged/add_tags" {:parameters {parameter override}}) 400)
