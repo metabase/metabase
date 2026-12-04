@@ -481,6 +481,25 @@ describe("LibraryPage sections", () => {
     expect(router?.location.pathname).toBe(Urls.dataStudioTable(10));
   });
 
+  it("navigates once when a table name link is clicked", async () => {
+    const { router } = setupSections({
+      dataItems: [createSectionTable(10, "Orders")],
+    });
+    const pathnames: string[] = [];
+    const unsubscribe = router?.onLocationChange((location) => {
+      pathnames.push(location.pathname);
+    });
+
+    const ordersRow = await screen.findByRole("row", { name: /Orders/ });
+    await userEvent.click(
+      within(ordersRow).getByRole("link", { name: /Orders/ }),
+    );
+
+    expect(router?.location.pathname).toBe(Urls.dataStudioTable(10));
+    expect(pathnames).toEqual([Urls.dataStudioTable(10)]);
+    unsubscribe?.();
+  });
+
   it("shows the empty state of each section with its action", async () => {
     setupSections();
 
