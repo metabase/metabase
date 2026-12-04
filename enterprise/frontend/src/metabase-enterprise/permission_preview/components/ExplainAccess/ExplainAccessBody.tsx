@@ -686,7 +686,7 @@ function DashboardDownloadCard({
   );
 }
 
-/** Whether nothing can be exported though a group's own level would let some of it */
+/** Whether the value is "no" although at least one group's own level allows downloads */
 function isAboveEveryGroup(
   value: string | null,
   groups: PermissionDebugSqlDownloadGroup[],
