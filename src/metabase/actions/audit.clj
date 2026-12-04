@@ -111,7 +111,8 @@
                       (json/encode inputs))
    :tenant_id       (:tenant_id @api/*current-user*)
    :started_at      (t/zoned-date-time)
-   ;; an action row can never be a cache hit; setting it keeps the EE cache-rerun join from ever matching
+   ;; true only for an HTTP action's call that its result cache answered, which `result->row` says; with no
+   ;; `cache_hash`, the EE cache-rerun join never matches an action row
    :cache_hit       false
    ;; native rows take both from the writeback QP's snapshot; other rows skip the QP, so ask the policy directly
    :is_impersonated (if native? false (impersonated? database-id))
@@ -121,10 +122,13 @@
 
 (defn do-with-audited-execution
   "Run `thunk` and record one QueryExecution row for it, whether it succeeded or failed. `base` is a [[Base]] map;
-  `result->row` turns the thunk's return value (nil when it threw) into extra columns, typically `:result_rows`.
+  `result->row` turns the thunk's return value (nil when it threw) into extra columns, typically `:result_rows`. A row
+  with `:cache_hit` true leaves the Query's average running time alone.
 
   Recording errors are logged, never thrown: the warehouse transaction has already committed or rolled back, and a
-  500 after a destructive write invites a retry of it. The thunk's own exception is rethrown unchanged."
+  500 after a destructive write invites a retry of it. The thunk's own exception is rethrown unchanged. One whose
+  ex-data has `::unrecorded? true`, a refusal before the invocation did anything, such as a throttle's, records no
+  row."
   [base result->row thunk]
   (let [timer    (u/start-timer)
         row      (execution-row base)
@@ -133,10 +137,12 @@
                      (let [row (-> row
                                    (merge (extra-fn))
                                    (assoc :running_time (long (u/since-ms timer))))]
-                       (query/save-queries-and-update-average-execution-times!
-                        [{:query             (:json_query row)
-                          :query-hash        (:hash row)
-                          :execution-time-ms (:running_time row)}])
+                       ;; a cache hit ran nothing, so it stays out of the average, as the QP's hits do
+                       (when-not (:cache_hit row)
+                         (query/save-queries-and-update-average-execution-times!
+                          [{:query             (:json_query row)
+                            :query-hash        (:hash row)
+                            :execution-time-ms (:running_time row)}]))
                        (query-execution/create-query-executions! [(dissoc row :json_query)]))
                      (catch Throwable e
                        (log/errorf e "Failed to record action execution for %s" (:action base)))))]
@@ -144,7 +150,8 @@
       (u/prog1 (thunk)
         (record! #(result->row <>)))
       (catch Throwable e
-        (record! #(assoc (result->row nil) :error (or (some-> e ex-cause ex-message) (ex-message e))))
+        (when-not (::unrecorded? (ex-data e))
+          (record! #(assoc (result->row nil) :error (or (some-> e ex-cause ex-message) (ex-message e)))))
         (throw e)))))
 
 (defmacro with-audited-execution

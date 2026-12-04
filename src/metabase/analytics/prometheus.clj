@@ -1006,7 +1006,22 @@
                         :labels [:relay :reason]})
    (prometheus/gauge :metabase-memoize/cache-size
                      {:description "Number of entries currently held in a monitored in-memory memoization cache."
-                      :labels [:cache]})])
+                      :labels [:cache]})
+   ;; The result cache of HTTP actions, one per node. No label holds an action or a key.
+   (prometheus/counter :metabase-http-action/cache-lookups
+                       {:description (str "Number of calls of HTTP actions that cache their result, by outcome: hit, "
+                                          "miss, joined (it got the result of another call's load) or oversize (a "
+                                          "result over 1 MiB, which isn't kept).")
+                        :labels [:outcome]})
+   (prometheus/counter :metabase-http-action/cache-evictions
+                       {:description (str "Number of results the result cache of HTTP actions dropped, by cause: size "
+                                          "(its 64 MiB were full), expired, explicit (past its action's TTL or "
+                                          "cleared) or replaced.")
+                        :labels [:cause]})
+   (prometheus/gauge :metabase-http-action/cache-entries
+                     {:description "Number of results the result cache of HTTP actions keeps."})
+   (prometheus/gauge :metabase-http-action/cache-bytes
+                     {:description "Bytes the results kept by the result cache of HTTP actions weigh."})])
 
 (defn- quartz-collectors
   []

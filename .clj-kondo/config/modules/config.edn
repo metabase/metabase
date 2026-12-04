@@ -117,6 +117,7 @@
            metabase.actions.schema
            metabase.actions.types}
    :uses #{analytics
+           analytics.interface
            api
            api.eid-translation
            app-db

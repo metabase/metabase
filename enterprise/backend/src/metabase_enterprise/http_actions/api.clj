@@ -16,20 +16,20 @@
    [metabase.eid-translation.core :as eid-translation]
    [metabase.global-system.system :as system]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.util.api-error :as api-error]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.throttle :as u.throttle]
-   [throttle.core :as throttle])
+   [metabase.util.throttle :as u.throttle])
   (:import
    (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
 (defn new-http-action-throttle
-  "A throttle of at most 60 calls of HTTP actions per user in any minute, as each can hold a request thread for up to
-  its timeout."
+  "A throttle of at most 120 calls of HTTP actions per user in any minute, those answered from a stored entry included,
+  as each reads the app DB and the others can hold a request thread for up to their timeout."
   []
-  (throttle/make-throttler :user-id :attempts-threshold 60 :attempt-ttl-ms 60000))
+  (u.throttle/make-per-key-throttler :user-id :attempts-threshold 120 :attempt-ttl-ms 60000))
 
 (def ^:private http-action-throttle
   (system/mutable-component-handle ::http-action-throttle new-http-action-throttle))
@@ -66,18 +66,30 @@
                                    :type   (keyword (:type action))}
                             (:id action) (assoc :action_id (:id action)))))
 
+(defn- retry-after-response
+  "The error response to `e`, an error of an HTTP action's call that says when to retry, with that as its `Retry-After`
+  header, as the API's error handling would answer `e` otherwise."
+  [^ExceptionInfo e]
+  (let [{:keys [status-code retry-after] :as data} (ex-data e)]
+    {:status  status-code
+     :headers {"Retry-After" (str retry-after)}
+     :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
+
 (defenterprise execute-http-action!
   "Run the HTTP `action`, archived or not, which `request` names by `action-id`, its id or entity id, with `parameters`
-  under the grant a data app's `request` gives, in place of the read check, since only admins read HTTP actions. A
-  user who calls more often than [[http-action-throttle]] allows gets a 429 `too-many-requests` with a `Retry-After`
-  header."
+  and the body's `fresh` and `read` under the grant a data app's `request` gives, in place of the read check, since
+  only admins read HTTP actions. A result of an action that caches answers `X-Metabase-Result-Age`,
+  `X-Metabase-Result-TTL` and `Cache-Status`. A user who calls more often than [[http-action-throttle]] allows gets a
+  429 `too-many-requests` with a `Retry-After` header, and the call goes no further. An error of the call that says
+  when to retry, `:retry-after`, gets the header too: a refusal of the user's upstream budget or of the action's hold,
+  an upstream 429, or an upstream 503 that sent `Retry-After`."
   :feature :data-apps
-  [request action action-id parameters]
+  [request action action-id parameters {:keys [fresh read]}]
   (actions/check-enabled)
   (let [grant     (data-apps/http-action-grant request action action-id)
         _         (api/check-404 (not (:archived action)))
         throttled (try
-                    (throttle/check @http-action-throttle api/*current-user-id*)
+                    (u.throttle/check-per-key @http-action-throttle api/*current-user-id*)
                     nil
                     (catch ExceptionInfo e
                       e))]
@@ -85,10 +97,20 @@
       (u.throttle/throttle-response throttled {:message (ex-message throttled) :error-code "too-many-requests"})
       (let [client-request-id (get-in request [:headers "x-metabase-request-id"])]
         (track-http-action-executed! action (:http-grant grant))
-        ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
-        ;; `headers` fields would make the response
-        {:status 200
-         :body   (actions/execute-action! action parameters (assoc grant :client-request-id client-request-id))}))))
+        (try
+          ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
+          ;; `headers` fields would make the response
+          (let [result  (actions/execute-action! action parameters (assoc grant
+                                                                          :client-request-id client-request-id
+                                                                          :fresh?            fresh
+                                                                          :read?             read))
+                headers (actions/cache-headers result)]
+            (cond-> {:status 200 :body result}
+              headers (assoc :headers headers)))
+          (catch ExceptionInfo e
+            (if (:retry-after (ex-data e))
+              (retry-after-response e)
+              (throw e))))))))
 
 (api.macros/defendpoint :post "/test" :- [:map {:closed                  true
                                                 :openapi/response-schema ::http-actions.schema/http-action.test-run}
