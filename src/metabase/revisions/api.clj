@@ -142,7 +142,7 @@
     (when (contains? #{:model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest} model)
       (api/check-403 (mi/can-write? (t2/hydrate (merge instance (:object revision)) :can_write))))
     (when (contains? #{:model/Transform :model/Segment :model/Measure :model/Dashboard :model/Card
-                       :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest} model)
+                       :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest} model)
       (api/update-check instance (:object revision)))
     (when (contains? #{:model/Dashboard :model/Card} model)
       (when (api/column-will-change? (:dashboard_id instance) (get (:object revision) :dashboard_id ::api/not-provided))

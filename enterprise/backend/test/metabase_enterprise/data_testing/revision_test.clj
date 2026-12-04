@@ -997,6 +997,44 @@
                       (mt/user-http-request :crowberto :post 200 "revision/revert" revert)
                       (is (= hidden (t2/select-one-fn :measure_id :model/MeasureTest :id measure-test-id))))))))))))))
 
+(deftest measure-test-revert-to-sql-inputs-needs-native-access-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (testing "A user without native query access may not revert a measure test to a revision with an SQL input"
+        (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
+          (mt/with-model-cleanup [:model/MeasureTest]
+            (let [sql-inputs    [{:table  {:schema "public" :name "people"}
+                                  :format "sql"
+                                  :sql    "SELECT 1 AS id, 'Google' AS source"}]
+                  {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test"
+                                                      {:measure_id   measure-id
+                                                       :name         "Test"
+                                                       :inputs       sql-inputs
+                                                       :expectations data-testing.test-util/google-measure-expectations})
+                  test-path     (str "ee/measure-test/" test-id)
+                  _             (mt/user-http-request :crowberto :put 200 test-path
+                                                      {:inputs data-testing.test-util/google-measure-inputs})
+                  input-format  #(t2/select-one-fn (comp :format first :inputs) :model/MeasureTest :id test-id)
+                  creation      (last (revisions/revisions :model/MeasureTest test-id))
+                  revert        {:entity "measure-test" :id test-id :revision_id (:id creation)}]
+              (testing "premise: the creation revision has the SQL input, and the test now has rows"
+                (is (=? {:is_creation true :object {:inputs [{:format :sql}]}} creation))
+                (is (= :rows (input-format))))
+              (perms.tu/with-no-data-perms-for-all-users!
+                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                              :perms/create-queries :query-builder}
+                  (mt/with-data-analyst-role! (mt/user->id :lucky)
+                    (testing "control: lucky may edit the test, and lucky's edit to the SQL input is refused"
+                      (is (=? {:name "Renamed"} (mt/user-http-request :lucky :put 200 test-path {:name "Renamed"})))
+                      (mt/user-http-request :lucky :put 403 test-path {:inputs sql-inputs})
+                      (is (= :rows (input-format))))
+                    (testing "a revert to the SQL input is refused, and leaves the inputs"
+                      (mt/user-http-request :lucky :post 403 "revision/revert" revert)
+                      (is (= :rows (input-format)))))))
+              (testing "control: an admin reverts the test to the SQL input"
+                (mt/user-http-request :crowberto :post 200 "revision/revert" revert)
+                (is (= :sql (input-format)))))))))))
+
 (deftest measure-test-revision-history-after-the-old-measure-is-deleted-test
   (mt/with-premium-features #{:transforms-testing}
     (testing "After a measure test moves to another measure and the old one is deleted, the history loads and hides the revision about the deleted measure from a non-admin"
