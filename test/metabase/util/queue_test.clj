@@ -88,8 +88,6 @@
         msg-delay   #(+ first-delay (* extra-delay %))]
     (dotimes [i n]
       (queue/put-with-delay! q (msg-delay i) i))
-    ;; queue an outlier
-    (queue/put-with-delay! q (msg-delay 10) 10)
     (let [started-roughly (u/start-timer)
           since-start     #(u/since-ms started-roughly)
           time-until-nth  #(max 0 (+ buffer (- (msg-delay %) (since-start))))
@@ -101,6 +99,8 @@
       (testing "Some time later we can read an additional batch of messages without any polling delay"
         (Thread/sleep ^long (time-until-nth n))
         ;; Wait until all items have matured
+        ;; Queue the outlier only now: if it were queued up front, a slow wake-up from the sleep could let it mature too
+        (queue/put-with-delay! q (- (msg-delay 10) (msg-delay n)) 10)
         (is (= [3 4] (#'queue/take-batch! q 0 5 0))))
       (testing "But the outlier is not yet ready"
         (is (nil? (#'queue/take-batch! q 0 5 0))))
