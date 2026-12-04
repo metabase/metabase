@@ -84,9 +84,9 @@ export function sdkBundleCleanup() {
   Reflect.deleteProperty(window, "METABASE_EMBEDDING_SDK_BUNDLE");
   Reflect.deleteProperty(window, "METABASE_PROVIDER_PROPS_STORE");
   Reflect.deleteProperty(window, "METABASE_EMBEDDING_SDK_AUTH_STATE");
-  // Clean up webpack chunk registries so stale runtimes from a previous test
-  // don't interfere with chunks loaded by the next test.
-  Reflect.deleteProperty(window, "webpackChunkembedding_sdk_bundle");
-  Reflect.deleteProperty(window, "webpackChunkembedding_sdk_legacy");
+  Reflect.deleteProperty(window, "METABASE_EMBEDDING_SDK_ASSET_BASE_URL");
+  // The chunked and the monolithic bundle share this chunk registry, so with a stale one
+  // the next bundle runs the chunks of the previous one when it starts
+  Reflect.deleteProperty(window, "rspackChunkembedding_sdk_bundle");
   deleteConflictingCljsGlobals();
 }
