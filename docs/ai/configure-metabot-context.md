@@ -45,7 +45,7 @@ Add acronyms, product names, and terms with a company-specific meaning to the [g
 - In Metabase, Metabot gets the glossary when a conversation starts, and uses that version for the whole conversation. To use a changed glossary, start a new conversation.
 - In Slack, Metabot gets the glossary with every message.
 - Metabot only gets the 100 most recently updated terms.
-- Keep definitions short, since Metabot sends the glossary to the AI model with every message, even when it's the version from the start of the conversation.
+- Keep definitions short. Each message sends the full glossary to the AI model again, so long definitions add cost to every message.
 
 For example, if you define "active customer" as "logged in during a quarter", Metabot knows what people mean when they ask "How many active customers did we have over the last four quarters?"
 
