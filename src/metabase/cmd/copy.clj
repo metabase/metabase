@@ -166,7 +166,9 @@
     :model/TransformRun
     :model/TransformRunCancelation
     :model/TransformDagRun
-    :model/McpGroupPermission]
+    :model/McpGroupPermission
+    :model/HttpRequestSecret
+    :model/HttpRequestEnv]
    (when config/ee-available?
      [:model/MetabotGroupLimit
       :model/MetabotInstanceLimit
