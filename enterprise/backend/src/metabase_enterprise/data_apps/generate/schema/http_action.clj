@@ -3,6 +3,7 @@
   request it sends, which stays on the server."
   (:require
    [flatland.ordered.map :as ordered-map]
+   [metabase-enterprise.http-actions.core :as http-actions]
    [metabase.actions.core :as actions]
    [metabase.util :as u]
    [metabase.util.log :as log])
@@ -44,9 +45,9 @@
 (defn http-action-schema
   "The schema of the HTTP `action`: its entity id and name, which is its key, and, by name, the parameters a caller can
   set, those that aren't hidden, and the fields of its result. Throws what
-  [[metabase.actions.core/resolve-definition]] throws."
+  [[metabase-enterprise.http-actions.core/resolve-definition]] throws."
   [{:keys [id entity_id] action-name :name :as action}]
-  (let [{:keys [parameters response]} (actions/resolve-definition action)]
+  (let [{:keys [parameters response]} (http-actions/resolve-definition action)]
     {:type       "http-action"
      :key        action-name
      :id         id
