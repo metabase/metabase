@@ -71,7 +71,8 @@ describe("EditWebhookModal", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     const deleteRequests = getDeleteRequests(channel);
     expect(deleteRequests).toHaveLength(1);
-    expect(await deleteRequests[0].request?.json()).toEqual({ active: false });
+    const deleteBody: unknown = await deleteRequests[0].request?.json();
+    expect(deleteBody).toEqual({ active: false });
   });
 
   it("should keep the webhook when the deletion is cancelled", async () => {
