@@ -13,6 +13,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  blacksmith-bundle-load:
+    if: github.event_name == 'pull_request' && github.head_ref == 'test-bundle-load-ets'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/test.bundle-load-stats.yml
+    with:
+      commit: ${{ github.event.pull_request.head.sha }}
+      runner: blacksmith-4vcpu-ubuntu-2404
+      upload: false
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:

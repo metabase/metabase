@@ -19,6 +19,10 @@ on:
     branches: [master]
   workflow_call:
     inputs:
+      runner:
+        description: Runner label for the load benchmark.
+        type: string
+        required: false
       commit:
         description: "Commit SHA to measure."
         type: string
@@ -72,7 +76,7 @@ jobs:
   bundle-load-stats:
     needs: [uberjar-built]
     if: ${{ needs.uberjar-built.outputs.found == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     env:
       HEAD_SHA: ${{ inputs.commit || github.event.workflow_run.head_sha }}
