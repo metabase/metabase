@@ -368,8 +368,9 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
           )}
           {isLoading && (
             <FrameLoading
-              // Each new frame waits again before its loader shows
-              key={`loading:${frameKey}`}
+              // Each new frame waits again before its loader shows, but the
+              // session starting doesn't restart the wait
+              key={`loading:${openCount}:${resolvedColorScheme}`}
               text={session ? t`Loading ${name}'s view…` : t`Loading…`}
             />
           )}

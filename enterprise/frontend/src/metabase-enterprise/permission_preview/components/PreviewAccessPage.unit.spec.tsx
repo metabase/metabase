@@ -912,6 +912,24 @@ describe("PreviewAccessPage", () => {
       await getFrame("Sandy Sales");
     });
 
+    it("keeps the loader showing when a start slower than 100ms finishes", async () => {
+      jest.useFakeTimers();
+      const user = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      const { releaseStart } = setup({ holdStart: true });
+      await user.click(await screen.findByText("Sandy Sales"));
+      act(() => jest.advanceTimersByTime(LOADER_DELAY_MS));
+      expect(screen.getByText("Loading…")).toBeInTheDocument();
+
+      releaseStart();
+      await getFrame("Sandy Sales");
+
+      expect(
+        screen.getByText("Loading Sandy Sales's view…"),
+      ).toBeInTheDocument();
+    });
+
     it("waits 100ms again before the loader of the frame that a switch to dark mode loads", async () => {
       const { switchToDark } = mockSystemColorScheme();
       jest.useFakeTimers();
