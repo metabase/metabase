@@ -19,7 +19,7 @@ jobs:
     # Never run on a fork's inherited cron; honor the kill switch.
     if: ${{ github.repository == 'metabase/metabase' && vars.ENABLE_AUTO_MINOR == 'true' }}
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['trigger-auto-minor'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['schedule-minor - trigger-auto-minor'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

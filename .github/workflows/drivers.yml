@@ -2,6 +2,12 @@ name: Driver Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-drivers
@@ -24,6 +30,7 @@ jobs:
       contents: read
     with:
       workflow: drivers.yml
+      map: ${{ inputs.runner-map }}
 
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -35,7 +42,7 @@ jobs:
   determine-driver-skips:
     needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['determine-driver-skips'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - determine-driver-skips'] }}
     timeout-minutes: 10
     outputs:
       # All driver run decisions (from mage driver-decisions)
@@ -107,7 +114,7 @@ jobs:
   be-tests-athena-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.athena-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-athena-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-athena-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -145,7 +152,7 @@ jobs:
   be-tests-bigquery-cloud-sdk-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.bigquery-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-bigquery-cloud-sdk-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-bigquery-cloud-sdk-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -182,7 +189,7 @@ jobs:
   be-tests-bigquery-transforms-python-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.bigquery-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-bigquery-transforms-python-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-bigquery-transforms-python-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -220,7 +227,7 @@ jobs:
   be-tests-clickhouse-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.clickhouse-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-clickhouse-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-clickhouse-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -282,7 +289,7 @@ jobs:
   be-tests-druid-jdbc-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.druid-jdbc-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-druid-jdbc-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-druid-jdbc-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -309,7 +316,7 @@ jobs:
   be-tests-databricks-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.databricks-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-databricks-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-databricks-ee'] }}
     timeout-minutes: 50
     permissions:
       id-token: write
@@ -369,7 +376,7 @@ jobs:
   be-tests-h2:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-h2'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -388,7 +395,7 @@ jobs:
   be-tests-h2-oss:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-h2-oss'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2-oss'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -408,7 +415,7 @@ jobs:
   be-tests-mysql-mariadb:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mysql-mariadb'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mysql-mariadb'] }}
     # On slow runners MySQL Driver Tests run past 40 minutes and time out a few namespaces short of the end.
     # `job-timeout-minutes` below must match.
     timeout-minutes: 50
@@ -535,7 +542,7 @@ jobs:
   be-tests-mongo:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mongo'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -594,7 +601,7 @@ jobs:
   be-tests-mongo-ssl:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-ssl-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mongo-ssl'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-ssl'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -649,7 +656,7 @@ jobs:
   be-tests-mongo-sharded-cluster-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-sharded-cluster-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-mongo-sharded-cluster-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-sharded-cluster-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -673,7 +680,7 @@ jobs:
   be-tests-motherduck-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.motherduck-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-motherduck-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-motherduck-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -703,7 +710,7 @@ jobs:
   be-tests-motherduck-upload-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.motherduck-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-motherduck-upload-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-motherduck-upload-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -725,7 +732,7 @@ jobs:
   be-tests-motherduck-transforms-python-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.motherduck-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-motherduck-transforms-python-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-motherduck-transforms-python-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -758,7 +765,7 @@ jobs:
   be-tests-oracle:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.oracle-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-oracle'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-oracle'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -825,7 +832,7 @@ jobs:
   be-tests-postgres:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-postgres'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres'] }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -926,7 +933,7 @@ jobs:
   be-tests-postgres-sqlglot-java:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-postgres-sqlglot-java'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres-sqlglot-java'] }}
     timeout-minutes: 50
     name: "Postgres sqlglot-java Parser Tests"
     env:
@@ -973,7 +980,7 @@ jobs:
   be-tests-presto-jdbc-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.presto-jdbc-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-presto-jdbc-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-presto-jdbc-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1033,7 +1040,7 @@ jobs:
   be-tests-redshift-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.redshift-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-redshift-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-redshift-ee'] }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -1129,7 +1136,7 @@ jobs:
   be-tests-snowflake-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-snowflake-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-ee'] }}
     timeout-minutes: 40
     permissions:
       # Required to mint a GitHub Actions OIDC token for the Snowflake WIF live test.
@@ -1205,7 +1212,7 @@ jobs:
   be-tests-snowflake-upload-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-snowflake-upload-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-upload-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1242,7 +1249,7 @@ jobs:
   be-tests-snowflake-transforms-python-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-snowflake-transforms-python-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-transforms-python-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -1291,7 +1298,7 @@ jobs:
   be-tests-sparksql-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sparksql-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-sparksql-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sparksql-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1316,7 +1323,7 @@ jobs:
   be-tests-sqlite-ee:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlite-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-sqlite-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlite-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1336,7 +1343,7 @@ jobs:
   be-tests-sqlserver:
     needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlserver-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-sqlserver'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlserver'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1402,7 +1409,7 @@ jobs:
     # on ubuntu-latest-8-cores before). Running out of memory manifests as
     # random job cancellations that give no indication of memory being the
     # root cause of the problem.
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-starburst-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-starburst-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1427,9 +1434,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   login-to-ecr:
-    needs: [determine-driver-skips, runners]
+    needs: determine-driver-skips
     if: ${{ needs.determine-driver-skips.outputs.vertica-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['login-to-ecr'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 15
     permissions:
       id-token: write
@@ -1461,7 +1468,7 @@ jobs:
   be-tests-vertica-ee:
     needs: [determine-driver-skips, login-to-ecr, runners]
     if: ${{ needs.determine-driver-skips.outputs.vertica-should-run == 'true' }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-vertica-ee'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-vertica-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1488,7 +1495,6 @@ jobs:
 
   drivers-tests-result:
     needs:
-      - runners
       - gate
       - determine-driver-skips
       # if you add a driver job, you must add it to this list for it to be a required check
@@ -1519,7 +1525,7 @@ jobs:
       - be-tests-sqlserver
       - be-tests-vertica-ee
       - be-tests-starburst-ee
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers-tests-result'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: drivers-tests-result
     if: ${{ !cancelled() }}

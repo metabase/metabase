@@ -21,8 +21,7 @@ jobs:
 
   files-changed:
     name: Check which files changed
-    needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['files-changed'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 3
     outputs:
       release_source: ${{ steps.changes.outputs.release_source }}
@@ -38,7 +37,7 @@ jobs:
   release-type-check:
     needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-type-check'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - release-type-check'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -57,7 +56,7 @@ jobs:
   release-tests-unit:
     needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests-unit'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - release-tests-unit'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -76,7 +75,7 @@ jobs:
   ci-conductor-tests:
     needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['ci-conductor-tests'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - ci-conductor-tests'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -97,7 +96,7 @@ jobs:
   release-test-build:
     needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-test-build'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - release-test-build'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

@@ -7,6 +7,12 @@ name: Bundle Size
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: bundle-size-${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
@@ -19,6 +25,7 @@ jobs:
       contents: read
     with:
       workflow: bundle-size.yml
+      map: ${{ inputs.runner-map }}
 
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -33,7 +40,7 @@ jobs:
       ${{ github.event_name == 'pull_request'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
     continue-on-error: true
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['bundle-size-check'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['bundle-size - bundle-size-check'] }}
     timeout-minutes: 20
     env:
       BUNDLE_SIZE_THRESHOLD_PERCENT: 2

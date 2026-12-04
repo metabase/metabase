@@ -2,6 +2,12 @@ name: "[NOT REQUIRED] SDK Compatibility tests"
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 env:
   DISPLAY: "" # https://github.com/cypress-io/cypress/issues/4034
@@ -17,10 +23,11 @@ jobs:
       contents: read
     with:
       workflow: embedding-sdk-host-sample-apps-tests.yml
+      map: ${{ inputs.runner-map }}
 
   get-sample-apps-data:
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['get-sample-apps-data'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - get-sample-apps-data'] }}
     timeout-minutes: 10
     env:
       # we must support the last two stable releases
@@ -102,7 +109,7 @@ jobs:
         environment: ["production", "development"]
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-sample-apps-tests'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-sample-apps-tests'] }}
     timeout-minutes: 45
     name: e2e-sample-app-${{ matrix.test_suite }}-tests-${{ matrix.environment }}-bundle
     env:
@@ -214,7 +221,7 @@ jobs:
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success' &&
       (github.ref == 'refs/heads/master' || github.base_ref == 'master')
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-shoppy-tests'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-shoppy-tests'] }}
     timeout-minutes: 45
     name: e2e-sample-app-shoppy-e2e-tests-${{ matrix.environment }}-bundle
     env:
@@ -277,7 +284,7 @@ jobs:
       !cancelled() && needs.get-sample-apps-data.result == 'success' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/master'
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-shoppy-synthetic-tests'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-shoppy-synthetic-tests'] }}
     timeout-minutes: 45
     name: e2e-shoppy-synthetic-monitoring-tests
     env:
@@ -368,7 +375,7 @@ jobs:
           ]
         environment: ["production", "development"]
     needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-host-apps-tests'] }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-host-sample-apps-tests - e2e-host-apps-tests'] }}
     timeout-minutes: 45
     name: e2e-host-app-${{ matrix.test_suite }}-tests-${{ matrix.environment }}-bundle
     env:

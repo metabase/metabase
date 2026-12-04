@@ -9,6 +9,11 @@ name: Static viz
 on:
   workflow_call:
     inputs:
+      runner:
+        description: Runner label for this workflow's job. The caller passes ci-conductor's runner for it.
+        required: false
+        type: string
+        default: ${{ vars.DEFAULT_RUNNER_KEY }}
       editions:
         description: JSON array of the editions to build.
         required: false
@@ -16,17 +21,9 @@ on:
         default: '["ee", "oss"]'
 
 jobs:
-  runners:
-    uses: ./.github/workflows/select-runners.yml
-    permissions:
-      contents: read
-    with:
-      workflow: static-viz.yml
-
   build:
     name: Build static viz (${{ matrix.edition }})
-    needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build'] }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 15
     strategy:
       matrix:

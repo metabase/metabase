@@ -12,7 +12,7 @@ on:
         required: false
         type: string
         default: ""
-      runner:
+      shard-runner:
         description: "Runner label for every shard in the matrix. The caller passes ci-conductor's runner for its shard job."
         required: false
         type: string
@@ -29,16 +29,8 @@ on:
         value: ${{ jobs.build-matrix.outputs.test-plan-artifact-id }}
 
 jobs:
-  runners:
-    uses: ./.github/workflows/select-runners.yml
-    permissions:
-      contents: read
-    with:
-      workflow: e2e-matrix-builder.yml
-
   build-matrix:
-    needs: runners
-    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build-matrix'] }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.matrix.outputs.config }}
@@ -68,7 +60,7 @@ jobs:
         id: matrix
         env:
           JAVA_VERSION: 25
-          DEFAULT_RUNNER: ${{ inputs.runner || vars.DEFAULT_RUNNER_KEY }}
+          DEFAULT_RUNNER: ${{ inputs.shard-runner || vars.DEFAULT_RUNNER_KEY }}
           E2E_MAX_JOBS: ${{ inputs.chunks }}
           E2E_SPEC_PATHS_FILE: ${{ steps.selection.outputs.paths-file }}
           E2E_TARGET_RUNNER_MINUTES: ${{ vars.E2E_TARGET_RUNNER_MINUTES || 8 }}
