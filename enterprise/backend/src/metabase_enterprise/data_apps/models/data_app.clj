@@ -358,13 +358,10 @@
                                                  (= :import (:writer opts)) (without-held-bundles id->stored)))
                               :reread?       true
                               :after-update  (fn [updates id->stored id->updated]
-                                               (let [event   (events/update-event id->stored updates {:objects id->updated})
-                                                     touched (when (seq children-changed)
-                                                               (:changes (events/touch-event
-                                                                          (into [] (keep id->updated) children-changed)
-                                                                          opts)))]
-                                                 (events/publish-event! :event/data-app-update
-                                                                        (update event :changes into touched))))}))))
+                                               (events/publish-event! :event/data-app-update
+                                                                      (events/update-and-touch-event
+                                                                       id->stored updates children-changed
+                                                                       (assoc opts :objects id->updated))))}))))
 
 (defn- check-allowed-actions
   "Throw a 400 unless each of `entity-ids`, those an app's list of allowed actions gains, satisfies these rules:
@@ -426,10 +423,14 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defn- default-versions
-  "The load `items` of data apps, each with version 1 when its file declares none."
+(defn- with-file-defaults
+  "The load `items` of data apps, each with version 1 when its file declares none, and with no allowed hosts, `[]`, when
+  it names none, as a read of an app gives them, so that the import of an unchanged file finds nothing to update."
   [items]
-  (mapv #(update-in % [:row :version] (fnil identity 1)) items))
+  (mapv #(-> %
+             (update-in [:row :version] (fnil identity 1))
+             (update-in [:row :allowed_hosts] (fnil identity [])))
+        items))
 
 (defmethod serialization/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
@@ -445,7 +446,7 @@
    :children            {:allowed_actions {:model       :model/DataAppAllowedAction
                                            :value       :action_entity_id
                                            :omit-empty? true}}
-   :before-load         default-versions
+   :before-load         with-file-defaults
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!

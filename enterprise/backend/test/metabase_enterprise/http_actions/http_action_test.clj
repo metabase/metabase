@@ -683,17 +683,15 @@
               (mt/user-http-request :crowberto :get 200 path))))))
 
 (deftest definitionless-action-broken-test
-  (mt/with-premium-features #{:data-apps}
-    (mt/with-model-cleanup [:model/Action]
-      (doseq [action-type ["http_action" "http_action_provider"]]
-        (testing (str "an action of type " action-type " whose row holds no definition is broken")
-          (let [id (t2/insert-returning-pk! :action {:type       action-type
-                                                     :name       (str "a" (mt/random-name))
-                                                     :entity_id  (u/generate-nano-id)
-                                                     :created_at [:now]
-                                                     :updated_at [:now]})]
-            (is (=? {:status {:status "broken" :reasons [(re-pattern (str ".*needs its " action-type ".*"))]}}
-                    (mt/user-http-request :crowberto :get 200 (str "action/" id))))))))))
+  (doseq [action-type ["http_action" "http_action_provider"]]
+    (testing (str "an action of type " action-type " whose row holds no definition is broken")
+      (let [id (t2/insert-returning-pk! :action {:type       action-type
+                                                 :name       (str "a" (mt/random-name))
+                                                 :entity_id  (u/generate-nano-id)
+                                                 :created_at [:now]
+                                                 :updated_at [:now]})]
+        (is (=? {:status {:status "broken" :reasons [(re-pattern (str ".*needs its " action-type ".*"))]}}
+                (mt/user-http-request :crowberto :get 200 (str "action/" id))))))))
 
 (deftest public-uuid-refused-test
   (mt/with-temporary-setting-values [enable-public-sharing true]

@@ -334,20 +334,6 @@ describe("DataAppActionsPage", () => {
     expect(screen.queryByText("lookupDeal")).not.toBeInTheDocument();
   });
 
-  it.each(["http-actions", "action-providers"] as const)(
-    "still lists the app's data actions when the %s request fails",
-    async (failingRequest) => {
-      setup({ failingRequest });
-
-      expect(await findRow("addDeal")).toBeInTheDocument();
-      // the list sends every request before it shows a row, so the failed one has settled after this
-      await act(() => fetchMock.callHistory.flush(true));
-      expect(
-        within(await findRow("addDeal")).getByText("Data action"),
-      ).toBeInTheDocument();
-    },
-  );
-
   it("says when the HTTP actions can't be read, lists none of them as missing, and offers none to allow", async () => {
     setup({ failingRequest: "http-actions" });
 
@@ -356,7 +342,9 @@ describe("DataAppActionsPage", () => {
         "The HTTP actions couldn't be loaded, so the app's allowed ones aren't listed.",
       ),
     ).toBeInTheDocument();
-    expect(await findRow("addDeal")).toBeInTheDocument();
+    expect(
+      within(await findRow("addDeal")).getByText("Data action"),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Missing action/)).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Allow HTTP action/ }),
@@ -370,6 +358,9 @@ describe("DataAppActionsPage", () => {
       within(await findRow("postUpdate")).getByText("slack/post_message"),
     ).toBeInTheDocument();
     expect(await findRow("requestDiscount")).toBeInTheDocument();
+    expect(
+      within(await findRow("addDeal")).getByText("Data action"),
+    ).toBeInTheDocument();
   });
 
   it("opens an HTTP action's page from its row, and an app action's page from its own", async () => {
