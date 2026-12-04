@@ -13,7 +13,6 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
-   [metabase.driver.mysql :as mysql]
    [metabase.lib.core :as lib]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
@@ -350,22 +349,34 @@
 
 (deftest write-to-a-table-named-like-a-cte-is-refused-test
   (mt/test-drivers (drivers-that-write)
-    (let [orders (:name (data-testing.test-util/table-ref :orders))
-          cte    (str "WITH " orders " AS (SELECT id FROM " (data-testing.test-util/qualified :people) ") ")
-          refuse (fn [sql params]
-                   (:error-type (run-refusal! (str cte sql) params)))]
+    (let [orders     (:name (data-testing.test-util/table-ref :orders))
+          cte        (str "WITH " orders " AS (SELECT id FROM " (data-testing.test-util/qualified :people) ") ")
+          refuse     (fn [sql params]
+                       (select-keys (run-refusal! (str cte sql) params) [:error-type :message]))
+          update-sql (str "UPDATE " orders " SET quantity = quantity WHERE id = ?")
+          insert-sql (str "INSERT INTO " orders " (id) SELECT id FROM " orders " WHERE id = ?")
+          delete-sql (str "DELETE FROM " orders " WHERE id = ?")]
       (testing "control: an UPDATE of the bare name with no CTE and no input is refused as a missing input"
         (is (= ::data-testing.errors/missing-inputs
-               (:error-type (run-refusal! (str "UPDATE " orders " SET quantity = quantity WHERE id = ?") [1])))))
-      (testing "the target of an UPDATE is the table, not the CTE of its name, so it is refused as a missing input"
-        (is (= ::data-testing.errors/missing-inputs
-               (refuse (str "UPDATE " orders " SET quantity = quantity WHERE id = ?") [1]))))
-      (testing "the target of an INSERT, likewise"
-        (is (= ::data-testing.errors/missing-inputs
-               (refuse (str "INSERT INTO " orders " (id) SELECT id FROM " orders " WHERE id = ?") [-1]))))
-      (testing "the target of a DELETE, likewise"
-        (is (= ::data-testing.errors/missing-inputs
-               (refuse (str "DELETE FROM " orders " WHERE id = ?") [-1])))))))
+               (:error-type (run-refusal! update-sql [1])))))
+      (if (= :mysql driver/*driver*)
+        ;; The database's message differs between MySQL and MariaDB, and between their versions.
+        (testing "in MySQL the target is the CTE of its name, so the test needs no input for it and the database refuses the write"
+          (doseq [[sql params] [[update-sql [1]] [insert-sql [-1]] [delete-sql [-1]]]]
+            (testing sql
+              (is (=? {:error-type ::data-testing.errors/query-failed
+                       :message    #"The query under test failed to run: .*"}
+                      (refuse sql params))))))
+        (do
+          (testing "the target of an UPDATE is the table, not the CTE of its name, so it is refused as a missing input"
+            (is (= ::data-testing.errors/missing-inputs
+                   (:error-type (refuse update-sql [1])))))
+          (testing "the target of an INSERT, likewise"
+            (is (= ::data-testing.errors/missing-inputs
+                   (:error-type (refuse insert-sql [-1])))))
+          (testing "the target of a DELETE, likewise"
+            (is (= ::data-testing.errors/missing-inputs
+                   (:error-type (refuse delete-sql [-1]))))))))))
 
 (deftest read-of-a-table-named-like-a-cte-in-another-case-test
   (mt/test-driver :postgres
@@ -383,15 +394,23 @@
 
 (deftest write-to-a-table-named-like-a-cte-runs-on-its-input-test
   (mt/test-drivers (drivers-that-write)
-    ;; MariaDB 10.6 takes a WITH clause only before a SELECT; MariaDB 13.0 also takes one before an UPDATE.
-    (when-not (and (mysql/mariadb? (mt/db))
-                   (some-> (mt/db) :dbms_version :semantic-version first (< 13)))
-      (let [people (:name (data-testing.test-util/table-ref :people))]
+    (let [people (:name (data-testing.test-util/table-ref :people))
+          run!   #(data-testing.test-util/refusal-or
+                   (fn []
+                     (run-write! (str "WITH " people " AS (SELECT 1 AS id) UPDATE " people " SET name = ? WHERE id = ?")
+                                 ["refunded" 1] [(people-rows)] [(reading refunded-only-1)]))
+                   identity
+                   :tables)]
+      (if (= :mysql driver/*driver*)
+        ;; The test refuses the write before it reaches the database, so this holds on every MySQL and MariaDB version.
+        (testing "in MySQL the target is the CTE of its name, so the write reads no table and the people input is refused as unused"
+          (is (=? {:error-type ::data-testing.errors/unused-inputs
+                   :tables     [people]}
+                  (run!))))
         (testing "the target of an UPDATE named like a CTE is rewritten to its input's temp table, which the write changes"
           (is (=? {:status       :passed
                    :expectations [{:name "only person 1 is refunded" :status :passed}]}
-                  (run-write! (str "WITH " people " AS (SELECT 1 AS id) UPDATE " people " SET name = ? WHERE id = ?")
-                              ["refunded" 1] [(people-rows)] [(reading refunded-only-1)]))))))))
+                  (run!))))))))
 
 (defn- validation-refusal!
   "The `:error-type` and message of the refusal [[data-testing.runner/validate-test]] throws for a test of the write
