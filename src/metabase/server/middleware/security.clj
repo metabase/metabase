@@ -576,6 +576,11 @@
   [request]
   (boolean (request/data-app? request)))
 
+(defn- permission-preview-content?
+  "Is this ring request for the permission preview's content document, the page the Preview access page frames?"
+  [{:keys [uri]}]
+  (boolean (and uri (str/starts-with? uri "/embed/permission-preview-content/"))))
+
 (def ^:private data-app-slug-regex
   (re-pattern (str "(?:/" request/data-app-url-segment "|" request/data-app-embed-prefix "|" request/embedded-data-app-prefix ")/([^/]+).*")))
 
@@ -681,7 +686,7 @@
   (cond
     ;; Before the broader `embed?`, which `/embed/...` also matches: only pages of this origin may frame it (the
     ;; Preview access page does).
-    (request/permission-preview-content? request)
+    (permission-preview-content? request)
     :self
 
     ;; Both before the broader `embed?`, which `/embed/...` also matches.
@@ -737,7 +742,7 @@
                  ;; Data apps and the EAJS embed page both render custom viz icons as blob: <img> URLs
                  :allow-blob-img?             (or (data-app-iframe-request? request)
                                                   (request/embed-sdk-eajs-entrypoint? request))
-                 :permission-preview?         (request/permission-preview-content? request))
+                 :permission-preview?         (permission-preview-content? request))
         cors-headers (when (always-allow-cors? request response)
                        {"Access-Control-Allow-Origin" "*"
                         "Access-Control-Allow-Headers" "*"

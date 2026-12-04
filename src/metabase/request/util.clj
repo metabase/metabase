@@ -41,11 +41,6 @@
   [{:keys [uri]}]
   (re-matches #"^/embed/.*$" uri))
 
-(defn permission-preview-content?
-  "Is this ring request for the permission preview's content document, the page the Preview access page frames?"
-  [{:keys [uri]}]
-  (boolean (and uri (str/starts-with? uri "/embed/permission-preview-content/"))))
-
 (def data-app-url-segment
   "URL path segment of data-app pages: the `/apps` page route and the `/embed/apps` iframe prefix derive from it
    (mirrors the FE `DATA_APP_URL_SEGMENT`)."
