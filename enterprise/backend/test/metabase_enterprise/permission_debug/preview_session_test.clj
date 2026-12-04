@@ -33,6 +33,9 @@
 (def ^:private not-previewable-message
   "Only active users who aren't admins can be previewed.")
 
+(def ^:private tenant-cant-sign-in-message
+  "This user's tenant can't sign in, so they can't be previewed.")
+
 (def ^:private browser-session-message
   "A preview can only be started from a browser session.")
 
@@ -80,7 +83,7 @@
         (is (= not-previewable-message
                (refused-start admin-session-key user-id)))))
     (testing "a user who isn't a person can't be previewed"
-      (is (= not-previewable-message
+      (is (= "Only people can be previewed, not API keys or the stand-in users of group previews."
              (refused-start admin-session-key (t2/select-one-pk :model/User :type :internal)))))
     (testing "a user that doesn't exist is a 404"
       (client/client admin-session-key :post 404 start-endpoint {:user_id Integer/MAX_VALUE}))))
@@ -90,18 +93,18 @@
                  :model/User   {user-id :id}   {:tenant_id tenant-id}]
     (let [admin-session-key (insert-admin-session!)]
       (testing "a tenant user can't be previewed while the instance doesn't have the tenants feature"
-        (is (= not-previewable-message (refused-start admin-session-key user-id))))
+        (is (= tenant-cant-sign-in-message (refused-start admin-session-key user-id))))
       (mt/with-premium-features #{:advanced-permissions :tenants}
         (mt/with-temporary-setting-values [use-tenants true]
           (testing "a tenant user of a deactivated tenant can't be previewed, even when they are still active themself"
             (t2/update! :model/Tenant :id tenant-id {:is_active false})
             (t2/update! :model/User :id user-id {:is_active true})
-            (is (= not-previewable-message (refused-start admin-session-key user-id)))))
+            (is (= tenant-cant-sign-in-message (refused-start admin-session-key user-id)))))
         (testing "a tenant user can't be previewed while the instance doesn't use tenants"
           (mt/with-temporary-setting-values [use-tenants false]
             (t2/update! :model/Tenant :id tenant-id {:is_active true})
             (t2/update! :model/User :id user-id {:is_active true})
-            (is (= not-previewable-message (refused-start admin-session-key user-id)))))))))
+            (is (= tenant-cant-sign-in-message (refused-start admin-session-key user-id)))))))))
 
 (deftest start-preview-needs-a-browser-session-test
   (testing "an API key of an admin can't start a preview"

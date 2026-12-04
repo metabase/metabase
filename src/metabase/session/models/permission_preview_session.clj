@@ -68,7 +68,7 @@
   (let [user (api/check-404 (session.db/previewable-user user-id))]
     ;; Not the internal user or an API key: they aren't people.
     (api/check (= :personal (:type user))
-               400 (tru "Only active users who aren''t admins can be previewed."))
+               400 (tru "Only people can be previewed, not API keys or the stand-in users of group previews."))
     ;; An admin sees everything, so there is nothing to preview.
     (api/check (not (:is_superuser user))
                400 (tru "Admins can''t be previewed: they see everything."))
@@ -80,7 +80,7 @@
       (api/check (and (premium-features/enable-tenants?)
                       (setting/get :use-tenants)
                       (session.db/tenant-active? tenant-id))
-                 400 (tru "Only active users who aren''t admins can be previewed.")))))
+                 400 (tru "This user''s tenant can''t sign in, so they can''t be previewed.")))))
 
 (defn- check-stand-in
   "Throw a 404 when there is no User with `user-id`, and a 400 unless it is the stand-in user of a group preview."
