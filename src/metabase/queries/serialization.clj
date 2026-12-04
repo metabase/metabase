@@ -257,14 +257,27 @@
   (cond-> (with-model-metadata row nil)
     (nil? (:type row)) (dissoc :type)))
 
+(defn- keep-native-metadata
+  "The imported `row` of the Card `local` with the local metadata when it gives a native query and no metadata, which
+  an import leaves out when it equals the local metadata and which a native query cannot infer without running."
+  [row local]
+  (cond-> row
+    (and (seq (:dataset_query row))
+         (not (contains? row :result_metadata))
+         (some? (:result_metadata local))
+         (lib/native-only-query? (:dataset_query row)))
+    (assoc :result_metadata (:result_metadata local))))
+
 (defn updated-card-row
   "The imported `row` of the Card `local`, holding its primary key and the columns that change, keeping the local
   metadata and Database the export leaves out and applying the model metadata."
   [row local]
   (let [row (keep-local-metadata row)]
-    (if (contains? row :result_metadata)
-      (let [merged (with-model-metadata (merge local row) local)]
-        (if (contains? merged :result_metadata)
-          (assoc row :result_metadata (:result_metadata merged))
-          (dissoc row :result_metadata)))
-      row)))
+    (keep-native-metadata
+     (if (contains? row :result_metadata)
+       (let [merged (with-model-metadata (merge local row) local)]
+         (if (contains? merged :result_metadata)
+           (assoc row :result_metadata (:result_metadata merged))
+           (dissoc row :result_metadata)))
+       row)
+     local)))
