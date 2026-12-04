@@ -169,18 +169,40 @@
 
 ;;; -------------------------------------------- check_database_connection --------------------------------------------
 
+(defn- exception-chain
+  "Each exception of the chain of `e`, outermost first, as its class name and its message. An `ExceptionInfo` shows
+  only its message, because its class name tells nothing. The exceptions whose message is in `skip` are left out."
+  [^Throwable e skip]
+  (->> (take-while some? (iterate ex-cause e))
+       (remove #(some-> (ex-message %) skip))
+       (map (fn [^Throwable ex]
+              (let [message (ex-message ex)]
+                (cond
+                  (instance? clojure.lang.ExceptionInfo ex) message
+                  message                                   (str (.getSimpleName (class ex)) ": " message)
+                  :else                                     (.getSimpleName (class ex))))))
+       (remove str/blank?)
+       distinct))
+
 (defn- connection-error
   "The error text of a connection test of `db` with its stored details, or nil when Metabase connects.
   `test-database-connection` returns nil only when the connection succeeds. A failure can have a nil `:message`, for
-  example when the driver throws an exception with no message."
+  example when the driver throws an exception with no message.
+
+  The text is the message of the driver, then the exception chain. The message of a driver is for a person who edits
+  the connection form, and it can hide the cause: the chain has it, for example an `UnknownHostException`."
   [{:keys [engine details is_stub]}]
   (if is_stub
     "it has placeholder connection details. Replace them with real connection details."
     ;; A scheduled sync tests an H2 or SQLite database too, so this test does the same.
     (binding [driver.settings/*allow-testing-h2-connections*     true
               driver.settings/*allow-testing-sqlite-connections* true]
-      (when-let [failure (warehouses/test-database-connection engine details :log-exception false)]
-        (or (:message failure) "the driver gave no error message.")))))
+      (when-let [{:keys [message exception]} (warehouses/test-database-connection engine details
+                                                                                  :log-exception false
+                                                                                  :exception?    true)]
+        (let [chain (some-> exception (exception-chain #{message}))]
+          (cond-> (or message "the driver gave no error message.")
+            (seq chain) (str " Exceptions, outermost first: " (str/join " <- " chain))))))))
 
 (defrecord CheckDatabaseConnectionTool []
   tools/Tool
