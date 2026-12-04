@@ -69,18 +69,18 @@ jobs:
             core.setOutput('build_editions', JSON.stringify(editions));
 
       - name: Prepare release scripts
-        if: ${{ contains(github.ref, 'release-x') }}
+        if: ${{ contains(github.event.merge_group.base_ref || github.ref, 'release-x') }}
         uses: ./.github/actions/prepare-release-scripts
 
       - name: Get build dependencies
-        if: ${{ contains(github.ref, 'release-x') }}
+        if: ${{ contains(github.event.merge_group.base_ref || github.ref, 'release-x') }}
         uses: actions/github-script@v9
         id: dependencies
         with:
           script: | # js
             const { getBuildRequirements, getVersionFromReleaseBranch } = require('${{ github.workspace }}/release/dist/index.cjs');
 
-            const version = getVersionFromReleaseBranch('${{ github.ref }}');
+            const version = getVersionFromReleaseBranch('${{ github.event.merge_group.base_ref || github.ref }}');
             const requirements = getBuildRequirements(version);
 
             core.setOutput('java_version', requirements.java);

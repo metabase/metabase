@@ -12,7 +12,7 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
   REPO_ID: ${{ github.event.repository.id }}
   COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
+  TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
   QUARANTINE_FAILURES_FILE: ${{ github.workspace }}/target/quarantine-failures.jsonl
 
 jobs:
@@ -224,6 +224,8 @@ jobs:
         run: |
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             echo "value=${{ github.base_ref }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "merge_group" ]]; then
+            echo "value=${{ github.event.merge_group.base_sha }}" >> "$GITHUB_OUTPUT"
           else
             echo "value=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
           fi

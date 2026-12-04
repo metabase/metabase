@@ -8,7 +8,7 @@
 // reading the same `NormalizedTest[]` this reports.
 
 import type { NormalizedTest, RunContext } from "./contract.ts";
-import { log, toNumber } from "./util.ts";
+import { log, normalizeBranchName, toNumber } from "./util.ts";
 
 // The endpoint can be slow, but the reporter must never hang a CI job.
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -33,7 +33,9 @@ function resolveRunContext(testSuite: string): RunContext {
     job_id: toNumber(env.JOB_ID),
     test_suite: testSuite,
     sha: env.COMMIT_SHA || env.GITHUB_SHA || null,
-    target_branch: env.TARGET_BRANCH || env.GITHUB_BASE_REF || null,
+    target_branch: normalizeBranchName(
+      env.TARGET_BRANCH || env.GITHUB_BASE_REF,
+    ),
   };
 }
 

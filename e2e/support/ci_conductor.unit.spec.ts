@@ -435,6 +435,18 @@ describe("reportFailedTestsToConductor", () => {
     expect(body.target_branch).toBe("ambient-branch");
   });
 
+  it("strips the refs/heads/ prefix from TARGET_BRANCH on merge_group runs", async () => {
+    const { reportFailedTestsToConductor } = await loadConductor({
+      CI_CONDUCTOR_BASE_URL: url,
+      TARGET_BRANCH: "refs/heads/master",
+    });
+
+    await reportFailedTestsToConductor(oneTest);
+
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(body.target_branch).toBe("master");
+  });
+
   it("sends null attempt, sha, target_branch, and retries when their envs are missing", async () => {
     const { reportFailedTestsToConductor } = await loadConductor({
       CI_CONDUCTOR_BASE_URL: url,
