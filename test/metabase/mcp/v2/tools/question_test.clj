@@ -12,6 +12,8 @@
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
+   ;; Register the tools that question_write checks or its tests call.
+   [metabase.mcp.v2.tools.query]
    [metabase.mcp.v2.tools.question :as v2.question]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -282,7 +284,25 @@
               (is (lib/can-run saved :question))
               (is (=? [:field {:base-type :type/Integer} "orders"]
                       (get-in saved [:stages 1 :aggregation 0 2])))
-              (is (not (:isError run-result)) (-> run-result :content first :text)))))))))
+              (is (not (:isError run-result)) (-> run-result :content first :text))
+              (when-not (:isError run-result)
+                (is (= [[18760]] (:rows (payload run-result))))))))))))
+
+(deftest create-inline-query-with-already-typed-column-test
+  (mt/with-model-cleanup [:model/Card]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [query  (-> (reaggregate-orders-query "orders")
+                       (assoc-in [:stages 1 :aggregation 0 2 1] {:base_type "type/Integer"})
+                       (assoc-in [:stages 1 :page] {:page 1, :items 10}))
+            result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                              {:method "create"
+                               :name   "Paged order counts"
+                               :query  query})]
+        (is (not (:isError result)) (-> result :content first :text))
+        (when-not (:isError result)
+          (let [saved (t2/select-one-fn :dataset_query :model/Card :id (:id (payload result)))]
+            (is (= {:page 1, :items 10} (get-in saved [:stages 1 :page])))
+            (is (= :type/Integer (get-in saved [:stages 1 :aggregation 0 2 1 :base-type])))))))))
 
 (deftest create-inline-query-rejects-unknown-previous-stage-column-test
   (mt/with-model-cleanup [:model/Card]

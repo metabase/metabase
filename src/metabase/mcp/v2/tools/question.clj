@@ -11,6 +11,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.scope :as mcp.scope]
    [metabase.mcp.v2.common :as common]
@@ -154,36 +155,36 @@
        (match/match-one (:stages query)
          [(_tag :guard #{:field "field"})
           (opts :guard (and (map? opts)
-                            (not (or (contains? opts :base-type)
-                                     (contains? opts "base-type")))))
+                            (not (contains? (lib.schema.common/normalize-map opts) :base-type))))
           #'string?] true)))
 
 (defn- repair-inline-query
-  "Resolve an inline query through the agent pipeline and report repair failures without metadata."
+  "Return the repaired query in the input database.
+   Report agent pipeline failures as teaching errors without metadata."
   [query]
-  (try
-    (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
-    (catch clojure.lang.ExceptionInfo e
-      ;; Repair diagnostics can include metadata from sources used indirectly by the query.
-      (if (:agent-error? (ex-data e))
-        (common/throw-teaching-error
-         (message/msg ["Could not resolve the inline query. Check its column names and types."]))
-        (throw e)))))
+  (let [repaired (try
+                   (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
+                   (catch clojure.lang.ExceptionInfo e
+                     ;; Diagnostics can include metadata from sources used indirectly by the query.
+                     (if (:agent-error? (ex-data e))
+                       (common/throw-teaching-error
+                        (message/msg ["Could not resolve the inline query. Check its column names and types."]))
+                       (throw e))))]
+    (when-not (= (:database query) (:database repaired))
+      (common/throw-teaching-error
+       (message/msg ["The inline query's database must match the first stage's source."])))
+    repaired))
 
 (defn- resolve-inline-query
   "Return normalized, schema-valid MBQL 5 for an inline query.
    Throw a teaching error for invalid input."
   [query]
-  (let [query    (ensure-pmbql-type query)
+  (let [typed    (ensure-pmbql-type query)
         ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
-        resolved (if (needs-by-name-field-types? query)
-                   (let [resolved (repair-inline-query query)]
-                     (when-not (= (:database query) (:database resolved))
-                       (common/throw-teaching-error
-                        (message/msg ["The inline query's database must match the first stage's source."])))
-                     resolved)
+        resolved (if (needs-by-name-field-types? typed)
+                   (repair-inline-query typed)
                    (try
-                     (lib-be/normalize-query nil query {:strict? true})
+                     (lib-be/normalize-query nil typed {:strict? true})
                      (catch clojure.lang.ExceptionInfo e
                        (common/throw-teaching-error
                         (if-let [text (common/exception-message e)]
