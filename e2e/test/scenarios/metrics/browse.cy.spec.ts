@@ -168,6 +168,7 @@ describe("scenarios > browse > metrics", () => {
       H.popover().findByText("Move to trash").click();
       metricsTable().findByText(ORDERS_SCALAR_METRIC.name).should("not.exist");
 
+      H.undoToastList().icon("close").click({ multiple: true });
       H.MainNavbar.Collections.open();
       H.MainNavbar.trash().findByText("Trash").click();
       H.openUnpinnedItemMenu(ORDERS_SCALAR_METRIC.name);
@@ -196,6 +197,7 @@ describe("scenarios > browse > metrics", () => {
         .findByText(ORDERS_SCALAR_METRIC.name)
         .should("not.exist");
 
+      H.undoToastList().icon("close").click({ multiple: true });
       H.MainNavbar.Collections.open();
       H.MainNavbar.trash().findByText("Trash").click();
       H.openUnpinnedItemMenu(ORDERS_SCALAR_METRIC.name);
