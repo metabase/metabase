@@ -14,11 +14,14 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private bundle-bytes
   "The bundle of the apps these tests create."
@@ -42,7 +45,7 @@
                               (t2/update! :model/DataApp :id id {:bundle_hash "stale"})))))))
 
 (deftest bundle-larger-than-cap-is-refused-test
-  (let [at-cap   (byte-array data-apps.schema/max-bundle-bytes)
+  (let [at-cap   (byte-array data-apps.schema/max-bundle-bytes (byte 65))
         over-cap (byte-array (inc data-apps.schema/max-bundle-bytes))]
     (testing "an insert with a bundle over the cap is refused"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bundle must be less than 10 MiB"
