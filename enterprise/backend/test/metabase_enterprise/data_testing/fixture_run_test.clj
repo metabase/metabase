@@ -1,6 +1,6 @@
 (ns ^:mb/driver-tests metabase-enterprise.data-testing.fixture-run-test
   "Tests whose inputs name a test fixture: a save and a run read the fixture's rows as the same rows written in the test,
-  for every test type and for a suite member. Data tests are refused on H2, so these run on Postgres."
+  for every test type and for a suite member."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
