@@ -180,6 +180,8 @@ type VisualizationOwnProps = {
   onZoomRow?: (rowIndex: number) => void;
   onOpenChartSettings?: OnOpenChartSettings;
   onChangeCardAndRun?: ((opts: OnChangeCardAndRunOpts) => void) | null;
+  /** Renders the click actions popover even without `onChangeCardAndRun`, for a card that can't be opened. */
+  showClickActionsPopover?: boolean;
   onBrush?: OnBrush | null;
   onHeaderColumnReorder?: (columnIndex: number) => void;
   onChangeLocation?: (location: Location) => void;
@@ -1045,7 +1047,8 @@ class Visualization extends PureComponent<
             )
           )}
           <ChartTooltip hovered={hovered} settings={settings} />
-          {this.props.onChangeCardAndRun && (
+          {(this.props.onChangeCardAndRun ||
+            this.props.showClickActionsPopover) && (
             <ConnectedClickActionsPopover
               clicked={clicked}
               clickActions={regularClickActions}

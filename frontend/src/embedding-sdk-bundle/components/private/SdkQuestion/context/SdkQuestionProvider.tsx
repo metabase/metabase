@@ -96,6 +96,7 @@ export const SdkQuestionProvider = ({
   navigatedEntity,
   onVisualizationChange,
   initialVisualization,
+  canShowProductAnalysis = false,
 }: SdkQuestionProviderProps) => {
   const isGuestEmbed = useSdkSelector(getIsGuestEmbed);
   const dispatch = useSdkDispatch();
@@ -401,6 +402,14 @@ export const SdkQuestionProvider = ({
 
   if (error) {
     return <SdkError message={error.message} />;
+  }
+
+  if (question?.type() === "product-analysis" && !canShowProductAnalysis) {
+    return (
+      <SdkError
+        message={t`You can't explore a product analysis. Show it as a static question instead.`}
+      />
+    );
   }
 
   return (

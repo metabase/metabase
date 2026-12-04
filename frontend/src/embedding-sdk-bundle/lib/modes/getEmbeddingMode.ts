@@ -11,12 +11,19 @@ import type Question from "metabase-lib/v1/Question";
 
 export function getEmbeddingMode({
   queryMode,
+  productAnalysisQueryMode = queryMode,
   plugins,
 }: {
   queryMode: QueryClickActionsMode;
+  productAnalysisQueryMode?: QueryClickActionsMode;
   plugins?: MetabasePluginsConfig;
 }): ClickActionsMode {
-  return new Mode(() => queryMode, {
+  const getQueryMode = (question: Question) =>
+    question.type() === "product-analysis"
+      ? productAnalysisQueryMode
+      : queryMode;
+
+  return new Mode(getQueryMode, {
     mapActions: (actions, clicked, question) =>
       applyClickActionsPlugin(plugins, actions, clicked, question),
   });

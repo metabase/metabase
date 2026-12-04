@@ -76,6 +76,10 @@ const ENTITY_NAME_MAP: Partial<
   model: "dataset",
 };
 
+type BrowserItem = Omit<CollectionItem, "id"> & {
+  id: MetabaseCollectionItem["id"];
+};
+
 /**
  * The API reports "Our analytics" as an ancestor of every top-level collection,
  * the personal one included. Under the virtual root they are siblings, so keep
@@ -239,8 +243,12 @@ export const CollectionBrowserInner = ({
     return <SdkLoader />;
   }
 
-  const onClickItem = (item: MetabaseCollectionItem) => {
-    onClick?.(item);
+  const onClickItem = ({ type, ...item }: BrowserItem) => {
+    if (type === "product-analysis") {
+      return;
+    }
+
+    onClick?.({ ...item, type });
 
     if (item.model === "collection") {
       setPage(0);
