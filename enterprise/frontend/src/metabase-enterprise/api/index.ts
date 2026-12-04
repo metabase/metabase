@@ -15,6 +15,8 @@ export * from "./db-routing";
 export * from "./dependencies";
 export * from "./erd";
 export * from "./gdrive";
+export * from "./http-action";
+export * from "./http-request";
 export * from "./library";
 export * from "./metabot";
 export * from "./multi-factor-auth";

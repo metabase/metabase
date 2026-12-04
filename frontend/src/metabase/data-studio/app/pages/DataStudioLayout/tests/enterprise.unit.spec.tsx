@@ -192,6 +192,7 @@ describe("DataStudioLayout", () => {
     const enterprisePlugins = [
       ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
       "data-apps" as const,
+      "http-actions" as const,
     ];
     const withDataApps = {
       ...DEFAULT_EE_SETTINGS,
@@ -216,18 +217,31 @@ describe("DataStudioLayout", () => {
       expect(labels.indexOf("HTTP actions")).toBe(
         labels.indexOf("Data actions") + 1,
       );
+      const httpActionsTab = within(nav).getByRole("link", {
+        name: "HTTP actions",
+      });
+      expect(httpActionsTab).toHaveAttribute(
+        "href",
+        "/data-studio/http-actions",
+      );
       expect(
-        within(nav).getByRole("link", { name: "HTTP actions" }),
-      ).toHaveAttribute("href", "/data-studio/http-actions");
+        within(httpActionsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
     });
 
-    it("hides HTTP actions without the data-apps feature", async () => {
+    it("shows HTTP actions as an upsell without the data-apps feature", async () => {
       setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
 
-      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
+      const httpActionsTab = await screen.findByRole("link", {
+        name: "HTTP actions",
+      });
+      expect(httpActionsTab).toHaveAttribute(
+        "href",
+        "/data-studio/http-actions",
+      );
       expect(
-        screen.queryByRole("link", { name: "HTTP actions" }),
-      ).not.toBeInTheDocument();
+        within(httpActionsTab).getByTestId("upsell-gem"),
+      ).toBeInTheDocument();
     });
 
     it("hides HTTP actions from non-admins", async () => {

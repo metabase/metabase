@@ -106,11 +106,6 @@ export const settingsApi = Api.injectEndpoints({
 
           // Enabling tenants creates the "all-external-users" permission group
           ...(key === "use-tenants" ? [listTag("permissions-group")] : []),
-
-          // An HTTP action that sends the user's identity needs setup while no origin may receive it
-          ...(key === "http-request-identity-allowed-origins"
-            ? [listTag("action")]
-            : []),
         ]);
       },
     }),

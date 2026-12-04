@@ -2,17 +2,17 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import {
-  HttpActionRowMenu,
-  HttpActionStatusBadge,
-  getTypeAndRequestLabels,
-} from "metabase/data-studio/http-actions/components/HttpActionTable";
-import {
   Ellipsified,
   FixedSizeIcon,
   Menu,
   type TreeTableColumnDef,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
+import {
+  HttpActionRowMenu,
+  HttpActionStatusBadge,
+  getTypeAndRequestLabels,
+} from "metabase-enterprise/http-actions/components/HttpActionTable";
 import type {
   ActionProvider,
   BaseEntityId,

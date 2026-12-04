@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useMetadataToasts } from "metabase/common/hooks";
-import { SHORT_INPUT_WIDTH } from "metabase/data-studio/http-actions/utils";
 import { Button, Group, Modal, Select, Stack, Text } from "metabase/ui";
 import { useSetDataAppAllowedActionsMutation } from "metabase-enterprise/api";
+import { SHORT_INPUT_WIDTH } from "metabase-enterprise/http-actions/utils";
 import type { DataApp, HttpAction } from "metabase-types/api";
 
 type AllowHttpActionModalProps = {

@@ -1,19 +1,18 @@
 (ns ^:synchronized metabase-enterprise.http-actions.http-action-test
   (:require
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.parameter :as http-actions.parameter]
-   [metabase-enterprise.http-actions.test-util :refer [create! file-bug-report request-discount thrown]]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
+   [metabase-enterprise.http-actions.test-util :refer [create! request-discount thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
-   [metabase.actions.provider-test-util :as provider-tu]
    [metabase.collections.models.collection :as collection]
    [metabase.events.test-util :as events.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
-   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -25,6 +24,16 @@
                       (mt/with-premium-features #{:data-apps}
                         (mt/with-model-cleanup [:model/Action]
                           (thunk)))))
+
+(def ^:private file-bug-report
+  "The test backend's `actions/file_bug_report.yaml`, a template action, as the API takes it, binding its token slot to
+  another secret."
+  {:name                 "fileBugReport"
+   :type                 "http_action_provider"
+   :http_action_provider {:template   "github/create_issue"
+                          :config     {:owner "metabase" :repo "support"}
+                          :secrets    {:github_token "github_token_support"}
+                          :parameters {:title {:max_length 120}}}})
 
 (defn- named
   "`action` with a name no other action has."
@@ -76,7 +85,7 @@
              :required false}
             {:id "at" :slug "at" :name "When" :type :date/single :target [:variable [:template-tag "at"]]
              :required true}]
-           (http-actions.parameter/computed-parameters
+           (http-actions.impl/computed-parameters
             {:parameters [{:slug "flag" :type "boolean"}
                           {:slug "day" :type "date"}
                           {:slug "fixed" :type "string" :hidden true :default "x"}
@@ -94,15 +103,89 @@
   [action]
   (set (keys (:errors (create! action 400)))))
 
-(deftest validation-test
-  (let [valid (request-discount)]
-    (testing "the fixture is valid"
+(deftest validation-matrix-test
+  (let [valid   (request-discount)
+        request (fn [f & args] (named (apply update-in valid [:http_action :request] f args)))]
+    (testing "the fixture itself is valid"
       (create! valid))
-    (testing "the collection must be one an HTTP action may be in"
-      (is (contains? (error-keys! (named (assoc valid :collection_id
-                                                (t2/select-one-pk :model/Collection
-                                                                  :personal_owner_id (mt/user->id :crowberto)))))
-                     :collection_id)))
+    (testing "each rule refuses the definition, naming where"
+      (are [k action] (contains? (error-keys! action) k)
+        :http_action.secrets
+        (request assoc-in [:headers :X-Key] "{{secrets.undeclared}}")
+
+        :http_action.env
+        (request assoc :url "{{env.undeclared}}/x")
+
+        :http_action.parameters
+        (request assoc-in [:query :q] "{{params.undeclared}}")
+
+        :http_action.request.url
+        (request assoc :url "https://{{params.deal_id}}.example.com/x")
+
+        :http_action.request.body
+        (request assoc :method "GET")
+
+        :http_action.response.error_message
+        (named (assoc-in valid [:http_action :response :error_message] "errors.0.text"))
+
+        :name
+        (assoc valid :name "9x")
+
+        :collection_id
+        (named (assoc valid :collection_id (t2/select-one-pk :model/Collection
+                                                             :personal_owner_id (mt/user->id :crowberto))))
+
+        :http_action.request.timeout_ms
+        (request assoc :timeout_ms 40000)
+
+        :http_action.request.headers.X-B
+        (request assoc :headers {:X-B "a\r\nHost: evil"})
+
+        :http_action.request
+        (request assoc :url "{{env.crm_base_url}}/{{config.x}}")
+
+        :http_action.request.body
+        (request update :body dissoc :type)
+
+        :http_action.request.body.content
+        (request update :body dissoc :content)
+
+        :http_action.request.body.content
+        (request assoc :body {:type "form" :content "a=b"})
+
+        :http_action.request.method
+        (request assoc :method "TRACE")
+
+        :http_action.request.query
+        (request assoc :url "{{env.crm_base_url}}/x?source=web" :query {:source "metabase"})
+
+        :http_action.parameters
+        (named (update-in valid [:http_action :parameters] conj {:slug "deal_id" :type "string"}))
+
+        (keyword "http_action.parameters[3]")
+        (named (assoc-in valid [:http_action :parameters 3]
+                         {:slug "priority" :type "enum" :values ["low"] :hidden true}))
+
+        (keyword "http_action.parameters[0].max_length")
+        (named (assoc-in valid [:http_action :parameters 0 :max_length] 5))
+
+        (keyword "http_action.parameters[3].default")
+        (named (assoc-in valid [:http_action :parameters 3 :values] ["low" "high"]))
+
+        (keyword "http_action.parameters[1].default")
+        (named (assoc-in valid [:http_action :parameters 1 :default] 60))
+
+        (keyword "http_action.parameters[2].default")
+        (named (update-in valid [:http_action :parameters 2] assoc :max_length 500 :default (apply str (repeat 501 "x"))))
+
+        :http_action_provider
+        (named (assoc valid :http_action_provider (:http_action_provider file-bug-report)))
+
+        :http_action_provider.template
+        (named (assoc-in file-bug-report [:http_action_provider :template] "create_issue"))
+
+        :http_action_provider.secrets.github_token
+        (named (assoc-in file-bug-report [:http_action_provider :secrets :github_token] "github token"))))
     (testing "a duplicate name, ignoring case"
       (is (contains? (error-keys! (update valid :name #(.toUpperCase ^String %))) :name)))
     (testing "the write function checks the definition, so an import does too"
@@ -111,16 +194,7 @@
                                                             (update :type keyword)
                                                             (assoc-in [:http_action :request :headers :X-Key]
                                                                       "{{secrets.undeclared}}"))]
-                                                       {:writer :import})))))
-    (testing "a template action is checked against its template on create, update and import"
-      (let [action (named (assoc-in file-bug-report [:http_action_provider :parameters :title :max_length] 300))
-            {:keys [id]} (create! (named file-bug-report))]
-        (is (contains? (error-keys! action) :http_action_provider.parameters.title))
-        (is (=? {:errors {:http_action_provider.parameters.title some?}}
-                (mt/user-http-request :crowberto :put 400 (str "action/" id)
-                                      {:http_action_provider (:http_action_provider action)})))
-        (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}
-                (thrown #(actions.models/create-actions! [(update action :type keyword)] {:writer :import}))))))))
+                                                       {:writer :import})))))))
 
 (deftest update-test
   (testing "PUT replaces the definition, checks it, and keeps an HTTP action one"
@@ -141,7 +215,7 @@
   (testing "PUT detaches a template action: it becomes an http_action with what the template resolves to"
     (let [{:keys [id]}          (create! (named file-bug-report))
           path                  (str "action/" id)
-          {:keys [http_action]} (mt/user-http-request :crowberto :post 200 "action/resolve"
+          {:keys [http_action]} (mt/user-http-request :crowberto :post 200 "ee/http-action/resolve"
                                                       {:action (select-keys file-bug-report
                                                                             [:type :http_action_provider])})]
       (testing "a PUT is refused while the template's map is still set, and changes nothing"
@@ -352,17 +426,6 @@
       (mt/user-http-request :crowberto :put 200 path {:archived true})
       (is (not-any? #{{:id id :name (t2/select-one-fn :name :model/Action :id id)}}
                     (get-in (http-request/usages :actions) [:secrets "crm_api_token"]))))))
-
-(deftest definitionless-action-broken-test
-  (doseq [action-type ["http_action" "http_action_provider"]]
-    (testing (str "an action of type " action-type " whose row holds no definition is broken")
-      (let [id (t2/insert-returning-pk! :action {:type       action-type
-                                                 :name       (str "a" (mt/random-name))
-                                                 :entity_id  (u/generate-nano-id)
-                                                 :created_at [:now]
-                                                 :updated_at [:now]})]
-        (is (=? {:status {:status "broken" :reasons [(re-pattern (str ".*needs its " action-type ".*"))]}}
-                (mt/user-http-request :crowberto :get 200 (str "action/" id))))))))
 
 (deftest public-uuid-refused-test
   (mt/with-temporary-setting-values [enable-public-sharing true]

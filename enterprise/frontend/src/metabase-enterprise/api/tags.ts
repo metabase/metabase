@@ -19,6 +19,9 @@ import {
   type DependencyGraph,
   type DependencyNode,
   type DocumentDependencyNode,
+  type HttpAction,
+  type HttpRequestEnv,
+  type HttpRequestSecret,
   type MeasureDependencyNode,
   type PythonLibrary,
   type SandboxDependencyNode,
@@ -57,6 +60,8 @@ export const ENTERPRISE_TAG_TYPES = [
   "session",
   "transform-test",
   "data-test-run",
+  "http-request-env",
+  "http-request-secret",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];
@@ -324,4 +329,48 @@ export function provideDataTestRunListTags(
   runs: DataTestRun[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
+}
+
+export function provideHttpActionListTags(
+  actions: HttpAction[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("action"), ...actions.flatMap(provideHttpActionTags)];
+}
+
+export function provideHttpActionTags(
+  action: HttpAction,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("action", action.id)];
+}
+
+export function provideHttpRequestEnvListTags(
+  envs: HttpRequestEnv[],
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    listTag("http-request-env"),
+    ...envs.flatMap(provideHttpRequestEnvTags),
+  ];
+}
+
+/** A name that actions use and that isn't set has no id to tag. */
+export function provideHttpRequestEnvTags(
+  env: HttpRequestEnv,
+): TagDescription<EnterpriseTagType>[] {
+  return env.set ? [idTag("http-request-env", env.id)] : [];
+}
+
+export function provideHttpRequestSecretListTags(
+  secrets: HttpRequestSecret[],
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    listTag("http-request-secret"),
+    ...secrets.flatMap(provideHttpRequestSecretTags),
+  ];
+}
+
+/** A name that actions use and that isn't set has no id to tag. */
+export function provideHttpRequestSecretTags(
+  secret: HttpRequestSecret,
+): TagDescription<EnterpriseTagType>[] {
+  return secret.set ? [idTag("http-request-secret", secret.id)] : [];
 }
