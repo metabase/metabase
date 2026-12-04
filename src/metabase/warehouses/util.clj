@@ -34,8 +34,13 @@
 
 (defn test-database-connection
   "Try out the connection details for a database and useful error message if connection fails, returns `nil` if
-   connection succeeds."
-  [engine {:keys [host port] :as details}, & {:keys [log-exception]
+   connection succeeds.
+
+   With `:exception? true`, a failure from an exception also has `:exception`, the exception itself. The `:message`
+   of a driver can hide the cause: for a host that does not resolve, Postgres says only \"The connection attempt
+   failed.\", and the `UnknownHostException` is a cause of that exception. The API sends the failure map to the
+   client, so it does not ask for the exception."
+  [engine {:keys [host port] :as details}, & {:keys [log-exception exception?]
                                               :or   {log-exception true}}]
   {:pre [(some? engine)]}
   (let [engine  (keyword engine)
@@ -63,9 +68,10 @@
       (catch Throwable e
         (when (and log-exception (not (some->> e ex-cause ex-data ::driver/can-connect-message?)))
           (log/errorf "Cannot connect to Database: %s" (ex-message e)))
-        (if (-> e ex-data :message)
-          (ex-data e)
-          {:message (ex-message e)})))))
+        (cond-> (if (-> e ex-data :message)
+                  (ex-data e)
+                  {:message (ex-message e)})
+          exception? (assoc :exception e))))))
 
 ;; TODO - Just make `:ssl` a `feature`
 (defn- supports-ssl?

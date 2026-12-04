@@ -223,8 +223,29 @@
   (testing "a driver exception with no message is a failure, not a success"
     (mt/with-temp [:model/Database {db-id :id} {:name "Silent" :engine :h2 :details {:db "mem:silent"}}]
       (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _] (throw (NullPointerException.)))]
-        (is (= (str "Metabase cannot connect to Silent (id " db-id "): the driver gave no error message.")
+        (is (= (str "Metabase cannot connect to Silent (id " db-id "): the driver gave no error message. "
+                    "Exceptions, outermost first: NullPointerException")
                (run-tool doctor.warehouse/check-database-connection-tool db-id))))))
+  (testing "after the message of the driver come the exceptions of the chain, which can show the cause"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+      (doseq [[desc message cause expected]
+              [["a password that the database refuses"
+                "Looks like your Password is incorrect."
+                (java.sql.SQLException. "FATAL: password authentication failed for user \"metabase\"")
+                "SQLException: FATAL: password authentication failed for user \"metabase\""]
+               ["a host that does not resolve, where the driver repeats its own message"
+                "The connection attempt failed."
+                (java.sql.SQLException. "The connection attempt failed."
+                                        (java.net.UnknownHostException. "warehouse.example.invalid"))
+                "UnknownHostException: warehouse.example.invalid"]]]
+        (testing desc
+          ;; The shape that `can-connect-with-details?` throws: the message of the driver, with the original cause.
+          (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details? (fn [& _]
+                                                                           (throw (ex-info message {:message message}
+                                                                                           cause)))]
+            (is (= (str "Metabase cannot connect to Remote (id " db-id "): " message
+                        " Exceptions, outermost first: " expected)
+                   (run-tool doctor.warehouse/check-database-connection-tool db-id))))))))
   (testing "a stub database is not tested"
     (mt/with-temp [:model/Database {db-id :id} {:name "Stub" :engine :h2 :details {:db "mem:stub"} :is_stub true}]
       (is (str/includes? (run-tool doctor.warehouse/check-database-connection-tool db-id) "placeholder connection details")))))
