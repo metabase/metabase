@@ -341,9 +341,17 @@ async function addFormula(wellId: SummaryWellId, source: string) {
 }
 
 async function openFormula(label: string) {
-  await userEvent.click(getFormulaChip(label));
-  await screen.findByTestId("formula-editor");
-  await waitFor(() => expect(getEditor()?.state.doc.length).toBeGreaterThan(0));
+  jest.useFakeTimers();
+  try {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    await user.click(getFormulaChip(label));
+    await screen.findByTestId("formula-editor");
+    await waitFor(() =>
+      expect(getEditor()?.state.doc.length).toBeGreaterThan(0),
+    );
+  } finally {
+    jest.useRealTimers();
+  }
 }
 
 describe("summary formula handoff", () => {

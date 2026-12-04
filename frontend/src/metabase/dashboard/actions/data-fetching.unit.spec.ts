@@ -102,6 +102,50 @@ function setup({
   return store;
 }
 
+function setupPendingFirstQuery(url: string, body: object) {
+  const pending = defer<void>();
+  fetchMock.post(url, () => pending.promise.then(() => body), { repeat: 1 });
+  fetchMock.post(url, body, { name: `${url}-subsequent` });
+
+  type QueryCompletion = PromiseLike<unknown> | undefined;
+  const followups: QueryCompletion[] = [];
+
+  async function beforeResponse<T extends QueryCompletion>(
+    work: T,
+    action: string,
+  ) {
+    followups.push(work);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => {
+            reject(
+              new Error(
+                `${action} did not finish while the first query was pending`,
+              ),
+            );
+          }, 1000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  return {
+    beforeResponse,
+    async release(firstFetch: QueryCompletion) {
+      pending.resolve();
+      await Promise.allSettled([firstFetch, ...followups]);
+      await firstFetch;
+    },
+    waitForRequest: () =>
+      waitFor(() => expect(fetchMock.callHistory.calls(url)).toHaveLength(1)),
+  };
+}
+
 describe("fetchDashboard", () => {
   describe("while the query metadata is still loading (DSN-749)", () => {
     let queryMetadataRequest = defer();
@@ -217,16 +261,10 @@ describe("fetchDashboard", () => {
   });
 
   it("should not cancel an in-flight request when re-dispatched with the same parameters (#70534)", async () => {
-    fetchMock.post("/api/dashboard/1/dashcard/1/card/1/query", () => {
-      return new Promise((res) => {
-        setTimeout(() => {
-          res({ foo: true });
-        }, 300);
-      });
-    });
-
-    const sleep = (delay: number) =>
-      new Promise<void>((res) => setTimeout(res, delay));
+    const firstQuery = setupPendingFirstQuery(
+      "/api/dashboard/1/dashcard/1/card/1/query",
+      { foo: true },
+    );
 
     const DASHBOARD = createMockDashboard({
       id: 1,
@@ -258,29 +296,27 @@ describe("fetchDashboard", () => {
       }),
     );
 
-    await sleep(50);
-
-    // Same card, same params: should return early (no cancel, no restart)
-    const secondFetch = store.dispatch(
-      fetchCardDataAction({
-        card: dashcard.card,
-        dashcard,
-        options: {},
-      }),
-    );
-    await sleep(50);
-
-    const thirdFetch = store.dispatch(
-      fetchCardDataAction({
-        card: dashcard.card,
-        dashcard,
-        options: {},
-      }),
-    );
-
+    const dispatchDuplicates = async () => {
+      try {
+        await firstQuery.waitForRequest();
+        const fetchCard = () =>
+          store.dispatch(
+            fetchCardDataAction({ card: dashcard.card, dashcard, options: {} }),
+          );
+        // Both duplicates must finish while the original response is pending.
+        return [
+          await firstQuery.beforeResponse(fetchCard(), "First duplicate query"),
+          await firstQuery.beforeResponse(
+            fetchCard(),
+            "Second duplicate query",
+          ),
+        ];
+      } finally {
+        await firstQuery.release(firstFetch);
+      }
+    };
+    const [secondResult, thirdResult] = await dispatchDuplicates();
     const firstResult = await firstFetch;
-    const secondResult = await secondFetch;
-    const thirdResult = await thirdFetch;
 
     // The first fetch completes normally (never cancelled)
     expect(firstResult.payload).toMatchObject({ result: { foo: true } });
@@ -291,16 +327,10 @@ describe("fetchDashboard", () => {
   });
 
   it("should cancel an in-flight request when re-dispatched with different parameters", async () => {
-    fetchMock.post("/api/dashboard/1/dashcard/1/card/1/query", () => {
-      return new Promise((res) => {
-        setTimeout(() => {
-          res({ foo: true });
-        }, 300);
-      });
-    });
-
-    const sleep = (delay: number) =>
-      new Promise<void>((res) => setTimeout(res, delay));
+    const firstQuery = setupPendingFirstQuery(
+      "/api/dashboard/1/dashcard/1/card/1/query",
+      { foo: true },
+    );
 
     const DASHBOARD = createMockDashboard({
       id: 1,
@@ -345,25 +375,25 @@ describe("fetchDashboard", () => {
       }),
     );
 
-    await sleep(50);
-
-    // Change parameter value to simulate a filter change
-    store.dispatch({
-      type: "metabase/dashboard/SET_PARAMETER_VALUES",
-      payload: { param1: "value2" },
-    });
-
-    // Second fetch with different params should cancel the first
-    const secondFetch = store.dispatch(
-      fetchCardDataAction({
-        card: dashcard.card,
-        dashcard,
-        options: {},
-      }),
-    );
-
+    const fetchWithNewFilter = async () => {
+      try {
+        await firstQuery.waitForRequest();
+        store.dispatch({
+          type: "metabase/dashboard/SET_PARAMETER_VALUES",
+          payload: { param1: "value2" },
+        });
+        return await firstQuery.beforeResponse(
+          store.dispatch(
+            fetchCardDataAction({ card: dashcard.card, dashcard, options: {} }),
+          ),
+          "Changed-parameter query",
+        );
+      } finally {
+        await firstQuery.release(firstFetch);
+      }
+    };
+    const secondResult = await fetchWithNewFilter();
     const firstResult = await firstFetch;
-    const secondResult = await secondFetch;
 
     // First fetch was cancelled because parameters changed
     expect(firstResult.payload).toMatchObject({ result: null });
@@ -774,24 +804,11 @@ describe("fetchDashboardCardData", () => {
       card: createMockCard({ id: 20 }),
     });
 
-    let tab1QueryCount = 0;
-    fetchMock.post(
-      `/api/dashboard/${dashboardId}/dashcard/${tab1Card.id}/card/${tab1Card.card_id}/query`,
-      () =>
-        new Promise((resolve) => {
-          tab1QueryCount++;
-          // Slow query on Tab 1 (simulates a pivot table). Must be long
-          // enough that the request is still in-flight when we navigate
-          // back to Tab 1 in the test below.
-          setTimeout(() => resolve({ data: [] }), 500);
-        }),
-    );
+    const tab1Url = `/api/dashboard/${dashboardId}/dashcard/${tab1Card.id}/card/${tab1Card.card_id}/query`;
+    const tab1Query = setupPendingFirstQuery(tab1Url, { data: [] });
     fetchMock.post(
       `/api/dashboard/${dashboardId}/dashcard/${tab2Card.id}/card/${tab2Card.card_id}/query`,
-      () =>
-        new Promise((resolve) => {
-          setTimeout(() => resolve({ data: [] }), 20);
-        }),
+      { data: [] },
     );
 
     const database = createSampleDatabase();
@@ -802,7 +819,7 @@ describe("fetchDashboardCardData", () => {
       dashcards,
     });
 
-    const state: Partial<StoreSeedState> = {
+    const state = {
       dashboard: createMockDashboardState({
         dashboardId: DASHBOARD.id,
         selectedTabId: tab1.id,
@@ -816,52 +833,32 @@ describe("fetchDashboardCardData", () => {
       }),
       entities: createMockEntitiesState({ databases: [database] }),
       settings: createMockSettingsState(),
-    };
+    } satisfies Partial<StoreSeedState>;
 
     const { dispatch, getState } = createMockDispatch(() => state);
 
-    // Start loading Tab 1 (slow query)
-    const tab1Fetch = fetchDashboardCardData()(
-      // Unjustified type cast. FIXME
-      dispatch as never,
-      // Unjustified type cast. FIXME
-      getState as never,
-    );
+    const loadTab = () =>
+      fetchDashboardCardData()(
+        // Unjustified type cast. FIXME
+        dispatch as never,
+        // Unjustified type cast. FIXME
+        getState as never,
+      );
+    const tab1Fetch = loadTab();
+    try {
+      await tab1Query.waitForRequest();
+      state.dashboard.selectedTabId = tab2.id;
+      await tab1Query.beforeResponse(loadTab(), "Tab 2 query");
+      expect(fetchMock.callHistory.calls(tab1Url).length).toBe(1);
 
-    // Wait a bit to let Tab 1 request start, but not finish
-    await new Promise<void>((res) => setTimeout(res, 50));
+      // Returning to Tab 1 must reuse its still-pending query.
+      state.dashboard.selectedTabId = tab1.id;
+      await tab1Query.beforeResponse(loadTab(), "Return to Tab 1");
+    } finally {
+      await tab1Query.release(tab1Fetch);
+    }
 
-    // Switch to Tab 2
-    (state.dashboard as DashboardState).selectedTabId = tab2.id;
-    const tab2Fetch = fetchDashboardCardData()(
-      // Unjustified type cast. FIXME
-      dispatch as never,
-      // Unjustified type cast. FIXME
-      getState as never,
-    );
-
-    // Wait for Tab 2's fast query to finish, while Tab 1 is still in-flight
-    await tab2Fetch;
-    expect(tab1QueryCount).toBe(1);
-
-    // Navigate back to Tab 1 while its query is still running. The
-    // in-flight request should be detected as a duplicate (same parameters)
-    // and reused — no new query execution.
-    (state.dashboard as DashboardState).selectedTabId = tab1.id;
-    const backToTab1Fetch = fetchDashboardCardData()(
-      // Unjustified type cast. FIXME
-      dispatch as never,
-      // Unjustified type cast. FIXME
-      getState as never,
-    );
-
-    await Promise.all([tab1Fetch, backToTab1Fetch]);
-
-    // Tab 1's query should have been called exactly once across the entire
-    // sequence: initial load -> switch to Tab 2 -> switch back to Tab 1.
-    // Before the fix, the batch cancellation loop would cancel Tab 1's
-    // in-flight request, causing a re-execution on return.
-    expect(tab1QueryCount).toBe(1);
+    expect(fetchMock.callHistory.calls(tab1Url).length).toBe(1);
   });
 });
 

@@ -8,6 +8,7 @@ import {
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
 import {
+  cleanup,
   createMockDOMRect,
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -669,14 +670,21 @@ async function expectListToHave({
   });
 }
 
-async function clickHeader(name: string) {
-  await userEvent.click(within(getList()).getByText(name));
+async function clickHeader(
+  name: string,
+  user: Pick<typeof userEvent, "click"> = userEvent,
+) {
+  await user.click(within(getList()).getByText(name));
 }
 
-async function search(mode: DependencyDiagnosticsMode, text: string) {
+async function search(
+  mode: DependencyDiagnosticsMode,
+  text: string,
+  user: Pick<typeof userEvent, "clear" | "type"> = userEvent,
+) {
   const input = screen.getByTestId("dependency-list-search-input");
-  await userEvent.clear(input);
-  await userEvent.type(input, text);
+  await user.clear(input);
+  await user.type(input, text);
   // The search is debounced: wait for its request, so that the list checks
   // that follow do not pass on the list from before the search.
   await waitFor(() => expect(getLastListRequestParams(mode)?.query).toBe(text));
@@ -864,17 +872,30 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
     });
 
     it("should search broken dependencies", async () => {
-      const { render } = setupBroken();
-      render();
-      await expectListRows(BY_NAME);
+      jest.useFakeTimers();
+      try {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        const { render } = setupBroken();
+        render();
+        await expectListRows(BY_NAME);
 
-      await search("broken", TRANSFORM_TABLE);
-      await expectListRows([TRANSFORM_TABLE]);
-      expect(getLastListRequestParams("broken")).toEqual({
-        ...DEFAULT_REQUEST,
-        query: TRANSFORM_TABLE,
-      });
-      await expectListToHave({ hidden: [TABLE_QUESTION, TABLE_MODEL] });
+        await search("broken", TRANSFORM_TABLE, user);
+        await expectListRows([TRANSFORM_TABLE]);
+        expect(getLastListRequestParams("broken")).toEqual({
+          ...DEFAULT_REQUEST,
+          query: TRANSFORM_TABLE,
+        });
+        await expectListToHave({ hidden: [TABLE_QUESTION, TABLE_MODEL] });
+      } finally {
+        try {
+          cleanup();
+          await jest.runOnlyPendingTimersAsync();
+        } finally {
+          jest.useRealTimers();
+        }
+      }
     });
 
     it("should sort broken dependencies by every column and restore the sort after a reload", async () => {
@@ -1253,49 +1274,62 @@ describe("DependencyDiagnosticsPage (list flows)", () => {
     });
 
     it("should sort unreferenced entities and restore the sort after a reload", async () => {
-      const { render } = setupUnreferenced();
-      const { router, unmount } = render();
-      await expectListToHave({ visible: [TABLE] });
-      await search("unreferenced", "Model for");
-      await expectListRows(MODELS_BY_NAME);
-      expect(getLastListRequestParams("unreferenced")).toEqual({
-        ...DEFAULT_REQUEST,
-        query: "Model for",
-      });
-
-      const steps: [string, string, string, string[]][] = [
-        ["Location", "location", "asc", MODELS_BY_LOCATION],
-        ["Location", "location", "desc", [...MODELS_BY_LOCATION].reverse()],
-        ["Name", "name", "asc", MODELS_BY_NAME],
-        ["Name", "name", "desc", [...MODELS_BY_NAME].reverse()],
-      ];
-      for (const [header, column, direction, order] of steps) {
-        await clickHeader(header);
-        expectUrlSort(router, column, direction);
-        await expectListRows(order);
+      jest.useFakeTimers();
+      try {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        const { render } = setupUnreferenced();
+        const { router, unmount } = render();
+        await expectListToHave({ visible: [TABLE] });
+        await search("unreferenced", "Model for", user);
+        await expectListRows(MODELS_BY_NAME);
         expect(getLastListRequestParams("unreferenced")).toEqual({
           ...DEFAULT_REQUEST,
           query: "Model for",
-          "sort-column": column,
-          "sort-direction": direction,
         });
-        expect(getLastSavedListParams("unreferenced")).toEqual({
-          sort_column: column,
-          sort_direction: direction,
-        });
-      }
 
-      unmount();
-      renderPage("unreferenced");
-      await expectListToHave({ visible: [TABLE] });
-      await search("unreferenced", "Model for");
-      await expectListRows([...MODELS_BY_NAME].reverse());
-      expect(getLastListRequestParams("unreferenced")).toEqual({
-        ...DEFAULT_REQUEST,
-        query: "Model for",
-        "sort-column": "name",
-        "sort-direction": "desc",
-      });
+        const steps: [string, string, string, string[]][] = [
+          ["Location", "location", "asc", MODELS_BY_LOCATION],
+          ["Location", "location", "desc", [...MODELS_BY_LOCATION].reverse()],
+          ["Name", "name", "asc", MODELS_BY_NAME],
+          ["Name", "name", "desc", [...MODELS_BY_NAME].reverse()],
+        ];
+        for (const [header, column, direction, order] of steps) {
+          await clickHeader(header, user);
+          expectUrlSort(router, column, direction);
+          await expectListRows(order);
+          expect(getLastListRequestParams("unreferenced")).toEqual({
+            ...DEFAULT_REQUEST,
+            query: "Model for",
+            "sort-column": column,
+            "sort-direction": direction,
+          });
+          expect(getLastSavedListParams("unreferenced")).toEqual({
+            sort_column: column,
+            sort_direction: direction,
+          });
+        }
+
+        unmount();
+        renderPage("unreferenced");
+        await expectListToHave({ visible: [TABLE] });
+        await search("unreferenced", "Model for", user);
+        await expectListRows([...MODELS_BY_NAME].reverse());
+        expect(getLastListRequestParams("unreferenced")).toEqual({
+          ...DEFAULT_REQUEST,
+          query: "Model for",
+          "sort-column": "name",
+          "sort-direction": "desc",
+        });
+      } finally {
+        try {
+          cleanup();
+          await jest.runOnlyPendingTimersAsync();
+        } finally {
+          jest.useRealTimers();
+        }
+      }
     });
 
     it("should search and filter unreferenced entities and restore the filters after a reload", async () => {

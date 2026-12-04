@@ -14,6 +14,7 @@ import {
   isMockedBySetup,
   stubFileOf,
   virtualMockStubFor,
+  withoutMocks,
 } from "./mocks.ts";
 import {
   type ResolveContext,
@@ -95,13 +96,13 @@ export function registerModuleHooks(): void {
 }
 
 /**
- * Resolves the way jest.mock does: without refusing ES module files, because a
- * mocked package never loads.
+ * Resolves a mock's real module key without redirecting to its stub or
+ * refusing ES module files.
  */
 export function resolveForMock(id: string, from: string): string {
   mockResolutionDepth += 1;
   try {
-    return createRequire(from).resolve(id);
+    return withoutMocks(() => createRequire(from).resolve(id));
   } finally {
     mockResolutionDepth -= 1;
   }

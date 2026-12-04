@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import type { JSX } from "react";
 
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { act, renderWithProviders, screen } from "__support__/ui";
 import type { RowValue } from "metabase-types/api";
 import { PRODUCT_CATEGORY_VALUES } from "metabase-types/api/mocks/presets";
 
@@ -25,7 +25,7 @@ function setup({
 }: SetupOpts) {
   const onChange = jest.fn();
 
-  renderWithProviders(
+  const { unmount } = renderWithProviders(
     <ListField
       value={value}
       options={options}
@@ -36,8 +36,40 @@ function setup({
     />,
   );
 
-  return { onChange };
+  return { onChange, unmount };
 }
+
+const withListClock = async (
+  options: SetupOpts,
+  check: (onChange: jest.Mock) => Promise<void>,
+) => {
+  jest.useFakeTimers();
+  try {
+    const { unmount, onChange } = setup(options);
+    try {
+      await check(onChange);
+    } finally {
+      unmount();
+    }
+  } finally {
+    jest.useRealTimers();
+  }
+};
+
+const hoverlessInputOptions = { advanceTimers: jest.advanceTimersByTime };
+
+const typeAndReachSearchBoundary = async (
+  query: string,
+  staleOption: string,
+) => {
+  const input = screen.getByPlaceholderText("Search the list");
+  await userEvent.type(input, query, hoverlessInputOptions);
+  expect(input).toHaveValue(query);
+  await act(() => jest.advanceTimersByTimeAsync(99));
+  expect(screen.getByLabelText("Select all")).toBeInTheDocument();
+  expect(screen.getByLabelText(staleOption)).toBeInTheDocument();
+  await act(() => jest.advanceTimersByTimeAsync(1));
+};
 
 describe("ListField", () => {
   const allOptions = PRODUCT_CATEGORY_VALUES.values;
@@ -70,28 +102,30 @@ describe("ListField", () => {
   });
 
   it("should allow to select only visible options after search", async () => {
-    const { onChange } = setup({
-      value: ["Doohickey", "Gadget"],
-      options: allOptions,
-    });
+    await withListClock(
+      { value: ["Doohickey", "Gadget"], options: allOptions },
+      async (onChange) => {
+        await typeAndReachSearchBoundary("get", "Gizmo");
+        expect(screen.queryByLabelText("Gizmo")).not.toBeInTheDocument();
+        expect(screen.queryByLabelText("Doohickey")).not.toBeInTheDocument();
+        expect(screen.getByLabelText("Gadget")).toBeInTheDocument();
+        expect(screen.getByLabelText("Widget")).toBeInTheDocument();
+        expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+        expect(onChange).not.toHaveBeenCalled();
 
-    await userEvent.type(screen.getByPlaceholderText("Search the list"), "get");
-    expect(screen.getByLabelText("Gadget")).toBeInTheDocument();
-    expect(screen.getByLabelText("Widget")).toBeInTheDocument();
-
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Gizmo")).not.toBeInTheDocument(),
+        const checkbox = screen.getByLabelText("Select these");
+        expect(checkbox).not.toBeChecked();
+        await userEvent.click(checkbox, hoverlessInputOptions);
+        expect(onChange).toHaveBeenCalledWith([
+          "Doohickey",
+          "Gadget",
+          "Widget",
+        ]);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        expect(screen.getByLabelText("Gadget")).toBeChecked();
+        expect(screen.getByLabelText("Widget")).toBeChecked();
+      },
     );
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Doohickey")).not.toBeInTheDocument(),
-    );
-
-    const checkbox = screen.getByLabelText("Select these");
-    expect(checkbox).not.toBeChecked();
-    await userEvent.click(checkbox);
-    expect(onChange).toHaveBeenCalledWith(["Doohickey", "Gadget", "Widget"]);
-    expect(screen.getByLabelText("Gadget")).toBeChecked();
-    expect(screen.getByLabelText("Widget")).toBeChecked();
   });
 
   it("should allow to deselect all options", async () => {
@@ -108,42 +142,36 @@ describe("ListField", () => {
   });
 
   it("should allow to deselect all options after search", async () => {
-    const { onChange } = setup({
-      value: ["Doohickey", "Gadget", "Widget"],
-      options: allOptions,
-    });
+    await withListClock(
+      { value: ["Doohickey", "Gadget", "Widget"], options: allOptions },
+      async (onChange) => {
+        await typeAndReachSearchBoundary("Gadget", "Widget");
+        expect(screen.queryByLabelText("Widget")).not.toBeInTheDocument();
+        expect(screen.getByLabelText("Gadget")).toBeInTheDocument();
+        expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+        expect(onChange).not.toHaveBeenCalled();
 
-    await userEvent.type(
-      screen.getByPlaceholderText("Search the list"),
-      "Gadget",
+        const checkbox = screen.getByLabelText("Select these");
+        expect(checkbox).toBeChecked();
+        await userEvent.click(checkbox, hoverlessInputOptions);
+        expect(onChange).toHaveBeenCalledWith(["Doohickey", "Widget"]);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        expect(screen.getByLabelText("Gadget")).not.toBeChecked();
+      },
     );
-    expect(screen.getByLabelText("Gadget")).toBeInTheDocument();
-
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Widget")).not.toBeInTheDocument(),
-    );
-
-    const checkbox = screen.getByLabelText("Select these");
-    expect(checkbox).toBeChecked();
-    await userEvent.click(checkbox);
-    expect(onChange).toHaveBeenCalledWith(["Doohickey", "Widget"]);
-    expect(screen.getByLabelText("Gadget")).not.toBeChecked();
   });
 
   it("should not show the toggle all checkbox when search results are empty", async () => {
-    setup({
-      value: [],
-      options: allOptions,
-    });
-    await userEvent.type(
-      screen.getByPlaceholderText("Search the list"),
-      "Invalid",
-    );
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Select all")).not.toBeInTheDocument(),
-    );
-    await waitFor(() =>
-      expect(screen.queryByLabelText("Select all")).not.toBeInTheDocument(),
+    await withListClock(
+      { value: [], options: allOptions },
+      async (onChange) => {
+        await typeAndReachSearchBoundary("Invalid", "Gadget");
+        expect(screen.queryByLabelText("Select all")).not.toBeInTheDocument();
+        expect(screen.queryByLabelText("Select these")).not.toBeInTheDocument();
+        expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+        expect(screen.getByText("Didn't find anything")).toBeInTheDocument();
+        expect(onChange).not.toHaveBeenCalled();
+      },
     );
   });
 

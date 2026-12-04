@@ -8,6 +8,8 @@ import {
 } from "__support__/server-mocks";
 import {
   type TestRouter,
+  act,
+  cleanup,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -19,6 +21,7 @@ import { MonitorContent } from "metabase/monitor/components/MonitorLayout/Monito
 import { Route, queryToSearch } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { parseSearchQuery } from "metabase/utils/browser";
+import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import type {
   ContentDiagnosticsDuplicatedFinding,
   ContentDiagnosticsDuplicatedUserParams,
@@ -575,23 +578,51 @@ describe("DuplicatedContentPage", () => {
   });
 
   it("sends the query parameter to the server when searching", async () => {
-    setup({
-      getResponse: (url) =>
-        createMockListDuplicatedFindingsResponse({
-          data: url.includes("query=sales") ? [FINDINGS[0]] : FINDINGS,
-          total: url.includes("query=sales") ? 1 : FINDINGS.length,
-        }),
-    });
-    await waitForListToLoad();
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup({
+        getResponse: (url) =>
+          createMockListDuplicatedFindingsResponse({
+            data: url.includes("query=sales") ? [FINDINGS[0]] : FINDINGS,
+            total: url.includes("query=sales") ? 1 : FINDINGS.length,
+          }),
+      });
+      await waitForListToLoad();
 
-    const input = screen.getByLabelText("Search");
-    await userEvent.type(input, "sales");
+      const input = screen.getByLabelText("Search");
+      expect(screen.getByText("Marketing funnel")).toBeVisible();
+      expect(screen.getByText("Sales overview")).toBeVisible();
+      expect(getLastRequestUrl().searchParams.get("query")).toBeNull();
+      await user.type(input, "sales");
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_DURATION - 1);
+      });
+      expect(getLastRequestUrl().searchParams.get("query")).toBeNull();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+        await fetchMock.callHistory.flush(true);
+      });
+      await waitFor(() => {
+        const call = fetchMock.callHistory.lastCall(
+          "path:/api/ee/content-diagnostics/duplicated",
+        );
+        expect(call?.request?.method).toBe("GET");
+        expect(getLastRequestUrl().searchParams.get("query")).toBe("sales");
+      });
 
-    await waitFor(() => {
-      expect(screen.queryByText("Marketing funnel")).not.toBeInTheDocument();
-    });
-    expect(screen.getByText("Sales overview")).toBeInTheDocument();
-    expect(getLastRequestUrl().searchParams.get("query")).toBe("sales");
+      await waitFor(() => {
+        expect(screen.queryByText("Marketing funnel")).not.toBeInTheDocument();
+      });
+      expect(screen.getByText("Sales overview")).toBeInTheDocument();
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("offers collections as an entity type and sends the selection to the server", async () => {

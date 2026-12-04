@@ -1,6 +1,8 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
+  countRequests,
   findRequestBodies,
   setupPropertiesEndpoints,
   setupSettingsEndpoints,
@@ -11,7 +13,14 @@ import {
   setupUpdateAIControlsInstanceLimitEndpoint,
 } from "__support__/server-mocks/metabot";
 import { createMockSettingsState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  act,
+  cleanup,
+  renderWithProviders,
+  screen,
+  waitFor,
+} from "__support__/ui";
+import { SAVE_DEBOUNCE_MS as SAVE_QUOTA_DEBOUNCE_MS } from "metabase-enterprise/ai-controls/hooks/useAdminSettingWithDebouncedInput";
 import type {
   EnterpriseSettingKey,
   MetabotLimitPeriod,
@@ -20,6 +29,7 @@ import type {
 import { createMockSettings } from "metabase-types/api/mocks";
 
 import { GeneralLimitsSettingsSection } from "./GeneralLimitsSettingsSection";
+import { SAVE_DEBOUNCE_MS } from "./utils";
 
 type SetupOpts = {
   limitType?: MetabotLimitType;
@@ -196,46 +206,115 @@ describe("GeneralLimitsSettingsSection", () => {
   });
 
   it("saves the instance limit the user types", async () => {
-    await setup({ limitType: "messages" });
-    const input = await screen.findByLabelText(
-      "Total monthly instance message limit",
-    );
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      await setup({ limitType: "messages" });
+      const input = await screen.findByLabelText(
+        "Total monthly instance message limit",
+      );
 
-    await userEvent.type(input, "500");
+      await user.type(input, "500");
 
-    await waitFor(async () =>
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS - 1);
+      });
+      expect(countRequests("PUT", "/api/ee/ai-controls/usage/instance")).toBe(
+        0,
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+        await fetchMock.callHistory.flush(true);
+      });
       expect(await getInstanceLimitUpdateBodies()).toEqual([
         { max_usage: 500 },
-      ]),
-    );
+      ]);
+      await act(() => fetchMock.callHistory.flush(true));
+      expect(
+        screen.getByLabelText("Total monthly instance message limit"),
+      ).toHaveDisplayValue("500");
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("removes the instance limit when the user clears it", async () => {
-    await setup({ limitType: "messages", instanceMaxUsage: 100 });
-    const input = await screen.findByDisplayValue("100");
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      await setup({ limitType: "messages", instanceMaxUsage: 100 });
+      const input = await screen.findByDisplayValue("100");
 
-    await userEvent.clear(input);
+      await user.clear(input);
 
-    await waitFor(async () =>
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS - 1);
+      });
+      expect(countRequests("PUT", "/api/ee/ai-controls/usage/instance")).toBe(
+        0,
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+        await fetchMock.callHistory.flush(true);
+      });
       expect(await getInstanceLimitUpdateBodies()).toEqual([
         { max_usage: null },
-      ]),
-    );
+      ]);
+      await act(() => fetchMock.callHistory.flush(true));
+      expect(
+        screen.getByLabelText("Total monthly instance message limit"),
+      ).toHaveDisplayValue("");
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("saves the quota-reached message the user types", async () => {
-    await setup();
+    jest.useFakeTimers();
+    try {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      await setup();
 
-    await userEvent.type(
-      screen.getByLabelText("Quota-reached message"),
-      "You have hit the AI usage limit.",
-    );
+      await user.type(
+        screen.getByLabelText("Quota-reached message"),
+        "You have hit the AI usage limit.",
+      );
 
-    await waitFor(async () =>
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(SAVE_QUOTA_DEBOUNCE_MS - 1);
+      });
+      expect(
+        countRequests("PUT", "/api/setting/metabot-quota-reached-message"),
+      ).toBe(0);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+        await fetchMock.callHistory.flush(true);
+      });
       expect(
         await getSettingUpdateBodies("metabot-quota-reached-message"),
-      ).toEqual([{ value: "You have hit the AI usage limit." }]),
-    );
+      ).toEqual([{ value: "You have hit the AI usage limit." }]);
+      await act(() => fetchMock.callHistory.flush(true));
+      expect(screen.getByLabelText("Quota-reached message")).toHaveValue(
+        "You have hit the AI usage limit.",
+      );
+    } finally {
+      try {
+        cleanup();
+        await jest.runOnlyPendingTimersAsync();
+      } finally {
+        jest.useRealTimers();
+      }
+    }
   });
 
   it("updates reset period setting when user clicks a different option", async () => {

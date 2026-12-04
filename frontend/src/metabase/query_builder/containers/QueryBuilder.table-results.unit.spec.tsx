@@ -509,49 +509,50 @@ describe("QueryBuilder > table results", () => {
 
   describe("slow loading message", () => {
     it("should show the slow loading text when the query is taking too long", async () => {
-      const response = defer<Response>();
-      fetchMock.post("path:/api/dataset", () => response.promise);
-      await setup({
-        card: createMockUnsavedCard({
-          display: "table",
-          dataset_query: Lib.toJsQuery(
-            Lib.createTestQuery(PROVIDER, {
-              stages: [{ source: { type: "table", id: ORDERS_ID } }],
-            }),
-          ),
-        }),
-        database: DATABASE,
+      const response = defer<void>();
+      fetchMock.post("path:/api/dataset", async (call) => {
+        await response.promise;
+        return createDatasetForQuery(
+          Lib.toJsQuery(getRequestQuery(call)),
+          ORDERS_COLUMNS_BY_DISPLAY_NAME,
+          [{ ID: 1 }],
+        );
       });
-      const main = screen.getByTestId("query-builder-main");
-      expect(
-        await within(main).findByText("Doing science..."),
-      ).toBeInTheDocument();
-      expect(
-        within(main).queryByText("Waiting for results..."),
-      ).not.toBeInTheDocument();
-      expect(
-        await within(main).findByText(
-          "Waiting for results...",
-          {},
-          { timeout: 6000 },
-        ),
-      ).toBeInTheDocument();
-      expect(
-        within(main).queryByText("Doing science..."),
-      ).not.toBeInTheDocument();
 
-      response.resolve(
-        new Response(
-          JSON.stringify(
-            createDatasetForQuery(
-              JSON.parse(String(getDatasetCalls()[0].options.body)),
-              ORDERS_COLUMNS_BY_DISPLAY_NAME,
-              [{ ID: 1 }],
+      jest.useFakeTimers();
+      let main: HTMLElement;
+      try {
+        await setup({
+          card: createMockUnsavedCard({
+            display: "table",
+            dataset_query: Lib.toJsQuery(
+              Lib.createTestQuery(PROVIDER, {
+                stages: [{ source: { type: "table", id: ORDERS_ID } }],
+              }),
             ),
-          ),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      );
+          }),
+          database: DATABASE,
+          waitForLoad: false,
+        });
+        main = await screen.findByTestId("query-builder-main");
+        expect(
+          await within(main).findByText("Doing science..."),
+        ).toBeInTheDocument();
+        expect(
+          within(main).queryByText("Waiting for results..."),
+        ).not.toBeInTheDocument();
+        await waitFor(() => expect(getDatasetCalls()).toHaveLength(1));
+        await act(() => jest.advanceTimersByTimeAsync(4000));
+        expect(
+          within(main).getByText("Waiting for results..."),
+        ).toBeInTheDocument();
+        expect(
+          within(main).queryByText("Doing science..."),
+        ).not.toBeInTheDocument();
+      } finally {
+        jest.useRealTimers();
+        response.resolve();
+      }
       await waitFor(() =>
         expect(
           within(main).queryByText("Waiting for results..."),

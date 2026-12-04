@@ -23,6 +23,7 @@ import {
 import { mockGetBoundingClientRect as mockGetBoundingClientRectInEachTest } from "__support__/utils";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import * as Urls from "metabase/urls";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -735,22 +736,33 @@ describe("QueryBuilder > structured models", () => {
         dataset: DATASET,
         initialRoute: `/model/${MODEL.id}/columns`,
       });
-      // The picker stays disabled until the ID fields arrive. `setup` registers
-      // this endpoint without a delay, so the delayed one comes after it.
-      setupDatabaseIdFieldsEndpoints({ database: SAMPLE_DB, delay: 1500 });
-
-      const productIdHeader = (
-        await screen.findAllByTestId("header-cell")
-      ).find((header) => header.textContent === "Product ID");
-      await userEvent.click(
-        within(checkNotNull(productIdHeader)).getByText("Product ID"),
-      );
-      expect(await screen.findByLabelText("Display name")).toHaveValue(
-        "Product ID",
-      );
-      const targetInput = await screen.findByRole("textbox", {
-        name: "Foreign key target",
+      const idFields = defer<void>();
+      setupDatabaseIdFieldsEndpoints({
+        database: SAMPLE_DB,
+        waitForResponse: idFields.promise,
       });
+
+      const selectForeignKey = async () => {
+        try {
+          const productIdHeader = (
+            await screen.findAllByTestId("header-cell")
+          ).find((header) => header.textContent === "Product ID");
+          await userEvent.click(
+            within(checkNotNull(productIdHeader)).getByText("Product ID"),
+          );
+          expect(await screen.findByLabelText("Display name")).toHaveValue(
+            "Product ID",
+          );
+          const input = await screen.findByRole("textbox", {
+            name: "Foreign key target",
+          });
+          expect(input).toBeDisabled();
+          return input;
+        } finally {
+          idFields.resolve();
+        }
+      };
+      const targetInput = await selectForeignKey();
       await waitFor(() => expect(targetInput).toBeEnabled());
       await userEvent.click(targetInput);
 

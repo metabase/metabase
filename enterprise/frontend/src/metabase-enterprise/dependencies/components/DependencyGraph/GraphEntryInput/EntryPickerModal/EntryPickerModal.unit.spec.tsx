@@ -16,6 +16,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  cleanup,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -587,36 +588,54 @@ describe("EntryPickerModal entity search", () => {
   ])(
     "finds $target.name in the picker search everywhere and picks it as the entry (responses delayed $delay ms)",
     async ({ target, model, delay }) => {
-      setupEntityTypes({ delay });
-      setupSearchEndpoints(SEARCH_RESULTS, delay);
-      const { onChange } = renderEntityTypePicker();
+      if (delay > 0) {
+        jest.useFakeTimers();
+      }
+      const user =
+        delay > 0
+          ? userEvent.setup({ advanceTimers: jest.advanceTimersByTime })
+          : userEvent;
+      try {
+        setupEntityTypes({ delay });
+        setupSearchEndpoints(SEARCH_RESULTS, delay);
+        const { onChange } = renderEntityTypePicker();
 
-      expect(
-        await screen.findByRole(
-          "link",
-          { name: /Our analytics/ },
-          { timeout: 5000 },
-        ),
-      ).toBeInTheDocument();
-      await userEvent.type(
-        await screen.findByPlaceholderText(/Search/),
-        target.name,
-      );
-      expect(await screen.findByText(/results for/)).toBeInTheDocument();
-      await userEvent.click(
-        within(await screen.findByTestId("search-scope-selector")).getByText(
-          "Everywhere",
-        ),
-      );
-      await userEvent.click(await findSearchResult(target.name));
+        expect(
+          await screen.findByRole(
+            "link",
+            { name: /Our analytics/ },
+            { timeout: 5000 },
+          ),
+        ).toBeInTheDocument();
+        await user.type(
+          await screen.findByPlaceholderText(/Search/),
+          target.name,
+        );
+        expect(await screen.findByText(/results for/)).toBeInTheDocument();
+        await user.click(
+          within(await screen.findByTestId("search-scope-selector")).getByText(
+            "Everywhere",
+          ),
+        );
+        await user.click(await findSearchResult(target.name));
 
-      expect(onChange).toHaveBeenCalledTimes(1);
-      expect(onChange).toHaveBeenCalledWith(target.entry);
-      const searchCall = fetchMock.callHistory.lastCall("path:/api/search");
-      expect(searchCall).toBeDefined();
-      const searchParams = new URL(searchCall?.url ?? "").searchParams;
-      expect(searchParams.get("q")).toBe(target.name);
-      expect(searchParams.getAll("models")).toContain(model);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        expect(onChange).toHaveBeenCalledWith(target.entry);
+        const searchCall = fetchMock.callHistory.lastCall("path:/api/search");
+        expect(searchCall).toBeDefined();
+        const searchParams = new URL(searchCall?.url ?? "").searchParams;
+        expect(searchParams.get("q")).toBe(target.name);
+        expect(searchParams.getAll("models")).toContain(model);
+      } finally {
+        if (delay > 0) {
+          try {
+            cleanup();
+            await jest.advanceTimersByTimeAsync(delay);
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      }
     },
   );
 });

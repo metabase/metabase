@@ -43,9 +43,7 @@ const flushMicrotasks = async () => {
 };
 
 describe("trackFulfilledSearch", () => {
-  afterEach(async () => {
-    // Let any queued debounce settle so it can't fire into the next test, then reset call counts.
-    await wait(SETTLE_WAIT_MS);
+  afterEach(() => {
     jest.clearAllMocks();
   });
 
@@ -81,11 +79,14 @@ describe("trackFulfilledSearch", () => {
     registerSearchStarted(request, "req-1");
     trackFulfilledSearch(request, makeResponse(), 10, "req-1");
 
-    await flushMicrotasks();
-    expect(mockTrackSchemaEvent).not.toHaveBeenCalled();
-
-    await wait(SETTLE_WAIT_MS);
-    await flushMicrotasks();
+    try {
+      await flushMicrotasks();
+      expect(mockTrackSchemaEvent).not.toHaveBeenCalled();
+    } finally {
+      // Settle the queued event even if the early assertion fails.
+      await wait(SETTLE_WAIT_MS);
+      await flushMicrotasks();
+    }
     expect(mockTrackSchemaEvent).toHaveBeenCalledTimes(1);
   });
 

@@ -133,27 +133,39 @@ describe("Onboarding", () => {
     expect(scrollIntoViewMock).not.toHaveBeenCalled();
   });
 
-  it("should be possible to open a different item", async () => {
-    setup();
-    expect(scrollIntoViewMock).not.toHaveBeenCalled();
+  describe("scrolling the active item", () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
 
-    expect(getItem("database")).toHaveAttribute("data-active", "true");
-    await userEvent.click(getItemControl("Query your data"));
-    // The scroll is deferred until the expand animation finishes
-    await waitFor(() => expect(scrollIntoViewMock).toHaveBeenCalled());
+    afterEach(() => {
+      jest.useRealTimers();
+    });
 
-    expect(getItem("database")).not.toHaveAttribute("data-active");
-    expect(getItem("query")).toHaveAttribute("data-active", "true");
-  });
+    it("should be possible to open a different item", async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup();
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
 
-  it("should scroll the last remembered item into view on page load", async () => {
-    setup({ openItem: "query" });
+      expect(getItem("database")).toHaveAttribute("data-active", "true");
+      await user.click(getItemControl("Query your data"));
+      // The scroll is deferred until the expand animation finishes
+      await waitFor(() => expect(scrollIntoViewMock).toHaveBeenCalled());
 
-    await waitFor(() => expect(scrollIntoViewMock).toHaveBeenCalledTimes(1));
+      expect(getItem("database")).not.toHaveAttribute("data-active");
+      expect(getItem("query")).toHaveAttribute("data-active", "true");
+    });
 
-    // closing the item should not trigger `scrollIntoView` again
-    await userEvent.click(getItemControl("Query your data"));
-    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    it("should scroll the last remembered item into view on page load", async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      setup({ openItem: "query" });
+
+      await waitFor(() => expect(scrollIntoViewMock).toHaveBeenCalledTimes(1));
+
+      // closing the item should not trigger `scrollIntoView` again
+      await user.click(getItemControl("Query your data"));
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("only one item can be expanded at a time", async () => {

@@ -41,6 +41,29 @@ const ACTIONS_DATABASE = createMockDatabase({
 const setup = (props: CommonSetupProps = {}) =>
   commonSetup({ ...props, isEE: false });
 
+const observePalette =
+  (observe: (mount: typeof setup) => Promise<void>) => async () => {
+    let unmount: (() => void) | undefined;
+    jest.useFakeTimers();
+    try {
+      await observe((props) => {
+        const view = setup(props);
+        unmount = view.unmount;
+        return view;
+      });
+    } finally {
+      try {
+        unmount?.();
+        await act(async () => {
+          await fetchMock.callHistory.flush(true);
+          await jest.runOnlyPendingTimersAsync();
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  };
+
 describe("PaletteResults", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -60,14 +83,17 @@ describe("PaletteResults", () => {
     expect(screen.queryByText("Results")).not.toBeInTheDocument();
   });
 
-  it("should show actions when there is a search query", async () => {
-    setup({ query: "new" });
-    expect(await screen.findByText("New question")).toBeInTheDocument();
-    expect(await screen.findByText("New dashboard")).toBeInTheDocument();
-    expect(await screen.findByText("New collection")).toBeInTheDocument();
+  it(
+    "should show actions when there is a search query",
+    observePalette(async (mount) => {
+      mount({ query: "new" });
+      expect(await screen.findByText("New question")).toBeInTheDocument();
+      expect(await screen.findByText("New dashboard")).toBeInTheDocument();
+      expect(await screen.findByText("New collection")).toBeInTheDocument();
 
-    expect(await screen.findByText("Results")).toBeInTheDocument();
-  });
+      expect(await screen.findByText("Results")).toBeInTheDocument();
+    }),
+  );
 
   describe("with the real search debounce", () => {
     withRealSearchDebounce();
@@ -133,57 +159,89 @@ describe("PaletteResults", () => {
     ).toHaveLength(2);
   });
 
-  it("should allow you to search entities, and provide a docs link", async () => {
-    setup({ query: "Bar" });
+  it(
+    "should allow you to search entities, and provide a docs link",
+    observePalette(async (mount) => {
+      mount({ query: "Bar" });
 
-    await waitFor(() => {
-      expect(screen.getByText("Results")).toBeInTheDocument();
-    });
+      await waitFor(() => {
+        expect(screen.getByText("Results")).toBeInTheDocument();
+      });
 
-    expect(
-      await screen.findByRole("option", { name: /View and filter/i }),
-    ).toBeInTheDocument();
+      expect(
+        await screen.findByRole("option", { name: /View and filter/i }),
+      ).toBeInTheDocument();
 
-    expect(
-      await screen.findByRole("option", { name: "Bar Dashboard" }),
-    ).toBeInTheDocument();
+      expect(
+        await screen.findByRole("option", { name: "Bar Dashboard" }),
+      ).toBeInTheDocument();
 
-    expect(
-      await screen.findByRole("link", { name: "Bar Dashboard" }),
-    ).toHaveAttribute("href", "/dashboard/1-bar-dashboard");
+      expect(
+        await screen.findByRole("link", { name: "Bar Dashboard" }),
+      ).toHaveAttribute("href", "/dashboard/1-bar-dashboard");
 
-    expect(
-      await screen.findByRole("option", { name: "Bar Dashboard" }),
-    ).toHaveTextContent("Such Bar. Much Wow.");
-    expect(
-      await screen.findByText('Search Metabase\'s docs for "Bar"'),
-    ).toBeInTheDocument();
-  });
+      expect(
+        await screen.findByRole("option", { name: "Bar Dashboard" }),
+      ).toHaveTextContent("Such Bar. Much Wow.");
+      expect(
+        await screen.findByText('Search Metabase\'s docs for "Bar"'),
+      ).toBeInTheDocument();
 
-  it("should link a metric search result to its metric page", async () => {
-    setup({
-      query: "Count of orders",
-      searchItems: [
-        createMockSearchResult({
-          id: 1,
-          model: "card",
-          name: "Count of orders by month",
+      const searches = fetchMock.callHistory.calls("path:/api/search", {
+        method: "GET",
+      });
+      expect(
+        searches.map(({ url }) => {
+          const params = new URL(url, window.location.origin).searchParams;
+          return [params.get("context"), params.get("q")];
         }),
-        createMockSearchResult({
-          id: 2,
-          model: "metric",
-          name: "Count of orders",
-        }),
-      ],
-    });
+      ).toEqual([
+        ["basic-actions", null],
+        ["command-palette", "Bar"],
+      ]);
+    }),
+  );
 
-    const option = await screen.findByRole("option", {
-      name: "Count of orders",
-    });
-    expect(
-      within(option).getByRole("link", { name: "Count of orders" }),
-    ).toHaveAttribute("href", "/metric/2");
-  });
+  it(
+    "should link a metric search result to its metric page",
+    observePalette(async (mount) => {
+      mount({
+        query: "Count of orders",
+        searchItems: [
+          createMockSearchResult({
+            id: 1,
+            model: "card",
+            name: "Count of orders by month",
+          }),
+          createMockSearchResult({
+            id: 2,
+            model: "metric",
+            name: "Count of orders",
+          }),
+        ],
+      });
+
+      const option = await screen.findByRole("option", {
+        name: "Count of orders",
+      });
+      expect(
+        within(option).getByRole("link", { name: "Count of orders" }),
+      ).toHaveAttribute("href", "/metric/2");
+
+      const searches = fetchMock.callHistory.calls("path:/api/search", {
+        method: "GET",
+      });
+      expect(
+        searches.map(({ url }) => {
+          const params = new URL(url, window.location.origin).searchParams;
+          return [params.get("context"), params.get("q")];
+        }),
+      ).toEqual([
+        ["basic-actions", null],
+        ["command-palette", "Count of orders"],
+      ]);
+    }),
+  );
 
   it("should link a data app search result to its app", async () => {
     setup({
