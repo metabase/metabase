@@ -1,4 +1,5 @@
-import { t } from "ttag";
+import { match } from "ts-pattern";
+import { c, t } from "ttag";
 import _ from "underscore";
 import * as Yup from "yup";
 
@@ -8,6 +9,8 @@ import type {
   ActionProvider,
   HttpActionBody,
   HttpActionFailureCondition,
+  HttpActionListItemType,
+  HttpParameterListValue,
   IconName,
 } from "metabase-types/api";
 
@@ -244,4 +247,45 @@ export function getPlaceholderSuggestions(
     from: match.index,
     options: options.filter((option) => option.startsWith(typed)),
   };
+}
+
+/** Whether `item` is a value of a list item of `itemType`. An enum item's values are the server's to check. */
+export function isListItemOfType(
+  item: string | number,
+  itemType: HttpActionListItemType,
+): boolean {
+  return match(itemType)
+    .with("integer", () => typeof item === "number" && Number.isInteger(item))
+    .with("number", () => typeof item === "number" && Number.isFinite(item))
+    .with("string", "date", "datetime", "enum", () => typeof item === "string")
+    .exhaustive();
+}
+
+/**
+ * Why `value`, a list of `itemType` items, can't be saved or sent: its first number item that is text its input
+ * couldn't convert, by its position. The server checks everything else about the items.
+ */
+export function getListValueError(
+  itemType: HttpActionListItemType,
+  value: Readonly<HttpParameterListValue>,
+): string | undefined {
+  const position =
+    value.findIndex((item) => !isListItemOfType(item, itemType)) + 1;
+  if (position === 0) {
+    return undefined;
+  }
+  return match(itemType)
+    .with(
+      "integer",
+      () =>
+        c("{0} is the position of an item in a list, from 1")
+          .t`Item ${position}: Enter a whole number.`,
+    )
+    .with(
+      "number",
+      () =>
+        c("{0} is the position of an item in a list, from 1")
+          .t`Item ${position}: Enter a number.`,
+    )
+    .otherwise(() => undefined);
 }

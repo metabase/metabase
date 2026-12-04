@@ -255,6 +255,78 @@
                  (thrown #(execute! :rasta action {"note" ""} app-grant))))
          (is (empty? @requests)))))))
 
+(def ^:private list-action
+  "An action with a list of integers and a list of strings, each sent as a whole value."
+  (-> (request-discount)
+      (assoc-in [:http_action :parameters]
+                [{:slug "ids" :type "list" :items {:type "integer"} :required true}
+                 {:slug "tags" :type "list" :items {:type "string"}}])
+      (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/api/v2/search")
+      (assoc-in [:http_action :request :query] {:tag "{{params.tags}}"})
+      (assoc-in [:http_action :request :headers :X-Ids] "{{params.ids}}")
+      (assoc-in [:http_action :request :body :content] {:ids "{{params.ids}}"})))
+
+(deftest list-values-test
+  (do-with-http-action!
+   list-action approved
+   (fn [action requests]
+     (let [call! #(thrown (fn [] (execute! :rasta action % app-grant)))]
+       (testing "a list is a JSON array, a repeated query key and comma-joined text"
+         (is (= approved-result (execute! :rasta action {"ids" [1 2] "tags" ["a" "b"]} app-grant)))
+         (let [sent (last @requests)]
+           (is (= {"ids" [1 2]} (json/decode (:body sent))))
+           (is (= "tag=a&tag=b" (:query-string sent)))
+           (is (= "1,2" (get-in sent [:headers "x-ids"])))))
+       (testing "an empty list is a value, sent as an empty array"
+         (is (= approved-result (execute! :rasta action {"ids" []} app-grant)))
+         (is (= {"ids" []} (sent-body requests))))
+       (testing "a null item is refused, naming the item"
+         (is (=? {:status-code 400 :error-code "invalid-parameters"
+                  :errors      {"ids" "Item 2: This value must be an integer."}}
+                 (call! {"ids" [1 nil]}))))
+       (testing "a list over the cap of 100 without max_items"
+         (is (=? {:errors {"ids" "This list can hold at most 100 items."}}
+                 (call! {"ids" (vec (range 101))}))))
+       (testing "a value that isn't a list"
+         (is (=? {:errors {"ids" "This value must be a list."}}
+                 (call! {"ids" 1}))))))))
+
+(deftest list-min-items-test
+  (do-with-http-action!
+   (assoc-in list-action [:http_action :parameters 0 :min_items] 2) approved
+   (fn [action requests]
+     (is (=? {:errors {"ids" "This list must hold at least 2 items."}}
+             (thrown #(execute! :rasta action {"ids" [1]} app-grant))))
+     (is (empty? @requests)))))
+
+(deftest hidden-list-test
+  (do-with-http-action!
+   (-> list-action
+       (assoc-in [:http_action :parameters 1] {:slug "tags" :type "list" :items {:type "integer"}
+                                               :hidden true :default [3 4]})
+       (assoc-in [:http_action :request :body :content :tags] "{{params.tags}}"))
+   approved
+   (fn [action requests]
+     (is (= approved-result (execute! :rasta action {"ids" [1]} app-grant)))
+     (is (= "tag=3&tag=4" (:query-string (last @requests))))
+     (is (= {"ids" [1] "tags" [3 4]} (json/decode (:body (last @requests)))))
+     (is (=? {:error-code "invalid-parameters" :errors {"tags" string?}}
+             (thrown #(execute! :rasta action {"ids" [1] "tags" [5]} app-grant)))))))
+
+(deftest list-in-path-test
+  (let [action (assoc-in list-action [:http_action :request :url] "{{env.crm_base_url}}/api/v2/items/{{params.tags}}/x")]
+    (do-with-http-action!
+     action approved
+     (fn [action requests]
+       (is (= approved-result (execute! :rasta action {"ids" [1] "tags" ["a" "b"]} app-grant)))
+       (is (= "/api/v2/items/a%2Cb/x" (:uri (last @requests))))
+       (testing "a list that renders as nothing would leave an empty segment"
+         (is (=? {:errors {"tags" "This value can't be empty, as it goes in the URL's path."}}
+                 (thrown #(execute! :rasta action {"ids" [1] "tags" [""]} app-grant)))))
+       (testing "an empty list would leave an empty segment"
+         (is (=? {:errors {"tags" "This value can't be empty, as it goes in the URL's path."}}
+                 (thrown #(execute! :rasta action {"ids" [1] "tags" []} app-grant)))))))))
+
 (deftest ^:parallel request-id-test
   (let [client (str (random-uuid))]
     (testing "one user and one client UUID give one id, a name-based UUID"

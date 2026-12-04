@@ -8,7 +8,7 @@ import type { CollectionId } from "./collection";
 import type { BaseEntityId } from "./entity-id";
 import type { UserId, UserInfo } from "./user";
 
-export type HttpActionType = HttpActionDraft["type"];
+export type HttpActionType = "http_action" | "http_action_provider";
 
 export type HttpRequestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -38,26 +38,59 @@ type HttpActionParameterBase = {
   hidden?: boolean;
 };
 
-/** Each scalar parameter type's own fields: its default and its limits. */
-type HttpScalarParameterFields = {
-  string: { default?: string; max_length?: number };
-  integer: { default?: number; min?: number; max?: number };
-  number: { default?: number; min?: number; max?: number };
-  boolean: { default?: boolean };
-  date: { default?: string };
-  datetime: { default?: string };
-  enum: { default?: string; values: string[] };
-};
+export type HttpActionParameter =
+  | (HttpActionParameterBase & {
+      type: "string";
+      default?: string;
+      max_length?: number;
+    })
+  | (HttpActionParameterBase & {
+      type: "integer";
+      default?: number;
+      min?: number;
+      max?: number;
+    })
+  | (HttpActionParameterBase & {
+      type: "number";
+      default?: number;
+      min?: number;
+      max?: number;
+    })
+  | (HttpActionParameterBase & { type: "boolean"; default?: boolean })
+  | (HttpActionParameterBase & { type: "date"; default?: string })
+  | (HttpActionParameterBase & { type: "datetime"; default?: string })
+  | (HttpActionParameterBase & {
+      type: "enum";
+      values: string[];
+      default?: string;
+    })
+  | (HttpActionParameterBase & {
+      type: "list";
+      items: HttpActionListItems;
+      min_items?: number;
+      /** At most 100 items without it. */
+      max_items?: number;
+      default?: HttpParameterListValue;
+    });
 
-/** One member per key of `TFields`, with that key as its `type`. */
-type ByType<TFields> = {
-  [K in keyof TFields]: { type: K } & TFields[K];
-}[keyof TFields];
+export type HttpActionScalarParameter = Exclude<
+  HttpActionParameter,
+  { type: "list" }
+>;
 
-export type HttpActionScalarParameter = HttpActionParameterBase &
-  ByType<HttpScalarParameterFields>;
+/** What each item of a list parameter is: its type and that type's limits. */
+export type HttpActionListItems =
+  | { type: "string"; max_length?: number }
+  | { type: "integer"; min?: number; max?: number }
+  | { type: "number"; min?: number; max?: number }
+  | { type: "date" }
+  | { type: "datetime" }
+  | { type: "enum"; values: string[] };
 
-export type HttpActionParameter = HttpActionScalarParameter;
+export type HttpActionListItemType = HttpActionListItems["type"];
+
+/** The value of a list parameter. The editor keeps text that a number item's input couldn't convert as it was typed. */
+export type HttpParameterListValue = (string | number)[];
 
 export type HttpActionResultFieldType =
   | "string"
@@ -107,10 +140,21 @@ export type HttpActionProviderParameter = {
   description?: string | null;
   required?: boolean;
   hidden?: boolean;
-  default?: string | number | boolean;
+  default?: string | number | boolean | HttpParameterListValue;
   min?: number;
   max?: number;
   max_length?: number;
+  values?: string[];
+  min_items?: number;
+  max_items?: number;
+  items?: HttpActionProviderListItems;
+};
+
+/** How a template action narrows the limits of a list parameter's items, which the server merges into the template's. */
+export type HttpActionProviderListItems = {
+  max_length?: number;
+  min?: number;
+  max?: number;
   values?: string[];
 };
 
@@ -155,20 +199,24 @@ type HttpActionBase = {
   cache_invalidated_at?: string | null;
 };
 
+export type HttpRequestAction = HttpActionBase & {
+  type: "http_action";
+  http_action: HttpActionDefinition;
+};
+
+export type HttpProviderAction = HttpActionBase & {
+  type: "http_action_provider";
+  http_action_provider: HttpActionProviderDefinition;
+};
+
+export type HttpAction = HttpRequestAction | HttpProviderAction;
+
 export type HttpActionDraft =
   | { type: "http_action"; http_action: HttpActionDefinition }
   | {
       type: "http_action_provider";
       http_action_provider: HttpActionProviderDefinition;
     };
-
-export type HttpRequestAction = HttpActionBase &
-  Extract<HttpActionDraft, { type: "http_action" }>;
-
-export type HttpProviderAction = HttpActionBase &
-  Extract<HttpActionDraft, { type: "http_action_provider" }>;
-
-export type HttpAction = HttpRequestAction | HttpProviderAction;
 
 export type CreateHttpActionRequest = HttpActionDraft & {
   name: string;
@@ -199,10 +247,9 @@ export type ExecuteHttpActionRequest = {
 };
 
 /** A read of an HTTP action that caches. Its key is the action and the parameters. */
-export type QueryHttpActionRequest = Omit<
-  ExecuteHttpActionRequest,
-  "requestId"
-> & {
+export type QueryHttpActionRequest = {
+  id: WritebackActionId | BaseEntityId;
+  parameters: ParametersForActionExecution;
   /** The app schema's TTL: a result is kept for the smaller of it and the server's. */
   maxTtlSeconds: number;
   /** Skips the server's stored result and stores a new one, for a superuser only. */
@@ -236,7 +283,7 @@ export type ListHttpActionsRequest = {
 
 export type HttpActionTestParameters = Record<
   string,
-  string | number | boolean | null
+  string | number | boolean | null | HttpParameterListValue
 >;
 
 export type TestHttpActionRequest = {
@@ -278,26 +325,25 @@ export type HttpRequestEnvUsage = HttpRequestUsage & {
   default?: string;
 };
 
-/** A secret or env value: a stored one, or a name that actions use and that isn't set. */
-type HttpRequestItem<TStoredFields, TUsage> =
-  | (TStoredFields & {
-      id: number;
+export type HttpRequestSecretId = number;
+
+export type HttpRequestSecret =
+  | {
+      id: HttpRequestSecretId;
       name: string;
+      allowed_hosts: string[];
       set: true;
-      used_by: TUsage[];
+      used_by: HttpRequestUsage[];
       creator?: UserInfo | null;
       creator_id?: UserId | null;
       created_at: string;
       updated_at: string;
-    })
-  | { name: string; set: false; used_by: TUsage[] };
-
-export type HttpRequestSecretId = number;
-
-export type HttpRequestSecret = HttpRequestItem<
-  { allowed_hosts: string[] },
-  HttpRequestUsage
->;
+    }
+  | {
+      name: string;
+      set: false;
+      used_by: HttpRequestUsage[];
+    };
 
 export type StoredHttpRequestSecret = Extract<HttpRequestSecret, { set: true }>;
 
@@ -310,14 +356,30 @@ export type CreateHttpRequestSecretRequest = {
 /** A PUT that changes `allowed_hosts` must include `value`. */
 export type UpdateHttpRequestSecretRequest = {
   id: HttpRequestSecretId;
-} & Partial<CreateHttpRequestSecretRequest>;
+  name?: string;
+  value?: string;
+  allowed_hosts?: string[];
+};
 
 export type HttpRequestEnvId = number;
 
-export type HttpRequestEnv = HttpRequestItem<
-  { value: string },
-  HttpRequestEnvUsage
->;
+export type HttpRequestEnv =
+  | {
+      id: HttpRequestEnvId;
+      name: string;
+      value: string;
+      set: true;
+      used_by: HttpRequestEnvUsage[];
+      creator?: UserInfo | null;
+      creator_id?: UserId | null;
+      created_at: string;
+      updated_at: string;
+    }
+  | {
+      name: string;
+      set: false;
+      used_by: HttpRequestEnvUsage[];
+    };
 
 export type StoredHttpRequestEnv = Extract<HttpRequestEnv, { set: true }>;
 
@@ -328,7 +390,9 @@ export type CreateHttpRequestEnvRequest = {
 
 export type UpdateHttpRequestEnvRequest = {
   id: HttpRequestEnvId;
-} & Partial<CreateHttpRequestEnvRequest>;
+  name?: string;
+  value?: string;
+};
 
 export type ActionProviderSecretSlot = {
   slot: string;
@@ -348,6 +412,7 @@ export type ActionProviderTemplate = {
   id: string;
   name: string;
   description: string;
+  /** The server refuses a list here: a config value is written into text once. */
   config?: (HttpActionScalarParameter & { name: string })[];
   parameters?: HttpActionParameter[];
   request: Omit<HttpActionRequestTemplate, "timeout_ms" | "sign_identity">;

@@ -6,23 +6,22 @@ import { titleize } from "metabase/utils/formatting/strings";
 
 import { SHORT_INPUT_WIDTH } from "../../utils";
 import {
-  type ParameterValue,
-  ParameterValueField,
+  HttpParameterListInput,
+  HttpParameterValueInput,
   getTextOrUndefined,
 } from "../HttpParameterInputs";
 
-import type { HttpActionTestParameter } from "./types";
+import type { HttpActionTestParameter, HttpActionTestValue } from "./types";
 import { getTestValueError, isUnsettableBoolean } from "./utils";
 
 const MAX_SHORT_TEXT_LENGTH = 255;
 
 type HttpActionTestInputProps = {
   parameter: HttpActionTestParameter;
-  value: ParameterValue | undefined;
-  onChange: (value: ParameterValue | undefined) => void;
+  value: HttpActionTestValue | undefined;
+  onChange: (value: HttpActionTestValue | undefined) => void;
 };
 
-/** A parameter's input as a test sets it, which can differ from how its default is typed. */
 export function HttpActionTestInput({
   parameter,
   value,
@@ -33,12 +32,26 @@ export function HttpActionTestInput({
     description: parameter.description ?? undefined,
     required: parameter.required ?? false,
   };
-  const textProps = {
-    ...fieldProps,
-    value: typeof value === "string" ? value : "",
-    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      onChange(getTextOrUndefined(event.target.value)),
-  };
+  const error = getTestValueError(parameter, value);
+  const text = typeof value === "string" ? value : "";
+  const handleTextChange = (
+    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => onChange(getTextOrUndefined(event.target.value));
+
+  if (parameter.type === "list") {
+    const { items } = parameter;
+    return (
+      <HttpParameterListInput
+        {...fieldProps}
+        itemType={items.type}
+        values={items.type === "enum" ? items.values : undefined}
+        value={Array.isArray(value) ? value : undefined}
+        error={error}
+        disabled={false}
+        onChange={onChange}
+      />
+    );
+  }
 
   if (parameter.type === "boolean" && !isUnsettableBoolean(parameter)) {
     return (
@@ -50,36 +63,46 @@ export function HttpActionTestInput({
       />
     );
   }
+
   // a test picks dates natively, where a default is typed as ISO 8601 text
   if (parameter.type === "date" || parameter.type === "datetime") {
     return (
       <TextInput
-        {...textProps}
+        {...fieldProps}
         maw={SHORT_INPUT_WIDTH}
         type={parameter.type === "date" ? "date" : "datetime-local"}
+        value={text}
+        onChange={handleTextChange}
       />
     );
   }
-  if (
+
+  const isLongText =
     parameter.type === "string" &&
-    (parameter.max_length ?? 0) > MAX_SHORT_TEXT_LENGTH
-  ) {
+    parameter.max_length !== undefined &&
+    parameter.max_length > MAX_SHORT_TEXT_LENGTH;
+  if (isLongText) {
     return (
       <Textarea
-        {...textProps}
+        {...fieldProps}
         autosize
         minRows={3}
         maxLength={parameter.max_length}
+        value={text}
+        onChange={handleTextChange}
       />
     );
   }
+
   return (
-    <ParameterValueField
+    <HttpParameterValueInput
       {...fieldProps}
-      parameter={parameter}
+      type={parameter.type}
+      values={parameter.values}
       value={value}
-      error={getTestValueError(parameter, value)}
       placeholder={parameter.type === "boolean" ? t`Not set` : undefined}
+      error={error}
+      disabled={false}
       min={parameter.min}
       max={parameter.max}
       maxLength={parameter.max_length}

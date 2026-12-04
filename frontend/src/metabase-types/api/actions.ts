@@ -123,8 +123,16 @@ export type WritebackAction = WritebackActionBase &
 
 export type ParameterMappings = Record<ParameterId, ParameterTarget>;
 
+type ActionParameterScalar = string | number | boolean | null;
+
+/** What an action form holds: one scalar per parameter. */
+export type ActionFormValues = {
+  [id: ParameterId]: ActionParameterScalar;
+};
+
+/** A list parameter takes an array of scalars; any other, a scalar. */
 export type ParametersForActionExecution = {
-  [id: ParameterId]: string | number | boolean | null;
+  [id: ParameterId]: ActionParameterScalar | readonly ActionParameterScalar[];
 };
 
 export type ActionFormInitialValues = ParametersForActionExecution;
