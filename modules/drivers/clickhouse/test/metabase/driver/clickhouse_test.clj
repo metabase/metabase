@@ -588,8 +588,8 @@
                                                               (lib/aggregate aggregation)))))
         discrete            #(lib/update-options % assoc :percentile-type :discrete)]
     (are [aggregation expected] (str/includes? (compile-aggregation aggregation) expected)
-      (discrete (lib/percentile price 0.9)) "quantileExactLow(0.9)(`PUBLIC`.`VENUES`.`PRICE`)"
-      (discrete (lib/median price))         "quantileExactLow(0.5)(`PUBLIC`.`VENUES`.`PRICE`)"
+      (discrete (lib/percentile price 0.9)) "quantileExactWeighted(0.9)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
+      (discrete (lib/median price))         "quantileExactWeighted(0.5)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
       (lib/percentile price 0.9)            "quantile(0.9)(`PUBLIC`.`VENUES`.`PRICE`)"
       (lib/median price)                    "`median`(`PUBLIC`.`VENUES`.`PRICE`)")))
 

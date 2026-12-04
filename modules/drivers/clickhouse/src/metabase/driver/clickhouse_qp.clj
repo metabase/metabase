@@ -391,32 +391,36 @@
   [:'log10 (sql.qp/->honeysql driver field)])
 
 (defn- format-parametric-quantile
-  "Format a call to one of ClickHouse's parametric quantile aggregates: `<fn-name>(p)(field)`."
-  [fn-name [p field]]
+  "Format a call to one of ClickHouse's parametric quantile aggregates. `template` is a format string that takes the
+  level and then the field, e.g. `quantile(%s)(%s)`."
+  [template [p field]]
   (let [[p-sql & p-args]         (sql/format-expr p {:nested true})
         [field-sql & field-args] (sql/format-expr field {:nested true})]
-    (into [(format "%s(%s)(%s)" fn-name p-sql field-sql)]
+    (into [(format template p-sql field-sql)]
           cat
           [p-args field-args])))
 
 (defn- format-quantile
   [_fn args]
-  (format-parametric-quantile "quantile" args))
+  (format-parametric-quantile "quantile(%s)(%s)" args))
 
 (sql/register-fn! ::quantile #'format-quantile)
 
-(defn- format-quantile-exact-low
+(defn- format-quantile-exact-weighted
+  "Every row gets a weight of 1."
   [_fn args]
-  (format-parametric-quantile "quantileExactLow" args))
+  (format-parametric-quantile "quantileExactWeighted(%s)(%s, 1)" args))
 
-(sql/register-fn! ::quantile-exact-low #'format-quantile-exact-low)
+(sql/register-fn! ::quantile-exact-weighted #'format-quantile-exact-weighted)
 
-;; `quantile` interpolates; `quantileExactLow` returns an actual value from the column (the lower one of the two middle
-;; values for an even-sized median, like `PERCENTILE_DISC`).
+;; `quantile` interpolates. `quantileExactWeighted` with a weight of 1 for every row returns the first value whose
+;; cumulative weight reaches `ceil(p * n)`, which is the value `PERCENTILE_DISC` returns. `quantileExact` and
+;; `quantileExactLow` are not equivalent: they return the value at index `p * n`, which is one row too far whenever
+;; `p * n` is a whole number. `quantileExactLow` corrects that only for the median.
 (defmethod sql.qp/->honeysql [:clickhouse :percentile]
   [driver [_ _opts field p :as clause]]
   [(case (lib/percentile-type clause)
-     :discrete   ::quantile-exact-low
+     :discrete   ::quantile-exact-weighted
      :continuous ::quantile)
    (sql.qp/->honeysql driver p)
    (sql.qp/->honeysql driver field)])
