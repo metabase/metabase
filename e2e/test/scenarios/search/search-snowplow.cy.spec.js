@@ -299,7 +299,7 @@ describe("scenarios > search > snowplow", () => {
       }) => {
         describe(`${name} filter`, () => {
           beforeEach(() => {
-            if (name === "verified") {
+            if (name === "curated") {
               H.activateToken("pro-self-hosted");
             }
           });
