@@ -65,15 +65,10 @@
                    :model/TaskHistory {new :id}      {:db_id db-id :task "sync" :started_at #t "2026-12-01T12:00:00Z"
                                                       :ended_at #t "2026-12-01T12:00:00Z"}
                    :model/TaskHistory _              {:db_id other-id :task "sync" :status :failed}]
-      (testing "only the rows of that database, newest first, up to the limit"
-        (is (= [new failed old] (map :id (task-history.db/database-task-histories db-id {} 10))))
-        (is (= [new] (map :id (task-history.db/database-task-histories db-id {} 1)))))
-      (testing "narrowed to a status"
-        (is (= [failed] (map :id (task-history.db/database-task-histories db-id {:status :failed} 10)))))
-      (testing "narrowed to task names"
-        (is (= [new old] (map :id (task-history.db/database-task-histories db-id {:tasks #{"sync"}} 10))))
-        (is (= [failed] (map :id (task-history.db/database-task-histories db-id {:status :failed
-                                                                                 :tasks  #{"sync" "sync-fields"}} 10))))))))
+      (testing "only the rows of that database with those task names, newest first, up to the limit"
+        (is (= [new failed old] (map :id (task-history.db/database-task-histories db-id #{"sync" "sync-fields"} 10))))
+        (is (= [new] (map :id (task-history.db/database-task-histories db-id #{"sync" "sync-fields"} 1))))
+        (is (= [new old] (map :id (task-history.db/database-task-histories db-id #{"sync"} 10))))))))
 
 (deftest database-failed-task-histories-test
   (let [t0 #t "2026-12-01T00:00:00Z"]

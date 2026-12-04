@@ -177,12 +177,6 @@
 (mr/def ::task-history.status
   [:enum {:decode/normalize keyword} :started :unknown :success :failed])
 
-(mr/def ::database-task-filters
-  "The filters of the TaskHistory rows of one Database: a status, and a set of task names."
-  [:map
-   [:status {:optional true} ::task-history.status]
-   [:tasks  {:optional true} [:set {:min 1} ms/NonBlankString]]])
-
 (mr/def ::database-sync-summary
   "The sync state of one Database from its TaskHistory rows: when its newest successful sync ended, and how many of its
   rows failed in a time window and when the newest of those started. A time is nil when no row has it."

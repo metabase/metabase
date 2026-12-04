@@ -12,9 +12,14 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- run-tool [tool database-id]
-  (mt/with-current-user (mt/user->id :crowberto)
-    (:output (tools.core/handle tool {:database_id database-id} nil))))
+(defn- run-tool
+  "The output of `tool` for a superuser: with no arguments, or for the database with `database-id`."
+  ([tool]
+   (mt/with-current-user (mt/user->id :crowberto)
+     (:output (tools.core/handle tool {} nil))))
+  ([tool database-id]
+   (mt/with-current-user (mt/user->id :crowberto)
+     (:output (tools.core/handle tool {:database_id database-id} nil)))))
 
 (def ^:private postgres-details
   {:host                    "warehouse.example.com"
@@ -188,8 +193,7 @@
                                                        :started_at (t/minus now (t/days 1)) :ended_at now}
                    :model/TaskHistory _               {:db_id broken-id :task "sync-tables" :status :failed
                                                        :started_at (t/minus now (t/days 30)) :ended_at now}]
-      (let [out       (mt/with-current-user (mt/user->id :crowberto)
-                        (:output (tools.core/handle doctor.warehouse/database-overview-tool {} nil)))
+      (let [out       (run-tool doctor.warehouse/database-overview-tool)
             line      (fn [id] (some #(when (str/includes? % (str "(id " id ")")) %) (str/split-lines out)))
             position  (fn [id] (str/index-of out (str "(id " id ")")))]
         (testing "a database with failed tasks in the last 7 days, and how many"
