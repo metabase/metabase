@@ -96,23 +96,26 @@
       (driver/describe-database driver database))))
 
 (defn searches-nested-fields?
-  "Whether [[include-nested-fields-for-table]] searches a table of `database` whose columns are `_fields` for nested
+  "Whether [[include-nested-fields-for-table]] searches a table of `database` whose columns are `fields` for nested
   field columns. Callers that count the searches use this, so that the count and the searches agree."
-  [database _fields]
-  (driver.u/supports? (driver.u/database->driver database) :nested-field-columns database))
+  [database fields]
+  (and (some sql-jdbc.sync/nested-field-source? fields)
+       (driver.u/supports? (driver.u/database->driver database) :nested-field-columns database)))
 
 (defn include-nested-fields-for-table
-  "`fields` with the nested field columns of `table`, read from the warehouse location that `remap-table` gives."
+  "`fields` with the nested field columns of `table`, read from the warehouse location that `remap-table` gives. When
+  no field in `fields` has a `:type/JSON` base type, or the driver does not support `:nested-field-columns`, returns
+  `fields` without querying the warehouse."
   [fields database table remap-table]
   (let [driver (driver.u/database->driver database)]
-    (do-with-effective-table
-     database remap-table table
-     (fn [{effective-schema :schema effective-name :name}]
-       (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-         (cond-> fields
-           (searches-nested-fields? database fields)
-           (set/union (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
-                                       #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
+    (if-not (searches-nested-fields? database fields)
+      fields
+      (do-with-effective-table
+       database remap-table table
+       (fn [{effective-schema :schema effective-name :name}]
+         (let [effective-table (assoc table :schema effective-schema :name effective-name)]
+           (set/union fields (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
+                                              #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
 
 (mu/defn table-fields-metadata :- [:set ::sync.schema/table-metadata-field]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the

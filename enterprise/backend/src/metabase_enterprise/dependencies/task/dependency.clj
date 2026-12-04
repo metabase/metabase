@@ -142,7 +142,7 @@
    opts        :- ::deps.schema/job-opts]
   (lib-be/with-metadata-provider-cache
     (let [type-name (name entity-type)
-          statuses  (models.dependency-status/take-pending-statuses! entity-type batch-size)
+          statuses  (models.dependency-status/take-pending-statuses! entity-type batch-size opts)
           stale     (into {} (map (juxt :entity_id :stale)) statuses)]
       (when (seq statuses)
         (log/debugf "Processing a batch of %s %s(s)..." (count statuses) type-name))
@@ -234,8 +234,8 @@
 
 (mu/defn run-batch-in-place! :- ::task.util/batch-outcome
   "Run a batch of the UpdateDependencies job now rather than on its schedule."
-  []
-  (task.util/run-batch-in-place! job))
+  [opts :- ::deps.schema/job-opts]
+  (task.util/run-batch-in-place! job opts))
 
 (mu/defn enabled? :- :boolean
   "Whether the UpdateDependencies job runs."
