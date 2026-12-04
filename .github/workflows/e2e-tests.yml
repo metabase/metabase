@@ -39,7 +39,7 @@ jobs:
       CYPRESS_VIDEO: "false"
       CYPRESS_MB_ALL_FEATURES_TOKEN: ${{ secrets.STAGING_MB_ALL_FEATURES_TOKEN }}
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           submodules: true
           token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
@@ -143,7 +143,7 @@ jobs:
     needs: e2e-tests
     if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             .github

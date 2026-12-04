@@ -199,7 +199,7 @@ jobs:
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver

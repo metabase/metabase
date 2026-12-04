@@ -29,7 +29,7 @@ jobs:
       test-plan-artifact-id: ${{ steps.loki-selection.outputs.paths-file && inputs.test-plan-artifact-id || '' }}
     steps:
       - name: Checkout Repository
-        uses: metabase/metabase/.github/actions/checkout@master
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             .github
@@ -73,7 +73,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: metabase/metabase/.github/actions/checkout@master
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare frontend environment
         uses: ./.github/actions/prepare-frontend

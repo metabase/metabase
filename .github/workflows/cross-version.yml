@@ -40,7 +40,7 @@ jobs:
           echo "::error::inputs.digest is empty and required to test the current commit's Docker image"
           exit 1
 
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: |
             release
@@ -93,7 +93,7 @@ jobs:
       GRACE_PERIOD: 3
 
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare release scripts
         uses: ./.github/actions/prepare-release-scripts
@@ -215,7 +215,7 @@ jobs:
       GRACE_PERIOD: ${{ inputs.grace_period }}
 
     steps:
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare release scripts
         uses: ./.github/actions/prepare-release-scripts

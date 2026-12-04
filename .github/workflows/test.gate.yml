@@ -118,7 +118,7 @@ jobs:
       any: ${{ steps.match.outputs.any }}
     steps:
       # The filter definitions are the only thing on disk that paths-filter reads.
-      - uses: metabase/metabase/.github/actions/checkout@master
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           sparse-checkout: .github
       # No file lists: one filter's list can outgrow the 128 KiB a single environment variable may

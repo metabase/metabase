@@ -84,7 +84,7 @@ jobs:
     env:
       AWS_REGION: us-east-1
     steps:
-    - uses: metabase/metabase/.github/actions/checkout@master
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       with:
         fetch-depth: 1
 
