@@ -103,6 +103,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - name: Cache spec
+        id: cache-spec
+        run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Restore M2 cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.m2-path }}
+          key: ${{ steps.cache-spec.outputs.m2-key }}
+          restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
       - name: Check the generated CODEOWNERS block
         run: ./bin/mage update-codeowners --check
 
