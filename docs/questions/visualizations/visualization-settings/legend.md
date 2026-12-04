@@ -42,7 +42,7 @@ On most charts, you can use the legend to:
 
 On most charts, the name, color, and order of series in the legend comes from [Series and display settings](./series.md).
 
-To change the name or color of a series on a legend, go to the **Data** tab in the chart's visualization settings, click on **three dots** next to series name to open and edit style settings.
+To rename a series, go to the **Data** tab in the chart's visualization settings and click the three-dot menu (**...**) next to the series. To change its color, click the color circle next to the series.
 
 To reorder series on the legend, drag the series in the list in the **Data** tab in the chart's visualization settings.
 

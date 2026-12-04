@@ -91,7 +91,7 @@ Toggle numeric labels on or off. When enabled, you can configure:
 - **Values to display**: "Median only" (default) or "All" (min, Q1, median, Q3, max).
 - Labels automatically reposition based on available space: side layout when there's room, column layout when the chart is dense.
 - **Hide overlapping labels**: Prevents overlapping labels in tight layouts.
-- **Auto formatting**: Either full or compact (e.g., 42,000 → 42K).
+- **Auto formatting**: Either full or compact (e.g., 42,000 → 42.0k).
 
 When your box plot has multiple series, you can turn off values for a single series. See [Show or hide values for one series](./visualization-settings/series.md#show-or-hide-values-for-one-series).
 

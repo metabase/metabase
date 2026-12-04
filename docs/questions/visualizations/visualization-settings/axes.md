@@ -73,7 +73,7 @@ Choose **On** to show a label next to the y-axis, **Off** to hide it, or **Auto*
 
 The text of the y-axis label. For questions built in the query builder, Metabase uses the name of the metric (e.g. Count) by default.
 
-When the chart has dual (split) y-axis, you can set the **Left axis label** and the **Right axis label** separately.
+When the chart has dual (split) y-axes, you can set the **Left axis label** and the **Right axis label** separately.
 
 ### Split y-axis when necessary
 
@@ -87,7 +87,7 @@ See [Use dual y-axes](#use-dual-y-axes) for working with split (dual) axes.
 
 ### Auto y-axis range
 
-Metabase sets the lowest and highest values on the y-axis automatically based on your data. To configure ranges manually, turn off **Auto y-axis range** in axis settings, ad set the **Min** and **Max** yourself. Keep in mind that setting min and max values manually can result in some data points being cut off from the chart.
+Metabase sets the lowest and highest values on the y-axis automatically based on your data. To configure ranges manually, turn off **Auto y-axis range** in axis settings, and set the **Min** and **Max** yourself. Keep in mind that setting min and max values manually can result in some data points being cut off from the chart.
 
 ![The same line chart of orders per month with an automatic y-axis range, a range from 300 to 600, and a range from 0 to 500 that cuts off the months above 500](../../images/axes-y-axis-range.png)
 
@@ -133,11 +133,11 @@ This option is hidden when **Show lines and tick marks** is set to **Hide**.
 
 ## Use dual y-axes
 
-A chart with two or more series can show a second y-axis on the right, so that some series could use a different scale. You can let Metabase decide when to dual axes, or add dual axes yourself.
+A chart with two or more series can show a second y-axis on the right, so that some series could use a different scale. You can let Metabase decide when to use dual axes, or add dual axes yourself.
 
 ![A combo chart of orders per month as bars and average order total as a line. Without a split, the average runs low across the bars. With a split, the average gets its own axis on the right.](../../images/axes-split-y-axis.png)
 
-You can only use dual (split) axes on charts with multiple metrics (like a Count and Average of Total). You can't split axes on charts with one series (even if it has multiple breakouts like Count by Category and Date), on stacked charts, or on row charts.
+Metabase only splits axes automatically on charts with multiple metrics (like a Count and Average of Total). On a chart with one metric and a breakout, like Count by Category and Date, you can still [put a series on the right axis yourself](#choose-the-axis-for-each-series), but we don't recommend it: all the series measure the same thing, so putting one of them on a different scale makes the chart misleading. You can't split axes on stacked charts or on row charts.
 
 Use dual axes with caution: viewers don't always notice that a chart has a second axis, and can interpret the chart as if all series were on the same scale.
 
@@ -149,7 +149,7 @@ When [**Split y-axis when necessary**](#split-y-axis-when-necessary) axes settin
 - The series have different [semantic types](../../../data-modeling/metadata/semantic-types.md), like a count of products and an average price, because things like count and price can't be compared on the same scale.
 - The series' columns are formatted differently, like an average order total formatted as currency next to a plain count of orders. See [Formatting values](./formatting.md).
 
-When the chart has only one series (even if the series has breakouts), and when you turn on [Stack series](./series.md#put-each-series-in-its-own-panel), because each series gets its own panel and y-axis.
+Metabase doesn't automatically split axes when the chart has only one metric, or when you turn on [Stack series](./series.md#put-each-series-in-its-own-panel), because each series gets its own panel and y-axis.
 
 ### Choose the axis for each series
 
@@ -157,7 +157,7 @@ To put a series on a specific axis (left or right), use the series setting on th
 
 You can force Metabase to add a second axis even when **Split y-axis when necessary** is off, and none of the [conditions for automatic splitting](#let-metabase-split-axes-automatically) apply - just use the [series settings](./series.md#choose-y-axis-for-the-series) to put at least one series on the **Right** axis.
 
-### Label both of y-axes
+### Label both y-axes
 
 When the chart has two y-axes, the **Axes** tab shows a **Left axis label** and a **Right axis label** instead of a single **Label**. See [Label (y-axis)](#label-y-axis).
 

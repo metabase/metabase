@@ -25,7 +25,7 @@ Formatting in Metabase includes the following options:
 Metabase applies formatting at three levels. Each level overrides the one before it:
 
 1. **Global**: the defaults set in [Localization settings](../../../configuring-metabase/localization.md).
-2. **Field**: the defaults set for a specific field (column) in [table metadata](../../../data-modeling/metadata/formatting.md#field-formatting).
+2. **Field**: the defaults set for a specific field (column) in [table metadata](../../../data-modeling/metadata/managing-tables.md).
 3. **Question (chart)**: the formatting you set in a question's visualization settings.
 
 For example, an admin can configure the instance-wide date format to be `MM/DD/YYYY`. Field-level settings for a column `incident_start_at` can be configured to display dates in that column specifically as `YYYY-M-D HH:MM:SS`. Then the chart settings on "Incidents by day" chart can be configured to display this date as `YYYY-M-D` instead.
@@ -40,10 +40,10 @@ To format values on a chart:
 
 1. Open the chart and click the **gear** icon in the bottom left of the screen
 2. Choose which values to format:
-    - **On tables**: On the **Columns** tab, click the three-dot menu (**...**) next to a column you want to format. On unpivoted tables, you can also click a column heading in the table itself and click another **gear** icon (column formatting).
-    - **On number, gauge, and progress charts**: Go to the **Formatting** tab.
-    - **On a trend chart**: Go to the **Display** tab and click the three-dot menu (**...**).
-    - **On other charts**: On the **Data** tab, click the three-dot menu (**...**) next to a breakout value or series you want to format.
+   - **On tables**: On the **Columns** tab, click the three-dot menu (**...**) next to a column you want to format. On unpivoted tables, you can also click a column heading in the table itself and click another **gear** icon (column formatting).
+   - **On number, gauge, and progress charts**: Go to the **Formatting** tab.
+   - **On a trend chart**: Go to the **Display** tab and click the three-dot menu (**...**).
+   - **On other charts**: On the **Data** tab, click the three-dot menu (**...**) next to a breakout value or series you want to format.
 
 ## What formatting changes, and what it doesn't
 
@@ -164,7 +164,7 @@ Some date options only appear when they apply to the column. For example, if you
 
 Choose how to display dates, like `April 1, 2024`, `1 April 2024`, `Monday, April 1, 2024`, `4/1/2024`, `1/4/2024`, or `2024/4/1`.
 
-To use date format like `YYYY-D-M`, pick date style `2024/4/1` and configure [date separator](#date-separators).
+To use date format like `YYYY-M-D`, pick date style `2024/4/1` and configure [date separator](#date-separators).
 
 ### Date separators
 

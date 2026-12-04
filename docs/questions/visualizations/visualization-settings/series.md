@@ -1,11 +1,11 @@
 ---
 title: Series and display settings
-summary: Rename, recolor, reorder, and hide the series on a chart, change a series' display type, and style lines and bars.
+summary: Rename, recolor, reorder, and hide the series on a chart, change how each series is drawn, stack series, and show values on data points.
 ---
 
 # Series and display settings
 
-A series is one set of values plotted on a chart, like one line on a line chart, a one section on a stacked bar chart. Think of a series as the set of all values that show up in the same color on a chart.
+A series is one set of values plotted on a chart, like one line on a line chart, or one section on a stacked bar chart. Think of a series as the set of all values that show up in the same color on a chart.
 
 A chart with multiple metrics has one series for each metric, and a chart with one metric but two groupings has one series for each value of a second grouping. For example, Count of orders by month and by product category has a series for each category.
 
@@ -28,12 +28,11 @@ You'll see a list of the chart's series. You can:
 
 - **Hide a series**: Click the **X** next to the series.
 
-    Hiding the series only removes it from the visualization - the data itself will still be available in query results. Don't use series visibility for limiting data access, because people can always edit visualization settings to unhide the series. Use [permissions](../../../permissions/data.md) to control data and querying access, and limit the data retrieved in the query.
+  Hiding the series only removes it from the visualization - the data itself will still be available in query results. Don't use series visibility for limiting data access, because people can always edit visualization settings to unhide the series. Use [permissions](../../../permissions/data.md) to control data and querying access, and limit the data retrieved in the query.
 
 - **Show a previously hidden series**: To show a hidden series again, click **Add another series** below the list and pick the series.
 
-    You can only show series that are already in the query results and were previously hidden. For example, if your query returns Count and Average of Total, you can choose to show or hide the Average of Total series by editing visualization settings. If you also wanted to add a Sum of Quantity series to the chart, you'd need to change the query first.
-
+  You can only show series that are already in the query results and were previously hidden. For example, if your query returns Count and Average of Total, you can choose to show or hide the Average of Total series by editing visualization settings. If you also wanted to add a Sum of Quantity series to the chart, you'd need to change the query first.
 
 - **Reorder the series**: Drag the series in the list. The chart's [legend](./legend.md) lists the visible series in the same order.
 
@@ -63,6 +62,8 @@ To see all the options for a series, click the three-dot menu (**...**) next to 
 
 On charts with multiple metrics, Metabase can use dual y-axes, and you can tell Metabase which series should use which axis.
 
+On a chart with one metric and a breakout, like Count by month and category, you can also move a series to the right axis, but we don't recommend it. All the series measure the same thing, so putting one of them on a different scale makes the chart misleading.
+
 Choose which side of the chart the series' y-axis goes on: **Left**, **Right**, or **Auto** to let Metabase decide. Putting series on different sides gives each side its own scale, which helps when series have very different ranges. See [Use dual y-axes](./axes.md#use-dual-y-axes).
 
 ![A line chart of Count and Average of Total by month, with Average of Total on the right y-axis, and the series menu for Average of Total open with Y-axis position set to Right](../../images/series-y-axis.png)
@@ -71,14 +72,18 @@ This option isn't available when you turn on **Stack series**, because each seri
 
 ## Line options
 
-![A line chart of orders by quarter and product category, with the Widget series drawn as a large, curved, dashed line with dots, and the series menu for Widget open on its line options](../../images/line-options.png)
 For a series displayed as a line or area, you can also set:
 
 - **Line shape**: **Straight**, **Curved**, or **Stepped**.
+
+  ![The same area chart of reviews by month three times, side by side, with the line shape set to Straight, Curved, and Stepped](../../images/line-shapes.png)
+
 - **Line style**: **Solid**, **Dashed**, or **Dotted**.
 - **Line size**: Small, medium, or large.
 - **Show dots on lines**: Show a dot for each data point. **Auto** hides the dots when there are too many to fit on the chart.
 - **Replace missing values with**: When a data point is missing, draw it as **Zero**, leave a gap in the line (**Nothing**), or connect the points on either side (**Linear interpolated**).
+
+![A line chart of orders by quarter and product category, with the Widget series drawn as a large, curved, dashed line with dots, and the series menu for Widget open on its line options](../../images/line-options.png)
 
 ## Stacking series
 
@@ -89,7 +94,7 @@ There are two ways to stack series, and both are in the **Display** tab:
 
 You can only use one of them at a time.
 
-### Stack rows, bars or areas
+### Stack rows, bars, or areas
 
 When a chart has at least two series displayed as bars, areas, or rows, you can set **Stacking** in the **Display** tab to:
 
@@ -99,7 +104,7 @@ When a chart has at least two series displayed as bars, areas, or rows, you can 
 
 ![Three bar charts of orders by year and product category, side by side: Don't stack with the categories' bars next to each other, Stack with the categories stacked into one bar per year, and Stack - 100% with every year's bar stretched to 100%](../../images/series-stacking.png)
 
-Only bars and areas stack. If the chart also has series displayed as lines, the lines aren't added to the stack.
+Only rows, bars, and areas stack. If the chart also has series displayed as lines, the lines aren't added to the stack.
 
 Area charts with more than one series are stacked by default.
 
@@ -107,7 +112,7 @@ When a chart is stacked, you can't change a series' [display type](#change-the-d
 
 ### Put each series in its own panel
 
-To plot each series in its own panel, turn on **Stack series** in the **Display** tab. The panels are stacked vertically, and each panel has its own y-axis. You can use **Stack series** option to represent small multiples or faceted charts.
+To plot each series in its own panel, turn on **Stack series** in the **Display** tab. The panels are stacked vertically, and each panel has its own y-axis. You can use the **Stack series** option to represent small multiples or faceted charts.
 
 ![A chart by month with three panels stacked vertically, each with its own y-axis: Orders as blue bars, Average total as a purple line, and Average discount as green bars](../../images/series-stack-series.png)
 
