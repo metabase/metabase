@@ -5,6 +5,7 @@
    [metabase.osi.models.osi-ai-context :as osi-ai-context]
    [metabase.osi.schema :as osi.schema]
    [metabase.search.entity-retrieval.mirror :as mirror]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
@@ -108,3 +109,22 @@
     (is (not (mr/validate ::osi.schema/osi-ai-context.update {:entity_type "dashboard"})))
     (is (= {:entity_type "card"} (lib/normalize ::osi.schema/osi-ai-context.update {:entity_type "metric"})))
     (is (mr/validate ::osi.schema/osi-ai-context.update {:entity_type "table"}))))
+
+(deftest import-requests-targeted-reconcile-test
+  (testing "an import of a new OsiAiContext nudges the reconcile of its entity once"
+    (mt/with-premium-features #{:serialization}
+      (mt/with-model-cleanup [:model/OsiAiContext]
+        (let [nudges   (atom [])
+              [entity] (serialization/export-batch :model/OsiAiContext
+                                                   [(t2/instance :model/OsiAiContext
+                                                                 {:entity_type     "table"
+                                                                  :entity_local_id (mt/id :checkins)
+                                                                  :entity_id       (u/generate-nano-id)
+                                                                  :ai_context      {:instructions "Check-ins"}})])]
+          (mt/with-dynamic-fn-redefs [mirror/request-entity-sync! (fn [entity-type entity-local-id]
+                                                                    (swap! nudges conj [entity-type entity-local-id])
+                                                                    nil)]
+            (serialization/with-import-transaction
+              (serialization/load :model/OsiAiContext [entity])))
+          (is (some? (by-key {:entity_type "table" :entity_local_id (mt/id :checkins)})))
+          (is (= [["table" (mt/id :checkins)]] @nudges)))))))

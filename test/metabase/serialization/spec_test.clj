@@ -72,6 +72,14 @@
   (testing "spec with fn key holding non-fn fails"
     (is (some? (mr/explain ::serialization.spec/spec {:schema :string :before-load :items})))))
 
+(deftest specs-name-write-functions-test
+  (testing "each spec names the write functions of its model"
+    (doseq [[model-name _model spec] (model-specs)]
+      (testing model-name
+        (is (every? (comp fn? spec) [:insert! :update! :delete!])))))
+  (testing "spec without a write function fails the spec schema"
+    (is (some? (mr/explain ::serialization.spec/spec {:schema :string :insert! identity :update! identity})))))
+
 (deftest schema-keys-match-external-keys-test
   (testing "the schema of each spec declares exactly the keys an import reads from its entities"
     (doseq [[model-name model spec] (model-specs)]

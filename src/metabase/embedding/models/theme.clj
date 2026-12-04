@@ -60,4 +60,7 @@
   {:schema        ::embedding.schema/external-embedding-theme
    :copy          [:entity_id :name :settings]
    :skip          [:is_default]
-   :storage-paths storage-paths})
+   :storage-paths storage-paths
+   :insert!       create-embedding-themes!
+   :update!       #(do (update-embedding-themes! %) %)
+   :delete!       delete-embedding-themes!})
