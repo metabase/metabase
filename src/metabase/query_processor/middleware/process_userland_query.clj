@@ -96,8 +96,8 @@
   "Save a `QueryExecution` row containing `execution-info`. Saves are batched and written asynchronously, so they may
   not be visible for up to [[save-execution-metadata-interval-seconds]] (and may be lost on non-graceful shutdown);
   this is analytics data, so we consider that an acceptable trade for not paying for an INSERT per query execution.
-  Tests can bind [[qp.util/*execute-async?*]] to `false` to save synchronously on the current thread. While an admin
-  previews the app as someone, the row names the admin."
+  Tests can bind [[qp.util/*execute-async?*]] to `false` to save synchronously on the current thread. While a request
+  runs as the person of a preview, the row names the previewing admin."
   [execution-info]
   (let [;; Capture SDK info and compute the running time now, on the query execution thread: by the time the batch is
         ;; processed the request (and its dynamic bindings and clock) is long gone. `include-sdk-info` also runs in
@@ -110,7 +110,7 @@
                             add-running-time
                             (cond->
                              json-query                (assoc :json_query json-query)
-                             ;; an admin is never a tenant user
+                             ;; an admin should have no tenant, so a preview's row carries none
                              api/*previewing-admin-id* (assoc :executor_id api/*previewing-admin-id*
                                                               :tenant_id   nil)))]
     (if qp.util/*execute-async?*

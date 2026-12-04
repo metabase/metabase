@@ -474,7 +474,7 @@ describe("PreviewAccessPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("starts the explanation over from its cards when another person is picked", async () => {
+  it("resets the explanation to the cards view when a different person is selected", async () => {
     setupCardEndpoints(createMockCard({ id: 13, name: "Orders by region" }));
     setupPermissionDebugEndpoints({
       "card/read": createAnswer(),
@@ -507,7 +507,7 @@ describe("PreviewAccessPage", () => {
     { item: "question/13", action: "card/query" },
     { item: "dashboard/3", action: "dashboard/query" },
   ] as const)(
-    "shows only the attribute chips the open $item uses, and all chips while loading or on other pages",
+    "shows only the attribute chips used by the open $item (all chips while loading or on other pages)",
     async ({ item, action }) => {
       const queryAnswer = defer<PermissionDebugAnswer>();
       setupPermissionDebugEndpoints({ [action]: queryAnswer.promise });
@@ -732,7 +732,7 @@ describe("PreviewAccessPage", () => {
     await userEvent.clear(screen.getByLabelText("Address"));
     await userEvent.type(
       screen.getByLabelText("Address"),
-      "http://localhost:3000/question/7-people{Enter}",
+      "http://localhost/question/7-people{Enter}",
     );
 
     expect(await getFrame("Sandy Sales")).toHaveAttribute(

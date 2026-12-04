@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDashboardEndpoints,
   setupDashboardNotFoundEndpoint,
+  setupDatabaseListEndpoint,
   setupPermissionDebugEndpoints,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
@@ -23,6 +24,7 @@ import {
   createMockCard,
   createMockCollection,
   createMockDashboard,
+  createMockDatabase,
 } from "metabase-types/api/mocks";
 
 import type { PreviewTarget } from "../types";
@@ -357,7 +359,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("expanding Download lists each table the question reads and marks the one that sets the limit, even when access is unknown", async () => {
+  it("shows Can't tell on Download when Run can't tell, and expanding it lists each table the question reads and marks the one that sets the limit", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -379,13 +381,19 @@ describe("ExplainAccess", () => {
     const results = await screen.findByRole("button", {
       name: /Query builder results$/,
     });
-    expect(screen.getByText("Up to 10,000 rows")).toBeInTheDocument();
+    expect(screen.getByText("Can't tell")).toBeInTheDocument();
+    expect(screen.queryByText("Up to 10,000 rows")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Download access depends on whether they can see the results.",
+      ),
+    ).toBeInTheDocument();
 
     await userEvent.click(results);
 
     expect(
       screen.getByText(
-        "The question gets the lowest level among the tables it reads. Each table uses the best level that any of their groups gives.",
+        "The question gets the lowest level among the tables it reads. Each table's level is the best that any of the person's groups gives it.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("1 million rows")).toBeInTheDocument();
@@ -419,7 +427,7 @@ describe("ExplainAccess", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("expanding a SQL question's Download shows the table that limits each group, even when access is unknown", async () => {
+  it("shows Can't tell on a SQL question's Download when Run can't tell, and expanding it shows the table that limits each group", async () => {
     setup({
       answers: {
         "card/download-data": withDownload(
@@ -453,7 +461,8 @@ describe("ExplainAccess", () => {
     });
 
     const results = await screen.findByRole("button", { name: /SQL results$/ });
-    expect(screen.getByText("Up to 1 million rows")).toBeInTheDocument();
+    expect(screen.getByText("Can't tell")).toBeInTheDocument();
+    expect(screen.queryByText("Up to 1 million rows")).not.toBeInTheDocument();
 
     await userEvent.click(results);
 
@@ -526,7 +535,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
 
     await userEvent.hover(
-      screen.getByRole("button", { name: "About unknown results" }),
+      screen.getByRole("button", { name: "About results we can't tell" }),
     );
 
     expect(
@@ -643,7 +652,7 @@ describe("ExplainAccess", () => {
       text: "Sandy Sales can open this dashboard but can't see any of its cards.",
     },
   ])(
-    "says that the person can't see $cards of a dashboard's cards",
+    "says the person can't see $cards of the dashboard's cards",
     async ({ blocked, text }) => {
       setup({
         item: "dashboard/3",
@@ -664,7 +673,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("lists a dashboard's SQL cards, which no row and column security rule filters", async () => {
+  it("lists SQL cards on a dashboard as not filtered by row and column security", async () => {
     setup({
       item: "dashboard/3",
       answers: {
@@ -690,7 +699,7 @@ describe("ExplainAccess", () => {
     expect(screen.getByText("Orders by month")).toBeInTheDocument();
   });
 
-  it("opens a dashboard's downloads to each question and the tables it reads, though it can't tell", async () => {
+  it("shows Can't tell on a dashboard's downloads when Run can't tell, and expands them into each question and the tables it reads", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -731,7 +740,13 @@ describe("ExplainAccess", () => {
     const results = await screen.findByRole("button", {
       name: /Query builder results · 2$/,
     });
-    expect(screen.getByText("Varies by question")).toBeInTheDocument();
+    expect(screen.getByText("Can't tell")).toBeInTheDocument();
+    expect(screen.queryByText("Varies by question")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Download access depends on whether they can see the results.",
+      ),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /SQL results/ }),
     ).not.toBeInTheDocument();
@@ -751,6 +766,42 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText("They can't download these results."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("guard: shows No downloads, not Can't tell, when Run can't tell but every question's level is No", async () => {
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables(
+          {
+            tables: [createTable()],
+            downloads: {
+              cards: [
+                {
+                  "card-id": 12,
+                  name: "Orders over time",
+                  value: "no",
+                  "table-ids": [1],
+                },
+              ],
+              databases: [],
+            },
+          },
+          { decision: "undecided" },
+        ),
+      },
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Query builder results · 1$/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No downloads")).toBeInTheDocument();
+    expect(screen.queryByText("Can't tell")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Download access depends on whether they can see the results.",
+      ),
     ).not.toBeInTheDocument();
   });
 
@@ -811,7 +862,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("opens a dashboard's SQL downloads straight to the groups of its one database", async () => {
+  it("expands SQL downloads directly to groups when the dashboard has one database", async () => {
     setup({
       item: "dashboard/3",
       answers: {
@@ -854,7 +905,7 @@ describe("ExplainAccess", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("lists a dashboard's SQL downloads by database when it has two", async () => {
+  it("groups SQL downloads by database when the dashboard has several", async () => {
     const groups = [
       {
         "group-id": 9,
@@ -900,6 +951,47 @@ describe("ExplainAccess", () => {
     await userEvent.click(screen.getByRole("button", { name: /Warehouse$/ }));
 
     expect(screen.getByText("every table allows it")).toBeInTheDocument();
+  });
+
+  it("names a SQL download's database Warehouse when no table of the answer is in Warehouse", async () => {
+    const groups = [
+      {
+        "group-id": 9,
+        "group-name": "Sales",
+        value: "one-million-rows",
+        "limiting-table": null,
+      },
+    ];
+    setupDatabaseListEndpoint([
+      createMockDatabase({ id: 1, name: "Sample Database" }),
+      createMockDatabase({ id: 2, name: "Warehouse" }),
+    ]);
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables({
+          tables: [createTable()],
+          downloads: {
+            cards: [],
+            databases: [
+              { "db-id": 1, cards: 2, value: "ten-thousand-rows", groups },
+              { "db-id": 2, cards: 1, value: "one-million-rows", groups },
+            ],
+          },
+        }),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /SQL results · 3$/ }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Sample Database · 2$/ }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /Warehouse$/ }),
+    ).toBeInTheDocument();
   });
 
   it.each<{
@@ -960,7 +1052,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("explains the access to Our analytics, and opens each group's value", async () => {
+  it("explains access to the Our analytics collection and expands each group's permission", async () => {
     setup({
       item: "collection/root",
       answers: {
@@ -999,7 +1091,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
   });
 
-  it("says in a collection's reason that the person can't open it", async () => {
+  it("explains that the person can't open a collection", async () => {
     setup({
       item: "collection/5",
       answers: {
@@ -1023,7 +1115,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
   });
 
-  it("doesn't credit the groups for access given by rule, though every group has none", async () => {
+  it("doesn't attribute rule-based access to groups when no group grants it", async () => {
     setup({
       item: "collection/5",
       answers: {
@@ -1162,7 +1254,7 @@ describe("ExplainAccess", () => {
     },
   );
 
-  it("keeps an opened fold open after Back", async () => {
+  it("keeps expanded sections open after navigating back", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -1190,7 +1282,7 @@ describe("ExplainAccess", () => {
     ).toBeVisible();
   });
 
-  it("starts from the cards again when the frame shows another item", async () => {
+  it("resets to the cards view when a different item is shown", async () => {
     const { showItem } = setup();
     await userEvent.click(
       await screen.findByRole("button", { name: "Orders: Can view" }),

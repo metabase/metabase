@@ -29,7 +29,7 @@
 (defn- stand-in-email
   "The email that identifies the stand-in user of the group with `group-id`."
   [group-id]
-  (format "permission-preview-group-%d@permission-preview.invalid" group-id))
+  (format "permission-preview-group-%d@%s" group-id user/stand-in-email-domain))
 
 (defn- create-stand-in!
   "Create the stand-in user of the group with `group-id` and return it."
@@ -41,7 +41,7 @@
                                :is_active  false}])))
 
 (defn- find-or-create-stand-in!
-  "The id of the stand-in user of the group with `group-id`, created when the group has none."
+  "The stand-in user of the group with `group-id`, with its `:id`, created when the group has none."
   [group-id]
   (or (permission-debug.db/stand-in (stand-in-email group-id))
       (try

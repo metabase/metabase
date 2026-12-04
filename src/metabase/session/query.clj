@@ -67,7 +67,8 @@
   #{:provider/password :provider/ldap})
 
 (defn tenant-allows-sign-in
-  "The HoneySQL predicate that the tenant of a user, joined as `id-column` and `active-column`, lets them sign in."
+  "The HoneySQL predicate that holds when the user's tenant lets the user sign in: the user has no tenant or, when
+  `enable-tenants?`, an active one. `id-column` and `active-column` are the joined tenant's id and `is_active`."
   [id-column active-column enable-tenants?]
   (if enable-tenants?
     [:or [:= id-column nil] active-column]

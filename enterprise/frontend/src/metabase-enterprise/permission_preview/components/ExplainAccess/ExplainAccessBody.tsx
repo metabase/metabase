@@ -1,8 +1,10 @@
 import { Fragment, type ReactNode } from "react";
 import { jt, msgid, ngettext, t } from "ttag";
 
+import { skipToken, useListDatabasesQuery } from "metabase/api";
 import { Code, Flex, Stack } from "metabase/ui";
 import type {
+  DatabaseId,
   PermissionDebugAnswer,
   PermissionDebugCollection,
   PermissionDebugDownloads,
@@ -34,7 +36,6 @@ import {
   getCollectionName,
   getEnforcedSandboxes,
   getImpersonations,
-  getSharedValue,
   getSourceText,
   getSqlGroupReason,
   getTablesWithStatus,
@@ -43,6 +44,7 @@ import {
   usesSql,
 } from "./explain";
 import {
+  getCannotTellStatus,
   getCollectionStatus,
   getCreateQueriesStatus,
   getDownloadResultsStatus,
@@ -106,6 +108,7 @@ export function ExplainAccessBody({
               downloads={query.reasons.downloads}
               tables={tables}
               isRefused={read.decision === "denied"}
+              isUndecided={query.decision === "undecided"}
               onOpenDetail={onOpenDetail}
             />
           )}
@@ -540,12 +543,14 @@ function DownloadCard({ tables, download, onOpenDetail }: DownloadCardProps) {
     return null;
   }
   const isRefused = download.decision === "denied";
+  const isUndecided = download.decision === "undecided";
 
   return (
     <SheetCard title={t`Download`}>
       <DownloadRow
         name={reason.kind === "sql" ? t`SQL results` : t`Query builder results`}
         value={isRefused ? "no" : reason.value}
+        isUndecided={isUndecided}
         isUnexplainedRefusal={isRefused && reason.value !== "no"}
       >
         {reason.kind === "sql" ? (
@@ -558,7 +563,16 @@ function DownloadCard({ tables, download, onOpenDetail }: DownloadCardProps) {
           />
         )}
       </DownloadRow>
+      {isUndecided && <UndecidedDownloadNote />}
     </SheetCard>
+  );
+}
+
+function UndecidedDownloadNote() {
+  return (
+    <BodyText c="text-secondary" py="sm">
+      {t`Download access depends on whether they can see the results.`}
+    </BodyText>
   );
 }
 
@@ -567,6 +581,8 @@ interface DashboardDownloadCardProps {
   tables: PermissionDebugTable[];
   /** The person can't open the dashboard, so nothing on it exports */
   isRefused: boolean;
+  /** Run can't tell whether the person sees the dashboard's results */
+  isUndecided: boolean;
   onOpenDetail: (detail: ExplainDetail) => void;
 }
 
@@ -575,15 +591,42 @@ function DashboardDownloadCard({
   downloads: { cards, databases },
   tables,
   isRefused,
+  isUndecided,
   onOpenDetail,
 }: DashboardDownloadCardProps) {
+  const getTableDatabaseName = (databaseId: DatabaseId) =>
+    tables.find((table) => table["db-id"] === databaseId)?.["db-name"];
+  const hasUnnamedDatabase =
+    databases.length > 1 &&
+    databases.some(
+      (database) => getTableDatabaseName(database["db-id"]) == null,
+    );
+  const { data: databaseList } = useListDatabasesQuery(
+    hasUnnamedDatabase ? undefined : skipToken,
+  );
+  const getDatabaseName = (databaseId: DatabaseId) =>
+    getTableDatabaseName(databaseId) ??
+    databaseList?.data.find((database) => database.id === databaseId)?.name ??
+    "";
+
   if (cards.length === 0 && databases.length === 0) {
     return null;
   }
-  const getKindValue = (items: { value: string }[]) =>
-    isRefused ? "no" : getSharedValue(items.map((item) => item.value));
+  const getKindValue = (items: { value: string }[]) => {
+    if (isRefused) {
+      return "no";
+    }
+    const values = new Set(items.map((item) => item.value));
+    return values.size === 1 ? items[0].value : null;
+  };
   const isRefusedAbove = (items: { value: string }[]) =>
     isRefused && items.some((item) => item.value !== "no");
+  // A level of No alone still refuses, whatever Run answers
+  const isKindUndecided = (items: { value: string }[]) =>
+    isUndecided && getKindValue(items) !== "no";
+  const hasUndecidedKind =
+    (cards.length > 0 && isKindUndecided(cards)) ||
+    (databases.length > 0 && isKindUndecided(databases));
   const sqlCount = databases.reduce(
     (count, database) => count + database.cards,
     0,
@@ -597,6 +640,7 @@ function DashboardDownloadCard({
           name={t`Query builder results · ${cards.length}`}
           value={getKindValue(cards)}
           variesLabel={t`Varies by question`}
+          isUndecided={isKindUndecided(cards)}
           isUnexplainedRefusal={isRefusedAbove(cards)}
         >
           {cards.map((card) => (
@@ -615,6 +659,7 @@ function DashboardDownloadCard({
         <DownloadRow
           name={t`SQL results · ${sqlCount}`}
           value={getKindValue(databases)}
+          isUndecided={isKindUndecided(databases)}
           isUnexplainedRefusal={isAboveEveryGroup(
             getKindValue(databases),
             onlyDatabase.groups,
@@ -628,13 +673,11 @@ function DashboardDownloadCard({
           name={t`SQL results · ${sqlCount}`}
           value={getKindValue(databases)}
           variesLabel={t`Varies by database`}
+          isUndecided={isKindUndecided(databases)}
           isUnexplainedRefusal={isRefusedAbove(databases)}
         >
           {databases.map((database) => {
-            const name =
-              tables.find((table) => table["db-id"] === database["db-id"])?.[
-                "db-name"
-              ] ?? "";
+            const name = getDatabaseName(database["db-id"]);
 
             return (
               <DownloadRow
@@ -652,11 +695,12 @@ function DashboardDownloadCard({
           })}
         </DownloadRow>
       )}
+      {hasUndecidedKind && <UndecidedDownloadNote />}
     </SheetCard>
   );
 }
 
-/** Whether nothing can be exported though a group's own level would let some of it */
+/** Whether the value is "no" although at least one group's own level allows downloads */
 function isAboveEveryGroup(
   value: string | null,
   groups: PermissionDebugSqlDownloadGroup[],
@@ -697,6 +741,8 @@ interface DownloadRowProps {
   value: string | null;
   /** What a row without one value reads */
   variesLabel?: string;
+  /** The export's answer depends on Run, which can't tell */
+  isUndecided?: boolean;
   /** Nothing can be exported and no row inside shows why */
   isUnexplainedRefusal: boolean;
   children: ReactNode;
@@ -706,6 +752,7 @@ function DownloadRow({
   name,
   value,
   variesLabel,
+  isUndecided,
   isUnexplainedRefusal,
   children,
 }: DownloadRowProps) {
@@ -713,7 +760,9 @@ function DownloadRow({
     <ToggleRow
       name={name}
       status={
-        value === null ? (
+        isUndecided ? (
+          <Status status={getCannotTellStatus()} />
+        ) : value === null ? (
           <BodyText c="text-secondary" flex="none">
             {variesLabel}
           </BodyText>
@@ -745,7 +794,7 @@ function TableDownloadRows({
   return (
     <>
       <BodyText c="text-secondary" py="sm">
-        {t`The question gets the lowest level among the tables it reads. Each table uses the best level that any of their groups gives.`}
+        {t`The question gets the lowest level among the tables it reads. Each table's level is the best that any of the person's groups gives it.`}
       </BodyText>
       {tables.map((table) => {
         const { value, groups } = table["download-results"];

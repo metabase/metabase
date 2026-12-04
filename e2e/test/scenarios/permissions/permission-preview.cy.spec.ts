@@ -135,7 +135,7 @@ describe("scenarios > admin > permissions > preview access", () => {
     leavePreviewAccessTab();
   });
 
-  it("explains a dashboard with a blocked card, and opens why its table is blocked", () => {
+  it("explains a dashboard with a blocked card and shows why its table is blocked", () => {
     const blockPeople = {
       [SAMPLE_DB_ID]: {
         "view-data": {

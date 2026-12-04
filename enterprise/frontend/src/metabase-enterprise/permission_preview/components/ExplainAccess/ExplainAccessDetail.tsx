@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { Badge, Box, Flex, Icon, Stack } from "metabase/ui";
@@ -31,10 +32,7 @@ import {
   getViewDataStatus,
 } from "./labels";
 
-export type TablePermissionName =
-  | "view-data"
-  | "create-queries"
-  | "download-results";
+type TablePermissionName = "view-data" | "create-queries" | "download-results";
 
 /** The status whose reason is open */
 export type ExplainDetail =
@@ -336,7 +334,7 @@ function ImpersonationCard({ impersonation }: ImpersonationCardProps) {
 
 interface FactProps {
   label: string;
-  children: React.ReactNode;
+  children: ReactNode;
 }
 
 function Fact({ label, children }: FactProps) {

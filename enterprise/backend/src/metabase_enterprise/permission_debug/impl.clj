@@ -13,8 +13,8 @@
   | `:dashboard/query` | see the results of a dashboard's cards | dashboard → each card as `:card/query` | perms/view-data perms/collection-access |
   | `:collection/read` | get a collection via API | collection | perms/collection-access |
 
-  Every answer carries the reasons per group (see [[metabase-enterprise.permission-debug.reasons]]). It says what is
-  set, not whether a query will work.
+  An answer carries the reasons per group (see [[metabase-enterprise.permission-debug.reasons]]), none for an admin and
+  none for an item that doesn't exist. It says what is set, not whether a query will work.
   "
   (:require
    [clojure.set :as set]
@@ -325,7 +325,7 @@
 
 (defn- decidable?
   "Whether what's set can say if the query of `card-tables` runs. Only a question outside the audit database that could
-  be prepared as the person, uses no other saved question, model or metric anywhere, runs no SQL, not even from a
+  be prepared as the person, uses no other saved question, model or metric of its own, runs no SQL, not even from a
   security rule, and reads no inactive Table gets a yes or no."
   [{{query :dataset_query} :card, :keys [as-person? native? database-id table-ids]}]
   (boolean

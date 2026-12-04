@@ -21,11 +21,13 @@
   It will return:
   - `decision`: The overall permission decision (\"allow\", \"denied\", \"limited\", or \"undecided\" when it can't be
     told whether the query runs)
-  - `model-type`: The type of model being checked (e.g., \"question\")
+  - `model-type`: The type of model being checked (\"card\", \"dashboard\" or \"collection\")
   - `model-id`: The ID of the model being checked
   - `segment`: A set of segmentation types applied (e.g., \"sandboxed\", \"impersonated\", \"routed\")
   - `message`: A sequence of strings explaining the decision
   - `data`: A map containing details about permissions (table or collection names to group names)
+  - `reasons`: What each group the person is in gives, per Collection or Table, with the row and column security,
+    connection impersonation and database routing that apply (empty for an admin and for an item that doesn't exist)
   - `suggestions`: A map of group IDs to group names that could provide access
 
   Example requests:
@@ -40,7 +42,7 @@
     ```json
     {
       \"decision\": \"allow\",
-      \"model-type\": \"question\",
+      \"model-type\": \"card\",
       \"model-id\": \"456\",
       \"segment\": [],
       \"message\": [\"User has permission to read this card\"],
@@ -52,7 +54,7 @@
     ```json
     {
       \"decision\": \"denied\",
-      \"model-type\": \"question\",
+      \"model-type\": \"card\",
       \"model-id\": \"456\",
       \"segment\": [],
       \"message\": [\"User does not have permission to query this card\"],
@@ -64,7 +66,7 @@
     ```json
     {
       \"decision\": \"limited\",
-      \"model-type\": \"question\",
+      \"model-type\": \"card\",
       \"model-id\": \"456\",
       \"segment\": [],
       \"message\": [\"User has permission to download some data from this card\"],
@@ -110,9 +112,10 @@
   that its rules read, through the group's stand-in user: the last preview of a group to start sets the values of
   every open preview of it. Returns the preview's `id`, its `token`, when it expires and the `user_id` it runs as (the
   user, or the group's stand-in). The token is shown only here:
-  send it as the `X-Metabase-Preview-Token` header, and every request that carries it runs as that person. A preview
-  lasts 10 minutes, is never renewed, and ends with the admin's session. It records one Activity log row: the admin,
-  and the person or group previewed."
+  send it as the `X-Metabase-Preview-Token` header, and every request that carries it, except on a path that only a
+  bearer token authenticates, runs as that person. A preview
+  lasts 10 minutes, is never renewed, and ends with the admin's session. When the Activity log is enabled, it records
+  one row: the admin, and the person or group previewed."
   [_route-params
    _query-params
    {:keys [user_id group_id attributes] :as body} :- [:map {:closed true}

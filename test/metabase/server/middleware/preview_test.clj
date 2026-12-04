@@ -331,6 +331,14 @@
 (deftest ^:parallel preview-reads-pass-test
   (is (= :passed (handle (preview-request :get "/api/card/1")))))
 
+(deftest ^:parallel preview-reads-outside-the-api-are-refused-test
+  (doseq [[description method uri] [["a Slack Connect start"          :get     "/auth/sso/slack-connect"]
+                                    ["a Slack Connect callback"       :get     "/auth/sso/slack-connect/callback"]
+                                    ["a HEAD outside the API"         :head    "/auth/sso"]
+                                    ["a path that only starts as /api" :get    "/apiary/card/1"]]]
+    (testing description
+      (is (= read-only-refusal (handle (preview-request method uri)))))))
+
 (deftest ^:parallel preview-writes-are-refused-test
   (doseq [[description method uri] [["a POST that isn't listed"                   :post   "/api/card"]
                                     ["a writing method other than POST"           :put    "/api/card/1"]
@@ -367,6 +375,13 @@
                  query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                            (lib/limit 1))]
              (is (= 1 (:row_count (client/client :post 202 "dataset" options (dissoc query :lib/metadata)))))))
+         (testing "a GET outside the API is a 403 and links no Slack account to the previewed person"
+           (let [identities-before (t2/count :model/AuthIdentity)]
+             (binding [client/*url-prefix* ""]
+               (doseq [path ["auth/sso/slack-connect" "auth/sso/slack-connect/callback"]]
+                 (is (= "preview-read-only"
+                        (:error-code (client/client :get 403 path options))))))
+             (is (= identities-before (t2/count :model/AuthIdentity)))))
          (testing "a write is a 403, and nothing is saved"
            (let [cards-before (t2/count :model/Card)]
              (is (= "preview-read-only"

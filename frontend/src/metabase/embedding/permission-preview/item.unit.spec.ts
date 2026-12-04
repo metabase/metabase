@@ -2,19 +2,19 @@ import { getItemFromLink } from "./item";
 
 describe("getItemFromLink", () => {
   it.each([
-    ["http://localhost:3000/dashboard/12-sales-overview", "dashboard/12"],
+    ["http://localhost/dashboard/12-sales-overview", "dashboard/12"],
     ["/question/133-orders-by-state", "question/133"],
     ["/model/5-people", "question/5"],
     ["/metric/6", "question/6"],
     ["/collection/7-reports?tab=1", "collection/7"],
     ["/collection/root", "collection/root"],
-    ["http://localhost:3000/", "collection/all"],
+    ["http://localhost/", "collection/all"],
   ])("reads %s as %s", (link, item) => {
     expect(getItemFromLink(link)).toBe(item);
   });
 
   it.each([
-    "http://localhost:3000/metabase/dashboard/12-sales-overview",
+    "http://localhost/metabase/dashboard/12-sales-overview",
     "/dashboard/12-sales-overview",
   ])("reads %s as dashboard/12 on an instance under /metabase", (link) => {
     window.MetabaseRoot = "/metabase/";
@@ -34,5 +34,12 @@ describe("getItemFromLink", () => {
     "/question/",
   ])("reads %p as no item", (link) => {
     expect(getItemFromLink(link)).toBe("not-found");
+  });
+
+  it("reads https://other.example.com/question/1 as no item, though this instance's http://localhost/question/1 is question/1", () => {
+    expect(getItemFromLink("http://localhost/question/1")).toBe("question/1");
+    expect(getItemFromLink("https://other.example.com/question/1")).toBe(
+      "not-found",
+    );
   });
 });
