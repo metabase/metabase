@@ -10,11 +10,20 @@
    [metabase-enterprise.http-request.models.env :as env]
    [metabase-enterprise.http-request.models.secret :as secret]
    [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase.premium-features.core :as premium-features]
    [metabase.users.schema]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
+
+(defn- check-admin
+  "Throws a 403 unless the current user is a superuser, and a 402 without the data apps feature, which HTTP actions,
+  the users of secrets and env values, need."
+  []
+  (api/check-superuser)
+  (premium-features/assert-has-feature :data-apps (tru "HTTP actions")))
 
 (mr/def ::used-by
   "The items that use a name, as the consumers of [[http-request/usages]] list them."
@@ -73,14 +82,14 @@
   "The secrets that HTTP requests can use, without their values, followed by the names that items use and no secret
   has."
   []
-  (api/check-superuser)
+  (check-admin)
   (listed (http-request.db/secrets) (:secrets (http-request/all-usages))))
 
 (api.macros/defendpoint :get "/secret/:id" :- ::secret
   "The secret with `id`, without its value."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (api/check-superuser)
+  (check-admin)
   (present-secret id))
 
 (api.macros/defendpoint :post "/secret" :- ::secret
@@ -91,7 +100,7 @@
             [:name          ::http-request.schema/name]
             [:value         ms/NonBlankString]
             [:allowed_hosts ::http-request.schema/allowed-hosts]]]
-  (api/check-superuser)
+  (check-admin)
   (let [[{:keys [id]}] (secret/create-http-request-secrets! [(assoc body :creator_id api/*current-user-id*)])]
     (present-secret id)))
 
@@ -105,7 +114,7 @@
             [:name          {:optional true} ::http-request.schema/name]
             [:value         {:optional true} [:maybe :string]]
             [:allowed_hosts {:optional true} ::http-request.schema/allowed-hosts]]]
-  (api/check-superuser)
+  (check-admin)
   (api/check-404 (http-request.db/secret id))
   (secret/update-http-request-secrets! [(cond-> (assoc body :id id)
                                           (str/blank? (:value body)) (dissoc :value))])
@@ -115,7 +124,7 @@
   "Delete a secret. Items that use its name see it as not set."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (api/check-superuser)
+  (check-admin)
   (api/check-404 (http-request.db/secret id))
   (secret/delete-http-request-secrets! [id])
   api/generic-204-no-content)
@@ -130,14 +139,14 @@
 (api.macros/defendpoint :get "/env" :- [:sequential [:or ::env ::not-set]]
   "The env values that HTTP requests can use, followed by the names that items use and no env value has."
   []
-  (api/check-superuser)
+  (check-admin)
   (listed (http-request.db/envs) (:env (http-request/all-usages))))
 
 (api.macros/defendpoint :get "/env/:id" :- ::env
   "The env value with `id`."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (api/check-superuser)
+  (check-admin)
   (present-env id))
 
 (api.macros/defendpoint :post "/env" :- ::env
@@ -147,7 +156,7 @@
    body :- [:map {:closed true}
             [:name  ::http-request.schema/name]
             [:value :string]]]
-  (api/check-superuser)
+  (check-admin)
   (let [[{:keys [id]}] (env/create-http-request-envs! [(assoc body :creator_id api/*current-user-id*)])]
     (present-env id)))
 
@@ -159,7 +168,7 @@
    body :- [:map {:closed true}
             [:name  {:optional true} ::http-request.schema/name]
             [:value {:optional true} :string]]]
-  (api/check-superuser)
+  (check-admin)
   (api/check-404 (http-request.db/env id))
   (env/update-http-request-envs! [(assoc body :id id)])
   (present-env id))
@@ -168,7 +177,7 @@
   "Delete an env value. Items that use its name see it as not set."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (api/check-superuser)
+  (check-admin)
   (api/check-404 (http-request.db/env id))
   (env/delete-http-request-envs! [id])
   api/generic-204-no-content)

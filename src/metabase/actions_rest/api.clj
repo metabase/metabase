@@ -65,6 +65,8 @@
    request]
   (when model-id
     (api/read-check :model/Card model-id))
+  (when (actions/http-type? action-type)
+    (actions/check-enabled))
   (let [action-ids (when-not (and (actions/http-type? action-type) (data-apps/data-app-request? request))
                      (actions-rest.db/action-ids-visible-to-user
                       (cond-> {:model-id model-id, :archived archived}
@@ -93,8 +95,10 @@
   (let [action (-> (actions/select-action :id action-id :archived false)
                    (t2/hydrate :creator :can_write)
                    api/read-check)]
-    (when (and (actions/http-type? action) (data-apps/data-app-request? request))
-      (api/throw-403))
+    (when (actions/http-type? action)
+      (when (data-apps/data-app-request? request)
+        (api/throw-403))
+      (actions/check-enabled))
     action))
 
 (api.macros/defendpoint :delete "/:action-id" :- ::api/generic-204-no-content
@@ -102,6 +106,8 @@
   [{:keys [action-id]} :- [:map {:closed true}
                            [:action-id ms/PositiveInt]]]
   (let [action (api/write-check :model/Action action-id)]
+    (when (actions/http-type? action)
+      (actions/check-enabled))
     (analytics/track-event! :snowplow/action
                             {:event     :action-deleted
                              :type      (:type action)
@@ -142,6 +148,8 @@
    action :- ::actions.schema/action.update-request]
   (let [existing-action (api/write-check :model/Action id)
         action          (api/updates-without-collection-when-archiving existing-action action)]
+    (when (actions/http-type? existing-action)
+      (actions/check-enabled))
     (api/update-check existing-action action)
     (api/check-400 (not (and (:archived action) (get action :model_id (:model_id existing-action))))
                    (tru "A model''s action can''t be archived. Delete it instead."))

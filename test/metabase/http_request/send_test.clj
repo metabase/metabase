@@ -5,6 +5,7 @@
    [metabase.http-request.send :as send]
    [metabase.http-request.test-util :refer [do-with-server]]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.http :as u.http]
    [ring.core.protocols :as ring.protocols])
   (:import
@@ -54,9 +55,9 @@
   [^bytes chunk interval-ms]
   (reify ring.protocols/StreamableResponseBody
     (write-body-to-stream [_ _ out]
-      (let [deadline (+ (System/currentTimeMillis) 30000)]
+      (let [deadline (u/deadline-in 30000)]
         (try
-          (while (< (System/currentTimeMillis) deadline)
+          (while (not (u/deadline-passed? deadline))
             (.write ^OutputStream out chunk)
             (.flush ^OutputStream out)
             (when (pos? interval-ms)
