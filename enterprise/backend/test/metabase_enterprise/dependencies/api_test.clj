@@ -1,6 +1,7 @@
 (ns metabase-enterprise.dependencies.api-test
   (:require
    [clojure.test :refer :all]
+   [clojurewerkz.quartzite.scheduler :as qs]
    [medley.core :as m]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
@@ -9,8 +10,11 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.events]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as action]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu :refer [personal-collection-id]]
    [metabase.config.core :as config]
@@ -22,10 +26,17 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.test.util :as tu]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent.locks ReentrantLock)
+   (org.quartz Scheduler TriggerKey)))
+
+(set! *warn-on-reflection* true)
 
 (defn- card-with-query
   "Create a card map with the given name and dataset query."
@@ -3254,6 +3265,153 @@
             (deps.test/synchronously-run-dependency-job!)
             (is (not (some #{{:type "card" :id card-id}}
                            (:failed (mt/user-http-request :crowberto :get 200 "ee/dependencies/backfill-status")))))))))))
+
+(defn- our-failures
+  "The entries of the backfill `status`'s `failed` that name the cards with `card-ids`. Other tests may leave entities
+  the job gave up on, so only these say whether the backfill failed on this test's content."
+  [status card-ids]
+  (filter #(and (= "card" (:type %)) (contains? (set card-ids) (:id %))) (:failed status)))
+
+(deftest ^:synchronized backfill-computes-graph-with-scheduler-in-standby-test
+  (testing "POST /api/ee/dependencies/backfill computes the dependency graph in the request while the scheduler stays in
+           standby, as it does on a node started with MB_DISABLE_SCHEDULER=true"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card          {card-id :id}      (basic-card "Backfilled" :venues)
+                     :model/Dashboard     {dashboard-id :id} {}
+                     :model/DashboardCard _                  {:dashboard_id dashboard-id :card_id card-id}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (tu/do-with-unstarted-temp-scheduler!
+           (fn []
+             (let [^Scheduler scheduler (task/scheduler)
+                   graph                #(-> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"
+                                                                   :id dashboard-id :type "dashboard")
+                                             (update :nodes (fn [nodes] (set (map (juxt :type :id) nodes))))
+                                             (update :edges set))
+                   stored?              #(.checkExists scheduler (TriggerKey. ^String %))]
+               ;; as `task/init-scheduler!` leaves it when `task/start-scheduler!` does not start it
+               (qs/standby scheduler)
+               (testing "before the backfill the dashboard has no edges"
+                 (is (false? (:complete (mt/user-http-request :crowberto :get 200 "ee/dependencies/backfill-status"))))
+                 (is (= {:nodes #{["dashboard" dashboard-id]}
+                         :edges #{}}
+                        (graph))))
+               (let [status (mt/user-http-request :crowberto :post 200 "ee/dependencies/backfill")]
+                 (is (true? (:complete status)))
+                 (is (empty? (our-failures status [card-id])))
+                 (testing "matches GET /backfill-status"
+                   (is (= status (mt/user-http-request :crowberto :get 200 "ee/dependencies/backfill-status")))))
+               (testing "the dashboard's graph reaches the card and its table"
+                 (is (= {:nodes #{["dashboard" dashboard-id] ["card" card-id] ["table" (mt/id :venues)]}
+                         :edges #{{:from_entity_type "dashboard" :from_entity_id dashboard-id
+                                   :to_entity_type   "card"      :to_entity_id   card-id}
+                                  {:from_entity_type "card"      :from_entity_id card-id
+                                   :to_entity_type   "table"     :to_entity_id   (mt/id :venues)}}}
+                        (graph))))
+               (testing "the result metadata and analysis jobs are left to their schedule"
+                 (testing "which holds their triggers"
+                   (is (stored? "metabase.dependencies.task.result-metadata.trigger"))
+                   (is (stored? "metabase.dependencies.task.entity-check.trigger")))
+                 (is (deps.test/result-metadata-pending? card-id))
+                 (is (deps.test/analysis-finding-pending? :card card-id)))
+               (is (.isInStandbyMode scheduler) "the backfill leaves the scheduler in standby")))))))))
+
+(deftest ^:synchronized backfill-requires-superuser-test
+  (testing "POST /api/ee/dependencies/backfill is for superusers, and computes nothing for anyone else"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card {card-id :id} (basic-card "Not backfilled" :venues)]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (is (= "You don't have permissions to do that."
+                 (mt/user-http-request :rasta :post 403 "ee/dependencies/backfill")))
+          (is (deps.test/dependency-pending? :card card-id)))))))
+
+(deftest backfill-requires-dependencies-feature-test
+  (testing "POST /api/ee/dependencies/backfill requires the :dependencies feature"
+    (mt/with-premium-features #{}
+      (is (some? (mt/user-http-request :crowberto :post 402 "ee/dependencies/backfill"))))))
+
+(deftest ^:synchronized backfill-cannot-run-test
+  (mt/with-premium-features #{:dependencies}
+    (mt/with-temp [:model/Card {card-id :id} (basic-card "Not backfilled" :venues)]
+      (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+        (testing "POST /api/ee/dependencies/backfill fails in read-only mode"
+          (mt/with-temporary-setting-values [read-only-mode true]
+            (is (= "The analysis cannot run while Metabase is in read-only mode."
+                   (mt/user-http-request :crowberto :post 503 "ee/dependencies/backfill")))))
+        (testing "POST /api/ee/dependencies/backfill fails when a batch size that isn't positive disables the job"
+          (mt/with-temporary-setting-values [dependency-backfill-batch-size 0]
+            (is (= "The analysis cannot run while one of its jobs is disabled by its batch size."
+                   (mt/user-http-request :crowberto :post 503 "ee/dependencies/backfill")))))
+        (testing "POST /api/ee/dependencies/backfill fails when the job is disabled mid-drain"
+          (mt/with-dynamic-fn-redefs [task.dependency/run-batch-in-place! (constantly :disabled)]
+            (is (= "The analysis cannot run while one of its jobs is disabled by its batch size."
+                   (mt/user-http-request :crowberto :post 503 "ee/dependencies/backfill")))))
+        (is (deps.test/dependency-pending? :card card-id) "no failed call computed the card's dependencies")))))
+
+(deftest ^:synchronized backfill-concurrent-calls-test
+  (testing "A POST /api/ee/dependencies/backfill call waits for the batch of a concurrent call, and they store each edge
+           once"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card {card-1 :id} (basic-card "Concurrent 1" :venues)
+                     :model/Card {card-2 :id} (basic-card "Concurrent 2" :venues)
+                     :model/Card {card-3 :id} (basic-card "Concurrent 3" :venues)]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          ;; a batch of one makes each call loop over several batches, so the calls alternate once the first is let go
+          (mt/with-temporary-setting-values [dependency-backfill-batch-size 1]
+            (let [card-ids            [card-1 card-2 card-3]
+                  run-batch!          (mt/original-fn #'task.dependency/run-batch!)
+                  ^ReentrantLock lock (#'task.util/batch-lock @#'task.dependency/job)
+                  entered             (promise)
+                  release             (promise)
+                  running             (atom 0)
+                  overlapped?         (atom false)
+                  first-batch-held!   (fn [opts]
+                                        (when (< 1 (swap! running inc))
+                                          (reset! overlapped? true))
+                                        (try
+                                          ;; the first batch of all waits until the test lets it go
+                                          (when (deliver entered true)
+                                            (deref release 10000 nil))
+                                          (run-batch! opts)
+                                          (finally
+                                            (swap! running dec))))
+                  backfill!           #(mt/user-http-request :crowberto :post 200 "ee/dependencies/backfill")]
+              (mt/with-dynamic-fn-redefs [task.dependency/run-batch! first-batch-held!]
+                (let [first-call  (future (backfill!))
+                      _           (is (true? (deref entered 10000 false)) "the first call starts a batch")
+                      second-call (future (backfill!))]
+                  (is (true? (u/poll {:thunk       #(.hasQueuedThreads lock)
+                                      :done?       true?
+                                      :timeout-ms  10000
+                                      :interval-ms 5}))
+                      "the second call waits for the first call's batch")
+                  (deliver release true)
+                  (doseq [call [first-call second-call]
+                          ;; a drain in batches of one takes every entity of the app DB one by one
+                          :let [status (deref call 120000 ::timed-out)]]
+                    (is (not= ::timed-out status) "the call finishes")
+                    (when (map? status)
+                      (is (true? (:complete status)))
+                      (is (empty? (our-failures status card-ids)))))))
+              (is (false? @overlapped?) "no two batches ran at once")
+              (doseq [card-id card-ids]
+                (is (= [["table" (mt/id :venues)]]
+                       (t2/select-fn-vec (juxt (comp name :to_entity_type) :to_entity_id) :model/Dependency
+                                         :from_entity_type "card" :from_entity_id card-id))
+                    (str "card " card-id " has exactly its one edge"))))))))))
+
+(deftest ^:synchronized backfill-runs-in-the-default-worktree-test
+  (testing "POST /api/ee/dependencies/backfill, which a request without secondary worktrees makes across every worktree,
+           drains in the default worktree only, so a worktree created mid-drain stays out of it"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card _ (basic-card "Scoped" :venues)]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (let [run-batch! (mt/original-fn #'task.dependency/run-batch!)
+                scopes     (atom #{})]
+            (mt/with-dynamic-fn-redefs [task.dependency/run-batch! (fn [opts]
+                                                                     (swap! scopes conj (mdb/worktree-scope))
+                                                                     (run-batch! opts))]
+              (mt/user-http-request :crowberto :post 200 "ee/dependencies/backfill"))
+            (is (= #{{:type :worktree :worktree-id 1}} @scopes))))))))
 
 (defn- data-app-card
   "A question on venues in the data app resource collection with `collection-id`."

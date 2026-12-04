@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
+   [metabase-enterprise.dependencies.findings :as deps.findings]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as analysis-finding-error]
    [metabase-enterprise.dependencies.models.dependency :as dependency]
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
@@ -13,6 +14,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.documents.schema :as documents.schema]
    [metabase.graph.core :as graph]
@@ -878,20 +880,44 @@
               (fetch-and-hydrate-nodes nodes-by-type))
         (sort-dependents sort-column sort-direction))))
 
-(api.macros/defendpoint :get "/backfill-status" :- [:map
-                                                    [:complete :boolean]
-                                                    [:failed [:sequential [:map
-                                                                           [:type ::deps.dependency-types/dependency-types]
-                                                                           [:id   ms/PositiveInt]]]]]
+(mr/def ::backfill-status
   "Whether no entity awaits the computation of its dependencies, as `complete`, and the entities whose dependencies
-  the job gave up computing until they change, as `failed`, for superusers. Those don't count as awaiting, so the
-  graph is only whole when `complete` is true and `failed` is empty."
-  [_route-params _query-params]
-  (api/check-superuser)
+  the job gave up computing until they change, as `failed`. Those don't count as awaiting, so the graph is only whole
+  when `complete` is true and `failed` is empty."
+  [:map {:closed true}
+   [:complete :boolean]
+   [:failed [:sequential [:map {:closed true}
+                          [:type ::deps.dependency-types/dependency-types]
+                          [:id   ms/PositiveInt]]]]])
+
+(mu/defn- backfill-status :- ::backfill-status
+  []
   ;; Unpaged, assuming the job gives up on few entities. Page `failed` if instances with many show up.
   {:complete (not (deps.dependency-status/has-pending-entities?))
    :failed   (mapv (fn [{:keys [entity_type entity_id]}] {:type entity_type :id entity_id})
                    (dependencies.db/given-up-dependency-statuses))})
+
+(api.macros/defendpoint :get "/backfill-status" :- ::backfill-status
+  "The status of the dependency graph of the request's worktree, as the response schema describes it, for superusers."
+  [_route-params _query-params _body _request]
+  (api/check-superuser)
+  (backfill-status))
+
+(api.macros/defendpoint :post "/backfill" :- ::backfill-status
+  "Compute the dependencies of every entity of the request's worktree awaiting them now, without the scheduler, for
+  superusers, and return the status `GET /backfill-status` returns for that worktree; other worktrees keep awaiting
+  the job. Leaves the result metadata and analysis jobs the computation triggers to their schedule. Calls on one node
+  take batches in turn with each other and that node's job; calls on different nodes can compute the same entity at
+  once, which can count a failure for it or make a later batch compute it again. Stops after the drain's time limit,
+  with `complete` false while entities still await. Fails with a 503 when Metabase is in read-only mode or a
+  `MB_DEPENDENCY_BACKFILL_BATCH_SIZE` that isn't positive disables the job."
+  [_route-params _query-params _body _request]
+  (api/check-superuser)
+  ;; while only the default worktree exists a request works in every worktree, so a worktree created mid-drain would
+  ;; join it
+  (mdb/with-worktree-scope (or (mdb/worktree-id) mdb/default-worktree-id)
+    (deps.findings/drain-dependencies!)
+    (backfill-status)))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/dependencies` routes."
