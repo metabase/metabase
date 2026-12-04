@@ -1257,7 +1257,7 @@
                 (post :crowberto 400 {:database_id db-id :remove ["nope"]}))))
        (testing "400 for a query parameter other than dry_run=true or dry_run=false, such as a misspelled dry_run"
          (doseq [query [[:dry_run "yes"] [:dry_run ""] [:dry-run "true"] [:dryRun "true"] [:DRY_RUN "true"]
-                        [:other "1"] [:dry_run "true" :other "1"]]]
+                        [:other "1"] [:dry_run "true" :other "1"] [:limit "1"] [:offset "0"]]]
            (is (= "This endpoint takes one query parameter, dry_run, set to true or false. Nothing was changed."
                   (apply mt/user-http-request :crowberto :post 400 url {:database_id db-id :add ["public"]} query))
                (pr-str query))))
@@ -1346,32 +1346,37 @@
    (fn [ws-id db-id calls]
      (let [url  (str "ee/workspace-manager/" ws-id "/schemas")
            wsd  (t2/select-one :model/WorkspaceDatabase :workspace_id ws-id)
-           post (fn [status body & query] (apply mt/user-http-request :crowberto :post status url body query))]
+           post (fn [status body query] (apply mt/user-http-request :crowberto :post status url body query))
+           dry  [:dry_run "true"]]
        (mt/with-temp [:model/Table _ {:db_id db-id :schema "raw" :active true}]
          (mt/with-dynamic-fn-redefs [provisioning/do-with-workspace-database-lock-or-busy
                                      (fn [& _] (throw (ex-info "a dry run took the lock" {})))]
            (testing "a dry run answers with the workspace as the change would leave it, and changes nothing"
              (is (=? {:id        ws-id
                       :databases [{:database_id db-id :input_schemas ["raw"]}]}
-                     (post 200 {:database_id db-id :add ["raw"] :remove ["public"]} :dry_run "true")))
+                     (post 200 {:database_id db-id :add ["raw"] :remove ["public"]} dry)))
              (is (= [] @calls) "no warehouse call")
              (is (= ["public"] (input-schemas-of ws-id)) "the row is unchanged"))
            (testing "a dry run refuses as the real request does"
              (is (= "A workspace database must keep at least one input schema"
-                    (post 400 {:database_id db-id :remove ["public"]} :dry_run "true")))
+                    (post 400 {:database_id db-id :remove ["public"]} dry)))
              (is (re-find #"^Schemas the workspace does not read"
-                          (post 400 {:database_id db-id :remove ["nope"]} :dry_run "true")))
+                          (post 400 {:database_id db-id :remove ["nope"]} dry)))
              (mt/with-temp-vals-in-db :model/Database db-id {:settings {:database-enable-workspaces false}}
                (is (= "Workspaces are not enabled for this database"
-                      (post 400 {:database_id db-id :add ["raw"]} :dry_run "true"))))
-             (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status :provisioning})
-             (is (=? {:error-code "workspace_busy"}
-                     (post 409 {:database_id db-id :add ["raw"]} :dry_run "true")))
+                      (post 400 {:database_id db-id :add ["raw"]} dry))))
+             (is (= "Database not found in this workspace"
+                    (post 404 {:database_id (mt/id) :add ["raw"]} dry)))
+             (doseq [[status error-code] [[:provisioning "workspace_busy"]
+                                          [:unprovisioned "workspace_database_not_provisioned"]]]
+               (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status status})
+               (is (=? {:error-code error-code}
+                       (post 409 {:database_id db-id :add ["raw"]} dry))))
              (t2/update! :model/WorkspaceDatabase :id (:id wsd) {:status :provisioned})
              (is (= [] @calls))
              (is (= ["public"] (input-schemas-of ws-id)))))
          (testing "dry_run=false makes the change"
            (is (=? {:databases [{:input_schemas ["public" "raw"]}]}
-                   (post 200 {:database_id db-id :add ["raw"]} :dry_run "false")))
+                   (post 200 {:database_id db-id :add ["raw"]} [:dry_run "false"])))
            (is (= [[:grant ["raw"]]] @calls))
            (is (= ["public" "raw"] (input-schemas-of ws-id)))))))))

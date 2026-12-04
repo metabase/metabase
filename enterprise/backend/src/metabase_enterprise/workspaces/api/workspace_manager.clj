@@ -15,6 +15,7 @@
    [metabase.api.macros.scope :as scope]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.request.core :as request]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
@@ -187,9 +188,9 @@
   The request takes one query parameter, `dry_run`, and its body no key but `database_id`, `add` and `remove`.
   `dry_run=true` makes every check below that needs no warehouse, changes nothing, and answers with the workspace as
   the change would leave it, or with the refusal. Only the real request gives the refusals of the warehouse call: the
-  400 of a driver that cannot remove input schemas, the ClickHouse 409 `workspace_schema_in_use`, the 409 for a lock
-  and the 412. A dry run takes no lock either, so it never gives the 409 for another change of this database. A dry
-  run that answers 200 does not promise that the change succeeds. `dry_run=false`, or no query parameter, is the
+  400 of a driver that cannot remove input schemas, the ClickHouse 409 `workspace_schema_in_use`, the plain-text 409
+  for a warehouse lock and the 412. A dry run takes no lock either, so it never gives the 409 for another change of
+  this database. A dry run that answers 200 does not promise that the change succeeds. `dry_run=false`, or no query parameter, is the
   change.
 
   Refusals:
@@ -251,15 +252,18 @@
    params :- ChangeWorkspaceSchemasParams
    request]
   (api/write-check :model/Workspace id)
-  ;; from the raw request: decoding drops undeclared keys, and a request that misspells dry_run or a list must change
-  ;; nothing
+  ;; from the raw request: decoding drops undeclared keys, and the paging middleware takes `limit` and `offset` out of
+  ;; it. A request that misspells dry_run or a list must change nothing.
   (let [query-params (:query-params request)
         dry-run      (get query-params "dry_run")]
-    (api/check-400 (and (empty? (dissoc query-params "dry_run"))
+    (api/check-400 (and (not (request/paged?))
+                        (empty? (dissoc query-params "dry_run"))
                         (contains? #{nil "true" "false"} dry-run))
                    "This endpoint takes one query parameter, dry_run, set to true or false. Nothing was changed.")
     (api/check-no-dropped-entries (:body request) params)
-    (present-workspace (ws/change-workspace-schemas! id params {:dry-run? (= "true" dry-run)}))))
+    (present-workspace (if (= "true" dry-run)
+                         (ws/dry-run-change-workspace-schemas id params)
+                         (ws/change-workspace-schemas! id params)))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete a Workspace: tear down each database's warehouse isolation (blocking),

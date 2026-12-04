@@ -52,7 +52,7 @@ info:
     version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
     for a body that is not valid JSON.
     Version 3 is what a server with #88664 implements: the items of this contract tagged `master` or `hardening`,
-    and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
+    except `dry_run` (#88738), and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
     `input_schemas` on create (a 400) and no `config_revision`. The `dry_run` of changeWorkspaceSchemas (#88738)
     ships in 1.67.0; a 1.66 server, also version 3, answers every `dry_run` with a 400 that changes nothing. #86790
     sets the header.
@@ -670,8 +670,8 @@ paths:
             `true`: make every check of this route that needs no warehouse, change nothing (no lock, no warehouse
             statement, no row write), and answer with the workspace as the change would leave it, or with the
             refusal. Only the real request gives the refusals of the warehouse call: the 400 of a driver that cannot
-            remove input schemas, the ClickHouse 409 `workspace_schema_in_use`, the plain-text 409 for a lock and the
-            412. A dry run takes no lock, so it never gives the 409 `workspace_busy` for another schema change of the
+            remove input schemas, the ClickHouse 409 `workspace_schema_in_use`, the plain-text 409 for a warehouse
+            lock and the 412. A dry run takes no lock, so it never gives the 409 `workspace_busy` for another schema change of the
             database. A dry run that answers 200 does not promise that the change succeeds. `false`, or no
             parameter: the change. Any other value is a 400. A server before 1.67.0 has no dry run and answers every
             `dry_run` with a 400 that changes nothing.

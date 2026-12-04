@@ -668,7 +668,7 @@
        (fn [{:keys [db-id]}]
          (let [calls (atom [])]
            (with-redefs [provisioning/dispatching-provisioner (recording-provisioner calls {})]
-             (let [e (try (ws/change-workspace-schemas! Integer/MAX_VALUE {:database_id db-id :add ["raw"]} {})
+             (let [e (try (ws/change-workspace-schemas! Integer/MAX_VALUE {:database_id db-id :add ["raw"]})
                           nil
                           (catch clojure.lang.ExceptionInfo e e))]
                (is (= "Workspace not found" (ex-message e)))
