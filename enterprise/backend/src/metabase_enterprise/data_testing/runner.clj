@@ -14,6 +14,7 @@
 
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output
       → user (app-db)           : refuse a user whose connection to the database is impersonated
+      → write login (app-db)    : refuse a subject that modifies tables on a database with no writable connection
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
@@ -376,9 +377,9 @@
 (mu/defn- check-own-write-connection
   "Refuse a test of a subject that modifies tables unless `database` has a writable connection.
 
-  A data test runs on the database's default connection. What modifies tables for real runs on the writable
-  connection, and falls back to the default one when none is configured: the login the test runs on is then one that
-  can write to the real tables. A workspace instance is not refused: it modifies no table outside a data test."
+  A data test runs on the database's default connection. An action runs on the writable connection, and falls back
+  to the default one when none is configured: the login the test runs on is then one that can write to the real
+  tables. A workspace instance is not refused: it runs no action."
   [database :- ::lib.schema.metadata/database]
   (when-not (or (workspaces/workspace-mode?)
                 (seq (driver.conn/details-for-exact-type database :write-data)))
@@ -396,10 +397,11 @@
 
   Throws the run's typed refusals — an archived subject, parameter values that the subject does not take, a `now` on
   SQL written by hand, a current user whose connection to the database is impersonated, an untestable subject or
-  driver, a subject that modifies tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL that will not parse, SQL that holds a
-  statement the parser keeps as text, SQL that names one table under two catalogs, a table reference that cannot be
-  replaced in the SQL's text, a test the validator rejects — so a caller that only wants the answer to \"could this
-  run?\" gets it by asking for the plan and discarding it. Throws a 403 when no current user is bound."
+  driver, a subject that modifies tables on a database with no writable connection, SQL that holds a comment form
+  the database reads differently, SQL that will not parse, SQL that holds a statement the parser keeps as text, SQL
+  that names one table under two catalogs, a table reference that cannot be replaced in the SQL's text, a test the
+  validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan
+  and discarding it. Throws a 403 when no current user is bound."
   [subject-type                                 :- ::data-testing.subject/subject-type
    subject                                      :- ::data-testing.subject/subject
    {:keys [inputs expectations] :as definition} :- ::definition
