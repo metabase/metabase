@@ -7,16 +7,6 @@ name: Bundle Size
 
 on:
   workflow_call:
-    inputs:
-      gate-verdict:
-        type: string
-        default: ''
-      gate-matched:
-        type: string
-        default: '[]'
-      gate-diff-base:
-        type: string
-        default: ''
 
 concurrency:
   group: bundle-size-${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
@@ -24,7 +14,6 @@ concurrency:
 
 jobs:
   gate:
-    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: frontend_sources
@@ -34,11 +23,8 @@ jobs:
     needs: gate
     # There is no base uberjar to compare against outside a pull request.
     if: >-
-      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
-      && github.event_name == 'pull_request'
-      && (inputs.gate-verdict == 'force-run'
-      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'frontend_sources'))
-      || (inputs.gate-verdict == '' && contains(fromJSON(needs.gate.outputs.matched || '[]'), 'frontend_sources'))) }}
+      ${{ github.event_name == 'pull_request'
+      && contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
     continue-on-error: true
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20

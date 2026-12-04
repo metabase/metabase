@@ -41,11 +41,6 @@ on:
         value: >-
           ${{ (jobs.should-run.outputs.verdict == 'force-run' && jobs.should-run.outputs.filters)
           || jobs.should-run.outputs.matched || '[]' }}
-      all-matched:
-        description: >-
-          Every filter in .github/file-paths.yaml the diff touched, as a JSON array.
-          Empty when the paths filter did not run (e.g. force-run, force-skip, stack-skip).
-        value: ${{ jobs.should-run.outputs.all-matched || '[]' }}
       force-run:
         description: Whether the suite should run in full, ignoring the diff.
         value: ${{ jobs.should-run.outputs.verdict == 'force-run' }}
@@ -63,14 +58,13 @@ jobs:
   should-run:
     name: Decide whether to run
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       verdict: ${{ steps.decide.outputs.verdict }}
       filters: ${{ steps.decide.outputs.filters }}
       diff-base: ${{ steps.diff-base.outputs.sha }}
       matched: ${{ steps.match.outputs.matched }}
       any: ${{ steps.match.outputs.any }}
-      all-matched: ${{ steps.changes.outputs.changes }}
     steps:
       - name: Decide
         id: decide

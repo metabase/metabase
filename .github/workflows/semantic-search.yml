@@ -2,16 +2,6 @@ name: Semantic Search Tests
 
 on:
   workflow_call:
-    inputs:
-      gate-verdict:
-        type: string
-        default: ''
-      gate-matched:
-        type: string
-        default: '[]'
-      gate-diff-base:
-        type: string
-        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-semantic-search
@@ -31,17 +21,13 @@ jobs:
   # A CI run is a smoke run -- Postgres Latest alone, to keep PRs cheap -- unless the whole suite is
   # forced to run (master, release branches, `ci:run-all`).
   gate:
-    if: ${{ inputs.gate-verdict == '' }}
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: backend_all
 
   semantic-search-tests-h2:
     needs: gate
-    if: >-
-      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
-      && (inputs.gate-verdict == 'force-run'
-      || (inputs.gate-verdict == '' && needs.gate.outputs.force-run == 'true')) }}
+    if: ${{ needs.gate.outputs.force-run == 'true' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
@@ -86,10 +72,7 @@ jobs:
 
   semantic-search-tests-mariadb:
     needs: gate
-    if: >-
-      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
-      && (inputs.gate-verdict == 'force-run'
-      || (inputs.gate-verdict == '' && needs.gate.outputs.force-run == 'true')) }}
+    if: ${{ needs.gate.outputs.force-run == 'true' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
@@ -155,10 +138,7 @@ jobs:
 
   semantic-search-tests-mysql:
     needs: gate
-    if: >-
-      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
-      && (inputs.gate-verdict == 'force-run'
-      || (inputs.gate-verdict == '' && needs.gate.outputs.force-run == 'true')) }}
+    if: ${{ needs.gate.outputs.force-run == 'true' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
@@ -231,11 +211,7 @@ jobs:
 
   semantic-search-tests-postgres:
     needs: gate
-    if: >-
-      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
-      && (inputs.gate-verdict == 'force-run'
-      || (inputs.gate-verdict == 'defer' && contains(fromJSON(inputs.gate-matched), 'backend_all'))
-      || (inputs.gate-verdict == '' && needs.gate.outputs.run == 'true')) }}
+    if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
@@ -251,7 +227,7 @@ jobs:
             postgres-image: postgres:latest
             pgvector-image: pgvector/pgvector:pg17
         exclude: >-
-          ${{ !(inputs.gate-verdict == 'force-run' || (inputs.gate-verdict == '' && needs.gate.outputs.force-run == 'true'))
+          ${{ needs.gate.outputs.force-run != 'true'
           && fromJSON('[{"version":{"name":"Postgres 14.x with pgvector pg17"}}]')
           || fromJSON('[]') }}
         job:
@@ -307,10 +283,7 @@ jobs:
   # appdb-pgvector-mode round trip (and the URL-independent unit tests) run for real.
   semantic-search-tests-appdb-mode:
     needs: gate
-    if: >-
-      ${{ !cancelled() && needs.gate.result != 'failure' && needs.gate.result != 'cancelled'
-      && (inputs.gate-verdict == 'force-run'
-      || (inputs.gate-verdict == '' && needs.gate.outputs.force-run == 'true')) }}
+    if: ${{ needs.gate.outputs.force-run == 'true' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:

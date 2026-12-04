@@ -26,7 +26,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: build_embedding_sdk_package build_uberjar e2e_all backend_all frontend_sources
+      filters: build_embedding_sdk_package build_uberjar e2e_all
 
   # The plan only ever narrows a PR's suites; every other run skips this and they run in full. A
   # planner failure does the same, so it must not fail the run either.
@@ -92,14 +92,9 @@ jobs:
       digest: ${{ needs.containerize.outputs.digest-ee }}
 
   bundle-size:
-    needs: [gate, uberjar]
-    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.uberjar.result == 'success' }}
+    needs: uberjar
     uses: ./.github/workflows/bundle-size.yml
     secrets: inherit
-    with:
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   # Compile CLJS in parallel with the uberjar and pass it to each e2e group.
   # The compile is doesn't depend on MB_EDITION
@@ -128,14 +123,11 @@ jobs:
           overwrite: true
 
   # Built once and downloaded by every backend job that renders charts (backend and app-db suites).
-  # Only needed when backend tests run or frontend sources (which may feed static-viz) changed.
   static-viz:
     needs: gate
     if: >-
       ${{ needs.gate.outputs.verdict != 'force-skip'
-      && needs.gate.outputs.verdict != 'stack-skip'
-      && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
-      || contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources')) }}
+      && needs.gate.outputs.verdict != 'stack-skip' }}
     uses: ./.github/workflows/static-viz.yml
 
   # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
@@ -150,10 +142,6 @@ jobs:
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/backend.yml
     secrets: inherit
-    with:
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   # These suites gate themselves; the only thing decided here is whether to call them at all.
   semantic-search-tests:
@@ -161,10 +149,6 @@ jobs:
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/semantic-search.yml
     secrets: inherit
-    with:
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   app-db-tests:
     needs: [gate, static-viz]
@@ -177,20 +161,12 @@ jobs:
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/app-db.yml
     secrets: inherit
-    with:
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   driver-tests:
     needs: gate
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/drivers.yml
     secrets: inherit
-    with:
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   frontend-tests:
     needs: [gate, create-test-plan]
@@ -203,9 +179,6 @@ jobs:
     with:
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   loki-tests:
     needs: [gate, create-test-plan]
@@ -217,9 +190,6 @@ jobs:
     with:
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   e2e-tests:
     needs: [gate, uberjar, e2e-cljs, create-test-plan]
@@ -242,9 +212,6 @@ jobs:
     with:
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   embedding-sdk-package:
     needs: gate
@@ -267,17 +234,9 @@ jobs:
       needs.embedding-sdk-package.result != 'cancelled'
     uses: ./.github/workflows/embedding-sdk.yml
     secrets: inherit
-    with:
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
 
   build-scripts-tests:
     needs: gate
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/build-scripts.yml
     secrets: inherit
-    with:
-      gate-verdict: ${{ needs.gate.outputs.verdict }}
-      gate-matched: ${{ needs.gate.outputs.all-matched }}
-      gate-diff-base: ${{ needs.gate.outputs.diff-base }}
