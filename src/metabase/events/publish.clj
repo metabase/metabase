@@ -82,13 +82,17 @@
 
 (mu/defn parts-update-event :- ::events.schema/lifecycle
   "The [[update-event]] of the rows of `stored` that `rows` change, with a touch (see [[touch-event]]) of each of
-  `touched-ids`, owners in `stored` whose parts the write changed, that `rows` leave unchanged, so that one event covers
+  `touched-ids`, owners in `stored` whose parts the write changed, that `rows` change in no column but their update time, so that one event covers
   the columns and the parts of each owner."
   [stored      :- [:map-of [:or :int :string] :map]
    rows        :- [:sequential [:map [:id [:or :int :string]]]]
    touched-ids :- [:maybe [:sequential [:or :int :string]]]
    opts        :- [:maybe :map]]
-  (let [event   (update-event stored rows opts)
-        updated (into #{} (map (comp :id :object)) (:changes event))
-        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)]
-    (update event :changes into (:changes (touch-event touched (dissoc opts :objects))))))
+  (let [event        (update-event stored rows opts)
+        touched-id?  (set touched-ids)
+        column-change? (fn [{:keys [previous-object object]}]
+                         (not= (dissoc previous-object :updated_at) (dissoc object :updated_at)))
+        changes      (filterv #(or (column-change? %) (not (touched-id? (:id (:object %))))) (:changes event))
+        updated      (into #{} (map (comp :id :object)) changes)
+        touched      (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)]
+    (assoc event :changes (into changes (:changes (touch-event touched (dissoc opts :objects)))))))
