@@ -359,6 +359,69 @@
                                          :semantic_type nil}]
                                  :rows [["2014-04-01T08:30:00.0000"]]})))))
 
+(defn- scalar-style [results]
+  (-> (body/render :scalar nil pacific-tz nil nil results)
+      :content
+      second
+      :style))
+
+(def ^:private segment-color "#84BB4C")
+
+(defn- scalar-results
+  ([segments] (scalar-results segments 42))
+  ([segments value]
+   {:cols         [{:name "count" :display_name "Count" :base_type :type/Integer}
+                   {:name "target" :display_name "Target" :base_type :type/Integer}]
+    :rows         [[value 80]]
+    :viz-settings {:scalar.segments segments}}))
+
+(deftest ^:parallel scalar-segment-color-test
+  (testing "the value takes the color of the first segment whose range contains it"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) segment-color)
+      [{:min 0 :max 100 :color segment-color}]
+      [{:min 0 :max 10 :color "#FF0000"} {:min 10 :max 100 :color segment-color}]
+      [{:min 40 :color segment-color}]
+      [{:max 50 :color segment-color}]
+      [{:min nil :max 50 :color segment-color}]))
+  (testing "a bound naming another column of the same result resolves to that column's value"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) segment-color)
+      [{:min 0 :max "target" :color segment-color}]
+      [{:min "count" :max "target" :color segment-color}])
+    (is (not (str/includes? (scalar-style (scalar-results [{:min "target" :color segment-color}])) segment-color))))
+  (testing "no matching segment falls back to the default color"
+    (are [segments] (not (str/includes? (scalar-style (scalar-results segments)) segment-color))
+      nil
+      []
+      [{:min 0 :max 10 :color segment-color}]
+      [{:min 50 :color segment-color}]
+      [{:min nil :max nil :color segment-color}]))
+  (testing "a matching segment without a color gets the same fallback as in the app"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) style/color-text-secondary)
+      [{:min 0 :max 100}]
+      [{:min 0 :max 100 :color nil}]
+      [{:min 0 :max 100} {:min 0 :max 100 :color segment-color}]))
+  (testing "a numeric string is colored by its number, like in the app"
+    (is (str/includes? (scalar-style (scalar-results [{:min 0 :max 100 :color segment-color}] "42")) segment-color))
+    (is (not (str/includes? (scalar-style (scalar-results [{:min 0 :max 10 :color segment-color}] "42")) segment-color))))
+  (testing "a non-numeric value is never colored (#82820)"
+    (are [value] (not (str/includes? (scalar-style (scalar-results [{:min 0 :color segment-color}] value)) segment-color))
+      "foo"
+      "42%"
+      ""
+      nil))
+  (testing "a bound that can't resolve counts as unset, leaving the range open-ended on that side"
+    (are [segments] (str/includes? (scalar-style (scalar-results segments)) segment-color)
+      [{:min 0 :max "nope" :color segment-color}]
+      [{:min 0 :max {:id 1 :type "card" :column "count"} :color segment-color}])
+    (is (str/includes? (scalar-style (assoc (scalar-results [{:min 0 :max "target" :color segment-color}])
+                                            :rows [[42 nil]]))
+                       segment-color)))
+  (testing "a segment left with no bounds colors nothing"
+    (are [results] (not (str/includes? (scalar-style results) segment-color))
+      (scalar-results [{:min "nope" :color segment-color}])
+      (scalar-results [{:min "count" :color segment-color}] nil)
+      (assoc (scalar-results [{:min "count" :color segment-color}]) :rows []))))
+
 (deftest ^:parallel scalar-test-5
   (testing "Includes raw text"
     (testing "for scalars"
@@ -584,11 +647,11 @@
                              :display_name "DIMENSION"}],
                            :columnValuesMapping
                            {:COLUMN_1
-                            [{:sourceId "card:abc", :originalName "count", :name "COLUMN_1"}
-                             {:sourceId "card:def", :originalName "count", :name "COLUMN_2"}
-                             {:sourceId "card:ghi", :originalName "count", :name "COLUMN_3"}],
+                            [{:sourceId "card:192", :originalName "count", :name "COLUMN_1"}
+                             {:sourceId "card:191", :originalName "count", :name "COLUMN_2"}
+                             {:sourceId "card:190", :originalName "count", :name "COLUMN_3"}],
                             :DIMENSION
-                            ["$_card:abc_name" "$_card:def_name" "$_card:ghi_name"]},
+                            ["$_card:192_name" "$_card:191_name" "$_card:190_name"]},
                            :settings
                            {:card.title "My new visualization",
                             :funnel.metric "COLUMN_1",
@@ -637,6 +700,62 @@
                             (hik.s/class "pulse-body")
                             doc)]
             (is (not (render-error? pulse-body)))))))))
+
+(deftest render-gauge-with-dynamic-goals-test
+  (testing "Static-viz Gauge resolves a bound naming another column of the same query and fills a legacy colorless
+            segment with a default color instead of failing"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Card {card-id :id} {:display                :gauge
+                                                :dataset_query          (mt/mbql-query venues
+                                                                          {:aggregation [[:count] [:sum $price]]})
+                                                :visualization_settings {:gauge.segments
+                                                                         [{:min 0 :max "sum" :color "#84BB4C"}
+                                                                          {:min 0 :max "count"}]}}]
+        (let [doc        (render.tu/render-card-as-hickory! card-id)
+              pulse-body (hik.s/select (hik.s/class "pulse-body") doc)
+              arc-paths  (hik.s/select (hik.s/descendant (hik.s/class "visx-pie-arcs-group") (hik.s/tag :path))
+                                       doc)
+              arc-fills  (->> arc-paths
+                              (map (comp :fill :attrs))
+                              ;; the first arc is the full-range background arc
+                              rest)]
+          (is (not (render-error? pulse-body)))
+          (is (= 2 (count arc-fills)))
+          (is (some #{"#84BB4C"} arc-fills))
+          (is (every? #(re-matches #"#[0-9A-Fa-f]{6}" %) arc-fills)
+              "the colorless segment gets a resolved hex fill"))))))
+
+(deftest render-scalar-with-self-column-segment-test
+  (testing "Static-viz Scalar colors its value by a segment whose bound names another column of the same query"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Card {card-id :id} {:display                :scalar
+                                                :dataset_query          (mt/mbql-query venues
+                                                                          {:aggregation [[:count] [:sum $price]]})
+                                                :visualization_settings {:scalar.field    "count"
+                                                                         :scalar.segments [{:min 0 :max "sum" :color "#84BB4C"}]}}]
+        (let [doc        (render.tu/render-card-as-hickory! card-id)
+              pulse-body (hik.s/select (hik.s/class "pulse-body") doc)
+              colored    (hik.s/select (hik.s/attr :style #(str/includes? % "#84BB4C")) doc)]
+          (is (not (render-error? pulse-body)))
+          (is (= ["100"] (mapcat :content colored))))))))
+
+(deftest render-scalar-with-referenced-segment-test
+  (testing "Static-viz Scalar colors its value by a segment whose bound is another card's value"
+    ;; venues count is 100, checkins count is 1000: the value is below the goal, so only the `:max` segment may match
+    (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}
+                   :model/Card card          {:display                :scalar
+                                              :dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                              :visualization_settings {:scalar.segments
+                                                                       [{:min   {:id goal-id :type "card" :column "count"}
+                                                                         :color "#FF0000"}
+                                                                        {:max   {:id goal-id :type "card" :column "count"}
+                                                                         :color "#84BB4C"}]}}]
+      (let [{:keys [result goal-values]} (notification.execute/execute-card (mt/user->id :crowberto) (:id card))
+            content (html (:content (channel.render/render-pulse-card :inline "UTC" card nil result
+                                                                      {:channel.render/goal-values goal-values})))]
+        (is (= 1000 (get-in goal-values ["card" (str goal-id) :data :rows 0 0])))
+        (is (str/includes? content "#84BB4C"))
+        (is (not (str/includes? content "#FF0000")))))))
 
 (def ^:private funnel-rows
   [["cart" 1500]
@@ -1528,6 +1647,45 @@
                            "background-color")))
       (testing "no conditional formatting means no cell background colors"
         (is (not (str/includes? (render-with nil) "background-color")))))))
+
+(deftest render-pivot-empty-cell-conditional-formatting-test
+  (testing "is-null rule colors pivot cells without data (#41708)"
+    (let [settings {:pivot_table.column_split pivot-test-split
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     (update pivot-test-data :rows pop)
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
+
+(deftest render-pivot-null-column-header-conditional-formatting-test
+  (testing "is-null rule leaves null numeric column headers uncolored (#41708)"
+    (let [settings {:pivot_table.column_split {:rows ["R"] :columns ["C1" "C2"] :values ["m"]}
+                    :pivot.show_row_totals    false
+                    :pivot.show_column_totals false
+                    :table.column_formatting  [{:type     "single"
+                                                :columns  ["m"]
+                                                :color    "#ff0000"
+                                                :operator "is-null"
+                                                :value    ""}]}
+          data     {:cols                 [{:name "R" :display_name "R" :base_type :type/Text}
+                                           {:name "C1" :display_name "C1" :base_type :type/Integer}
+                                           {:name "C2" :display_name "C2" :base_type :type/Integer}
+                                           {:name "pivot-grouping" :display_name "pivot-grouping" :base_type :type/Integer}
+                                           {:name "m" :display_name "m" :base_type :type/Integer}]
+                    :rows                 [["a" 1 nil 0 10] ["a" 1 5 0 20] ["b" 1 5 0 30]]
+                    :format-rows?         true
+                    :pivot-export-options {:pivot-rows [0] :pivot-cols [1 2] :pivot-measures [3]}}
+          h        (html (:content (body/render :pivot :inline "UTC"
+                                                {:display :pivot :visualization_settings settings}
+                                                nil data)))]
+      (is (= 1 (count (re-seq #"background-color" h)))))))
 
 (deftest render-pivot-multi-measure-conditional-formatting-test
   (testing "with multiple measures, conditional formatting maps to the correct measure column"

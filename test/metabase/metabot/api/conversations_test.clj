@@ -732,6 +732,25 @@
                                             :collection_id coll-id}})
           (is (zero? (t2/count :model/Card :metabot_conversation_id convo-id))))))))
 
+(deftest record-saved-entity-goal-reference-test
+  (testing "a goal reading a missing card is refused and no card is created"
+    (let [user-id (mt/user->id :crowberto)]
+      (mt/with-model-cleanup [:model/Card]
+        (mt/with-temp [:model/MetabotConversation {convo-id :id} {:user_id user-id}
+                       :model/MetabotMessage _ {:conversation_id convo-id :user_id user-id :role "user"}]
+          (mt/user-http-request :crowberto :post 404
+                                (str "metabot/conversations/" convo-id "/saved-entity")
+                                {:chart_id "chart-1"
+                                 :card     {:name                   "x"
+                                            :dataset_query          (venues-query)
+                                            :display                "gauge"
+                                            :visualization_settings {:gauge.segments [{:min   {:id     Integer/MAX_VALUE
+                                                                                               :type   "card"
+                                                                                               :column "count"}
+                                                                                       :max   100
+                                                                                       :color "red"}]}}})
+          (is (zero? (t2/count :model/Card :metabot_conversation_id convo-id))))))))
+
 (deftest record-saved-entity-permissions-test
   (let [user-id (mt/user->id :crowberto)
         body    {:chart_id "chart-1"
@@ -771,3 +790,31 @@
             (is (= :mbql/query (:lib/type stored)))
             (is (not (contains? stored :qp/source-card-id)))
             (is (not (contains? (first (:stages stored)) :qp/stage-had-source-card)))))))))
+
+(deftest fork-conversation-copies-prompt-fingerprint-test
+  (testing "a fork copies the prompt fingerprint of each assistant row it clones"
+    (let [user-id     (mt/user->id :rasta)
+          a1          (str (random-uuid))
+          fingerprint {:prompt_template          "internal.selmer"
+                       :prompt_template_hash     (apply str (repeat 64 "a"))
+                       :custom_instructions_hash (apply str (repeat 64 "b"))
+                       :tools_hash               (apply str (repeat 64 "c"))}]
+      (mt/with-temp [:model/MetabotConversation {convo-id :id} {:user_id user-id :title "Original chat"}
+                     :model/MetabotMessage _u1 {:conversation_id convo-id :user_id user-id :role "user"
+                                                :external_id (str (random-uuid)) :data [{:type "text" :text "hi"}]
+                                                :created_at (seconds-ago 60)}
+                     :model/MetabotMessage _a1 (merge {:conversation_id convo-id :user_id user-id :role "assistant"
+                                                       :external_id a1 :finished true :total_tokens 100
+                                                       :data [{:type "text" :text "hello"}]
+                                                       :created_at (seconds-ago 50)}
+                                                      fingerprint)]
+        (let [new-id (:conversation_id (mt/user-http-request :rasta :post 200
+                                                             (str "metabot/conversations/" convo-id "/fork")
+                                                             {:message_id a1}))]
+          (try
+            (let [[user assistant] (metabot.persistence/live-messages new-id)]
+              (is (= fingerprint (select-keys assistant (keys fingerprint))))
+              (is (every? nil? (vals (select-keys user (keys fingerprint))))))
+            (finally
+              (t2/delete! :model/MetabotMessage :conversation_id new-id)
+              (t2/delete! :model/MetabotConversation :id new-id))))))))

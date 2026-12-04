@@ -30,7 +30,8 @@
 (task/defjob DataComplexityScoreTrimmer
   "Delete old Data Complexity Score snapshots"
   {:saved-class "metabase_enterprise.data_complexity_score.task.complexity_score_trimmer.DataComplexityScoreTrimmer"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (trim-old-complexity-score-data!))
 

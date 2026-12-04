@@ -25,6 +25,7 @@
   what text each audience actually receives."
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
    [malli.error :as me]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -68,6 +69,14 @@
                     [:code         :keyword]
                     [:user-message {:optional true} :string]
                     [:data         {:optional true} :map]]]])
+
+(def error-classes
+  "The `:class` of each branch of [[::tool-error]], in order."
+  (mapv first (mc/children (mr/resolve-schema ::tool-error))))
+
+(mr/def ::error-class
+  "The class of a [[::tool-error]], as a keyword."
+  (into [:enum] error-classes))
 
 (mr/def ::recoverable
   "The recoverable branch of [[::tool-error]], on its own. Referenced where only a recoverable error

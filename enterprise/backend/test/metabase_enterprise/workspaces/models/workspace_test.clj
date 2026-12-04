@@ -141,7 +141,7 @@
         (testing "and the column persists as a string in the database"
           (is (= "provisioned"
                  (:status (t2/query-one {:select [:status]
-                                         :from   [:workspace_database]
+                                         :from   [(t2/table-name :model/WorkspaceDatabase)]
                                          :where  [:= :workspace_id (:id created)]})))))))))
 
 (deftest status-can-be-updated-test
@@ -199,7 +199,7 @@
             {:name "WS" :databases [{:database_id db2-id :input_schemas ["public"]}]}))))))
 
 (deftest update-rejects-changing-initialized-input-test
-  (testing "update-workspace! refuses to change :input_schemasof an :provisioned row"
+  (testing "update-workspace! refuses to change :input_schemas of a :provisioned row (a schema change goes through change-workspace-schemas!)"
     (mt/with-temp [:model/Workspace {ws-id :id} {:name "WS"}
                    :model/WorkspaceDatabase _
                    {:workspace_id     ws-id

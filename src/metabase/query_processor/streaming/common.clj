@@ -22,14 +22,24 @@
 
 (set! *warn-on-reflection* true)
 
-(defn export-filename-timestamp
-  "Generates the current timestamp as a string to use in export filenames."
+(defn- export-filename-now
+  "The current time in the report timezone."
   []
   (let [timezone (or (driver/report-timezone)
                      (qp.timezone/system-timezone-id)
-                     "UTC")
-        zone-id (t/zone-id timezone)]
-    (u.date/format (t/zoned-date-time (t/instant) zone-id))))
+                     "UTC")]
+    (t/zoned-date-time (t/instant) (t/zone-id timezone))))
+
+(defn export-filename-timestamp
+  "Generates the current timestamp as a string to use in export filenames."
+  []
+  (u.date/format (export-filename-now)))
+
+(defn portable-export-filename-timestamp
+  "Generates the current local time in the report timezone as a string, to the second and without colons, to use in
+  filenames that must be valid on every operating system."
+  []
+  (t/format "yyyy-MM-dd'T'HH-mm-ss" (export-filename-now)))
 
 (defn in-result-time-zone
   "Set the time zone of a temporal value `t` to result timezone without changing the actual moment in time. e.g.
@@ -180,43 +190,45 @@
   [m]
   (perf/update-keys m (fn [k] (some-> k name (str/replace #"_" "-") keyword))))
 
-(def col-type
-  "The dispatch function logic for format format-timestring.
-  Find the highest type of the object."
-  (some-fn :semantic_type :effective_type :base_type))
+(defn data-type
+  "The data type of a column: its effective type, else its base type."
+  [col]
+  ((some-fn :effective_type :base_type) col))
 
-(defmulti global-type-settings
-  "Look up the global viz settings based on the type of the column. A multimethod is used because they match well
-  against type hierarchies."
+(defmulti ^:private data-type-settings
+  "Look up the global viz settings based on the data type of the column."
   {:arglists '([col viz-settings])}
-  (fn [col _viz-settings] (col-type col)))
+  (fn [col _viz-settings] (data-type col)))
 
-(defmethod global-type-settings :type/Temporal [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Temporal [_ {global-column-settings :qp/global-column-settings}]
   (:type/Temporal global-column-settings {}))
 
-(defmethod global-type-settings :type/Date [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Date [_ {global-column-settings :qp/global-column-settings}]
   (merge
    (:type/Temporal global-column-settings {})
    {:time_enabled nil}))
 
-(defmethod global-type-settings :type/Time [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Time [_ {global-column-settings :qp/global-column-settings}]
   (merge
    (:type/Temporal global-column-settings {:time_style "h:mm A"})
    {:date_style ""}))
 
-(defmethod global-type-settings :type/DateTime [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/DateTime [_ {global-column-settings :qp/global-column-settings}]
   (:type/Temporal global-column-settings {}))
 
-(defmethod global-type-settings :type/Number [_ {global-column-settings :qp/global-column-settings}]
+(defmethod data-type-settings :type/Number [_ {global-column-settings :qp/global-column-settings}]
   (:type/Number global-column-settings {}))
 
-(defmethod global-type-settings :type/Currency [_ {global-column-settings :qp/global-column-settings}]
-  (merge
-   {:number_style "currency"}
-   (:type/Currency global-column-settings)))
-
-(defmethod global-type-settings :default [_ _viz-settings]
+(defmethod data-type-settings :default [_ _viz-settings]
   {})
+
+(defn global-type-settings
+  "Look up the global viz settings of a column: the currency ones for a currency column, else those of its data type."
+  [{:keys [semantic_type] :as col} {global-column-settings :qp/global-column-settings :as viz-settings}]
+  (if (isa? semantic_type :type/Currency)
+    (merge {:number_style "currency"}
+           (:type/Currency global-column-settings))
+    (data-type-settings col viz-settings)))
 
 (defn currency-settings?
   "Whether a column's viz `settings` indicate it should be formatted as currency.

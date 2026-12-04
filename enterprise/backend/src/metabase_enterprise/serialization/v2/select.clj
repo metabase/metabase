@@ -31,10 +31,9 @@
   "The columns the rows of `model` export in order of: its `entity_id`, which every app DB compares byte by byte so that
   entities sharing a name get the same file name suffixes on every instance, else its primary key."
   [model]
-  (let [spec (serialization/spec-of model)]
-    (if (some #{:entity_id} (concat (:copy spec) (keys (:transform spec))))
-      [:entity_id]
-      [(first (t2/primary-keys model))])))
+  (if (some #{:entity_id} (concat (serialization/copy-columns model) (keys (serialization/transforms model))))
+    [:entity_id]
+    [(first (t2/primary-keys model))]))
 
 (defmulti where
   "The honey SQL clause restricting the rows of `model` an export of `opts` takes, beyond the `:ids` it names: by
@@ -43,16 +42,17 @@
   (fn [model _opts] model))
 
 (defmethod where :default [model {:keys [collection-set]}]
-  (when (and (seq collection-set) (contains? (:transform (serialization/spec-of model)) :collection_id))
+  (when (and (seq collection-set) (contains? (serialization/transforms model) :collection_id))
     (in-collections collection-set)))
 
-(def ^:private not-in-exploration-document
+(defn- not-in-exploration-document
   "The clause leaving out the Cards an exploration Summary document materializes."
+  []
   [:or [:= :document_id nil]
-   [:in :document_id ^:allow-subquery {:select [:id] :from [:document] :where [:= :exploration_id nil]}]])
+   [:in :document_id ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Document)] :where [:= :exploration_id nil]}]])
 
 (defmethod where :model/Card [_ {:keys [collection-set]}]
-  [:and (when (seq collection-set) (in-collections collection-set)) not-in-exploration-document])
+  [:and (when (seq collection-set) (in-collections collection-set)) (not-in-exploration-document)])
 
 (defmethod where :model/CardTest [_ {:keys [card-ids]}]
   (when card-ids (in-ids :card_id card-ids)))
@@ -82,7 +82,7 @@
 (defn- of-fields-of-tables
   "The clause matching rows of the Fields of the Tables with `table-ids`."
   [table-ids]
-  [:in :field_id ^:allow-subquery {:select [:id] :from [:metabase_field] :where (in-ids :table_id table-ids)}])
+  [:in :field_id ^:allow-subquery {:select [:id] :from [(t2/table-name :model/Field)] :where (in-ids :table_id table-ids)}])
 
 (defmethod where :model/Table [_ {:keys [collection-set table-ids]}]
   (cond
@@ -115,7 +115,7 @@
 (defn- archived-column?
   "Whether the rows of `model` export an `archived` column."
   [model]
-  (boolean (some #{:archived} (:copy (serialization/spec-of model)))))
+  (boolean (some #{:archived} (serialization/copy-columns model))))
 
 (defn- where-clause
   "The honey SQL clause of the rows of `model` an export of `opts` takes (see [[select-rows]])."
@@ -128,7 +128,7 @@
 (defmethod where :model/SegmentTest [_ opts]
   ;; The tests of the Segments that an export with the same options takes. `:ids` names segment tests, not Segments.
   [:in :segment_id ^:allow-subquery {:select [:id]
-                                     :from   [:segment]
+                                     :from   [(t2/table-name :model/Segment)]
                                      :where  (where-clause :model/Segment (dissoc opts :ids))}])
 
 (defn select-rows

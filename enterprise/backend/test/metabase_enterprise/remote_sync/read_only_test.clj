@@ -1,7 +1,9 @@
 (ns metabase-enterprise.remote-sync.read-only-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -16,13 +18,31 @@
   (mt/with-premium-features #{:remote-sync}
     (testing "remote sync is off without a repository"
       (mt/with-temporary-setting-values [remote-sync-url nil]
-        (is (false? (remote-sync/read-only?)))))
+        (is (false? (remote-sync/current-worktree-read-only?)))))
     (testing "read-only instance syncs from the remote"
       (remote-sync.tu/with-remote-sync [url :read-only]
-        (is (true? (remote-sync/read-only?)))))
+        (is (true? (remote-sync/current-worktree-read-only?)))))
     (testing "read-write instance pushes to the remote"
       (remote-sync.tu/with-remote-sync [url :read-write]
-        (is (false? (remote-sync/read-only?)))))))
+        (is (false? (remote-sync/current-worktree-read-only?)))))
+    (testing "read-write instance with read-only synced branch keeps only main app read-only"
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temporary-setting-values [remote-sync-branch-read-only true]
+          (is (true? (remote-sync/current-worktree-read-only?)))
+          (is (true? (remote-sync/worktrees-enabled?)))
+          (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
+            (mdb/with-worktree-scope worktree-id
+              (is (false? (remote-sync/current-worktree-read-only?))))))))
+    (testing "read-only instance works in no worktree, whatever its synced branch"
+      (remote-sync.tu/with-remote-sync [url :read-only]
+        (doseq [branch-read-only? [false true]]
+          (mt/with-temporary-setting-values [remote-sync-branch-read-only branch-read-only?]
+            (is (false? (remote-sync/worktrees-enabled?)))))))
+    (testing "type other than read-write from environment variable reads as read-only"
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temp-env-var-value! [mb-remote-sync-type "production"]
+          (is (= :read-only (remote-sync.settings/remote-sync-type)))
+          (is (true? (remote-sync/current-worktree-read-only?))))))))
 
 (deftest can-write-test
   (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}

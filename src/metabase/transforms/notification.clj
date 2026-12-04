@@ -90,7 +90,8 @@
 (task/defjob SendTransformFailureDigest
   "Sends the daily transform failure digest."
   {:saved-class "metabase.transforms.notification.SendTransformFailureDigest"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (send-failure-digest!))
 

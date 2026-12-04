@@ -7,7 +7,6 @@
    [medley.core :as m]
    [metabase.api.macros :as api.macros]
    [metabase.api.open-api :as open-api]
-   [metabase.app-db.core :as mdb]
    [metabase.request.core :as request]
    [metabase.session.core :as session]
    [metabase.session.models.session :as models.session]
@@ -16,7 +15,6 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
-   [metabase.util.honey-sql-2 :as h2x]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -27,10 +25,10 @@
                               (f))))
 
 (defn- ago [amount unit]
-  (h2x/add-interval-honeysql-form (mdb/db-type) (h2x/current-datetime-honeysql-form (mdb/db-type)) (- amount) unit))
+  [:date-add [:current-timestamp] (- amount) unit])
 
 (defn- from-now [amount unit]
-  (h2x/add-interval-honeysql-form (mdb/db-type) (h2x/current-datetime-honeysql-form (mdb/db-type)) amount unit))
+  [:date-add [:current-timestamp] amount unit])
 
 (defn- insert-session!
   "Insert a `core_session` row directly, bypassing the model hooks so timestamps can be arbitrary (including DB-side)
@@ -41,7 +39,7 @@
                 (merge {:id         id
                         :key_hashed (session/hash-session-key (str (random-uuid)))
                         :user_id    user-id
-                        :created_at :%now}
+                        :created_at [:now]}
                        extra-cols))
     id))
 
@@ -315,7 +313,7 @@
       (let [before (:expires_at (first (:data (list-sessions user-id))))]
         ;; this is what `touch-session!` does on every authenticated request
         (t2/query {:update (t2/table-name :model/Session)
-                   :set    {:last_active_at :%now}
+                   :set    {:last_active_at [:now]}
                    :where  [:= :user_id user-id]})
         (is (= before (:expires_at (first (:data (list-sessions user-id))))))))))
 

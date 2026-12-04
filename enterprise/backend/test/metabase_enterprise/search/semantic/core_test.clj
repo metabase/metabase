@@ -238,6 +238,18 @@
                     (is (= 1 (:metabase-search/semantic-fallback-triggered @metrics)))
                     (is (= 1 (:metabase-search/semantic-results-before-fallback @metrics)))))))))))))
 
+(deftest metabot-search-is-not-topped-up-test
+  (testing "a Metabot search that finds fewer results than the threshold returns only what semantic search found"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temporary-setting-values [semantic-search-min-results-threshold 3]
+        (let [semantic-result (make-card-result 1 "semantic-card" :score 0.9)]
+          (with-search-engine-mocks! [semantic-result] [(make-card-result 2 "fallback-card")]
+            (fn []
+              (is (= [semantic-result]
+                     (vec (semantic.core/results (assoc search-context :context :metabot)))))
+              (testing "other searches are still topped up"
+                (is (= 2 (count (semantic.core/results search-context))))))))))))
+
 (deftest fallback-results-zero-semantic-distance-test
   (testing "fallback results record :semantic-distance as 0 in their score breakdown, leaving other scores intact"
     (mt/with-premium-features #{:semantic-search}

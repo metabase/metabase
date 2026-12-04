@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.api.response :as api.response]
+   [metabase.app-db.core :as mdb]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
@@ -13,6 +14,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.util :as perms-util]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.session.models.session :as session]
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.test :as mt]
@@ -324,6 +326,11 @@
       (is (=? {:total (t2/count :model/User :type "personal")}
               (mt/user-http-request :crowberto :get 200 "user" :status "all"))))))
 
+(deftest ^:parallel user-list-zero-limit-returns-total-only-test
+  (testing "GET /api/user?status=deactivated&limit=0 returns no rows but their total"
+    (is (=? {:data [] :total int? :limit 0}
+            (mt/user-http-request :crowberto :get 200 "user" :status "deactivated" :limit 0)))))
+
 (deftest ^:parallel user-list-include-inactive-test-3
   (testing "GET /api/user?include_deactivated=true"
     (testing "for admins, it should include those inactive users as we'd expect"
@@ -554,6 +561,23 @@
       (mt/with-empty-h2-app-db!
         (is (=? {:has_model false}
                 (mt/user-http-request :rasta :get 200 "user/current")))))))
+
+(deftest get-current-user-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (testing "admin without checkout works in main app"
+        (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
+                (mt/user-http-request :crowberto :get 200 "user/current"))))
+      (testing "admin who checked out worktree sees it"
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (try
+          (is (=? {:worktree {:id worktree-id :branch "test-branch"}}
+                  (mt/user-http-request :crowberto :get 200 "user/current")))
+          (finally
+            (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))))
+      (testing "checkout back to main app shows default worktree"
+        (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
+                (mt/user-http-request :crowberto :get 200 "user/current")))))))
 
 (deftest get-current-user-custom-homepage-test
   (testing "GET /api/user/current"
@@ -887,6 +911,16 @@
                 (is (= [{:id (:id (perms-group/all-users))}]
                        (:user_group_memberships resp)))))))))))
 
+(deftest create-user-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (let [email "worktree-user@example.com"]
+        (mt/with-model-cleanup [:model/User]
+          (is (= "Users can only be added in the default worktree."
+                 (mt/user-http-request :crowberto :post 400 "user" (worktree.tu/worktree-request-options worktree-id)
+                                       {:first_name "Test" :last_name "User" :email email})))
+          (is (not (t2/exists? :model/User :email email))))))))
+
 (deftest create-user-creates-personal-collection-test
   (testing "POST /api/user"
     (testing "creates the new User's Personal Collection as part of the request (#78430)"
@@ -999,12 +1033,12 @@
                                    :last_name "Era"
                                    :email email
                                    :user_group_memberships (group-or-ids->user-group-memberships [group])})
-            (is (not (t2/exists? :model/User :%lower.email (u/lower-case-en email))))))))))
+            (is (not (t2/exists? :model/User {:where [:= [:lower :email] (u/lower-case-en email)]})))))))))
 
 (defn- superuser-and-admin-pgm-info [email]
-  {:is-superuser? (t2/select-one-fn :is_superuser :model/User :%lower.email (u/lower-case-en email))
+  {:is-superuser? (t2/select-one-fn :is_superuser :model/User {:where [:= [:lower :email] (u/lower-case-en email)]})
    :pgm-exists? (t2/exists? :model/PermissionsGroupMembership
-                            :user_id (t2/select-one-pk :model/User :%lower.email (u/lower-case-en email))
+                            :user_id (t2/select-one-pk :model/User {:where [:= [:lower :email] (u/lower-case-en email)]})
                             :group_id (u/the-id (perms-group/admin)))})
 
 (deftest create-user-add-to-admin-group-test
@@ -2077,8 +2111,8 @@
 
 (deftest deactivate-missing-user-fails
   (testing "DELETE /api/user/:id"
-    (let [max-id (:max_id (t2/query-one {:select [[:%max.id :max_id]]
-                                         :from :core_user}))]
+    (let [max-id (:max_id (t2/query-one {:select [[[:max :id] :max_id]]
+                                         :from (t2/table-name :model/User)}))]
       (is (= "Not found." (mt/user-http-request :crowberto :delete 404 (format "user/%d" (* 2 max-id))))))))
 
 (deftest deactivate-deactivated-user-again-succeeds
@@ -2150,10 +2184,16 @@
                   :user_id (mt/user->id :crowberto)
                   :model "User"
                   :model_id id
-                  :details {:new {:first_name "Johnny"
-                                  :last_name "Appleseed"}
-                            :previous {:first_name "John"
-                                       :last_name "Cena"}}}
+                  :details {:first_name             "Johnny"
+                            :last_name              "Appleseed"
+                            :email                  (t2/select-one-fn :email :model/User :id id)
+                            :sso_source             nil
+                            :tenant_id              nil
+                            :user_group_memberships []
+                            :new                    {:first_name "Johnny"
+                                                     :last_name "Appleseed"}
+                            :previous               {:first_name "John"
+                                                     :last_name "Cena"}}}
                  (mt/latest-audit-log-entry :user-update id))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+

@@ -123,14 +123,30 @@
   (when-let [state (:state (audit.spec/spec model))]
     (state row event)))
 
+(defn- redacted-changes
+  "The names of the columns that the spec of `model` tracks redacted whose value the update `event` changed, sorted,
+  but those that the `details` of the row store under their own name."
+  [model {:keys [object previous-object]} details]
+  (into []
+        (comp (remove #(contains? details %))
+              (remove #(audit.spec/same? model % previous-object object))
+              (map name))
+        (sort (:track-redacted (audit.spec/spec model)))))
+
 (defn- event-details
-  "The details of the row that the lifecycle `event` records: the changes of an update, or the details of the row, and
-  the state of the row, nil when the row no longer exists."
+  "The details of the row that the lifecycle `event` records: the details of the row after an update beside its changes
+  and the redacted columns it changed, or the details of the row, and the state of the row, nil when the row no longer
+  exists or an update that is not a touch changed nothing that the row would show."
   [{:keys [model object previous-object] :as event}]
   (if (and object (not-empty previous-object))
     (when-let [details (details-of model object event)]
-      (merge (audit-log/update-details details (details-of model previous-object event))
-             (state-of model object event)))
+      (let [changes  (audit-log/update-details details (details-of model previous-object event))
+            redacted (redacted-changes model event details)]
+        (when (or (seq (:new changes)) (seq redacted) (u.events/touch? event))
+          (merge details
+                 (when (seq (:new changes)) changes)
+                 (when (seq redacted) {:redacted redacted})
+                 (state-of model object event)))))
     (let [row (row-of event)]
       (when-let [details (details-of model row event)]
         (merge details (state-of model row event))))))

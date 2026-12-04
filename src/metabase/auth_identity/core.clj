@@ -14,6 +14,7 @@
 ;; Import model query functions
 (p/import-vars
  [auth-identity
+  current-password?
   force-password-resets!
   hash-password-credentials
   set-password!

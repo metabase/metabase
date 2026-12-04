@@ -240,7 +240,10 @@
    [:status        ::client-message-status]
    ;; how much of the window the conversation occupied once this message was
    ;; produced; absent on all user rows and legacy agent records
-   [:contextTokens {:optional true} :int]])
+   [:contextTokens {:optional true} :int]
+   ;; how long the server worked on the reply, in milliseconds; absent on user rows, on a reply
+   ;; that has not ended, on the copied replies of a fork, and on replies older than `finished_at`
+   [:elapsedMs     {:optional true} :int]])
 
 (mr/def ::ai-usage-log
   "A AiUsageLog as selected from the app DB: every column of `:ai_usage_log`."
@@ -301,6 +304,16 @@
    [:entity_id            {:optional true} [:maybe :string]]
    [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at           {:optional true} [:maybe ms/TemporalInstant]]
+   [:use_verified_content {:optional true} [:maybe :boolean]]
+   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+
+(mr/def ::metabot.create
+  "What creating a Metabot takes: its name, and optionally its description, entity id, Collection and whether it uses
+  only verified content."
+  [:map {:closed true}
+   [:name                 :string]
+   [:description          {:optional true} [:maybe :string]]
+   [:entity_id            {:optional true} [:maybe :string]]
    [:use_verified_content {:optional true} [:maybe :boolean]]
    [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
 
@@ -397,7 +410,12 @@
    [:forked_from_message_id {:optional true} [:maybe ms/PositiveInt]]
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
-   [:context_window_full    {:optional true} [:maybe :boolean]]])
+   [:context_window_full    {:optional true} [:maybe :boolean]]
+   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-message.update
   "What an update of a MetabotMessage takes: its `:id` and the columns to set."
@@ -435,18 +453,23 @@
    [:forked_from_message_id {:optional true} [:maybe ms/PositiveInt]]
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
-   [:context_window_full    {:optional true} [:maybe :boolean]]])
+   [:context_window_full    {:optional true} [:maybe :boolean]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-prompt
   "A MetabotPrompt as selected from the app DB: every column of `:metabot_prompt`."
   ::metabot-prompt.update)
 
 (mr/def ::metabot-prompt.update
-  "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional."
+  "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional.
+  The write function sets `:model` and ignores one given here."
   [:map {:closed true}
    [:id         ms/PositiveInt]
    [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:card_id    {:optional true} [:maybe ::lib.schema.id/card]]
+   [:card_id    {:optional true} ::lib.schema.id/card]
    [:entity_id  {:optional true} [:maybe :string]]
    [:prompt     {:optional true} [:maybe :string]]
    [:created_at {:optional true} [:maybe ms/TemporalInstant]]
@@ -500,6 +523,93 @@
   [:map {:closed true}
    [:message_id ms/PositiveInt]
    [:table_id   ::lib.schema.id/table]])
+
+(mr/def ::metabot-llm-call.status
+  "The state of an LLM call attempt. `running` until it ends; `aborted` when its turn ended first, or its consumer
+  stopped reading it."
+  [:enum "running" "ok" "error" "aborted"])
+
+(mr/def ::metabot-llm-call
+  "A MetabotLlmCall as selected from the app DB: every column of `:metabot_llm_call`."
+  [:merge
+   ::metabot-llm-call.create
+   [:map {:closed true}
+    [:id ms/PositiveInt]]])
+
+(mr/def ::metabot-llm-call.create
+  "What recording a MetabotLlmCall takes: its attempt number, start time and status, and any of its other columns."
+  [:map {:closed true}
+   [:message_id            {:optional true} [:maybe ms/PositiveInt]]
+   [:conversation_id       {:optional true} [:maybe :string]]
+   [:user_id               {:optional true} [:maybe ::lib.schema.id/user]]
+   [:request_id            {:optional true} [:maybe :string]]
+   [:source                {:optional true} [:maybe :string]]
+   [:profile_id            {:optional true} [:maybe :string]]
+   [:provider              {:optional true} [:maybe :string]]
+   [:model                 {:optional true} [:maybe :string]]
+   [:iteration             {:optional true} [:maybe :int]]
+   [:attempt                                ms/PositiveInt]
+   [:started_at                             ms/TemporalInstant]
+   [:finished_at           {:optional true} [:maybe ms/TemporalInstant]]
+   [:status                                 ::metabot-llm-call.status]
+   [:error_class           {:optional true} [:maybe :string]]
+   [:error_status          {:optional true} [:maybe :int]]
+   [:retry_delay_ms        {:optional true} [:maybe :int]]
+   [:finish_reason         {:optional true} [:maybe :string]]
+   [:usage_log_id          {:optional true} [:maybe ms/PositiveInt]]
+   [:trace_id              {:optional true} [:maybe :string]]])
+
+(mr/def ::metabot-llm-call.update
+  "What an update of a MetabotLlmCall takes: its `:id` and the columns that the end of the attempt sets."
+  [:map {:closed true}
+   [:id                                     ms/PositiveInt]
+   [:finished_at           {:optional true} [:maybe ms/TemporalInstant]]
+   [:status                {:optional true} ::metabot-llm-call.status]
+   [:error_class           {:optional true} [:maybe :string]]
+   [:error_status          {:optional true} [:maybe :int]]
+   [:retry_delay_ms        {:optional true} [:maybe :int]]
+   [:finish_reason         {:optional true} [:maybe :string]]
+   [:usage_log_id          {:optional true} [:maybe ms/PositiveInt]]])
+
+(mr/def ::metabot-tool-call.status
+  "The state of a tool call. `running` from its submit until it ends; `skipped` when a stream error came before it
+  started; `aborted` when its turn ended first."
+  [:enum "running" "ok" "error" "skipped" "aborted"])
+
+(mr/def ::metabot-tool-call
+  "A MetabotToolCall as selected from the app DB: every column of `:metabot_tool_call`."
+  [:merge
+   ::metabot-tool-call.create
+   [:map {:closed true}
+    [:id ms/PositiveInt]]])
+
+(mr/def ::metabot-tool-call.create
+  "What recording a MetabotToolCall takes: the provider's id of the call, the tool, the submit time and the status,
+  and any of its other columns."
+  [:map {:closed true}
+   [:llm_call_id  {:optional true} [:maybe ms/PositiveInt]]
+   [:message_id   {:optional true} [:maybe ms/PositiveInt]]
+   [:tool_call_id                  :string]
+   [:tool_name                     :string]
+   [:created_at                    ms/TemporalInstant]
+   [:started_at   {:optional true} [:maybe ms/TemporalInstant]]
+   [:finished_at  {:optional true} [:maybe ms/TemporalInstant]]
+   [:status                        ::metabot-tool-call.status]
+   [:error_class  {:optional true} [:maybe :string]]
+   [:input        {:optional true} [:maybe ::schema.v2/tool-io]]
+   [:output       {:optional true} [:maybe ::schema.v2/tool-io]]
+   [:trace_id     {:optional true} [:maybe :string]]])
+
+(mr/def ::metabot-tool-call.update
+  "What an update of a MetabotToolCall takes: its `:id` and the columns that the end of the call sets."
+  [:map {:closed true}
+   [:id                           ms/PositiveInt]
+   [:started_at  {:optional true} [:maybe ms/TemporalInstant]]
+   [:finished_at {:optional true} [:maybe ms/TemporalInstant]]
+   [:status      {:optional true} ::metabot-tool-call.status]
+   [:error_class {:optional true} [:maybe :string]]
+   [:output      {:optional true} [:maybe ::schema.v2/tool-io]]
+   [:trace_id    {:optional true} [:maybe :string]]])
 
 (mr/def ::external-metabot
   "A Metabot as serialization writes it, with portable references in place of ids."
