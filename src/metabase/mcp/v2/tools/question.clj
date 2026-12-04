@@ -158,6 +158,23 @@
                                      (contains? opts "base-type")))))
           #'string?] true)))
 
+(defn- can-show-query-metadata?
+  "Whether the token and group policy allow reading metadata for all sources in an inline query."
+  [query token-scopes]
+  (letfn [(allowed? [tool]
+            (nil? (registry/tool-denial tool (message/raw "Showing query metadata"))))]
+    (or (and (mcp.scope/matches? token-scopes metabot.scope/agent-query-run)
+             (allowed? "execute_query"))
+        (when (mcp.scope/matches? token-scopes metabot.scope/agent-content-read)
+          ;; A diagnostic can include columns from joins as well as the primary source.
+          (let [tools (match/match-all (:stages query)
+                        {:source-card _}   "get_content"
+                        {"source-card" _}  "get_content"
+                        {:source-table _}  "browse_data"
+                        {"source-table" _} "browse_data")]
+            (and (seq tools)
+                 (every? allowed? (distinct tools))))))))
+
 (defn- repair-inline-query
   "Resolve an inline query through the agent pipeline.
    Include metadata in teaching errors only when scope and group policy allow the relevant read tool."
@@ -167,11 +184,7 @@
     (catch clojure.lang.ExceptionInfo e
       ;; The repair pipeline can list real columns in a teaching error.
       (if (and (:agent-error? (ex-data e))
-               (not (some (fn [[scope tool]]
-                            (and (mcp.scope/matches? token-scopes scope)
-                                 (nil? (registry/tool-denial tool (message/raw "Showing query metadata")))))
-                          [[metabot.scope/agent-content-read "browse_data"]
-                           [metabot.scope/agent-query-run "execute_query"]])))
+               (not (can-show-query-metadata? query token-scopes)))
         (common/throw-teaching-error
          (message/msg ["Could not resolve the inline query. Check its column names and types."]))
         (throw e)))))
