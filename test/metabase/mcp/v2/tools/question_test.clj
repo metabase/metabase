@@ -12,10 +12,6 @@
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
-   ;; Register the tools whose group policies question_write checks.
-   [metabase.mcp.v2.tools.browse]
-   [metabase.mcp.v2.tools.content]
-   [metabase.mcp.v2.tools.query]
    [metabase.mcp.v2.tools.question :as v2.question]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -295,20 +291,12 @@
         (let [card-name "Unknown order count"
               args      {:method "create"
                          :name   card-name
-                         :query  (reaggregate-orders-query "unknown_count")}
-              write     #{"agent:content:write"}]
-          (testing "write-only callers get a teaching error without metadata"
-            (let [result (call-tool write (str (random-uuid)) "question_write" args)
+                         :query  (reaggregate-orders-query "unknown_count")}]
+          (doseq [scopes [#{"agent:content:write"} v2.tu/all-scopes]]
+            (let [result (call-tool scopes (str (random-uuid)) "question_write" args)
                   text   (-> result :content first :text)]
               (is (:isError result))
               (is (= "Could not resolve the inline query. Check its column names and types." text))))
-          (testing "callers who can read content or run queries get column details"
-            (doseq [scope ["agent:content:read" "agent:query:run"]]
-              (let [result (call-tool (conj write scope) (str (random-uuid)) "question_write" args)
-                    text   (-> result :content first :text)]
-                (is (:isError result))
-                (is (str/includes? text "unknown_count"))
-                (is (str/includes? text "Available column names")))))
           (is (not (t2/exists? :model/Card :name card-name))))))))
 
 (deftest update-inline-query-rejects-unknown-previous-stage-column-test
@@ -324,80 +312,6 @@
           (is (str/includes? (-> result :content first :text) "Check its column names and types"))
           (is (= (lib/prepare-for-serialization before)
                  (lib/prepare-for-serialization after))))))))
-
-(deftest inline-query-error-respects-group-tool-policy-test
-  (mt/with-model-cleanup [:model/Card]
-    (mt/with-current-user (mt/user->id :rasta)
-      (let [card-name "Unknown order count with group policy"
-            args      {:method "create"
-                       :name   card-name
-                       :query  (reaggregate-orders-query "unknown_count")}
-            read      #{"agent:content:read"}
-            run       #{"agent:query:run"}
-            denied    {"browse_data" "no", "execute_query" "no"}
-            browse    (assoc denied "browse_data" "yes")
-            execute   (assoc denied "execute_query" "yes")]
-        (doseq [[label read-scopes policy details?]
-                ;; A single scope grants details only when its corresponding tool is allowed.
-                [["both tools denied"                    (into read run) denied  false]
-                 ["content read scope and Browse Data"   read            browse  true]
-                 ["query run scope and Execute Query"    run             execute true]
-                 ["query run scope and Browse Data"      run             browse  false]
-                 ["content read scope and Execute Query" read            execute false]]]
-          (testing label
-            (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy (constantly [policy])]
-              (let [scopes (conj read-scopes "agent:content:write")
-                    result (call-tool scopes (str (random-uuid)) "question_write" args)
-                    text   (-> result :content first :text)]
-                (is (:isError result))
-                (is (= details? (str/includes? text "Available column names")))
-                (when-not details?
-                  (is (= "Could not resolve the inline query. Check its column names and types." text)))))))
-        (is (not (t2/exists? :model/Card :name card-name)))))))
-
-(deftest inline-query-error-respects-saved-card-tool-policy-test
-  (mt/with-model-cleanup [:model/Card]
-    (mt/with-current-user (mt/user->id :rasta)
-      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (orders-query)}]
-        (let [card-name "Unknown saved-card column"
-              card      {:source-card card-id
-                         :aggregation [["sum" {} ["field" {} "unknown_count"]]]}
-              mixed     (assoc card :joins [{:lib/type   "mbql/join"
-                                             :alias      "Products"
-                                             :stages     [{:source-table (mt/id :products)}]
-                                             :conditions [["=" {}
-                                                           ["field" {} (mt/id :orders :product_id)]
-                                                           ["field" {:join-alias "Products"} (mt/id :products :id)]]]}])
-              read      #{"agent:content:read" "agent:content:write"}
-              run       #{"agent:query:run" "agent:content:write"}
-              denied    {"browse_data"    "no"
-                         "execute_query" "no"
-                         "get_content"   "no"}
-              browse    (assoc denied "browse_data" "yes")
-              content   (assoc denied "get_content" "yes")
-              execute   (assoc denied "execute_query" "yes")
-              both      (assoc content "browse_data" "yes")]
-          (doseq [[label stage scopes policy details?]
-                  ;; Saved-card and table metadata use different content read tools.
-                  [["saved card with Browse Data"   card  read browse  false]
-                   ["saved card with Get Content"   card  read content true]
-                   ["saved card with Execute Query" card  run  execute true]
-                   ["mixed query with Browse Data"  mixed read browse  false]
-                   ["mixed query with Get Content"  mixed read content false]
-                   ["mixed query with both reads"   mixed read both    true]]]
-            (testing label
-              (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy (constantly [policy])]
-                (let [result (call-tool scopes (str (random-uuid)) "question_write"
-                                        {:method "create"
-                                         :name   card-name
-                                         :query  {:database (mt/id)
-                                                  :stages   [stage]}})
-                      text   (-> result :content first :text)]
-                  (is (:isError result))
-                  (if details?
-                    (is (str/includes? text "Available column names") text)
-                    (is (= "Could not resolve the inline query. Check its column names and types." text)))))))
-          (is (not (t2/exists? :model/Card :name card-name))))))))
 
 (deftest create-inline-query-rejects-schema-invalid-normalized-query-test
   (mt/with-model-cleanup [:model/Card]

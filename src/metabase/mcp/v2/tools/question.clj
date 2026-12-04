@@ -158,33 +158,14 @@
                                      (contains? opts "base-type")))))
           #'string?] true)))
 
-(defn- can-show-query-metadata?
-  "Whether the token and group policy allow reading metadata for all sources in an inline query."
-  [query token-scopes]
-  (letfn [(allowed? [tool]
-            (nil? (registry/tool-denial tool (message/raw "Showing query metadata"))))]
-    (or (and (mcp.scope/matches? token-scopes metabot.scope/agent-query-run)
-             (allowed? "execute_query"))
-        (when (mcp.scope/matches? token-scopes metabot.scope/agent-content-read)
-          ;; A diagnostic can include columns from joins as well as the primary source.
-          (let [tools (match/match-all (:stages query)
-                        {:source-card _}   "get_content"
-                        {"source-card" _}  "get_content"
-                        {:source-table _}  "browse_data"
-                        {"source-table" _} "browse_data")]
-            (and (seq tools)
-                 (every? allowed? (distinct tools))))))))
-
 (defn- repair-inline-query
-  "Resolve an inline query through the agent pipeline.
-   Include metadata in teaching errors only when scope and group policy allow the relevant read tool."
-  [query token-scopes]
+  "Resolve an inline query through the agent pipeline and report repair failures without metadata."
+  [query]
   (try
     (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
     (catch clojure.lang.ExceptionInfo e
-      ;; The repair pipeline can list real columns in a teaching error.
-      (if (and (:agent-error? (ex-data e))
-               (not (can-show-query-metadata? query token-scopes)))
+      ;; Repair diagnostics can include metadata from sources used indirectly by the query.
+      (if (:agent-error? (ex-data e))
         (common/throw-teaching-error
          (message/msg ["Could not resolve the inline query. Check its column names and types."]))
         (throw e)))))
@@ -192,11 +173,11 @@
 (defn- resolve-inline-query
   "Return normalized, schema-valid MBQL 5 for an inline query.
    Throw a teaching error for invalid input."
-  [query token-scopes]
+  [query]
   (let [query    (ensure-pmbql-type query)
         ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
         resolved (if (needs-by-name-field-types? query)
-                   (let [resolved (repair-inline-query query token-scopes)]
+                   (let [resolved (repair-inline-query query)]
                      (when-not (= (:database query) (:database resolved))
                        (common/throw-teaching-error
                         (message/msg ["The inline query's database must match the first stage's source."])))
@@ -243,7 +224,7 @@
         resolved)
 
       query
-      (let [resolved (resolve-inline-query query token-scopes)]
+      (let [resolved (resolve-inline-query query)]
         ;; `native` on the source arg is not the same thing as native in the resolved query: an inline
         ;; `query` can carry a native stage (`ensure-pmbql-type` stamps `:mbql.stage/native` on any stage
         ;; with `:native`), and that stored card is raw SQL a later run_saved_question executes. Gate on
