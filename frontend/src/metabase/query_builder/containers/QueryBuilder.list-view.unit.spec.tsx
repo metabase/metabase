@@ -3,6 +3,11 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 
+import {
+  setupAdhocQueryEndpoint,
+  setupCardQueryEndpoints,
+  setupCardStoreEndpoints,
+} from "__support__/server-mocks";
 import { act, screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
 import { checkNotNull } from "metabase/utils/types";
@@ -109,17 +114,12 @@ const parseBody = (body: unknown): Partial<Card> => {
  * first.
  */
 const setupStoredModelEndpoints = (card: Card) => {
-  let storedCard = card;
+  const { getCard } = setupCardStoreEndpoints({ cards: [card] });
   const getDataset = () =>
-    createDataset(storedCard.result_metadata ?? ORDERS_COLUMNS);
+    createDataset(getCard(card.id)?.result_metadata ?? ORDERS_COLUMNS);
 
-  fetchMock.get(`path:/api/card/${card.id}`, () => storedCard);
-  fetchMock.put(`path:/api/card/${card.id}`, (call) => {
-    storedCard = { ...storedCard, ...parseBody(call.options.body) };
-    return storedCard;
-  });
-  fetchMock.post("path:/api/dataset", getDataset);
-  fetchMock.post(`path:/api/card/${card.id}/query`, getDataset);
+  setupAdhocQueryEndpoint(getDataset);
+  setupCardQueryEndpoints(card, getDataset);
 };
 
 type SetupOpts = {
