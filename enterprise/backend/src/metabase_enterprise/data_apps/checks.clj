@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-apps.checks
   "The checks on the requests through which a data app runs queries and actions. A dev preview, which has no app on the
   instance, builds on no card and runs ad-hoc implicit actions; an app builds only on the cards and runs only the
-  actions in its collection."
+  actions in its collection, and the HTTP actions it lists in its allowed actions."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -153,6 +153,47 @@
   (when-not (in-app-collection? data-app (api/read-check :model/Action action-id))
     (throw (data-app-error (tru "A data app can run only the actions in its own collection, not the action {0}."
                                 (str action-id)))))
+  nil)
+
+(defn- not-allowed
+  "A 403 `not-allowed` with `message`."
+  [message]
+  (ex-info message {:status-code 403 :error-code "not-allowed"}))
+
+(defn- action-missing
+  "A 404 `action-missing` for the action with entity id `action-entity-id`, which an app lists but can't run."
+  [action-entity-id]
+  (ex-info (tru "The action {0} no longer exists." action-entity-id) {:status-code 404 :error-code "action-missing"}))
+
+(defenterprise http-action-grant
+  "The grant under which a data app's `request` runs the HTTP `action`: `{:http-grant :data-app :data-app app}`, when the
+  request is confined to the data-app scope by the data-app scope middleware, its app is checked as
+  [[request-data-app]] checks it, the app lists the action, and the action isn't archived. A request whose token scopes
+  alone grant the data-app scope, an OAuth, agent or MCP token's, is no app's. Otherwise throws a 403 `not-allowed`, or a
+  404 `action-missing` for an archived action that the app lists."
+  :feature :data-apps
+  [request action]
+  (let [{app-id :id :as app} (when (:data-app-scoped? request)
+                               (request-data-app request))
+        action-entity-id     (:entity_id action)]
+    (when-not app-id
+      (throw (not-allowed (tru "This action can''t be run here."))))
+    (when-not (and action-entity-id (data-apps.db/allows-action? app-id action-entity-id))
+      (throw (not-allowed (tru "The data app {0} can''t run the action {1}: it isn''t among the app''s allowed actions."
+                               (:slug app) (str action-entity-id)))))
+    (when (or (:archived action) (not (contains? actions.schema/http-types (keyword (:type action)))))
+      (throw (action-missing action-entity-id)))
+    {:http-grant :data-app :data-app app}))
+
+(defenterprise-schema check-listed-action-live :- :nil
+  "Throws a 404 `action-missing` when `data-app`, an app, lists the action with entity id `action-id` and no live HTTP
+  action has it: none, an archived one, or one of another type. Does nothing for a numeric `action-id` or a dev preview."
+  :feature :data-apps
+  [data-app  :- ::data-apps.schema/data-app-info
+   action-id :- [:or ::lib.schema.id/action :string]]
+  (when (and (string? action-id) (not (preview? data-app)))
+    (when (some #(= action-id (:action_entity_id %)) (data-apps.db/missing-allowed-actions [(:id data-app)]))
+      (throw (action-missing action-id))))
   nil)
 
 (defenterprise-schema check-adhoc-action :- :nil

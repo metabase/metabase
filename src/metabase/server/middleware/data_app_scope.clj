@@ -4,9 +4,17 @@
   A sandboxed data app's SDK client already stamps every instance request with
   `X-Metabase-Client: data-app` (set by `setDataApp` on the FE and re-applied by the SDK's
   `useInitData` on every component mount, so it can't be dropped). Trusted host-realm code
-  adds it; the membraned guest can't reach that code, and — critically — the header only ever
-  *narrows* access, so it needs no cryptographic protection: forging it can only restrict the
-  caller.
+  adds it; the membraned guest can't reach that code.
+
+  The header is not purely a restriction. It narrows the endpoints a request reaches, but
+  together with the app identifier (`X-Metabase-Client-Identifier`) it also grants something:
+  the HTTP actions that app lists in its allowed actions
+  ([[metabase.data-apps.core/http-action-grant]]), which nothing else runs. That is intended
+  and needs no cryptographic protection either. The grant still requires a user who can open
+  the named app, so a viewer who forges both headers from devtools runs only what an app
+  they can open would run for them anyway. Between apps, the grant trusts the identifier to
+  name the app the viewer opened, so the host page's broker must set it itself rather than
+  forward the one the app's code sends.
 
   When that header is present on an otherwise full-access request, this middleware sets
   `:token-scopes #{\"data-apps:base\"}`, so the endpoint scope middleware
@@ -21,7 +29,9 @@
 
   Narrowed requests also carry `:data-app-scoped?`, so downstream auth middleware that
   rewrites `:token-scopes` — the agent API's, on a JWT `scope` claim — can tell a confinement
-  decision made here from an absent one and refuse to widen it back out."
+  decision made here from an absent one and refuse to widen it back out. The HTTP action grant
+  requires it too, so a token whose own scopes include the data-app scope runs no app's HTTP
+  actions, header or not."
   (:require
    [metabase.api-scope.data-app :as api-scope]
    [metabase.data-apps.core :as data-apps]))
