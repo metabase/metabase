@@ -123,9 +123,10 @@
             (check-query-permissions* query)))))))
 
 (defn- check-no-typed-sql-in-preview
-  "Throws a 403 when a preview runs SQL that isn't a saved Card's or a Sandbox's: SQL can write to the Database, and a
-  preview is read-only. SQL run under `as-admin` passes: the person is never an admin, so the server chose that SQL,
-  such as the query that learns the columns of a Sandbox's SQL question."
+  "Throws a 403 when a preview runs SQL that isn't a saved Card's or a Sandbox's: typed SQL can write to the Database.
+  A saved Card's SQL runs as written, a write included, as it does when the person opens the Card. SQL run under
+  `as-admin` passes: the person is never an admin, so the server chose that SQL, such as the query that learns the
+  columns of a Sandbox's SQL question."
   [query]
   (when (and *previewing-admin-id*
              (not *is-superuser?*)
