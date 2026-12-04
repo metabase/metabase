@@ -7,10 +7,10 @@ import S from "metabase/common/components/upsells/components/Upsells.module.css"
 import { useHasTokenFeature } from "metabase/common/hooks";
 
 export const UpsellCloud = ({
-  source,
+  location,
   onOpenModal,
 }: {
-  source: string;
+  location: string;
   onOpenModal: () => void;
 }) => {
   const isHosted = useHasTokenFeature("hosting");
@@ -24,8 +24,8 @@ export const UpsellCloud = ({
       title={t`Migrate to Metabase Cloud`}
       campaign="cloud"
       buttonText={t`Try for free`}
-      source={source}
-      onClick={onOpenModal}
+      location={location}
+      upsellAction={{ kind: "callback", onClick: onOpenModal }}
       illustrationSrc={upsellCloudImage}
     >
       {c("'restores' and 'upgrades' are nouns in plural in this context")

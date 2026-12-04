@@ -8,9 +8,9 @@ import { UpsellCardInner, type UpsellCardProps } from "./UpsellCard";
 const args = {
   title: "Ice Cream",
   buttonText: "Get Some",
-  buttonLink: "https://www.metabase.com",
+  upsellAction: { kind: "externalLink", url: "https://www.metabase.com" },
   campaign: "ice-cream",
-  source: "ice-cream-page-footer",
+  location: "ice-cream-page-footer",
   illustrationSrc: "https://i.imgur.com/789Q56R.png",
   children: "You wouldn't believe how great this stuff is.",
 };
@@ -22,16 +22,13 @@ const argTypes = {
   buttonText: {
     control: { type: "text" },
   },
-  buttonLink: {
-    control: { type: "text" },
-  },
   illustrationSrc: {
     control: { type: "text" },
   },
   campaign: {
     control: { type: "text" },
   },
-  source: {
+  location: {
     control: { type: "text" },
   },
   large: {
@@ -73,7 +70,10 @@ export default {
 
 export const WithOnClick = {
   render: DefaultTemplate,
-  args: { ...args, onClick: action("clicked") },
+  args: {
+    ...args,
+    upsellAction: { kind: "callback", onClick: action("clicked") },
+  },
 };
 
 export const WithImage = {

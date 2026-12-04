@@ -3,22 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "__support__/ui";
 import { Route } from "metabase/router";
 
-import { UpsellCta } from "./UpsellCta";
+import { type UpsellAction, UpsellCta } from "./UpsellCta";
 
-function setup({
-  buttonText,
-  url,
-  internalLink,
-  onClick,
-}: {
+type SetupOpts = {
   buttonText: string;
-  url?: string;
-  internalLink?: string;
-  onClick?: () => void;
-}) {
+  upsellAction: UpsellAction;
+};
+
+function setup({ buttonText, upsellAction }: SetupOpts) {
   const user = userEvent.setup();
-  const mockOnClick = jest.fn();
-  const mockOnClickCapture = jest.fn();
+  const mockOnClickCapture = jest.fn<void, []>();
 
   renderWithProviders(
     <>
@@ -27,11 +21,9 @@ function setup({
         path="/"
         element={
           <UpsellCta
-            onClick={onClick}
+            upsellAction={upsellAction}
             onClickCapture={mockOnClickCapture}
             buttonText={buttonText}
-            url={url}
-            internalLink={internalLink}
           />
         }
       />
@@ -44,7 +36,6 @@ function setup({
 
   return {
     user,
-    mockOnClick,
     mockOnClickCapture,
   };
 }
@@ -54,12 +45,12 @@ describe("UpsellCta", () => {
     jest.clearAllMocks();
   });
 
-  describe("onClick variant", () => {
-    it("should render as UnstyledButton when onClick is provided", async () => {
-      const mockOnClick = jest.fn();
+  describe("callback variant", () => {
+    it("should render a button that calls onClick", async () => {
+      const mockOnClick = jest.fn<void, []>();
 
       const { mockOnClickCapture, user } = setup({
-        onClick: mockOnClick,
+        upsellAction: { kind: "callback", onClick: mockOnClick },
         buttonText: "Click me",
       });
 
@@ -72,10 +63,10 @@ describe("UpsellCta", () => {
   });
 
   describe("external URL variant", () => {
-    it("should render as ExternalLink when url is provided", async () => {
+    it("should render an external link to the url", async () => {
       const { mockOnClickCapture, user } = setup({
         buttonText: "External link",
-        url: "https://example.com",
+        upsellAction: { kind: "externalLink", url: "https://example.com" },
       });
 
       const link = screen.getByRole("link", { name: "External link" });
@@ -88,10 +79,10 @@ describe("UpsellCta", () => {
   });
 
   describe("internal link variant", () => {
-    it("should render as Link when internalLink is provided", async () => {
+    it("should render an in-app link", async () => {
       const { mockOnClickCapture, user } = setup({
         buttonText: "Internal link",
-        internalLink: "/admin/settings",
+        upsellAction: { kind: "internalLink", to: "/admin/settings" },
       });
 
       const link = screen.getByText("Internal link");
@@ -101,33 +92,6 @@ describe("UpsellCta", () => {
       await user.click(link);
 
       expect(mockOnClickCapture).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe("priority handling", () => {
-    it("should prioritize onClick over url when both are provided", () => {
-      setup({
-        onClick: jest.fn(),
-        buttonText: "Priority test",
-        url: "https://example.com",
-      });
-      const button = screen.getByRole("button", { name: "Priority test" });
-      expect(button).toBeInTheDocument();
-      expect(screen.queryByRole("link")).not.toBeInTheDocument();
-    });
-
-    it("should prioritize url over internalLink when both are provided", () => {
-      setup({
-        buttonText: "Priority test",
-        url: "https://example.com",
-        internalLink: "/admin/settings",
-      });
-
-      // Based on the current implementation, when both url and internalLink are provided,
-      // the internalLink pattern matches first, so it renders an internal Link
-      const link = screen.getByText("Priority test");
-      expect(link).toBeInTheDocument();
-      expect(link.tagName).toBe("A");
     });
   });
 });
