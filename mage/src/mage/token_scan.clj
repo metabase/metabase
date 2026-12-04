@@ -5,7 +5,7 @@
    [clojure.string :as str]
    [mage.color :as c]
    [mage.util :as u])
-  (:import [java.util.concurrent Callable Executors TimeUnit]))
+  (:import (java.util.concurrent Callable Executors TimeUnit)))
 
 (set! *warn-on-reflection* true)
 

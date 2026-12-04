@@ -4,7 +4,7 @@
    [clojure.string :as str]
    [mage.color :as c]
    [mage.util :as u])
-  (:import [java.util.concurrent Callable Executors TimeUnit]))
+  (:import (java.util.concurrent Callable Executors TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -47,15 +47,12 @@
             results (mapv deref futures)
             changed-files (filter :changed results)
             error-files (filter :error results)]
-
         ;; Report errors
         (doseq [{:keys [file error]} error-files]
           (println (c/red "Error processing " file ": " error)))
-
         ;; Report changes
         (doseq [{:keys [file]} changed-files]
           (println (c/green "Cleaned: " file)))
-
         {:total-files (count files)
          :changed-files (count changed-files)
          :error-files (count error-files)})
@@ -78,13 +75,11 @@
         _ (println "Found" (c/yellow (count files)) "files matching pattern:" (c/cyan glob-pattern))
         {:keys [total-files changed-files error-files]} (process-files files)
         duration-ms (/ (- (System/nanoTime) start-time) 1e6)]
-
     (println "Completed in:" (format "%.0f" duration-ms) "ms")
     (println "Files processed:" (c/yellow total-files))
     (println "Files changed:  " ((if (zero? changed-files) c/green c/yellow) changed-files))
     (when (> error-files 0)
       (println "Files with errors:" (c/red error-files)))
-
     (if (zero? error-files)
       (println (c/green "OK: Whitespace cleaning completed successfully."))
       (throw (ex-info nil

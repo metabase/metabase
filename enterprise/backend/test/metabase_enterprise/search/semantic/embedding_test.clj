@@ -28,8 +28,8 @@
    [metabase.util.json :as json]
    [toucan2.core :as t2])
   (:import
-   [java.nio ByteBuffer ByteOrder]
-   [java.util Base64]))
+   (java.nio ByteBuffer ByteOrder)
+   (java.util Base64)))
 
 (set! *warn-on-reflection* true)
 

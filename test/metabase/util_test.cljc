@@ -11,7 +11,7 @@
    [flatland.ordered.map :refer [ordered-map]]
    [metabase.util :as u]
    [metabase.util.number :as u.number])
-  #?(:clj (:import [java.time DayOfWeek Month])))
+  #?(:clj (:import (java.time DayOfWeek Month))))
 
 #?(:clj (set! *warn-on-reflection* true))
 

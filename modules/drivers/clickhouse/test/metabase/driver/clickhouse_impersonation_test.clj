@@ -18,7 +18,7 @@
    [metabase.util :as u]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp])
-  (:import [java.sql SQLException]))
+  (:import (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
