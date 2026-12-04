@@ -242,6 +242,8 @@
                 (is (= [1 "Red Medicine" 4 10.0646 -165.374 3]
                        (first (mt/rows result))))))))))))
 
+;;; Tests that run SQL compiled by this driver are not ^:parallel: H2 refuses a CTE while another session runs one of
+;;; the same name ("Table \"__mb_stage_0\" already exists").
 (driver/register! ::h2-with-stage-ctes, :parent :h2)
 
 (defmethod driver/database-supports? [::h2-with-stage-ctes :stage-ctes]
@@ -257,7 +259,7 @@
     (mt/rows (qp/process-query (cond-> (lib/native-query (mt/metadata-provider) sql)
                                  (seq params) (assoc-in [:stages 0 :params] params))))))
 
-(deftest ^:parallel model-metadata-lib-names-on-every-compilation-path-test
+(deftest model-metadata-lib-names-on-every-compilation-path-test
   (testing "Lib name keys in a model's saved metadata do not move values between columns, whether stages compile to
             subselects or to CTEs"
     (let [mp          (mt/metadata-provider)
@@ -285,7 +287,7 @@
                   [2 "The Apple Pan"]]
                  (rows-compiled-by driver query))))))))
 
-(deftest ^:parallel mbql-stage-metadata-does-not-rename-columns-test
+(deftest mbql-stage-metadata-does-not-rename-columns-test
   (testing "Stage metadata attached to an MBQL stage does not rename its columns by position, whether stages compile
             to subselects or to CTEs"
     (let [mp         (mt/metadata-provider)
