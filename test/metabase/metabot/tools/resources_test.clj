@@ -1945,6 +1945,10 @@
                    :model/Table _ {:db_id  db-id
                                    :schema nil
                                    :name   "t3"
+                                   :active true}
+                   :model/Table _ {:db_id  db-id
+                                   :schema ""
+                                   :name   "t4"
                                    :active true}]
       (testing "metabase://database/{id}/schemas emits a drill-in URI per schema"
         (let [uri   (llm-shape/metabase-uri :database db-id "schemas")
