@@ -4,7 +4,10 @@ import {
 } from "embedding-sdk-shared/lib/get-current-metabase-instance-url";
 import { matchPath } from "metabase/router";
 import * as Urls from "metabase/urls";
-import { getPathnameWithoutSubPath } from "metabase/utils/dom";
+import {
+  getPathnameWithoutSubPath,
+  isSameOrSiteUrlOrigin,
+} from "metabase/utils/dom";
 
 const PREVIEW_CONTENT_PATH = "/embed/permission-preview-content/";
 
@@ -34,13 +37,13 @@ export function getItemFromPreviewContentPath(pathname: string) {
 
 /**
  * The item a pasted link or path names (`dashboard/12`), or `NOT_FOUND_ITEM`
- * when it names none. The root path is All collections; models and metrics
- * open as questions.
+ * when it names none, as a link to another host does. The root path is All
+ * collections; models and metrics open as questions.
  */
 export function getItemFromLink(input: string) {
   const text = input.trim();
   const path = text === "" ? null : getPath(text);
-  if (path == null) {
+  if (path == null || !isSameOrSiteUrlOrigin(text)) {
     return NOT_FOUND_ITEM;
   }
 
