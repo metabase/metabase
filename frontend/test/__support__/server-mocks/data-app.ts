@@ -17,6 +17,10 @@ export function setupListDataAppsEndpoint(
   fetchMock.get("path:/api/ee/apps", apps, { delay });
 }
 
+export function setupListDataAppsEndpointWithError() {
+  fetchMock.get("path:/api/ee/apps", { status: 500 });
+}
+
 export function setupDataAppEndpoint(app: DataApp) {
   fetchMock.get(`path:/api/ee/apps/${app.slug}`, app);
 }
