@@ -80,7 +80,7 @@
     (some->> (if (re-matches #"\d+" value)
                (or (parse-long value) max-retry-after-seconds)
                (when-let [^Date date (ring.time/parse-date value)]
-                 (long (Math/ceil (/ (- (.getTime date) (System/currentTimeMillis)) 1000.0)))))
+                 (long (Math/ceil (/ (- (.getTime date) (u/now-epoch-ms)) 1000.0)))))
              (max 1)
              (min max-retry-after-seconds))))
 

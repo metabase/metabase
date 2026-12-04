@@ -1386,7 +1386,7 @@
         (testing "only for an action that exists"
           (invalidate-cache :crowberto 404 Integer/MAX_VALUE))
         (testing "an instance where remote sync keeps HTTP actions read-only still clears, as the time isn't synced"
-          (mt/with-dynamic-fn-redefs [remote-sync/read-only? (constantly true)]
+          (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
             (is (false? (:can_write (mt/user-http-request :crowberto :get 200 (str "action/" id)))))
             (invalidate-cache :crowberto 200 id)))))))
 

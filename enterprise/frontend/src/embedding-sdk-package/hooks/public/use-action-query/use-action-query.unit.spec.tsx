@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import { screen, waitFor, within } from "__support__/ui";
 import {
@@ -238,6 +238,44 @@ describe("useActionQuery", () => {
     expect(getRequestCount()).toBe(1);
   });
 
+  it("keeps refetch the same across a refetch, so an effect keyed on it reads once", async () => {
+    const renders: ReaderRender[] = [];
+    setup(<StaleProjectsReader renders={renders} />, {
+      responses: [PAGE, REFRESHED_PAGE],
+    });
+    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
+    const refetch = renders.at(-1)?.refetch;
+
+    await userEvent.click(getReader().getByRole("button", { name: "stale" }));
+
+    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
+    await waitFor(() =>
+      expect(getReader().getByTestId("fetching")).toHaveTextContent("idle"),
+    );
+    expect(renders.at(-1)?.refetch).toBe(refetch);
+    expect(getRequestCount()).toBe(2);
+  });
+
+  it("isn't fetching once a refetch's result shows", async () => {
+    const renders: ReaderRender[] = [];
+    setup(<StaleProjectsReader renders={renders} />, {
+      responses: [PAGE, REFRESHED_PAGE],
+    });
+    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
+
+    await userEvent.click(getReader().getByRole("button", { name: "stale" }));
+
+    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
+    await waitFor(() =>
+      expect(getReader().getByTestId("fetching")).toHaveTextContent("idle"),
+    );
+    expect(
+      renders.filter(
+        ({ cursor, isFetching }) => cursor === "c-1-refreshed" && isFetching,
+      ),
+    ).toEqual([]);
+  });
+
   it("shows an error when the bundle has no queryHttpAction", async () => {
     setup(<ProjectsReader />, { bundleExports: { getLoginStatus } });
 
@@ -280,6 +318,42 @@ function ProjectsReader({
       </div>
       <div data-testid="fetched-at">
         {fetchedAt === null ? "null" : fetchedAt.getTime()}
+      </div>
+    </section>
+  );
+}
+
+type ReaderRender = {
+  refetch: unknown;
+  cursor: string | null;
+  isFetching: boolean;
+};
+
+/**
+ * Refetches once "stale" is clicked, in an effect keyed on `refetch` as exhaustive-deps asks, and lists what each of
+ * its renders shows.
+ */
+function StaleProjectsReader({ renders }: { renders: ReaderRender[] }) {
+  const [isStale, setIsStale] = useState(false);
+  const { data, isFetching, refetch } = useActionQuery(LINEAR_PROJECTS, {
+    first: 50,
+  });
+
+  useEffect(() => {
+    renders.push({ refetch, cursor: data?.end_cursor ?? null, isFetching });
+  });
+  useEffect(() => {
+    if (isStale) {
+      void refetch();
+    }
+  }, [isStale, refetch]);
+
+  return (
+    <section aria-label="reader">
+      <button onClick={() => setIsStale(true)}>stale</button>
+      <div data-testid="fetching">{isFetching ? "fetching" : "idle"}</div>
+      <div data-testid="data">
+        {data === null ? "null" : JSON.stringify(data)}
       </div>
     </section>
   );
