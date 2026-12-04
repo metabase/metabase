@@ -98,7 +98,7 @@ const getTiptapEditor = () => {
 };
 
 const typeText = (text: string) =>
-  // workaround for timer-scheduled events (Mantime popover showing its dropdown)
+  // workaround for timer-scheduled events (Mantine popover showing its dropdown)
   // causing test discrepancies between jest runners
   getConfig().asyncWrapper(async () =>
     getConfig().eventWrapper(() => {
