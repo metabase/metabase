@@ -475,8 +475,7 @@ describe("LibraryPage sections", () => {
     });
 
     const ordersRow = await screen.findByRole("row", { name: /Orders/ });
-    const updatedAtCell = within(ordersRow).getAllByRole("gridcell")[1];
-    await userEvent.click(updatedAtCell);
+    await userEvent.click(within(ordersRow).getByText(/2024/));
 
     expect(router?.location.pathname).toBe(Urls.dataStudioTable(10));
   });
