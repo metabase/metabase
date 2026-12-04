@@ -166,6 +166,23 @@ describe("handleBrokerRequest", () => {
     );
   });
 
+  it("forwards x-metabase-request-id", async () => {
+    fetchMock.post("path:/api/dataset", { status: 200, body: {} });
+
+    await handleBrokerRequest(
+      request({
+        method: "POST",
+        url: "/api/dataset",
+        body: encode("{}"),
+        headers: { "x-metabase-request-id": "req-1" },
+      }),
+    );
+
+    const [call] = fetchMock.callHistory.calls();
+
+    expect(call?.request?.headers.get("x-metabase-request-id")).toBe("req-1");
+  });
+
   it("forwards the embed referrer, so usage rows record the embedding host as they do same-origin", async () => {
     const iframeUrl = "https://apps.example.com/embed/apps/sales";
     fetchMock.post("path:/api/dataset", { status: 200, body: {} });
