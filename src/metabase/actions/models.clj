@@ -1186,7 +1186,7 @@
   {:synced-items         actions.db/synced-action-items
    :synced-filter-clause actions.db/synced-actions-clause
    ;; HTTP action files are written by hand in the synced repository, which is how an agent makes one
-   :hand-written?        actions.http/http-type?})
+   :hand-written?        actions.http-action/http-type?})
 
 (defmethod search/spec :model/Action
   [_model]

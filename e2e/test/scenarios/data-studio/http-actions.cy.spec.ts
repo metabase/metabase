@@ -28,7 +28,7 @@ describe("scenarios > data studio > HTTP actions", () => {
 
     cy.intercept("POST", "/api/action").as("createAction");
     cy.intercept("PUT", "/api/action/*").as("updateAction");
-    cy.intercept("POST", "/api/action/test").as("testAction");
+    cy.intercept("POST", "/api/ee/http-action/test").as("testAction");
   });
 
   afterEach(() => {
