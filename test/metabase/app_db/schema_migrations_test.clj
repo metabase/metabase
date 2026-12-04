@@ -5878,3 +5878,56 @@
           (migrate! :down 64)
           (is (not-any? #(contains? (message) %) columns))
           (is (true? (:finished (message)))))))))
+
+(deftest metabot-prompt-snapshot-test
+  (testing "ps4n01 to ps4n06: metabot_prompt_snapshot, and metabot_message.system_prompt_hash with its indexes"
+    (impl/test-migrations ["ps4n01" "ps4n06"] [migrate!]
+      (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Prompt"
+                                                                 :last_name     "Snapshot"
+                                                                 :email         "prompt-snapshot@test.com"
+                                                                 :date_joined   [:now]
+                                                                 :password      "password"
+                                                                 :password_salt "salt"
+                                                                 :entity_id     (u/generate-nano-id)})
+            conversation-id (str (random-uuid))
+            _               (t2/insert! :metabot_conversation {:id conversation-id :user_id user-id})
+            message-id      (t2/insert-returning-pk! :metabot_message {:conversation_id conversation-id
+                                                                       :created_at      [:now]
+                                                                       :profile_id      "internal"
+                                                                       :role            "assistant"
+                                                                       :data            "[]"
+                                                                       :total_tokens    0
+                                                                       :data_version    2
+                                                                       :finished        true
+                                                                       :tools_hash      (apply str (repeat 64 "c"))})
+            ;; Read whole rows: naming the column in the query would make the pre-migration read a SQL error.
+            message         #(t2/select-one :metabot_message :id message-id)
+            snapshot        (fn [kind hash column text]
+                              {:kind kind :hash hash column text :created_at [:now]})
+            hash-a          (apply str (repeat 64 "a"))]
+        (is (not (contains? (message) :system_prompt_hash)))
+        (migrate!)
+        (testing "a message from before the migration holds NULL in system_prompt_hash and still loads"
+          (is (contains? (message) :system_prompt_hash))
+          (is (nil? (:system_prompt_hash (message))))
+          (is (= (apply str (repeat 64 "c")) (:tools_hash (message)))))
+        (testing "the table stores a long plain text, and a text in the encrypted column"
+          (let [long-text (apply str (repeat 100000 "p"))]
+            (t2/insert! :metabot_prompt_snapshot (snapshot "system_prompt" hash-a :content long-text))
+            (t2/insert! :metabot_prompt_snapshot (snapshot "custom_instructions" hash-a :encrypted_content "secret"))
+            (is (= long-text
+                   (t2/select-one-fn :content :metabot_prompt_snapshot :kind "system_prompt" :hash hash-a)))
+            (is (=? {:content nil :encrypted_content "secret"}
+                    (t2/select-one :metabot_prompt_snapshot :kind "custom_instructions" :hash hash-a)))))
+        (testing "a kind and a hash name one row"
+          (is (thrown? Exception
+                       (t2/insert! :metabot_prompt_snapshot (snapshot "system_prompt" hash-a :content "other"))))
+          (is (= 2 (t2/count :metabot_prompt_snapshot))))
+        (testing "the message stores the hash"
+          (t2/update! :metabot_message :id message-id {:system_prompt_hash hash-a})
+          (is (= hash-a (:system_prompt_hash (message)))))
+        (testing "rolling back drops the table, the column and the indexes, and keeps the message"
+          (migrate! :down 64)
+          (is (thrown? Exception (t2/count :metabot_prompt_snapshot)))
+          (is (not (contains? (message) :system_prompt_hash)))
+          (is (true? (:finished (message)))))))))

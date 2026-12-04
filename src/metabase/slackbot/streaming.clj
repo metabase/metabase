@@ -505,6 +505,7 @@
            :context-block         (some-> @memory-atom memory/context-block)
            :full-context?         (some-> @memory-atom memory/context-block-full?)
            :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+           :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
            :context-window-tokens window
            ;; A thrown error is more authoritative, but the agent loop catches most
            ;; failures internally and emits an `:error` part instead of throwing. Without

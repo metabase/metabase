@@ -194,3 +194,15 @@
   "The fingerprint kept with [[set-prompt-fingerprint]], or nil."
   [memory]
   (:prompt-fingerprint memory))
+
+(defn set-prompt-snapshots
+  "Keep `snapshots`, the texts behind this turn's prompt fingerprint (see
+  [[metabase.metabot.agent.prompt-fingerprint/fingerprint]]). One of them can be the admin's custom instructions,
+  an encrypted setting, so they are kept apart from the fingerprint and must not be logged."
+  [memory snapshots]
+  (assoc memory :prompt-snapshots snapshots))
+
+(defn prompt-snapshots
+  "The snapshots kept with [[set-prompt-snapshots]], or nil."
+  [memory]
+  (:prompt-snapshots memory))
