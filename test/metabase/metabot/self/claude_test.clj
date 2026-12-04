@@ -12,6 +12,7 @@
    [metabase.metabot.test-util :as metabot.tu]
    [metabase.premium-features.core :as premium-features]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
@@ -389,7 +390,7 @@
     (doseq [[status message] [[400 "Unexpected value(s) `fast-mode-2026-02-01` for the `anthropic-beta` header"]
                               [429 "This request would exceed the rate limit for your organization"]]]
       (testing (str "HTTP " status)
-        (with-redefs [claude/fast-mode-cooldown-until (atom 0)]
+        (with-redefs [claude/fast-mode-cooldown-until (atom nil)]
           (let [requests (atom [])
                 closed?  (atom false)]
             (mt/with-dynamic-fn-redefs [self.core/sse-reducible identity
@@ -412,7 +413,7 @@
 
 (deftest claude-raw-unrelated-400-not-retried-test
   (testing "a 400 that does not read as a fast-mode rejection surfaces instead of retrying"
-    (with-redefs [claude/fast-mode-cooldown-until (atom 0)]
+    (with-redefs [claude/fast-mode-cooldown-until (atom nil)]
       (let [requests (atom [])
             closed?  (atom false)]
         (mt/with-dynamic-fn-redefs [self.core/sse-reducible identity
@@ -429,7 +430,7 @@
 
 (deftest claude-raw-fast-mode-529-test
   (testing "a fast-mode 529 arms the cooldown but surfaces for the caller's retry loop to pace"
-    (with-redefs [claude/fast-mode-cooldown-until (atom 0)]
+    (with-redefs [claude/fast-mode-cooldown-until (atom nil)]
       (let [requests (atom [])
             closed?  (atom false)
             call!    #(claude/claude-raw {:model       "claude-opus-5"
@@ -450,7 +451,7 @@
                  (map (comp :speed json/decode+kw :body) @requests))))))))
 
 (deftest claude-raw-fast-mode-cooldown-test
-  (let [cooldown (atom 0)
+  (let [cooldown (atom nil)
         requests (atom [])]
     (with-redefs [claude/fast-mode-cooldown-until cooldown]
       (mt/with-dynamic-fn-redefs [self.core/sse-reducible identity
@@ -469,7 +470,7 @@
             (call!)
             (is (= ["fast" nil nil] (speeds))))
           (testing "fast mode is attempted again once the cooldown expires"
-            (reset! cooldown 0)
+            (reset! cooldown (u/deadline-in 0))
             (call!)
             (is (= ["fast" nil nil "fast" nil] (speeds)))))))))
 

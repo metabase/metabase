@@ -548,7 +548,7 @@
       [:model/Database db
        {:engine  :clickhouse
         :details (mt/dbdef->connection-details :clickhouse :db {:database-name "default"})}]
-      (let [table (keyword (format "insert_table_%s" (System/currentTimeMillis)))]
+      (let [table (keyword (format "insert_table_%s" (u/now-epoch-ms)))]
         (driver/create-table! :clickhouse (:id db) table {:id "Int64", :name "String"})
         (try
           (driver/insert-into! :clickhouse (:id db) table [:id :name] [[42 "Bob"] [43 "Alice"]])

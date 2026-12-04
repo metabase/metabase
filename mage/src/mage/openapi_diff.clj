@@ -892,7 +892,10 @@
   no support is needed from the ref beyond that command already existing. Returns nil when the ref
   cannot be built."
   [ref out-path]
-  (let [worktree (str "/tmp/openapi-diff-" (str/replace ref #"[^A-Za-z0-9]" "_") "-" (System/currentTimeMillis))]
+  (let [worktree (str "/tmp/openapi-diff-" (str/replace ref #"[^A-Za-z0-9]" "_") "-"
+                      ;; a wall-clock stamp keeps the path unique; babashka has no metabase.util/now-epoch-ms
+                      #_{:clj-kondo/ignore [:discouraged-java-method]}
+                      (System/currentTimeMillis))]
     (println (str "  generating " ref " from source (JVM boot, ~2 min)..."))
     (try
       (let [{:keys [exit err]} (shell/sh* {:quiet? true} "git" "worktree" "add" "--detach" worktree ref)]
@@ -1027,7 +1030,10 @@
         _ (when (and (:committed options) (not (:refs options)))
             (u/exit "--committed only applies with --refs." 1))
         tmp-dir (when (:refs options)
-                  (str "/tmp/openapi-diff-specs-" (System/currentTimeMillis)))]
+                  (str "/tmp/openapi-diff-specs-"
+                       ;; a wall-clock stamp keeps the path unique; babashka has no metabase.util/now-epoch-ms
+                       #_{:clj-kondo/ignore [:discouraged-java-method]}
+                       (System/currentTimeMillis)))]
     (try
       ;; Spec materialization sits INSIDE the try: `spec-for-ref!` exits when a ref can neither be
       ;; generated nor read, and doing this in the `let` bindings leaked the first spec.

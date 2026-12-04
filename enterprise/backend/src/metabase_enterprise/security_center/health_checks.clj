@@ -372,9 +372,9 @@
 (mu/defn applicable? :- :boolean
   "Whether `entry` is returned at all. A throw counts as applicable, so an error shows up as an unknown check instead
   of hiding the check."
-  [{:keys [id applicable?]} :- ::entry]
+  [{:keys [id], applies? :applicable?} :- ::entry]
   (try
-    (boolean (applicable?))
+    (boolean (applies?))
     (catch Exception e
       (log/errorf e "Health check %s could not tell whether it applies" (name id))
       true)))

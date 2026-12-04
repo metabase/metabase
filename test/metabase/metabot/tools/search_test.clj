@@ -382,7 +382,7 @@
   "Call `(thunk permits)` with Metabot's search turns bound to a fresh fair semaphore of `n` permits and `wait-ms`."
   [n wait-ms thunk]
   (let [permits (Semaphore. n true)]
-    (mc/binding @#'search/search-turns {:permits permits :wait-ms wait-ms} #(thunk permits))))
+    (mc/with-bindings* {@#'search/search-turns {:permits permits, :wait-ms wait-ms}} thunk permits)))
 
 (defn- term-search!
   "Start a keyword search for `queries` on another thread."
