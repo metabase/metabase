@@ -126,7 +126,8 @@ export function mockDataAppActionError<TAction extends MockedActionDefinition>(
       status: error.status ?? 500,
       data: {
         message: error.message,
-        errors: error.errors,
+        // A data action's whole-request failure carries an empty map, and an HTTP action's has none.
+        errors: error.errors ?? ("type" in action ? undefined : {}),
         "error-code": error.errorCode,
         "upstream-status": error.upstreamStatus,
       },
