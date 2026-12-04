@@ -10,7 +10,7 @@
    [clojure.string :as str]
    [metabase.util :as u])
   (:import
-   (com.metabase.sqlglot Generator ParseError SourceToken SqlGlot Tokenizer)
+   (com.metabase.sqlglot CharOffsets Generator ParseError SourceToken SqlGlot Tokenizer)
    (com.metabase.sqlglot.dialects Dialect)
    (com.metabase.sqlglot.expressions Ast AstNode Expr Expressions$Identifier Expressions$Semicolon Expressions$Table)
    (java.util List Map)
@@ -20,10 +20,30 @@
 
 ;;; ------------------------------------------------ parse and generate ------------------------------------------------
 
+;; The port, like Python, gives offsets in code points with `end` inclusive. Clojure indexes strings in UTF-16 code
+;; units, so the functions here change each offset to a UTF-16 index with `CharOffsets`. The two differ only after a
+;; character outside the Basic Multilingual Plane, such as an emoji.
+
+(defn- utf16-positions!
+  "Change the offsets that the parser recorded on each node of `stmts` to UTF-16 indexes into `sql`."
+  [^String sql stmts]
+  (when (not= (.length sql) (.codePointCount sql 0 (.length sql)))
+    (let [offsets (CharOffsets/of sql)]
+      (doseq [^Expr stmt stmts
+              :when stmt
+              ^Expr node (iterator-seq (.iterator ^Stream (.walk stmt)))
+              :let [meta  (.meta node)
+                    start (get meta "start")
+                    end   (get meta "end")]
+              :when (and start end)]
+        (.put meta "start" (int (.index offsets (int start))))
+        (.put meta "end" (int (dec (.index offsets (inc (int end)))))))))
+  stmts)
+
 (defn parse
   "Every statement in `sql`, as `sqlglot.parse` returns them: nil for the empty statement a stray semicolon leaves."
   ^List [^String sql ^String dialect]
-  (SqlGlot/parse sql dialect))
+  (utf16-positions! sql (SqlGlot/parse sql dialect)))
 
 (defn nonempty-statements
   "`stmts` from [[parse]] without the empty ones (`_nonempty_statements`): a stray semicolon parses as nil, and a
@@ -34,7 +54,7 @@
 (defn parse-one
   "The single statement in `sql` (`sqlglot.parse_one`)."
   ^Expr [^String sql ^String dialect]
-  (SqlGlot/parseOne sql dialect))
+  (first (utf16-positions! sql [(SqlGlot/parseOne sql dialect)])))
 
 (defn sql
   "`expr` as SQL in `dialect` (`Expression.sql`)."
@@ -51,16 +71,19 @@
 (defn tokenize
   "`sql` as `[token-type text start end]` tuples (`sqlglot.tokenize`), `end` exclusive."
   [^String sql ^String dialect]
-  (mapv (fn [^SourceToken token] [(str (.tokenType token)) (.text token) (.start token) (inc (.end token))])
-        (.tokenize (Tokenizer. dialect) sql)))
+  (let [offsets (CharOffsets/of sql)]
+    (mapv (fn [^SourceToken token]
+            [(str (.tokenType token)) (.text token) (.start offsets token) (.end offsets token)])
+          (.tokenize (Tokenizer. dialect) sql))))
 
 (defn token-spans
   "The tokens of `sql` as a map from each token's start offset to `[text end]`, `end` the offset of the token's last
   character."
   [^String sql ^String dialect]
-  (into {}
-        (map (fn [^SourceToken token] [(.start token) [(.text token) (.end token)]]))
-        (.tokenize (Tokenizer. dialect) sql)))
+  (let [offsets (CharOffsets/of sql)]
+    (into {}
+          (map (fn [^SourceToken token] [(.start offsets token) [(.text token) (dec (.end offsets token))]]))
+          (.tokenize (Tokenizer. dialect) sql))))
 
 ;;; ------------------------------------------------------- nodes -------------------------------------------------------
 
