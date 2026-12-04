@@ -1,6 +1,7 @@
 (ns metabase.server.middleware.security-test
   (:require
    [clj-http.client :as http]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [environ.core :as env]
@@ -224,6 +225,27 @@
                (take-last 4 (csp-sources permission-preview-uri "frame-src")))))))
   (testing "guard: another page's frame-src keeps `'self'`"
     (is (some #{"'self'"} (csp-sources "/somepage" "frame-src")))))
+
+(deftest permission-preview-frame-src-leaves-out-this-instance-test
+  (mt/with-temporary-setting-values [site-url "https://mb.example.com"]
+    (doseq [[allowed-hosts instance-entries]
+            [["https://mb.example.com http://mb.example.com https://MB.example.com https://www.youtube.com"
+              #{"https://mb.example.com" "http://mb.example.com" "https://MB.example.com"}]
+             ["* https://www.youtube.com" #{"*"}]
+             ["*.example.com https://www.youtube.com" #{"*.example.com"}]]]
+      (testing (str "with Allowed iframe hosts " (pr-str allowed-hosts))
+        (mt/with-temporary-setting-values [allowed-iframe-hosts allowed-hosts]
+          (mt/with-log-messages-for-level [messages [metabase.server.middleware.security :error]]
+            (let [preview-sources (set (csp-sources permission-preview-uri "frame-src"))
+                  other-sources   (set (csp-sources "/somepage" "frame-src"))]
+              (testing "the preview's frame-src leaves out every entry that matches this instance"
+                (is (= #{} (set/intersection instance-entries preview-sources))))
+              (testing "and keeps the other hosts"
+                (is (contains? preview-sources "https://www.youtube.com")))
+              (testing "guard: another page's frame-src still lists them"
+                (is (set/subset? instance-entries other-sources)))
+              (testing "no entry is logged as an invalid URL"
+                (is (empty? (messages)))))))))))
 
 (deftest data-app-cross-origin-csp-test
   (testing "when MB_ISOLATED_ORIGIN is set, data apps are served from a separate origin"

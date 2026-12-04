@@ -243,6 +243,8 @@
   [_slug]
   [])
 
+(declare drop-instance-origin)
+
 (defn- content-security-policy-header
   "`Content-Security-Policy` header. See https://content-security-policy.com for more details."
   [{:keys [nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval?
@@ -313,8 +315,14 @@
                                         ;; No `'self'` for the permission preview: a page of this Metabase
                                         ;; framed in it would send the admin's cookie, not the preview token,
                                         ;; so it would run as the admin and outside the preview's read-only rule.
-                                        (cond->> (parse-allowed-iframe-hosts (server.settings/allowed-iframe-hosts))
-                                          permission-preview? (into [] (remove #{"'self'"}))))
+                                        ;; Nor this instance under another spelling, for the same reason. Only the
+                                        ;; admin's hosts are checked: the origin check logs `'self'` and
+                                        ;; `https://www.metabase.com/` as invalid URLs.
+                                        (if permission-preview?
+                                          (into (filterv (complement #{"'self'"}) always-allowed-iframe-hosts)
+                                                (drop-instance-origin
+                                                 (parse-hosts-string (server.settings/allowed-iframe-hosts))))
+                                          (parse-allowed-iframe-hosts (server.settings/allowed-iframe-hosts))))
                                       ;; Every page needs it: the main app opens `/apps/<slug>` without a reload, under
                                       ;; the policy of the page it loaded first.
                                       (some-> (server.settings/isolated-origin) vector))
