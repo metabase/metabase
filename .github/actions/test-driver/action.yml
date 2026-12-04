@@ -284,6 +284,7 @@ runs:
     # Without one, it records nothing and the rerun runs the full suite. A run that
     # finished drops the restored passed set and records its failures.
     - name: Collect tests for rerun
+      id: collect-rerun
       if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
       continue-on-error: true
       shell: bash
@@ -300,8 +301,9 @@ runs:
           fi
         fi
 
+    # A failed collector can leave a restored passed-tests file or a partial result.
     - name: Upload tests for rerun
-      if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
+      if: ${{ !cancelled() && steps.collect-rerun.outcome == 'success' }}
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:

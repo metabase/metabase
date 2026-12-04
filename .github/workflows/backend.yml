@@ -357,6 +357,7 @@ jobs:
       # run that stopped before the end: a failed-only rerun would skip the tests
       # it never started.
       - name: Collect failed tests for rerun
+        id: collect-rerun
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
         continue-on-error: true
         # Clear the restored set first, so a collector that dies before deciding
@@ -368,7 +369,7 @@ jobs:
           fi
 
       - name: Upload failed tests for rerun
-        if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.collect-rerun.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
