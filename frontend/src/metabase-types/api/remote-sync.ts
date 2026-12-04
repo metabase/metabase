@@ -259,6 +259,7 @@ export type UpdateRemoteSyncSettingsRequest = {
   "remote-sync-type"?: RemoteSyncType | null;
   "remote-sync-branch"?: string | null;
   "remote-sync-auto-import"?: boolean | null;
+  "remote-sync-branch-read-only"?: boolean | null;
   collections?: Record<RegularCollectionId, boolean> | null;
 };
 
