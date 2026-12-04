@@ -546,13 +546,13 @@ const STRING = defineClauses(
         {
           name: t`value2`,
           type: "expression",
-          description: t`This will be added to the end of \`value1\`.`,
+          description: t`This will be added to the end of \`$value1\`.`,
           example: ", ",
         },
         {
           name: "…",
           type: "string",
-          description: t`This will be added to the end of \`value2\`, and so on.`,
+          description: t`This will be added to the end of \`$value2\`, and so on.`,
           example: dimension(t`First Name`),
           optional: true,
         },
@@ -800,7 +800,7 @@ const STRING = defineClauses(
       multiple: true,
       hasOptions: true,
       description: () =>
-        t`Returns true if the end of the text matches the comparison text (or any of the other comparison texts, if specified). Performs case-sensitive match by default. You can pass an optional parameter \`"case-insensitive"\` to perform a case-insensitive match.\n\nFor example, \`endsWith([Appetite], "hungry")\` returns \`true\` if \`Appetite\` is \`"Very hungry"\`.`,
+        t`Returns true if the end of the \`$string1\` matches the \`$string2\` (or \`$string3\`, etc. if specified). Case-sensitive by default.\n\nFor example, \`endsWith([Appetite], "hungry")\` returns \`true\` if \`Appetite\` is \`"Very hungry"\`.`,
       args: () => [
         {
           name: t`string1`,

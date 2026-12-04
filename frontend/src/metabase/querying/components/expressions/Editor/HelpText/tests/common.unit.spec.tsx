@@ -21,7 +21,7 @@ describe("HelpText (OSS)", () => {
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText(/Combine two or more strings of text together\./),
+      screen.getByText("Combine two or more strings of text together."),
     ).toBeInTheDocument();
 
     const link = screen.getByRole("link");
@@ -114,7 +114,7 @@ describe("HelpText (OSS)", () => {
       screen.getByTestId("expression-helper-popover-structure"),
     ).toHaveTextContent("lower(value)");
     expect(
-      screen.getByText(/Returns the string of text in all lower case\./),
+      screen.getByText("Returns the string of text in all lower case."),
     ).toBeInTheDocument();
     expect(
       within(

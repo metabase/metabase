@@ -23,7 +23,7 @@ describe("ExpressionWidget > help text", () => {
     const helpText = screen.getByTestId("expression-helper");
     expect(
       within(helpText).getByText(
-        /Returns the string of text in all lower case\./,
+        "Returns the string of text in all lower case.",
       ),
     ).toBeInTheDocument();
     expect(
