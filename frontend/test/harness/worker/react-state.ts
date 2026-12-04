@@ -8,7 +8,6 @@ import { root } from "../jest-config.ts";
 
 type ReactDom = { flushSync: (callback: () => void) => void };
 
-const require = createRequire(import.meta.url);
 const requireFromRoot = createRequire(path.join(root, "package.json"));
 const FLUSH_DURING_WORK = "flushSync was called from inside a lifecycle method";
 
@@ -17,22 +16,39 @@ const FLUSH_DURING_WORK = "flushSync was called from inside a lifecycle method";
  * of React runs when the runner asks, so that state can only be left over.
  */
 export function isReactStuck(): boolean {
-  const reactDom: ReactDom | undefined =
-    require.cache[requireFromRoot.resolve("react-dom")]?.exports;
-  if (!reactDom) {
+  const reactDom: unknown =
+    requireFromRoot.cache[requireFromRoot.resolve("react-dom")]?.exports;
+  if (!isReactDom(reactDom)) {
     return false;
   }
+  // When React is not stuck, the flush runs the work that is pending, so its
+  // messages and errors go where they would have gone.
   const consoleError = console.error;
   let isStuck = false;
-  console.error = (message: unknown) => {
-    isStuck ||= String(message).includes(FLUSH_DURING_WORK);
+  console.error = (...args: unknown[]) => {
+    if (String(args[0]).includes(FLUSH_DURING_WORK)) {
+      isStuck = true;
+    } else {
+      consoleError.apply(console, args);
+    }
   };
   try {
     reactDom.flushSync(() => {});
-  } catch {
-    // Work that was pending can throw here. Only the warning matters.
+  } catch (error) {
+    process.stderr.write(
+      `[harness] Pending React work threw during the check for stuck React: ${error instanceof Error ? error.stack : String(error)}\n`,
+    );
   } finally {
     console.error = consoleError;
   }
   return isStuck;
+}
+
+function isReactDom(value: unknown): value is ReactDom {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "flushSync" in value &&
+    typeof value.flushSync === "function"
+  );
 }
