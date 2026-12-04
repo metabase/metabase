@@ -23,9 +23,8 @@
       (are [ids] (thrown-with-msg? clojure.lang.ExceptionInfo
                                    #"Invalid input"
                                    (mcp.db/user-id->tenant-id ids))
-        #{[:raw "1) OR 1=1 --"]}
-        #{1 2 "3"}
-        [1 2]
+        [[:raw "1) OR 1=1 --"]]
+        [1 2 "3"]
         nil))
     ;; In prod a failed schema check only logs a warning, so the guard is what refuses these there.
     (binding [mu.fn/*enforce* false]
@@ -67,9 +66,11 @@
     (let [rasta     (mt/user->id :rasta)
           crowberto (mt/user->id :crowberto)]
       (is (= {rasta nil crowberto nil}
-             (mcp.db/user-id->tenant-id #{rasta crowberto})))))
+             (mcp.db/user-id->tenant-id [rasta crowberto])))))
   (testing "an empty collection asks nothing of the database — `[:in ()]` is not valid SQL"
-    (is (= {} (mcp.db/user-id->tenant-id #{})))))
+    (are [ids] (= {} (mcp.db/user-id->tenant-id ids))
+      []
+      #{})))
 
 (defn- get-or-create-core-session!
   [key-hashed user-id]
@@ -108,7 +109,7 @@
         read-all  (fn []
                     {:fields  (mcp.db/active-visible-fields-for-tables table-ids)
                      :tables  (set (map :id (mcp.db/active-tables-by-ids table-ids)))
-                     :tenants (mcp.db/user-id->tenant-id (set user-ids))
+                     :tenants (mcp.db/user-id->tenant-id user-ids)
                      :users   (mcp.db/active-user-ids user-ids)})
         single    (read-all)
         partition-reads (fn [] (mt/with-partition-size 2

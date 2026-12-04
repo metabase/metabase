@@ -315,7 +315,7 @@
 
   `int?` rather than `Long` on purpose: `core_user.id` comes back from JDBC as an `Integer`, so a
   Long-only check would pass its tests and refuse every real call."
-  [user-ids :- [:set int?]]
+  [user-ids :- [:or [:set int?] [:sequential int?]]]
   ;; The schema refuses the same values, but in prod a failed schema check only logs a warning, so this guard is
   ;; what keeps them out of the SQL there.
   (when-not (coll? user-ids)
