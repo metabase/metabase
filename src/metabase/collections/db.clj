@@ -188,16 +188,39 @@
   [effective-children-clause :- [:maybe vector?]]
   (t2/select [:model/Collection :id :name :description :type] {:where effective-children-clause}))
 
+(mu/defn locations-below-hidden-parents :- [:maybe [:set :string]]
+  "The locations below `children-location`, excluding it, of the Collections matching `visibility-clause` over
+  `:collection.id` whose parent does not match `parent-visibility-clause` over `:parent.id`, both
+  `perms/visible-collections-filter-clause`s built by the caller."
+  [children-location        :- :string
+   visibility-clause        :- [:maybe vector?]
+   parent-visibility-clause :- [:maybe vector?]]
+  (t2/select-fn-set :location [:model/Collection :location]
+                    {:where [:and
+                             [:like :collection.location (str children-location "%")]
+                             [:not= :collection.location children-location]
+                             visibility-clause
+                             [:not [:exists ^:allow-subquery
+                                    {:select [[[:inline 1]]]
+                                     :from   [[(t2/table-name :model/Collection) :parent]]
+                                     :where  [:and
+                                              [:= :collection.location [:concat :parent.location :parent.id [:literal "/"]]]
+                                              parent-visibility-clause]}]]]}))
+
+(mu/defn collection-ids-matching :- [:set ::lib.schema.id/collection]
+  "The IDs among `collection-ids` of the Collections matching `clause` over `:collection.id`, a
+  `perms/visible-collections-filter-clause` built by the caller."
+  [collection-ids :- [:sequential ::lib.schema.id/collection]
+   clause         :- [:maybe vector?]]
+  (or (app-db/select-batched-set #(t2/select-pks-set :model/Collection {:where [:and [:in :collection.id %] clause]})
+                                 collection-ids)
+      #{}))
+
 (mu/defn collection-count-of-types
   "The number of Collections with `collection-id` whose type is one of `types`."
   [collection-id :- ::lib.schema.id/collection
    types         :- [:sequential :string]]
   (t2/count :model/Collection :id collection-id :type [:in types]))
-
-(mu/defn remote-synced-collection-count
-  "The number of remote-synced Collections."
-  []
-  (t2/count :model/Collection :is_remote_synced true))
 
 (mu/defn collection-ids-with-location-like
   "The IDs of the Collections whose location matches the SQL `pattern`."
@@ -539,13 +562,14 @@
                                                                            [:in :collection_id %]]}) collection-ids))
 
 (defn published-table-collection-ids-in
-  "The distinct `:collection_id`s of the published, unarchived Tables in the Collections with `collection-ids`."
+  "The distinct `:collection_id`s of the published, active, unarchived Tables in the Collections with `collection-ids`."
   [collection-ids]
   (app-db/select-batched #(t2/query {:select-distinct [:s.collection_id]
                                      :from            [[(t2/table-name :model/TableUserSettings) :s]]
                                      :join            [[(t2/table-name :model/Table) :t] [:= :t.id :s.table_id]]
                                      :where           [:and
                                                        [:= :s.is_published true]
+                                                       [:= :t.active true]
                                                        [:= :t.archived_at nil]
                                                        [:in :s.collection_id %]]})
                          collection-ids))

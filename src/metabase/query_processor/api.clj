@@ -59,9 +59,15 @@
     (api/read-check :model/Card source-card-id)
     source-card-id))
 
+(def ^:private metabot-link-keys
+  "The `:info` keys that name the Metabot reply a query run belongs to. Server middleware checks them and puts them
+  on the request under `:metabot/query-run-link` (see `metabase.metabot.query-run-link`); this module cannot require
+  that one."
+  [:metabot-conversation-id :metabot-message-id :metabot-rerun?])
+
 (mu/defn- run-streaming-query :- (ms/InstanceOfClass metabase.server.streaming_response.StreamingResponse)
   [query :- [:or ::lib.schema/query ::lib-be.schema/internal-query]
-   & {:keys [context export-format was-pivot publish-table-read? record-source-card?]
+   & {:keys [context export-format was-pivot metabot-link publish-table-read? record-source-card?]
       :or   {context             :ad-hoc
              export-format       :api
              publish-table-read? true
@@ -70,6 +76,7 @@
                [:context             {:optional true} ::lib.schema.info/context]
                [:export-format       {:optional true} ::qp.schema/export-format]
                [:was-pivot           {:optional true} [:maybe :boolean]]
+               [:metabot-link        {:optional true} [:maybe :map]]
                [:publish-table-read? {:optional true} :boolean]
                [:record-source-card? {:optional true} :boolean]]]]
   (span/with-span!
@@ -85,11 +92,12 @@
                            (query->source-card-id query))
           source-card    (when source-card-id
                            (queries/card-query-info source-card-id))
-          info           (cond-> {:executed-by api/*current-user-id*
-                                  :context     context
-                                  ;; `query->source-card-id` has already done the read check, so leaving `:card-id` out
-                                  ;; changes only what the QueryExecution row records.
-                                  :card-id     (when record-source-card? source-card-id)}
+          info           (cond-> (merge (select-keys metabot-link metabot-link-keys)
+                                        {:executed-by api/*current-user-id*
+                                         :context     context
+                                         ;; `query->source-card-id` has already done the read check, so leaving
+                                         ;; `:card-id` out changes only what the QueryExecution row records.
+                                         :card-id     (when record-source-card? source-card-id)})
                            (= (:type source-card) :model)
                            (assoc :metadata/model-metadata (:result_metadata source-card)))]
       (qp.streaming/streaming-response [rff export-format]
@@ -125,7 +133,7 @@
    _query-params
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
-  (run-userland-query query request {}))
+  (run-userland-query query request {:metabot-link (:metabot/query-run-link request)}))
 
 (api.macros/defendpoint :post "/stats"
   :- ::qp.streaming/query-result-response

@@ -46,7 +46,7 @@
 (deftest ^:parallel ->applicable-models-test-2
   (testing "optional filters will return intersection of support models and provided models\n"
     (testing "created by"
-      (is (= #{"dashboard" "dataset" "document" "exploration" "action" "card" "metric" "measure"}
+      (is (= #{"dashboard" "dataset" "document" "exploration" "action" "card" "metric" "measure" "segment"}
              (search.filter/search-context->applicable-models
               (merge default-search-ctx
                      {:created-by #{1}}))))
@@ -161,7 +161,7 @@
                     base-search-query "card" default-search-ctx))))
     (is (= [:and
             [:= :table.active true]
-            [:= :table.visibility_type nil]
+            [:not= :table.data_layer "hidden"]
             [:not [:= :table.db_id audit/audit-db-id]]]
            (:where (search.filter/build-filters
                     base-search-query "table"  default-search-ctx))))))

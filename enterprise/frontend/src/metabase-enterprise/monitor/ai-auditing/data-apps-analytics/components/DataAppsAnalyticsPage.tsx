@@ -14,30 +14,43 @@ import {
 } from "metabase-enterprise/monitor/ai-auditing/data-apps-analytics/query-utils";
 import { dataAppsAnalyticsUrlStateConfig } from "metabase-enterprise/monitor/ai-auditing/data-apps-analytics/url-state";
 import {
-  ConversationFilters as DataAppsAnalyticsFilterBar,
+  MonitorFilters,
   useFilterOptions,
-} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters";
-import { useAuditTable } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAuditTable";
-import { useHasData } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useHasData";
+} from "metabase-enterprise/monitor/components/MonitorFilters";
+import { VIEW_GROUP_MEMBERS } from "metabase-enterprise/monitor/constants";
+import { useAuditTable } from "metabase-enterprise/monitor/hooks/useAuditTable";
+import { useHasData } from "metabase-enterprise/monitor/hooks/useHasData";
 
 import { DataAppFilterSelect } from "./DataAppFilterSelect";
 import { DataAppLogTable } from "./DataAppLogTable";
 import { EntityTypeFilterSelect } from "./EntityTypeFilterSelect";
 
+// Narrower than the other Monitor pages' filters, so this page's six fit in one row.
+const FILTER_WIDTH = 160;
+
 export function DataAppsAnalyticsPage() {
   const location = useLocation();
   const [
-    { date, user, app, type, page, sort_column, sort_direction },
+    { date, user, group, tenant, app, type, page, sort_column, sort_direction },
     { patchUrlState },
   ] = useUrlState(location, dataAppsAnalyticsUrlStateConfig);
 
-  const { dateFilter, userId, userOptions } = useFilterOptions(
-    { date, user, group: null, tenant: null },
-    { hasGroupAndTenantFilters: false },
-  );
+  const {
+    dateFilter,
+    userId,
+    groupId,
+    tenantId,
+    groupNoFilterValue,
+    userOptions,
+    groupOptions,
+    tenantOptions,
+    hasTenants,
+  } = useFilterOptions({ date, user, group, tenant });
 
   const hasPii = useSetting("analytics-pii-retention-enabled") === true;
   const audit = useAuditTable(DATA_APP_LOG_VIEW);
+  const groupMembersAudit = useAuditTable(VIEW_GROUP_MEMBERS);
+  const groupMembersTable = groupMembersAudit.table;
   const missingColumns = useMemo(
     () =>
       audit.provider && audit.table
@@ -60,10 +73,12 @@ export function DataAppsAnalyticsPage() {
     () => ({
       dateFilter,
       userId,
+      groupId,
+      tenantId,
       dataAppName: app ?? undefined,
       entityType: type ?? undefined,
     }),
-    [app, dateFilter, type, userId],
+    [app, dateFilter, groupId, tenantId, type, userId],
   );
   const sortingOptions = useMemo(
     () => ({ sort_column, sort_direction }),
@@ -72,10 +87,15 @@ export function DataAppsAnalyticsPage() {
 
   const countQuery = useMemo(
     () =>
-      provider && table
-        ? buildDataAppLogCountQuery({ provider, table, ...filters })
+      provider && table && groupMembersTable
+        ? buildDataAppLogCountQuery({
+            provider,
+            table,
+            groupMembersTable,
+            ...filters,
+          })
         : null,
-    [provider, table, filters],
+    [provider, table, groupMembersTable, filters],
   );
   const { isInitialLoading, count, error } = useHasData(countQuery);
 
@@ -91,7 +111,7 @@ export function DataAppsAnalyticsPage() {
         )
       }
       filters={
-        <DataAppsAnalyticsFilterBar
+        <MonitorFilters
           date={date}
           onDateChange={(val) => patchUrlState({ date: val, page: 0 })}
           userFilter={{
@@ -99,8 +119,22 @@ export function DataAppsAnalyticsPage() {
             options: userOptions,
             onChange: (val) => patchUrlState({ user: val, page: 0 }),
           }}
-          // Data app activity is scoped by app and user, so there's no group or tenant filter.
-          extraFilter={
+          groupFilter={{
+            value: group,
+            options: groupOptions,
+            noFilterValue: groupNoFilterValue,
+            onChange: (val) => patchUrlState({ group: val, page: 0 }),
+          }}
+          tenantFilter={
+            hasTenants
+              ? {
+                  value: tenant,
+                  options: tenantOptions,
+                  onChange: (val) => patchUrlState({ tenant: val, page: 0 }),
+                }
+              : undefined
+          }
+          leadingFilter={
             <>
               <DataAppFilterSelect
                 value={app}
@@ -108,24 +142,31 @@ export function DataAppsAnalyticsPage() {
                 provider={provider}
                 table={table}
                 dateFilter={dateFilter}
+                width={FILTER_WIDTH}
               />
               <EntityTypeFilterSelect
                 value={type}
                 onChange={(val) => patchUrlState({ type: val, page: 0 })}
+                width={FILTER_WIDTH}
               />
             </>
           }
+          filterWidth={FILTER_WIDTH}
         />
       }
-      error={error ?? audit.error ?? missingColumnsError}
+      error={
+        error ?? audit.error ?? groupMembersAudit.error ?? missingColumnsError
+      }
       isInitialLoading={isInitialLoading}
       isTableRoute
     >
       <DataAppLogTable
         provider={provider}
         table={table}
+        groupMembersTable={groupMembersTable}
         filters={filters}
         hasPii={hasPii}
+        hasTenants={hasTenants}
         page={page}
         total={count}
         onPageChange={(newPage) =>

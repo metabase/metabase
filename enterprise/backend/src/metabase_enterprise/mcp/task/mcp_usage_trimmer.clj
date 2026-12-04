@@ -40,7 +40,8 @@
 (task/defjob McpUsageTrimmer
   "Delete old MCP usage log rows"
   {:saved-class "metabase_enterprise.mcp.task.mcp_usage_trimmer.McpUsageTrimmer"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (trim-old-mcp-usage-data!))
 

@@ -8,7 +8,6 @@
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
-   [metabase.collections.schema :as collections.schema]
    [metabase.embedding.settings :as embed.settings]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib-be.schema :as lib-be.schema]
@@ -52,6 +51,11 @@
   "The Cards with `card-ids`, by id."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn identity :model/Card :id [:in %]) card-ids))
+
+(mu/defn measures
+  "The Measures with `measure-ids`."
+  [measure-ids :- [:set ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/Measure :id [:in %]) measure-ids))
 
 (mu/defn timelines
   "The Timelines with `timeline-ids`; ids of deleted Timelines are skipped."
@@ -185,6 +189,12 @@
   [document-id :- ms/PositiveInt]
   (t2/select-pks-set :model/Card :document_id document-id))
 
+(mu/defn public-document-ids :- [:set ms/PositiveInt]
+  "The ids of the Documents with `document-ids` that have a public link."
+  [document-ids :- [:set ms/PositiveInt]]
+  (or (mdb/select-batched-set #(t2/select-pks-set :model/Document :id [:in %] :public_uuid [:not= nil]) document-ids)
+      #{}))
+
 (mu/defn insert-cards!
   "Insert the Card `rows` with one statement for each set of columns they have and return the new instances, in the
   order of `rows`."
@@ -215,7 +225,7 @@
 (mu/defn dashcard-counts-by-card
   "Rows of `:card_id` and `:count` of DashboardCards each of `card-ids` appears on, directly or as a series."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched #(t2/query {:select   [[:%count.* :count] :card_id]
+  (mdb/select-batched #(t2/query {:select   [[[:count :*] :count] :card_id]
                                   :from     [[^:allow-subquery {:union-all [^:allow-subquery {:select [:card_id]
                                                                                               :from   [(t2/table-name :model/DashboardCard)]
                                                                                               :where  [:in :card_id %]}
@@ -229,33 +239,48 @@
 (mu/defn parameter-card-counts-by-card
   "Rows of `:card_id` and `:count` of ParameterCards for each of `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched #(t2/query {:select   [[:%count.* :count] :card_id]
+  (mdb/select-batched #(t2/query {:select   [[[:count :*] :count] :card_id]
                                   :from     [(t2/table-name :model/ParameterCard)]
                                   :where    [:in :card_id %]
                                   :group-by [:card_id]})
                       card-ids))
 
+(def ^:private referenced-run-contexts
+  "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
+  ["dynamic-goal"])
+
+(defn not-referenced-run
+  "Where-clause that leaves out runs of a Card made to feed another entity. `context-column` is the
+  `query_execution.context` column, qualified as the query needs."
+  [context-column]
+  [:or [:= context-column nil] [:not-in context-column referenced-run-contexts]])
+
+(defn- own-uncached-runs
+  "Where-clause for the uncached executions of `card-ids`. Runs in `referenced-run-contexts` don't count."
+  [card-ids]
+  [:and
+   [:not= :running_time nil]
+   [:not= :cache_hit true]
+   (not-referenced-run :context)
+   [:in :card_id card-ids]])
+
 (mu/defn average-running-times-by-card
-  "Rows of `:card_id` and average `:running_time` of uncached executions for each of `card-ids`."
+  "Rows of `:card_id` and average `:running_time` of uncached executions for each of `card-ids`. Runs in
+  `referenced-run-contexts` don't count."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched #(t2/query {:select   [[:%avg.running_time :running_time] :card_id]
+  (mdb/select-batched #(t2/query {:select   [[[:avg :running_time] :running_time] :card_id]
                                   :from     [(t2/table-name :model/QueryExecution)]
-                                  :where    [:and
-                                             [:not= :running_time nil]
-                                             [:not= :cache_hit true]
-                                             [:in :card_id %]]
+                                  :where    (own-uncached-runs %)
                                   :group-by [:card_id]})
                       card-ids))
 
 (mu/defn last-query-starts-by-card
-  "Rows of `:card_id` and latest `:started_at` of uncached executions for each of `card-ids`."
+  "Rows of `:card_id` and latest `:started_at` of uncached executions for each of `card-ids`. Runs in
+  `referenced-run-contexts` don't count."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched #(t2/query {:select   [[:%max.started_at :started_at] :card_id]
+  (mdb/select-batched #(t2/query {:select   [[[:max :started_at] :started_at] :card_id]
                                   :from     [(t2/table-name :model/QueryExecution)]
-                                  :where    [:and
-                                             [:not= :running_time nil]
-                                             [:not= :cache_hit true]
-                                             [:in :card_id %]]
+                                  :where    (own-uncached-runs %)
                                   :group-by [:card_id]})
                       card-ids))
 
@@ -868,23 +893,6 @@
   [card-id      :- ::lib.schema.id/card
    last-used-at :- ms/TemporalInstant]
   (t2/update! :model/Card :id card-id {:last_used_at last-used-at}))
-
-(mu/defn shift-card-positions! :- :int
-  "Add or subtract one from the `collection_position` of the Cards in the Collection with `collection-id` whose position is
-  in `positions`, `{:from n :to m}` with either bound left out, as `direction` says, returning the number updated."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions
-   direction     :- ::collections.schema/position-direction]
-  (t2/update! :model/Card {:collection_id       collection-id
-                           :collection_position (collection/position-clause positions)}
-              {:collection_position [direction :collection_position 1]}))
-
-(mu/defn cards-at-positions
-  "The Cards in the Collection with `collection-id` whose `collection_position` is in `positions`, `{:from n :to m}` with
-  either bound left out."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions]
-  (t2/select :model/Card :collection_id collection-id :collection_position (collection/position-clause positions)))
 
 (mu/defn positioned-cards-in-collections :- [:sequential [:map {:closed true}
                                                           [:id                  ms/PositiveInt]

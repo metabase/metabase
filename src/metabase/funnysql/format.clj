@@ -321,6 +321,7 @@
     :not-like
     :not=
     :or
+    :regexp
     honey.sql.pg-ops/atat})
 
 (defn- predicate-call?
@@ -526,30 +527,18 @@
       (append-sql! context ")"))))
 
 (defn- expr-identifier!
-  "Compile a keyword as a quoted and escaped identifier, or a `:%f.arg` shorthand as the call it names."
+  "Compile a keyword as a quoted and escaped identifier, throwing for Honey SQL's `:%f.arg` call shorthand, which Funny
+  SQL does not support: a call is always the vector `[:f arg]`."
   [k context]
-  ;; the `%` shorthand can carry a `/` (`:%lower.metabase_field/name`), so match against the keyword's whole printed
-  ;; form rather than just its name
-  (let [s (if-let [kw-ns (namespace k)]
-            (str kw-ns "/" (name k))
-            (name k))]
-    (cond
-      ;; function keyword e.g. `:%now`, `:%count.*`, or `:%lower.metabase_field/name`. This has to come before the
-      ;; qualified-keyword case: `:%lower.metabase_field/name` *is* a qualified keyword -- its namespace is
-      ;; `%lower.metabase_field` -- but it means `lower(metabase_field.name)`, not an identifier. `.` separates the
-      ;; function name from its arguments, and a `/` within an argument qualifies it as `table.column`.
-      (str/starts-with? s "%")
-      (let [[f & args] (str/split (subs s 1) #"\.")]
-        (call! (into [(keyword f)] (map keyword) args) context))
-
-      (qualified-keyword? k)
-      (do
-        (identifier! (namespace k) context)
-        (append-sql! context ".")
-        (identifier! (name k) context))
-
-      :else
-      (identifier! (name k) context))))
+  (when (str/starts-with? (u/qualified-name k) "%")
+    (throw (ex-info (clojure.core/format "Funny SQL doesn't support the %s call shorthand; write the call as a vector" k)
+                    {:identifier k})))
+  (if (qualified-keyword? k)
+    (do
+      (identifier! (namespace k) context)
+      (append-sql! context ".")
+      (identifier! (name k) context))
+    (identifier! (name k) context)))
 
 (defn- expr-value!
   "Compile a literal value: `NULL`, `TRUE`/`FALSE`, a number, or a bound `?`."
@@ -858,6 +847,28 @@
   (append-sql! context " @@ ")
   (expr! rhs context))
 
+(defn- call-match-against!
+  "Compile MySQL's Boolean-mode full text search match `MATCH (column) AGAINST (query IN BOOLEAN MODE)`."
+  [[_ column query] context]
+  (when-not (= (engine context) :mysql)
+    (throw (ex-info "MATCH AGAINST requires MySQL" {:column column})))
+  (check-identifier-form column)
+  (append-sql! context "MATCH (")
+  (expr! column context)
+  (append-sql! context ") AGAINST (")
+  (expr! query context)
+  (append-sql! context " IN BOOLEAN MODE)"))
+
+(defn- call-system-variable!
+  "Compile MySQL's session system variable `@@name`, splicing the name, which must be a word."
+  [[_ variable] context]
+  (when-not (= (engine context) :mysql)
+    (throw (ex-info "A system variable requires MySQL" {:variable variable})))
+  (when-not (re-matches #"^\w+$" (name variable))
+    (throw (ex-info "Invalid system variable" {:variable variable})))
+  (append-sql! context "@@")
+  (append-sql! context (name variable)))
+
 (defn- call-function!
   "Compile a call of a whitelisted plain SQL function, `f(args...)`."
   [[f & args] context]
@@ -871,9 +882,9 @@
 (defn- call!
   "Compile a call, dispatching on its operator like [[::funnysql.schema/expr.call]]."
   [[f & args :as form] context]
-  ;; This `case` has no default behavior for an unknown function on purpose: `f` can come from an attacker-derived
-  ;; `:%foo` keyword (see `expr-identifier!`), so an unrecognized function name must throw instead of being spliced
-  ;; into the SQL raw. All allowed functions need to be explicitly whitelisted.
+  ;; This `case` has no default behavior for an unknown function on purpose: `f` can come from attacker-derived input,
+  ;; so an unrecognized function name must throw instead of being spliced into the SQL raw. All allowed functions need
+  ;; to be explicitly whitelisted.
   ;;
   ;; ⚠⚠⚠ DO NOT ADD SUPPORT FOR `:raw` -- IT IS NOT SUPPORTED ON PURPOSE ⚠⚠⚠
   ;;
@@ -904,9 +915,11 @@
     :literal           (call-literal! form context)
     :escape            (call-escape! form context)
     :position          (call-position! form context)
+    :match-against     (call-match-against! form context)
+    :system-variable   (call-system-variable! form context)
     :call              (call-call! form context)
 
-    (:< :<= :> :>= :like :ilike :not-like :is :is-not)
+    (:< :<= :> :>= :like :ilike :not-like :regexp :is :is-not)
     (call-comparison! form context)
 
     (:+ :- :/ :* :% :||)
@@ -971,6 +984,47 @@
         :if-not-exists (append-sql! context "IF NOT EXISTS ")))
     (expr! identifier context)))
 
+(defn- charset-or-collation!
+  "Compile `COLLATE name` or `CHARACTER SET name`."
+  [option identifier context]
+  (check-identifier-form identifier)
+  (append-sql! context (if (= option :collate) "COLLATE " "CHARACTER SET "))
+  (expr! identifier context))
+
+(defn- require-mysql!
+  "Throw unless `context` compiles for MySQL."
+  [what context]
+  (when-not (= (engine context) :mysql)
+    (throw (ex-info (str what " requires MySQL") {:engine (engine context)}))))
+
+(defn- clause-engine!
+  "Compile MySQL's `ENGINE InnoDB` table option, the only storage engine allowed."
+  [storage-engine context]
+  (require-mysql! "A table engine" context)
+  (when-not (= storage-engine :innodb)
+    (throw (ex-info "Table engine must be :innodb" {:storage-engine storage-engine})))
+  (append-sql! context "ENGINE InnoDB"))
+
+(defn- clause-character-set!
+  "Compile MySQL's `CHARACTER SET name` table option."
+  [identifier context]
+  (require-mysql! "A table character set" context)
+  (charset-or-collation! :character-set identifier context))
+
+(defn- clause-collate!
+  "Compile MySQL's `COLLATE name` table option."
+  [identifier context]
+  (require-mysql! "A table collation" context)
+  (charset-or-collation! :collate identifier context))
+
+(defn- clause-analyze-table!
+  "Compile MySQL's `ANALYZE TABLE table`."
+  [table context]
+  (require-mysql! "ANALYZE TABLE" context)
+  (check-identifier-form table)
+  (append-sql! context "ANALYZE TABLE ")
+  (expr! table context))
+
 (defn- column-default!
   "Compile the value of a column's `DEFAULT`. DDL takes no parameters, so the value has to end up in the SQL text: a
   number is spliced even where [[number!]] would bind it, and anything that would compile to a `?` -- a string, say --
@@ -1009,8 +1063,14 @@
                 :auto-increment
                 (append-sql! context "AUTO_INCREMENT")
 
+                (:collate :character-set)
+                (charset-or-collation! option (first args) context)
+
                 :not-null
                 (append-sql! context "NOT NULL")
+
+                :null
+                (append-sql! context "NULL")
 
                 :default
                 ;; check `args` for emptiness rather than truthiness of its first element -- `false` and `nil` are
@@ -1394,6 +1454,7 @@
 (defn- clause-on-duplicate-key-update!
   "Compile `ON DUPLICATE KEY UPDATE ...`."
   [kvs context]
+  (require-mysql! "ON DUPLICATE KEY UPDATE" context)
   (append-sql! context "ON DUPLICATE KEY UPDATE ")
   (assignments! kvs context))
 
@@ -1414,6 +1475,10 @@
    :with-recursive          clause-with-recursive!
    :create-table            clause-create-table!
    :with-columns            clause-with-columns!
+   :engine                  clause-engine!
+   :character-set           clause-character-set!
+   :collate                 clause-collate!
+   :analyze-table           clause-analyze-table!
    :insert-into             clause-insert-into!
    :merge-into              clause-merge-into!
    :using                   clause-using!

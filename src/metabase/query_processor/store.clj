@@ -20,7 +20,6 @@
   (:refer-clojure :exclude [get-in])
   (:require
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -223,23 +222,3 @@
   {:style/indent [:defn]}
   [database-id-or-metadata-providerable & body]
   `(do-with-metadata-provider ~database-id-or-metadata-providerable (^:once fn* [] ~@body)))
-
-;;;;
-;;;; DEPRECATED STUFF
-;;;;
-
-(mu/defn ->legacy-metadata
-  "For compatibility: convert Lib-style metadata as returned by [[metabase.lib.metadata.protocols]]
-  or [[metabase.lib.metadata]] functions
-  (with `kebab-case` keys and `:lib/type`) to legacy QP/application database style metadata (with `snake_case` keys
-  and Toucan 2 model `:type` metadata).
-
-  Try to avoid using this, we would like to remove this in the near future.
-
-  (Note: it is preferable to use [[metabase.lib.core/lib-metadata-column->legacy-metadata-column]] instead of this
-  function if you REALLY need to do this sort of conversion.)"
-  {:deprecated "0.48.0"}
-  [lib-metadata-col :- :metabase.lib.schema.metadata/column]
-  (-> lib-metadata-col
-      lib/lib-metadata-column->legacy-metadata-column
-      (vary-meta assoc :type :metadata/column)))
