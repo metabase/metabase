@@ -55,8 +55,40 @@ export function setupDeleteCardEndpoint(cardId: CardId) {
   fetchMock.delete(`path:/api/card/${cardId}`, 204);
 }
 
-export function setupUpdateCardEndpointWithError(cardId: CardId) {
-  fetchMock.put(`path:/api/card/${cardId}`, { status: 500, body: {} });
+/**
+ * With `repeat`, answers only that many PUT requests with the error. Later
+ * requests go to the next matching route, such as the one of
+ * `setupCardEndpoints` registered after it.
+ */
+export function setupUpdateCardEndpointWithError(
+  cardId: CardId,
+  {
+    status = 500,
+    body = {},
+    repeat,
+  }: { status?: number; body?: object; repeat?: number } = {},
+) {
+  fetchMock.put(`path:/api/card/${cardId}`, { status, body }, { repeat });
+}
+
+export type CardsDashboardsResponse = {
+  card_id: CardId;
+  dashboards: (
+    | { id: DashboardId; name: string; error?: string }
+    | { error: "unreadable-dashboard" }
+  )[];
+}[];
+
+/**
+ * Answers `POST /api/cards/dashboards` for a request for exactly `cardIds`.
+ */
+export function setupCardsDashboardsEndpoint(
+  cardIds: CardId[],
+  response: CardsDashboardsResponse,
+) {
+  fetchMock.post("path:/api/cards/dashboards", response, {
+    body: { card_ids: cardIds },
+  });
 }
 
 export function setupCardByEntityIdEndpoints(card: Card) {
