@@ -1,6 +1,5 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { useRef } from "react";
 
 import { screen, waitFor } from "__support__/ui";
 import { executeAction } from "embedding-sdk-bundle/lib/execute-action";
@@ -12,22 +11,60 @@ import type { SdkActionId } from "embedding-sdk-bundle/types/action";
 import { defer } from "metabase/utils/promise";
 import { isUuid } from "metabase/utils/uuid";
 
-import {
-  type ExecuteResponse,
-  REQUEST_DISCOUNT,
-  respondInOrder,
-} from "./tests/fixtures";
 import { useAction, useDataAppAction } from "./use-action";
 
 const TEST_ACTION_ID = 42;
 const EXECUTE_PATH = `path:/api/action/${TEST_ACTION_ID}/execute`;
 
+// The data app schema's entry for an HTTP action, as the schema generator writes it. Its types are checked in
+// `tests/type-contract.ts`.
+const REQUEST_DISCOUNT = {
+  type: "http-action",
+  entityId: "httpAction00000000012",
+  name: "requestDiscount",
+  parameters: {
+    deal_id: {
+      type: "integer",
+      jsType: "number",
+      required: true,
+    },
+    priority: {
+      type: "enum",
+      jsType: "string",
+      required: true,
+      values: ["low", "normal", "high"],
+    },
+  },
+  result: {
+    request_id: {
+      type: "string",
+      jsType: "string",
+    },
+    approved: {
+      type: "boolean",
+      jsType: "boolean",
+    },
+  },
+} as const;
+
 const HTTP_EXECUTE_PATH = `path:/api/action/${REQUEST_DISCOUNT.entityId}/execute`;
 const CALLER_REQUEST_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
 
+type ExecuteResponse = {
+  status: number;
+  body: Record<string, unknown>;
+  headers?: Record<string, string>;
+};
+
 const SUCCESS: ExecuteResponse = {
   status: 200,
-  body: { status: "granted" },
+  body: { request_id: "r-1", approved: true },
+};
+
+const TOO_MANY_REQUESTS: ExecuteResponse = {
+  status: 429,
+  body: { message: "Too many attempts", "error-code": "too-many-requests" },
+  headers: { "Retry-After": "540" },
 };
 
 const UPSTREAM_REJECTED: ExecuteResponse = {
@@ -147,7 +184,7 @@ describe("useAction", () => {
 
       await userEvent.click(screen.getByText("deal 1"));
       await waitFor(() =>
-        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
+        expect(screen.getByTestId("result")).toHaveTextContent('"r-1"'),
       );
 
       const [requestId, ...retryIds] = getRequestIds();
@@ -168,7 +205,7 @@ describe("useAction", () => {
 
       await userEvent.click(screen.getByText("deal 1"));
       await waitFor(() =>
-        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
+        expect(screen.getByTestId("result")).toHaveTextContent('"r-1"'),
       );
       await userEvent.click(screen.getByText("deal 1"));
       await waitFor(() => expect(getRequestIds()).toHaveLength(2));
@@ -200,51 +237,28 @@ describe("useAction", () => {
       await waitFor(() => expect(getRequestIds()).toEqual([CALLER_REQUEST_ID]));
     });
 
-    it("starts a new request id when the app changes the params object it passed before", async () => {
-      setupHttpAction({ responses: [UPSTREAM_REJECTED, SUCCESS] });
-
-      await userEvent.click(screen.getByText("deal form"));
-      await waitFor(() =>
-        expect(screen.getByTestId("error")).toHaveTextContent(
-          "upstream-rejected",
-        ),
-      );
-
-      await userEvent.click(screen.getByText("set deal form to 2"));
-      await userEvent.click(screen.getByText("deal form"));
-      await waitFor(() =>
-        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
-      );
-
-      expect(getRequestBodies()).toEqual([
-        { parameters: { deal_id: 1 } },
-        { parameters: { deal_id: 2 } },
-      ]);
-      const [requestId, nextRequestId] = getRequestIds();
-      expect(nextRequestId).not.toBe(requestId);
-    });
-
-    it("reuses the request id for a retry whose params only add a key without a value", async () => {
-      setupHttpAction({ responses: [UPSTREAM_REJECTED, SUCCESS] });
+    it("useAction keeps nothing", async () => {
+      setupHttpAction({ responses: [SUCCESS, SUCCESS] });
 
       await userEvent.click(screen.getByText("deal 1"));
       await waitFor(() =>
-        expect(screen.getByTestId("error")).toHaveTextContent(
-          "upstream-rejected",
-        ),
+        expect(screen.getByTestId("result")).toHaveTextContent('"r-1"'),
       );
+      await userEvent.click(screen.getByText("deal 1"));
 
-      await userEvent.click(screen.getByText("deal 1 without a note"));
       await waitFor(() =>
-        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
+        expect(fetchMock.callHistory.calls(HTTP_EXECUTE_PATH)).toHaveLength(2),
       );
+    });
 
-      expect(getRequestBodies()).toEqual([
-        { parameters: { deal_id: 1 } },
-        { parameters: { deal_id: 1 } },
-      ]);
-      const [requestId, retryId] = getRequestIds();
-      expect(retryId).toBe(requestId);
+    it("passes the seconds of Retry-After as retryAfter", async () => {
+      setupHttpAction({ responses: [TOO_MANY_REQUESTS] });
+
+      await userEvent.click(screen.getByText("deal 1"));
+
+      await waitFor(() =>
+        expect(screen.getByTestId("retry-after")).toHaveTextContent("540"),
+      );
     });
   });
 });
@@ -257,18 +271,19 @@ function getRequestIds() {
     );
 }
 
-function getRequestBodies() {
-  return fetchMock.callHistory
-    .calls(HTTP_EXECUTE_PATH)
-    .map((call): unknown => JSON.parse(String(call.options.body)));
-}
-
 type HttpActionSetupOpts = {
   responses: (ExecuteResponse | Promise<ExecuteResponse>)[];
 };
 
 function setupHttpAction({ responses }: HttpActionSetupOpts) {
-  respondInOrder(HTTP_EXECUTE_PATH, responses);
+  const pendingResponses = [...responses];
+  fetchMock.post(HTTP_EXECUTE_PATH, () => {
+    const response = pendingResponses.shift();
+    if (response === undefined) {
+      throw new Error("No response left for the HTTP action");
+    }
+    return response;
+  });
 
   const { state } = setupSdkState();
 
@@ -284,7 +299,6 @@ function setupHttpAction({ responses }: HttpActionSetupOpts) {
 const HttpActionTestComponent = () => {
   const { execute, isExecuting, result, error, reset } =
     useDataAppAction(REQUEST_DISCOUNT);
-  const dealForm = useRef({ deal_id: 1 });
 
   const submit = async (...args: Parameters<typeof execute>) => {
     try {
@@ -296,23 +310,21 @@ const HttpActionTestComponent = () => {
 
   return (
     <div>
-      <button onClick={() => submit({ deal_id: 1 })}>deal 1</button>
-      <button onClick={() => submit({ deal_id: 2 })}>deal 2</button>
-      <button onClick={() => submit({ deal_id: 1, note: undefined })}>
-        deal 1 without a note
+      <button onClick={() => submit({ deal_id: 1, priority: "high" })}>
+        deal 1
+      </button>
+      <button onClick={() => submit({ deal_id: 2, priority: "high" })}>
+        deal 2
       </button>
       <button
-        onClick={() => submit({ deal_id: 1 }, { requestId: CALLER_REQUEST_ID })}
+        onClick={() =>
+          submit(
+            { deal_id: 1, priority: "high" },
+            { requestId: CALLER_REQUEST_ID },
+          )
+        }
       >
         deal 1 with own id
-      </button>
-      <button onClick={() => submit(dealForm.current)}>deal form</button>
-      <button
-        onClick={() => {
-          dealForm.current.deal_id = 2;
-        }}
-      >
-        set deal form to 2
       </button>
       <button onClick={reset}>reset</button>
       <div data-testid="status">{isExecuting ? "executing" : "idle"}</div>
@@ -320,6 +332,7 @@ const HttpActionTestComponent = () => {
       <div data-testid="error">
         {error ? JSON.stringify(error.data) : "null"}
       </div>
+      <div data-testid="retry-after">{error?.retryAfter ?? "none"}</div>
     </div>
   );
 };

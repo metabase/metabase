@@ -10,6 +10,10 @@ import {
   formatDateRange,
 } from "embedding-sdk-bundle/lib/format-date-range";
 import { queryDataset } from "embedding-sdk-bundle/lib/query-dataset";
+import {
+  queryHttpAction,
+  watchHttpAction,
+} from "embedding-sdk-bundle/lib/query-http-action";
 import { queryQuestion } from "embedding-sdk-bundle/lib/query-question";
 import { validateFunctionSchema } from "embedding-sdk-bundle/lib/validate-function-schema";
 import {
@@ -73,6 +77,8 @@ export const sdkBundleExports: MetabaseEmbeddingSdkBundleExports = {
   queryDataset,
   queryQuestion,
   executeAction,
+  queryHttpAction,
+  watchHttpAction,
   formatDate,
   formatDateRange,
 };

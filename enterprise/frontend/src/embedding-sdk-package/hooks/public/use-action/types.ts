@@ -97,6 +97,8 @@ export type AnyActionResult =
  * an HTTP action's `upstream-rejected` or `upstream-timeout`, and
  * `error.data.upstreamStatus` is the status the action's upstream answered
  * with, when it answered.
+ * `retryAfter` is how many seconds to wait before calling again, when the
+ * response says, as a `too-many-requests` error does.
  *
  * @category useAction
  */
@@ -109,6 +111,7 @@ export type ActionExecuteError = {
     upstreamStatus?: number;
   };
   isCancelled: boolean;
+  retryAfter?: number;
 };
 
 /**
@@ -283,8 +286,9 @@ export type HttpActionParameterSchema = HttpActionValueSchema & {
 
 /**
  * An HTTP action as a data app's schema declares it under `httpActions`: the
- * saved action `entityId` names, the parameters a caller sets, and the fields
- * of its result.
+ * saved action `entityId` names, the parameters a caller sets, the fields of
+ * its result, and the `cache` of one whose result may be reused, which
+ * `useActionQuery` reads.
  *
  * @category useAction
  */
@@ -294,6 +298,7 @@ export type HttpActionDefinition = {
   name: string;
   parameters: Record<string, HttpActionParameterSchema>;
   result: Record<string, HttpActionValueSchema>;
+  cache?: { ttlSeconds: number };
 };
 
 type HttpActionJsTypes = {

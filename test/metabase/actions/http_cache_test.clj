@@ -753,7 +753,7 @@
   (let [exposed (set (str/split (get (mw.security/access-control-headers "https://example.com" "https://example.com")
                                      "Access-Control-Expose-Headers")
                                 #",\s*"))]
-    (is (every? exposed ["X-Metabase-Result-Age" "X-Metabase-Result-TTL" "Cache-Status"]))))
+    (is (every? exposed ["X-Metabase-Result-Age" "X-Metabase-Result-TTL" "Cache-Status" "Retry-After"]))))
 
 (deftest identity-claims-test
   (testing "the claims of a token, without those that are new on each call"

@@ -1,4 +1,9 @@
-import type { WritebackActionId, WritebackParameter } from "./actions";
+import type {
+  ActionExecutionResult,
+  ParametersForActionExecution,
+  WritebackActionId,
+  WritebackParameter,
+} from "./actions";
 import type { CollectionId } from "./collection";
 import type { BaseEntityId } from "./entity-id";
 import type { UserId, UserInfo } from "./user";
@@ -184,6 +189,33 @@ export type UpdateHttpActionRequest = {
 
 export type InvalidateHttpActionCacheResponse = {
   cache_invalidated_at: string;
+};
+
+export type ExecuteHttpActionRequest = {
+  id: WritebackActionId | BaseEntityId;
+  parameters: ParametersForActionExecution;
+  /** Sent as `X-Metabase-Request-Id`, the key an HTTP action's upstream deduplicates a submission by. */
+  requestId?: string;
+};
+
+/** A read of an HTTP action that caches. Its key is the action and the parameters. */
+export type QueryHttpActionRequest = {
+  id: WritebackActionId | BaseEntityId;
+  parameters: ParametersForActionExecution;
+  /** The app schema's TTL: a result is kept for the smaller of it and the server's. */
+  maxTtlSeconds: number;
+  /** Skips the server's stored result and stores a new one, for a superuser only. */
+  fresh?: boolean;
+  /** Skips the result the frontend keeps, but not the server's. */
+  skipMemory?: boolean;
+};
+
+export type HttpActionRead = {
+  result: ActionExecutionResult;
+  /** When the upstream answered, in ms on the browser's clock. */
+  fetchedAt: number;
+  /** How long after `fetchedAt` the frontend serves the result again: 0 when the server didn't say. */
+  ttlSeconds: number;
 };
 
 export type ResolveHttpActionRequest = {

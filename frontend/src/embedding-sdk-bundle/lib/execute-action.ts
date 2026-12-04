@@ -9,6 +9,7 @@ import type {
 } from "embedding-sdk-bundle/types/action";
 import {
   executeAction as executeActionMutation,
+  executeHttpAction as executeHttpActionMutation,
   executeUnsavedAction as executeUnsavedActionMutation,
 } from "metabase/api/action";
 import { isDataApp, isDataAppDev } from "metabase/embedding-sdk/config";
@@ -115,7 +116,7 @@ async function executeHttpAction(
 ): Promise<ExecuteActionResult> {
   return reduxStore
     .dispatch(
-      executeActionMutation.initiate({
+      executeHttpActionMutation.initiate({
         id: parseActionId(definition.entityId),
         // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
         // endpoint validates the values server-side.

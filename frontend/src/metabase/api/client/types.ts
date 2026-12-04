@@ -9,7 +9,9 @@ export type RequestOptions<RawResponse extends boolean = boolean> = {
   /**
    * When `true`, resolve with the raw `Response` instead of the parsed body —
    * for callers that read it themselves (binary downloads, map tiles as a blob).
-   * Passing a literal `true` narrows the resolved type to `Response`.
+   * Passing a literal `true` narrows the resolved type to `Response`. A failure
+   * still rejects with `{ status, data }`, plus the response's `headers` by
+   * lower-cased name.
    */
   rawResponse?: RawResponse;
 };
