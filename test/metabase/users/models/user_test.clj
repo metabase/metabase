@@ -513,11 +513,9 @@
                               (user/update-users! [{:id user-id :email stand-in-email}])))
         (is (not= stand-in-email (t2/select-one-fn :email :model/User :id user-id)))))
     (testing "guard: a stand-in can be created and keeps its address on update"
-      (try
+      (mt/with-model-cleanup [:model/User]
         (let [[{user-id :id}] (user/create-users! [{:email stand-in-email :type :permission-preview :is_active false}])]
-          (is (nil? (user/update-users! [{:id user-id :email stand-in-email :first_name "Stand-in"}]))))
-        (finally
-          (t2/delete! :model/User :email stand-in-email))))))
+          (is (nil? (user/update-users! [{:id user-id :email stand-in-email :first_name "Stand-in"}]))))))))
 
 (deftest create-users-with-different-columns-keeps-defaults-test
   (mt/with-model-cleanup [:model/User]

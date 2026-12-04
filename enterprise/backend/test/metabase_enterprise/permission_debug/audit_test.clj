@@ -163,9 +163,13 @@
         ;; called inside `with-gtaps!`, which runs on a copy of the test database with its own ids
         category-field (fn [] [:field (mt/id :venues :category_id) nil])
         sql-sandbox    (fn []
-                         (mt/native-query
-                          {:query         "SELECT * FROM venues WHERE category_id = {{cat}}"
-                           :template-tags {"cat" {:name "cat" :display-name "cat" :type :number :required true}}}))
+                         (-> (lib/native-query (mt/metadata-provider)
+                                               "SELECT * FROM venues WHERE category_id = {{cat}}")
+                             (lib/with-template-tags {"cat" {:id           (str (random-uuid))
+                                                             :name         "cat"
+                                                             :display-name "cat"
+                                                             :type         :number
+                                                             :required     true}})))
         mbql-sandboxed (met/with-gtaps! {:gtaps      {:venues {:remappings {:category [:dimension (category-field)]}}}
                                          :attributes {"category" "50"}}
                          (preview-count))
@@ -213,12 +217,15 @@
                    :model/Card {hidden-card-id :id} {:collection_id hidden-collection-id
                                                      :dataset_query (venues-count-query)}
                    :model/Dashboard {dashboard-id :id} {:collection_id collection-id
-                                                        :parameters    [{:name "Name" :slug "name" :id "a" :type :string/contains}]}
+                                                        :parameters    [{:name "Name" :slug "name" :id "a"
+                                                                         :type :string/contains}]}
                    :model/DashboardCard {dashcard-id :id} {:dashboard_id       dashboard-id
                                                            :card_id            card-id
-                                                           :parameter_mappings [{:parameter_id "a"
-                                                                                 :card_id      card-id
-                                                                                 :target       [:dimension [:field (mt/id :venues :name) nil]]}]}]
+                                                           :parameter_mappings
+                                                           [{:parameter_id "a"
+                                                             :card_id      card-id
+                                                             :target       [:dimension
+                                                                            [:field (mt/id :venues :name) nil]]}]}]
       (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
       (f {:collection-id collection-id, :card-id card-id, :dashboard-id dashboard-id, :dashcard-id dashcard-id
           :hidden-card-id hidden-card-id, :ad-hoc-query (venues-count-request)}))))

@@ -1,11 +1,12 @@
 (ns metabase-enterprise.permission-debug.reasons-test
-  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase-enterprise.permission-debug.reasons-test]}}}}}}
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
    [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
    [metabase.test :as mt]
@@ -40,6 +41,27 @@
     (when-not (= "completed" (:status response))
       (str (or (:error response) response)))))
 
+(defn- table-query
+  "A query of the test data Table `table-name`."
+  [table-name]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id table-name)))))
+
+(defn- joined-query
+  "A query of the test data Table `table-name` joined to `other-table` on `field-name` = the other Table's id."
+  [table-name field-name other-table]
+  (let [mp (mt/metadata-provider)]
+    (lib/join (table-query table-name)
+              (lib/join-clause (lib.metadata/table mp (mt/id other-table))
+                               [(lib/= (lib.metadata/field mp (mt/id table-name field-name))
+                                       (lib.metadata/field mp (mt/id other-table :id)))]))))
+
+(defn- card-query
+  "A query of the Card with `card-id`."
+  [card-id]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/card mp card-id))))
+
 (defn- category-sandbox []
   {:attribute_remappings {"category" [:dimension [:field (mt/id :venues :category_id) nil]]}})
 
@@ -72,7 +94,8 @@
         (mt/with-temp [:model/User {other-id :id} {}]
           (let [denied (debug :card/read other-id card-id)]
             (is (= "denied" (:decision denied)))
-            (is (= "You don't have permissions to do that." (mt/user-http-request other-id :get 403 (str "card/" card-id))))
+            (is (= "You don't have permissions to do that."
+                   (mt/user-http-request other-id :get 403 (str "card/" card-id))))
             (is (= "none" (-> denied :reasons :collection :value)))
             (is (empty? (filter :applies? (-> denied :reasons :collection :groups))))))))))
 
@@ -94,8 +117,9 @@
                    :model/User {user-id :id} {:login_attributes {"category" "2"}}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil} (category-sandbox))
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil}
+                                           (category-sandbox))
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (grant-venues! group)
       (is (nil? (run-error user-id card-id)))
       (let [result  (debug :card/query user-id card-id)
@@ -121,8 +145,9 @@
                    :model/User {user-id :id} {}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil} (category-sandbox))
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil}
+                                           (category-sandbox))
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (grant-venues! group)
       (perms/set-database-permission! group (mt/id) :perms/download-results :one-million-rows)
       (testing "a download that depends on the run is as open as the run"
@@ -145,26 +170,23 @@
                    :model/User {user-id :id} {:login_attributes {"category" "2"}}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Card {sandbox-card-id :id} {:dataset_query (mt/mbql-query venues
-                                                                       {:joins [{:source-table $$categories
-                                                                                 :alias        "Categories"
-                                                                                 :condition    [:= $category_id &Categories.categories.id]
-                                                                                 :fields       :all}]})}
+                   :model/Card {sandbox-card-id :id} {:dataset_query (joined-query :venues :category_id :categories)}
                    :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id sandbox-card-id}
                                            (category-sandbox))
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (grant-venues! group)
       (perms/set-table-permission! group (mt/id :categories) :perms/view-data :blocked)
       (is (some? (run-error user-id card-id)))
       (let [result (debug :card/query user-id card-id)]
         (testing "the query is expanded as the person, so the table their policy joins in is checked"
           (is (= "denied" (:decision result)))
-          (is (= {"test-data (h2).PUBLIC.CATEGORIES" #{"All Users" (:name (t2/select-one :model/PermissionsGroup :id group-id))}}
+          (is (= {"test-data (h2).PUBLIC.CATEGORIES" #{"All Users"
+                                                       (:name (t2/select-one :model/PermissionsGroup :id group-id))}}
                  (-> result :data :blocked-tables)))
           (is (some? (table-entry result "Categories"))))))))
 
 (defn- sql-query []
-  (mt/native-query {:query "SELECT * FROM VENUES"}))
+  (lib/native-query (mt/metadata-provider) "SELECT * FROM VENUES"))
 
 (defn- active-test-data-table-ids []
   (t2/select-pks-set :model/Table :db_id (mt/id) :active true))
@@ -187,7 +209,7 @@
                  (-> result :reasons :sql-cards))))))))
 
 (deftest runs-that-table-permissions-cannot-answer-are-undecided-test
-  (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+  (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :venues)}]
     (testing "a query-builder question on an inactive table, whose run is refused"
       (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
         (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) card-id))))))
@@ -207,8 +229,8 @@
                         (-> result :reasons :download)))))))))
     (testing "a question on a saved question in a collection they can't read, whose run is refused"
       (mt/with-temp [:model/Collection {collection-id :id :as collection} {}
-                     :model/Card {source-id :id} {:collection_id collection-id :dataset_query (mt/mbql-query venues)}
-                     :model/Card {outer-id :id} {:dataset_query (mt/mbql-query nil {:source-table (str "card__" source-id)})}]
+                     :model/Card {source-id :id} {:collection_id collection-id :dataset_query (table-query :venues)}
+                     :model/Card {outer-id :id} {:dataset_query (card-query source-id)}]
         (perms/revoke-collection-permissions! (perms/all-users-group) collection)
         (is (some? (run-error (mt/user->id :rasta) outer-id)))
         (is (= "undecided" (:decision (debug :card/query (mt/user->id :rasta) outer-id))))))
@@ -237,7 +259,7 @@
                                      :table_id             (mt/id :venues)
                                      :card_id              sandbox-card-id
                                      :attribute_remappings {}}
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (grant-venues! group)
       (let [result (debug :card/query user-id card-id)]
         (testing "the SQL of a rule leaves open whether the question runs"
@@ -256,11 +278,7 @@
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
                    :model/Card {sql-rule-id :id} {:dataset_query (sql-query)}
-                   :model/Card {join-rule-id :id} {:dataset_query (mt/mbql-query categories
-                                                                    {:joins [{:source-table $$users
-                                                                              :alias        "Users"
-                                                                              :condition    [:= $id &Users.users.id]
-                                                                              :fields       :all}]})}
+                   :model/Card {join-rule-id :id} {:dataset_query (joined-query :categories :id :users)}
                    :model/Sandbox _ {:group_id             group-id
                                      :table_id             (mt/id :venues)
                                      :card_id              sql-rule-id
@@ -269,11 +287,7 @@
                                      :table_id             (mt/id :categories)
                                      :card_id              join-rule-id
                                      :attribute_remappings {}}
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues
-                                                               {:joins [{:source-table $$categories
-                                                                         :alias        "Categories"
-                                                                         :condition    [:= $category_id &Categories.categories.id]
-                                                                         :fields       :all}]})}]
+                   :model/Card {card-id :id} {:dataset_query (joined-query :venues :category_id :categories)}]
       (grant-venues! group)
       (is (= #{(mt/id :venues) (mt/id :categories) (mt/id :users)}
              (reason-table-ids (debug :card/query user-id card-id)))))))
@@ -284,7 +298,8 @@
                    :model/User {user-id :id} {}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil} (category-sandbox))
+                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil}
+                                           (category-sandbox))
                    :model/Collection {collection-id :id :as collection} {}
                    :model/Card {card-id :id} {:collection_id collection-id :dataset_query (sql-query)}]
       (grant-venues! group)
@@ -311,8 +326,7 @@
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id high-id}
                    :model/Card source {:dataset_query   (sql-query)
                                        :result_metadata [{:name "ID" :display_name "ID" :base_type :type/Integer}]}
-                   :model/Card {on-source-id :id} {:dataset_query (mt/mbql-query nil
-                                                                    {:source-table (str "card__" (:id source))})}]
+                   :model/Card {on-source-id :id} {:dataset_query (card-query (:id source))}]
       (doseq [group [low high]]
         (perms/set-database-permission! group (mt/id) :perms/download-results :one-million-rows))
       ;; each table gets 1 million rows from some group, and each group is held back by one of them
@@ -338,7 +352,7 @@
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
                    :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "role"}
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (grant-venues! group)
       (is (nil? (run-error user-id card-id)))
       (let [result (debug :card/query user-id card-id)]
@@ -358,7 +372,7 @@
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
                    :model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "destination"}
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (mt/with-temp [:model/Database {destination-id :id} {:router_database_id (mt/id)
                                                            :name               "tenant-a"
                                                            :engine             :h2
@@ -386,7 +400,7 @@
                    :model/User {user-id :id} {}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (grant-venues! group)
       (perms/set-table-permission! group (mt/id :venues) :perms/download-results :ten-thousand-rows)
       (let [result (debug :card/download-data user-id card-id)]
@@ -404,7 +418,7 @@
                    :model/User {user-id :id} {}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                   :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (grant-venues! group)
       (t2/delete! :model/DataPermissions
                   :perm_type :perms/download-results
@@ -433,7 +447,7 @@
                        :model/PermissionsGroupMembership _ {:user_id user-id :group_id second-id}
                        :model/Sandbox _ (merge {:group_id first-id :table_id (mt/id :venues) :card_id nil}
                                                (category-sandbox))
-                       :model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
+                       :model/Card {card-id :id} {:dataset_query (table-query :venues)}]
           (grant-venues! first-group)
           (mt/with-temp [(if (= :sandbox second-policy) :model/Sandbox :model/ConnectionImpersonation) _
                          (if (= :sandbox second-policy)
@@ -456,9 +470,9 @@
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
                    :model/Collection {hidden-id :id :as hidden} {}
                    :model/Dashboard {dashboard-id :id} {}
-                   :model/Card {venues-id :id} {:dataset_query (mt/mbql-query venues)}
-                   :model/Card {checkins-id :id} {:dataset_query (mt/mbql-query checkins)}
-                   :model/Card {hidden-card-id :id} {:collection_id hidden-id :dataset_query (mt/mbql-query venues)}
+                   :model/Card {venues-id :id} {:dataset_query (table-query :venues)}
+                   :model/Card {checkins-id :id} {:dataset_query (table-query :checkins)}
+                   :model/Card {hidden-card-id :id} {:collection_id hidden-id :dataset_query (table-query :venues)}
                    :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id :card_id venues-id}]
       (grant-venues! group)
       (perms/set-table-permission! group (mt/id :checkins) :perms/view-data :blocked)
@@ -467,7 +481,7 @@
         (is (=? {:decision "allow", :data {:cards-total 1, :cards-blocked 0}}
                 (debug :dashboard/query user-id dashboard-id))))
       (testing "an action button shows none of its model's data, so a blocked model isn't a blocked card"
-        (mt/with-temp [:model/Card {model-id :id} {:type :model :dataset_query (mt/mbql-query checkins)}
+        (mt/with-temp [:model/Card {model-id :id} {:type :model :dataset_query (table-query :checkins)}
                        :model/Action {action-id :id} {:type :implicit :name "Update" :model_id model-id}
                        :model/DashboardCard _ {:dashboard_id dashboard-id :card_id model-id :action_id action-id}]
           (is (=? {:decision "allow", :data {:cards-total 1, :cards-blocked 0}}
@@ -486,8 +500,7 @@
             (is (=? {:decision "denied", :data {:cards-total 3, :cards-blocked 2}}
                     (debug :dashboard/query user-id dashboard-id)))))
         (testing "one card whose run has no answer leaves the dashboard without one, a blocked card or not"
-          (mt/with-temp [:model/Card {outer-id :id} {:dataset_query (mt/mbql-query nil {:source-table
-                                                                                        (str "card__" venues-id)})}
+          (mt/with-temp [:model/Card {outer-id :id} {:dataset_query (card-query venues-id)}
                          :model/DashboardCard _ {:dashboard_id dashboard-id :card_id outer-id}]
             (is (=? {:decision "undecided", :data {:cards-total 3, :cards-blocked 1}}
                     (debug :dashboard/query user-id dashboard-id)))))))))
@@ -498,11 +511,12 @@
                    :model/User {user-id :id} {:login_attributes {"category" "2" "role" "analyst" "destination" "a"}}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id (:id (perms/all-users-group))}
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
-                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil} (category-sandbox))
+                   :model/Sandbox _ (merge {:group_id group-id :table_id (mt/id :venues) :card_id nil}
+                                           (category-sandbox))
                    :model/ConnectionImpersonation _ {:group_id group-id :db_id (mt/id) :attribute "role"}
                    :model/DatabaseRouter _ {:database_id (mt/id) :user_attribute "destination"}
                    :model/Dashboard {dashboard-id :id} {}
-                   :model/Card {builder-id :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Card {builder-id :id} {:dataset_query (table-query :venues)}
                    :model/Card {sql-id :id} {:name "Venues in SQL" :dataset_query (sql-query)}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id builder-id}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id sql-id}]
@@ -525,10 +539,10 @@
                    :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}
                    :model/Collection {hidden-id :id :as hidden} {}
                    :model/Dashboard {dashboard-id :id} {}
-                   :model/Card {venues-id :id} {:name "Venue list" :dataset_query (mt/mbql-query venues)}
+                   :model/Card {venues-id :id} {:name "Venue list" :dataset_query (table-query :venues)}
                    :model/Card {hidden-card-id :id} {:name          "Hidden venues"
                                                      :collection_id hidden-id
-                                                     :dataset_query (mt/mbql-query venues)}
+                                                     :dataset_query (table-query :venues)}
                    :model/Card {sql-id :id} {:dataset_query (sql-query)}
                    :model/Card {other-sql-id :id} {:dataset_query (sql-query)}
                    :model/DashboardCard _ {:dashboard_id dashboard-id :card_id venues-id}

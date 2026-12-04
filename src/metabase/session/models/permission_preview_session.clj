@@ -22,8 +22,6 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (methodical/defmethod t2/table-name :model/PermissionPreviewSession [_model] :permission_preview_session)
 
 (doto :model/PermissionPreviewSession
@@ -95,11 +93,12 @@
   `admin-session-key-hash`, and publish the audit event. Returns the preview's `:id`, its `:token`, which is shown only
   here, and its `:expires_at`. With `group-id` the User must be a stand-in user, not checked to be that group's, and
   the event names the group; without it the User must be a person."
-  [{:keys [user-id group-id admin-user-id admin-session-key-hash]} :- [:map {:closed true}
-                                                                       [:user-id                ::lib.schema.id/user]
-                                                                       [:group-id               {:optional true} ms/PositiveInt]
-                                                                       [:admin-user-id          ::lib.schema.id/user]
-                                                                       [:admin-session-key-hash :string]]]
+  [{:keys [user-id group-id admin-user-id admin-session-key-hash]}
+   :- [:map {:closed true}
+       [:user-id                ::lib.schema.id/user]
+       [:group-id               {:optional true} ms/PositiveInt]
+       [:admin-user-id          ::lib.schema.id/user]
+       [:admin-session-key-hash :string]]]
   (if group-id
     (check-stand-in user-id)
     (check-previewable-user user-id))

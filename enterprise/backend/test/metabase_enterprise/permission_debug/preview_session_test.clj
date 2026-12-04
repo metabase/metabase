@@ -10,8 +10,6 @@
    [metabase.test.http-client :as client]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (use-fixtures :once (fixtures/initialize :db))
 
 (use-fixtures :each (fn [thunk]
@@ -120,8 +118,10 @@
           session-key     (session.tu/insert-session! (mt/user->id :crowberto) {:anti_csrf_token anti-csrf-token})]
       (is (= browser-session-message
              (client/client :post 403 start-endpoint
-                            {:request-options {:headers {"cookie"                     (str "metabase.EMBEDDED_SESSION=" session-key)
-                                                         "x-metabase-anti-csrf-token" anti-csrf-token}}}
+                            {:request-options {:headers {"cookie"
+                                                         (str "metabase.EMBEDDED_SESSION=" session-key)
+                                                         "x-metabase-anti-csrf-token"
+                                                         anti-csrf-token}}}
                             {:user_id (mt/user->id :rasta)}))))))
 
 (deftest start-preview-needs-advanced-permissions-test

@@ -396,7 +396,8 @@
             (impersonation-default-user driver/*driver*)
             (impersonation-default-role driver/*driver*)
             (with-impersonation-db!
-              (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
+              (impersonation.util-test/with-impersonations! {:impersonations [{:db-id     (mt/id)
+                                                                               :attribute "impersonation_attr"}]
                                                              :attributes     {"impersonation_attr" role-a}}
                 (mt/with-model-cleanup [:model/Session]
                   (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))

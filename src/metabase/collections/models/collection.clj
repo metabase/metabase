@@ -1046,7 +1046,8 @@
   (when (and (not (mdb/non-default-worktree?))
              (if (and (map? user-or-id) (contains? user-or-id :type))
                (not (contains? #{:api-key :permission-preview} (:type user-or-id)))
-               (contains? (collections.db/personal-collection-user-ids #{(u/the-id user-or-id)}) (u/the-id user-or-id))))
+               (contains? (collections.db/personal-collection-user-ids #{(u/the-id user-or-id)})
+                          (u/the-id user-or-id))))
     (or (user->existing-personal-collection user-or-id)
         (try
           (first (create-collections! [{:name              (user->personal-collection-name (u/the-id user-or-id) :site)

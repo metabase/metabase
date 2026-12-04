@@ -462,8 +462,9 @@
                                                    {:perms/download-results :no}
                                                    {:perms/download-results :ten-thousand-rows})
          level            (perms/download-perms-level (:query tables) user-id)
-         ;; an export also refuses a Table with no download permission row, which the checks above can't see. When the
-         ;; query is undecided only the export's own level may refuse, since the checks above can count Tables it doesn't
+         ;; an export also refuses a Table with no download permission row, which the checks above can't see. When
+         ;; the query is undecided only the export's own level may refuse, since the checks above can count Tables it
+         ;; doesn't
          refused?         (or (= :no level)
                               (and (decidable? tables)
                                    (boolean (seq blocked-by-group))))]

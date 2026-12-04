@@ -13,8 +13,6 @@
    [metabase.test.http-client :as client]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (use-fixtures :once (fn [thunk]
                       (mt/with-premium-features #{:advanced-permissions :sandboxes :tenants :audit-app}
                         (thunk))))
@@ -99,7 +97,8 @@
                    :model/Sandbox _ {:group_id             group-id
                                      :table_id             (mt/id :venues)
                                      :card_id              nil
-                                     :attribute_remappings {"category" [:dimension [:field (mt/id :venues :category_id) nil]]}}]
+                                     :attribute_remappings {"category" [:dimension
+                                                                        [:field (mt/id :venues :category_id) nil]]}}]
       (grant-venues! group)
       (let [session-key   (admin-session-key)
             first-preview (start-group-preview! session-key group-id {"category" "2"})]
@@ -159,14 +158,19 @@
   (mt/with-non-admin-groups-no-root-collection-perms
     (mt/with-temp [:model/PermissionsGroup {previewed-id :id} {}
                    :model/PermissionsGroup {other-id :id :as other} {}
-                   :model/PermissionsGroupMembership _ {:group_id previewed-id :user_id (mt/user->id :rasta) :is_group_manager true}
-                   :model/PermissionsGroupMembership _ {:group_id other-id :user_id (mt/user->id :rasta) :is_group_manager true}
+                   :model/PermissionsGroupMembership _ {:group_id         previewed-id
+                                                        :user_id          (mt/user->id :rasta)
+                                                        :is_group_manager true}
+                   :model/PermissionsGroupMembership _ {:group_id         other-id
+                                                        :user_id          (mt/user->id :rasta)
+                                                        :is_group_manager true}
                    :model/User {ordinary-id :id} {}
                    :model/Collection {other-only-id :id :as other-only} {}]
       (perms/grant-collection-read-permissions! other other-only)
       (let [{:keys [token] stand-in-id :user_id} (start-group-preview! (admin-session-key) previewed-id nil)
             member-of-other?                     (fn [user-id]
-                                                   (t2/exists? :model/PermissionsGroupMembership :group_id other-id :user_id user-id))]
+                                                   (t2/exists? :model/PermissionsGroupMembership
+                                                               :group_id other-id :user_id user-id))]
         (testing "the group manager adds an ordinary user to the other group"
           (mt/user-http-request :rasta :post 200 "permissions/membership" {:group_id other-id :user_id ordinary-id})
           (is (member-of-other? ordinary-id)))
@@ -187,7 +191,8 @@
             stand-in-entity  (t2/select-one-fn :entity_id :model/User :id stand-in-id)
             scim-client      (fn [method status & args]
                                (apply client/client method status (str "ee/scim/v2/Groups/" group-entity-id)
-                                      {:request-options {:headers {"authorization" (str "Bearer " scim.test/*scim-api-key*)}}}
+                                      {:request-options {:headers {"authorization"
+                                                                   (str "Bearer " scim.test/*scim-api-key*)}}}
                                       args))]
         (testing "the identity provider sees the group's real member, and not its stand-in"
           (let [listed (set (map :value (:members (scim-client :get 200))))]
@@ -257,7 +262,8 @@
             (testing "nothing about the stand-in changes"
               (is (= before (account (:id stand-in)))))
             (testing "the refused login returns no user for a provider's later steps to change"
-              (is (not (contains? (auth-identity/login! :provider/jwt {:token (jwt-for (:email stand-in))}) :user))))))))))
+              (is (not (contains? (auth-identity/login! :provider/jwt {:token (jwt-for (:email stand-in))})
+                                  :user))))))))))
 
 (defn- audit-rows-but-starts
   "The number of Activity log rows, not counting the one that each preview's start records."

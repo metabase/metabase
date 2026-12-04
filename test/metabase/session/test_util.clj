@@ -7,8 +7,6 @@
    [metabase.test.http-client :as client]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (defn insert-session!
   "Insert a login session of the user `user-id`, with `extra-columns` when given, and return its key."
   ([user-id]
@@ -37,13 +35,10 @@
   [f]
   (mt/with-premium-features #{:advanced-permissions}
     (init-status/set-complete!)
-    (let [admin-session-key (insert-session! (mt/user->id :crowberto))
-          preview           (assoc (start-preview! admin-session-key (mt/user->id :crowberto) (mt/user->id :rasta))
-                                   :admin-session-key admin-session-key)]
-      (try
-        (f preview)
-        (finally
-          (t2/delete! :model/Session :key_hashed (session/hash-session-key admin-session-key)))))))
+    (let [admin-session-key (session/generate-session-key)]
+      (mt/with-temp [:model/Session _ {:session_key admin-session-key :user_id (mt/user->id :crowberto)}]
+        (f (assoc (start-preview! admin-session-key (mt/user->id :crowberto) (mt/user->id :rasta))
+                  :admin-session-key admin-session-key))))))
 
 (defn start-preview-through-endpoint!
   "Start a preview as the user `user-id` through `POST /api/ee/permission_debug/preview/session`, from the login session

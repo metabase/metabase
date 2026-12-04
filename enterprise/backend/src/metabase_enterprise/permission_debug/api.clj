@@ -90,7 +90,7 @@
     :model-id model_id
     :action-type action_type}))
 
-(defn- check-session-can-start-preview!
+(defn- check-session-can-start-preview
   "Throw a 403 unless `request` is authenticated by a login session, not an API key, and not a full-app embedding
   session."
   [request]
@@ -98,7 +98,7 @@
                   (not= :full-app-embed (:metabase-session-type request)))
              403 (tru "A preview can only be started from a browser session.")))
 
-(defn- check-preview-target!
+(defn- check-preview-target
   "Throw a 400 unless `body` names exactly one target, a user or a group, and picks attribute values only for a group."
   [{:keys [user_id group_id attributes]}]
   (api/check (= 1 (count (filter some? [user_id group_id])))
@@ -106,7 +106,7 @@
   (api/check (or group_id (nil? attributes))
              400 (tru "Attribute values can only be picked for a group.")))
 
-(api.macros/defendpoint :post "/preview/session" :- [:map
+(api.macros/defendpoint :post "/preview/session" :- [:map {:closed true}
                                                      [:id         ms/PositiveInt]
                                                      [:token      :string]
                                                      [:expires_at ms/TemporalInstant]
@@ -125,8 +125,8 @@
                                                       [:group_id   {:optional true} ms/PositiveInt]
                                                       [:attributes {:optional true} users.schema/LoginAttributes]]
    request]
-  (check-session-can-start-preview! request)
-  (check-preview-target! body)
+  (check-session-can-start-preview request)
+  (check-preview-target body)
   (let [admin {:admin-user-id          api/*current-user-id*
                :admin-session-key-hash (:metabase/authed-session-key-hash request)}]
     (if group_id

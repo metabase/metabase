@@ -11,8 +11,6 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.match :as match]))
 
-(set! *warn-on-reflection* true)
-
 (def ^:private router-sentinel
   "The routing attribute value that keeps a person's queries on the router database itself."
   "__METABASE_ROUTER__")
@@ -117,10 +115,12 @@
   [groups names table->db user-info group-values sandboxes {:keys [id db_id schema name db_name]}]
   (let [permissions (into {}
                           (map (fn [[kind perm-type]]
-                                 (let [effective (get (perms/table-permissions-for-user user-info perm-type table->db) id)]
+                                 (let [effective (get (perms/table-permissions-for-user user-info perm-type table->db)
+                                                      id)]
                                    [kind {:value  (clojure.core/name effective)
                                           :groups (by-group groups names #(get-in group-values [perm-type % id])
-                                                            effective (perms/least-permissive-data-perms-value perm-type))}])))
+                                                            effective
+                                                            (perms/least-permissive-data-perms-value perm-type))}])))
                           table-permission-types)]
     (merge {:table-id id :db-id db_id :db-name db_name :schema schema :name name}
            permissions
@@ -212,7 +212,8 @@
                              (map (fn [perm-type]
                                     [perm-type (into {}
                                                      (map (fn [group-id]
-                                                            [group-id (perms/table-permissions-for-groups #{group-id} perm-type table->db)]))
+                                                            [group-id (perms/table-permissions-for-groups
+                                                                       #{group-id} perm-type table->db)]))
                                                      group-ids)]))
                              (vals table-permission-types))
         {:keys [enforced-ids attributes]}

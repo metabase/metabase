@@ -90,8 +90,9 @@
   ;; ▼▼▼ The returned `handlers` will see the requests in order from BOTTOM-TO-TOP, but the middleware is CONSTRUCTED/WRAPPED from TOP-TO-BOTTOM. ▼▼▼
   (->> [        ;; Inside of the middleware onion
         #'mw.preview/forget-embedding-client         ; logs the rows of a preview's reads with no embedding client
-        #'mw.preview/refuse-unless-reading           ; 403 `preview-read-only` for a request of a preview that isn't a read; inside the exception handlers so the refusal is formatted like any API error
-        #'mw.session/refuse-invalid-preview-token    ; 401 for a request whose preview token is no live preview's; inside the exception handlers so the refusal is formatted like any API error
+        ;; the two preview refusals are inside the exception handlers so a refusal is formatted like any API error
+        #'mw.preview/refuse-unless-reading           ; 403 `preview-read-only` for a preview's request that isn't a read
+        #'mw.session/refuse-invalid-preview-token    ; 401 for a request whose preview token is no live preview's
         #'mw.exceptions/catch-uncaught-exceptions    ; catch any Exceptions that weren't passed to `raise`
         #(#'mw.exceptions/catch-api-exceptions % cors) ; catch exceptions and return them in our expected format
         #'mw.log/log-api-call                        ; log info about the request, db call counts etc.
@@ -112,7 +113,8 @@
         #'mw.worktree/wrap-worktree                  ; Runs the request in a superuser's worktree
         #'mw.session/bind-current-user               ; Binds *current-user* and *current-user-id* if :metabase-user-id is non-nil
         #'mw.data-app-scope/wrap-data-app-scope      ; narrows a data-app request (X-Metabase-Client: data-app) to the `data-app` scope (runs after current-user-info so it sees any resolved token scopes)
-        #'analytics/embedding-mw                     ; reads sdk client headers, binds them to *client* and *version*, and tracks sdk-response metrics; here because it needs `:previewing-admin-id`, added by `wrap-current-user-info`
+        ;; analytics/embedding-mw is here because it needs `:previewing-admin-id`, added by `wrap-current-user-info`
+        #'analytics/embedding-mw                     ; reads sdk client headers, binds them to *client* and *version*, and tracks sdk-response metrics
         #(#'mw.session/wrap-current-user-info % options) ; looks for :metabase-session-key and sets :metabase-user-id and other info if Session ID is valid
         #'mw.pf-cache/wrap-premium-features-cache-check ; check cookie to refresh premium features cache if needed
         #'mw.settings-cache/wrap-settings-cache-check ; check cookie to refresh settings cache if needed

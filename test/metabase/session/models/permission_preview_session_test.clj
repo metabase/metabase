@@ -11,8 +11,6 @@
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (use-fixtures :once (fn [thunk]
                       (mt/with-premium-features #{:advanced-permissions}
                         (thunk))))
@@ -50,7 +48,8 @@
   (mt/with-model-cleanup [:model/Session :model/PermissionPreviewSession]
     (when config/ee-available?
       (let [admin-session-key (session.tu/insert-session! (mt/user->id :crowberto))
-            {:keys [token]}   (session.tu/start-preview! admin-session-key (mt/user->id :crowberto) (mt/user->id :rasta))]
+            {:keys [token]}   (session.tu/start-preview! admin-session-key (mt/user->id :crowberto)
+                                                         (mt/user->id :rasta))]
         (is (= {:metabase-user-id     (mt/user->id :rasta)
                 :is-superuser?        false
                 :is-data-analyst?     false
@@ -79,7 +78,8 @@
   (mt/with-model-cleanup [:model/Session :model/PermissionPreviewSession]
     (when config/ee-available?
       (let [admin-session-key (session.tu/insert-session! (mt/user->id :crowberto))
-            {:keys [token]}   (session.tu/start-preview! admin-session-key (mt/user->id :crowberto) (mt/user->id :rasta))]
+            {:keys [token]}   (session.tu/start-preview! admin-session-key (mt/user->id :crowberto)
+                                                         (mt/user->id :rasta))]
         (is (some? (session/preview-user-info token)))
         (models.session/end-session-for-key! (session/hash-session-key admin-session-key) "logout" :self)
         (is (nil? (session/preview-user-info token)))))))
@@ -179,14 +179,16 @@
           (is (not (t2/exists? :model/PermissionPreviewSession :id id))))))
     (testing "deleting the admin's session"
       (let [admin-session-key (session.tu/insert-session! (mt/user->id :crowberto))
-            {:keys [id]}      (session.tu/start-preview! admin-session-key (mt/user->id :crowberto) (mt/user->id :rasta))]
+            {:keys [id]}      (session.tu/start-preview! admin-session-key (mt/user->id :crowberto)
+                                                         (mt/user->id :rasta))]
         (t2/delete! :model/Session :key_hashed (session/hash-session-key admin-session-key))
         (is (not (t2/exists? :model/PermissionPreviewSession :id id)))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-model-cleanup [:model/Session :model/PermissionPreviewSession]
     (let [admin-session-key (session.tu/insert-session! (mt/user->id :crowberto))
-          admin-session-id (t2/select-one-fn :id :model/Session :key_hashed (session/hash-session-key admin-session-key))
+          admin-session-id (t2/select-one-fn :id :model/Session
+                                             :key_hashed (session/hash-session-key admin-session-key))
           rows             (fn [n]
                              (vec (repeatedly n (fn []
                                                   {:user_id          (mt/user->id :rasta)
@@ -194,10 +196,13 @@
                                                    :admin_user_id    (mt/user->id :crowberto)
                                                    :admin_session_id admin-session-id
                                                    :expires_at       (t/plus (t/offset-date-time) (t/minutes 10))}))))
-          create-count     (fn [n] (events.tu/statement-count! #(preview-session/create-permission-preview-sessions! (rows n))))
+          create-count     (fn [n]
+                             (events.tu/statement-count!
+                              #(preview-session/create-permission-preview-sessions! (rows n))))
           delete-count     (fn [n]
                              (let [ids (mapv :id (preview-session/create-permission-preview-sessions! (rows n)))]
-                               (events.tu/statement-count! #(preview-session/delete-permission-preview-sessions! ids))))]
+                               (events.tu/statement-count!
+                                #(preview-session/delete-permission-preview-sessions! ids))))]
       (testing "creating"
         (create-count 1)
         (is (= (create-count 2) (create-count 6))))

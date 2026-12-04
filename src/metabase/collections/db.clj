@@ -653,7 +653,8 @@
 (mu/defn personal-collection-user-ids
   "The IDs of the Users among `user-ids` that get a Personal Collection: all but API key and permission preview users."
   [user-ids :- [:set ::lib.schema.id/user]]
-  (app-db/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :type [:not-in [:api-key :permission-preview]]) user-ids))
+  (app-db/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :type [:not-in [:api-key :permission-preview]])
+                             user-ids))
 
 (mu/defn synced-collection-items :- [:sequential ::collections.schema/collection]
   "The Collections with `ids`, with their ancestors, as remote sync lists them."

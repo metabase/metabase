@@ -8,8 +8,6 @@
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]))
 
-(set! *warn-on-reflection* true)
-
 (def ^:private reading-methods #{:get :head :options})
 
 (def reading-post-routes

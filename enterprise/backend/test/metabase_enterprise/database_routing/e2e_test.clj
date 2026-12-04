@@ -141,7 +141,8 @@
               (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
                                                       :user_attribute "db_name"}]
                 (execute-statement! admin-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('admin-rows')")
-                (execute-statement! person-destination-db "INSERT INTO \"my_database_name\" (str) VALUES ('person-rows')")
+                (execute-statement! person-destination-db
+                                    "INSERT INTO \"my_database_name\" (str) VALUES ('person-rows')")
                 (mt/with-model-cleanup [:model/Session]
                   (let [admin-session (session.tu/insert-session! (mt/user->id :crowberto))
                         {:keys [token]} (session.tu/start-preview-through-endpoint! admin-session (mt/user->id :rasta))

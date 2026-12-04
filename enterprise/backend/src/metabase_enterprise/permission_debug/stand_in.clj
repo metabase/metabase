@@ -12,9 +12,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
 
-(set! *warn-on-reflection* true)
-
-(mu/defn- check-previewable-group! :- [:map [:id ms/PositiveInt]]
+(mu/defn- check-previewable-group :- [:map [:id ms/PositiveInt]]
   "The group with `group-id`, or a 404 when there is none and a 400 for a group that can't be previewed:
   Administrators, whose stand-in would become an admin, and tenant groups, which are previewed through a tenant's
   users."
@@ -77,7 +75,7 @@
        [:attributes             {:optional true} [:maybe users.schema/LoginAttributes]]
        [:admin-user-id          ms/PositiveInt]
        [:admin-session-key-hash :string]]]
-  (let [group       (check-previewable-group! group-id)
+  (let [group       (check-previewable-group group-id)
         stand-in-id (prepare-stand-in! group attributes)]
     (assoc (session/start-preview! {:user-id                stand-in-id
                                     :admin-user-id          admin-user-id
