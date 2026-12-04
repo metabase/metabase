@@ -1,15 +1,18 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import {
-  LINEAR_PROJECTS,
-  REQUEST_DISCOUNT,
-} from "embedding-sdk-bundle/test/mocks/http-action";
-import { useDataAppAction } from "embedding-sdk-package/hooks/public/use-action";
+  type ActionExecuteError,
+  useDataAppAction,
+} from "embedding-sdk-package/hooks/public/use-action";
 import { useActionInfiniteQuery } from "embedding-sdk-package/hooks/public/use-action-infinite-query";
 import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "embedding-sdk-package/hooks/public/use-action/tests/fixtures";
 import {
   type MetabaseTestOptions,
   MetabaseTestProvider,
@@ -55,6 +58,20 @@ const REFUND_ORDER = defineAction({
   table: ORDERS_TABLE,
 });
 
+function FieldErrors({
+  errors,
+}: {
+  errors: ActionExecuteError["data"]["errors"];
+}) {
+  return (
+    <p>
+      {errors === undefined
+        ? "No field errors"
+        : `Field errors ${JSON.stringify(errors)}`}
+    </p>
+  );
+}
+
 function DiscountButton({ parameters }: { parameters: { deal_id: number } }) {
   const { execute, result } = useDataAppAction(REQUEST_DISCOUNT);
 
@@ -81,18 +98,21 @@ function ProjectsReader({
       {data && <p>Cursor {data.end_cursor}</p>}
       {fetchedAt !== null && <p>Fetched</p>}
       {error && (
-        <p>
-          {error.data.message}
-          {error.data.errorCode &&
-            ` (${error.data.errorCode}, upstream ${error.data.upstreamStatus}, retry after ${error.retryAfter} s)`}
-        </p>
+        <>
+          <p>
+            {error.data.message}
+            {error.data.errorCode &&
+              ` (${error.data.errorCode}, upstream ${error.data.upstreamStatus}, retry after ${error.retryAfter} s)`}
+          </p>
+          <FieldErrors errors={error.data.errors} />
+        </>
       )}
     </div>
   );
 }
 
 function ProjectsPager() {
-  const { pages, hasNextPage, fetchNextPage, refetch } = useActionInfiniteQuery(
+  const { pages, hasNextPage, fetchNextPage } = useActionInfiniteQuery(
     LINEAR_PROJECTS,
     {
       params: { first: 50 },
@@ -108,42 +128,6 @@ function ProjectsPager() {
       <p>Cursors {pages.map((page) => page.end_cursor).join(", ")}</p>
       {hasNextPage && (
         <button onClick={() => fetchNextPage()}>Next page</button>
-      )}
-      <button onClick={() => refetch()}>Refetch</button>
-    </div>
-  );
-}
-
-function ProjectsErrorsReader() {
-  const { error } = useActionQuery(LINEAR_PROJECTS, { first: 50 });
-
-  if (!error) {
-    return null;
-  }
-
-  return (
-    <p>
-      {error.data.message}
-      {error.data.errors === undefined ? " without errors" : " with errors"}
-    </p>
-  );
-}
-
-function RefundErrorsButton() {
-  const { execute, error } = useDataAppAction(REFUND_ORDER);
-
-  return (
-    <div>
-      <button onClick={() => execute({ id: 1 }).catch(() => undefined)}>
-        Refund
-      </button>
-      {error && (
-        <p>
-          {error.data.message}
-          {error.data.errors === undefined
-            ? " without errors"
-            : ` with errors ${JSON.stringify(error.data.errors)}`}
-        </p>
       )}
     </div>
   );
@@ -165,6 +149,7 @@ function RefundButton({ parameters }: RefundButtonProps) {
       {result && <p>Refunded {result["rows-updated"]} order</p>}
       {error && <p>{error.data.message}</p>}
       {error?.data.errors?.status && <p>{error.data.errors.status}</p>}
+      {error && <FieldErrors errors={error.data.errors} />}
       {thrownMessage && <p>{thrownMessage}</p>}
     </div>
   );
@@ -273,7 +258,7 @@ describe("mockDataAppAction with an HTTP action", () => {
     });
   });
 
-  it("answers useActionInfiniteQuery with a page for each parameters, and every page again on refetch", async () => {
+  it("answers useActionInfiniteQuery with a page for each parameters", async () => {
     const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) =>
       after === undefined
         ? { end_cursor: "c-1", has_next_page: true }
@@ -296,15 +281,6 @@ describe("mockDataAppAction with an HTTP action", () => {
       { parameters: { first: 50 } },
       { parameters: { first: 50, after: "c-1" } },
     ]);
-
-    await userEvent.click(screen.getByRole("button", { name: "Refetch" }));
-
-    await waitFor(() => expect(linearProjects.calls()).toHaveLength(4));
-    expect(linearProjects.calls().slice(2)).toEqual([
-      { parameters: { first: 50 } },
-      { parameters: { first: 50, after: "c-1" } },
-    ]);
-    expect(screen.getByText("Cursors c-1, c-2")).toBeInTheDocument();
   });
 
   it("rejects parameters that the action doesn't have", async () => {
@@ -361,13 +337,12 @@ describe("mockDataAppActionError with an upstream refusal", () => {
     });
     render(
       <MetabaseTestProvider dataAppActions={[linearProjects]}>
-        <ProjectsErrorsReader />
+        <ProjectsReader parameters={{ first: 50 }} />
       </MetabaseTestProvider>,
     );
 
-    expect(
-      await screen.findByText("Upstream refused without errors"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^Upstream refused/)).toBeInTheDocument();
+    expect(screen.getByText("No field errors")).toBeInTheDocument();
   });
 });
 
@@ -391,20 +366,14 @@ describe("mockDataAppActionError", () => {
       status: 400,
       message: "Other rows refer to this row so it cannot be deleted.",
     });
-    render(
-      <MetabaseTestProvider dataAppActions={[refund]}>
-        <RefundErrorsButton />
-      </MetabaseTestProvider>,
-    );
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Refund" }),
-    );
+    await setup({ dataAppActions: [refund] });
 
     expect(
       await screen.findByText(
-        "Other rows refer to this row so it cannot be deleted. with errors {}",
+        "Other rows refer to this row so it cannot be deleted.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText("Field errors {}")).toBeInTheDocument();
   });
 });

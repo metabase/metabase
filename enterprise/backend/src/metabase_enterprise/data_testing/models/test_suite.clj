@@ -137,10 +137,8 @@
   after it, and the touch event of the suites of `touched-ids` that the rows leave unchanged, whose members the write
   changed, so that their records are made once; `stored` holds the suites as read before."
   [stored fresh rows touched-ids opts]
-  (let [event   (events/update-event stored rows (assoc opts :objects (select-keys fresh (map :id rows))))
-        updated (into #{} (map (comp :id :object)) (:changes event))
-        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)
-        event   (update event :changes into (:changes (events/touch-event touched)))]
+  (let [event (events/update-and-touch-event stored rows touched-ids
+                                             (assoc opts :objects (select-keys fresh (map :id rows))))]
     (when (seq (:changes event))
       (events/publish-event! :event/test-suite-update event))))
 

@@ -20,6 +20,7 @@
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [metabase.util.throttle :as u.throttle]
+   [throttle.core :as throttle]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
@@ -526,37 +527,25 @@
                (testing "per user: another user isn't refused"
                  (call! :lucky 200 action))))))))))
 
-(deftest upstream-budget-retry-after-at-least-one-test
-  (testing "in the last half second of its wait, the upstream budget's 429 still says to wait at least 1 s"
-    (do-with-http-action!
-     (request-discount) approved
-     (fn [action requests]
-       (with-redefs [actions.http/upstream-budget (user-throttle 1)]
-         (let [start (u.throttle/now-ms)]
-           (with-redefs [throttle/now-ms (constantly start)]
-             (call! :rasta 200 action))
-           ;; 0.3 s before the first wait, throttle.core's 15 s, ends
-           (with-redefs [throttle/now-ms (constantly (+ start 14700))]
-             (let [{:keys [body headers]} (call! :rasta 429 action)]
-               (is (<= 1 (parse-long (get headers "Retry-After"))))
-               (is (not (re-find #" 0 seconds" (:message body))))))
-           (is (= 1 (count @requests)))))))))
-
-(deftest per-call-tier-retry-after-at-least-one-test
-  (testing "in the last half second of its wait, the per-call tier's 429 still says to wait at least 1 s"
-    (do-with-http-action!
-     (request-discount) approved
-     (fn [action requests]
-       (with-redefs [actions-rest.api/http-action-throttle (user-throttle 1)]
-         (let [start (u.throttle/now-ms)]
-           (with-redefs [throttle/now-ms (constantly start)]
-             (call! :rasta 200 action))
-           ;; 0.3 s before the first wait, throttle.core's 15 s, ends
-           (with-redefs [throttle/now-ms (constantly (+ start 14700))]
-             (let [{:keys [body headers]} (call! :rasta 429 action)]
-               (is (<= 1 (parse-long (get headers "Retry-After"))))
-               (is (not (re-find #" 0 seconds" (:message body))))))
-           (is (= 1 (count @requests)))))))))
+(deftest retry-after-at-least-one-test
+  (doseq [[tier handle] [["per call" (actions-rest.api/http-action-throttle-handle)]
+                         ["upstream budget" (actions.http/upstream-budget-handle)]]]
+    (testing (str tier ": in the last half second of its wait, the 429 still says to wait at least 1 s")
+      (do-with-http-action!
+       (request-discount) approved
+       (fn [action requests]
+         (mc/binding handle
+           (user-throttle 1)
+           (fn []
+             (let [start (u.throttle/now-ms)]
+               (with-redefs [throttle/now-ms (constantly start)]
+                 (call! :rasta 200 action))
+               ;; 0.3 s before the first wait, throttle.core's 15 s, ends
+               (with-redefs [throttle/now-ms (constantly (+ start 14700))]
+                 (let [{:keys [body headers]} (call! :rasta 429 action)]
+                   (is (<= 1 (parse-long (get headers "Retry-After"))))
+                   (is (not (re-find #" 0 seconds" (:message body))))))
+               (is (= 1 (count @requests)))))))))))
 
 (deftest secret-origin-refusal-uncharged-test
   (testing "a call refused because a secret isn't bound to its origin spends no upstream budget"

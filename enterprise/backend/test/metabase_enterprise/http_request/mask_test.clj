@@ -20,7 +20,7 @@
   (testing "blank secrets are skipped"
     (is (= "abc" (mask/mask "abc" ["" "  " nil])))))
 
-(deftest mask-keys-and-numbers-test
+(deftest ^:parallel mask-keys-and-numbers-test
   (testing "a secret echoed as a map key or as a number is masked"
     (doseq [x [{"424242" "1"} {"a" {"x424242" "1"}} {"pin" 424242} {"pins" [424242]}]]
       (testing (pr-str x)
