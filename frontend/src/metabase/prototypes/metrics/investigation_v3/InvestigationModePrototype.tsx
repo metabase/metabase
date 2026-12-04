@@ -1234,14 +1234,6 @@ function MoverRows({
 
   return (
     <Stack gap={2} onMouseLeave={() => onHover(null)}>
-      <Group gap="sm" px="sm" justify="flex-end" wrap="nowrap">
-        <Text fz="xs" c="text-secondary" w={EFFECT_W} ta="right">
-          Effect
-        </Text>
-        <Text fz="xs" c="text-secondary" w={CHANGE_W} ta="right">
-          Change
-        </Text>
-      </Group>
       {rows.map((row) => {
         const slice = { tabId: row.tab.id, label: row.label };
         const isLocked =
