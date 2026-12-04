@@ -11,3 +11,8 @@ export const safeJsonParse = (value: string | null | undefined) => {
     return null;
   }
 };
+
+/** Parses `text` as JSON, as `unknown` for the caller to narrow. Throws on invalid JSON, unlike `safeJsonParse`. */
+export function parseJson(text: string): unknown {
+  return JSON.parse(text);
+}

@@ -1,0 +1,26 @@
+name: getDeal
+description: Read a deal's name and amount from the test CRM, and keep them for five minutes
+entity_id: ZhmIVEVyR2enkh6OGxWIf
+type: http_action
+http_action:
+  parameters:
+    - slug: deal_id
+      type: integer
+      required: true
+  secrets: [crm_api_token]
+  env: [crm_base_url]
+  request:
+    method: GET
+    url: "{{env.crm_base_url}}/api/v2/deals/{{params.deal_id}}"
+    headers:
+      Authorization: "Bearer {{secrets.crm_api_token}}"
+    query:
+      fields: name,amount
+  response:
+    error_message: error.message
+    result:
+      name: string
+      amount: integer
+    cache: { ttl_seconds: 300 }
+serdes/meta:
+  - model: Action
