@@ -28,6 +28,7 @@ import {
 } from "metabase-enterprise/api";
 import type { PermissionPreviewSession } from "metabase-types/api";
 
+import { getItemLink, setItemLink } from "../utils/item-url";
 import {
   type TargetLink,
   getAttributeValues,
@@ -182,14 +183,18 @@ interface PreviewProps {
 
 // One component for every user or group picked, so the open item stays when the pick changes.
 function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [startPreview] = useStartPermissionPreviewMutation();
   const [endPreview] = useEndPermissionPreviewMutation();
   const [session, setSession] = useState<PermissionPreviewSession | null>(null);
   const [isEnded, setIsEnded] = useState(false);
   const [restartCount, setRestartCount] = useState(0);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [item, setItem] = useState(ALL_COLLECTIONS_ITEM);
-  const [linkText, setLinkText] = useState(getLinkText(ALL_COLLECTIONS_ITEM));
+  const [item, setItem] = useState(() =>
+    getItemLink(new URLSearchParams(location.search)),
+  );
+  const [linkText, setLinkText] = useState(() => getLinkText(item));
   const [openCount, setOpenCount] = useState(0);
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
   const [isExplainOpen, setIsExplainOpen] = useState(false);
@@ -267,13 +272,19 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
     return () => window.removeEventListener("pagehide", handlePageHide);
   }, [session]);
 
-  const handleLocationChange = useCallback((openItem: string) => {
-    setItem(openItem);
-    // The box keeps what was typed when it led nowhere.
-    if (openItem !== NOT_FOUND_ITEM) {
-      setLinkText(getLinkText(openItem));
-    }
-  }, []);
+  const handleLocationChange = useCallback(
+    (openItem: string) => {
+      setItem(openItem);
+      // The box keeps what was typed when it led nowhere.
+      if (openItem !== NOT_FOUND_ITEM) {
+        setLinkText(getLinkText(openItem));
+        const params = new URLSearchParams(location.search);
+        setItemLink(params, openItem);
+        navigate(`${location.pathname}?${params}`, { replace: true });
+      }
+    },
+    [location.pathname, location.search, navigate],
+  );
 
   // The frame loads again for each item the toolbar opens.
   function handleOpen(openItem: string, openLinkText: string) {

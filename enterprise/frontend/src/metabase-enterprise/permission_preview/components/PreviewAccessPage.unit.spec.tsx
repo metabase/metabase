@@ -1081,6 +1081,37 @@ describe("PreviewAccessPage", () => {
         expect(startedBodies()).toEqual([]);
       },
     );
+
+    it("opens the item it names", async () => {
+      setup({ initialRoute: `${PAGE_PATH}?user=2&item=dashboard/3` });
+
+      expect(await getFrame("Sandy Sales")).toHaveAttribute(
+        "src",
+        "/embed/permission-preview-content/dashboard/3",
+      );
+      expect(screen.getByLabelText("Address")).toHaveValue("/dashboard/3");
+    });
+
+    it("names the item the frame moved to, and keeps it when another row is picked", async () => {
+      const { router } = setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      const frame = await getFrame("Sandy Sales");
+
+      sendMessage(createLocationMessage("question/13"), frame.contentWindow);
+      expect(router.location.search).toBe("?user=2&item=question%2F13");
+
+      await userEvent.click(screen.getByText("Tina Tenant"));
+      expect(router.location.search).toBe("?item=question%2F13&user=3");
+    });
+
+    it("guard: opens All collections when the item it names isn't one the frame can open", async () => {
+      setup({ initialRoute: `${PAGE_PATH}?user=2&item=admin/settings` });
+
+      expect(await getFrame("Sandy Sales")).toHaveAttribute(
+        "src",
+        "/embed/permission-preview-content/collection/all",
+      );
+    });
   });
 
   describe("leaving, reloading and closing the tab", () => {
