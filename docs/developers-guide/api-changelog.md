@@ -54,9 +54,12 @@ summary: Breaking changes to the Metabase API, listed by release.
     checked as a save would check it, but for its name, and is not saved. The answer is a `200` with `request: {method,
     url, headers, body}`, the request as sent, `response: {status, headers, body, truncated}`, the raw response when
     one arrived, and either `result`, the declared result fields, or `error: {message, error-code}` when the request
-    failed. The values of the secrets that the request uses, and of the `X-Metabase-Identity` header, are `***`
-    everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
-    is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+    failed. When a success status failed because a condition of the response's `failure_when` matched its body,
+    `error` also has `failure-condition: {index, path}`, the condition's index in `failure_when` and its `path`; the
+    execute endpoint's error never names it. The values of the secrets that the request uses, and of the
+    `X-Metabase-Identity` header, are `***` everywhere in it. What stops the request from being built, such as invalid
+    parameters or a secret that isn't set, is answered as an error of the endpoint. A data app can't call it: it
+    answers `403`.
   - The new `GET /api/ee/http-action/template` lists, for superusers only, the providers of the templates that an
     action of type `http_action_provider` names as `provider/template`, such as `slack/post_message`. Each provider
     has `id`,

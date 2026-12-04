@@ -2,10 +2,10 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
-   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
-   [metabase-enterprise.http-actions.test-util
-    :refer [app-grant create! do-with-http-setup! execute! github-config json-response template-action thrown]]
+   [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-actions.test-util :refer [app-grant create! do-with-http-setup! execute! json-response thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
@@ -35,6 +35,14 @@
   []
   (yaml/parse-string (slurp (io/resource "http_actions/file_bug_report.yaml"))))
 
+(defn- template-action
+  "An action that uses the template `template-ref` with `definition`, the rest of its `http_action_provider` map, as the
+  API takes it, with a name no other action has."
+  [template-ref definition]
+  {:name                 (str "a" (mt/random-name))
+   :type                 "http_action_provider"
+   :http_action_provider (assoc definition :template template-ref)})
+
 (defn- github-mock
   "GitHub's create-issue as the test backend mocks it under `/github`: 201 with the issue for the token
   `github-test-token`, 401 otherwise."
@@ -54,10 +62,7 @@
   `github_api_url` pointing at its `/github` and the secret `secret-name` holding the mock's token."
   [secret-name f]
   (do-with-http-setup! github-mock
-                       {:env-name     "github_api_url"
-                        :env-path     "/github"
-                        :secret-name  secret-name
-                        :secret-value "github-test-token"}
+                       {:env-name "github_api_url" :env-path "/github" :secret-name secret-name :secret-value "github-test-token"}
                        f))
 
 (defn- saved!
@@ -68,7 +73,7 @@
 (deftest resolve-github-test
   (testing "the fixture resolves to an `http_action`: its config filled in, its slots named, its parameters narrowed"
     (let [action     (update (fixture) :type keyword)
-          definition (http-actions.resolve/resolve-definition action)]
+          definition (http-actions.impl/resolve-definition action)]
       (is (= {:parameters [{:slug "title" :type "string" :required true :max_length 120}
                            {:slug "body" :type "string" :max_length 65536}]
               :secrets    ["github_token"]
@@ -85,21 +90,20 @@
                                             :url    {:path "html_url" :type "string"}}}}
              definition))
       (testing "which an `http_action` with that definition is too"
-        (is (nil? (http-actions.resolve/validate! {:name "fileBugReport" :type :http_action :http_action definition}
-                                                  false))))))
+        (is (nil? (http-actions.impl/validate! {:name "fileBugReport" :type :http_action :http_action definition} false))))))
   (testing "config values are filled in as data: url-encoded in the URL, typed where a value is the whole string"
     (is (=? {:request {:url "{{env.github_api_url}}/repos/a%2Fb%20c/x%3Fy/issues"}}
-            (http-actions.resolve/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config {:owner "a/b c" :repo "x?y"}}) :type keyword)))))
   (testing "a config value may name an env value, which the resolved definition declares"
     (is (=? {:env     ["github_api_url" "support_repo"]
              :request {:url "{{env.github_api_url}}/repos/metabase/{{env.support_repo}}/issues"}}
-            (http-actions.resolve/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config {:owner "metabase" :repo "{{env.support_repo}}"}})
                      :type keyword)))))
   (testing "the action's timeout and identity override the template's, in the request"
     (is (=? {:request {:timeout_ms 5000 :sign_identity true}}
-            (http-actions.resolve/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config        {:owner "metabase" :repo "support"}
                                                              :timeout_ms    5000
                                                              :sign_identity true})
@@ -140,17 +144,288 @@
     (do-with-github-mock!
      "github_token_support"
      (fn [_base-url requests]
-       (mt/with-temp [:model/HttpRequestSecret _ {:name          "github_token"
-                                                  :value         "other-token"
-                                                  :allowed_hosts ["https://x.example"]}]
+       (mt/with-temp [:model/HttpRequestSecret _ {:name "github_token" :value "other-token" :allowed_hosts ["https://x.example"]}]
          (let [action (saved! (template-action "github/create_issue"
                                                {:config  {:owner "metabase" :repo "support"}
                                                 :secrets {:github_token "github_token_support"}}))]
            (is (=? {:secrets ["github_token_support"]
                     :request {:headers {:Authorization "Bearer {{secrets.github_token_support}}"}}}
-                   (http-actions.resolve/resolve-definition action)))
+                   (http-actions.impl/resolve-definition action)))
            (is (=? {:number 1} (execute! :rasta action {"title" "Broken"} app-grant)))
            (is (= "Bearer github-test-token" (get-in (last @requests) [:headers "authorization"])))))))))
+
+(def ^:private tracker-query
+  "query Issues($team: String!, $first: Int) {\n  team(key: $team) {issues(first: $first) {nodes {title}}}}")
+
+(def ^:private tracker
+  "A provider whose template sends a GraphQL query, with a config value in its variables."
+  {:id        "tracker"
+   :name      "Tracker"
+   :icon      "list"
+   :secrets   [{:slot          "tracker_token"
+                :name          "Tracker token"
+                :description   "An API key"
+                :allowed_hosts ["https://tracker.example.com"]}]
+   :env       [{:slot        "tracker_api_url"
+                :name        "Tracker API URL"
+                :description "The API root"
+                :default     "https://tracker.example.com"}]
+   :templates [{:id          "team_issues"
+                :name        "Team issues"
+                :description "The issues of a team"
+                :config      [{:slug "team" :name "Team" :type "string" :required true}]
+                :parameters  [{:slug "first" :type "integer" :min 1 :max 50}]
+                :request     {:method  "POST"
+                              :url     "{{env.tracker_api_url}}/graphql"
+                              :headers {:Authorization "{{secrets.tracker_token}}"}
+                              :body    {:type      "graphql"
+                                        :query     tracker-query
+                                        :variables {:team "{{config.team}}" :first "{{params.first}}"}}}
+                :response    {:result {:issues {:path "data.team.issues.nodes" :type "json"}}}}]})
+
+(deftest graphql-template-config-test
+  (let [team-issues #(update (template-action "tracker/team_issues" {:config {:team "ENG"}}) :type keyword)]
+    (with-redefs [providers/extra-providers [tracker]]
+      (testing "a template with a graphql body is checked as an http_action is"
+        (is (= nil (actions.http/provider-errors tracker))))
+      (testing "a config value in the variables is filled in as data, and the query is as written"
+        (is (=? {:request  {:body {:type      "graphql"
+                                   :query     tracker-query
+                                   :variables {:team "ENG" :first "{{params.first}}"}}}
+                 :response {:failure_when  [{:path "errors"}]
+                            :error_message "errors[0].message"
+                            :result        {:issues {:path "data.team.issues.nodes" :type "json"}}}}
+                (actions.http/resolve-definition (team-issues))))))
+    (testing "a config placeholder in the query stays text, and is refused"
+      (let [query  "query { team(key: \"{{config.team}}\") {name} }"
+            broken (assoc-in tracker [:templates 0 :request :body :query] query)]
+        (is (= query (get-in (http-request/fill-config (get-in broken [:templates 0 :request]) {"team" "ENG"} {})
+                             [:body :query])))
+        (is (contains? (actions.http/provider-errors broken) (keyword "templates[0].request.body.query")))
+        (with-redefs [providers/extra-providers [broken]]
+          (mt/with-premium-features #{:data-apps}
+            (mt/with-model-cleanup [:model/Action]
+              (is (contains? (:errors (create! (template-action "tracker/team_issues" {:config {:team "ENG"}}) 400))
+                             :http_action_provider.request.body.query)))))))))
+
+(def ^:private notes
+  "A provider whose template's JSON body holds escapes, in its own text and next to its config values."
+  {:id        "notes"
+   :name      "Notes"
+   :icon      "document"
+   :templates [{:id          "add_note"
+                :name        "Add a note"
+                :description "A note whose text holds braces"
+                :config      [{:slug "label" :name "Label" :type "string" :required true}
+                              {:slug "dir" :name "Directory" :type "string" :required true}
+                              {:slug "tag" :name "Tag" :type "string" :required true}
+                              {:slug "labels" :name "Labels" :type "string"}
+                              {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}
+                              {:slug "day" :name "Day" :type "date"}]
+                :parameters  [{:slug "p" :type "string"}
+                              {:slug "file" :type "string" :required true}]
+                :request     {:method "POST"
+                              :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
+                              :body   {:type    "json"
+                                       :content {:kind    "{{config.kind}}"
+                                                 :day     "{{config.day}}"
+                                                 :literal "\\{{name}}"
+                                                 :label   "{{config.label}}"
+                                                 :path    "{{config.dir}}{{params.file}}"
+                                                 :block   "[[{{params.p}}\\\\]]"
+                                                 :brace   "\\\\{{{params.file}}"
+                                                 :compact "{a{b}}}[[ {{params.p}} \\]]]]"
+                                                 :tagged  "[[{{config.tag}} {{params.p}}]]"}}}
+                :response    {}}]})
+
+(deftest fill-config-keeps-escapes-test
+  (with-redefs [providers/extra-providers [notes]]
+    (let [add-note   #(template-action "notes/add_note" {:config %})
+          resolve    #(actions.http/resolve-definition (update (add-note %) :type keyword))
+          body       (fn [definition params]
+                       (json/decode (String. ^bytes (:body-bytes (http-request/render-request (:request definition)
+                                                                                              {:params params}))
+                                             StandardCharsets/UTF_8)))
+          config     {:label "\\{{x}}" :dir "C:\\files\\" :tag "a]]b}}"}
+          definition (resolve config)
+          rendered   (body definition {"p" "1" "file" "notes.txt"})]
+      (testing "the template is one a provider may have"
+        (is (nil? (actions.http/provider-errors notes))))
+      (testing "the template's own escaped text renders as text"
+        (is (= "{{name}}" (get rendered "literal")))
+        (is (= "\\{notes.txt" (get rendered "brace"))))
+      (testing "a config value's escaped pair renders as text"
+        (is (= "{{x}}" (get rendered "label"))))
+      (testing "a config value can't name a secret through an escaped placeholder"
+        (let [definition (resolve (assoc config :label "\\{{secrets.other}}"))]
+          (is (= "{{secrets.other}}" (get (body definition {"file" "f"}) "label")))
+          (is (= [] (:secrets definition))))
+        (testing "nor through an escaped pair in the name of an env placeholder"
+          (let [label   "{{env.a\\}}\\{{secrets.other}}"
+                request (http-request/fill-config (get-in notes [:templates 0 :request])
+                                                  (update-keys (assoc config :label label) name)
+                                                  {})]
+            (is (= {:env #{"a}}{{secrets.other"} :secrets #{}}
+                   (select-keys (http-request/template-names request) [:env :secrets])))
+            (is (=? {:error-code "not-configured"}
+                    (thrown #(resolve (assoc config :label label))))))))
+      (testing "a block whose only placeholder is a config one is its text when the value is set, and saves"
+        (let [config (assoc config :labels "bug,ui")]
+          (is (= "https://notes.example.com/notes?labels=bug%2Cui"
+                 (get-in (resolve config) [:request :url])))
+          (is (nil? (actions.http/validate! (-> (add-note config) (assoc :name "addNote") (update :type keyword))
+                                            false))))
+        (testing "and is left out when it isn't"
+          (is (= "https://notes.example.com/notes" (get-in definition [:request :url])))))
+      (testing "a config value ending in a backslash, before a placeholder, keeps the backslash"
+        (is (= "C:\\files\\notes.txt" (get rendered "path"))))
+      (testing "a block's text ending in a backslash keeps it"
+        (is (= "1\\" (get rendered "block"))))
+      (testing "compact GraphQL's }}} resolves as written, and a ]] in a block comes back escaped"
+        (is (= "{a{b}}}[[ {{params.p}} \\]]]]" (get-in definition [:request :body :content :compact])))
+        (is (= "{a{b}}} 1 ]]" (get rendered "compact"))))
+      (testing "a config value's lone ]] and }} are text, the ]] escaped where it sits in a block"
+        (is (= "[[a\\]]b}} {{params.p}}]]" (get-in definition [:request :body :content :tagged])))
+        (is (= "a]]b}} 1" (get rendered "tagged"))))
+      (testing "a bare {{x}} in a config value is refused"
+        (is (=? {:errors {:http_action_provider.config.label some?}}
+                (thrown #(actions.http/validate! (-> (add-note (assoc config :label "{{x}}"))
+                                                     (assoc :name "addNote")
+                                                     (update :type keyword))
+                                                 false))))))))
+
+(deftest config-value-literal-text-test
+  (with-redefs [providers/extra-providers [notes]]
+    (let [errors (fn [template-ref config]
+                   (:errors (thrown #(actions.http/validate! {:name                 "addNote"
+                                                              :type                 :http_action_provider
+                                                              :http_action_provider {:template template-ref
+                                                                                     :config   config}}
+                                                             false))))
+          config {:label "l" :dir "d" :tag "t"}]
+      (testing "a value whose pairs are escaped is checked as the text it stands for, as its entry's type says"
+        (is (=? {:http_action_provider.config.channel #".*65536.*"}
+                (errors "slack/post_message" {:channel (str "\\{{" (apply str (repeat 70000 "a")))})))
+        (is (= {:http_action_provider.config.kind "This value must be one of a, b."}
+               (errors "notes/add_note" (assoc config :kind "\\{{x}}"))))
+        (is (= {:http_action_provider.config.day "This value must be a date, as YYYY-MM-DD."}
+               (errors "notes/add_note" (assoc config :day "\\{{x}}"))))
+        (is (nil? (errors "notes/add_note" (assoc config :kind "a" :day "2026-12-03" :label "\\{{x}}")))))
+      (testing "a value with a placeholder is for a string entry only"
+        (is (=? {:http_action_provider.config.kind #"Only a string config entry.*"}
+                (errors "notes/add_note" (assoc config :kind "{{env.k}}"))))
+        (is (nil? (errors "notes/add_note" (assoc config :label "{{env.k}}"))))))))
+
+(defn- error-keys!
+  "The keys of the `:errors` of the 400 that creating `action` gives."
+  [action]
+  (set (keys (:errors (create! action 400)))))
+
+(def ^:private github-config
+  {:owner "metabase" :repo "support"})
+
+(deftest narrowing-accepted-test
+  (testing "overrides that narrow are accepted"
+    (is (=? {:parameters [{:id "title" :name "Issue title" :required true}
+                          {:id "body" :required true}]}
+            (create! (template-action "github/create_issue"
+                                      {:config     github-config
+                                       :parameters {:title {:max_length 120 :name "Issue title"}
+                                                    :body  {:required true :max_length 1000}}}))))
+    (testing "a hidden parameter with the template's default is a fixed value"
+      (is (=? {:parameters [{:id "issue_number"}]}
+              (create! (template-action "github/close_issue"
+                                        {:config     github-config
+                                         :parameters {:issue_number {:min 10 :max 20}
+                                                      :reason       {:values ["completed"] :hidden true}}})))))))
+
+(deftest loosening-refused-test
+  (testing "each override that loosens or doesn't fit the template is refused, naming where"
+    (are [k template-ref definition] (contains? (error-keys! (template-action template-ref definition)) k)
+      :http_action_provider.parameters.title
+      "github/create_issue" {:config github-config :parameters {:title {:max_length 300}}}
+
+      :http_action_provider.parameters.body
+      "github/create_issue" {:config github-config :parameters {:body {:max_length 70000}}}
+
+      :http_action_provider.parameters.reason
+      "github/close_issue" {:config github-config :parameters {:reason {:values ["completed" "duplicate"]}}}
+
+      :http_action_provider.parameters.title
+      "github/create_issue" {:config github-config :parameters {:title {:required false}}}
+
+      :http_action_provider.parameters.body
+      "github/create_issue" {:config github-config :parameters {:body {:hidden true}}}
+
+      :http_action_provider.parameters.issue_number
+      "github/close_issue" {:config github-config :parameters {:issue_number {:min 0}}}
+
+      :http_action_provider.parameters.title
+      "github/create_issue" {:config github-config :parameters {:title {:min 1}}}
+
+      :http_action_provider.parameters.labels
+      "github/create_issue" {:config github-config :parameters {:labels {:required true}}}
+
+      :http_action_provider.parameters.title.default
+      "github/create_issue" {:config github-config :parameters {:title {:default 5}}}
+
+      :http_action_provider.parameters.reason.default
+      "github/close_issue" {:config github-config :parameters {:reason {:values ["not_planned"] :hidden true}}}
+
+      :http_action_provider.parameters.title.default
+      "github/create_issue" {:config github-config :parameters {:title {:max_length 3 :default "Broken"}}}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config {:owner "metabase"}}
+
+      :http_action_provider.config.team
+      "github/create_issue" {:config (assoc github-config :team "core")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo "{{params.title}}")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo "{{secrets.github_token}}")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo "a[[b")}
+
+      :http_action_provider.config.repo
+      "github/create_issue" {:config (assoc github-config :repo 5)}
+
+      :http_action_provider.secrets.slack_bot_token
+      "github/create_issue" {:config github-config :secrets {:slack_bot_token "x"}}
+
+      :http_action_provider.env.slack_api_url
+      "github/create_issue" {:config github-config :env {:slack_api_url "x"}})))
+
+(deftest loosening-refused-in-import-test
+  (testing "an import is refused too"
+    (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}
+            (thrown #(actions.models/create-actions!
+                      [(-> (template-action "github/create_issue"
+                                            {:config github-config :parameters {:title {:max_length 300}}})
+                           (update :type keyword))]
+                      {:writer :import}))))))
+
+(deftest unhide-refused-test
+  (testing "a parameter the template hides, which fixes its value, can't be shown"
+    (let [hidden-body (update (providers/template "github/create_issue") :parameters
+                              (fn [parameters]
+                                (mapv #(cond-> % (= "body" (:slug %)) (assoc :hidden true :default "From Metabase"))
+                                      parameters)))
+          errors      (fn [overrides]
+                        (mt/with-dynamic-fn-redefs [providers/template (constantly hidden-body)]
+                          (:errors (thrown #(http-actions.impl/validate!
+                                             {:name                 "fileBugReport"
+                                              :type                 :http_action_provider
+                                              :http_action_provider {:template   "github/create_issue"
+                                                                     :config     github-config
+                                                                     :parameters overrides}}
+                                             false)))))]
+      (is (nil? (errors {:body {:default "From the Ops app"}})))
+      (is (=? {:http_action_provider.parameters.body #".*fixes.*"}
+              (errors {:body {:hidden false}}))))))
 
 (deftest unknown-template-refused-test
   (testing "outside an import, an unknown template is refused, naming the template"
@@ -180,7 +455,7 @@
               action)))
     (testing "flagged broken"
       (is (=? {:status :broken :reasons [#".*github/no_such_template.*"]}
-              (http-actions.resolve/status action))))
+              (http-actions.impl/status action))))
     (testing "and isn't configured when it runs"
       (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/no_such_template.*"}
               (thrown #(mt/with-test-user :crowberto
@@ -211,17 +486,17 @@
               counts as set"
       (is (=? {:status  :needs-setup
                :reasons [#".*github_token.*" #".*support_repo.*"]}
-              (http-actions.resolve/status action)))
-      (is (not-any? #(re-find #"github_api_url" %) (:reasons (http-actions.resolve/status action)))))
+              (http-actions.impl/status action)))
+      (is (not-any? #(re-find #"github_api_url" %) (:reasons (http-actions.impl/status action)))))
     (testing "with both set, it is ok"
       (mt/with-temp [:model/HttpRequestSecret _ {:name          "github_token"
                                                  :value         "t"
                                                  :allowed_hosts ["https://api.github.com"]}
                      :model/HttpRequestEnv    _ {:name "support_repo" :value "support"}]
-        (is (= {:status :ok :reasons []} (http-actions.resolve/status action)))
+        (is (= {:status :ok :reasons []} (http-actions.impl/status action)))
         (testing "unless it signs the user's identity, which needs JWT SSO"
           (is (=? {:status :needs-setup :reasons [#".*JWT.*"]}
-                  (http-actions.resolve/status
+                  (http-actions.impl/status
                    (saved! (template-action "github/create_issue" {:config        github-config
                                                                    :sign_identity true}))))))))))
 

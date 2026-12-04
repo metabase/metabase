@@ -16,69 +16,162 @@
           :body-bytes (.getBytes ^String (if (string? body) body (json/encode body)) "UTF-8")}
          more))
 
-(defn- outcome
-  "The result of [[response/map-response]], or the ex-data and `:message` of what it throws."
-  [spec response secrets]
+(defn- failure [spec response secrets]
   (try (response/map-response spec response secrets)
        (catch ExceptionInfo e
          (assoc (ex-data e) :message (ex-message e)))))
 
-(defn- rejected
-  "The ex-data and message of a 400 `upstream-rejected` for `status`."
-  [status message]
-  {:status-code 400 :error-code "upstream-rejected" :upstream-status status :message message})
+(deftest ^:parallel success-projection-test
+  (is (= {:result {:request_id "x" :status "ok"}}
+         (response/map-response {:result {:request_id {:path "id"} :status {:type :enum}}}
+                                (resp 200 "{\"id\":\"x\",\"status\":\"ok\",\"secret\":1}")
+                                [])))
+  (testing "string keys, and a bare type"
+    (is (= {:result {:status "ok" :first "a"}}
+           (response/map-response {"result" {"status" "string" "first" {"path" "items[0]" "type" "string"}}}
+                                  (resp 200 {:status "ok" :items ["a"]})
+                                  []))))
+  (testing "missing fields are left out, no result gives {}"
+    (is (= {:result {}} (response/map-response {:result {:a :string}} (resp 200 {:b 1}) [])))
+    (is (= {:result {}} (response/map-response {} (resp 204 "") [])))))
 
-(def ^:private html {"Content-Type" "text/html"})
+(deftest ^:parallel success-status-list-test
+  (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 202
+          :message "The request failed with status 202"}
+         (failure {:success_status [200 201]} (resp 202 {}) [])))
+  (is (= {:result {}} (response/map-response {:success_status [200 202]} (resp 202 {}) []))))
 
-(def ^:private map-response-cases
-  "`[description spec response secrets expected]`, `expected` being the result, or the ex-data plus `:message`, of
-  [[response/map-response]]."
-  [;; projection
-   ["only declared fields, by path or by name"
-    {:result {:request_id {:path "id"} :status {:type :enum}}} (resp 200 "{\"id\":\"x\",\"status\":\"ok\",\"secret\":1}") []
-    {:result {:request_id "x" :status "ok"}}]
-   ["a bare type, and a path into a list"
-    {:result {:status :string :first {:path "items[0]" :type :string}}} (resp 200 {:status "ok" :items ["a"]}) []
-    {:result {:status "ok" :first "a"}}]
-   ["a missing field is left out"      {:result {:a :string}} (resp 200 {:b 1})   [] {:result {}}]
-   ["no result gives {}"               {}                     (resp 204 "")       [] {:result {}}]
-   ["result values are masked"         {:result {:a :string}} (resp 200 {:a "s3cr3t"}) ["s3cr3t"] {:result {:a "***"}}]
-   ;; success statuses
-   ["a status off the success list is rejected" {:success_status [200 201]} (resp 202 {}) []
-    (rejected 202 "The request failed with status 202")]
-   ["a status on it succeeds"                   {:success_status [200 202]} (resp 202 {}) [] {:result {}}]
-   ;; failures and their messages
-   ["the message at error_message" {:error_message "error.message"} (resp 422 {:error {:message "m"}}) []
-    (rejected 422 "m")]
-   ["a short text body"            {} (resp 400 "bad thing" :headers {"content-type" "text/plain; charset=utf-8"}) []
-    (rejected 400 "bad thing")]
-   ["a text body over 500 characters gives the generic message"
-    {} (resp 400 (apply str (repeat 501 "x")) :headers {"Content-Type" "text/plain"}) []
-    (rejected 400 "The request failed with status 400")]
-   ["a 5xx is a 502" {} (resp 503 "") []
-    {:status-code 502 :error-code "upstream-unavailable" :upstream-status 503 :message "The request failed with status 503"}]
-   ["a body that isn't JSON, with result fields" {:result {:a :string}} (resp 200 "<html>" :headers html) []
-    {:status-code 502 :error-code "upstream-invalid-response" :upstream-status 200
-     :message "The request failed with status 200"}]
-   ["a truncated body" {} (resp 200 "{}" :truncated? true) []
-    {:status-code 502 :error-code "upstream-response-too-large" :upstream-status 200
-     :message "The request failed with status 200"}]
-   ;; a secret with control characters, echoed raw
-   ["masked in a JSON error message" {:error_message "message"} (resp 400 {:message "got line1\nline2\tend done"})
-    ["line1\nline2\tend"] (rejected 400 "got *** done")]
-   ["masked in a text body" {} (resp 400 "got line1\nline2\tend done" :headers {"Content-Type" "text/plain"})
-    ["line1\nline2\tend"] (rejected 400 "got *** done")]])
+(deftest ^:parallel error-message-path-test
+  (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 422 :message "m"}
+         (failure {:error_message "error.message"} (resp 422 {:error {:message "m"}}) []))))
 
-(deftest ^:parallel map-response-test
-  (doseq [[description spec response secrets expected] map-response-cases]
-    (testing description
-      (is (= expected (outcome spec response secrets))))))
+(deftest ^:parallel text-fallback-test
+  (is (= "bad thing"
+         (:message (failure {} (resp 400 "bad thing" :headers {"content-type" "text/plain; charset=utf-8"}) []))))
+  (is (= "The request failed with status 400"
+         (:message (failure {} (resp 400 (apply str (repeat 501 "x")) :headers {"Content-Type" "text/plain"}) [])))))
+
+(deftest ^:parallel server-error-test
+  (is (= {:status-code 502 :error-code "upstream-unavailable" :upstream-status 503
+          :message "The request failed with status 503"}
+         (failure {} (resp 503 "") []))))
+
+(deftest ^:parallel not-json-with-result-test
+  (is (= {:status-code 502 :error-code "upstream-invalid-response" :upstream-status 200
+          :message "The request failed with status 200"}
+         (failure {:result {:a :string}} (resp 200 "<html>" :headers {"Content-Type" "text/html"}) []))))
+
+(deftest ^:parallel truncated-test
+  (is (= {:status-code 502 :error-code "upstream-response-too-large" :upstream-status 200
+          :message "The request failed with status 200"}
+         (failure {} (resp 200 "{}" :truncated? true) []))))
 
 (deftest ^:parallel message-capped-and-masked-test
-  (let [m (:message (outcome {:error_message "message"}
+  (let [m (:message (failure {:error_message "message"}
                              (resp 400 {:message (str "tok=s3cr3t+/x\u0000\n " (apply str (repeat 2000 "y")))})
                              ["s3cr3t+/x"]))]
     (is (str/starts-with? m "tok=*** "))
     (is (not (str/includes? m "s3cr3t")))
     (is (= 1000 (count m)))
-    (is (not (re-find #"\p{Cntrl}" m)))))
+    (is (not (re-find #"\p{Cntrl}" m))))
+  (testing "result values are masked"
+    (is (= {:result {:a "***"}}
+           (response/map-response {:result {:a :string}} (resp 200 {:a "s3cr3t"}) ["s3cr3t"])))))
+
+(deftest failure-when-bare-test
+  (let [spec {:error_message "errors[0].message" :failure_when [{:path "errors"}]}]
+    (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 200 :message "m"
+            :failure-condition {:index 0 :path "errors"}}
+           (failure spec (resp 200 {:errors [{:message "m"}]}) [])))
+    (testing "an empty value, or none, doesn't match"
+      (doseq [v [[] nil false "" {}]]
+        (testing (pr-str v)
+          (is (= {:result {}} (response/map-response spec (resp 200 {:errors v}) [])))))
+      (is (= {:result {}} (response/map-response spec (resp 200 {:data {}}) []))))
+    (testing "0 is a value"
+      (is (=? {:error-code "upstream-rejected" :failure-condition {:index 0}}
+              (failure spec (resp 200 {:errors 0}) [])))))
+  (testing "the first condition that matches is named, with the path as written"
+    (is (=? {:failure-condition {:index 1 :path "data['x.y']"}}
+            (failure {:failure_when [{:path "errors"} {:path "data['x.y']"}]} (resp 200 {:data {"x.y" 1}}) []))))
+  (testing "string keys"
+    (is (=? {:failure-condition {:index 0 :path "errors"}}
+            (failure {"failure_when" [{"path" "errors"}]} (resp 200 {:errors ["e"]}) []))))
+  (testing "an empty list has no conditions"
+    (is (= {:result {}} (response/map-response {:failure_when []} (resp 200 {:errors ["e"]}) [])))))
+
+(deftest failure-when-equals-test
+  (let [spec {:error_message "error" :failure_when [{:path "ok" :equals false}]}]
+    (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 200 :message "channel_not_found"
+            :failure-condition {:index 0 :path "ok"}}
+           (failure spec (resp 200 {:ok false :error "channel_not_found"}) [])))
+    (testing "the message is masked"
+      (is (= "bad ***" (:message (failure spec (resp 200 {:ok false :error "bad s3cr3t"}) ["s3cr3t"])))))
+    (testing "another value, or none, doesn't match"
+      (doseq [body [{:ok true} {} {:ok "false"} {:ok nil}]]
+        (testing (pr-str body)
+          (is (= {:result {}} (response/map-response spec (resp 200 body) [])))))))
+  (testing "values compare as JSON: a stored object's keywordized keys as strings, numbers by value"
+    (is (=? {:failure-condition {:index 0 :path "a"}}
+            (failure {:failure_when [{:path "a" :equals {:b 1}}]} (resp 200 "{\"a\":{\"b\":1}}") [])))
+    (is (=? {:failure-condition {:index 0 :path "n"}}
+            (failure {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":1.0}") [])))
+    (is (=? {:failure-condition {:index 0 :path "a"}}
+            (failure {:failure_when [{:path "a" :equals [1 {:b "x"}]}]} (resp 200 "{\"a\":[1.0,{\"b\":\"x\"}]}") [])))
+    (is (= {:result {}}
+           (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":\"1\"}") [])))))
+
+(deftest failure-when-absent-test
+  (let [spec {:failure_when [{:path "data" :absent true}]}]
+    (doseq [body [{} {:data nil}]]
+      (testing (pr-str body)
+        (is (=? {:status-code 400 :error-code "upstream-rejected" :upstream-status 200
+                 :failure-condition {:index 0 :path "data"}}
+                (failure spec (resp 200 body) [])))))
+    (is (= {:result {}} (response/map-response spec (resp 200 {:data {}}) []))))
+  (is (=? {:failure-condition {:index 0 :path "data.projects"}}
+          (failure {:failure_when [{:path "data.projects" :absent true}]} (resp 200 {:data {:projects nil}}) []))))
+
+(deftest failure-when-default-message-test
+  (let [spec {:failure_when [{:path "ok" :equals false}]}]
+    (testing "a match with no error_message, in a JSON body"
+      (is (= "The service reported an error."
+             (:message (failure spec (resp 200 {:ok false}) [])))))
+    (testing "a short text body still comes first"
+      (is (= "{\"ok\":false}"
+             (:message (failure spec (resp 200 "{\"ok\":false}" :headers {"Content-Type" "text/plain"}) [])))))))
+
+(deftest failure-when-success-only-test
+  (testing "a status that isn't a success is the plain rejection, which no condition names"
+    (is (= {:status-code 400 :error-code "upstream-rejected" :upstream-status 422 :message "invalid_auth"}
+           (failure {:error_message "error" :failure_when [{:path "ok" :equals false}]}
+                    (resp 422 {:ok false :error "invalid_auth"})
+                    [])))))
+
+(deftest failure-when-body-test
+  (let [spec {:failure_when [{:path "data" :absent true}]}]
+    (testing "conditions read the body without result fields"
+      (is (=? {:failure-condition {:index 0}} (failure spec (resp 200 {}) []))))
+    (testing "a body that isn't JSON matches nothing"
+      (is (= {:result {}} (response/map-response spec (resp 204 "") [])))
+      (is (= {:result {}}
+             (response/map-response spec (resp 200 "<html>" :headers {"Content-Type" "text/html"}) []))))
+    (testing "with result fields it is still an invalid response"
+      (is (= {:status-code 502 :error-code "upstream-invalid-response" :upstream-status 200
+              :message "The request failed with status 200"}
+             (failure (assoc spec :result {:a :string})
+                      (resp 200 "<html>" :headers {"Content-Type" "text/html"})
+                      []))))))
+
+(deftest ^:parallel secret-with-control-characters-test
+  (let [secret "line1\nline2\tend"]
+    (testing "echoed raw in a JSON error message"
+      (let [m (:message (failure {:error_message "message"}
+                                 (resp 400 {:message (str "got " secret " done")})
+                                 [secret]))]
+        (is (= "got *** done" m))))
+    (testing "echoed raw in a text body"
+      (let [m (:message (failure {}
+                                 (resp 400 (str "got " secret " done") :headers {"Content-Type" "text/plain"})
+                                 [secret]))]
+        (is (= "got *** done" m))))))
