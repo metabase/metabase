@@ -64,21 +64,23 @@
 (defn- check-human-readable-fields
   "Throw a 400 unless every one of `dimensions` satisfies this rule, the Databases of all of them read in one query:
 
-  - its human-readable Field, a Field that exists, is a Field of the Database of its own Field"
+  - its human-readable Field, when it names one, exists and is a Field of the Database of its own Field"
   [dimensions]
   (when (seq dimensions)
     (let [field-id->database-id (warehouse-schema.db/field-database-ids
                                  (into #{} (comp (mapcat (juxt :field_id :human_readable_field_id)) (remove nil?))
                                        dimensions))]
       (doseq [{:keys [field_id human_readable_field_id]} dimensions]
-        (when-some [target-database-id (field-id->database-id human_readable_field_id)]
-          (api/checkp (= target-database-id (field-id->database-id field_id))
-                      :human_readable_field_id (tru "Target field must belong to the same database")))))))
+        (when (some? human_readable_field_id)
+          (let [target-database-id (field-id->database-id human_readable_field_id)]
+            (api/checkp target-database-id :human_readable_field_id (tru "Invalid target field"))
+            (api/checkp (= target-database-id (field-id->database-id field_id))
+                        :human_readable_field_id (tru "Target field must belong to the same database"))))))))
 
 (defn- check-new-dimensions
   "Throw a 400 unless every one of the new Dimension `rows` satisfies this rule:
 
-  - its human-readable Field, a Field that exists, is a Field of the Database of its own Field"
+  - its human-readable Field, when it names one, exists and is a Field of the Database of its own Field"
   [rows]
   (check-human-readable-fields (filter :human_readable_field_id rows)))
 

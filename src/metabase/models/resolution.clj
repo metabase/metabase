@@ -100,6 +100,7 @@
     :model/MetabotInstanceLimit              metabase-enterprise.metabot.models.metabot-instance-limit
     :model/MetabotPermissions                metabase-enterprise.metabot.models.metabot-permissions
     :model/MetabotPrompt                     metabase.metabot.models.metabot-prompt
+    :model/MetabotPromptSnapshot             metabase.metabot.models.metabot-prompt-snapshot
     :model/ModelIndex                        metabase.indexed-entities.models.model-index
     :model/ModelIndexValue                   metabase.indexed-entities.models.model-index
     :model/ModerationReview                  metabase.content-verification.models.moderation-review

@@ -92,6 +92,7 @@
     :model/MetabotLlmCall
     :model/MetabotMessage
     :model/MetabotPermissions
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
     :model/MetabotToolCall
     :model/MetabotUsedTable

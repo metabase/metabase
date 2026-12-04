@@ -1,6 +1,6 @@
 (ns metabase.remote-sync.synced
   "Which models remote sync syncs, how it names their rows, and whether those rows can be written, which synced rows
-  can't on a read-only instance."
+  can't in a worktree that keeps synced content read-only."
   (:require
    [metabase.premium-features.defenterprise :refer [defenterprise]]
    [metabase.remote-sync.spec :as remote-sync.spec]
@@ -17,7 +17,7 @@
 (defn exported-models
   "The synced models whose rows export to files of their own, not nested in the entities of another synced model."
   []
-  (let [children (into #{} (mapcat #(vals (:children (serialization/spec-of %)))) (synced-models))]
+  (let [children (into #{} (mapcat #(vals (serialization/children %))) (synced-models))]
     (filterv #(not (children %)) (synced-models))))
 
 (defn synced-name
@@ -25,8 +25,9 @@
   [model entity]
   ((:name (remote-sync.spec/spec model) :name) entity))
 
-(defenterprise read-only?
-  "Whether remote sync is on and keeps the rows it syncs read-only, which it never is without remote sync."
+(defenterprise current-worktree-read-only?
+  "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in, which it never
+  does without remote sync."
   metabase-enterprise.remote-sync.settings
   []
   false)

@@ -27,7 +27,7 @@
 (defn- seconds-until-next-run ^long []
   (let [fire-time (.getNextFireTime (.getTrigger ^Scheduler (task/scheduler)
                                                  (TriggerKey. "metabase.dependencies.task.result-metadata.trigger")))]
-    (quot (- (.getTime ^Date fire-time) (System/currentTimeMillis)) 1000)))
+    (quot (- (.getTime ^Date fire-time) (u/now-epoch-ms)) 1000)))
 
 (deftest schedule-run-keeps-earlier-run-test
   (testing "scheduling a later run keeps a run already pending earlier, and an earlier run replaces a later one"

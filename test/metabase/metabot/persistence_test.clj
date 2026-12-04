@@ -1603,6 +1603,52 @@
       (testing "a failed turn is not replayed, so its full block is not either"
         (is (false? (replays? (into full [:error {:message "boom"}]))))))))
 
+(deftest slack-context-block-is-not-replayed-test
+  (with-rasta-tx
+    (let [conversation-id (str (random-uuid))
+          slack-block     "<context>\n\nThe Slack user's information.\n</context>\n"
+          web-block       "<context>\n\nThe web chat user's information.\n</context>\n"
+          seed-as!        (fn [profile-id prompt reply block]
+                            (let [{:keys [assistant-msg-id]} (metabot-persistence/start-turn!
+                                                              conversation-id profile-id
+                                                              {:role "user" :content prompt})]
+                              (metabot-persistence/finalize-assistant-turn!
+                               assistant-msg-id [{:type :text :text reply}]
+                               :profile-id profile-id :context-block block :full-context? true)
+                              assistant-msg-id))
+          slack-id        (seed-as! "slackbot" "from slack" "slack reply" slack-block)]
+      (testing "a Slack row stores the full block"
+        (is (= {:type "data-context" :data {:block slack-block :full true}}
+               (first (:data (t2/select-one :model/MetabotMessage :id slack-id))))))
+      (testing "the history of a conversation with only Slack turns replays no block, so the next web turn sends one"
+        (let [messages (metabot-persistence/live-messages conversation-id)]
+          (is (= [{:role :user :content "from slack"}
+                  {:role :assistant :content "slack reply"}]
+                 (metabot-persistence/history messages)))
+          (is (false? (metabot-persistence/replays-full-context? messages)))))
+      (testing "a web chat turn in the same conversation replays its own block; the Slack turn still replays none"
+        (seed-as! "internal" "from web" "web reply" web-block)
+        (let [messages (metabot-persistence/live-messages conversation-id)]
+          (is (= [{:role :user :content "from slack"}
+                  {:role :assistant :content "slack reply"}
+                  {:role :user :content (str web-block "from web")}
+                  {:role :assistant :content "web reply"}]
+                 (metabot-persistence/history messages)))
+          (is (true? (metabot-persistence/replays-full-context? messages)))))
+      (testing "a fork copies the Slack row with its profile, so the fork replays no Slack block either"
+        (let [fork-id  (metabot-persistence/fork-conversation!
+                        conversation-id
+                        (t2/select-one-fn :external_id :model/MetabotMessage :id slack-id)
+                        (mt/user->id :rasta))
+              messages (metabot-persistence/live-messages fork-id)]
+          (is (= {:type "data-context" :data {:block slack-block :full true}}
+                 (first (:data (u/seek #(= :assistant (:role %)) messages))))
+              "the fork keeps the stored part")
+          (is (= [{:role :user :content "from slack"}
+                  {:role :assistant :content "slack reply"}]
+                 (metabot-persistence/history messages)))
+          (is (false? (metabot-persistence/replays-full-context? messages))))))))
+
 (def ^:private preload-call-id "skill_preload_sql-dialect-postgresql")
 
 (def ^:private dialect-preload
@@ -2216,3 +2262,43 @@
                     :turn-state {:todos [{:id "a"}]})
         (is (= {:todos [{:id "a"}]}
                (:state (metabot-persistence/conversation-detail conversation-id))))))))
+
+;;; ------------------------------------------- Prompt fingerprint -------------------------------------------
+
+(def ^:private prompt-fingerprint
+  {:prompt-template          "internal.selmer"
+   :prompt-template-hash     (apply str (repeat 64 "a"))
+   :custom-instructions-hash (apply str (repeat 64 "b"))
+   :tools-hash               (apply str (repeat 64 "c"))
+   :system-prompt-hash       (apply str (repeat 64 "d"))
+   :tool-names               ["search"]})
+
+(def ^:private prompt-fingerprint-columns
+  {:prompt_template          "internal.selmer"
+   :prompt_template_hash     (apply str (repeat 64 "a"))
+   :custom_instructions_hash (apply str (repeat 64 "b"))
+   :tools_hash               (apply str (repeat 64 "c"))
+   :system_prompt_hash       (apply str (repeat 64 "d"))})
+
+(deftest finalize-assistant-turn-stores-prompt-fingerprint-test
+  (t2/with-transaction [_conn nil {:rollback-only true}]
+    (testing "a finished turn stores the four values on the assistant row"
+      (let [[row] (start-and-finalize! :prompt-fingerprint prompt-fingerprint)]
+        (is (= prompt-fingerprint-columns (select-keys row (keys prompt-fingerprint-columns))))
+        (testing "and the user row of the turn holds NULL"
+          (is (= {} (u/remove-nils (select-keys (t2/select-one :model/MetabotMessage
+                                                               :conversation_id (:conversation_id row)
+                                                               :role :user)
+                                                (keys prompt-fingerprint-columns))))))))
+    (testing "a turn the client aborted stores them too"
+      (let [[row] (start-and-finalize! :finished? false :prompt-fingerprint prompt-fingerprint)]
+        (is (false? (:finished row)))
+        (is (= prompt-fingerprint-columns (select-keys row (keys prompt-fingerprint-columns))))))
+    (testing "a turn with no custom instructions stores NULL for their hash"
+      (let [[row] (start-and-finalize! :prompt-fingerprint (assoc prompt-fingerprint :custom-instructions-hash nil))]
+        (is (= (assoc prompt-fingerprint-columns :custom_instructions_hash nil)
+               (select-keys row (keys prompt-fingerprint-columns))))))
+    (testing "a turn that failed before the agent built its prompt has no fingerprint: the columns stay NULL"
+      (let [[row] (start-and-finalize! :error {:message "boom"} :prompt-fingerprint nil)]
+        (is (some? (:error row)))
+        (is (= {} (u/remove-nils (select-keys row (keys prompt-fingerprint-columns)))))))))
