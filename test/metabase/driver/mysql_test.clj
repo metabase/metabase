@@ -201,6 +201,37 @@
                                             (driver.u/ensure-lib-database (lib-be/instance->metadata database :metadata/database))
                                             {:table-names #{"foo" "bar"}})))))))))
 
+(deftest sync-fks-select-only-user-test
+  (testing "FKs are visible when the connection user has only SELECT (#89085)"
+    (mt/test-driver :mysql
+      (tx/drop-if-exists-and-create-db! driver/*driver* "select_only_fks")
+      (let [details (tx/dbdef->connection-details :mysql :db {:database-name "select_only_fks"})
+            spec    (sql-jdbc.conn/connection-details->spec :mysql details)]
+        (try
+          (doseq [stmt ["CREATE TABLE table_b (id INT PRIMARY KEY);"
+                        (str "CREATE TABLE table_a (id INT PRIMARY KEY, table_b_id INT, "
+                             "FOREIGN KEY (table_b_id) REFERENCES table_b(id));")
+                        "CREATE USER 'select_only_fks_user' IDENTIFIED BY 'password';"
+                        "GRANT SELECT ON select_only_fks.* TO 'select_only_fks_user';"]]
+            (jdbc/execute! spec stmt))
+          (let [user-connection-details (assoc details
+                                               :user "select_only_fks_user"
+                                               :password "password")]
+            (mt/with-temp [:model/Database database {:engine "mysql", :details user-connection-details}]
+              (is (= [{:pk-table-schema nil
+                       :pk-table-name   "table_b"
+                       :pk-column-name  "id"
+                       :fk-table-schema nil
+                       :fk-table-name   "table_a"
+                       :fk-column-name  "table_b_id"}]
+                     (into []
+                           (driver/describe-fks driver/*driver*
+                                                (driver.u/ensure-lib-database
+                                                 (lib-be/instance->metadata database :metadata/database))
+                                                {:table-names #{"table_a" "table_b"}}))))))
+          (finally
+            (jdbc/execute! spec "DROP USER IF EXISTS 'select_only_fks_user';")))))))
+
 (deftest multiple-schema-test
   (testing "Make sure that we filter databases (schema) with :db or :dbname (#50072)"
     (mt/test-driver :mysql
