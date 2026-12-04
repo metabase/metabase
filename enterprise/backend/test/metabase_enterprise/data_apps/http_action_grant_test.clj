@@ -56,6 +56,33 @@
                    (data-apps/http-action-grant {:data-app-scoped? true :headers (app-headers (:slug crm))}
                                                 action id)))))))))
 
+(defn- usage-rows
+  "The audit rows of the runs of the action with `action-id` after the `query_execution` row with id `since`, as
+  `query_execution` holds them and as usage analytics reads them through `v_query_log`, whose `is_preview` MySQL
+  returns as a number."
+  [action-id since]
+  {:execution (into []
+                    (comp (filter (comp #{action-id} :action_id))
+                          (map #(select-keys % [:embedding_client :embedding_client_identifier])))
+                    (mt/action-executions since))
+   :log       (mapv #(update % :is_preview (fn [v] (if (number? v) (pos? (long v)) (boolean v))))
+                    (t2/query {:select   [:embedding_client :embedding_client_identifier :is_preview]
+                               :from     [:v_query_log]
+                               :where    [:and [:= :action_id action-id] [:> :entity_id since]]
+                               :order-by [[:entity_id :asc]]}))})
+
+(deftest app-run-usage-analytics-test
+  (do-with-listed-action!
+   (fn [action _requests {:keys [crm]}]
+     (testing "a viewer's run of the action through an app that lists it is recorded as the app's, for usage analytics"
+       (let [since (mt/latest-query-execution-id)]
+         (execute :rasta 200 (:id action) (as-app (:slug crm)))
+         (is (= {:execution [{:embedding_client "data-app" :embedding_client_identifier (:slug crm)}]
+                 :log       [{:embedding_client            "data-app"
+                              :embedding_client_identifier (:slug crm)
+                              :is_preview                  false}]}
+                (usage-rows (:id action) since))))))))
+
 (deftest other-app-refused-test
   (do-with-listed-action!
    (fn [action requests {:keys [sales]}]
@@ -89,7 +116,7 @@
                                                     :user_id   (mt/user->id :rasta)
                                                     :client_id client-id
                                                     :scope     ["data-apps:base"]
-                                                    :expiry    (+ (System/currentTimeMillis) 3600000)})
+                                                    :expiry    (u/wallclock-ms-in 3600000)})
                (is (=? {:status 403 :body {:error-code "not-allowed"}}
                        (client/client-full-response
                         :post (format "action/%d/execute" (:id action))
@@ -212,6 +239,22 @@
           (is (=? {:error-code "not-allowed"}
                   (execute-with-key api-key (dissoc (preview-headers preview-slug) "x-metabase-client") 403
                                     (:entity_id action))))))))))
+
+(deftest preview-run-usage-analytics-test
+  (do-with-listed-action!
+   (fn [action _requests _apps]
+     (do-with-admin-api-key!
+      (fn [api-key _key-user-id]
+        (testing "a dev preview's run, with the headers its dev server's relay adds, is recorded as a preview of its app,
+                  which usage analytics leaves out"
+          (let [since   (mt/latest-query-execution-id)
+                headers (assoc (preview-headers preview-slug) "x-metabase-embedded-preview" "true")]
+            (execute-with-key api-key headers 200 (:entity_id action))
+            (is (= {:execution [{:embedding_client "data-app-preview" :embedding_client_identifier preview-slug}]
+                    :log       [{:embedding_client            "data-app-preview"
+                                 :embedding_client_identifier preview-slug
+                                 :is_preview                  true}]}
+                   (usage-rows (:id action) since))))))))))
 
 (deftest preview-non-admin-key-test
   (do-with-listed-action!
