@@ -138,8 +138,8 @@ function OpenItem({ item, onBack }: { item: string; onBack: () => void }) {
     <Stack
       h="100vh"
       gap={0}
-      // the Back to collections bar sits on the dashboard's own background
-      bg={isDashboard ? "var(--mb-color-bg-dashboard)" : undefined}
+      // the Back to collections bar sits on the dashboard's background, the SDK's default for dashboards
+      bg={isDashboard ? "background_page-primary" : undefined}
     >
       <BackBar onBack={onBack} />
       <Box flex={1} mih={0}>
