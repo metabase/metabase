@@ -375,6 +375,17 @@ describe("PreviewAccessPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("leaves 8px between the group info button's icon and its text, as core's permission options do", async () => {
+    setup();
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(await screen.findByText("Sales"));
+    await getFrame("Sales");
+
+    expect(
+      screen.getByRole("button", { name: "How it works: group preview" }),
+    ).toHaveStyle({ gap: "var(--mantine-spacing-sm)" });
+  });
+
   it("previews a picked group as its stand-in member, and keeps that preview until another row is picked", async () => {
     setup();
     await userEvent.click(screen.getByRole("radio", { name: "Group" }));

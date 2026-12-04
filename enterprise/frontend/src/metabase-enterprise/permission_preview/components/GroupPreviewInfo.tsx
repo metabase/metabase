@@ -15,7 +15,7 @@ export function GroupPreviewInfo() {
       w="20rem"
       events={{ hover: true, focus: true, touch: true }}
       label={
-        <Stack gap="xs" py="xs">
+        <Stack gap="sm">
           <Text fw="bold" c="inherit">{t`A stand-in, not a real user`}</Text>
           <Text c="inherit">
             {t`In this group and All internal users only.`}{" "}
@@ -29,7 +29,7 @@ export function GroupPreviewInfo() {
         mih="1.5rem"
         c="inherit"
         display="flex"
-        style={{ alignItems: "center", gap: "var(--mantine-spacing-xs)" }}
+        style={{ alignItems: "center", gap: "var(--mantine-spacing-sm)" }}
         aria-label={isWide ? undefined : t`How it works: group preview`}
       >
         <Icon name="info" />

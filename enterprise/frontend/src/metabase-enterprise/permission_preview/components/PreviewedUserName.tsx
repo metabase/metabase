@@ -92,7 +92,7 @@ function UserCard({ user }: { user: User }) {
         <Stack gap="md" data-testid="user-card-rows">
           <Box>
             <Text size="sm" lh="xs" fw="bold">{t`Groups`}</Text>
-            <Text size="sm" lh="sm">
+            <Text size="sm" lh="sm" mt="sm">
               {groupNames.join(", ")}
             </Text>
           </Box>
@@ -103,6 +103,7 @@ function UserCard({ user }: { user: User }) {
                 size="sm"
                 lh="md"
                 c="text-secondary"
+                mt="sm"
               >{t`No user attributes`}</Text>
             ) : (
               <Flex gap="sm" mt="sm" wrap="wrap">

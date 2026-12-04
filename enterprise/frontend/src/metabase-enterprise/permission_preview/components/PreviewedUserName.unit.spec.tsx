@@ -79,6 +79,19 @@ describe("PreviewedUserName", () => {
     expect(await screen.findByText("No user attributes")).toBeVisible();
   });
 
+  it("leaves 8px under the Groups and User attributes labels, as core's read-only labels do", async () => {
+    setup({ attributes: { "@tenant.slug": "acme" } });
+
+    await userEvent.hover(getName());
+
+    expect(await screen.findByText("All Users, Sales")).toHaveStyle({
+      marginTop: "var(--mantine-spacing-sm)",
+    });
+    expect(screen.getByText("No user attributes")).toHaveStyle({
+      marginTop: "var(--mantine-spacing-sm)",
+    });
+  });
+
   it("opens on keyboard focus, not only on hover", async () => {
     setup();
 
