@@ -15,6 +15,7 @@ import {
 import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
 
@@ -38,6 +39,7 @@ export function CollectionsTab() {
   const tenantCollectionId = useSelector(getUserTenantCollectionId);
   const sharedTenantCollections = useSharedTenantCollections();
   const showOtherUsersCollections = useShowOtherUsersCollections();
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const { data: rootCollection } = useGetCollectionQuery({ id: "root" });
   const { data: rootCollections } = useListCollectionItemsQuery(
     ROOT_COLLECTIONS_REQUEST,
@@ -54,6 +56,7 @@ export function CollectionsTab() {
         sharedTenantCollections,
         tenantCollectionId,
         isTenantUser: isTenantsActive && isTenantUser,
+        isRemoteSyncEnabled,
       }),
     [
       rootCollection,
@@ -62,6 +65,7 @@ export function CollectionsTab() {
       tenantCollectionId,
       isTenantsActive,
       isTenantUser,
+      isRemoteSyncEnabled,
     ],
   );
 

@@ -1,0 +1,1 @@
+export { OfficialCollectionsTab } from "./OfficialCollectionsTab";

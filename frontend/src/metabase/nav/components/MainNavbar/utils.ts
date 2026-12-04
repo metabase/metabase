@@ -1,6 +1,11 @@
 import { c, t } from "ttag";
 
-import { coerceCollectionId } from "metabase/common/collections/utils";
+import {
+  coerceCollectionId,
+  isLibraryCollection,
+  isSyncedCollection,
+} from "metabase/common/collections/utils";
+import type { NavbarCollection } from "metabase/nav/types";
 import {
   isCollectionPath,
   isDashboardPath,
@@ -107,6 +112,10 @@ export function getSelectedItems({
   return { nonEntity: { url: pathname, type: "non-entity" } };
 }
 
+export function isOfficialCollection(collection: NavbarCollection): boolean {
+  return isSyncedCollection(collection) && !isLibraryCollection(collection);
+}
+
 export function getChildCollectionsRequest(
   parentId: CollectionId,
 ): ListCollectionItemsRequest {
@@ -115,6 +124,7 @@ export function getChildCollectionsRequest(
 
 export function getNavbarTabs({
   hasGettingStarted,
+  hasOfficialCollections,
   hasExternalCollections,
   hasDataApps,
   hasData,
@@ -125,6 +135,11 @@ export function getNavbarTabs({
       id: "getting-started",
       label: t`Getting Started`,
       icon: "learn",
+    },
+    hasOfficialCollections && {
+      id: "official-collections",
+      label: t`Official collections`,
+      icon: "synced_collection",
     },
     {
       id: "collections",

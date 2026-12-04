@@ -8,12 +8,15 @@ import {
 import type { NavbarCollection } from "metabase/nav/types";
 import type { CollectionId } from "metabase-types/api";
 
+import { isOfficialCollection } from "../utils";
+
 type GetTabCollectionsOpts = {
   rootCollection: NavbarCollection | undefined;
   rootCollections: NavbarCollection[];
   sharedTenantCollections: NavbarCollection[] | undefined;
   tenantCollectionId: CollectionId | null | undefined;
   isTenantUser: boolean;
+  isRemoteSyncEnabled: boolean;
 };
 
 export function getTabCollections({
@@ -22,10 +25,13 @@ export function getTabCollections({
   sharedTenantCollections = [],
   tenantCollectionId,
   isTenantUser,
+  isRemoteSyncEnabled,
 }: GetTabCollectionsOpts): NavbarCollection[] {
   const regularCollections = rootCollections.filter(
     (collection) =>
-      !isExamplesCollection(collection) && !isLibraryCollection(collection),
+      !isExamplesCollection(collection) &&
+      !isLibraryCollection(collection) &&
+      !(isRemoteSyncEnabled && isOfficialCollection(collection)),
   );
   const collections = [
     ...(rootCollection ? [rootCollection] : []),

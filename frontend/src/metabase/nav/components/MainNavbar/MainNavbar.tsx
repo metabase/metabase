@@ -17,6 +17,7 @@ import S from "./MainNavbar.module.css";
 import { NavbarErrorView } from "./NavbarErrorView";
 import { NavbarLoadingView } from "./NavbarLoadingView";
 import { NavbarTabList } from "./NavbarTabList";
+import { OfficialCollectionsTab } from "./OfficialCollectionsTab";
 import { TrashTree } from "./TrashTree";
 import { NAVBAR_TAB_PANEL_ID } from "./constants";
 import {
@@ -76,7 +77,9 @@ function NavbarTabs() {
   const tabs = useNavbarTabs();
   const { selectedTabId, selectTab } = useSelectedNavbarTab(tabs);
   const hasTrash =
-    selectedTabId === "collections" || selectedTabId === "external-collections";
+    selectedTabId === "official-collections" ||
+    selectedTabId === "collections" ||
+    selectedTabId === "external-collections";
 
   return (
     <Flex direction="column" flex={1}>
@@ -118,6 +121,7 @@ type NavbarTabPanelProps = {
 function NavbarTabPanel({ tabId }: NavbarTabPanelProps) {
   return match(tabId)
     .with("getting-started", () => <GettingStartedTab />)
+    .with("official-collections", () => <OfficialCollectionsTab />)
     .with("collections", () => <CollectionsTab />)
     .with("external-collections", () => <ExternalCollectionsTab />)
     .with("data-apps", () => <PLUGIN_DATA_APPS.MainNavbarTab />)

@@ -20,6 +20,7 @@ export type SelectedItems = {
 
 export type NavbarTabId =
   | "getting-started"
+  | "official-collections"
   | "collections"
   | "external-collections"
   | "data-apps"
@@ -34,6 +35,7 @@ export type NavbarTab = {
 
 export type NavbarTabVisibility = {
   hasGettingStarted: boolean;
+  hasOfficialCollections: boolean;
   hasExternalCollections: boolean;
   hasDataApps: boolean;
   hasData: boolean;

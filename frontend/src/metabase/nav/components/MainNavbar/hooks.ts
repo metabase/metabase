@@ -23,7 +23,11 @@ import {
   getCanAccessOnboardingPage,
   getIsNewInstance,
 } from "metabase/selectors/onboarding";
-import { useSetting, useUserSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  useSetting,
+  useUserSetting,
+} from "metabase/settings";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type { CollectionId, CollectionItem } from "metabase-types/api";
 
@@ -88,6 +92,7 @@ export function useNavbarLoadingState() {
 export function useNavbarTabs(): NavbarTab[] {
   const isNewInstance = useSelector(getIsNewInstance);
   const canAccessOnboarding = useSelector(getCanAccessOnboardingPage);
+  const hasOfficialCollections = useSelector(getIsRemoteSyncEnabled);
   const hasExternalCollections = useIsExternalCollectionsTabVisible();
   const hasDataApps = PLUGIN_DATA_APPS.useIsMainNavbarTabVisible();
   const { hasDatabasesLink, hasModelsLink, hasMetricsLink } = useDataLinks();
@@ -102,6 +107,7 @@ export function useNavbarTabs(): NavbarTab[] {
     () =>
       getNavbarTabs({
         hasGettingStarted: isNewInstance && canAccessOnboarding,
+        hasOfficialCollections,
         hasExternalCollections,
         hasDataApps,
         hasData,
@@ -110,6 +116,7 @@ export function useNavbarTabs(): NavbarTab[] {
     [
       isNewInstance,
       canAccessOnboarding,
+      hasOfficialCollections,
       hasExternalCollections,
       hasDataApps,
       hasData,
