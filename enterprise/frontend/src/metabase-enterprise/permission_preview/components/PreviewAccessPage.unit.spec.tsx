@@ -732,7 +732,7 @@ describe("PreviewAccessPage", () => {
     await userEvent.clear(screen.getByLabelText("Address"));
     await userEvent.type(
       screen.getByLabelText("Address"),
-      "http://localhost:3000/question/7-people{Enter}",
+      "http://localhost/question/7-people{Enter}",
     );
 
     expect(await getFrame("Sandy Sales")).toHaveAttribute(
