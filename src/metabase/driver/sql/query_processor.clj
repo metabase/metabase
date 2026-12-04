@@ -2585,7 +2585,8 @@
 (defmulti set-operation-honeysql-op
   "The HoneySQL clause keyword to emit for an MBQL `:set-operation` `:op` on this driver. Defaults to the op
   keyword itself (HoneySQL's `:union`, `:union-all`)."
-  {:arglists '([driver op])}
+  {:added    "0.66.0"
+   :arglists '([driver op])}
   (fn [driver _op] (driver/dispatch-on-initialized-driver driver))
   :hierarchy #'driver/hierarchy)
 

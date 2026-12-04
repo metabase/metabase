@@ -21,6 +21,12 @@ summary: Changes to the Metabase driver interface, listed by release.
   returns a HoneySQL form for a standalone interval literal used as a `:range` window-frame offset. Default is the
   SQL-standard `INTERVAL '<n>' <unit>`.
 
+- New driver feature `:set-operations/union` covers both `UNION` and `UNION ALL`. Defaults to `true` for every `:sql`
+  driver.
+
+- `metabase.driver.sql.query-processor/set-operation-honeysql-op` `[driver op]` -- new multimethod returning the
+  HoneySQL clause keyword to emit for an MBQL `:set-operation` `:op`. The default returns `op` unchanged.
+
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
   nested field columns. Each JSON value must come back as JSON text. Override it if the driver reads JSON values as
