@@ -983,7 +983,7 @@
   (swap! notified-databases conj database))
 
 (deftest stub-database-releases-connections-test
-  (testing "POST /api/database/:id/stub, once its transaction commits"
+  (testing "Stubbing a Database, once the outermost transaction commits"
     (with-db-scheduler-setup!
       ;; created outside `mt/with-temp`, whose transaction never commits
       (mt/with-model-cleanup [:model/Database]
@@ -993,11 +993,16 @@
           (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
           (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))
           (reset! notified-databases [])
-          (stub-database! :crowberto 200 (:id db))
-          (testing "tells the driver in the transaction and after it, and never gives it the connection details"
+          (t2/with-transaction [_conn]
+            (database/stub-databases! [(:id db)])
+            (testing "before the commit, only the update event has told the driver, and the sync is still scheduled"
+              (is (= [[(:id db) {}]]
+                     (mapv (juxt :id :details) @notified-databases)))
+              (is (seq (task.sync-databases-test/query-all-db-sync-triggers-name db)))))
+          (testing "tells the driver again after the commit, and never gives it the connection details"
             (is (= [[(:id db) {}] [(:id db) {}]]
                    (mapv (juxt :id :details) @notified-databases))))
-          (testing "unschedules its sync"
+          (testing "unschedules its sync after the commit"
             (is (empty? (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))))
 
 (deftest stub-database-refusals-test
