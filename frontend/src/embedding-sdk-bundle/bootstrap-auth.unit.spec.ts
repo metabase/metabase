@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 import { setupSsoDiscoveryEndpointError } from "__support__/server-mocks/session";
 import { waitFor } from "__support__/ui";
 import { ensureMetabaseProviderPropsStore } from "embedding-sdk-shared/lib/ensure-metabase-provider-props-store";
+import { defer } from "metabase/utils/promise";
 
 import { waitForAuthConfigAndStartEarlyAuthFlow } from "./bootstrap-auth";
 
@@ -27,7 +28,7 @@ describe("waitForAuthConfigAndStartEarlyAuthFlow", () => {
     const JWT_EXCHANGE_END_MS = 250;
     const USER_AND_SETTINGS_END_MS = 300;
 
-    // We move the clock by hand in this test, each response moves it forward
+    // We move the clock by hand in this test
     let nowMs = AUTH_START_MS;
     jest.spyOn(performance, "now").mockImplementation(() => nowMs);
 
@@ -40,16 +41,13 @@ describe("waitForAuthConfigAndStartEarlyAuthFlow", () => {
       nowMs = JWT_EXCHANGE_END_MS;
       return { id: "session-id", exp: 1 };
     });
+    const userAndSettingsResponses = defer<void>();
     fetchMock.get("path:/api/user/current", async () => {
-      // `/api/user/current` and `/api/session/properties` run in parallel, so we move the clock
-      // after both have started
-      await Promise.resolve();
-      nowMs = USER_AND_SETTINGS_END_MS;
+      await userAndSettingsResponses.promise;
       return { id: 1 };
     });
     fetchMock.get("path:/api/session/properties", async () => {
-      await Promise.resolve();
-      nowMs = USER_AND_SETTINGS_END_MS;
+      await userAndSettingsResponses.promise;
       return {};
     });
 
@@ -64,6 +62,16 @@ describe("waitForAuthConfigAndStartEarlyAuthFlow", () => {
     });
 
     waitForAuthConfigAndStartEarlyAuthFlow();
+
+    // The two requests run in parallel, so we move the clock only after both have started
+    await waitFor(() => {
+      expect(fetchMock.callHistory.called("path:/api/user/current")).toBe(true);
+      expect(fetchMock.callHistory.called("path:/api/session/properties")).toBe(
+        true,
+      );
+    });
+    nowMs = USER_AND_SETTINGS_END_MS;
+    userAndSettingsResponses.resolve();
 
     await waitFor(() => {
       expect(window.METABASE_EMBEDDING_SDK_AUTH_STATE?.status).toBe(
