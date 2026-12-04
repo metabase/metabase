@@ -15,6 +15,7 @@ import {
 } from "@xyflow/react";
 import cx from "classnames";
 import {
+  type ReactNode,
   createContext,
   useCallback,
   useContext,
@@ -87,8 +88,6 @@ const ROW_GAP = 32;
 type Filter = { tabId: string; prefix: string; label: string };
 type Slice = Pick<Filter, "tabId" | "label">;
 
-const TOP_MOVERS = 6;
-
 type QueryStatus = "loading" | "loaded";
 
 /** How long each breakdown pretends to take, so results arrive one by one. */
@@ -113,25 +112,42 @@ const focusDelayMs = (nodeId: string) => 1000 + ((nodeId.length * 740) % 3000);
  */
 function useFakeQueries() {
   const [statuses, setStatuses] = useState<Record<string, QueryStatus>>({});
+  const delays = useRef(new Map<string, number>());
   const timers = useRef(new Map<string, number>());
+
+  // Any loading query without a timer gets one, so a remount or hot reload
+  // that cleared the timers can't leave a query loading forever.
+  useEffect(() => {
+    Object.entries(statuses).forEach(([key, status]) => {
+      if (status !== "loading" || timers.current.has(key)) {
+        return;
+      }
+      timers.current.set(
+        key,
+        window.setTimeout(
+          () => {
+            timers.current.delete(key);
+            setStatuses((prev) =>
+              prev[key] === "loading" ? { ...prev, [key]: "loaded" } : prev,
+            );
+          },
+          delays.current.get(key) ?? DEFAULT_DELAY_MS,
+        ),
+      );
+    });
+  }, [statuses]);
 
   useEffect(() => {
     const pending = timers.current;
-    return () => pending.forEach((timer) => window.clearTimeout(timer));
+    return () => {
+      pending.forEach((timer) => window.clearTimeout(timer));
+      pending.clear();
+    };
   }, []);
 
   const run = useCallback((key: string, delayMs: number) => {
-    if (timers.current.has(key)) {
-      return;
-    }
+    delays.current.set(key, delayMs);
     setStatuses((prev) => (prev[key] ? prev : { ...prev, [key]: "loading" }));
-    timers.current.set(
-      key,
-      window.setTimeout(
-        () => setStatuses((prev) => ({ ...prev, [key]: "loaded" })),
-        delayMs,
-      ),
-    );
   }, []);
 
   const cancel = useCallback((keys: string[]) => {
@@ -205,17 +221,6 @@ function SliceTag({ label }: { label: string }) {
       {label}
     </Text>
   );
-}
-
-/** The slice behind most of the change among the breakdowns that have run, if one stands out. */
-function biggestMoveOf(
-  node: InvestigationNode,
-  tabs: BreakoutTab[],
-): string | null {
-  const [top] = moversOf(node, tabs);
-  return top && !isUniform(node, tabs)
-    ? `${formatPct(top.delta, 0)} in ${top.label} vs ${formatPct(deltaOf(node), 0)} overall`
-    : null;
 }
 
 /** A term's part in its parent's change. Arithmetic on the two cards' numbers, so it needs no query. */
@@ -308,7 +313,7 @@ function buildGraph({
         return visit(
           childId,
           depth + 1,
-          isKnown ? shareNoteOf(impact / change, change) : null,
+          isKnown ? `· ${shareNoteOf(impact / change, change)}` : null,
         );
       });
       y = (childYs[0] + childYs[childYs.length - 1]) / 2;
@@ -340,14 +345,7 @@ function buildGraph({
     return y;
   };
 
-  const root = viewOf(NODES[ROOT_ID], filter);
-  visit(
-    ROOT_ID,
-    0,
-    isPending(ROOT_ID)
-      ? null
-      : `${formatEffect(NODES[ROOT_ID], root.current - root.previous)} vs ${comparison}`,
-  );
+  visit(ROOT_ID, 0, isPending(ROOT_ID) ? null : `vs ${comparison}`);
   return { nodes, edges };
 }
 
@@ -657,61 +655,58 @@ function NodeCard({ data }: NodeProps<CardNode>) {
         className={S.handle}
         isConnectable={false}
       />
-      <Group className={T.header} gap="sm" px="lg" py="md" wrap="nowrap">
+      <Group className={T.header} gap="sm" px="lg" py="sm" wrap="nowrap">
         <FixedSizeIcon
           name={node.kind === "metric" ? "metric" : "ruler"}
           c={node.kind === "metric" ? "core-brand" : "core-summarize"}
           size={14}
         />
-        <Box fz={16} fw={700} c="text-primary" flex={1} className={T.truncate}>
+        <Box
+          fz={14}
+          fw={700}
+          c="text-secondary"
+          flex={1}
+          className={T.truncate}
+        >
           {node.name}
         </Box>
         {view.slice && <SliceTag label={view.slice} />}
       </Group>
-      {data.isPending ? (
-        <Group className={T.row} px="lg" py="sm" gap="md" wrap="nowrap">
-          <Stack gap="xs" flex={1} miw={0}>
-            <Skeleton h={22} w={120} />
-            <Skeleton h={12} w={48} />
-          </Stack>
-          <Skeleton h={32} w={96} />
-        </Group>
-      ) : (
-        <Group className={T.row} px="lg" py="sm" gap="md" wrap="nowrap">
-          <Stack gap={0} flex={1} miw={0}>
-            <Text fz={22} fw={700} lh={1.2} c="text-primary">
-              {formatValue(node, view.current)}
-            </Text>
-            <Group gap="xs" wrap="nowrap">
-              <Delta delta={view.delta} size="xs" />
-              {/* The share below is of this amount, not of the value above. */}
-              <Text fz="xs" c="text-secondary">
-                {formatEffect(node, view.current - view.previous)}
-              </Text>
-            </Group>
-          </Stack>
-          <Box w={96} c="core-brand">
+      <Group px="lg" pt="md" pb="sm" gap="md" wrap="nowrap" align="center">
+        {data.isPending ? (
+          <Skeleton h={32} w={140} flex={1} />
+        ) : (
+          <Text fz={32} fw={700} lh={1.1} c="text-primary" flex={1}>
+            {formatValue(node, view.current)}
+          </Text>
+        )}
+        <Box w={96} c="core-brand">
+          {data.isPending ? (
+            <Skeleton h={32} w={96} />
+          ) : (
             <LineChart
               values={sparklineOf(seriesOfView(node, view))}
               width={96}
               height={32}
               showAxes={false}
             />
-          </Box>
-        </Group>
-      )}
-      <Group className={T.row} px="lg" gap="sm" wrap="nowrap">
-        <Text fz="sm" c="text-secondary" className={T.truncate} flex={1}>
-          {data.note ?? "\u00a0"}
-        </Text>
+          )}
+        </Box>
+      </Group>
+      <Group px="lg" pb="md" gap="sm" wrap="nowrap" justify="space-between">
+        {data.isPending || data.note == null ? (
+          <Skeleton h={14} w={180} />
+        ) : (
+          <ChangeLine node={node} view={view} note={data.note} />
+        )}
         {canToggle && (
-          <Group gap={4} wrap="nowrap" c="text-secondary">
-            <Text fz="sm" fw={700} c="inherit">
-              {data.childCount}
+          <Group gap={2} wrap="nowrap" c="text-brand" style={{ flexShrink: 0 }}>
+            <Text fz="xs" fw={700} c="inherit">
+              {data.expanded ? "Hide inputs" : `${data.childCount} inputs`}
             </Text>
             <FixedSizeIcon
               name={data.expanded ? "chevronleft" : "chevronright"}
-              size={12}
+              size={10}
             />
           </Group>
         )}
@@ -723,6 +718,36 @@ function NodeCard({ data }: NodeProps<CardNode>) {
         isConnectable={false}
       />
     </Stack>
+  );
+}
+
+/** The change as one statement: percent, amount, and what it's measured against. */
+function ChangeLine({
+  node,
+  view,
+  note,
+}: {
+  node: InvestigationNode;
+  view: View;
+  note: string;
+}) {
+  return (
+    <Group gap={6} wrap="nowrap" miw={0}>
+      <Delta delta={view.delta} size="sm" />
+      <Text fz="sm" c="text-secondary">
+        ·
+      </Text>
+      <Text
+        fz="sm"
+        fw={700}
+        c={view.delta >= 0 ? "feedback-positive" : "feedback-negative"}
+      >
+        {formatEffect(node, view.current - view.previous)}
+      </Text>
+      <Text fz="sm" c="text-secondary" className={T.truncate}>
+        {note}
+      </Text>
+    </Group>
   );
 }
 
@@ -808,7 +833,6 @@ function SidePanel({
   const [visibleTabIds, setVisibleTabIds] = useState(() =>
     node.breakouts.slice(0, VISIBLE_PILLS).map((tab) => tab.id),
   );
-  const [showAll, setShowAll] = useState(false);
   const [hovered, setHovered] = useState<Slice | null>(null);
   const [locked, setLocked] = useState<Slice | null>(null);
   const view = viewOf(node, filter);
@@ -820,8 +844,7 @@ function SidePanel({
 
   const onlyTab = loadedTabs.find((tab) => tab.id === onlyTabId);
   const movers = moversOf(node, onlyTab ? [onlyTab] : loadedTabs);
-  const isShort = onlyTab === undefined && !showAll;
-  const rows = isShort ? movers.slice(0, TOP_MOVERS) : movers;
+  const rows = movers;
   const nothingStandsOut =
     onlyTab === undefined &&
     loadedTabs.length > 0 &&
@@ -841,19 +864,21 @@ function SidePanel({
 
   return (
     <Box className={S.panel}>
-      <Group className={S.panelSection} px="xl" py="md" wrap="nowrap">
+      <Group
+        className={S.panelSection}
+        px="xl"
+        py="md"
+        gap="sm"
+        wrap="nowrap"
+        align="center"
+      >
         <FixedSizeIcon
           name={node.kind === "metric" ? "metric" : "ruler"}
           c={node.kind === "metric" ? "core-brand" : "core-summarize"}
         />
-        <Stack gap={0} flex={1} miw={0}>
-          <Text fw={700} fz="lg">
-            {node.name}
-          </Text>
-          <Text fz="sm" c="text-secondary">
-            {node.kind === "metric" ? "Metric" : "Measure"}
-          </Text>
-        </Stack>
+        <Text fw={700} fz="lg" lh={1.2} flex={1} miw={0} truncate>
+          {node.name}
+        </Text>
         <ActionIcon variant="subtle" aria-label="Close" onClick={onClose}>
           <FixedSizeIcon name="close" />
         </ActionIcon>
@@ -861,28 +886,36 @@ function SidePanel({
 
       {/* Stays put so the chart is in view while hovering the lists below. */}
       <Stack px="xl" pt="lg" pb="md" gap="lg">
-        <Stack gap="xs">
-          <Group gap="sm" align="baseline">
+        <Stack gap={4}>
+          <Group gap="sm" align="center">
             {isPending ? (
-              <Skeleton h={26} w={160} />
+              <Skeleton h={36} w={160} />
             ) : (
-              <>
-                <Text fz={24} fw={700} lh={1.1}>
-                  {formatValue(node, view.current)}
-                </Text>
-                <Delta delta={view.delta} />
-              </>
+              <Text fz={32} fw={700} lh={1.1}>
+                {formatValue(node, view.current)}
+              </Text>
             )}
             {view.slice && <SliceTag label={view.slice} />}
-            <Text fz="sm" c="text-secondary">
-              vs {comparison}
-            </Text>
           </Group>
-          <Text fz="sm">
-            {view.slice
-              ? `Overall ${formatValue(node, node.current)} · ${formatPct(deltaOf(node))}`
-              : (biggestMoveOf(node, loadedTabs) ?? note)}
-          </Text>
+          {isPending ? (
+            <Skeleton h={14} w={200} />
+          ) : (
+            <ChangeLine
+              node={node}
+              view={view}
+              note={
+                node.id === ROOT_ID || !note
+                  ? `vs ${comparison}`
+                  : `vs ${comparison} ${note}`
+              }
+            />
+          )}
+          {view.slice && (
+            <Text fz="sm" c="text-secondary">
+              Overall: {formatValue(node, node.current)} (
+              {formatPct(deltaOf(node))})
+            </Text>
+          )}
         </Stack>
 
         <Stack gap="sm">
@@ -941,7 +974,9 @@ function SidePanel({
             bars={hasBars && !compared ? breakoutSeriesOf(node, onlyTab) : []}
             compare={compared && comparisonSeriesOf(node, compared)}
             annotation={node.annotation}
+            formatTick={(value) => formatEffect(node, value).slice(1)}
           />
+          <ChartLegend node={node} compared={compared} />
           {node.annotation.label && (
             <Text fz="xs" c="text-secondary" mt="xs">
               {node.annotation.label}
@@ -971,16 +1006,6 @@ function SidePanel({
             />
           )}
           <PendingRows tabs={loadingTabs} />
-          {isShort && !nothingStandsOut && movers.length > rows.length && (
-            <Button
-              variant="subtle"
-              size="compact-sm"
-              style={{ alignSelf: "flex-start" }}
-              onClick={() => setShowAll(true)}
-            >
-              Show all {movers.length}
-            </Button>
-          )}
         </Stack>
       </Stack>
 
@@ -1003,6 +1028,50 @@ function SidePanel({
         />
       )}
     </Box>
+  );
+}
+
+/** Names the three lines on the trend chart while a row is hovered or picked. */
+function ChartLegend({
+  node,
+  compared,
+}: {
+  node: InvestigationNode;
+  compared?: Mover;
+}) {
+  return (
+    <Group gap="md" mt="xs" h={20} wrap="nowrap" style={{ overflow: "hidden" }}>
+      {compared && (
+        <>
+          <LegendItem swatch={<Box className={S.totalSwatch} />}>
+            {node.name}
+          </LegendItem>
+          <LegendItem swatch={<Box className={S.sliceSwatch} />}>
+            {compared.label}
+          </LegendItem>
+          <LegendItem swatch={<Box className={S.restSwatch} />}>
+            {restLabelOf(compared.tab)}
+          </LegendItem>
+        </>
+      )}
+    </Group>
+  );
+}
+
+function LegendItem({
+  swatch,
+  children,
+}: {
+  swatch: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Group gap={6} wrap="nowrap" miw={0}>
+      {swatch}
+      <Text fz="xs" lh="20px" c="text-secondary" truncate>
+        {children}
+      </Text>
+    </Group>
   );
 }
 
@@ -1194,7 +1263,7 @@ function MoverRows({
             >
               <Group gap="sm" wrap="nowrap">
                 <Group gap="sm" w={LABEL_W} wrap="nowrap">
-                  {hasBars ? (
+                  {hasBars && (
                     <Box
                       w={8}
                       h={8}
@@ -1206,8 +1275,6 @@ function MoverRows({
                           SERIES_COLORS[row.index % SERIES_COLORS.length],
                       }}
                     />
-                  ) : (
-                    <Box className={S.sliceSwatch} />
                   )}
                   <Text
                     fz="sm"
@@ -1234,6 +1301,7 @@ function MoverRows({
                 <Text
                   fz="sm"
                   lh={1.25}
+                  fw={700}
                   w={CHANGE_W}
                   ta="right"
                   c={row.delta >= 0 ? "feedback-positive" : "feedback-negative"}
@@ -1242,8 +1310,7 @@ function MoverRows({
                 </Text>
               </Group>
               <Group gap="sm" wrap="nowrap">
-                <Group gap="sm" w={LABEL_W} wrap="nowrap">
-                  <Box className={S.restSwatch} />
+                <Group gap="sm" w={LABEL_W} pl={hasBars ? 20 : 0} wrap="nowrap">
                   <Text
                     fz="xs"
                     lh={1.25}
@@ -1320,7 +1387,6 @@ function PendingRows({ tabs }: { tabs: BreakoutTab[] }) {
           <Stack key={`${tab.id}:${item.label}`} gap={0} px="sm" py="xs">
             <Group gap="sm" wrap="nowrap">
               <Group gap="sm" w={LABEL_W} wrap="nowrap">
-                <Box className={S.sliceSwatch} />
                 <Text fz="sm" lh={1.25} className={S.truncate}>
                   {item.label}
                 </Text>
@@ -1331,7 +1397,6 @@ function PendingRows({ tabs }: { tabs: BreakoutTab[] }) {
             </Group>
             <Group gap="sm" wrap="nowrap">
               <Group gap="sm" w={LABEL_W} wrap="nowrap">
-                <Box className={S.restSwatch} />
                 <Text
                   fz="xs"
                   lh={1.25}

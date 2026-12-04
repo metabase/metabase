@@ -94,11 +94,16 @@
   border-radius: 0.125rem;
 }
 
-/* Legend for the two lines a hovered row adds to the trend chart. */
+/* Legend for the lines on the trend chart. */
+.totalSwatch,
 .sliceSwatch,
 .restSwatch {
   width: 0.75rem;
   flex-shrink: 0;
+}
+
+.totalSwatch {
+  border-top: 2px solid var(--mb-color-core-brand);
 }
 
 .sliceSwatch {

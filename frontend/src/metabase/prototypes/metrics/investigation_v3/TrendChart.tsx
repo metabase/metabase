@@ -2,8 +2,9 @@ import type { AnnotationKind, Comparison, Series } from "./data";
 import { MONTH_LABELS, SERIES_COLORS, SLICE_COLOR } from "./data";
 
 const WIDTH = 360;
-const HEIGHT = 150;
-const PAD = { l: 8, r: 8, t: 28, b: 22 };
+const HEIGHT = 170;
+const PAD = { l: 44, r: 8, t: 28, b: 22 };
+const Y_TICKS = [0, 0.5, 1];
 
 /**
  * Small trend line over grouped bars for the breakout values. `compare` adds a
@@ -14,7 +15,9 @@ export function TrendChart({
   bars = [],
   compare,
   annotation,
+  formatTick,
 }: {
+  formatTick: (value: number) => string;
   values: number[];
   bars?: Series[];
   compare?: Comparison;
@@ -47,6 +50,30 @@ export function TrendChart({
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
       style={{ display: "block" }}
     >
+      {Y_TICKS.map((t) => {
+        const tick = min + t * (max - min);
+        return (
+          <g key={t}>
+            <line
+              x1={PAD.l}
+              x2={WIDTH - PAD.r}
+              y1={y(tick)}
+              y2={y(tick)}
+              stroke="var(--mb-color-border-neutral)"
+              strokeDasharray={t === 0 ? undefined : "2 3"}
+            />
+            <text
+              x={PAD.l - 6}
+              y={y(tick) + 4}
+              fontSize={11}
+              textAnchor="end"
+              fill="var(--mb-color-text-secondary)"
+            >
+              {formatTick(tick)}
+            </text>
+          </g>
+        );
+      })}
       {bars.map((bar, b) =>
         bar.values.map((v, i) => (
           <rect
@@ -131,13 +158,13 @@ export function TrendChart({
         fill="var(--mb-color-core-brand)"
       />
       {MONTH_LABELS.map((label, i) =>
-        i % 3 === 1 || i === n - 1 ? (
+        i === 0 || i === Math.floor((n - 1) / 2) || i === n - 1 ? (
           <text
             key={i}
             x={x(i)}
             y={HEIGHT - 6}
             fontSize={11}
-            textAnchor="middle"
+            textAnchor={i === 0 ? "start" : i === n - 1 ? "end" : "middle"}
             fill="var(--mb-color-text-secondary)"
           >
             {label}
