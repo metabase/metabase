@@ -120,8 +120,8 @@
   "Simple base function for recording a view of a given `model` and `model-id` by a certain `user`. Views are batched
   and inserted asynchronously, so they may not be visible in the view log for up
   to [[record-view-interval-seconds]] (plus they are lost on non-graceful shutdown); we consider that an acceptable
-  trade for not paying for a synchronous INSERT on every read/query request. While an admin previews the app as
-  someone, the views name the admin."
+  trade for not paying for a synchronous INSERT on every read/query request. While a request runs as the
+  person of a preview, the views name the previewing admin."
   [view-or-views :- [:or
                      ::view-log.schema/view-log.create
                      [:sequential ::view-log.schema/view-log.create]]]
