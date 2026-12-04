@@ -11,7 +11,11 @@ The [Agent API](../api.html#tag/apiagent) powers Metabase's MCP server.
 
 _Admin > AI > MCP_
 
-Admins enable the Agent API under **Admin > AI > MCP**.
+> The Agent API was deprecated in Metabase 66 and will be removed in Metabase 67. Use the [MCP server](./mcp.md) for your agents instead.
+
+The Agent API is off by default. To keep using the Agent API until it's removed, an admin can turn on **Agent API (deprecated)** in _Admin > AI > MCP_. While the Agent API is off, every `/api/agent` endpoint returns `403 Forbidden`. The endpoints also return `403 Forbidden` while [all AI features are off](./settings.md#disable-all-ai-features). Turning off the Agent API doesn't affect the MCP server.
+
+On self-hosted Metabases, you can also turn on the Agent API with the [`MB_DEPRECATED_AGENT_API_ENABLED`](../configuring-metabase/environment-variables.md#mb_deprecated_agent_api_enabled-deprecated) environment variable. The older `MB_AGENT_API_ENABLED` environment variable has no effect. If you upgrade from an earlier version, the Agent API stays off until you turn on **Agent API (deprecated)** or set `MB_DEPRECATED_AGENT_API_ENABLED` to `true`.
 
 ## Agent API endpoints and reference
 
