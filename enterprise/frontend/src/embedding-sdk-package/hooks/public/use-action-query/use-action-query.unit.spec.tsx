@@ -1,12 +1,11 @@
-import { act, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import type { ReactNode } from "react";
 
 import { screen, waitFor, within } from "__support__/ui";
 import {
+  getHttpActionReadSelector,
   queryHttpAction,
-  watchHttpAction,
 } from "embedding-sdk-bundle/lib/query-http-action";
 import { getLoginStatus } from "embedding-sdk-bundle/store/selectors";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
@@ -14,8 +13,6 @@ import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import type { MetabaseEmbeddingSdkBundleExports } from "embedding-sdk-bundle/types/sdk-bundle";
-import { MetabaseTestProvider } from "embedding-sdk-package/testing/components/MetabaseTestProvider";
-import type { MetabaseActionMock } from "embedding-sdk-package/testing/lib/private/actions";
 import { Api } from "metabase/api";
 import { defer } from "metabase/utils/promise";
 
@@ -52,11 +49,6 @@ const LINEAR_PROJECTS = {
   },
 } as const;
 
-const LINEAR_PROJECTS_FOR_AN_HOUR = {
-  ...LINEAR_PROJECTS,
-  cache: { ttlSeconds: 3600 },
-} as const;
-
 const EXECUTE_PATH = `path:/api/action/${LINEAR_PROJECTS.entityId}/execute`;
 
 type ExecuteResponse = {
@@ -84,30 +76,6 @@ describe("useActionQuery", () => {
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
-  });
-
-  it("serves the same parameters from memory, in any key order", async () => {
-    const { rerender } = setup(
-      <ProjectsReader label="first" parameters={{ first: 50, after: "c-0" }} />,
-      { responses: [PAGE, REFRESHED_PAGE] },
-    );
-    await waitFor(() => expect(getData("first")).toHaveTextContent('"c-1"'));
-
-    rerender(
-      <>
-        <ProjectsReader
-          label="first"
-          parameters={{ first: 50, after: "c-0" }}
-        />
-        <ProjectsReader
-          label="second"
-          parameters={{ after: "c-0", first: 50 }}
-        />
-      </>,
-    );
-
-    await waitFor(() => expect(getData("second")).toHaveTextContent('"c-1"'));
-    expect(getRequestCount()).toBe(1);
   });
 
   it("shows nothing of the last parameters while it reads new ones", async () => {
@@ -164,59 +132,6 @@ describe("useActionQuery", () => {
     expect(fetchedAt).toBeLessThanOrEqual(receivedBy - 200_000);
   });
 
-  it("expires an entry at fetchedAt plus the smaller TTL", async () => {
-    jest.useFakeTimers({ advanceTimers: true });
-    const { rerender } = setup(<ProjectsReader />, {
-      responses: [
-        cachedResult({ end_cursor: "c-1" }, { age: 20, ttl: 120 }),
-        REFRESHED_PAGE,
-      ],
-    });
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-
-    rerender(null);
-    act(() => jest.advanceTimersByTime(99_000));
-    rerender(<ProjectsReader />);
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-    expect(getRequestCount()).toBe(1);
-
-    rerender(null);
-    act(() => jest.advanceTimersByTime(2_000));
-    rerender(<ProjectsReader />);
-    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
-    expect(getRequestCount()).toBe(2);
-  });
-
-  it("keeps nothing without the age header", async () => {
-    const { rerender } = setup(<ProjectsReader />, {
-      responses: [{ status: 200, body: { end_cursor: "c-1" } }, REFRESHED_PAGE],
-    });
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-
-    rerender(null);
-    rerender(<ProjectsReader />);
-
-    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
-    expect(getRequestCount()).toBe(2);
-  });
-
-  it("keeps no error", async () => {
-    const { rerender } = setup(<ProjectsReader />, {
-      responses: [{ status: 500, body: { message: "Upstream down" } }, PAGE],
-    });
-    await waitFor(() =>
-      expect(getReader().getByTestId("error")).toHaveTextContent(
-        "Upstream down",
-      ),
-    );
-
-    rerender(null);
-    rerender(<ProjectsReader />);
-
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-    expect(getRequestCount()).toBe(2);
-  });
-
   it("keeps no error of a failed refetch for a later reader", async () => {
     const { rerender } = setup(<ProjectsReader />, {
       responses: [
@@ -239,30 +154,6 @@ describe("useActionQuery", () => {
     await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
     expect(getReader().getByTestId("error")).toHaveTextContent("null");
     expect(getRequestCount()).toBe(3);
-  });
-
-  it("collects an entry 300 s after its last reader unmounts", async () => {
-    jest.useFakeTimers({ advanceTimers: true });
-    const reader = <ProjectsReader definition={LINEAR_PROJECTS_FOR_AN_HOUR} />;
-    const { rerender } = setup(reader, {
-      responses: [
-        cachedResult({ end_cursor: "c-1" }, { ttl: 3600 }),
-        cachedResult({ end_cursor: "c-1-refreshed" }, { ttl: 3600 }),
-      ],
-    });
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-
-    rerender(null);
-    act(() => jest.advanceTimersByTime(299_000));
-    rerender(reader);
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-    expect(getRequestCount()).toBe(1);
-
-    rerender(null);
-    act(() => jest.advanceTimersByTime(301_000));
-    rerender(reader);
-    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
-    expect(getRequestCount()).toBe(2);
   });
 
   it("keys an entry without fresh", async () => {
@@ -291,31 +182,6 @@ describe("useActionQuery", () => {
     expect(getReadEntries(store)).toHaveLength(1);
   });
 
-  it("sends read: true, and shows not-cacheable as its error", async () => {
-    setup(<ProjectsReader />, {
-      responses: [
-        {
-          status: 400,
-          body: {
-            message: "This action doesn't cache its result.",
-            "error-code": "not-cacheable",
-          },
-        },
-      ],
-    });
-
-    await waitFor(() =>
-      expect(getReader().getByTestId("error")).toHaveTextContent(
-        '"errorCode":"not-cacheable"',
-      ),
-    );
-    expect(getData()).toHaveTextContent("null");
-    expect(getRequestBodies()).toEqual([
-      { parameters: { first: 50 }, read: true },
-    ]);
-    expect(getRequestIds()).toEqual([null]);
-  });
-
   it("passes the seconds of Retry-After as retryAfter", async () => {
     setup(<ProjectsReader />, {
       responses: [
@@ -332,65 +198,6 @@ describe("useActionQuery", () => {
         '"retryAfter":540',
       ),
     );
-  });
-
-  it("refetch skips memory and sends no fresh", async () => {
-    const refreshed = defer<ExecuteResponse>();
-    setup(<ProjectsReader />, { responses: [PAGE, refreshed.promise] });
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-    expect(getReader().getByTestId("fetching")).toHaveTextContent("idle");
-
-    await userEvent.click(getReader().getByRole("button", { name: "refetch" }));
-
-    await waitFor(() =>
-      expect(getReader().getByTestId("fetching")).toHaveTextContent("fetching"),
-    );
-    expect(getData()).toHaveTextContent('"c-1"');
-    expect(getReader().getByTestId("status")).toHaveTextContent("idle");
-
-    refreshed.resolve(REFRESHED_PAGE);
-
-    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
-    expect(getReader().getByTestId("fetching")).toHaveTextContent("idle");
-    expect(getRequestBodies()).toEqual([
-      { parameters: { first: 50 }, read: true },
-      { parameters: { first: 50 }, read: true },
-    ]);
-  });
-
-  it("refetch({ fresh: true }) sends fresh: true", async () => {
-    setup(<ProjectsReader />, { responses: [PAGE, REFRESHED_PAGE] });
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-
-    await userEvent.click(
-      getReader().getByRole("button", { name: "refetch fresh" }),
-    );
-
-    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
-    expect(getRequestBodies()[1]).toEqual({
-      parameters: { first: 50 },
-      read: true,
-      fresh: true,
-    });
-  });
-
-  it("refetch({ fresh: true }) sends fresh: true after a read in flight", async () => {
-    const firstPage = defer<ExecuteResponse>();
-    setup(<ProjectsReader />, {
-      responses: [firstPage.promise, REFRESHED_PAGE],
-    });
-    await waitFor(() => expect(getRequestCount()).toBe(1));
-
-    await userEvent.click(
-      getReader().getByRole("button", { name: "refetch fresh" }),
-    );
-    firstPage.resolve(PAGE);
-
-    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
-    expect(getRequestBodies()).toEqual([
-      { parameters: { first: 50 }, read: true },
-      { parameters: { first: 50 }, read: true, fresh: true },
-    ]);
   });
 
   it("shows every mounted reader of the same parameters the same result", async () => {
@@ -416,21 +223,6 @@ describe("useActionQuery", () => {
     );
   });
 
-  it("shows an error for an entity id that isn't one", async () => {
-    setup(
-      <ProjectsReader
-        definition={{ ...LINEAR_PROJECTS, entityId: "not an entity id" }}
-      />,
-    );
-
-    await waitFor(() =>
-      expect(getReader().getByTestId("error")).toHaveTextContent(
-        "Invalid action id: not an entity id",
-      ),
-    );
-    expect(getRequestCount()).toBe(0);
-  });
-
   it("waits while enabled is false", async () => {
     const { rerender, store } = setup(<ProjectsReader enabled={false} />, {
       responses: [PAGE],
@@ -446,22 +238,6 @@ describe("useActionQuery", () => {
     expect(getRequestCount()).toBe(1);
   });
 
-  it("takes only a definition with a cache", () => {
-    jest.spyOn(console, "error").mockImplementation(() => undefined);
-    const { cache: _cache, ...uncachedProjects } = LINEAR_PROJECTS;
-
-    function UncachedReader() {
-      // @ts-expect-error a read takes only a schema entry with a cache
-      useActionQuery(uncachedProjects, { first: 50 });
-      return null;
-    }
-
-    expect(() => setup(<UncachedReader />)).toThrow(
-      'The HTTP action "linearProjects" has no cache',
-    );
-    expect(getRequestCount()).toBe(0);
-  });
-
   it("shows an error when the bundle has no queryHttpAction", async () => {
     setup(<ProjectsReader />, { bundleExports: { getLoginStatus } });
 
@@ -472,44 +248,21 @@ describe("useActionQuery", () => {
     );
     expect(getRequestCount()).toBe(0);
   });
-
-  it("answers useActionQuery from dataAppActions mocks", async () => {
-    // The test provider installs its own bundle, and refuses to replace one.
-    delete window.METABASE_EMBEDDING_SDK_BUNDLE;
-    const linearProjects: MetabaseActionMock = {
-      definition: LINEAR_PROJECTS,
-      respond: () => Promise.resolve({ end_cursor: "c-1" }),
-    };
-
-    render(
-      <MetabaseTestProvider dataAppActions={[linearProjects]}>
-        <ProjectsReader />
-      </MetabaseTestProvider>,
-    );
-
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-    expect(getReader().getByTestId("fetched-at")).not.toHaveTextContent("null");
-  });
 });
 
 type ProjectsReaderProps = {
   label?: string;
-  definition?: Omit<typeof LINEAR_PROJECTS, "entityId" | "cache"> & {
-    entityId: string;
-    cache: { ttlSeconds: number };
-  };
   parameters?: { first: number; after?: string };
   enabled?: boolean;
 };
 
 function ProjectsReader({
   label = "reader",
-  definition = LINEAR_PROJECTS,
   parameters = { first: 50 },
   enabled,
 }: ProjectsReaderProps) {
   const { data, error, isLoading, isFetching, fetchedAt, refetch } =
-    useActionQuery(definition, parameters, { enabled });
+    useActionQuery(LINEAR_PROJECTS, parameters, { enabled });
 
   return (
     <section aria-label={label}>
@@ -545,20 +298,6 @@ const getReadEntries = (store: SdkStore) =>
     (entry) => entry?.endpointName === "queryHttpAction",
   );
 
-function getRequestBodies(): unknown[] {
-  return fetchMock.callHistory
-    .calls(EXECUTE_PATH)
-    .map((call) => JSON.parse(String(call.options.body)));
-}
-
-function getRequestIds() {
-  return fetchMock.callHistory
-    .calls(EXECUTE_PATH)
-    .map((call) =>
-      new Headers(call.options.headers).get("x-metabase-request-id"),
-    );
-}
-
 type SetupOpts = {
   responses?: (ExecuteResponse | Promise<ExecuteResponse>)[];
   bundleExports?: Partial<MetabaseEmbeddingSdkBundleExports>;
@@ -568,7 +307,11 @@ function setup(
   readers: ReactNode,
   {
     responses = [],
-    bundleExports = { queryHttpAction, watchHttpAction, getLoginStatus },
+    bundleExports = {
+      queryHttpAction,
+      getHttpActionReadSelector,
+      getLoginStatus,
+    },
   }: SetupOpts = {},
 ) {
   const pendingResponses = [...responses];

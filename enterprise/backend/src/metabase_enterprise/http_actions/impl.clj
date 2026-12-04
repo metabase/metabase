@@ -15,6 +15,7 @@
    [metabase.actions.http-cache :as http-cache]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
+   [metabase.global-system.system :as system]
    [metabase.util :as u]
    [metabase.util.humanization :as u.humanization]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -541,7 +542,7 @@
 
 ;;; ------------------------------------------ Upstream budget and hold --------------------------------------------
 
-(defn- new-upstream-budget
+(defn new-upstream-budget
   "A budget of at most 60 calls of HTTP actions per user in any minute that the upstream answers: the calls not
   answered from a stored entry."
   []
@@ -549,16 +550,17 @@
 
 (def ^:private upstream-budget
   "The [[new-upstream-budget]] of this process."
-  (new-upstream-budget))
+  (system/mutable-component-handle ::upstream-budget new-upstream-budget))
 
-(defn- now-nanos
-  "The clock of the holds in [[upstream-holds]]."
+(defn upstream-budget-handle
+  "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the upstream budget of calls of HTTP
+  actions, a [[new-upstream-budget]]."
   []
-  (System/nanoTime))
+  upstream-budget)
 
-(defn- new-upstream-holds
-  "A cache from the id of each HTTP action held back, as its upstream asked, to the [[now-nanos]] at which its hold
-  ends. An entry outlives the longest hold, the most [[http-request/map-response]] gives."
+(defn new-upstream-holds
+  "A cache from the id of each HTTP action held back, as its upstream asked, to the [[http-cache/now-nanos]] at which
+  its hold ends. An entry outlives the longest hold, the most [[http-request/map-response]] gives."
   []
   (.. (CacheBuilder/newBuilder)
       (expireAfterWrite (Duration/ofSeconds http-request/max-retry-after-seconds))
@@ -566,7 +568,13 @@
 
 (def ^:private upstream-holds
   "The [[new-upstream-holds]] of this process."
-  (new-upstream-holds))
+  (system/mutable-component-handle ::upstream-holds new-upstream-holds))
+
+(defn upstream-holds-handle
+  "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the HTTP actions held back as their
+  upstream asked, a [[new-upstream-holds]]."
+  []
+  upstream-holds)
 
 (defn- too-many-requests
   "A 429 `too-many-requests` with `message`, saying to retry in `retry-after` seconds, for a call refused before it
@@ -582,8 +590,8 @@
   because its upstream asked to wait. Never under the admin test, `opts` being [[execute!]]'s."
   [action {:keys [http-grant]}]
   (when-not (= :admin-test http-grant)
-    (when-let [ends (.getIfPresent ^Cache upstream-holds (:id action))]
-      (let [left (- ends (now-nanos))]
+    (when-let [ends (.getIfPresent ^Cache @upstream-holds (:id action))]
+      (let [left (- ends (http-cache/now-nanos))]
         (when (pos? left)
           (let [seconds (long (Math/ceil (/ left 1e9)))]
             (throw (too-many-requests
@@ -597,7 +605,7 @@
   [{:keys [http-grant]}]
   (when-not (= :admin-test http-grant)
     (try
-      (u.throttle/check-per-key upstream-budget api/*current-user-id*)
+      (u.throttle/check-per-key @upstream-budget api/*current-user-id*)
       (catch ExceptionInfo e
         (throw (too-many-requests (ex-message e) (u.throttle/retry-after-seconds e)))))))
 
@@ -606,7 +614,7 @@
   [[execute!]]'s."
   [action {:keys [http-grant]} seconds]
   (when (and (pos? seconds) (not= :admin-test http-grant))
-    (.put ^Cache upstream-holds (:id action) (+ (now-nanos) (* seconds 1000000000)))))
+    (.put ^Cache @upstream-holds (:id action) (+ (http-cache/now-nanos) (* seconds 1000000000)))))
 
 ;;; -------------------------------------------------- Execution ---------------------------------------------------
 

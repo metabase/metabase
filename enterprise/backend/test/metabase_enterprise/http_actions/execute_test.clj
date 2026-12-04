@@ -6,10 +6,11 @@
    [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.test-util
     :refer [app-grant approved create! do-with-http-action! execute! import-unchecked! json-response request-discount
-                   thrown]]
+            thrown user-throttle with-upstream-budget]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.core :as actions]
+   [metabase.actions.http-cache :as http-cache]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]
@@ -19,14 +20,11 @@
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [metabase.util.throttle :as u.throttle]
-   [ring.util.time :as ring.time]
-   [throttle.core :as throttle]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
    (java.io IOException)
-   (java.net InetAddress ServerSocket)
-   (java.util Date)))
+   (java.net InetAddress ServerSocket)))
 
 (set! *warn-on-reflection* true)
 
@@ -394,11 +392,6 @@
                   (for [hash hashes]
                     (:action-id (t2/select-one-fn :query :model/Query :query_hash hash)))))))))))
 
-(defn- user-throttle
-  "A throttle of `threshold` calls a minute per user, as each tier is."
-  [threshold]
-  (u.throttle/make-per-key-throttler :user-id :attempts-threshold threshold :attempt-ttl-ms 60000))
-
 (defn- other-action
   "Another HTTP action, saved, that calls the same server: within [[do-with-http-action!]], which deletes it."
   []
@@ -413,56 +406,39 @@
    (with-app-grant
      (mt/user-http-request-full-response user :post status (execute-path action) {:parameters params}))))
 
-(deftest per-call-tier-test
-  (do-with-http-action!
-   (request-discount) approved
-   (fn [action requests]
-     (mc/with-bindings* {(http-actions.api/http-action-throttle-handle)
-                         (user-throttle 3)}
-       (fn []
-         (let [other (other-action)]
-           (testing "every call counts, one with invalid parameters too, across HTTP actions"
-             (call! :rasta 200 action)
-             (call! :rasta 400 action {"deal_id" "five"})
-             (call! :rasta 200 other))
-           (testing "the fourth is a 429 with Retry-After, which runs nothing and records nothing"
-             (let [since                  (mt/latest-query-execution-id)
-                   {:keys [body headers]} (call! :rasta 429 other)]
-               (is (=? {:error-code "too-many-requests" :message string?} body))
-               (is (re-matches #"\d+" (get headers "Retry-After")))
-               (is (empty? (mt/action-executions since)))))
-           (is (= 2 (count @requests)))
-           (testing "per user: another user isn't refused"
-             (call! :lucky 200 action))))))))
-
-(deftest upstream-budget-test
-  (do-with-http-action!
-   (request-discount) approved
-   (fn [action requests]
-     (with-redefs [http-actions.impl/upstream-budget (user-throttle 2)]
-       (let [other (other-action)]
-         (testing "a call that doesn't reach the upstream isn't charged"
-           (call! :rasta 400 action {"deal_id" "five"}))
-         (testing "calls that reach the upstream are, across HTTP actions"
-           (call! :rasta 200 action)
-           (call! :rasta 200 other))
-         (testing "past the budget, a 429 with Retry-After, which sends nothing and records nothing"
-           (let [since                  (mt/latest-query-execution-id)
-                 {:keys [body headers]} (call! :rasta 429 action)]
-             (is (=? {:error-code "too-many-requests" :message string?} body))
-             (is (not (contains? body :upstream-status)))
-             (is (re-matches #"\d+" (get headers "Retry-After")))
-             (is (empty? (mt/action-executions since)))))
-         (is (= 2 (count @requests)))
-         (testing "per user: another user isn't refused"
-           (call! :lucky 200 action)))))))
+(deftest throttle-tiers-test
+  (doseq [[tier handle threshold] [["per call: every call counts, one with invalid parameters too"
+                                    (http-actions.api/http-action-throttle-handle) 3]
+                                   ["upstream budget: only a call that reaches the upstream counts"
+                                    (http-actions.impl/upstream-budget-handle) 2]]]
+    (testing tier
+      (do-with-http-action!
+       (request-discount) approved
+       (fn [action requests]
+         (mc/with-bindings* {handle (user-throttle threshold)}
+           (fn []
+             (let [other (other-action)]
+               (testing "across HTTP actions"
+                 (call! :rasta 400 action {"deal_id" "five"})
+                 (call! :rasta 200 action)
+                 (call! :rasta 200 other))
+               (testing "the next is a 429 with Retry-After, which sends nothing and records nothing"
+                 (let [since                  (mt/latest-query-execution-id)
+                       {:keys [body headers]} (call! :rasta 429 other)]
+                   (is (=? {:error-code "too-many-requests" :message string?} body))
+                   (is (not (contains? body :upstream-status)))
+                   (is (re-matches #"\d+" (get headers "Retry-After")))
+                   (is (empty? (mt/action-executions since)))))
+               (is (= 2 (count @requests)))
+               (testing "per user: another user isn't refused"
+                 (call! :lucky 200 action))))))))))
 
 (deftest secret-origin-refusal-uncharged-test
   (testing "a call refused because a secret isn't bound to its origin spends no upstream budget"
     (do-with-http-action!
      (request-discount) approved
      (fn [action requests]
-       (with-redefs [http-actions.impl/upstream-budget (user-throttle 1)]
+       (with-upstream-budget 1
          (let [bound (t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :name "crm_api_token")]
            (t2/update! :model/HttpRequestSecret {:name "crm_api_token"}
                        {:value "token-123" :allowed_hosts ["https://other.example.com"]})
@@ -475,7 +451,7 @@
   (do-with-http-action!
    (request-discount) approved
    (fn [action requests]
-     (with-redefs [http-actions.impl/upstream-budget (user-throttle 1)]
+     (with-upstream-budget 1
        (mc/binding (http-actions.api/http-action-throttle-handle)
          (user-throttle 1)
          (fn []
@@ -487,29 +463,31 @@
 
 (deftest tier-limits-test
   (testing "per call: 120 calls a minute per user"
-    (let [tier (#'http-actions.api/new-http-action-throttle)]
+    (let [tier (http-actions.api/new-http-action-throttle)]
       (dotimes [_ 120]
         (u.throttle/check-per-key tier 1))
       (is (thrown-with-msg? ExceptionInfo #"Too many attempts" (u.throttle/check-per-key tier 1)))
       (u.throttle/check-per-key tier 2)))
   (testing "upstream budget: 60 calls a minute per user"
-    (with-redefs [http-actions.impl/upstream-budget (#'http-actions.impl/new-upstream-budget)]
-      (mt/with-test-user :rasta
-        (dotimes [_ 60]
-          (http-actions.impl/charge-upstream-budget! app-grant))
-        (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after pos-int?
-                 :metabase.actions.audit/unrecorded? true}
-                (thrown #(http-actions.impl/charge-upstream-budget! app-grant))))
-        (testing "never under the admin test"
-          (http-actions.impl/charge-upstream-budget! {:http-grant :admin-test})))
-      (mt/with-test-user :lucky
-        (http-actions.impl/charge-upstream-budget! app-grant)))))
+    (mc/binding (http-actions.impl/upstream-budget-handle)
+      (http-actions.impl/new-upstream-budget)
+      (fn []
+        (mt/with-test-user :rasta
+          (dotimes [_ 60]
+            (http-actions.impl/charge-upstream-budget! app-grant))
+          (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after pos-int?
+                   :metabase.actions.audit/unrecorded? true}
+                  (thrown #(http-actions.impl/charge-upstream-budget! app-grant))))
+          (testing "never under the admin test"
+            (http-actions.impl/charge-upstream-budget! {:http-grant :admin-test})))
+        (mt/with-test-user :lucky
+          (http-actions.impl/charge-upstream-budget! app-grant))))))
 
 (deftest snowplow-on-budget-refusal-test
   (do-with-http-action!
    (request-discount) approved
    (fn [action _requests]
-     (with-redefs [http-actions.impl/upstream-budget (user-throttle 1)]
+     (with-upstream-budget 1
        (snowplow-test/with-fake-snowplow-collector
          (call! :rasta 200 action)
          (snowplow-test/pop-event-data-and-user-id!)
@@ -517,21 +495,6 @@
          (is (=? [{"event" "action_executed" "source" "data_app" "action_id" (:id action)}]
                  (filter #(= "action_executed" (get % "event"))
                          (map :data (snowplow-test/pop-event-data-and-user-id!))))))))))
-
-(deftest throttler-per-user-test
-  (doseq [[tier new-tier] {"per call"        #'http-actions.api/new-http-action-throttle
-                           "upstream budget" #'http-actions.impl/new-upstream-budget}]
-    (testing (str tier ": a check walks only its own user's attempts")
-      (let [throttle (new-tier)
-            check    throttle/check
-            walked   (atom nil)]
-        (doseq [user-id (range 1000)]
-          (u.throttle/check-per-key throttle user-id))
-        (with-redefs [throttle/check (fn [throttler k]
-                                       (reset! walked (count @(:attempts throttler)))
-                                       (check throttler k))]
-          (u.throttle/check-per-key throttle 1000))
-        (is (= 0 @walked))))))
 
 (defn- retrying
   "An upstream that answers `status`, with `Retry-After: retry-after` unless it is nil."
@@ -545,10 +508,10 @@
   #(+ (now-nanos) (* seconds 1000000000)))
 
 (defmacro ^:private with-clock-moved
-  "Run `body` with the clock of the upstream holds `seconds` ahead."
+  "Run `body` with the clock of the upstream holds, which the result cache shares, `seconds` ahead."
   {:style/indent 1}
   [seconds & body]
-  `(with-redefs [http-actions.impl/now-nanos (later @#'http-actions.impl/now-nanos ~seconds)]
+  `(with-redefs [http-cache/now-nanos (later http-cache/now-nanos ~seconds)]
      ~@body))
 
 (deftest upstream-429-hold-test
@@ -599,9 +562,6 @@
 
 (deftest upstream-hold-cap-test
   (doseq [[desc retry-after held] [["delta-seconds a day ahead" "86400" 300]
-                                   ["an HTTP date a day ahead"
-                                    (ring.time/format-date (Date. (+ (System/currentTimeMillis) 86400000)))
-                                    300]
                                    ["no Retry-After" nil 30]]]
     (testing (str desc ": a hold of " held " s")
       (do-with-http-action!

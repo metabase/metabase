@@ -5,7 +5,10 @@ import type { SdkStore } from "embedding-sdk-bundle/store/types";
 import { Api } from "metabase/api";
 import { defer } from "metabase/utils/promise";
 
-import { queryHttpAction, watchHttpAction } from "./query-http-action";
+import {
+  getHttpActionReadSelector,
+  queryHttpAction,
+} from "./query-http-action";
 
 const DEFINITION = {
   type: "http-action",
@@ -51,7 +54,6 @@ describe("queryHttpAction", () => {
   afterEach(() => {
     activeStore?.dispatch(Api.util.resetApiState());
     activeStore = undefined;
-    fetchMock.removeRoutes().clearHistory();
     jest.useRealTimers();
     jest.restoreAllMocks();
   });
@@ -87,7 +89,7 @@ describe("queryHttpAction", () => {
     ).toEqual([null, null]);
   });
 
-  it("shows the result, and when its upstream answered on this clock, to a watch", async () => {
+  it("selects the result, and when its upstream answered on this clock", async () => {
     let answeredAt = 0;
     fetchMock.post(EXECUTE_PATH, () => {
       answeredAt = Date.now();
@@ -99,15 +101,12 @@ describe("queryHttpAction", () => {
     });
     const { sdkStore } = setup();
     const target = { definition: DEFINITION, parameters: { first: 50 } };
-    const watch = watchHttpAction(sdkStore)(target);
-    const onChange = jest.fn();
-    watch.subscribe(onChange);
+    const selectRead = getHttpActionReadSelector(target);
 
     await queryHttpAction(sdkStore)(target).promise;
     const receivedBy = Date.now();
-    const snapshot = watch.getSnapshot();
+    const snapshot = selectRead(sdkStore.getState());
 
-    expect(onChange).toHaveBeenCalled();
     expect(snapshot).toEqual({
       data: {
         result: { nodes: [{ id: "p-1" }] },
@@ -120,7 +119,7 @@ describe("queryHttpAction", () => {
       answeredAt - 200_000,
     );
     expect(snapshot.data?.fetchedAt).toBeLessThanOrEqual(receivedBy - 200_000);
-    expect(watch.getSnapshot()).toBe(snapshot);
+    expect(selectRead(sdkStore.getState())).toBe(snapshot);
   });
 
   it.each([
@@ -129,6 +128,7 @@ describe("queryHttpAction", () => {
       name: "a TTL without an age",
       headers: { "X-Metabase-Result-TTL": "3600" },
     },
+    { name: "neither header", headers: {} },
   ])("keeps nothing of a response with $name", async ({ headers }) => {
     fetchMock.post(EXECUTE_PATH, { status: 200, body: { nodes: [] }, headers });
     const { sdkStore } = setup();
@@ -140,22 +140,34 @@ describe("queryHttpAction", () => {
     expect(getRequestCount()).toBe(2);
   });
 
-  it("keeps a result for the schema's TTL when it is the smaller", async () => {
-    jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post(EXECUTE_PATH, {
-      status: 200,
-      body: { nodes: [] },
+  it.each([
+    {
+      name: "the schema's TTL when it is the smaller",
+      ttlSeconds: 60,
       headers: CACHED_HEADERS,
-    });
+      keptMs: 60_000,
+    },
+    {
+      name: "the server's TTL from when its upstream answered, when it is the smaller",
+      ttlSeconds: 3600,
+      headers: {
+        "X-Metabase-Result-Age": "20",
+        "X-Metabase-Result-TTL": "120",
+      },
+      keptMs: 100_000,
+    },
+  ])("keeps a result for $name", async ({ ttlSeconds, headers, keptMs }) => {
+    jest.useFakeTimers({ advanceTimers: true });
+    fetchMock.post(EXECUTE_PATH, { status: 200, body: { nodes: [] }, headers });
     const { sdkStore } = setup();
     const read = () =>
       queryHttpAction(sdkStore)({
-        definition: { ...DEFINITION, cache: { ttlSeconds: 60 } },
+        definition: { ...DEFINITION, cache: { ttlSeconds } },
         parameters: { first: 50 },
       }).promise;
 
     await read();
-    jest.advanceTimersByTime(59_000);
+    jest.advanceTimersByTime(keptMs - 1_000);
     await read();
     expect(getRequestCount()).toBe(1);
 
@@ -176,7 +188,7 @@ describe("queryHttpAction", () => {
 
     await queryHttpAction(sdkStore)(target).promise;
 
-    expect(watchHttpAction(sdkStore)(target).getSnapshot()).toEqual({
+    expect(getHttpActionReadSelector(target)(sdkStore.getState())).toEqual({
       data: null,
       error: expect.any(Error),
       isFetching: false,
@@ -226,7 +238,7 @@ describe("queryHttpAction", () => {
 
     await queryHttpAction(sdkStore)(target).promise;
 
-    expect(watchHttpAction(sdkStore)(target).getSnapshot()).toEqual({
+    expect(getHttpActionReadSelector(target)(sdkStore.getState())).toEqual({
       data: null,
       error: new Error("Invalid action id: not an entity id"),
       isFetching: false,

@@ -2,12 +2,11 @@ import { useState } from "react";
 import { t } from "ttag";
 
 import { useInvalidateHttpActionCacheMutation } from "metabase/api";
-import { getErrorMessage } from "metabase/api/utils";
-import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { getFormattedTime } from "metabase/common/components/DateTime";
-import { useMetadataToasts } from "metabase/common/hooks";
 import { Button, Text } from "metabase/ui";
 import type { WritebackActionId } from "metabase-types/api";
+
+import { ChangeConfirmModal } from "../ChangeConfirmModal";
 
 type HttpActionCacheClearButtonProps = {
   actionId: WritebackActionId;
@@ -24,24 +23,7 @@ export function HttpActionCacheClearButton({
   invalidatedAt,
 }: HttpActionCacheClearButtonProps) {
   const [isConfirming, setIsConfirming] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string>();
   const [invalidateCache] = useInvalidateHttpActionCacheMutation();
-  const { sendSuccessToast } = useMetadataToasts();
-
-  const handleConfirm = async () => {
-    try {
-      await invalidateCache({ id: actionId }).unwrap();
-      sendSuccessToast(t`Cache cleared`);
-      setIsConfirming(false);
-    } catch (error) {
-      setErrorMessage(getErrorMessage(error));
-    }
-  };
-
-  const handleClose = () => {
-    setIsConfirming(false);
-    setErrorMessage(undefined);
-  };
 
   return (
     <>
@@ -52,14 +34,13 @@ export function HttpActionCacheClearButton({
         </Text>
       )}
       {isConfirming && (
-        <ConfirmModal
-          opened
+        <ChangeConfirmModal
           title={t`Clear the cache?`}
           message={t`Every server drops this action's stored results. The next calls reach the service.`}
           confirmButtonText={t`Clear cache`}
-          errorMessage={errorMessage}
-          onConfirm={handleConfirm}
-          onClose={handleClose}
+          successMessage={t`Cache cleared`}
+          onConfirm={() => invalidateCache({ id: actionId }).unwrap()}
+          onClose={() => setIsConfirming(false)}
         />
       )}
     </>

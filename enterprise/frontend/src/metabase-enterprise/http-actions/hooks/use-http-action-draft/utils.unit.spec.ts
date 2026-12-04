@@ -821,32 +821,27 @@ describe("the result cache", () => {
     },
   );
 
-  it("refuses a cache for a GraphQL write, but not for a GraphQL query or a POST with a JSON body", () => {
-    const getRequest = (body: HttpActionDefinition["request"]["body"]) =>
-      getHttpActionEditorDraft("x", {
-        request: {
-          method: "POST",
-          url: "https://api.linear.app/graphql",
-          body,
+  it.each<HttpActionDefinition["request"]["body"]>([
+    { type: "graphql", query: "mutation { issueCreate }" },
+    { type: "json", content: { a: 1 } },
+  ])(
+    "leaves the cache of a POST with a %j body to the server, which tells a GraphQL mutation",
+    (body) => {
+      const draft = getDraftWithCache(
+        {
+          request: {
+            method: "POST",
+            url: "https://api.linear.app/graphql",
+            body,
+          },
         },
-      }).request;
+        300,
+      );
 
-    expect(
-      getCacheRefusal(
-        getRequest({ type: "graphql", query: "mutation { issueCreate }" }),
-      ),
-    ).toBe(
-      "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.",
-    );
-    expect(
-      getCacheRefusal(
-        getRequest({ type: "graphql", query: "{ mutationLog }" }),
-      ),
-    ).toBeUndefined();
-    expect(
-      getCacheRefusal(getRequest({ type: "json", content: { a: 1 } })),
-    ).toBeUndefined();
-  });
+      expect(getCacheRefusal(draft.request)).toBeUndefined();
+      expect(getHttpActionClientErrors(draft)).toEqual({});
+    },
+  );
 
   it("keeps the save error about the cache until the cache or the request changes", () => {
     const draft = getDraftWithCache(LOOKUP_DEAL, 300);

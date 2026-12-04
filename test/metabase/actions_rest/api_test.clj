@@ -12,7 +12,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
-   [metabase.data-apps.core :as data-apps]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -1381,27 +1380,15 @@
             (mt/user-http-request :crowberto :put 200 (str "action/" id)
                                   {:description "Asks for a discount" :cache_invalidated_at "2020-01-01T00:00:00Z"})
             (is (= cleared (cache-invalidated-at id)))))
-        (testing "only for a superuser"
-          (invalidate-cache :rasta 403 id))
         (testing "only for an HTTP action"
           (invalidate-cache :crowberto 404 query-id)
           (is (nil? (cache-invalidated-at query-id))))
         (testing "only for an action that exists"
           (invalidate-cache :crowberto 404 Integer/MAX_VALUE))
-        (testing "a request a data app sends is refused, even an admin's"
-          (invalidate-cache :crowberto 403 id {:request-options {:headers {"x-metabase-client" "data-app"}}}))
-        (testing "and so is any request confined to the data-app scope that gets to the endpoint"
-          (mt/with-dynamic-fn-redefs [data-apps/data-app-request? (constantly true)]
-            (invalidate-cache :crowberto 403 id)))
         (testing "an instance where remote sync keeps HTTP actions read-only still clears, as the time isn't synced"
           (mt/with-dynamic-fn-redefs [remote-sync/read-only? (constantly true)]
             (is (false? (:can_write (mt/user-http-request :crowberto :get 200 (str "action/" id)))))
-            (invalidate-cache :crowberto 200 id)))))
-    (testing "without the data apps feature"
-      (mt/with-premium-features #{}
-        (mt/with-temp [:model/Action {id :id} (actions-rest.tu/request-discount)]
-          (invalidate-cache :crowberto 402 id)
-          (is (nil? (cache-invalidated-at id))))))))
+            (invalidate-cache :crowberto 200 id)))))))
 
 (deftest invalidate-cache-worktree-test
   (when config/ee-available?

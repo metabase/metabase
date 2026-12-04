@@ -358,7 +358,7 @@ export function HttpRequestActionPage({
                 definition?.response?.failure_when,
               )}
               blocker={testBlocker}
-              isCaching={testDefinition?.response?.cache !== undefined}
+              isCaching={definition?.response?.cache !== undefined}
               state={testState}
               onStateChange={setTestState}
             />
