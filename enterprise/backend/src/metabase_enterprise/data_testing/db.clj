@@ -604,31 +604,33 @@
         (t2/hydrate [:card [:collection :effective_ancestors]])
         (->> (mapv (fn [row] (update row :card #(some-> % (update :collection (fn [collection] (or collection root)))))))))))
 
+(mu/defn- synced-table-subject-test-items :- [:sequential ::data-testing.schema/saved-test]
+  "The saved tests of `model` with `ids`, each with the row that its `subject-key` column names under
+  `hydration-key`, that row's Table, and the Table's Collection and ancestors, as remote sync lists them."
+  [model         :- :keyword
+   subject-key   :- :keyword
+   hydration-key :- :keyword
+   ids           :- [:sequential pos-int?]]
+  (let [root (collection.root/hydrated-root-collection)]
+    (-> (app-db/select-batched #(t2/select [model :id :name subject-key] :id [:in %]) ids)
+        (t2/hydrate [hydration-key [:table [:collection :effective_ancestors]]])
+        (->> (mapv (fn [row]
+                     (update row hydration-key
+                             (fn [subject]
+                               (some-> subject
+                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+
 (mu/defn synced-segment-test-items :- [:sequential ::data-testing.schema/segment-test]
   "The SegmentTests with `ids`, with their Segment, its Table, and the Table's Collection and ancestors, as remote sync
   lists them."
   [ids :- [:sequential pos-int?]]
-  (let [root (collection.root/hydrated-root-collection)]
-    (-> (app-db/select-batched #(t2/select [:model/SegmentTest :id :name :segment_id] :id [:in %]) ids)
-        (t2/hydrate [:segment [:table [:collection :effective_ancestors]]])
-        (->> (mapv (fn [row]
-                     (update row :segment
-                             (fn [segment]
-                               (some-> segment
-                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+  (synced-table-subject-test-items :model/SegmentTest :segment_id :segment ids))
 
 (mu/defn synced-measure-test-items :- [:sequential ::data-testing.schema/measure-test]
   "The MeasureTests with `ids`, with their Measure, its Table, and the Table's Collection and ancestors, as remote sync
   lists them."
   [ids :- [:sequential pos-int?]]
-  (let [root (collection.root/hydrated-root-collection)]
-    (-> (app-db/select-batched #(t2/select [:model/MeasureTest :id :name :measure_id] :id [:in %]) ids)
-        (t2/hydrate [:measure [:table [:collection :effective_ancestors]]])
-        (->> (mapv (fn [row]
-                     (update row :measure
-                             (fn [measure]
-                               (some-> measure
-                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+  (synced-table-subject-test-items :model/MeasureTest :measure_id :measure ids))
 
 (def ^:private run-model
   "A model of the runs of this module whose rows the run tracking heartbeats and reaps."
