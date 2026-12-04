@@ -180,6 +180,9 @@ describe("PermissionPreviewEmbed", () => {
     });
 
     expect(await screen.findByText(READ_ONLY_TEXT)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveStyle({
+      padding: "var(--mantine-spacing-lg)",
+    });
   });
 
   it("tells the person a typed SQL run was refused because the preview is read-only", async () => {

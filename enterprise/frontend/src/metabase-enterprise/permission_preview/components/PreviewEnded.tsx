@@ -14,12 +14,13 @@ export function PreviewEnded({ onPreviewAgain }: PreviewEndedProps) {
       direction="column"
       align="center"
       justify="center"
-      gap="md"
       c="text-secondary"
     >
       <Icon name="clock" size={28} />
-      <Text c="text-secondary">{t`This preview ended after 10 minutes.`}</Text>
-      <Button onClick={onPreviewAgain}>{t`Preview again`}</Button>
+      <Text c="text-secondary" mt="xxs">
+        {t`This preview ended after 10 minutes.`}
+      </Text>
+      <Button mt="lg" onClick={onPreviewAgain}>{t`Preview again`}</Button>
     </Flex>
   );
 }

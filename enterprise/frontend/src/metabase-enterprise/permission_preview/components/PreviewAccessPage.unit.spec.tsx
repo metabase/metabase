@@ -774,6 +774,24 @@ describe("PreviewAccessPage", () => {
       jest.useRealTimers();
     });
 
+    it("spaces the ended state as core's empty state: the sentence 4px under the icon, the button 16px below it", async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      await getFrame("Sandy Sales");
+
+      act(() => {
+        jest.advanceTimersByTime(TEN_MINUTES_MS);
+      });
+
+      expect(
+        await screen.findByText("This preview ended after 10 minutes."),
+      ).toHaveStyle({ marginTop: "var(--mantine-spacing-xxs)" });
+      expect(screen.getByRole("button", { name: "Preview again" })).toHaveStyle(
+        { marginTop: "var(--mantine-spacing-lg)" },
+      );
+    });
+
     it("removes the frame, and previews the same person at the same question again", async () => {
       jest.useFakeTimers({ advanceTimers: true });
       setup();

@@ -401,7 +401,7 @@ function FrameLoading({ text }: { text: string }) {
       direction="column"
       align="center"
       justify="center"
-      gap="md"
+      gap="sm"
       bg="background_page-primary"
       style={{ zIndex: 1 }}
     >
