@@ -203,7 +203,7 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
   try {
     await runFileSuite(t, fileSuite);
   } finally {
-    retireWorkerIfReactIsStuck("The file");
+    retireWorkerIfReactIsStuck("The file", { atFileEnd: true });
     logFile(path.relative(root, file), startedAt);
     await resetForNextFile();
     recordLateLeaks();
@@ -268,14 +268,21 @@ async function runAfterAll(hooks: TestFunction[]): Promise<void> {
 }
 
 // React stays loaded in the worker, so a later file could not render. The
-// rest of this file is skipped, and a new worker runs the next file.
-function retireWorkerIfReactIsStuck(culprit: string): void {
+// remaining tests of this file are skipped, and a new worker runs the next
+// file.
+function retireWorkerIfReactIsStuck(
+  culprit: string,
+  { atFileEnd = false } = {},
+): void {
   if (isPoisoned() || !isReactStuck()) {
     return;
   }
   poisonWorker();
+  const consequence = atFileEnd
+    ? "A new worker runs the next file."
+    : "The remaining tests of its file are skipped, and a new worker runs the next file.";
   process.stderr.write(
-    `[harness] ${culprit} left React inside a commit. The rest of its file is skipped, and a new worker runs the next file.\n`,
+    `[harness] ${culprit} left React inside a commit. ${consequence}\n`,
   );
 }
 
@@ -361,8 +368,9 @@ async function runChildren(
       continue;
     }
     // A test that outlived its deadline is still running and still writing
-    // to the shared registries, so every test after it in this worker is
-    // skipped rather than scored against that mess.
+    // to the shared registries, and stuck React fails every later render. So
+    // after either, every later test and block of this file is skipped rather
+    // than scored against that mess.
     const identity = { ancestors: child.path, title: child.name };
     if (child.mode === "todo") {
       recordTodo([identity]);

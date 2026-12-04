@@ -77,14 +77,20 @@ stable. Report it, with the list of spec files that ran before it in the same
 worker, if you can. `NT_FILE_LOG` prints that list.
 
 In CI, the log lists the files that ran before each failed file in its worker,
-in a collapsed group. Run those files and the failed file with `-w 1` to
-reproduce the order.
+in a collapsed group, in the order they ran. To run them in that order, run
+them and the failed file with `-w 1` and
+`--testSequencer=frontend/test/harness-compat/given-order-sequencer.js`, and set
+`HARNESS_COMPAT_ORDER` to a JSON list of their absolute paths. Without the
+sequencer, a run of 100 files or fewer has jest's order, not the order of the
+list.
 
 A failure can also leave React inside a commit. React stays loaded, so every
 later render in the worker would fail with `Should not already be working`. The
 runner checks for this after a failed test or hook, and at the end of each
-file. It then skips the rest of the file, and starts a new worker for the next
-file.
+file. It then skips the remaining tests of the file, and starts a new worker for
+the next file. The check runs only after a failure. So when a test passes but
+leaves React stuck, the next test that renders fails, and the log names that
+test.
 
 One case is handled: a package that a spec file's `jest.mock` reaches. When a
 package loads while a spec file mocks a module, and the package requires that
@@ -142,7 +148,7 @@ job and fails in the other is a difference between the two runners.
 | Test API                                                                              | jest's own globals                                 | jest's globals on top of `node:test`                                                                  |
 | Module resolution and setup files                                                     | `jest.config.js`                                   | The same values, read from `jest.config.js`                                                           |
 | Timers, `process.env`, the console, keys added to the global object                   | Discarded with the sandbox of each spec file       | Reset between spec files                                                                              |
-| A test or hook that runs out of time                                                  | The next tests run                                 | The worker skips its next tests and ends                                                              |
+| A test or hook that runs out of time                                                  | The next tests run                                 | The worker skips the rest of the file, with the hooks of its later blocks, and ends                   |
 | JavaScript built-ins: prototypes, `Math`, `JSON`, `Date`, matchers of `expect.extend` | New for each spec file                             | Reset between spec files, except what a package changed while it loaded                               |
 | `instanceof` across realms, such as `Buffer.from("a") instanceof Uint8Array`          | `false`, because the spec runs in a separate realm | `true`, as in Node                                                                                    |
 | A file's `@jest-environment` pragma                                                   | Runs the file in that environment                  | Fails the file. Each worker serves one project and its environment. `@jest-environment-options` works |
@@ -175,7 +181,7 @@ own files are never transformed or evaluated again between spec files.
 | `worker/transform.ts`, `worker/resolve.ts`, `worker/module-hooks.ts` | The swc transform, the module resolution of the jest config, and the Node module hooks that apply both.      |
 | `worker/mocks.ts`                                                    | The registry behind `jest.mock`.                                                                             |
 | `worker/dom.ts`                                                      | The jsdom window as the global DOM.                                                                          |
-| `worker/timers.ts`                                                   | Deadlines, tracked timers and the fake clock.                                                                |
+| `worker/timers.ts`                                                   | Deadlines, tracked timers, the fake clock, and the flag that marks a worker as spent.                        |
 | `worker/async-leaks.ts`                                              | Finds the test that left an `act()` or a `waitFor` running, and fails it.                                    |
 | Other files in `worker/`                                             | The resets between spec files, each for one kind of state.                                                   |
 
