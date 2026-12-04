@@ -4,9 +4,15 @@ import fetchMock from "fetch-mock";
 import {
   setupBookmarksEndpoints,
   setupCollectionsEndpoints,
+  setupDashboardEndpoints,
+  setupDashboardParameterRemappingEndpoint,
+  setupDashboardParameterSearchEndpoint,
+  setupDashboardParameterValuesEndpoint,
+  setupDashboardQueryMetadataEndpoint,
   setupDatabasesEndpoints,
   setupParameterValuesEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -74,8 +80,8 @@ type FilterSetup = {
   field: Field;
   /** What GET /params/:id/values returns */
   values?: ParameterValues;
-  /** What GET /params/:id/search/:query returns, by query; any other query returns no values */
-  search?: Record<string, FieldValue[]>;
+  /** The values that GET /params/:id/search/:query searches by value and label */
+  search?: FieldValue[];
   /** The [value, label] pairs GET /params/:id/remapping knows; any other value comes back without a label */
   remappings?: FieldValue[];
 };
@@ -141,10 +147,8 @@ function setupDashcardQueryEndpoint({
   queryResults,
   unfilteredCount,
 }: Pick<SetupOpts, "queryResults" | "unfilteredCount">) {
-  fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-    const requestParameters = getRequestParameters(
-      parseBody(call.options.body),
-    );
+  setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ body }) => {
+    const requestParameters = getRequestParameters(body);
     const activeIds = Object.keys(requestParameters).filter(
       (id) => requestParameters[id].value != null,
     );
@@ -157,7 +161,7 @@ function setupDashcardQueryEndpoint({
     );
     const count = activeIds.length === 0 ? unfilteredCount : result?.count;
     if (count == null) {
-      return { status: 400 };
+      return 400;
     }
     return createMockDataset({
       data: {
@@ -177,35 +181,25 @@ function setupDashcardQueryEndpoint({
 
 // Like the backend, a filter only gets its own values, and a search only
 // returns the values that match the query
-function setupDashboardParameterValuesEndpoints(filters: FilterSetup[]) {
-  filters.forEach(({ parameter, values, search = {}, remappings = [] }) => {
-    fetchMock.get(
-      `path:/api/dashboard/${DASHBOARD_ID}/params/${parameter.id}/remapping`,
-      (call) => {
-        const value = new URL(call.url).searchParams.get("value");
-        return (
-          remappings.find(
-            (remapping) =>
-              Array.isArray(remapping) && String(remapping[0]) === value,
-          ) ?? [value]
-        );
-      },
-    );
+function setupFilterValuesEndpoints(filters: FilterSetup[]) {
+  filters.forEach(({ parameter, values, search = [], remappings = [] }) => {
+    setupDashboardParameterRemappingEndpoint({
+      dashboardId: DASHBOARD_ID,
+      parameterId: parameter.id,
+      remappings,
+    });
     if (values) {
-      fetchMock.get(
-        `path:/api/dashboard/${DASHBOARD_ID}/params/${parameter.id}/values`,
-        values,
-      );
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: parameter.id,
+        parameterValues: values,
+      });
     }
-    fetchMock.get(
-      `begin:${location.origin}/api/dashboard/${DASHBOARD_ID}/params/${parameter.id}/search/`,
-      (call) => {
-        const query = decodeURIComponent(
-          new URL(call.url).pathname.split("/").pop() ?? "",
-        );
-        return { values: search[query] ?? [], has_more_values: false };
-      },
-    );
+    setupDashboardParameterSearchEndpoint({
+      dashboardId: DASHBOARD_ID,
+      parameterId: parameter.id,
+      parameterValues: { values: search, has_more_values: false },
+    });
   });
 }
 
@@ -238,13 +232,13 @@ function setup({ tableId, filters, queryResults, unfilteredCount }: SetupOpts) {
   setupDatabasesEndpoints([DATABASE]);
   setupCollectionsEndpoints({ collections: [] });
   setupBookmarksEndpoints([]);
-  fetchMock.get(`path:/api/dashboard/${DASHBOARD_ID}`, dashboard);
-  fetchMock.get(
-    `path:/api/dashboard/${DASHBOARD_ID}/query_metadata`,
+  setupDashboardEndpoints(dashboard);
+  setupDashboardQueryMetadataEndpoint(
+    dashboard,
     createMockDashboardQueryMetadata({ databases: [DATABASE] }),
   );
   setupDashcardQueryEndpoint({ queryResults, unfilteredCount });
-  setupDashboardParameterValuesEndpoints(filters);
+  setupFilterValuesEndpoints(filters);
 
   renderWithProviders(
     <Route path="/dashboard/:slug" element={<DashboardApp />} />,
@@ -318,12 +312,10 @@ describe("DashboardApp > filter values", () => {
         values_source_config: { values: NUMBER_STATIC_VALUES },
       }),
       field: createOrdersQuantityField(),
-      search: {
-        T: [
-          ["10", "Ten"],
-          ["20", "Twenty"],
-        ],
-      },
+      search: [
+        ["10", "Ten"],
+        ["20", "Twenty"],
+      ],
       remappings: [
         ["10", "Ten"],
         ["20", "Twenty"],
@@ -791,7 +783,7 @@ describe("DashboardApp > filter values", () => {
         },
       }),
       field: createProductsCategoryField(),
-      search: { "Gizmo Label": [["Gizmo", "Gizmo Label"]] },
+      search: [["Gizmo", "Gizmo Label"]],
       remappings: [["Gizmo", "Gizmo Label"]],
     };
 
