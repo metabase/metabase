@@ -1,8 +1,11 @@
 import fetchMock from "fetch-mock";
 
 import { getNextId } from "__support__/utils";
+import { isQuestionDashCard } from "metabase/utils/dashboard";
 import type {
+  Card,
   Dashboard,
+  DashboardCard,
   DashboardId,
   DashboardQueryMetadata,
   FieldId,
@@ -13,6 +16,8 @@ import type {
 } from "metabase-types/api";
 import { createMockDashboard } from "metabase-types/api/mocks";
 import { isObject } from "metabase-types/guards";
+
+import { getRouteRequestBodies, parseRequestBody } from "./util";
 
 export function setupDashboardEndpoints(
   dashboard: Dashboard,
@@ -25,34 +30,86 @@ export function setupDashboardEndpoints(
   });
 }
 
+type DashboardStoreOpts = {
+  /**
+   * With `cards`, PUT also stores the dashcards of the request: it drops the
+   * stored dashcards that the request does not list, and gives a question
+   * dashcard the card from `cards` that the request names.
+   */
+  cards?: Card[];
+};
+
 /**
  * Serves the dashboard from a store that only the PUT handler changes, the way
  * the backend stores an update: PUT merges the request body into the
- * dashboard. The stored dashcards stay as they are, because the request does
- * not hydrate their cards.
+ * dashboard. Without `cards`, the stored dashcards stay as they are, because
+ * the request does not hydrate their cards.
  *
  * Register it before `setupDashboardEndpoints`: fetch-mock answers with the
  * first route that matches.
  */
-export function setupDashboardStoreEndpoints(dashboard: Dashboard) {
+export function setupDashboardStoreEndpoints(
+  dashboard: Dashboard,
+  { cards }: DashboardStoreOpts = {},
+) {
   let storedDashboard = dashboard;
+  const updateRouteName = `dashboard-store-${dashboard.id}-put`;
   fetchMock.get(`path:/api/dashboard/${dashboard.id}`, () => storedDashboard, {
     name: `dashboard-store-${dashboard.id}-get`,
   });
   fetchMock.put(
     `path:/api/dashboard/${dashboard.id}`,
     (call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      storedDashboard = Object.assign(
-        {},
-        storedDashboard,
-        isObject(body) ? body : {},
-        { dashcards: storedDashboard.dashcards },
-      );
+      const body = parseRequestBody(call);
+      const fields = isObject(body) ? body : {};
+      const dashcards =
+        cards != null && Array.isArray(fields.dashcards)
+          ? updateStoredDashcards({
+              storedDashcards: storedDashboard.dashcards,
+              requestedDashcards: fields.dashcards,
+              cards,
+            })
+          : storedDashboard.dashcards;
+      storedDashboard = Object.assign({}, storedDashboard, fields, {
+        dashcards,
+      });
       return storedDashboard;
     },
-    { name: `dashboard-store-${dashboard.id}-put` },
+    { name: updateRouteName },
   );
+
+  return {
+    /** The dashboard as the store keeps it now. */
+    getDashboard: () => storedDashboard,
+    /** The PUT bodies, in the order they arrived. */
+    getUpdateRequests: () => getRouteRequestBodies(updateRouteName),
+  };
+}
+
+function updateStoredDashcards({
+  storedDashcards,
+  requestedDashcards,
+  cards,
+}: {
+  storedDashcards: DashboardCard[];
+  requestedDashcards: unknown[];
+  cards: Card[];
+}): DashboardCard[] {
+  const requestedCardIds = new Map(
+    requestedDashcards
+      .filter(isObject)
+      .map((dashcard) => [dashcard.id, dashcard.card_id]),
+  );
+  return storedDashcards
+    .filter((dashcard) => requestedCardIds.has(dashcard.id))
+    .map((dashcard) => {
+      const card = cards.find(
+        ({ id }) => id === requestedCardIds.get(dashcard.id),
+      );
+      return card != null && isQuestionDashCard(dashcard)
+        ? { ...dashcard, card_id: card.id, card }
+        : dashcard;
+    });
 }
 
 export function setupAutoDashboardEndpoints(
