@@ -94,9 +94,11 @@
   partition of the ids."
   [user-ids :- [:sequential ::lib.schema.id/user]
    provider :- :string]
+  (when-not (string? provider)
+    (throw (ex-info "provider must be a string" {:provider provider})))
   (mdb/select-batched #(t2/select [:model/AuthIdentity :id :user_id]
-                                  :user_id  [:in [:auto/param %]]
-                                  :provider [:auto/param provider])
+                                  :user_id  [:in %]
+                                  :provider provider)
                       user-ids))
 
 (mu/defn user

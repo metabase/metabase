@@ -1212,5 +1212,5 @@
   (testing "GET /session/password_reset_token_valid returns false for a valid token of a deactivated user"
     (mt/with-temp [:model/User {user-id :id} {:is_active false}]
       (let [token (auth-identity/create-password-reset! user-id)]
-        (is (= {:valid false}
+        (is (= {:valid false, :password_reset_required false}
                (mt/client :get 200 "session/password_reset_token_valid" :token token)))))))

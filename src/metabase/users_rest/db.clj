@@ -112,7 +112,7 @@
     []
     (t2/select [:model/User :id :email :sso_source]
                (cond-> {:where    [:and
-                                   [:= :type (h2x/literal "personal")]
+                                   [:= :type "personal"]
                                    [:= :is_active true]]
                         :order-by [[:id :asc]]}
                  exclude-id (update :where conj [:not= :id exclude-id])
