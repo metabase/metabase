@@ -1108,6 +1108,60 @@
            (let [resp (mt/derecordize (mt/user-http-request :rasta :get 200 (format "database/%d/metadata" (mt/id))))]
              (assoc resp :tables (filter #(= "CATEGORIES" (:name %)) (:tables resp))))))))
 
+(deftest ^:parallel fetch-database-inventory-test
+  (testing "GET /api/database/:id/inventory"
+    (let [result (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id)))]
+      (is (=? {:inventory         string?
+               :schemas           1
+               :tables            pos-int?
+               :entries           pos-int?
+               :estimated_tokens  pos-int?
+               :signatures_folded false
+               :truncated         false}
+              result))
+      (is (str/starts-with? (:inventory result) "# DATABASE: test-data (h2) (1 schemas, "))
+      (is (str/includes? (:inventory result) "\nPUBLIC:\n"))
+      (is (re-find #"(?m)^  VENUES \(ID:BigInteger, NAME:Text, " (:inventory result))))
+    (testing "max-tokens"
+      (is (=? {:truncated true}
+              (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id)) :max-tokens 30))))
+    (testing "include-structure=true"
+      (let [result   (mt/user-http-request :rasta :get 200 (format "database/%d/inventory" (mt/id))
+                                           :include-structure true)
+            families (mapcat :families (get-in result [:structure :schema_groups]))
+            orders   (m/find-first #(= "ORDERS" (:template %)) families)]
+        (is (= (:entries result) (count families)))
+        (is (=? {:tables  1
+                 :members [{:id (mt/id :orders), :schema "PUBLIC", :name "ORDERS"}]
+                 :copies  []}
+                orders))
+        (is (=? {:name "ID", :semantic_type "PK", :pk true}
+                (m/find-first #(= "ID" (:name %)) (:columns orders))))
+        (is (=? {:name      "USER_ID"
+                 :fk_target {:table_id (mt/id :people), :schema "PUBLIC", :table "PEOPLE", :field "ID"}}
+                (m/find-first #(= "USER_ID" (:name %)) (:columns orders))))))))
+
+(deftest fetch-database-inventory-permissions-test
+  (testing "GET /api/database/:id/inventory"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "inv"}
+                   :model/Table    {table-id :id} {:db_id db-id, :schema "s", :name "visible"}
+                   :model/Table    {hidden-id :id} {:db_id db-id, :schema "s", :name "hidden", :visibility_type "hidden"}
+                   :model/Table    _              {:db_id db-id, :schema "s", :name "inactive", :active false}
+                   :model/Field    _              {:table_id table-id, :name "id", :base_type :type/Integer, :position 0}
+                   :model/Field    _              {:table_id table-id, :name "secret", :base_type :type/Text, :position 1
+                                                   :visibility_type :sensitive}
+                   :model/Field    _              {:table_id hidden-id, :name "id", :base_type :type/Integer}]
+      (testing "hidden and inactive tables and sensitive fields are left out"
+        (is (= "# DATABASE: inv (1 schemas, 1 physical tables -> 1 logical entries)\n\n# === SCHEMAS ===\ns:\n  visible (id:Integer)"
+               (:inventory (mt/user-http-request :crowberto :get 200 (format "database/%d/inventory" db-id))))))
+      (testing "include-hidden=true"
+        (is (=? {:tables 2}
+                (mt/user-http-request :crowberto :get 200 (format "database/%d/inventory" db-id) :include-hidden true))))
+      (testing "a user without access to the database"
+        (mt/with-no-data-perms-for-all-users!
+          (is (= "You don't have permissions to do that."
+                 (mt/user-http-request :rasta :get 403 (format "database/%d/inventory" db-id)))))))))
+
 (deftest fetch-database-metadata-primes-table-perms-cache-test
   (testing "GET /api/database/:id/metadata primes the table-perms cache before its per-table read checks"
     (mt/with-temp [:model/Database {db-id :id} {}
