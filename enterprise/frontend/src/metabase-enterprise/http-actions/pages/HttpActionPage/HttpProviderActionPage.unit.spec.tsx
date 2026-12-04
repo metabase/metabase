@@ -208,7 +208,7 @@ type SetupOpts = Omit<Partial<SetupHttpActionPageOpts>, "resolution"> & {
   action?: HttpProviderAction;
   /** What `GET /api/action/:id` answers once the action is detached. */
   detachedAction?: HttpRequestAction;
-  /** What `POST /api/action/resolve` answers for the definition of a template action. */
+  /** What `POST /api/ee/http-action/resolve` answers for the definition of a template action. */
   resolution?: (
     definition: HttpActionProviderDefinition,
   ) => ReturnType<SetupHttpActionPageOpts["resolution"]>;

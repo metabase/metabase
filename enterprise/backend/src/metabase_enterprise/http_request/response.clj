@@ -143,7 +143,7 @@
   with `{:status-code :error-code :upstream-status?}` when it failed.
 
   `response-spec` has `success_status` (a vector of integers; nil means 200-299), `error_message` (a response path),
-  `failure_when` (conditions, as [[metabase.http-request.schema/failure-condition]] describes them) and `result` (a map
+  `failure_when` (conditions, as [[metabase-enterprise.http-request.schema/failure-condition]] describes them) and `result` (a map
   of name to a type, or to `{:path :type}`). Its keys, and the keys of a condition's or a `result` field's map, may be
   keywords or strings. A success status whose JSON body matches a condition is a 400 `upstream-rejected` whose
   `:failure-condition` is the first match's `{:index :path}`. Only the declared fields are returned, and a field that

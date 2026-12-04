@@ -187,7 +187,7 @@
   (let [team-issues #(update (template-action "tracker/team_issues" {:config {:team "ENG"}}) :type keyword)]
     (with-redefs [providers/extra-providers [tracker]]
       (testing "a template with a graphql body is checked as an http_action is"
-        (is (= nil (actions.http/provider-errors tracker))))
+        (is (= nil (http-actions.impl/provider-errors tracker))))
       (testing "a config value in the variables is filled in as data, the query is as written, and the response gets
                 the defaults of a graphql body"
         (is (=? {:request  {:body {:type      "graphql"
@@ -196,16 +196,16 @@
                  :response {:failure_when  [{:path "errors"}]
                             :error_message "errors[0].message"
                             :result        {:issues {:path "data.team.issues.nodes" :type "json"}}}}
-                (actions.http/resolve-definition (team-issues))))))
+                (http-actions.impl/resolve-definition (team-issues))))))
     (testing "a config placeholder in the query stays text, and is refused"
       (let [query  "query { team(key: \"{{config.team}}\") {name} }"
             broken (assoc-in tracker [:templates 0 :request :body :query] query)]
         (is (= query (get-in (http-request/fill-config (get-in broken [:templates 0 :request]) {"team" "ENG"} {})
                              [:body :query])))
-        (is (contains? (actions.http/provider-errors broken) (keyword "templates[0].request.body.query")))
+        (is (contains? (http-actions.impl/provider-errors broken) (keyword "templates[0].request.body.query")))
         (testing "and an action using the template is refused under the key of the resolved definition's query"
           (with-redefs [providers/extra-providers [broken]]
-            (is (contains? (:errors (thrown #(actions.http/validate! (team-issues) false)))
+            (is (contains? (:errors (thrown #(http-actions.impl/validate! (team-issues) false)))
                            :http_action_provider.request.body.query))))))))
 
 (def ^:private notes
@@ -238,7 +238,7 @@
 (deftest fill-config-keeps-escapes-test
   (with-redefs [providers/extra-providers [notes]]
     (let [add-note   #(template-action "notes/add_note" {:config %})
-          resolve    #(actions.http/resolve-definition (update (add-note %) :type keyword))
+          resolve    #(http-actions.impl/resolve-definition (update (add-note %) :type keyword))
           body       (fn [definition params]
                        (json/decode (String. ^bytes (:body-bytes (http-request/render-request (:request definition)
                                                                                               {:params params}))
@@ -247,7 +247,7 @@
           definition (resolve config)
           rendered   (body definition {"p" "1" "file" "notes.txt"})]
       (testing "the template is one a provider may have"
-        (is (nil? (actions.http/provider-errors notes))))
+        (is (nil? (http-actions.impl/provider-errors notes))))
       (testing "the template's own escaped text before a placeholder renders as text"
         (is (= "\\{notes.txt" (get rendered "brace"))))
       (testing "a config value's escaped pair renders as text"
@@ -269,8 +269,8 @@
         (let [config (assoc config :labels "bug,ui")]
           (is (= "https://notes.example.com/notes?labels=bug%2Cui"
                  (get-in (resolve config) [:request :url])))
-          (is (nil? (actions.http/validate! (-> (add-note config) (assoc :name "addNote") (update :type keyword))
-                                            false)))))
+          (is (nil? (http-actions.impl/validate! (-> (add-note config) (assoc :name "addNote") (update :type keyword))
+                                                 false)))))
       (testing "a config value ending in a backslash, before a placeholder, keeps the backslash"
         (is (= "C:\\files\\notes.txt" (get rendered "path"))))
       (testing "a config value's lone ]] and }} are text, the ]] escaped where it sits in a block"
@@ -278,19 +278,19 @@
         (is (= "a]]b}} 1" (get rendered "tagged"))))
       (testing "a bare {{x}} in a config value is refused"
         (is (=? {:errors {:http_action_provider.config.label some?}}
-                (thrown #(actions.http/validate! (-> (add-note (assoc config :label "{{x}}"))
-                                                     (assoc :name "addNote")
-                                                     (update :type keyword))
-                                                 false))))))))
+                (thrown #(http-actions.impl/validate! (-> (add-note (assoc config :label "{{x}}"))
+                                                          (assoc :name "addNote")
+                                                          (update :type keyword))
+                                                      false))))))))
 
 (deftest config-value-literal-text-test
   (with-redefs [providers/extra-providers [notes]]
     (let [errors (fn [template-ref config]
-                   (:errors (thrown #(actions.http/validate! {:name                 "addNote"
-                                                              :type                 :http_action_provider
-                                                              :http_action_provider {:template template-ref
-                                                                                     :config   config}}
-                                                             false))))
+                   (:errors (thrown #(http-actions.impl/validate! {:name                 "addNote"
+                                                                   :type                 :http_action_provider
+                                                                   :http_action_provider {:template template-ref
+                                                                                          :config   config}}
+                                                                  false))))
           config {:label "l" :dir "d" :tag "t"}]
       (testing "a value whose pairs are escaped is checked as the text it stands for, as its entry's type says"
         (is (=? {:http_action_provider.config.channel #".*65536.*"}
