@@ -150,4 +150,24 @@
       (let [factory (u/thread-factory "pool-%d" :daemon? false)]
         (is (= [["pool-1" false] ["pool-2" false]]
                (mapv (juxt #(.getName ^Thread %) #(.isDaemon ^Thread %))
-                     [(new-thread factory) (new-thread factory)])))))))
+                     [(new-thread factory) (new-thread factory)])))))
+    (testing "threads get normal priority, not the caller's"
+      (let [factory (u/thread-factory "pool-%d")
+            t       @(future
+                       (let [current (Thread/currentThread)
+                             before  (.getPriority current)]
+                         (try
+                           (.setPriority current Thread/MIN_PRIORITY)
+                           (new-thread factory)
+                           (finally
+                             (.setPriority current before)))))]
+        (is (= Thread/NORM_PRIORITY (.getPriority ^Thread t)))))))
+
+;; not ^:parallel: changes the JVM's default format locale
+(deftest thread-factory-locale-test
+  (let [locale (java.util.Locale/getDefault java.util.Locale$Category/FORMAT)]
+    (try
+      (java.util.Locale/setDefault java.util.Locale$Category/FORMAT (java.util.Locale/forLanguageTag "ar-EG"))
+      (is (= "pool-1" (.getName (.newThread (u/thread-factory "pool-%d") (fn [])))))
+      (finally
+        (java.util.Locale/setDefault java.util.Locale$Category/FORMAT locale)))))

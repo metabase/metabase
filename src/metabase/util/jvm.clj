@@ -360,12 +360,15 @@
   `(run-in-virtual-thread (bound-fn* (^:once fn [] ~@body))))
 
 (defn thread-factory
-  "A ThreadFactory that names its nth thread `(format name-format n)`, counting from 1. Threads are daemons
-  unless `:daemon?` is false. A `name-format` that `format` rejects throws when the first thread is made."
+  "A ThreadFactory that names its nth thread `(format name-format n)` in the root locale, counting from 1.
+  Threads are daemons unless `:daemon?` is false, and otherwise as `Executors/defaultThreadFactory` makes them.
+  A `name-format` that `format` rejects throws when the first thread is made."
   ^java.util.concurrent.ThreadFactory [^String name-format & {:keys [daemon?] :or {daemon? true}}]
-  (let [counter (AtomicLong.)]
+  (let [counter  (AtomicLong.)
+        delegate (Executors/defaultThreadFactory)]
     #_{:clj-kondo/ignore [:metabase/discourage-thread-factory]} ; the helper the linter points to
     (reify ThreadFactory
       (newThread [_ r]
-        (doto (Thread. ^Runnable r (format name-format (.incrementAndGet counter)))
+        (doto (.newThread delegate ^Runnable r)
+          (.setName (String/format Locale/ROOT name-format (object-array [(.incrementAndGet counter)])))
           (.setDaemon (boolean daemon?)))))))
