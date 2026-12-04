@@ -31,7 +31,7 @@ Basic actions are only available for "basic" models:
 
 ## Basic action types
 
-![Basic actions](./images/basic-actions.png)
+![Basic actions](https://cdn.metabase.com/docs/553faf974ce6a90051e4cbc8cf80b0ee7e4c3c4788806644c4d0a6da19b8d539/basic-actions.png)
 
 Basic actions include:
 
@@ -75,7 +75,7 @@ Disabling basic actions also removes any dashboard buttons that use them.
 
 If you have basic actions enabled for a model, you can click on an individual record to view its object detail. From that object detail modal, you can click on the ellipses (**...**) and select update or delete to modify that specific record.
 
-![Update record from object detail view](./images/update-record.png)
+![Update record from object detail view](https://cdn.metabase.com/docs/9c84490bd8846dc107baec8aa106424ea7fad5529de775b9bd0cd6d180b46330/update-record.png)
 
 ## Further reading
 

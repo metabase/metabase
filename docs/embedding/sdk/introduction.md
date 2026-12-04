@@ -15,13 +15,13 @@ With the modular embedding SDK, you can embed individual Metabase components wit
 
 To give you an idea of what's possible with the SDK, we've put together example sites at [metaba.se/sdk-demo](https://metaba.se/sdk-demo). Navigate between different shop websites. Check them out and poke around their products and analytics sections, as well as the New Question and New Dashboard options.
 
-![Pug and play example app built with modular embedding SDK](../images/pug-and-play.png)
+![Pug and play example app built with modular embedding SDK](https://cdn.metabase.com/docs/a9b1980ab8f2c8d33bad4c1c59ccc5601703fedfeee7af7db73f3fea60670744/pug-and-play.png)
 
 Here's the [Shoppy source code](https://github.com/metabase/shoppy).
 
 ## Modular embedding SDK playground
 
-![Modular embedding SDK playground](../images/embedding-sdk-playground.png)
+![Modular embedding SDK playground](https://cdn.metabase.com/docs/1c75197c4f1be141daa79b04749936f7d1c6d3e417615f8528fc3fb44dc93e9d/embedding-sdk-playground.png)
 
 Try out the SDK in the [Modular embedding SDK playground](https://sdk-playground.metabase.com/), no setup required. The playground lets you experiment with components, theming, and interactivity in your browser.
 
