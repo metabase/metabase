@@ -5,7 +5,11 @@ import {
   canPlaceEntityInCollectionOrDescendants as canPlaceEntityInCollectionOrDescendantsImpl,
 } from "metabase/common/data-studio/collection-utils";
 import { getUserPersonalCollectionId } from "metabase/current-user";
-import { PLUGIN_COLLECTIONS, PLUGIN_LIBRARY } from "metabase/plugins";
+import {
+  PLUGIN_AUDIT,
+  PLUGIN_COLLECTIONS,
+  PLUGIN_LIBRARY,
+} from "metabase/plugins";
 import type { State } from "metabase/redux/store";
 import type { IconProps } from "metabase/ui";
 import { color } from "metabase/ui/colors";
@@ -115,11 +119,7 @@ export function isEditableCollection(
 export function isInstanceAnalyticsCollection(
   collection?: Pick<Collection, "type"> | null,
 ): boolean {
-  return (
-    !!collection &&
-    PLUGIN_COLLECTIONS.getCollectionType(collection).type ===
-      "instance-analytics"
-  );
+  return PLUGIN_AUDIT.isEnabled && collection?.type === "instance-analytics";
 }
 
 export function isInstanceAnalyticsCustomCollection(
@@ -442,7 +442,15 @@ type CollectionIconSource = Pick<
 
 export function getCollectionIcon(
   collection: CollectionIconSource,
-  { tooltip = "default", isTenantUser = false } = {},
+  {
+    tooltip = "default",
+    isTenantUser = false,
+    isRemoteSyncEnabled,
+  }: {
+    tooltip?: "default" | "belonging";
+    isTenantUser?: boolean;
+    isRemoteSyncEnabled: boolean;
+  },
 ): {
   name: IconName;
   color?: ColorName;
@@ -478,7 +486,9 @@ export function getCollectionIcon(
     }
   }
 
-  const type = PLUGIN_COLLECTIONS.getCollectionType(collection);
+  const type = PLUGIN_COLLECTIONS.getCollectionType(collection, {
+    isRemoteSyncEnabled,
+  });
   return type
     ? {
         name: type.icon,
@@ -513,10 +523,12 @@ export function buildCollectionTree(
   {
     modelFilter,
     isTenantUser = false,
+    isRemoteSyncEnabled,
   }: {
     modelFilter?: (model: CollectionContentModel) => boolean;
     isTenantUser?: boolean;
-  } = {},
+    isRemoteSyncEnabled: boolean;
+  },
 ): CollectionTreeItem[] {
   return collections.flatMap((collection) => {
     const isPersonalRoot = collection.id === PERSONAL_COLLECTIONS.id;
@@ -533,7 +545,7 @@ export function buildCollectionTree(
     const children = !isRootTrashCollection(collection)
       ? buildCollectionTree(
           collection.children?.filter((child) => !child.archived) || [],
-          { modelFilter, isTenantUser },
+          { modelFilter, isTenantUser, isRemoteSyncEnabled },
         )
       : [];
 
@@ -544,7 +556,10 @@ export function buildCollectionTree(
     return {
       ...collection,
       schemaName: collection.originalName || collection.name,
-      icon: getCollectionIcon(collection, { isTenantUser }),
+      icon: getCollectionIcon(collection, {
+        isTenantUser,
+        isRemoteSyncEnabled,
+      }),
       children,
     };
   });

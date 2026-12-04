@@ -1,14 +1,10 @@
 import { c, t } from "ttag";
 import _ from "underscore";
 
+import type { RemoteSyncOpts } from "metabase/plugins";
 import type { ColorName } from "metabase/ui/colors/types";
 import type Question from "metabase-lib/v1/Question";
-import type {
-  BaseUser,
-  IconName,
-  ModerationReview,
-  User,
-} from "metabase-types/api";
+import type { BaseUser, IconName, ModerationReview } from "metabase-types/api";
 
 import { MODERATION_STATUS_ICONS } from "./constants";
 
@@ -130,8 +126,13 @@ const getModerationReviewEventText = (
 
 export function getModerationTimelineEvents(
   reviews: ModerationReview[],
-  currentUser?: User,
+  currentUser: BaseUser | null,
+  { isRemoteSyncEnabled }: RemoteSyncOpts,
 ) {
+  if (isRemoteSyncEnabled) {
+    return [];
+  }
+
   return reviews.map((review) => {
     const moderator = review.user;
     const moderatorDisplayName = getModeratorDisplayName(
@@ -152,15 +153,3 @@ export function getModerationTimelineEvents(
     };
   });
 }
-
-export const getQuestionIcon = (card: {
-  model?: string;
-  type?: string;
-  moderated_status?: string | null;
-}) => {
-  return (card.model === "dataset" || card.type === "model") &&
-    card.moderated_status === "verified"
-    ? // Unjustified type cast. FIXME
-      { icon: "model_with_badge" as IconName, tooltip: "Verified model" }
-    : null;
-};

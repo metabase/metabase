@@ -6,6 +6,10 @@ import type { RemoteSyncWorktree } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
+export type RemoteSyncOpts = {
+  isRemoteSyncEnabled: boolean;
+};
+
 export type RemoteSyncSettingsModalProps = {
   opened: boolean;
   onClose: () => void;

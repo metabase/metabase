@@ -1,9 +1,7 @@
-import { renderHook } from "@testing-library/react";
-
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders } from "__support__/ui";
+import { renderHookWithProviders, renderWithProviders } from "__support__/ui";
 import { createMockModelResult } from "metabase/browse/models/test-utils";
 import {
   createMockCollection,
@@ -30,46 +28,89 @@ describe("Collections plugin utils", () => {
   describe("isRegularCollection", () => {
     it("returns 'true' if collection is missing an authority level", () => {
       const collection = COLLECTION.NO_AUTHORITY_LEVEL;
-      expect(isRegularCollection(collection)).toBe(true);
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+      ).toBe(true);
     });
 
     it("returns 'true' for regular collections", () => {
       const collection = COLLECTION.REGULAR;
-      expect(isRegularCollection(collection)).toBe(true);
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+      ).toBe(true);
     });
 
     it("returns 'false' for official collections", () => {
       const collection = COLLECTION.OFFICIAL;
-      expect(isRegularCollection(collection)).toBe(false);
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+      ).toBe(false);
+    });
+
+    it("returns 'true' for official collections when remote sync is enabled", () => {
+      const collection = COLLECTION.OFFICIAL;
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: true }),
+      ).toBe(true);
     });
   });
 
   describe("getCollectionType", () => {
     it("regular collection", () => {
       const collection = createMockCollection();
-      expect(getCollectionType(collection).icon).toBe("folder");
+      expect(
+        getCollectionType(collection, { isRemoteSyncEnabled: false }).icon,
+      ).toBe("folder");
     });
 
     it("official collection", () => {
       const collection = createMockCollection({ authority_level: "official" });
-      expect(getCollectionType(collection).icon).toBe("official_collection");
+      expect(
+        getCollectionType(collection, { isRemoteSyncEnabled: false }).icon,
+      ).toBe("official_collection");
+    });
+
+    it("official collection when remote sync is enabled", () => {
+      const collection = createMockCollection({ authority_level: "official" });
+      expect(
+        getCollectionType(collection, { isRemoteSyncEnabled: true }).icon,
+      ).toBe("folder");
+    });
+
+    it("instance analytics collection when remote sync is enabled", () => {
+      const collection = createMockCollection({ type: "instance-analytics" });
+      expect(
+        getCollectionType(collection, { isRemoteSyncEnabled: true }).icon,
+      ).toBe("audit");
     });
 
     it("instance analytics collection", () => {
       const collection = createMockCollection({ type: "instance-analytics" });
-      expect(getCollectionType(collection).icon).toBe("audit");
+      expect(
+        getCollectionType(collection, { isRemoteSyncEnabled: false }).icon,
+      ).toBe("audit");
     });
 
     it("root collection", () => {
       const collection = createMockCollection();
-      expect(getCollectionType(collection).type).toBe(null);
-      expect(getCollectionType({}).type).toBe(null);
+      expect(
+        getCollectionType(collection, { isRemoteSyncEnabled: false }).type,
+      ).toBe(null);
+      expect(getCollectionType({}, { isRemoteSyncEnabled: false }).type).toBe(
+        null,
+      );
     });
   });
 
   describe("useGetIcon", () => {
-    const createGetIcon = () => {
-      const { result } = renderHook(() => useGetIcon());
+    const createGetIcon = ({ isRemoteSyncEnabled = false } = {}) => {
+      const { result } = renderHookWithProviders(() => useGetIcon(), {
+        storeInitialState: createMockState({
+          settings: mockSettings({
+            "remote-sync-enabled": isRemoteSyncEnabled,
+          }),
+        }),
+      });
       return result.current;
     };
 
@@ -138,6 +179,20 @@ describe("Collections plugin utils", () => {
         expect(
           getIcon({ model: "dataset", moderated_status: "verified" }),
         ).toEqual({ name: "model_with_badge" });
+      });
+
+      it("should return the regular icon for an official collection when remote sync is enabled", () => {
+        const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
+        expect(
+          getIcon({ model: "collection", authority_level: "official" }),
+        ).toEqual({ name: "folder" });
+      });
+
+      it("should return the regular icon for a verified model when remote sync is enabled", () => {
+        const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
+        expect(
+          getIcon({ model: "dataset", moderated_status: "verified" }),
+        ).toEqual({ name: "model" });
       });
     });
   });

@@ -12,6 +12,7 @@ import CS from "metabase/css/core/index.css";
 import { getIsTenantUser, getUserId } from "metabase/current-user";
 import type { NavbarCollection } from "metabase/nav/types";
 import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Flex, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -75,6 +76,7 @@ const SidebarCollectionLinkContent = forwardRef<
 ) {
   const userId = useSelector(getUserId);
   const isTenantUser = useSelector(getIsTenantUser);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const wasHovered = usePrevious(isHovered);
   const timeoutId = useRef<number>(undefined);
   const name =
@@ -82,7 +84,10 @@ const SidebarCollectionLinkContent = forwardRef<
     collection.personal_owner_id === userId
       ? t`Your personal collection`
       : collection.name;
-  const icon = getCollectionIcon(collection, { isTenantUser });
+  const icon = getCollectionIcon(collection, {
+    isTenantUser,
+    isRemoteSyncEnabled,
+  });
 
   useEffect(() => {
     const justHovered = !wasHovered && isHovered;

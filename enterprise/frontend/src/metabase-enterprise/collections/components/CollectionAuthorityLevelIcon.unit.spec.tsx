@@ -1,6 +1,8 @@
 import userEvent from "@testing-library/user-event";
 
-import { render, screen } from "__support__/ui";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
+import { renderWithProviders, screen } from "__support__/ui";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { CollectionAuthorityLevelIcon } from "./CollectionAuthorityLevelIcon";
@@ -20,7 +22,9 @@ describe("CollectionAuthorityLevelIcon", () => {
       },
     ].forEach(({ collection, name }) => {
       it(`doesn't render for ${name}`, () => {
-        render(<CollectionAuthorityLevelIcon collection={collection} />);
+        renderWithProviders(
+          <CollectionAuthorityLevelIcon collection={collection} />,
+        );
         expect(screen.queryByLabelText("folder icon")).not.toBeInTheDocument();
       });
     });
@@ -35,7 +39,7 @@ describe("CollectionAuthorityLevelIcon", () => {
       collection = OFFICIAL_COLLECTION,
       ...props
     }: any = {}) {
-      render(
+      renderWithProviders(
         <CollectionAuthorityLevelIcon collection={collection} {...props} />,
       );
     }
@@ -47,6 +51,20 @@ describe("CollectionAuthorityLevelIcon", () => {
     it(`renders correctly`, () => {
       renderOfficialCollection();
       expect(queryOfficialIcon()).toBeInTheDocument();
+    });
+
+    it("doesn't render when remote sync is enabled", () => {
+      renderWithProviders(
+        <CollectionAuthorityLevelIcon collection={OFFICIAL_COLLECTION} />,
+        {
+          storeInitialState: createMockState({
+            settings: mockSettings({ "remote-sync-enabled": true }),
+          }),
+        },
+      );
+      expect(
+        screen.queryByLabelText("official_collection icon"),
+      ).not.toBeInTheDocument();
     });
 
     it(`displays a tooltip by default`, async () => {

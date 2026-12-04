@@ -21,6 +21,7 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Button, Flex, Icon, Input, TextInput } from "metabase/ui";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import type { CollectionId } from "metabase-types/api";
@@ -48,6 +49,7 @@ export function QuestionPicker({ onSelect }: QuestionPickerProps) {
     [allCollectionsList, userPersonalCollectionId],
   );
   const getIcon = useGetIcon();
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const dispatch = useDispatch();
   const dashboard = useSelector(getDashboard);
   const dashboardCollection = dashboard?.collection ?? ROOT_COLLECTION;
@@ -153,6 +155,7 @@ export function QuestionPicker({ onSelect }: QuestionPickerProps) {
                 const icon = getIcon({ ...collection, model: "collection" });
                 const iconColor = PLUGIN_COLLECTIONS.isRegularCollection(
                   collection,
+                  { isRemoteSyncEnabled },
                 )
                   ? "text-secondary"
                   : icon.color;

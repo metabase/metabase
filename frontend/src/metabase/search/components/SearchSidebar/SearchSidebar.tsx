@@ -10,6 +10,7 @@ import type {
   SearchQueryParamValue,
   URLSearchFilterQueryParams,
 } from "metabase/common/search/types";
+import { useSelector } from "metabase/redux";
 import { DropdownSidebarFilter } from "metabase/search/components/DropdownSidebarFilter";
 import { ToggleSidebarFilter } from "metabase/search/components/ToggleSidebarFilter";
 import { CreatedAtFilter } from "metabase/search/components/filters/CreatedAtFilter";
@@ -21,6 +22,7 @@ import { PersonalCollectionsFilter } from "metabase/search/components/filters/Pe
 import { SearchTrashedItemsFilter } from "metabase/search/components/filters/SearchTrashedItemsFilter";
 import { TypeFilter } from "metabase/search/components/filters/TypeFilter";
 import { PLUGIN_SEARCH_FILTERS } from "metabase/search/plugins";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Stack } from "metabase/ui";
 
 type SearchSidebarProps = {
@@ -33,13 +35,17 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
     null,
   );
 
-  const filterMap: Record<FilterTypeKeys, SearchFilterComponent> = {
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+
+  const filterMap: Record<FilterTypeKeys, SearchFilterComponent | null> = {
     [SearchFilterKeys.Type]: TypeFilter,
     [SearchFilterKeys.CreatedBy]: CreatedByFilter,
     [SearchFilterKeys.CreatedAt]: CreatedAtFilter,
     [SearchFilterKeys.LastEditedBy]: LastEditedByFilter,
     [SearchFilterKeys.LastEditedAt]: LastEditedAtFilter,
-    [SearchFilterKeys.Verified]: PLUGIN_SEARCH_FILTERS.VerifiedFilter,
+    [SearchFilterKeys.Verified]: PLUGIN_SEARCH_FILTERS.getVerifiedFilter({
+      isRemoteSyncEnabled,
+    }),
     [SearchFilterKeys.NativeQuery]: NativeQueryFilter,
     [SearchFilterKeys.SearchTrashedItems]: SearchTrashedItemsFilter,
     [SearchFilterKeys.PersonalCollections]: PersonalCollectionsFilter,
@@ -57,9 +63,9 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
   };
 
   const getFilter = (key: FilterTypeKeys) => {
-    const Filter: SearchFilterComponent = filterMap[key];
+    const Filter = filterMap[key];
 
-    if (!Filter.type) {
+    if (!Filter) {
       return null;
     }
 

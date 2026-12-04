@@ -10,9 +10,12 @@ import type {
   Dashboard,
   IconName,
   MetabotInfo,
+  ModerationReview,
 } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
+
+import type { RemoteSyncOpts } from "./remote-sync";
 
 export type RevisionOrModerationEvent = {
   title: string;
@@ -23,17 +26,19 @@ export type RevisionOrModerationEvent = {
 };
 
 const getDefaultPluginModeration = () => ({
-  isEnabled: () => false,
   EntityModerationIcon: PluginPlaceholder,
   ModerationReviewTextForQuestion: PluginPlaceholder,
   ModerationReviewTextForDashboard: PluginPlaceholder,
   ModerationStatusIcon: PluginPlaceholder,
-  getQuestionIcon: PluginPlaceholder,
-  getStatusIcon: (_moderated_status?: string): string | IconProps | undefined =>
-    undefined,
-  getModerationTimelineEvents: (_reviews: any, _currentUser: BaseUser | null) =>
-    // Unjustified type cast. FIXME
-    [] as RevisionOrModerationEvent[],
+  getStatusIcon: (
+    _moderatedStatus: string | undefined,
+    _opts: RemoteSyncOpts,
+  ): string | IconProps | undefined => undefined,
+  getModerationTimelineEvents: (
+    _reviews: ModerationReview[],
+    _currentUser: BaseUser | null,
+    _opts: RemoteSyncOpts,
+  ): RevisionOrModerationEvent[] => [],
   useDashboardMenuItems: (_model?: Dashboard, _reload?: () => void) => [],
   useQuestionMenuItems: (_model?: Question, _reload?: () => void) => [],
   useCardMenuItems: (_model?: Card, _reload?: () => void) => [],

@@ -15,6 +15,7 @@ import {
   PLUGIN_COLLECTION_COMPONENTS,
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box, Flex, Icon, rem } from "metabase/ui";
 import type { Collection } from "metabase-types/api";
 
@@ -91,6 +92,7 @@ export const CollectionCaption = ({
 
 const CollectionCaptionIcon = ({ collection }: { collection: Collection }) => {
   const isTenantUser = useSelector(getIsTenantUser);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
   if (isInstanceAnalyticsCollection(collection)) {
     return (
@@ -114,7 +116,7 @@ const CollectionCaptionIcon = ({ collection }: { collection: Collection }) => {
 
   if (
     collection.archived &&
-    PLUGIN_COLLECTIONS.isRegularCollection(collection)
+    PLUGIN_COLLECTIONS.isRegularCollection(collection, { isRemoteSyncEnabled })
   ) {
     return <Icon name="folder" size={24} c="text-secondary" />;
   }

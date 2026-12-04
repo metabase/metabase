@@ -19,6 +19,8 @@ import type {
 
 import { definePluginSlot } from "../slot";
 
+import type { RemoteSyncOpts } from "./remote-sync";
+
 // Types
 export type ItemWithCollection = { collection: CollectionEssentials };
 
@@ -65,13 +67,16 @@ const getDefaultPluginCollections = () => ({
   COLLECTION_TYPES: {
     [JSON.stringify(AUTHORITY_LEVEL_REGULAR.type)]: AUTHORITY_LEVEL_REGULAR,
   },
-  REGULAR_COLLECTION: AUTHORITY_LEVEL_REGULAR,
-  isRegularCollection: (_data: Partial<Collection> | Bookmark) => true,
+  isRegularCollection: (
+    _data: Partial<Collection> | Bookmark,
+    _opts: RemoteSyncOpts,
+  ) => true,
   isSyncedCollection: (_data: Partial<Collection>) => false,
   getCollectionType: (
     _collection: Pick<Collection, "authority_level"> & {
       type?: CollectionItem["type"];
     },
+    _opts: RemoteSyncOpts,
   ): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig =>
     AUTHORITY_LEVEL_REGULAR,
   // Unjustified type cast. FIXME
@@ -84,6 +89,7 @@ const getDefaultPluginCollections = () => ({
   getAuthorityLevelMenuItems: (
     _collection: Collection,
     _onUpdate: (collection: Collection, values: Partial<Collection>) => void,
+    _opts: RemoteSyncOpts,
   ): React.ReactNode[] => [],
   filterOutItemsFromInstanceAnalytics: <Item extends ItemWithCollection>(
     items: Item[],

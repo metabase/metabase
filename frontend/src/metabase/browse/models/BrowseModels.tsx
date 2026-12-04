@@ -43,7 +43,7 @@ import { useFetchModels } from "./use-fetch-models";
 import { getMaxRecentModelCount, isRecentModel } from "./utils";
 
 const {
-  contentVerificationEnabled,
+  getIsContentVerificationEnabled,
   ModelFilterControls,
   getDefaultModelFilters,
 } = PLUGIN_CONTENT_VERIFICATION;
@@ -180,6 +180,9 @@ function useModelFilterSettings() {
 }
 
 function useHasVerifiedModels() {
+  const contentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
   const result = useFetchModels(
     contentVerificationEnabled
       ? {

@@ -1,4 +1,6 @@
 import type { CollectionAuthorityLevelIcon as CollectionAuthorityLevelIconComponent } from "metabase/plugins/index";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Icon } from "metabase/ui";
 import { color } from "metabase/ui/utils/colors";
 
@@ -7,7 +9,8 @@ import { isRegularCollection } from "../utils";
 
 export const CollectionAuthorityLevelIcon: CollectionAuthorityLevelIconComponent =
   ({ collection, tooltip = "default", archived, ...iconProps }) => {
-    if (isRegularCollection(collection)) {
+    const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+    if (isRegularCollection(collection, { isRemoteSyncEnabled })) {
       return null;
     }
     const level = AUTHORITY_LEVELS[String(collection.authority_level)];

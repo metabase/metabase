@@ -1,6 +1,7 @@
 import { skipToken, useGetUserQuery } from "metabase/api";
 import { getUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { FixedSizeIcon, Flex, Text } from "metabase/ui";
 import { getRelativeTime } from "metabase/utils/time-dayjs";
 import {
@@ -50,8 +51,9 @@ const ModerationReviewText = ({
     latestModerationReview?.moderator_id ?? skipToken,
   );
   const currentUser = useSelector(getUser);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
-  if (!latestModerationReview) {
+  if (!latestModerationReview || isRemoteSyncEnabled) {
     return null;
   }
 

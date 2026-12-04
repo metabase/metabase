@@ -27,6 +27,7 @@ import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box } from "metabase/ui";
 import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
@@ -264,14 +265,18 @@ function DashCardInner({
     );
   }, [isEditing, isAction, mainCard]);
 
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+
   const headerIcon = useMemo(() => {
     const { isRegularCollection } = PLUGIN_COLLECTIONS;
-    const isRegularQuestion = isRegularCollection({
-      authority_level: dashcard.collection_authority_level,
-    });
-    const isRegularDashboard = isRegularCollection({
-      authority_level: dashboard?.collection_authority_level,
-    });
+    const isRegularQuestion = isRegularCollection(
+      { authority_level: dashcard.collection_authority_level },
+      { isRemoteSyncEnabled },
+    );
+    const isRegularDashboard = isRegularCollection(
+      { authority_level: dashboard?.collection_authority_level },
+      { isRemoteSyncEnabled },
+    );
     const authorityLevel = dashcard.collection_authority_level;
     if (isRegularDashboard && !isRegularQuestion && authorityLevel) {
       const opts = PLUGIN_COLLECTIONS.AUTHORITY_LEVEL[authorityLevel];
@@ -286,7 +291,7 @@ function DashCardInner({
         targetOffsetX: dashcard.col === 0 ? iconSize : 0,
       };
     }
-  }, [dashcard, dashboard?.collection_authority_level]);
+  }, [dashcard, dashboard?.collection_authority_level, isRemoteSyncEnabled]);
 
   const { supportPreviewing } = getVisualizationRaw(series) ?? {};
   const isEditingCardContent = supportPreviewing && !isPreviewingCard;

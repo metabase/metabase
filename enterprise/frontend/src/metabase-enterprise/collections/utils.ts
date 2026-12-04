@@ -6,13 +6,18 @@ import type {
 } from "metabase/common/collections/types";
 import type { IconData, ObjectWithModel } from "metabase/common/utils/icon";
 import { useGetIconBase } from "metabase/hooks/use-icon";
-import { type ItemWithCollection, PLUGIN_LIBRARY } from "metabase/plugins";
+import {
+  type ItemWithCollection,
+  PLUGIN_LIBRARY,
+  type RemoteSyncOpts,
+} from "metabase/plugins";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import type {
   Bookmark,
   Collection,
   CollectionId,
   CollectionItem,
-  CollectionType,
 } from "metabase-types/api";
 
 import {
@@ -23,34 +28,45 @@ import {
   REMOTE_SYNC_COLLECTION,
 } from "./constants";
 
-export function isRegularCollection({
-  authority_level,
-  type,
-}: Bookmark | Partial<Collection>) {
+function getAuthorityLevel(
+  authorityLevel: Bookmark["authority_level"] | Collection["authority_level"],
+  { isRemoteSyncEnabled }: RemoteSyncOpts,
+) {
+  return isRemoteSyncEnabled ? undefined : authorityLevel;
+}
+
+export function isRegularCollection(
+  { authority_level, type }: Bookmark | Partial<Collection>,
+  opts: RemoteSyncOpts,
+) {
+  const authorityLevel = getAuthorityLevel(authority_level, opts);
   // Root, personal collections don't have `authority_level`
   return (
-    (!authority_level || authority_level === REGULAR_COLLECTION.type) &&
-    type !== "instance-analytics"
+    (!authorityLevel || authorityLevel === REGULAR_COLLECTION.type) &&
+    type !== INSTANCE_ANALYTICS_COLLECTION.type
   );
 }
 
-export function getCollectionType({
-  authority_level,
-  type,
-}: Pick<Collection, "authority_level"> & {
-  type?: CollectionItem["type"];
-}): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
+export function getCollectionType(
+  {
+    authority_level,
+    type,
+  }: Pick<Collection, "authority_level"> & {
+    type?: CollectionItem["type"];
+  },
+  opts: RemoteSyncOpts,
+): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
   return (
-    COLLECTION_TYPES?.[String(type || authority_level)] ?? REGULAR_COLLECTION
+    COLLECTION_TYPES[
+      String(type || getAuthorityLevel(authority_level, opts))
+    ] ?? REGULAR_COLLECTION
   );
 }
 
 export function isInstanceAnalyticsCollection(
   collection?: Pick<Collection, "type"> | null,
 ): boolean {
-  return (
-    !!collection && getCollectionType(collection).type === "instance-analytics"
-  );
+  return collection?.type === INSTANCE_ANALYTICS_COLLECTION.type;
 }
 
 export function isSyncedCollection(
@@ -61,17 +77,17 @@ export function isSyncedCollection(
 
 export const useGetIcon = () => {
   const getIconBase = useGetIconBase();
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
   return useCallback(
     (
       item: ObjectWithModel,
       { isTenantUser = false }: { isTenantUser?: boolean } = {},
     ): IconData => {
-      const collectionType = getCollectionType({
-        // Unjustified type cast. FIXME
-        type: (item.type as CollectionType) || item.collection_type,
-      }).type;
-      if (collectionType === "instance-analytics") {
+      if (
+        (item.type || item.collection_type) ===
+        INSTANCE_ANALYTICS_COLLECTION.type
+      ) {
         return {
           name: INSTANCE_ANALYTICS_COLLECTION.icon,
         };
@@ -91,8 +107,9 @@ export const useGetIcon = () => {
         }
 
         if (
-          item.authority_level === "official" ||
-          item.collection_authority_level === "official"
+          !isRemoteSyncEnabled &&
+          (item.authority_level === "official" ||
+            item.collection_authority_level === "official")
         ) {
           return {
             name: OFFICIAL_COLLECTION.icon,
@@ -102,13 +119,17 @@ export const useGetIcon = () => {
         }
       }
 
-      if (item.model === "dataset" && item.moderated_status === "verified") {
+      if (
+        !isRemoteSyncEnabled &&
+        item.model === "dataset" &&
+        item.moderated_status === "verified"
+      ) {
         return { name: "model_with_badge" };
       }
 
       return getIconBase(item);
     },
-    [getIconBase],
+    [getIconBase, isRemoteSyncEnabled],
   );
 };
 

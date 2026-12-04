@@ -1,8 +1,10 @@
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
+import type { State } from "metabase/redux/store";
 import { PLUGIN_SEARCH_FILTERS } from "metabase/search/plugins";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
-import { VerifiedFilter } from "./VerifiedFilter";
+import { getVerifiedFilter } from "./VerifiedFilter";
 import { MetricFilterControls, getDefaultMetricFilters } from "./metrics";
 import { ModelFilterControls, getDefaultModelFilters } from "./models";
 
@@ -11,9 +13,10 @@ import { ModelFilterControls, getDefaultModelFilters } from "./models";
  */
 export function initializePlugin() {
   if (hasPremiumFeature("content_verification")) {
-    Object.assign(PLUGIN_SEARCH_FILTERS, { VerifiedFilter });
+    Object.assign(PLUGIN_SEARCH_FILTERS, { getVerifiedFilter });
     Object.assign(PLUGIN_CONTENT_VERIFICATION, {
-      contentVerificationEnabled: true,
+      getIsContentVerificationEnabled: (state: State) =>
+        !getIsRemoteSyncEnabled(state),
       ModelFilterControls,
       getDefaultModelFilters,
       getDefaultMetricFilters,

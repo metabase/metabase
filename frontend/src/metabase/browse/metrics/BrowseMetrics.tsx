@@ -37,7 +37,7 @@ import type { MetricFilterSettings, MetricResult } from "./types";
 import { useFetchMetrics } from "./use-fetch-metrics";
 
 const {
-  contentVerificationEnabled,
+  getIsContentVerificationEnabled,
   MetricFilterControls,
   getDefaultMetricFilters,
 } = PLUGIN_CONTENT_VERIFICATION;
@@ -198,6 +198,9 @@ function useMetricFilterSettings() {
 }
 
 function useHasVerifiedMetrics() {
+  const contentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
   const result = useFetchMetrics(
     contentVerificationEnabled
       ? {

@@ -16,6 +16,7 @@ export {
 } from "./api";
 export {
   getCustomIllustrationUrl,
+  getIsRemoteSyncEnabled,
   getSetting,
   getSettings,
   getSettingsLoading,

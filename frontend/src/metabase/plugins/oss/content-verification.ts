@@ -1,5 +1,4 @@
 import type { State } from "metabase/redux/store";
-import type { CollectionEssentials } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
@@ -14,11 +13,7 @@ export type MetricFilterSettings = {
 };
 
 const getDefaultPluginContentVerification = () => ({
-  contentVerificationEnabled: false,
-  sortCollectionsByVerification: (
-    _a: CollectionEssentials,
-    _b: CollectionEssentials,
-  ) => 0,
+  getIsContentVerificationEnabled: (_state: State): boolean => false,
 
   ModelFilterControls: (_props: ModelFilterControlsProps) => null,
   getDefaultModelFilters: (_state: State): ModelFilterSettings => ({

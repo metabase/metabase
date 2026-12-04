@@ -1,4 +1,4 @@
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_MODERATION, type RemoteSyncOpts } from "metabase/plugins";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { EntityModerationIcon } from "./components/EntityModerationIcon";
@@ -9,11 +9,7 @@ import {
 } from "./components/ModerationReviewText";
 import { ModerationStatusIcon } from "./components/ModerationStatusIcon";
 import { useCardMenuItems, useDashboardMenuItems } from "./hooks/useMenuItems";
-import {
-  getModerationTimelineEvents,
-  getQuestionIcon,
-  getStatusIcon,
-} from "./service";
+import { getModerationTimelineEvents, getStatusIcon } from "./service";
 
 /**
  * Initialize moderation plugin features that depend on hasPremiumFeature.
@@ -21,13 +17,12 @@ import {
 export function initializePlugin() {
   if (hasPremiumFeature("content_verification")) {
     Object.assign(PLUGIN_MODERATION, {
-      isEnabled: () => true,
       EntityModerationIcon,
       ModerationReviewTextForQuestion,
       ModerationReviewTextForDashboard,
       ModerationStatusIcon,
-      getStatusIcon,
-      getQuestionIcon,
+      getStatusIcon: (status: string | undefined, opts: RemoteSyncOpts) =>
+        opts.isRemoteSyncEnabled ? undefined : getStatusIcon(status),
       getModerationTimelineEvents,
       useCardMenuItems,
       useDashboardMenuItems,

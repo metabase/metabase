@@ -4,6 +4,7 @@ import { PLUGIN_ENTITY_ICON } from "metabase/hooks/plugins";
 import {
   PLUGIN_COLLECTIONS,
   PLUGIN_COLLECTION_COMPONENTS,
+  type RemoteSyncOpts,
 } from "metabase/plugins";
 import { Icon, Menu } from "metabase/ui";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
@@ -40,20 +41,20 @@ export function initializePlugin() {
 
   if (hasPremiumFeature("official_collections")) {
     PLUGIN_COLLECTIONS.isRegularCollection = isRegularCollection;
-    PLUGIN_COLLECTIONS.REGULAR_COLLECTION = REGULAR_COLLECTION;
     PLUGIN_COLLECTIONS.AUTHORITY_LEVEL = AUTHORITY_LEVELS;
     PLUGIN_ENTITY_ICON.useGetIcon = useGetIcon;
 
     PLUGIN_COLLECTIONS.getAuthorityLevelMenuItems = (
       collection: Collection,
       onUpdate: (collection: Collection, values: Partial<Collection>) => void,
+      opts: RemoteSyncOpts,
     ) => {
       // Shared tenant collections cannot be marked as official
-      if (isTenantCollection(collection)) {
+      if (opts.isRemoteSyncEnabled || isTenantCollection(collection)) {
         return [];
       }
 
-      if (isRegularCollection(collection)) {
+      if (isRegularCollection(collection, opts)) {
         return [
           <Menu.Item
             key="collection-make-official"

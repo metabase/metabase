@@ -5,6 +5,7 @@ import { getCollection } from "metabase/common/collections/utils";
 import {
   PLUGIN_COLLECTIONS,
   PLUGIN_COLLECTION_COMPONENTS,
+  type RemoteSyncOpts,
 } from "metabase/plugins";
 import { Box, Icon } from "metabase/ui";
 import {
@@ -19,10 +20,13 @@ export type InfoTextData = {
   label?: string | null;
 };
 
-export const getInfoText = (result: SearchResult): InfoTextData => {
+export const getInfoText = (
+  result: SearchResult,
+  opts: RemoteSyncOpts,
+): InfoTextData => {
   switch (result.model) {
     case "collection":
-      return getCollectionInfoText(result);
+      return getCollectionInfoText(result, opts);
     case "database":
       return getDatabaseInfoText();
     case "data-app":
@@ -64,18 +68,21 @@ const getDatabaseInfoText = (): InfoTextData => {
     label: t`Database`,
   };
 };
-const getCollectionInfoText = (result: SearchResult): InfoTextData => {
+const getCollectionInfoText = (
+  result: SearchResult,
+  opts: RemoteSyncOpts,
+): InfoTextData => {
   const collection = getCollection(result) ?? {};
 
   if (
-    PLUGIN_COLLECTIONS.isRegularCollection(collection) ||
+    PLUGIN_COLLECTIONS.isRegularCollection(collection, opts) ||
     !("authority_level" in collection && collection.authority_level)
   ) {
     return {
       label: t`Collection`,
     };
   }
-  const type = PLUGIN_COLLECTIONS.getCollectionType(collection);
+  const type = PLUGIN_COLLECTIONS.getCollectionType(collection, opts);
   return {
     label: `${type.name} ${t`Collection`}`,
   };

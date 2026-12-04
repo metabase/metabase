@@ -129,6 +129,7 @@ export {
 } from "./oss/permissions";
 export {
   PLUGIN_REMOTE_SYNC,
+  type RemoteSyncOpts,
   type RemoteSyncSettingsModalProps,
   type RemoteSyncSetupMenuItemProps,
   type RemoteSyncWorktreesNavItemProps,
