@@ -9,6 +9,7 @@
    [honey.sql :as sql]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.workspaces.provisioning :as ws.provisioning]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -1286,6 +1287,49 @@
         (is (= ["SELECT 1 AS id INTO [t] UNION ALL SELECT 2 AS id" nil]
                (driver/compile-transform :sqlserver {:query        {:query "SELECT 1 AS id UNION ALL SELECT 2 AS id"}
                                                      :output-table "t"})))))))
+
+(deftest ^:parallel compile-transform-multi-part-table-name-test
+  ;; Compiles text only; needs no SQL Server.
+  (testing "a derived table takes one alias, so a multi-part table name is aliased by its table part alone"
+    (testing "control: an explicit alias on a four-part name is kept"
+      (is (= ["SELECT o.id INTO [out_t] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS o" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT o.id FROM [srv].[erp].[dbo].[orders] AS o"}
+                                                   :output-table "out_t"}))))
+    (testing "control: a bracketed reserved word keeps its brackets"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [order] UNION ALL SELECT * FROM [order] WHERE 1 = 0) AS [order]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [order]"}
+                                                   :output-table "out_t"}))))
+    (testing "a four-part linked-server name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [srv].[erp].[dbo].[orders] UNION ALL SELECT * FROM [srv].[erp].[dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [srv].[erp].[dbo].[orders]"}
+                                                   :output-table "out_t"}))))
+    (testing "a three-part name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [erp].[dbo].[orders] UNION ALL SELECT * FROM [erp].[dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [erp].[dbo].[orders]"}
+                                                   :output-table "out_t"}))))
+    (testing "a two-part name"
+      (is (= ["SELECT * INTO [out_t] FROM (SELECT * FROM [dbo].[orders] UNION ALL SELECT * FROM [dbo].[orders] WHERE 1 = 0) AS [orders]" nil]
+             (driver/compile-transform :sqlserver {:query        {:query "SELECT * FROM [dbo].[orders]"}
+                                                   :output-table "out_t"}))))))
+
+(deftest sql-server-expectation-with-leading-semicolon-materializes-test
+  ;; Compiles text only; needs no SQL Server. The run swaps the tables of an expectation's SQL, then the driver
+  ;; compiles that SQL into the `SELECT ... INTO` that materializes it.
+  (let [replacements {{:schema "dbo" :table "orders"} {:db nil :schema nil :table "#mb_orders"}}
+        materialize  (fn [sql]
+                       (let [swapped (data-testing.compile/replace-tables :sqlserver sql replacements)]
+                         (try
+                           (driver/compile-create-temp-table :sqlserver {:table "#mb_expected"
+                                                                         :query {:query swapped :params []}})
+                           (catch Exception e
+                             (ex-message e)))))
+        cte          "WITH cte AS (SELECT id FROM dbo.orders) SELECT id FROM cte"]
+    (testing "control: the CTE expectation without a leading semicolon is materialized"
+      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
+             (materialize cte))))
+    (testing "a leading semicolon, which SQL Server accepts, is materialized the same way"
+      (is (= ["WITH cte AS (SELECT id AS id FROM [#mb_orders] AS orders) SELECT id INTO [#mb_expected] FROM cte" []]
+             (materialize (str ";" cte)))))))
 
 (deftest ^:parallel compile-transform-test
   (mt/test-driver :sqlserver
