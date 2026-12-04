@@ -10,6 +10,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -53,7 +54,11 @@
   whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that
   the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or
   retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a
-  declared name that differs from the table's only in case does not match it."
+  declared name that differs from the table's only in case does not match it.
+
+  A test is refused when the transform's SQL, or the SQL of an input or of an expectation, is or holds a statement
+  that the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such
+  a statement names."
   [_route-params
    _query-params
    {:keys [transform_id] :as body} :- ::create-request]
@@ -90,19 +95,23 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a transform test. Needs read access to the test and its transform, and native query access to the transform's
-  source database: a test's inputs and expectations are SQL run on that database.
+  source database, with no connection impersonation there: a test's inputs and expectations are SQL run on that
+  database.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation
   reports what it found — including one that could not be evaluated, which comes back as that
   expectation's own `:error` rather than discarding the answers of the others.
 
-  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was, as [[refusing]] describes; a missing test (404), missing permission (403)
-  or missing feature (402) carries none."
+  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
+  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
+  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, as
+  [[refusing]] describes, including the 403 for a user whose connection to the database is impersonated; a missing
+  test (404), missing read or run permission (403) or missing feature (402) carries none."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [transform-test (api/read-check :model/TransformTest id)
         transform      (api/read-check :model/Transform (:transform_id transform-test))]
+    (refusing #(data-testing.runner/check-not-impersonated (transforms-base.i/source-db-id transform)))
     (api/check-403 (mi/can-query? (t2/hydrate transform-test :can_query)))
     (refusing #(data-testing.runner/run-test! :transform transform transform-test))))
 
