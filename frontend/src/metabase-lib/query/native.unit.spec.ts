@@ -63,4 +63,59 @@ describe("native query template tags", () => {
 
     expect(retrievedTags[0].required).toBe(false);
   });
+
+  it("should preserve tags and report validation errors for unclosed template tags (metabase#80942)", () => {
+    const expectedError =
+      "Invalid query: found '[[' or '{{' with no matching ']]' or '}}'";
+    const initialSql = "SELECT * FROM orders WHERE state = {{state}}";
+    const templateTags = [
+      {
+        id: "state-id",
+        name: "state",
+        "display-name": "State",
+        type: "text" as const,
+        required: true,
+        default: "CA",
+      },
+    ];
+
+    const initialQuery = Lib.withTemplateTags(
+      Lib.nativeQuery(SAMPLE_DATABASE.id, metadataProvider, initialSql),
+      templateTags,
+    );
+
+    const unclosedTagQuery = Lib.withNativeQuery(
+      initialQuery,
+      "SELECT * FROM orders WHERE state = {{state",
+    );
+    expect(Lib.rawNativeQuery(unclosedTagQuery)).toBe(
+      "SELECT * FROM orders WHERE state = {{state",
+    );
+    expect(Lib.templateTags(unclosedTagQuery)).toEqual(
+      Lib.templateTags(initialQuery),
+    );
+    expect(Lib.validateTemplateTags(unclosedTagQuery)).toEqual([
+      { message: expectedError },
+    ]);
+    expect(Lib.canSave(unclosedTagQuery, "question")).toBe(false);
+    expect(Lib.canRun(unclosedTagQuery, "question")).toBe(false);
+
+    const unclosedOptionalQuery = Lib.withNativeQuery(
+      initialQuery,
+      "SELECT * FROM orders [[WHERE state = {{state}}",
+    );
+    expect(Lib.validateTemplateTags(unclosedOptionalQuery)).toEqual([
+      { message: expectedError },
+    ]);
+    expect(Lib.canSave(unclosedOptionalQuery, "question")).toBe(false);
+    expect(Lib.canRun(unclosedOptionalQuery, "question")).toBe(false);
+
+    const fixedQuery = Lib.withNativeQuery(unclosedTagQuery, initialSql);
+    expect(Lib.validateTemplateTags(fixedQuery)).toEqual([]);
+    expect(Lib.canSave(fixedQuery, "question")).toBe(true);
+    expect(Lib.canRun(fixedQuery, "question")).toBe(true);
+    expect(Lib.templateTags(fixedQuery)).toEqual(
+      Lib.templateTags(initialQuery),
+    );
+  });
 });
