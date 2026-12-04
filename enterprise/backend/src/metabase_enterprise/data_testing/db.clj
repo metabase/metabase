@@ -116,6 +116,22 @@
                                                  [:in :segment_table.db_id database-ids]]}]]
             synced-only?))
 
+(mu/defn untested-measures :- [:sequential ::untested-subject]
+  "The measures of the active Tables of the Databases with `database-ids` that have no MeasureTest, leaving out archived
+  ones; with `synced-only?`, only the ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Measure "measure" false :model/MeasureTest :measure_id
+            [:and
+             [:= :subject.archived false]
+             [:not= :subject.definition "{}"]
+             [:exists ^:allow-subquery {:select [1]
+                                        :from   [[(t2/table-name :model/Table) :measure_table]]
+                                        :where  [:and
+                                                 [:= :measure_table.id :subject.table_id]
+                                                 [:= :measure_table.active true]
+                                                 [:in :measure_table.db_id database-ids]]}]]
+            synced-only?))
+
 (mu/defn databases :- [:sequential [:map
                                     [:id       ::lib.schema.id/database]
                                     [:engine   :keyword]

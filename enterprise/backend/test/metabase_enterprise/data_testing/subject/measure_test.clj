@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.subject.measure-test
-  "The `:measure` subject plan: the database, the compiled SQL and the output names of a measure. H2 only."
+  "The `:measure` subject plan: the database, the compiled SQL and the output names of a measure. Postgres only: data tests refuse H2 until VER-182."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
@@ -36,18 +36,19 @@
 (defn- plan-of
   "The subject plan of the saved Measure `measure-id` for a test with `inputs`."
   [measure-id inputs]
-  (data-testing.subject/subject-plan :measure (t2/select-one :model/Measure :id measure-id) inputs))
+  (data-testing.subject/subject-plan :measure (t2/select-one :model/Measure :id measure-id)
+                                     {:inputs inputs :expectations []}))
 
 (deftest measure-plan-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (mt/with-temp [:model/Measure {measure-id :id} {:name       "Revenue"
                                                     :definition (lib/aggregate (orders-query) (lib/sum (orders-total)))}]
       (let [plan (plan-of measure-id [])]
         (testing "a measure runs on its table's database"
           (is (= (mt/id) (get-in plan [:database :id]))))
         (testing "its compiled SQL reads its table and aggregates it"
-          (is (= #{{:schema "PUBLIC" :name "ORDERS"}}
-                 (data-testing.compile/referenced-tables :h2 (get-in plan [:compiled :query]))))
+          (is (= #{{:schema "public" :name "orders"}}
+                 (data-testing.compile/referenced-tables :postgres (get-in plan [:compiled :query]))))
           (is (re-find #"^SELECT SUM\(" (get-in plan [:compiled :query]))))
         (testing "expectation SQL names the output with `{{output}}`, and messages name it by the measure's name"
           (is (= "{{output}}" (:output-token plan)))
@@ -55,7 +56,7 @@
           (is (= "Revenue" (:output-label plan))))))))
 
 (deftest measure-output-column-is-result-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (let [query (orders-query)
           total (orders-total)]
       (doseq [[description aggregation] [["a sum, which the query names sum"           (lib/sum total)]
@@ -63,11 +64,11 @@
                                          ["an unnamed custom expression"                (lib/* (lib/sum total) 2)]
                                          ["an aggregation with a name of its own"       (lib/with-expression-name (lib/sum total) "Revenue")]]]
         (mt/with-temp [:model/Measure {measure-id :id} {:name "M" :definition (lib/aggregate query aggregation)}]
-          (testing (str description ": the output's one column is `RESULT`, as H2 reads an unquoted `result`")
-            (is (= ["RESULT"] (selected-columns (plan-of measure-id []))))))))))
+          (testing (str description ": the output's one column is `result`")
+            (is (= ["result"] (selected-columns (plan-of measure-id []))))))))))
 
 (deftest measure-keeps-its-filter-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (let [query (orders-query)
           total (orders-total)]
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "Large orders"
@@ -76,10 +77,10 @@
                                                                       (lib/aggregate (lib/count)))}]
         (let [sql (get-in (plan-of measure-id []) [:compiled :query])]
           (testing "a filter in the measure's definition stays in the compiled SQL"
-            (is (re-find #"\"TOTAL\" > 10" sql) sql)))))))
+            (is (re-find #"\"total\" > 10" sql) sql)))))))
 
 (deftest measure-using-a-measure-plan-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (let [query (orders-query)]
       (mt/with-temp [:model/Measure {inner-id :id} {:name       "Revenue"
                                                     :definition (lib/aggregate query (lib/sum (orders-total)))}]
@@ -90,9 +91,9 @@
           (let [plan (plan-of outer-id [])
                 sql  (get-in plan [:compiled :query])]
             (testing "the inner measure is expanded into the compiled SQL"
-              (is (re-find #"SUM\(\"PUBLIC\"\.\"ORDERS\"\.\"TOTAL\"\) \* 2" sql) sql))
-            (testing "the output's one column is still `RESULT`"
-              (is (= ["RESULT"] (selected-columns plan))))))))))
+              (is (re-find #"SUM\(\"public\"\.\"orders\"\.\"total\"\) \* 2" sql) sql))
+            (testing "the output's one column is still `result`"
+              (is (= ["result"] (selected-columns plan))))))))))
 
 (defn- refusal-type
   "The `:error-type` that `thunk` throws, or nil."
@@ -102,7 +103,7 @@
        (catch ExceptionInfo e (:error-type (ex-data e)))))
 
 (deftest measure-without-one-aggregation-is-refused-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (let [query (orders-query)
           total (orders-total)]
       (testing "control: a definition with one aggregation passes"
@@ -122,7 +123,7 @@
         (is (nil? (refusal-type #(data-testing.subject.measure/check-testable nil))))))))
 
 (deftest measure-whose-definition-cannot-compile-is-refused-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (let [query (orders-query)]
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "Missing field"
                                                       :definition (lib/aggregate query (lib/sum [:field
@@ -139,7 +140,7 @@
             (is (re-find #"^The query under test could not be compiled to SQL: " (str message)) message)))))))
 
 (deftest measure-on-a-database-without-testing-is-refused-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (mt/with-temp [:model/Measure {measure-id :id} {:name       "Revenue"
                                                     :definition (lib/aggregate (orders-query) (lib/count))}]
       (let [supports? driver/database-supports?]

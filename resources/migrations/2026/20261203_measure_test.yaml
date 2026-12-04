@@ -87,6 +87,12 @@ databaseChangeLog:
                   remarks: The remote sync worktree of the row, the default one (1) for the main app
                   constraints:
                     nullable: false
+      rollback:
+        - delete:
+            tableName: revision
+            where: model = 'MeasureTest'
+        - dropTable:
+            tableName: measure_test
 
   - changeSet:
       id: nxbix1

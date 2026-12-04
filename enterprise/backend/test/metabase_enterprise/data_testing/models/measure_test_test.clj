@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.models.measure-test-test
-  "MeasureTest model behavior: JSON columns, the newest run, what deleting a test or its measure does, and permissions."
+  "MeasureTest model behavior: JSON columns, what deleting a test or its measure does, and permissions."
   (:require
    [clojure.test :refer [deftest is testing]]
    [metabase-enterprise.data-testing.db :as data-testing.db]
@@ -57,18 +57,6 @@
                                                  :inputs       []
                                                  :expectations [{:type "empty" :name "no sql"}]})))
     (is (zero? (t2/count (t2/table-name :model/MeasureTest) :measure_id measure-id)))))
-
-(deftest last-run-hydration-finds-only-measure-runs-test
-  (mt/with-temp [:model/Measure     {measure-id :id}                  (data-testing.test-util/from-google-measure)
-                 :model/MeasureTest {test-id :id :as measure-test}    {:measure_id measure-id}
-                 :model/DataTestRun _                                 {:test_type :measure, :test_id test-id}
-                 :model/DataTestRun {measure-run :id}                 {:test_type :measure, :test_id test-id}
-                 :model/DataTestRun _                                 {:test_type :card, :test_id test-id}]
-    (testing "the newest run of the test, not a run of a card test with the same id"
-      (is (= measure-run (-> (t2/hydrate measure-test :last_run) :last_run :id))))
-    (testing "a test with no runs has none"
-      (mt/with-temp [:model/MeasureTest other {:measure_id measure-id}]
-        (is (nil? (:last_run (t2/hydrate other :last_run))))))))
 
 (deftest deleting-a-measure-test-keeps-its-runs-test
   (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
@@ -141,12 +129,12 @@
     (is (= (allowed) (permissions-of-lucky! :blocked :no false))))
   (testing "a user who may read the measure and write native queries: read, run and create"
     (is (= (allowed :read :read-pk :run :create) (permissions-of-lucky! :unrestricted :query-builder-and-native false))))
-  (testing "a user who may read the measure, without native queries: read and run"
-    (is (= (allowed :read :read-pk :run) (permissions-of-lucky! :unrestricted :query-builder false))))
+  (testing "a reader of the measure without native queries: read only"
+    (is (= (allowed :read :read-pk) (permissions-of-lucky! :unrestricted :query-builder false))))
   (testing "a data analyst who may edit the measure and write native queries: everything"
     (is (= (allowed :read :read-pk :run :create :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder-and-native true))))
-  (testing "a data analyst who may edit the measure, without native queries: everything but create"
-    (is (= (allowed :read :read-pk :run :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
+  (testing "a data analyst who may edit the measure, without native queries: everything but run and create"
+    (is (= (allowed :read :read-pk :update :write :write-pk) (permissions-of-lucky! :unrestricted :query-builder true)))))
 
 (deftest moving-a-measure-test-to-a-missing-measure-is-refused-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
@@ -162,7 +150,7 @@
               (testing "a measure that does not exist cannot be the test's new measure"
                 (is (false? (boolean (mi/can-update? (t2/hydrate measure-test :can_write) {:measure_id Integer/MAX_VALUE}))))))))))))
 
-(deftest moving-a-measure-test-needs-native-access-only-for-input-changes-test
+(deftest moving-measure-test-needs-native-queries-on-new-measure-database-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
@@ -189,8 +177,8 @@
                       (is (false? (boolean (mi/can-create? :model/MeasureTest {:measure_id other-id})))))
                     (testing "control: the analyst may rename the test of the first measure"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:name "renamed"})))))
-                    (testing "a test can move to a measure the analyst may run, without native queries on its database"
-                      (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:measure_id other-id})))))
+                    (testing "an analyst without native queries on the other measure's database cannot move the test there"
+                      (is (false? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:measure_id other-id})))))
                     (testing "a test can move away from a measure whose database the analyst has no native queries on"
                       (is (true? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:measure_id writable-id})))))
                     (testing "an input change of a test on that measure needs native queries on its database"
@@ -322,7 +310,7 @@
                          (beyond-own k subject-ks 1)
                          (is (= (beyond-own k subject-ks 2) (beyond-own k subject-ks 6))))))
                    (is (= [true true true true true true] (:values (hydrate :can_write 6))))
-                   (is (= [true true true true true true] (:values (hydrate :can_query 6))))
+                   (is (= [true true true true true false] (:values (hydrate :can_query 6))))
                    (testing "each test gets the answer the per-test check gave"
                      (is (= (mapv #(boolean (some-> (data-testing.db/measure (:measure_id %)) (t2/hydrate :can_write) mi/can-write?)) tests)
                             (:values (hydrate :can_write 6)))))))))))))))

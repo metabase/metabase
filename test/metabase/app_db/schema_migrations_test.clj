@@ -5291,7 +5291,7 @@
           (is (thrown? Exception (t2/select :segment_test))))))))
 
 (deftest measure-test-table-test
-  (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it"
+  (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it with the revisions of its tests"
     (impl/test-migrations ["lmkpae" "rklp5n"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
                                                               :last_name     "Owner"
@@ -5350,11 +5350,22 @@
           (testing "deleting the measure deletes its tests"
             (t2/delete! :measure :id measure-id)
             (is (nil? (t2/select-one :measure_test :id test-id)))))
-        (with-open [conn (.getConnection (mdb/data-source))]
-          (liquibase/with-liquibase [liquibase conn]
-            (rollback/rollback-to-deployment! conn liquibase boundary)))
-        (testing "rollback drops measure_test"
-          (is (thrown? Exception (t2/select :measure_test))))))))
+        (let [revision (fn [model] (t2/insert-returning-pk! :revision {:model     model
+                                                                       :model_id  1
+                                                                       :user_id   user-id
+                                                                       :object    "{}"
+                                                                       :timestamp [:now]}))
+              measure-test-revision (revision "MeasureTest")
+              measure-revision      (revision "Measure")]
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (testing "rollback drops measure_test"
+            (is (thrown? Exception (t2/select :measure_test))))
+          (testing "rollback deletes the revisions of measure tests, so that a test that reuses an id after a re-upgrade shows none of them"
+            (is (not (t2/exists? :revision :id measure-test-revision))))
+          (testing "control: rollback keeps the revisions of other models"
+            (is (t2/exists? :revision :id measure-revision))))))))
 
 (deftest backfill-collection-permission-columns-test
   (impl/test-migrations ["fonded" "fonder"] [migrate!]

@@ -4,7 +4,6 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
-   [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.driver.sql.normalize :as sql.normalize]
    [metabase.lib.core :as lib]
@@ -55,9 +54,10 @@
     (lib/replace-clause definition aggregation (lib/with-expression-name aggregation (output-column driver)))))
 
 (mu/defmethod data-testing.subject/subject-plan :measure :- ::data-testing.subject/subject-plan
-  [_subject-type
+  [subject-type
    {:keys [definition] measure-name :name} :- ::data-testing.subject/measure
-   _inputs                                 :- ::data-testing.schema/inputs]
+   test-definition                         :- ::data-testing.subject/definition]
+  (data-testing.subject/ensure-no-parameters subject-type test-definition)
   (let [database (data-testing.subject/testable-database (lib/database-id definition))]
     (data-testing.subject/query-output-plan
      database

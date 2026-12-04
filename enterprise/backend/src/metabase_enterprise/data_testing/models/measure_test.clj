@@ -2,19 +2,16 @@
   "`:model/MeasureTest`: a saved test of one measure."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
-   [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
-   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.subject.measure :as data-testing.subject.measure]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
@@ -42,54 +39,6 @@
    :inputs       (data-testing.util/json-column ::data-testing.schema/inputs)
    :expectations (data-testing.util/json-column ::data-testing.schema/expectations)})
 
-(methodical/defmethod t2/batched-hydrate [:model/MeasureTest :last_run]
-  "Add the newest run, or nil, to each measure test."
-  [_model _k measure-tests]
-  (data-testing.models/with-last-runs :measure measure-tests))
-
-;;; ------------------------------------------------- Permissions --------------------------------------------------
-
-(methodical/defmethod t2/batched-hydrate [:model/MeasureTest :can_read]
-  "Add whether the current user can read the measure of each measure test, loading the measures at once."
-  [_model k measure-tests]
-  (data-testing.models/with-readable-subjects k measure-tests :measure_id
-    (data-testing.db/measures-by-ids (into [] (comp (keep :measure_id) (distinct)) measure-tests))))
-
-(defn- measure-database-id
-  "The id of the Database of the query of `measure`."
-  [measure]
-  (data-testing.models/query-database-id (:definition measure)))
-
-(methodical/defmethod t2/batched-hydrate [:model/MeasureTest :can_write]
-  "Add whether the current user may edit each measure test: they may edit its measure, loading the measures at once."
-  [_model k measure-tests]
-  (vec (data-testing.models/assoc-subject-answers
-        measure-tests k
-        {:subject-key   :measure_id
-         :subjects      (data-testing.db/measures-by-ids
-                         (into [] (comp (remove nil?) (keep :measure_id) (distinct)) measure-tests))
-         :subject-k     :can_write
-         :subject-check mi/can-write?})))
-
-(methodical/defmethod t2/batched-hydrate [:model/MeasureTest :can_query]
-  "Add whether the current user may run each measure test: they read it, and the measure's `:can_query` is true."
-  [_model k measure-tests]
-  (vec (data-testing.models/assoc-can-query
-        measure-tests k :measure_id
-        (data-testing.db/measures-by-ids (into [] (comp (remove nil?) (keep :measure_id) (distinct)) measure-tests)))))
-
-(defmethod mi/can-create? :model/MeasureTest
-  [_model instance]
-  (data-testing.models/can-create-test? (some-> (:measure_id instance) data-testing.db/measure) measure-database-id))
-
-(defmethod mi/can-update? :model/MeasureTest
-  [instance changes]
-  (data-testing.models/can-update-test? instance changes
-                                        {:subject-key  :measure_id
-                                         :load-subject data-testing.db/measure
-                                         :db-id        measure-database-id
-                                         :writable?    (mi/can-write? instance)}))
-
 ;;; -------------------------------------------------- Validation --------------------------------------------------
 
 (mu/defn testable-measure :- [:maybe :map]
@@ -106,26 +55,13 @@
    definition :- ::data-testing.runner/definition]
   (data-testing.runner/validate-test :measure (testable-measure measure-id) definition))
 
-(mu/defn check-edit :- :nil
-  "Throws the typed refusal of an edit that sets the keys `edited-keys` of a measure test and leaves it as `edited`. An
-  edit that sets the measure, inputs, expectations or `now` is refused when a new test like `edited` would be. Any
-  other edit is refused when the measure is archived."
-  [edited      :- [:map [:measure_id ::lib.schema.id/measure]]
-   edited-keys :- [:sequential :keyword]]
-  (if (data-testing.models/validates-edit? :measure_id edited-keys)
-    (validate-test (:measure_id edited) (data-testing.runner/test-definition edited))
-    (let [measure (data-testing.db/measure (:measure_id edited))]
-      ;; A new test of an archived measure with no query is refused for having no query; so is this edit.
-      (when (:archived measure)
-        (data-testing.subject.measure/check-testable measure))
-      (data-testing.subject/check-not-archived :measure measure))))
-
 (defmethod data-testing.test-type/spec :measure [_test-type]
   {:model      :model/MeasureTest
    :run-topics {:start   :event/measure-test-run-start
                 :timeout :event/measure-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal.
-   :subject    #(testable-measure (:measure_id %))})
+   :subject    #(testable-measure (:measure_id %))
+   :untested   data-testing.db/untested-measures})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
@@ -165,16 +101,22 @@
   [id _user-id snapshot]
   (update-measure-tests! [(assoc snapshot :id id)] {:writer :revert}))
 
-(defn- check-revert
-  "Returns `snapshot`, after refusing it as an edit to the same state would be refused."
-  [id _user-id snapshot]
-  (data-testing.models/check-revert-available)
-  (data-testing.errors/refusing
-   "measure-test"
-   #(check-edit snapshot (data-testing.models/reverted-keys (data-testing.db/measure-test id) snapshot)))
-  snapshot)
-
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
+
+(defn measure-database-id
+  "The id of the Database of the query of `measure`."
+  [measure]
+  (data-testing.models/query-database-id (:definition measure)))
+
+(defmethod data-testing.models/saved-test-spec :model/MeasureTest [_model]
+  {:test-type         :measure
+   :subject-key       :measure_id
+   :subject           data-testing.db/measure
+   :subjects          data-testing.db/measures-by-ids
+   :database-id       measure-database-id
+   :validate-test     validate-test
+   :check-testable    data-testing.subject.measure/check-testable
+   :refuses-archived? true})
 
 (defmethod app-db-copy/spec :model/MeasureTest [_model]
   {:skip? false})
@@ -201,7 +143,7 @@
    :skip          [:creator_id :entity_id]
    :schema        ::data-testing.schema/measure-test.revision
    :authorize     :snapshot
-   :before-revert check-revert
+   :before-revert #(data-testing.models/check-revert :model/MeasureTest %1 %2 %3)
    :revert!       revert-measure-test!})
 
 (defmethod audit/spec :model/MeasureTest [_model]

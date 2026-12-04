@@ -3,9 +3,11 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -70,10 +72,16 @@
   sensitive or retired. A test that passes the check can still fail when it runs. On a database that keeps the case
   of column names, a declared name that differs from the table's name for the column only in case does not match it.
 
+  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps
+  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.
+
   A test of an archived measure is refused.
 
-  A test of a measure whose definition is empty, cannot be read, names no table, names a table that no longer exists,
-  or has other than one aggregation is refused as one whose query cannot be compiled."
+  A test of a measure whose definition is empty or cannot be read returns 403 for every user, admins included: such a
+  definition names no database to check native query access on. A test of a measure on a table of the audit database
+  returns 403 for every user, admins included: no one has native query access to the audit database. A test of a
+  measure whose definition names no table, names a table that no longer exists, or has other than one aggregation is
+  refused as one whose query cannot be compiled."
   [_route-params
    _query-params
    {:keys [measure_id] :as body} :- ::create-request]
@@ -90,7 +98,7 @@
    body :- ::update-request]
   (let [measure-test (api/read-check :model/MeasureTest id)]
     (api/update-check measure-test body)
-    (refusing #(data-testing.models.measure-test/check-edit (merge measure-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/MeasureTest (merge measure-test body) (vec (keys body))))
     (when (seq body)
       (data-testing.models.measure-test/update-measure-tests! [(assoc body :id id)])))
   (data-testing.db/measure-test id))
@@ -105,21 +113,29 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query
-  access to the measure's database. These are checked before any refusal of the test.
+  access to the database of that definition, with no connection impersonation there. These are checked before any
+  refusal of the test. A definition that is empty or cannot be read names no database, so a run of a test of it
+  returns 403 for every user, admins included. A run of a test of a measure on a table of the audit database returns
+  403 for every user, admins included: no one has native query access to the audit database.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
-  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
-  carries none.
+  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
+  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
+  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
+  including the 403 for a user whose connection to the database is impersonated; a missing test (404), missing read
+  or run permission (403) or missing feature (402) carries none.
 
-  A run of a test whose measure is archived is refused. A run of a test of a measure whose definition is empty,
-  cannot be read, names no table, names a table that no longer exists, or has other than one aggregation is refused
-  as one whose query cannot be compiled."
+  A run of a test whose measure is archived is refused. A run of a test of a measure whose definition names no table,
+  names a table that no longer exists, or has other than one aggregation is refused as one whose query cannot be
+  compiled."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [measure-test (api/read-check :model/MeasureTest id)]
+    (refusing #(data-testing.subject/check-not-impersonated
+                (data-testing.models.measure-test/measure-database-id
+                 (some-> (:measure_id measure-test) data-testing.db/measure))))
     (api/check-403 (mi/can-query? (t2/hydrate measure-test :can_query)))
     (refusing #(data-testing.runner/run-test! :measure
                                               (data-testing.models.measure-test/testable-measure

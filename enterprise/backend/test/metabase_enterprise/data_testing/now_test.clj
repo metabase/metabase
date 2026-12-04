@@ -158,7 +158,7 @@
     (outcome! :measure (t2/select-one :model/Measure :id measure-id) :model/MeasureTest test-id)))
 
 (deftest measure-reads-the-pinned-clock-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :transforms/testing)
+  (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (let [mp         (mt/metadata-provider)
           [int-type] (data-testing.test-util/cast-types)
           definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
