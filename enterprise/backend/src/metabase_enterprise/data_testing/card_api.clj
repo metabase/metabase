@@ -123,8 +123,9 @@
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
   Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
-  carries none.
+  `:error-code` naming which refusal it was. One of them is a 403: `card-test.unreadable-fixture`, for an input that
+  names a test fixture when the user may not read test fixtures. A missing test (404), any other missing permission
+  (403) or a missing feature (402) carries no `:error-code`.
 
   A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every
   user, admins included: native query access is checked on the database of the card's query, and there is none. A run of
