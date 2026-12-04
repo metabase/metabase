@@ -6,6 +6,7 @@ import type { JSX } from "react";
 import React from "react";
 
 import { METABASE_INSTANCE_URL } from "e2e/support/helpers";
+import { deleteConflictingCljsGlobals } from "metabase/embedding-sdk/test/delete-conflicting-cljs-globals";
 import type { DeepPartial } from "metabase/embedding-sdk/types/utils";
 
 export const DEFAULT_SDK_AUTH_PROVIDER_CONFIG = {
@@ -75,4 +76,17 @@ export function mountSdkContent(
 
 export function getSdkBundleScriptElement(): HTMLScriptElement | null {
   return document.querySelector('[data-embedding-sdk-bundle="true"]');
+}
+
+/** Removes the SDK bundle from the page, so the next test loads it again from scratch */
+export function sdkBundleCleanup() {
+  getSdkBundleScriptElement()?.remove();
+  Reflect.deleteProperty(window, "METABASE_EMBEDDING_SDK_BUNDLE");
+  Reflect.deleteProperty(window, "METABASE_PROVIDER_PROPS_STORE");
+  Reflect.deleteProperty(window, "METABASE_EMBEDDING_SDK_AUTH_STATE");
+  // Clean up webpack chunk registries so stale runtimes from a previous test
+  // don't interfere with chunks loaded by the next test.
+  Reflect.deleteProperty(window, "webpackChunkembedding_sdk_bundle");
+  Reflect.deleteProperty(window, "webpackChunkembedding_sdk_legacy");
+  deleteConflictingCljsGlobals();
 }

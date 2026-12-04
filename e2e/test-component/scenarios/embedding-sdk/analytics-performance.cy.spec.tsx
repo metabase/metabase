@@ -2,7 +2,10 @@ import { StaticQuestion } from "@metabase/embedding-sdk-react";
 
 import { ORDERS_QUESTION_ID } from "e2e/support/cypress_sample_instance_data";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
-import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing";
+import {
+  mountSdkContent,
+  sdkBundleCleanup,
+} from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   mockAuthProviderAndJwtSignIn,
   signInAsAdminAndEnableEmbeddingSdk,
@@ -15,6 +18,8 @@ const isString = (value: unknown) => typeof value === "string";
 
 describe("scenarios > embedding-sdk > analytics > performance", () => {
   beforeEach(() => {
+    // Each test loads the SDK bundle again, because the bundle sends the event only once per page
+    sdkBundleCleanup();
     signInAsAdminAndEnableEmbeddingSdk();
     H.enableTracking();
     cy.signOut();
