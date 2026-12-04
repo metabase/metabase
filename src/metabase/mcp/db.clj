@@ -28,6 +28,8 @@
   "The `model` rows whose primary keys are in `ids`. `ids` is expected non-empty — an empty `:in` is a SQL
   error rather than an empty result, so callers guard it."
   [model :- :keyword
+   ;; TODO (loose schema): accepts string and nil ids. They bind as parameters, so this is a type gap rather than
+   ;; an injection gap; tighten it to positive ints once the document smart-link caller parses its ids.
    ids   :- [:or [:set [:maybe [:or :int :string]]] [:sequential [:maybe [:or :int :string]]]]]
   (mdb/select-batched #(t2/select model :id [:in %]) ids))
 
@@ -36,6 +38,8 @@
 
   Takes an assembled clause rather than the values behind it: the clause encodes which users the caller is
   allowed to resolve at all, which is a permission decision and belongs with the permission check."
+  ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+  ;; Tighten it before prod argument checks are relied on to block injection.
   [where :- [:fn vector?]]
   (t2/select :model/User {:where where}))
 
@@ -77,6 +81,8 @@
   as [[select-users-where]]: which databases an agent may reach at all is a permission decision and
   belongs with the permission check."
   [database-id     :- :int
+   ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+   ;; Tighten it before prod argument checks are relied on to block injection.
    browsable-where :- [:fn vector?]]
   (t2/select-one :model/Database :id database-id {:where browsable-where}))
 
@@ -84,6 +90,8 @@
   "The `columns` of the Databases matching the HoneySQL `browsable-where` clause, in name order. Naming the
   columns keeps the `details`/`settings` blobs from being decrypted on every row."
   [columns         :- [:sequential :keyword]
+   ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+   ;; Tighten it before prod argument checks are relied on to block injection.
    browsable-where :- [:fn vector?]]
   (t2/select (into [:model/Database] columns)
              {:where    browsable-where
@@ -93,6 +101,8 @@
   "The subset of `database-ids` matching the HoneySQL `browsable-where` clause, as a set. `database-ids` is
   expected non-empty — an empty `:in` is a SQL error rather than an empty result, so callers guard it."
   [database-ids    :- [:or [:set ::lib.schema.id/database] [:sequential ::lib.schema.id/database]]
+   ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+   ;; Tighten it before prod argument checks are relied on to block injection.
    browsable-where :- [:fn vector?]]
   (mdb/select-batched-set #(t2/select-pks-set :model/Database {:where [:and [:in :id %] browsable-where]})
                           database-ids))
@@ -259,6 +269,8 @@
 
 (mu/defn group-permission-exists? :- :boolean
   "Whether some McpGroupPermission matches `where`, a HoneySQL condition such as `[:in :group_id ids]`."
+  ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+  ;; Tighten it before prod argument checks are relied on to block injection.
   [where :- [:fn vector?]]
   (t2/exists? :model/McpGroupPermission {:where where}))
 

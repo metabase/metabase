@@ -24,6 +24,8 @@
 
 ;;; ---------------------------------------------------- Queries -----------------------------------------------------
 
+;; TODO (loose schema): any map or vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+;; Tighten it before prod argument checks are relied on to block injection.
 (def ^:private SqlArgsOrHoneySql
   "What [[mdb.query/compile]] compiles: a SQL string, a `[sql & args]` vector, or a Honey SQL map."
   [:or
@@ -35,6 +37,8 @@
   "next.jdbc options merged into Toucan's JDBC options for one query."
   [:maybe [:map-of :keyword [:or :boolean :int :string ifn?]]])
 
+;; TODO (loose schema): any element passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+;; Tighten it before prod argument checks are relied on to block injection.
 (def ^:private Seqable
   "Anything `partition-all` and `sequence` take: a collection, an eduction, or nil."
   [:fn {:error/message "a seqable collection or nil"} seqable?])

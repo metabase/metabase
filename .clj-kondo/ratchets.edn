@@ -26,6 +26,7 @@
                                 :duplicate-require                                         1
                                 :main-without-gen-class                                    1
                                 :metabase/change-log-raw-write                             8
+                                :metabase/db-public-fn-uses-mu-defn                        1
                                 :metabase/discourage-dynamic-vars                          280
                                 :metabase/discourage-wall-clock-arithmetic                 2
                                 :metabase/modules                                          15
