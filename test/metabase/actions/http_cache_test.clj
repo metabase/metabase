@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [metabase.actions-rest.test-util
     :refer [do-with-http-action! execute! json-response thrown with-upstream-budget]]
+   [metabase.actions.audit :as actions.audit]
    [metabase.actions.core :as actions]
    [metabase.actions.http :as actions.http]
    [metabase.actions.http-cache :as http-cache]
@@ -12,10 +13,10 @@
    [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]
    [metabase.http-request.core :as http-request]
-   [metabase.lib-be.core :as lib-be]
    [metabase.server.middleware.security :as mw.security]
    [metabase.test :as mt]
    [metabase.test.util.thread-local :as tu.thread-local]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2])
   (:import
@@ -164,7 +165,7 @@
 (defn- sign-identity
   "A JWT like the one the EE signer makes from `identity-request`, with a new `jti`, `iat` and `exp` on each call."
   [{:keys [user app action]}]
-  (let [now (quot (System/currentTimeMillis) 1000)]
+  (let [now (u/now-epoch-seconds)]
     (jwt/sign {:sub    (str (:id user))
                :email  (:email user)
                :groups (:groups user)
@@ -363,7 +364,7 @@
       (do-with-http-action!
        action handler
        (fn [action requests]
-         (let [query-hash (lib-be/query-hash {:type :internal :action :http-action/execute :action-id (:id action)})
+         (let [query-hash (#'actions.audit/template-hash {:type :internal :action :http-action/execute :action-id (:id action)})
                new-query? (not (t2/exists? :model/Query :query_hash query-hash))]
            (try
              (f action requests)
@@ -373,8 +374,8 @@
 
 (defn- concurrently!
   "Run `call` twice at once, and return both answers once the upstream, which waits on `release`, has the request and
-  the other call waits on it, both calls having been charged the upstream budget, which `charged` records. The calls
-  run on two other threads, under [[do-with-committed-http-action!]]."
+  the other call waits on it, both calls having been charged the upstream budget, which `charged` records. Its callers
+  wrap it in [[do-with-committed-http-action!]], since the calls run on two other threads."
   [call release charged]
   (let [results (mapv (fn [_] (future (call))) (range 2))]
     (await-parked! charged 2)
@@ -565,7 +566,7 @@
     (do-with-http-action!
      (read-deal) (fn [request] (Thread/sleep 200) (slow request))
      (fn [action _requests]
-       (let [query-hash   (lib-be/query-hash {:type :internal :action :http-action/execute :action-id (:id action)})
+       (let [query-hash   (#'actions.audit/template-hash {:type :internal :action :http-action/execute :action-id (:id action)})
              average      #(t2/select-one-fn :average_execution_time :model/Query :query_hash query-hash)
              query-caches (t2/count :model/QueryCache)
              since        (mt/latest-query-execution-id)]
@@ -591,7 +592,7 @@
   "Call `f` with a new store of at most `max-bytes`, the one every lookup uses meanwhile."
   [max-bytes f]
   (let [store (http-cache/new-store {:max-bytes max-bytes})]
-    (mc/binding (http-cache/store-handle) store #(f store))))
+    (mc/with-bindings* {(http-cache/store-handle) store} f store)))
 
 (defn- stored? [^Cache store k]
   (some? (.getIfPresent store k)))

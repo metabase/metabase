@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-request.response :as response]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [ring.util.time :as ring.time])
   (:import
@@ -61,7 +62,7 @@
 (defn- http-date
   "The HTTP date `seconds` from now."
   [seconds]
-  (ring.time/format-date (Date. (long (+ (System/currentTimeMillis) (* 1000 seconds))))))
+  (ring.time/format-date (Date. (long (u/wallclock-ms-in (* 1000 seconds))))))
 
 (deftest ^:parallel retry-after-test
   (let [retry-after #(:retry-after (failure {} (resp %1 {} :headers {"Retry-After" %2}) []))]

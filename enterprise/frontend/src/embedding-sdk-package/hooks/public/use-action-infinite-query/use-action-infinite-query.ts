@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLatest } from "react-use";
 
 import type {
   HttpActionReadSnapshot,
@@ -65,6 +66,13 @@ function checkCached(definition: HttpActionDefinition, hookName: ReadHookName) {
 
 const getPageKey = (entityId: string, params: object) =>
   stableStringifyQuery([entityId, params]);
+
+const isSamePages = (entityId: string, pages: object[], otherPages: object[]) =>
+  pages.length === otherPages.length &&
+  pages.every(
+    (params, index) =>
+      getPageKey(entityId, params) === getPageKey(entityId, otherPages[index]),
+  );
 
 const NO_PAGES: HttpActionReadSnapshot[] = [];
 
@@ -268,7 +276,30 @@ export function useHttpActionPages<
   };
   const nextParams = getNextPageParams();
 
+  // What the callbacks read, as of the last render, so that they stay the same
+  // functions while an app passes `getNextParams` inline, as most do.
+  const latest = useLatest({
+    getNextParams,
+    isReady,
+    list,
+    nextParams,
+    pages,
+    reader,
+    refetching,
+    snapshots,
+    startRead,
+  });
+
   const fetchNextPage = useCallback(async () => {
+    const {
+      isReady,
+      list,
+      nextParams,
+      pages,
+      refetching,
+      snapshots,
+      startRead,
+    } = latest.current;
     if (!isReady || refetching !== null || nextParams === null) {
       return;
     }
@@ -296,19 +327,12 @@ export function useHttpActionPages<
     }
 
     await read.promise;
-  }, [
-    holdRead,
-    isReady,
-    list,
-    nextParams,
-    pages.length,
-    refetching,
-    snapshots,
-    startRead,
-  ]);
+  }, [holdRead, latest]);
 
   const refetch = useCallback(
     async ({ fresh }: RefetchActionQueryOptions = {}) => {
+      const { getNextParams, isReady, list, reader, startRead } =
+        latest.current;
       if (!isReady || reader === null) {
         return;
       }
@@ -362,8 +386,11 @@ export function useHttpActionPages<
             reads.delete(pageKey);
           }
         });
+        // The same list when it read the same pages, so that the pages'
+        // selector and the effect that holds their reads don't start again.
         setList((current) =>
-          current.key === list.key
+          current.key === list.key &&
+          !isSamePages(list.definition.entityId, current.pageParams, readParams)
             ? { ...current, pageParams: readParams }
             : current,
         );
@@ -372,7 +399,7 @@ export function useHttpActionPages<
         setRefetching((current) => (current === refetchId ? null : current));
       }
     },
-    [getNextParams, isReady, list, reader, startRead],
+    [latest],
   );
 
   const pageError = snapshots.find(({ error }) => error !== undefined)?.error;
