@@ -130,7 +130,7 @@
     (when (premium-features/log-enabled?)
       (doseq [view (u/one-or-many view-or-views)]
         (grouper/submit! @record-view-queue (-> view
-                                                ;; an admin is never a tenant user
+                                                ;; an admin should have no tenant, so a preview's row carries none
                                                 (cond-> api/*previewing-admin-id*
                                                   (assoc :user_id   api/*previewing-admin-id*
                                                          :tenant_id nil))
