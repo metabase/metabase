@@ -410,11 +410,13 @@ You can also set up a dashboard question to [update a filter on click](./interac
 
 ### Collapse filters to one row
 
-If a dashboard's filters don't fit on one row, a **chevron** icon appears next to them. To hide the filters that don't fit, click the **chevron** icon (its tooltip says **Show fewer filters**). When you collapse the filters, Metabase keeps filters that have a value on the row first.
+If a dashboard's filters don't fit on one row, a **chevron** icon appears next to them. To hide the filters that don't fit, click the **chevron** icon (its tooltip says **Show fewer filters**). Filters that have a value get space on the row before filters that don't. If a filter with a value still doesn't fit, Metabase hides that filter too.
 
 To see the hidden filters again, click the **chevron** icon. The tooltip says how many filters are hidden, like **Show 2 more filters**. If any hidden filters have a value, the tooltip also says how many, like **Show 2 more filters (1 active)**.
 
-You can also collapse filters on [public links](../embedding/public-links.md) and [guest embeds](../embedding/guest-embedding.md) of dashboards. The **chevron** icon doesn't appear while you're editing a dashboard.
+While you're editing a dashboard, Metabase shows all the filters.
+
+You can also collapse filters on [public links](../embedding/public-links.md) and in [embedded dashboards](../embedding/introduction.md).
 
 ## Metabase remembers your last filter values
 
