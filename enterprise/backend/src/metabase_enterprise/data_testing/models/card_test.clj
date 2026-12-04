@@ -55,7 +55,7 @@
   (data-testing.models/with-readable-subjects k card-tests :card_id
     (data-testing.db/cards-by-ids (into [] (comp (keep :card_id) (distinct)) card-tests))))
 
-(defn- card-database-id
+(defn card-database-id
   "The id of the Database of the query of `card`."
   [card]
   (data-testing.models/query-database-id (:dataset_query card)))
