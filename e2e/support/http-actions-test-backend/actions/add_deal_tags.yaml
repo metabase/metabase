@@ -1,0 +1,26 @@
+name: addDealTags
+description: Send a list of tags to the echo endpoint, as a repeated query key and as a JSON array
+entity_id: cjKVq_da8civVM5GaJJaT
+type: http_action
+http_action:
+  parameters:
+    - slug: tags
+      type: list
+      items: { type: string, max_length: 50 }
+      required: true
+  env: [crm_base_url]
+  request:
+    method: POST
+    url: "{{env.crm_base_url}}/echo/deals/42/tags"
+    query:
+      tag: "{{params.tags}}"
+    body:
+      type: json
+      content:
+        tags: "{{params.tags}}"
+  response:
+    result:
+      query: { path: rawQuery, type: string }
+      tags: { path: body.tags, type: json }
+serdes/meta:
+  - model: Action
