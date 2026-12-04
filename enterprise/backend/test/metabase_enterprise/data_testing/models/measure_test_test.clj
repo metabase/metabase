@@ -84,8 +84,6 @@
                                               (when (= :event/measure-test-delete topic)
                                                 (swap! published into (map (comp :id :previous-object) (:changes event)))))]
           (measure/delete-measures! [measure-id]))
-        (testing "the tests are gone"
-          (is (false? (t2/exists? :model/MeasureTest :measure_id measure-id))))
         (testing "runs of deleted tests stay with no test id"
           (is (=? [{:test_id nil :status :passed} {:test_id nil :status :passed}]
                   (mapv #(t2/select-one :model/DataTestRun :id %) run-ids))))

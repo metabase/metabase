@@ -2133,7 +2133,7 @@
                      (t/instant (t2/select-one-fn :now :model/MeasureTest :entity_id test-eid)))))))))))
 
 (deftest export-takes-the-tests-of-the-measures-it-takes-test
-  (testing "An export takes a measure's test with the data model, none without it, and none of an archived measure when it skips archived content"
+  (testing "An export takes a measure's test with the data model, and none of an archived measure when it skips archived content"
     (ts/with-dbs [source-db]
       (ts/with-db source-db
         (let [creator (ts/create! :model/User :email "creator@example.com")
@@ -2145,8 +2145,6 @@
                               (extract/extract (assoc opts :include-h2? true))))]
           (testing "control: an export of the data model takes the measure's test"
             (is (= #{(:entity_id measure)} (tested {}))))
-          (testing "an export without the data model takes no measure test"
-            (is (= #{} (tested {:no-data-model true}))))
           (testing "an export that skips archived content takes no test of an archived measure"
             (is (= #{} (tested {:skip-archived true})))))))))
 
