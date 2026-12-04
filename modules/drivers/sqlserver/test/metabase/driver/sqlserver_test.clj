@@ -233,6 +233,26 @@
                                                                   {:user "cam", :password "toucans", :db "birddb",
                                                                    :host "localhost", :instance "MYINSTANCE"}))))))
 
+(deftest ^:parallel connection-spec-encrypt-test
+  (testing "`encrypt` in additional options is not overridden by the SSL toggle, so `encrypt=strict` reaches the driver"
+    (doseq [ssl                [true false]
+            additional-options ["encrypt=strict;trustServerCertificate=false"
+                                "trustServerCertificate=false;Encrypt=strict"]]
+      (testing (pr-str {:ssl ssl, :additional-options additional-options})
+        (is (=? {:encrypt (symbol "nil #_\"key is not present.\"")
+                 :subname (str "//localhost;" additional-options)}
+                (sql-jdbc.conn/connection-details->spec :sqlserver
+                                                        {:user "cam", :password "toucans", :db "birddb",
+                                                         :host "localhost", :ssl ssl
+                                                         :additional-options additional-options}))))))
+  (testing "the SSL toggle sets `encrypt` when additional options do not"
+    (doseq [ssl [true false]]
+      (is (= ssl
+             (:encrypt (sql-jdbc.conn/connection-details->spec
+                        :sqlserver
+                        {:user "cam", :password "toucans", :db "birddb", :host "localhost", :ssl ssl
+                         :additional-options "columnEncryptionSetting=Enabled;trustServerCertificate=false"})))))))
+
 (deftest ^:parallel connection-spec-sql-auth-mode-test
   (testing "auth-mode 'sql' (explicit or missing) → traditional user/password login, no :authentication key"
     (doseq [details [{:auth-mode "sql", :user "cam", :password "toucans", :db "birddb", :host "localhost"}
