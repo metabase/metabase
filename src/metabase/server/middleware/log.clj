@@ -217,11 +217,15 @@
       (f (fn [] @call-sites)))))
 
 (defn- log-call-sites!
-  "When the request made more than [[call-site-threshold]] app DB statements, log where the ones past it came from."
+  "When the request made more than [[call-site-threshold]] app DB statements, log where the ones past it came from.
+  The request is named by the route template routing matched, such as `/api/embed/card/:token/query`, never by its
+  path, which can hold an embedding or public sharing token."
   [{:keys [request call-count-fn call-sites-fn]}]
   (when-let [call-sites (some-> call-sites-fn (#(%)) not-empty)]
     (log/infof "%s %s made %d app DB statements; top call sites past the first %d: %s"
-               (u/upper-case-en (name (:request-method request))) (:uri request) (call-count-fn) call-site-threshold
+               (u/upper-case-en (name (:request-method request)))
+               (or (some-> (get request api.macros/route-template-carrier-key) deref) "<no route template>")
+               (call-count-fn) call-site-threshold
                (str/join ", " (for [[site n] (take 5 (sort-by val > call-sites))]
                                 (str n " x " site))))))
 

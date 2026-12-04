@@ -181,14 +181,18 @@
                      (fn [_request respond _raise]
                        (dotimes [_ n] (look-up-a-database-id))
                        (respond {:status 200 :body "ok"}))))
-          logged  (fn [n]
+          logged  (fn [n request]
                     (mt/with-log-messages-for-level [messages [metabase.server.middleware.log :info]]
-                      ((handler n) {:request-method :get :uri "/api/database/1"} identity identity)
+                      ((handler n) (merge {:request-method :get} request) identity identity)
                       (filter #(re-find #"top call sites" %) (map :message (messages)))))]
-      (is (=? [#"GET /api/database/1 made 250 app DB statements; top call sites past the first 200: 50 x metabase\.server\.middleware\.log_test\$look_up_a_database_id:\d+.*"]
-              (logged 250)))
+      (is (=? [#"GET /api/embed/card/:token/query made 250 app DB statements; top call sites past the first 200: 50 x metabase\.server\.middleware\.log_test\$look_up_a_database_id:\d+.*"]
+              (logged 250 {:uri                                  "/api/embed/card/secret-token/query"
+                           api.macros/route-template-carrier-key (volatile! "/api/embed/card/:token/query")})))
+      (testing "the path, which can hold a token, is never logged, even when no route template matched"
+        (is (=? [#"GET <no route template> made 250 app DB statements.*"]
+                (logged 250 {:uri "/api/embed/card/secret-token/query"}))))
       (testing "and a request within the threshold logs nothing extra"
-        (is (= [] (logged 50)))))))
+        (is (= [] (logged 50 {:uri "/api/database/1"})))))))
 
 (deftest ^:parallel parse-call-site-threshold-test
   (testing "A value that is not a whole number falls back to the default rather than stopping startup"
