@@ -466,11 +466,17 @@
   remove and a delete each hold it from their read of the workspace's database rows to the write that marks their
   change in those rows, so that of two of them on one workspace the second reads the first one's mark. None holds
   it during warehouse work. A create does not take it: nothing can name a workspace before its create has
-  committed every row."
+  committed every row.
+
+  The lock row is held on its own connection and the lock opens no transaction around `thunk`, on every app DB as on
+  H2: a throw reaches the caller as thrown. In a lock's transaction, a delete's refusal would roll back its marks
+  instead of setting them back, and Toucan2 rebuilds an `ExceptionInfo` that leaves a transaction without its
+  suppressed exceptions, which lose the set-back failures. Call it outside a transaction: inside one, the writes of
+  `thunk` commit with the caller, after the lock is released."
   [workspace-id thunk]
-  (cluster-lock/with-cluster-lock {:lock            (keyword "metabase-enterprise.workspaces.core"
-                                                             (str "workspace-databases-" workspace-id))
-                                   :timeout-seconds workspace-databases-lock-timeout-seconds}
+  (cluster-lock/with-detached-cluster-lock {:lock            (keyword "metabase-enterprise.workspaces.core"
+                                                                      (str "workspace-databases-" workspace-id))
+                                            :timeout-seconds workspace-databases-lock-timeout-seconds}
     (thunk)))
 
 (defn- mark-workspace-databases-deprovisioning!
