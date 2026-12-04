@@ -34,6 +34,7 @@ const GENERAL =
   "(github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY";
 const RELEASE = "vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY";
 const CONTAINERIZE_JAR = `inputs.runner || ${GENERAL}`;
+const CACHE_WARM_JOBS = ["app-db-snapshots", "warm"];
 
 // Every hard-coded `runs-on` label, with the file it lives in.
 const HARD_CODED = [
@@ -50,6 +51,7 @@ const HARD_CODED = [
 
 type Job = {
   "runs-on"?: unknown;
+  strategy?: { matrix?: { include?: { runner?: string }[] } };
   uses?: string;
   with?: Record<string, unknown>;
 };
@@ -79,7 +81,7 @@ const runsOn = (file: string) =>
   jobsOf(file)
     .filter(([, job]) => job["runs-on"] !== undefined)
     .map(([name, job]) => ({
-      where: `${file} / ${name}`,
+      name,
       value: String(job["runs-on"]),
     }));
 
@@ -266,11 +268,14 @@ describe("runner partitions: lint over workflows", () => {
     const bad: string[] = [];
     for (const file of workflowFiles()) {
       const isRelease = RELEASE_FILES.includes(file);
-      for (const { where, value } of runsOn(file)) {
+      for (const { name, value } of runsOn(file)) {
         const expression = unwrap(value);
         const allowed =
           isHardCoded(value) ||
           expression === "vars.SLIM_RUNNER_KEY" ||
+          (file === "cache-warm.yml" &&
+            CACHE_WARM_JOBS.includes(name) &&
+            expression === "matrix.runner") ||
           (file === "e2e-test.yml" && expression === "inputs.runner") ||
           (isRelease
             ? expression === RELEASE
@@ -278,7 +283,7 @@ describe("runner partitions: lint over workflows", () => {
               ? expression === CONTAINERIZE_JAR
               : expression === GENERAL);
         if (!allowed) {
-          bad.push(`${where}: ${value}`);
+          bad.push(`${file} / ${name}: ${value}`);
         }
       }
     }
@@ -320,6 +325,14 @@ describe("runner partitions: lint over workflows", () => {
     );
     expect(found.sort()).toEqual(HARD_CODED);
     expect(found).toHaveLength(9);
+  });
+
+  it.each(CACHE_WARM_JOBS)("warms both runner providers for %s", (name) => {
+    const job = readWorkflow("cache-warm.yml").jobs?.[name];
+    expect(job?.["runs-on"]).toBe("${{ matrix.runner }}");
+    expect(
+      job?.strategy?.matrix?.include?.map(({ runner }) => runner).sort(),
+    ).toEqual(["blacksmith-2vcpu-ubuntu-2604", "ubuntu-latest"]);
   });
 
   it("has every release workflow file", () => {
