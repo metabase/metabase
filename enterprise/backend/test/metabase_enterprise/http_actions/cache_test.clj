@@ -1,18 +1,18 @@
-(ns metabase.actions.http-cache-test
+(ns metabase-enterprise.http-actions.cache-test
   (:require
    [buddy.sign.jwt :as jwt]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.actions-rest.test-util
+   [metabase-enterprise.http-actions.cache :as http-cache]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.test-util
     :refer [do-with-http-action! execute! json-response thrown with-upstream-budget]]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.audit :as actions.audit]
    [metabase.actions.core :as actions]
-   [metabase.actions.http :as actions.http]
-   [metabase.actions.http-cache :as http-cache]
    [metabase.analytics.core :as analytics]
    [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]
-   [metabase.http-request.core :as http-request]
    [metabase.server.middleware.security :as mw.security]
    [metabase.test :as mt]
    [metabase.test.util.thread-local :as tu.thread-local]
@@ -325,7 +325,7 @@
    (read-deal) (counting-deal)
    (fn [action requests]
      (call! :rasta 200 action (deal 5))
-     (mt/user-http-request :crowberto :post 200 (format "action/%d/cache/invalidate" (:id action)))
+     (mt/user-http-request :crowberto :post 200 (format "ee/http-action/%d/cache/invalidate" (:id action)))
      (let [action (actions/select-action :id (:id action))]
        (testing "an entry stored before the clear is a miss"
          (is (= "Acme 2" (:name (:body (call! :rasta 200 action (deal 5))))))
@@ -386,10 +386,10 @@
   "Call `f` with an atom of the threads charged the upstream budget, one per charge."
   [f]
   (let [charged (atom [])
-        charge! (mt/original-fn #'actions.http/charge-upstream-budget!)]
-    (mt/with-dynamic-fn-redefs [actions.http/charge-upstream-budget! (fn [opts]
-                                                                       (swap! charged conj (Thread/currentThread))
-                                                                       (charge! opts))]
+        charge! (mt/original-fn #'http-actions.impl/charge-upstream-budget!)]
+    (mt/with-dynamic-fn-redefs [http-actions.impl/charge-upstream-budget! (fn [opts]
+                                                                            (swap! charged conj (Thread/currentThread))
+                                                                            (charge! opts))]
       (f charged))))
 
 (defn- waiting
@@ -536,7 +536,7 @@
    (read-deal) (counting-deal)
    (fn [action requests]
      (let [test-run! (fn [deal-id]
-                       (get-in (mt/user-http-request :crowberto :post 200 "action/test"
+                       (get-in (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
                                                      {:action_id (:id action) :parameters {:deal_id deal-id}})
                                [:result :name]))]
        (testing "an entry that execute stored doesn't answer a test"
@@ -799,7 +799,7 @@
              (is (=? {:result {:a "after"} :outcome :miss} (deref second-call 10000 nil))))))))))
 
 (deftest write-never-cached-test
-  (testing "a definition that writes, as one saved before the check or written past it, keeps nothing"
+  (testing "a definition that caches a write, as one stored without the save's check, doesn't run"
     (doseq [[desc request] [["a PUT"              {:method "PUT"}]
                             ["an idempotency key" {:headers {:X-Idempotency-Key "{{request.id}}"}}]
                             ["a GraphQL mutation" {:method "POST"
@@ -810,13 +810,10 @@
          (read-deal) (counting-deal)
          (fn [action requests]
            (let [written (update-in action [:http_action :request] #(merge-with (fn [old new] (if (map? old) (merge old new) new)) % request))]
-             (dotimes [_ 2]
-               (is (nil? (actions/cache-headers (execute! :rasta written {"deal_id" 5} app-a-grant)))))
-             (is (= 2 (count @requests)))
-             (testing "and a read hook's call of it is refused"
-               (is (=? {:status-code 400 :error-code "not-cacheable"}
-                       (thrown #(execute! :rasta written {"deal_id" 5} (assoc app-a-grant :read? true)))))
-               (is (= 2 (count @requests)))))))))))
+             (doseq [opts [app-a-grant (assoc app-a-grant :read? true)]]
+               (is (=? {:status-code 400 :error-code "not-configured"}
+                       (thrown #(execute! :rasta written {"deal_id" 5} opts)))))
+             (is (= 0 (count @requests))))))))))
 
 (deftest fetch-unwraps-load-errors-test
   (do-with-store!

@@ -2,6 +2,7 @@
   "`/api/ee/http-action/` endpoints, and the data apps feature's side of `POST /api/action/:id/execute` for an HTTP
   action."
   (:require
+   [metabase-enterprise.http-actions.cache :as http-actions.cache]
    [metabase-enterprise.http-actions.impl :as impl]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
@@ -104,7 +105,7 @@
                                                                           :client-request-id client-request-id
                                                                           :fresh?            fresh
                                                                           :read?             read))
-                headers (actions/cache-headers result)]
+                headers (http-actions.cache/cache-headers result)]
             (cond-> {:status 200 :body result}
               headers (assoc :headers headers)))
           (catch ExceptionInfo e

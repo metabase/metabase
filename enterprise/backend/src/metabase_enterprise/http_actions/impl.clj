@@ -7,12 +7,12 @@
   (:require
    [clojure.string :as str]
    [malli.error :as me]
+   [metabase-enterprise.http-actions.cache :as http-cache]
    [metabase-enterprise.http-actions.db :as http-actions.db]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions :refer [check-enabled errors-summary]]
-   [metabase.actions.http-cache :as http-cache]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.global-system.system :as system]
