@@ -266,10 +266,17 @@
       (reset! *execution-context-ref* (snapshot-execution-context)))
     (qp query rff)))
 
+(defn record-execution-error!
+  "Record `message` as the `:error` of the execution row of an entry point that writes its own row, when the message
+  its caller gets differs from the one the row should keep. See [[do-with-captured-execution-context]]."
+  [message]
+  (when *execution-context-ref*
+    (swap! *execution-context-ref* assoc :error message)))
+
 (defn do-with-captured-execution-context
   "Run `f` with [[*execution-context-ref*]] bound, then hand `on-snapshot` whatever
-  [[capture-execution-context-middleware]] recorded (nil if it never ran), whether `f` returned or threw. For QP
-  entry points that write their own execution row, such as the writeback QP."
+  [[capture-execution-context-middleware]] and [[record-execution-error!]] recorded (nil if neither ran), whether `f`
+  returned or threw. For QP entry points that write their own execution row, such as the writeback QP."
   [f on-snapshot]
   (let [context-ref (atom nil)]
     (try
@@ -286,7 +293,8 @@
   (merge {:is_impersonated false
           :is_db_routed    false}
          execution-info
-         (some-> *execution-context-ref* deref)))
+         ;; a userland row saves the error itself
+         (some-> *execution-context-ref* deref (dissoc :error))))
 
 (mu/defn process-userland-query-middleware :- ::qp.schema/qp
   "Around middleware.

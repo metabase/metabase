@@ -6,7 +6,10 @@
    [metabase.actions.models :as action]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.permissions.core :as perms]
    [metabase.queries.models.query-execution :as query-execution]
+   [metabase.query-processor.core :as qp]
    [metabase.query-processor.middleware.process-userland-query-test :as process-userland-query-test]
    [metabase.request.core :as request]
    [metabase.test :as mt]
@@ -141,6 +144,49 @@
                 (is (not (re-find #"Error executing Action" (:error row)))
                     "the row holds the driver message, not the wrapper added after the audited span")
                 (is (= 0 (:result_rows row)))))))))))
+
+(deftest row-restricted-action-failure-audit-trail-test
+  (testing "a failed native action by a row-restricted user records the driver's error, though the user gets a generic one"
+    (mt/test-helpers-set-global-values!
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-actions [{:keys [action-id]} {:type          :query
+                                               :parameters    []
+                                               :dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                "UPDATE categories SET name = 1/0 WHERE id = 1")}]
+          (mt/with-test-user :rasta
+            (mt/with-dynamic-fn-redefs [perms/impersonation-enforced-for-db? (constantly true)]
+              (let [action (action/select-action :id action-id)
+                    since  (mt/latest-query-execution-id)
+                    e      (try
+                             (actions.execution/execute-action! action {})
+                             (catch ExceptionInfo e
+                               e))]
+                (testing "the user gets the generic message"
+                  (is (= "Error executing Action: An error occurred while running the query." (ex-message e))))
+                (let [row (first (mt/action-executions since))]
+                  (is (=? {:executor_id (mt/user->id :rasta)
+                           :error       #"(?is).*division by zero.*"}
+                          row)))))))))))
+
+(deftest failure-logging-test
+  (mt/test-helpers-set-global-values!
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-actions [{:keys [action-id]} {:type          :query
+                                             :parameters    []
+                                             :dataset_query (lib/native-query (mt/metadata-provider)
+                                                                              "UPDATE categories SET name = 'x' WHERE id = 1")}]
+        (mt/with-test-user :crowberto
+          (let [execute (fn [ex]
+                          (mt/with-dynamic-fn-redefs [qp/execute-write-query! (fn [& _] (throw ex))]
+                            (mt/with-log-messages-for-level [messages [metabase.actions.execution :error]]
+                              (is (thrown? ExceptionInfo
+                                           (actions.execution/execute-action! (action/select-action :id action-id) {})))
+                              (mapv :level (messages)))))]
+            (testing "a failed action is logged"
+              (is (= [:error] (execute (ex-info "Error executing query" {})))))
+            (testing "a failure the query processor already logged is not logged again"
+              (is (= [] (execute (ex-info "An error occurred while running the query."
+                                          {:query/error-logged? true})))))))))))
 
 (deftest permission-denial-audit-trail-test
   (testing "a permission denial is audited, and still raises a 403"
