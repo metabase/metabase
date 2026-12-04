@@ -14,6 +14,7 @@
    [metabase.metabot.tools.core :as tools]
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.warehouses.core :as warehouses]))
 
 (set! *warn-on-reflection* true)
@@ -37,7 +38,7 @@
   "The task names of the sync operations, as `metabase.sync.util/run-sync-operation` writes them. Each operation has
   one row, and each of its steps has a row of its own. One full sync writes more step rows than
   [[recent-task-count]], and other jobs (for example `persist-refresh`) also write rows with the database id. So the
-  list of recent tasks shows only the operation rows, and the list of failed tasks shows all rows."
+  list of recent tasks shows only the operation rows, and the list of failed tasks shows the rows of every task."
   #{"sync" "analyze" "field values scanning" "refingerprint database"})
 
 (def ^:private recent-task-count
@@ -45,7 +46,8 @@
   15)
 
 (def ^:private failed-task-count
-  "How many of the newest failed task history rows of a database `database_status` shows."
+  "How many of the newest failed task history rows of each task of a database `database_status` shows. A limit for
+  each task, not for all rows, keeps a task that fails often from pushing the failures of the other tasks out."
   5)
 
 (def ^:private max-error-length
@@ -105,6 +107,20 @@
         :when (some? v)]
     (str "- " (name k) ": " (connection-detail-value k v))))
 
+(defn- error-entries
+  "The entries of `task-details` whose key names an error, as JSON, or nil when there are none. A job that does not
+  throw keeps its errors there, for example the model cache refresh in `:error-details`."
+  [task-details]
+  (let [entries (into {} (filter (fn [[k _]] (str/includes? (u/lower-case-en (name k)) "error"))) task-details)]
+    (when (seq entries)
+      (json/encode entries))))
+
+(defn- task-error
+  "The error of the failed task history row with `task-details`: the message of its exception, or the class of its
+  exception, or its entries that name an error."
+  [task-details]
+  (or (:message task-details) (:exception task-details) (error-entries task-details) "no error message"))
+
 (defn- task-line
   "One task history row as text: the task, its status, its start and end, and the error of a failed row."
   [{:keys [task status started_at ended_at task_details]}]
@@ -112,7 +128,7 @@
        ", started " (format-time started_at)
        ", ended " (format-time ended_at)
        (when (= :failed status)
-         (str ": " (error-text (or (:message task_details) (:exception task_details) "no error message"))))))
+         (str ": " (error-text (task-error task_details))))))
 
 (defn- task-lines [title rows]
   (cons title (or (seq (map task-line rows)) ["- none"])))
@@ -130,8 +146,9 @@
     [(str "Initial sync: " (or initial_sync_status "unknown"))]
     (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count "):")
                 (task-history/for-database id {:tasks sync-operation-tasks} recent-task-count))
-    (task-lines (str "Newest failed tasks of this database, also sync steps, newest first (up to " failed-task-count "):")
-                (task-history/for-database id {:status :failed} failed-task-count))
+    (task-lines (str "Newest failed tasks of this database, of every job and sync step, newest first (up to "
+                     failed-task-count " of each task):")
+                (task-history/failed-for-database id failed-task-count))
     ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
      "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
 
