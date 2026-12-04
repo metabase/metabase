@@ -137,11 +137,17 @@ type CardStoreOpts = {
    * reject the request with a 400.
    */
   buildCreatedCard?: (body: object) => Card | undefined;
+  /**
+   * Builds the updated card from the stored card and the PUT body, or returns
+   * `undefined` to reject the request with a 400. By default, the body is
+   * merged into the stored card.
+   */
+  updateCard?: (storedCard: Card, body: object) => Card | undefined;
 };
 
 /**
  * Serves cards from a store that the write handlers change, the way the
- * backend stores a write: PUT merges the request body into the card, and
+ * backend stores a write: PUT stores the card that `updateCard` builds, and
  * POST stores the card it creates. A card that is not in the store gets a 404.
  *
  * Register it before `setupCardEndpoints` and `setupCardCreateEndpoint`:
@@ -152,6 +158,7 @@ export function setupCardStoreEndpoints({
   createdCardId,
   buildCreatedCard = (body) =>
     createMockCard(Object.assign({}, body, { id: createdCardId })),
+  updateCard = (storedCard, body) => Object.assign({}, storedCard, body),
 }: CardStoreOpts) {
   const cards = new Map(initialCards.map((card) => [card.id, card]));
   const cardIds = [
@@ -175,11 +182,10 @@ export function setupCardStoreEndpoints({
         if (storedCard == null) {
           return notFound;
         }
-        const updatedCard = Object.assign(
-          {},
-          storedCard,
-          parseObjectBody(call),
-        );
+        const updatedCard = updateCard(storedCard, parseObjectBody(call));
+        if (updatedCard == null) {
+          return { status: 400, body: {} };
+        }
         cards.set(cardId, updatedCard);
         return updatedCard;
       },
