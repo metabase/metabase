@@ -60,6 +60,10 @@ import type { Card as CardType, MathOperator } from "metabase-types/api";
 
 import { MetricTabContent, isRealTab } from "../MetricTabContent";
 import {
+  filterLabels,
+  useMetricFilters,
+} from "../definition_variants/metricFilters";
+import {
   MetricsList,
   useMetrics,
 } from "../explorer_v2/MetricExplorerPrototype";
@@ -105,6 +109,7 @@ import { MappingCanvas } from "./MappingCanvas";
 import { MissingMeasures } from "./MissingMeasures";
 import PreviewS from "./Preview.module.css";
 import {
+  ALL_COLUMNS,
   DEFAULT_EXAMPLE_ID,
   EXAMPLES,
   EXAMPLE_ROWS,
@@ -274,6 +279,8 @@ function useSourceItems() {
 function initialDraftFor(
   metric: CardType,
   measures: { id: number; name: string; table_id: number | string }[],
+  /** The metric's own filters, as text for the pill of the measure it starts from. */
+  filtersFor: (measureName: string) => string[] = () => [],
 ): MetricDraft {
   const onTable = measures.filter((m) => m.table_id === metric.table_id);
   const measure =
@@ -285,7 +292,14 @@ function initialDraftFor(
   const id = measure ? `measure:${measure.id}` : `metric:${metric.id}`;
   return {
     name: metric.name,
-    formula: [{ key: newKey(), kind: "term", measureId: id, filters: [] }],
+    formula: [
+      {
+        key: newKey(),
+        kind: "term",
+        measureId: id,
+        filters: measure ? filtersFor(measure.name) : [],
+      },
+    ],
     where: [],
     mapping: EMPTY_MAPPING,
   };
@@ -477,6 +491,7 @@ export function ExtendedMappingDefinition({
   const example = EXAMPLES.find(({ id, name }) =>
     exampleId ? id === exampleId : name === card.name,
   );
+  const metricFilters = useMetricFilters(card);
   const missingMeasures = example ? sources.missingFor(example) : [];
 
   if (sources.isLoading) {
@@ -500,7 +515,9 @@ export function ExtendedMappingDefinition({
               segments,
               (id) => TABLES[sources.nameOf(id)],
             )
-          : initialDraftFor(card, sources.measures)
+          : initialDraftFor(card, sources.measures, (name) =>
+              filterLabels(metricFilters, ALL_COLUMNS, TABLES[name]),
+            )
       }
       items={sources.items}
       nameOf={sources.nameOf}
