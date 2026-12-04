@@ -1,10 +1,12 @@
 import { t } from "ttag";
 
 import type {
+  ActionProviderTemplate,
   HttpActionCache,
   HttpActionProviderDefinition,
 } from "metabase-types/api";
 
+import { getListValueError } from "../../utils";
 import {
   type HttpActionErrors,
   getCacheTtlMessage,
@@ -24,18 +26,44 @@ export const CACHE_KEY = "http_action_provider.cache";
 
 /**
  * What a save of `draft` would be refused for that the editor can tell without the server, keyed as the server keys
- * its errors: a name that isn't one, a number field whose text isn't a number, which puts NaN in the draft, and a cache
- * that doesn't lower `templateCache`, the template's.
+ * its errors: a name that isn't one, a number field whose text isn't a number, which puts NaN in the draft, a list
+ * default with an item that isn't of `template`'s item type, and a cache that doesn't lower the template's. `template`
+ * is undefined while it isn't known.
  */
 export function getHttpProviderActionClientErrors(
-  draft: HttpProviderActionEditorDraft,
-  templateCache: HttpActionCache | undefined,
+  draft: Readonly<HttpProviderActionEditorDraft>,
+  template: Readonly<ActionProviderTemplate> | undefined,
 ): HttpActionErrors {
   return {
     ...getHttpActionNameErrors(draft.name),
     ...getNotNumberErrors(draft.definition),
-    ...getCacheErrors(draft.definition, templateCache),
+    ...getListDefaultErrors(draft.definition, template),
+    ...getCacheErrors(draft.definition, template?.response.cache),
   };
+}
+
+function getListDefaultErrors(
+  { parameters = {} }: Readonly<HttpActionProviderDefinition>,
+  template: Readonly<ActionProviderTemplate> | undefined,
+): HttpActionErrors {
+  // a parameter the template lacks, or a template that isn't known, is the server's to check
+  const templateParameters = template?.parameters ?? [];
+  return Object.fromEntries(
+    Object.entries(parameters).flatMap(
+      ([slug, override]): [string, string][] => {
+        const parameter = templateParameters.find(
+          (other) => other.slug === slug,
+        );
+        const message =
+          parameter?.type === "list" && Array.isArray(override.default)
+            ? getListValueError(parameter.items.type, override.default)
+            : undefined;
+        return message !== undefined
+          ? [[`${PARAMETERS_KEY}.${slug}.default`, message]]
+          : [];
+      },
+    ),
+  );
 }
 
 function getCacheErrors(
@@ -61,9 +89,12 @@ function getNotNumberErrors({
     (slug) => `${CONFIG_KEY}.${slug}`,
   );
   const parameterKeys = Object.entries(parameters).flatMap(([slug, override]) =>
-    getNotNumberFields(override).map(
-      (field) => `${PARAMETERS_KEY}.${slug}.${field}`,
-    ),
+    [
+      ...getNotNumberFields(override),
+      ...getNotNumberFields(override.items ?? {}).map(
+        (field) => `items.${field}`,
+      ),
+    ].map((field) => `${PARAMETERS_KEY}.${slug}.${field}`),
   );
   return Object.fromEntries(
     [...configKeys, ...parameterKeys].map((key): [string, string] => [

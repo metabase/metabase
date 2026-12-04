@@ -2,7 +2,11 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import type { TextInputProps } from "metabase/ui";
-import type { HttpActionParameter } from "metabase-types/api";
+import type {
+  HttpActionListItems,
+  HttpActionParameter,
+  HttpActionScalarParameter,
+} from "metabase-types/api";
 
 /** For inputs in a row: a description goes under its input, so the inputs line up whichever of them has one. */
 export const INLINE_INPUT_WRAPPER_ORDER: TextInputProps["inputWrapperOrder"] = [
@@ -15,7 +19,12 @@ export const INLINE_INPUT_WRAPPER_ORDER: TextInputProps["inputWrapperOrder"] = [
 /** The server's cap on a string parameter that sets no maximum length. */
 export const DEFAULT_MAX_STRING_LENGTH = 65536;
 
+/** The server's cap on a list parameter that sets no maximum number of items. */
+export const DEFAULT_MAX_LIST_ITEMS = 100;
+
 export type HttpParameterType = HttpActionParameter["type"];
+
+export type HttpParameterScalarType = HttpActionScalarParameter["type"];
 
 export type HttpParameterValue = string | number | boolean;
 
@@ -23,6 +32,8 @@ export type HttpParameterLimits = {
   min?: number;
   max?: number;
   max_length?: number;
+  min_items?: number;
+  max_items?: number;
 };
 
 export type HttpParameterLimitField = keyof HttpParameterLimits;
@@ -39,8 +50,9 @@ export function parseBooleanOption(option: string | null): boolean | undefined {
   return option === null ? undefined : option === "true";
 }
 
+/** The limits of a parameter, or of the items of a list. */
 export function getParameterLimits(
-  parameter: HttpActionParameter,
+  parameter: HttpActionParameter | HttpActionListItems,
 ): HttpParameterLimits {
   return match(parameter)
     .with({ type: "integer" }, { type: "number" }, ({ min, max }) => ({
@@ -48,6 +60,10 @@ export function getParameterLimits(
       max,
     }))
     .with({ type: "string" }, ({ max_length }) => ({ max_length }))
+    .with({ type: "list" }, ({ min_items, max_items }) => ({
+      min_items,
+      max_items,
+    }))
     .otherwise(() => ({}));
 }
 

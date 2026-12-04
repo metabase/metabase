@@ -107,7 +107,7 @@ const SLACK_PROVIDER = createMockActionProvider({
 });
 
 // a test-only provider with what Slack's template doesn't have: a config value in the URL, a number config entry,
-// parameters with limits, and an enum
+// parameters with limits, an enum, and a list
 const TRACKER_PROVIDER = createMockActionProvider({
   id: "tracker",
   name: "Tracker",
@@ -144,6 +144,12 @@ const TRACKER_PROVIDER = createMockActionProvider({
         { slug: "kind", type: "enum", values: ["bug", "task", "story"] },
         { slug: "note", type: "string" },
         { slug: "urgent", type: "boolean", default: false },
+        {
+          slug: "labels",
+          type: "list",
+          items: { type: "string", max_length: 50 },
+          max_items: 20,
+        },
       ],
       request: {
         method: "POST",
@@ -157,6 +163,30 @@ const TRACKER_PROVIDER = createMockActionProvider({
 });
 
 const PROVIDERS = [SLACK_PROVIDER, TRACKER_PROVIDER];
+
+// the tracker's template with lists that leave limits to the server's caps: integer items with only a minimum, string
+// items with no maximum length in a list with no maximum number of items, and a list whose default has no items
+const LISTS_PROVIDER = createMockActionProvider({
+  ...TRACKER_PROVIDER,
+  templates: TRACKER_PROVIDER.templates.map((template) => ({
+    ...template,
+    parameters: [
+      {
+        slug: "ticket_ids",
+        name: "Tickets",
+        type: "list",
+        items: { type: "integer", min: 1 },
+      },
+      { slug: "names", type: "list", items: { type: "string" } },
+      {
+        slug: "watchers",
+        type: "list",
+        items: { type: "string" },
+        default: [],
+      },
+    ],
+  })),
+});
 
 // a test-only provider whose template reads, and caches its result for 5 minutes
 const READER_PROVIDER = createMockActionProvider({
@@ -857,6 +887,253 @@ describe("HttpProviderActionPage", () => {
       );
     });
 
+    it("shows a template's list parameter with the type of its items, which the action can't change", async () => {
+      setup({ action: FILE_TICKET });
+
+      const labels = await screen.findByRole("region", { name: "Labels" });
+      expect(within(labels).getByText("List of String")).toBeInTheDocument();
+      expect(
+        within(labels).queryByLabelText("Item type"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("narrows a list parameter", async () => {
+      setup({ action: FILE_TICKET });
+
+      const labels = await screen.findByRole("region", { name: "Labels" });
+      const maximumItems = within(labels).getByRole("textbox", {
+        name: "Maximum items",
+      });
+      const maximumLength = within(labels).getByRole("textbox", {
+        name: "Maximum length",
+      });
+      expect(maximumItems).toHaveAttribute("placeholder", "20");
+      expect(maximumLength).toHaveAttribute("placeholder", "50");
+      await userEvent.type(maximumItems, "10");
+      await userEvent.type(maximumLength, "10");
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "fileTicket",
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: {
+              labels: { max_items: 10, items: { max_length: 10 } },
+            },
+          },
+        }),
+      );
+      expect(maximumItems).toHaveAccessibleDescription("Template: 20");
+      expect(maximumLength).toHaveAccessibleDescription("Template: 50");
+
+      await userEvent.click(
+        within(labels).getByRole("button", { name: "Reset to template" }),
+      );
+      expect(within(labels).queryByText(/^Template:/)).not.toBeInTheDocument();
+      expect(maximumItems).toHaveValue("");
+      expect(maximumLength).toHaveValue("");
+    });
+
+    it("shows the server's caps as the template's value of a list's limits that the template doesn't set", async () => {
+      setup({
+        action: createMockHttpProviderAction({
+          ...FILE_TICKET,
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { names: { max_items: 10, items: { max_length: 20 } } },
+          },
+        }),
+        providers: [LISTS_PROVIDER],
+      });
+
+      const names = await screen.findByRole("region", { name: "Names" });
+      expect(
+        within(names).getByRole("textbox", { name: "Maximum items" }),
+      ).toHaveAccessibleDescription("Template: 100");
+      expect(
+        within(names).getByRole("textbox", { name: "Maximum length" }),
+      ).toHaveAccessibleDescription("Template: 65536");
+    });
+
+    it("shows the template's limits of a list's number items, and none for one it doesn't set", async () => {
+      setup({
+        action: createMockHttpProviderAction({
+          ...FILE_TICKET,
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { ticket_ids: { items: { min: 2, max: 10 } } },
+          },
+        }),
+        providers: [LISTS_PROVIDER],
+      });
+
+      const tickets = await screen.findByRole("region", { name: "Tickets" });
+      expect(
+        within(tickets).getByRole("textbox", { name: "Minimum" }),
+      ).toHaveAccessibleDescription("Template: 1");
+      expect(
+        within(tickets).getByRole("textbox", { name: "Maximum" }),
+      ).toHaveAccessibleDescription("Template: none");
+    });
+
+    it("sets a list parameter's default and raises its minimum number of items", async () => {
+      setup({ action: FILE_TICKET });
+
+      const labels = await screen.findByRole("region", { name: "Labels" });
+      const minimumItems = within(labels).getByRole("textbox", {
+        name: "Minimum items",
+      });
+      const defaultInput = within(labels).getByRole("textbox", {
+        name: "Default",
+      });
+      expect(minimumItems).toHaveAttribute("placeholder", "No minimum");
+      await userEvent.type(minimumItems, "1");
+      await userEvent.type(defaultInput, "bug{enter}ui{enter}");
+      expect(minimumItems).toHaveAccessibleDescription("Template: none");
+      expect(defaultInput).toHaveAccessibleDescription("Template: none");
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "fileTicket",
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { labels: { min_items: 1, default: ["bug", "ui"] } },
+          },
+        }),
+      );
+    });
+
+    it("keeps some of the values of a list's enum items", async () => {
+      setup({
+        action: FILE_TICKET,
+        providers: [
+          createMockActionProvider({
+            ...TRACKER_PROVIDER,
+            templates: TRACKER_PROVIDER.templates.map((template) => ({
+              ...template,
+              parameters: [
+                {
+                  slug: "tags",
+                  type: "list",
+                  items: { type: "enum", values: ["red", "green", "blue"] },
+                },
+              ],
+            })),
+          }),
+        ],
+      });
+
+      const tags = await screen.findByRole("region", { name: "Tags" });
+      expect(within(tags).getByText("List of Enum")).toBeInTheDocument();
+      await userEvent.click(
+        within(tags).getByRole("textbox", { name: "Values" }),
+      );
+      await userEvent.click(await screen.findByRole("option", { name: "red" }));
+      await userEvent.click(
+        await screen.findByRole("option", { name: "blue" }),
+      );
+      expect(
+        within(tags).getByText("Template: red, green, blue"),
+      ).toBeInTheDocument();
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "fileTicket",
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { tags: { items: { values: ["red", "blue"] } } },
+          },
+        }),
+      );
+    });
+
+    it("asks for a number when an item limit's text isn't one", async () => {
+      setup({ action: FILE_TICKET });
+
+      const labels = await screen.findByRole("region", { name: "Labels" });
+      const maximumLength = within(labels).getByRole("textbox", {
+        name: "Maximum length",
+      });
+      await userEvent.type(maximumLength, "-");
+
+      expect(maximumLength).toHaveValue("-");
+      expect(within(labels).getByText("Enter a number.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("keeps a list default item that isn't of the template's item type, and asks for one", async () => {
+      setup({ action: FILE_TICKET, providers: [LISTS_PROVIDER] });
+
+      const tickets = await screen.findByRole("region", { name: "Tickets" });
+      const defaultInput = within(tickets).getByRole("textbox", {
+        name: "Default",
+      });
+      await userEvent.type(defaultInput, "1{enter}1.5{enter}");
+
+      expect(within(tickets).getByText("1.5")).toBeInTheDocument();
+      expect(defaultInput).toHaveAccessibleDescription(
+        expect.stringContaining("Item 2: Enter a whole number."),
+      );
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("shows a template's list default of no items as an empty list", async () => {
+      setup({ action: FILE_TICKET, providers: [LISTS_PROVIDER] });
+
+      const watchers = await screen.findByRole("region", { name: "Watchers" });
+      const defaultInput = within(watchers).getByRole("textbox", {
+        name: "Default",
+      });
+      expect(defaultInput).toHaveAttribute("placeholder", "Empty list");
+      expect(
+        within(watchers).queryByRole("checkbox", {
+          name: "Default to an empty list",
+        }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.type(defaultInput, "ann{enter}");
+      expect(defaultInput).toHaveAccessibleDescription("Template: empty list");
+    });
+
+    it("defaults a template's list without a default to an empty list, until it's reset to the template", async () => {
+      setup({ action: FILE_TICKET, providers: [LISTS_PROVIDER] });
+
+      const names = await screen.findByRole("region", { name: "Names" });
+      const defaultInput = within(names).getByRole("textbox", {
+        name: "Default",
+      });
+      const emptyList = within(names).getByRole("checkbox", {
+        name: "Default to an empty list",
+      });
+      expect(emptyList).not.toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "No default");
+
+      await userEvent.click(emptyList);
+      expect(emptyList).toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "Empty list");
+      expect(defaultInput).toHaveAccessibleDescription("Template: none");
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "fileTicket",
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { names: { default: [] } },
+          },
+        }),
+      );
+
+      await userEvent.click(
+        within(names).getByRole("button", { name: "Reset to template" }),
+      );
+      expect(emptyList).not.toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "No default");
+    });
+
     it("shows what a resolve refuses next to the parameter it's about", async () => {
       const message = "max_length can only lower the template's 256.";
       setup({
@@ -879,6 +1156,37 @@ describe("HttpProviderActionPage", () => {
       );
 
       expect(await within(title).findByText(message)).toBeInTheDocument();
+    });
+
+    it("shows what a resolve refuses about a list's minimum number of items at its input", async () => {
+      const message = "min_items can't be more than max_items.";
+      setup({
+        action: FILE_TICKET,
+        resolution: (definition) =>
+          definition.parameters?.labels?.min_items === 30
+            ? {
+                status: 400,
+                body: {
+                  errors: {
+                    "http_action_provider.parameters.labels.min_items": message,
+                  },
+                },
+              }
+            : resolve(definition),
+      });
+
+      const labels = await screen.findByRole("region", { name: "Labels" });
+      const minimumItems = within(labels).getByRole("textbox", {
+        name: "Minimum items",
+      });
+      await userEvent.type(minimumItems, "30");
+
+      await waitFor(() =>
+        expect(minimumItems).toHaveAccessibleDescription(
+          expect.stringContaining(message),
+        ),
+      );
+      expect(within(labels).getAllByText(message)).toHaveLength(1);
     });
 
     it("writes back what an edit doesn't change as it's stored", async () => {
@@ -1309,6 +1617,33 @@ describe("HttpProviderActionPage", () => {
         await screen.findByRole("textbox", { name: "Text" }),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Send/ })).toBeEnabled();
+    });
+
+    it("sends a list parameter whose items the action narrows", async () => {
+      setupTestActionEndpoint(createMockActionTestResult());
+      setup({
+        action: createMockHttpProviderAction({
+          ...FILE_TICKET,
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { labels: { items: { max_length: 10 } } },
+          },
+        }),
+        initialRoute: "/data-studio/http-actions/2/test",
+      });
+
+      await userEvent.type(
+        await screen.findByRole("textbox", { name: "Labels" }),
+        "bug{enter}ui{enter}",
+      );
+      await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+
+      await waitFor(() =>
+        expect(getLastRequestBody("action-test")).toHaveProperty(
+          ["parameters", "labels"],
+          ["bug", "ui"],
+        ),
+      );
     });
 
     it("doesn't test a new action until its required config is set, and says why", async () => {

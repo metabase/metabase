@@ -34,6 +34,33 @@
          [:hidden      {:optional true} :boolean]]
         entries))
 
+(def ^:private http-action-list-items-entries
+  "The entries of the items of a list parameter, by item type: that type's limits, which `items` takes in place of the
+  parameter's own, and no slug or name, which the list has."
+  {"string"   [[:max_length {:optional true} pos-int?]]
+   "integer"  [[:min {:optional true} :int]
+               [:max {:optional true} :int]]
+   "number"   [[:min {:optional true} number?]
+               [:max {:optional true} number?]]
+   "date"     []
+   "datetime" []
+   "enum"     [[:values [:sequential {:min 1} :string]]]})
+
+(mr/def ::http-action.list-items
+  "What each item of a list parameter is: a `type` and that type's limits. There are no lists of lists, and no
+  booleans."
+  (into [:multi {:dispatch (fn [items] (some-> (when (map? items) (:type items)) u/qualified-name))}]
+        (concat
+         (for [[type-name entries] http-action-list-items-entries]
+           [type-name (into [:map {:closed true} [:type [:= type-name]]] entries)])
+         [[::mc/default [:map
+                         [:type (into [:enum] (keys http-action-list-items-entries))]]]])))
+
+(mr/def ::http-action.list-default
+  "The default of a list parameter. Its items' type is a sibling's, `items.type`, which the schema can't read, so the
+  value check types the items; every item type is a string or a number in JSON."
+  [:sequential [:any {:json-schema {:type ["string" "number"]}}]])
+
 (mr/def ::http-action.parameter
   "A typed parameter of an HTTP action, which the server checks a value against before the call. `hidden` with a
   `default` makes a fixed value the caller can't set."
@@ -58,8 +85,13 @@
    ["enum"     (http-action-parameter "enum"
                                       [:values [:sequential {:min 1} :string]]
                                       [:default {:optional true} :string])]
+   ["list"     (http-action-parameter "list"
+                                      [:items [:ref ::http-action.list-items]]
+                                      [:min_items {:optional true} [:int {:min 0 :max 1000}]]
+                                      [:max_items {:optional true} [:int {:min 0 :max 1000}]]
+                                      [:default {:optional true} [:ref ::http-action.list-default]])]
    [::mc/default [:map
-                  [:type [:enum "string" "integer" "number" "boolean" "date" "datetime" "enum"]]]]])
+                  [:type [:enum "string" "integer" "number" "boolean" "date" "datetime" "enum" "list"]]]]])
 
 (mr/def ::http-action
   "The definition of an action of type `http_action`: its typed parameters, the names of the secrets and env values it
@@ -78,11 +110,18 @@
    [:description {:optional true} [:maybe :string]]
    [:required    {:optional true} :boolean]
    [:hidden      {:optional true} :boolean]
-   [:default     {:optional true} [:or :string number? :boolean]]
+   [:default     {:optional true} [:or :string number? :boolean [:ref ::http-action.list-default]]]
    [:min         {:optional true} number?]
    [:max         {:optional true} number?]
    [:max_length  {:optional true} pos-int?]
-   [:values      {:optional true} [:sequential {:min 1} :string]]])
+   [:values      {:optional true} [:sequential {:min 1} :string]]
+   [:min_items   {:optional true} [:int {:min 0 :max 1000}]]
+   [:max_items   {:optional true} [:int {:min 0 :max 1000}]]
+   [:items       {:optional true} [:map {:closed true}
+                                   [:min        {:optional true} number?]
+                                   [:max        {:optional true} number?]
+                                   [:max_length {:optional true} pos-int?]
+                                   [:values     {:optional true} [:sequential {:min 1} :string]]]]])
 
 (mr/def ::http-action-provider
   "The definition of an action of type `http_action_provider`: the template it uses, as `provider/template`, the values
@@ -128,6 +167,8 @@
   template fixes."
   [:and
    ::http-action.parameter
+   [:fn {:error/message "a config value is written into text once, so it can't be a list"}
+    #(not= "list" (some-> % :type u/qualified-name))]
    [:map [:name ms/NonBlankString]]])
 
 (mr/def ::provider.template

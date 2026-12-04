@@ -6,12 +6,13 @@ import { titleize } from "metabase/utils/formatting/strings";
 
 import { SHORT_INPUT_WIDTH } from "../../utils";
 import {
+  HttpParameterListInput,
   HttpParameterValueInput,
   getTextOrUndefined,
 } from "../HttpParameterInputs";
 
 import type { HttpActionTestParameter, HttpActionTestValue } from "./types";
-import { isUnsettableBoolean } from "./utils";
+import { getTestValueError, isUnsettableBoolean } from "./utils";
 
 const MAX_SHORT_TEXT_LENGTH = 255;
 
@@ -31,10 +32,26 @@ export function HttpActionTestInput({
     description: parameter.description ?? undefined,
     required: parameter.required ?? false,
   };
+  const error = getTestValueError(parameter, value);
   const text = typeof value === "string" ? value : "";
   const handleTextChange = (
     event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) => onChange(getTextOrUndefined(event.target.value));
+
+  if (parameter.type === "list") {
+    const { items } = parameter;
+    return (
+      <HttpParameterListInput
+        {...fieldProps}
+        itemType={items.type}
+        values={items.type === "enum" ? items.values : undefined}
+        value={Array.isArray(value) ? value : undefined}
+        error={error}
+        disabled={false}
+        onChange={onChange}
+      />
+    );
+  }
 
   if (parameter.type === "boolean" && !isUnsettableBoolean(parameter)) {
     return (
@@ -84,7 +101,7 @@ export function HttpActionTestInput({
       values={parameter.values}
       value={value}
       placeholder={parameter.type === "boolean" ? t`Not set` : undefined}
-      error={Number.isNaN(value) ? t`Enter a number.` : undefined}
+      error={error}
       disabled={false}
       min={parameter.min}
       max={parameter.max}

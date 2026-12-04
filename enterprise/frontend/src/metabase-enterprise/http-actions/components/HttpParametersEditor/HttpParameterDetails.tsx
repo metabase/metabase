@@ -28,6 +28,7 @@ import { SHORT_INPUT_WIDTH } from "../../utils";
 import { HttpActionErrorList } from "../HttpActionErrorList";
 import {
   HttpParameterLimitInputs,
+  HttpParameterListDefaultInput,
   HttpParameterValueInput,
   getParameterLimits,
   getTextOrUndefined,
@@ -35,6 +36,7 @@ import {
 
 import {
   type HttpActionParameterFields,
+  getListItemTypeOptions,
   getParameterTypeOptions,
   updateHttpActionParameter,
 } from "./utils";
@@ -49,6 +51,12 @@ const FIELDS_WITH_ERRORS = [
   "min",
   "max",
   "max_length",
+  "items.values",
+  "items.min",
+  "items.max",
+  "items.max_length",
+  "min_items",
+  "max_items",
 ] as const;
 
 type FieldWithError = (typeof FIELDS_WITH_ERRORS)[number];
@@ -150,6 +158,28 @@ export function HttpParameterDetails({
           onChange={(values) => update({ values })}
         />
       )}
+      {parameter.type === "list" && (
+        <Select
+          maw={SHORT_INPUT_WIDTH}
+          label={t`Item type`}
+          data={getListItemTypeOptions()}
+          value={parameter.items.type}
+          allowDeselect={false}
+          disabled={readOnly}
+          onChange={(type) => update({ items: { type } })}
+        />
+      )}
+      {parameter.type === "list" && parameter.items.type === "enum" && (
+        <TagsInput
+          maw={SHORT_INPUT_WIDTH}
+          label={t`Values`}
+          description={t`The values each item can have.`}
+          error={getFieldError("items.values")}
+          value={parameter.items.values}
+          disabled={readOnly}
+          onChange={(values) => update({ items: { values } })}
+        />
+      )}
       <Switch
         label={t`Required`}
         checked={parameter.required ?? false}
@@ -163,16 +193,40 @@ export function HttpParameterDetails({
         disabled={readOnly}
         onChange={(event) => update({ hidden: event.currentTarget.checked })}
       />
-      <HttpParameterValueInput
-        type={parameter.type}
-        values={parameter.type === "enum" ? parameter.values : undefined}
-        value={parameter.default}
-        label={t`Default`}
-        placeholder={t`No default`}
-        error={getFieldError("default")}
-        disabled={readOnly}
-        onChange={(value) => update({ default: value })}
-      />
+      {parameter.type === "list" ? (
+        <HttpParameterListDefaultInput
+          itemType={parameter.items.type}
+          values={
+            parameter.items.type === "enum" ? parameter.items.values : undefined
+          }
+          value={parameter.default}
+          label={t`Default`}
+          placeholder={t`No default`}
+          error={getFieldError("default")}
+          disabled={readOnly}
+          onChange={(value) => update({ default: value })}
+        />
+      ) : (
+        <HttpParameterValueInput
+          type={parameter.type}
+          values={parameter.type === "enum" ? parameter.values : undefined}
+          value={parameter.default}
+          label={t`Default`}
+          placeholder={t`No default`}
+          error={getFieldError("default")}
+          disabled={readOnly}
+          onChange={(value) => update({ default: value })}
+        />
+      )}
+      {parameter.type === "list" && (
+        <HttpParameterLimitInputs
+          type={parameter.items.type}
+          limits={getParameterLimits(parameter.items)}
+          getFieldError={(field) => errors[`${errorKey}.items.${field}`]}
+          disabled={readOnly}
+          onChange={(items) => update({ items })}
+        />
+      )}
       <HttpParameterLimitInputs
         type={parameter.type}
         limits={getParameterLimits(parameter)}

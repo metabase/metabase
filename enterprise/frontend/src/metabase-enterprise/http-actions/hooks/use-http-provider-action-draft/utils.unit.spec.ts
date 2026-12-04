@@ -1,6 +1,11 @@
-import type { HttpActionProviderDefinition } from "metabase-types/api";
+import type {
+  ActionProviderTemplate,
+  HttpActionProviderDefinition,
+  HttpActionProviderParameter,
+} from "metabase-types/api";
 import { createMockActionProviderTemplate } from "metabase-types/api/mocks";
 
+import { getHttpProviderActionClientErrors } from "./errors";
 import {
   getHttpProviderActionDefinition,
   getMissingConfigMessage,
@@ -54,6 +59,24 @@ describe("updateParameterOverride", () => {
       title: { max_length: 120 },
       kind: { values: ["bug"] },
     });
+  });
+
+  it("merges a change of a list's items into the override's items", () => {
+    const narrowed = updateParameterOverride(
+      updateParameterOverride(STORED, "ids", { items: { min: 1 } }),
+      "ids",
+      { items: { max: 5 } },
+    );
+    expect(narrowed.parameters?.ids).toEqual({ items: { min: 1, max: 5 } });
+  });
+
+  it("drops an item limit set to undefined, and the items once they're empty", () => {
+    const narrowed = updateParameterOverride(
+      updateParameterOverride(STORED, "ids", { items: { max_length: 10 } }),
+      "ids",
+      { items: { max_length: undefined } },
+    );
+    expect(narrowed.parameters).toEqual(STORED.parameters);
   });
 });
 
@@ -126,5 +149,41 @@ describe("getMissingConfigMessage", () => {
       getMissingConfigMessage({ template: "tracker/create_ticket" }, template),
     ).toBe("Project needs a value.");
     expect(getMissingConfigMessage(STORED, template)).toBeUndefined();
+  });
+});
+
+describe("getHttpProviderActionClientErrors", () => {
+  const template = createMockActionProviderTemplate({
+    parameters: [
+      { slug: "ids", type: "list", items: { type: "integer" } },
+      { slug: "scores", type: "list", items: { type: "number" } },
+    ],
+  });
+  const getErrors = (
+    parameters: Record<string, HttpActionProviderParameter>,
+    knownTemplate: ActionProviderTemplate | undefined,
+  ) =>
+    getHttpProviderActionClientErrors(
+      { name: "fileTicket", definition: { ...STORED, parameters } },
+      knownTemplate,
+    );
+
+  it("refuses a list default item that isn't of the template's item type, at the override's default", () => {
+    expect(
+      getErrors(
+        { ids: { default: [1, "1.5"] }, scores: { default: ["x"] } },
+        template,
+      ),
+    ).toEqual({
+      "http_action_provider.parameters.ids.default":
+        "Item 2: Enter a whole number.",
+      "http_action_provider.parameters.scores.default":
+        "Item 1: Enter a number.",
+    });
+  });
+
+  it("leaves a default of a parameter the template lacks, or of a template not known yet, to the server", () => {
+    expect(getErrors({ other: { default: ["x"] } }, template)).toEqual({});
+    expect(getErrors({ ids: { default: ["x"] } }, undefined)).toEqual({});
   });
 });

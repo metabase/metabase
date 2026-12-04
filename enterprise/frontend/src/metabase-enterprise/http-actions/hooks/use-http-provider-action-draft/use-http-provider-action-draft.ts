@@ -59,10 +59,9 @@ export function useHttpProviderActionDraft({
     () => getHttpProviderActionDefinition(draft, stored),
     [draft, stored],
   );
-  const templateCache = template?.response.cache;
   const clientErrors = useMemo(
-    () => getHttpProviderActionClientErrors(draft, templateCache),
-    [draft, templateCache],
+    () => getHttpProviderActionClientErrors(draft, template),
+    [draft, template],
   );
   const testBlocker =
     (template !== undefined

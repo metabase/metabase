@@ -228,6 +228,43 @@
       (testing "`schema` holds the action under `httpActions`, after the tables and metrics"
         (is (str/includes? ts "  metrics: { },\n  httpActions: {\n    everyType\n  }\n} as const;\n"))))))
 
+(deftest list-parameter-schema-test
+  (let [action (http-action 13 "tagIssues"
+                            {:parameters [{:slug "ids" :type "list" :items {:type "integer" :min 1} :min_items 1
+                                           :max_items 50 :required true}
+                                          {:slug "kinds" :type "list" :items {:type "enum" :values ["bug" "task"]}}]
+                             :request    {:method "GET" :url "https://example.com"}})
+        schema (schemas.http-action/http-action-schema action)]
+    (testing "a list parameter is typed by its items, without the limits, and its keys keep their order"
+      (let [{:strs [ids kinds]} (:parameters schema)]
+        (is (= [[:type "list"]
+                [:items {:type "integer" :jsType "number"}]
+                [:required true]]
+               (seq ids)))
+        (is (= [[:type "list"]
+                [:items {:type "enum" :jsType "string" :values ["bug" "task"]}]]
+               (seq kinds)))
+        (is (= [[:type "integer"] [:jsType "number"]] (seq (:items ids))))
+        (is (= [[:type "enum"] [:jsType "string"] [:values ["bug" "task"]]] (seq (:items kinds))))))
+    (testing "the generated TypeScript holds them"
+      (let [ts (typescript {:tables [] :metrics [] :http-actions [schema]})]
+        (is (str/includes? ts (str "    ids: {\n"
+                                   "      type: \"list\",\n"
+                                   "      items: {\n"
+                                   "        type: \"integer\",\n"
+                                   "        jsType: \"number\"\n"
+                                   "      },\n"
+                                   "      required: true\n"
+                                   "    },\n"
+                                   "    kinds: {\n"
+                                   "      type: \"list\",\n"
+                                   "      items: {\n"
+                                   "        type: \"enum\",\n"
+                                   "        jsType: \"string\",\n"
+                                   "        values: [ \"bug\", \"task\" ]\n"
+                                   "      }\n"
+                                   "    }\n")))))))
+
 (deftest http-action-export-names-test
   (let [ts (typescript {:tables       [(table 1 "orders" ["total"])]
                         :metrics      []

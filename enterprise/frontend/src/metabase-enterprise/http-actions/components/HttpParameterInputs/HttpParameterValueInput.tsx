@@ -7,7 +7,7 @@ import { PlaceholderInput } from "../HttpRequestEditor";
 import { OptionalNumberInput } from "../OptionalNumberInput";
 
 import {
-  type HttpParameterType,
+  type HttpParameterScalarType,
   type HttpParameterValue,
   INLINE_INPUT_WRAPPER_ORDER,
   getBooleanOptions,
@@ -17,7 +17,8 @@ import {
 } from "./utils";
 
 type HttpParameterValueInputProps = {
-  type: HttpParameterType;
+  /** A list's value has [[HttpParameterListInput]] instead. */
+  type: HttpParameterScalarType;
   /** The values an enum can have. */
   values?: string[];
   value: HttpParameterValue | undefined;

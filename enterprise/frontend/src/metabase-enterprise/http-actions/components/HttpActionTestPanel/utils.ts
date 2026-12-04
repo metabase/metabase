@@ -12,7 +12,7 @@ import type {
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { getFailureConditionLabel } from "../../utils";
+import { getFailureConditionLabel, getListValueError } from "../../utils";
 
 import type {
   HttpActionTestParameter,
@@ -65,7 +65,21 @@ export function getTestValue(
     .with("string", "date", "datetime", () =>
       typeof value === "string" ? value : undefined,
     )
+    .with("list", () => (Array.isArray(value) ? value : undefined))
     .exhaustive();
+}
+
+/** Why `value` of `parameter` can't be sent: a number field's text, or a number item's, that isn't a number. */
+export function getTestValueError(
+  parameter: HttpActionTestParameter,
+  value: HttpActionTestValue | undefined,
+): string | undefined {
+  if (parameter.type === "list") {
+    return Array.isArray(value)
+      ? getListValueError(parameter.items.type, value)
+      : undefined;
+  }
+  return Number.isNaN(value) ? t`Enter a number.` : undefined;
 }
 
 export function getTestRequestParameters(
@@ -82,15 +96,26 @@ export function getTestRequestParameters(
   );
 }
 
-/** The typed parameters of `template`, as the template action with `definition` narrows them. */
+/**
+ * The typed parameters of `template`, as the template action with `definition` narrows them. A list's items narrowed
+ * keep the template's item type, as an override's items have none.
+ */
 export function getProviderActionTestParameters(
   template: ActionProviderTemplate | undefined,
   definition: HttpActionProviderDefinition,
 ): HttpActionTestParameter[] {
-  return (template?.parameters ?? []).map((parameter) => ({
-    ...parameter,
-    ...definition.parameters?.[parameter.slug],
-  }));
+  return (template?.parameters ?? []).map(
+    (parameter): HttpActionTestParameter => {
+      const override = definition.parameters?.[parameter.slug];
+      return parameter.type === "list"
+        ? {
+            ...parameter,
+            ...override,
+            items: { ...parameter.items, ...override?.items },
+          }
+        : { ...parameter, ...override };
+    },
+  );
 }
 
 /** The body of the error a test was refused with: its message, error code and errors by parameter. */
