@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+
 import { renderWithProviders, screen } from "__support__/ui";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { RawSeries } from "metabase-types/api";
@@ -5,6 +7,7 @@ import {
   createMockCard,
   createMockColumn,
   createMockDatasetData,
+  createMockHabitDatasetData,
 } from "metabase-types/api/mocks";
 
 import { AnalysisResult } from "./AnalysisResult";
@@ -22,16 +25,7 @@ const RAW_SERIES: RawSeries = [
         "graph.metrics": ["people"],
       },
     }),
-    data: createMockDatasetData({
-      cols: [
-        createMockColumn({ name: "periods", base_type: "type/Integer" }),
-        createMockColumn({ name: "people", base_type: "type/Integer" }),
-      ],
-      rows: [
-        [1, 10],
-        [2, 5],
-      ],
-    }),
+    data: createMockHabitDatasetData(),
   },
 ];
 
@@ -53,25 +47,32 @@ type SetupOpts = {
   rawSeries?: RawSeries | null;
   isRunning?: boolean;
   error?: string;
+  isDisplayOpen?: boolean;
 };
 
-const getResult = ({
-  rawSeries = null,
-  isRunning = false,
-  error,
-}: SetupOpts) => (
-  <AnalysisResult
-    title={TITLE}
-    display="bar"
-    rawSeries={rawSeries}
-    isRunning={isRunning}
-    error={error}
-  />
-);
-
 const setup = (opts: SetupOpts) => {
+  const onToggleDisplay = jest.fn<void, []>();
+  const getResult = ({
+    rawSeries = null,
+    isRunning = false,
+    error,
+    isDisplayOpen = false,
+  }: SetupOpts) => (
+    <AnalysisResult
+      title={TITLE}
+      display="bar"
+      rawSeries={rawSeries}
+      isRunning={isRunning}
+      error={error}
+      isDisplayOpen={isDisplayOpen}
+      onToggleDisplay={onToggleDisplay}
+    />
+  );
   const { rerender } = renderWithProviders(getResult(opts));
-  return { rerender: (newOpts: SetupOpts) => rerender(getResult(newOpts)) };
+  return {
+    onToggleDisplay,
+    rerender: (newOpts: SetupOpts) => rerender(getResult(newOpts)),
+  };
 };
 
 describe("AnalysisResult", () => {
@@ -92,11 +93,11 @@ describe("AnalysisResult", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps the last chart under a running overlay while it reruns", async () => {
+  it("shows the last run's chart under a running overlay while it reruns", async () => {
     const { rerender } = setup({ rawSeries: FIRST_RESULT });
     expect(await screen.findByText("111")).toBeInTheDocument();
 
-    rerender({ isRunning: true });
+    rerender({ rawSeries: FIRST_RESULT, isRunning: true });
     expect(screen.getByText("111")).toBeInTheDocument();
     expect(screen.getByText("Doing science...")).toBeInTheDocument();
     expect(
@@ -109,24 +110,15 @@ describe("AnalysisResult", () => {
     expect(screen.queryByText("Doing science...")).not.toBeInTheDocument();
   });
 
-  it("drops the last chart when a rerun fails", async () => {
+  it("shows a skeleton for a rerun with no last chart to show", async () => {
     const { rerender } = setup({ rawSeries: FIRST_RESULT });
     expect(await screen.findByText("111")).toBeInTheDocument();
 
-    rerender({ isRunning: true });
     rerender({ error: "The table is gone" });
     expect(screen.getByText("The table is gone")).toBeInTheDocument();
     expect(screen.queryByTestId("visualization-root")).not.toBeInTheDocument();
-  });
-
-  it("doesn't bring back a chart from before a failed run", async () => {
-    const { rerender } = setup({ rawSeries: FIRST_RESULT });
-    expect(await screen.findByText("111")).toBeInTheDocument();
 
     rerender({ isRunning: true });
-    rerender({ error: "The table is gone" });
-    rerender({ isRunning: true });
-
     expect(screen.queryByText("111")).not.toBeInTheDocument();
     expect(screen.getByTestId("analysis-result-skeleton")).toBeInTheDocument();
   });
@@ -136,5 +128,51 @@ describe("AnalysisResult", () => {
 
     expect(screen.getByText("The table is gone")).toBeInTheDocument();
     expect(screen.queryByTestId("visualization-root")).not.toBeInTheDocument();
+  });
+
+  describe("display options", () => {
+    it("can't be shown before there's a result", () => {
+      setup({ isRunning: true });
+
+      expect(
+        screen.getByRole("button", { name: "Show display options" }),
+      ).toBeDisabled();
+    });
+
+    it("can be shown once there's a result", async () => {
+      const { onToggleDisplay } = setup({ rawSeries: RAW_SERIES });
+
+      const button = screen.getByRole("button", {
+        name: "Show display options",
+      });
+      expect(button).toHaveAttribute("aria-pressed", "false");
+      await userEvent.click(button);
+
+      expect(onToggleDisplay).toHaveBeenCalledTimes(1);
+    });
+
+    it("can still be shown while the analysis reruns", async () => {
+      setup({ rawSeries: FIRST_RESULT, isRunning: true });
+      expect(await screen.findByText("111")).toBeInTheDocument();
+
+      expect(
+        screen.getByRole("button", { name: "Show display options" }),
+      ).toBeEnabled();
+    });
+
+    it("can be hidden when the result is gone", async () => {
+      const { onToggleDisplay } = setup({
+        error: "The table is gone",
+        isDisplayOpen: true,
+      });
+
+      const button = screen.getByRole("button", {
+        name: "Hide display options",
+      });
+      expect(button).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(button);
+
+      expect(onToggleDisplay).toHaveBeenCalledTimes(1);
+    });
   });
 });

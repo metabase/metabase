@@ -10,6 +10,8 @@ type TestSettings = {
   granularity: string;
   counting: string;
   drill: string | null;
+  "display.settings": Record<string, unknown>;
+  "display.colors": Record<string, string>;
 };
 
 const PATH = "/product-analysis/new";
@@ -102,6 +104,7 @@ describe("useStoredSettings", () => {
 
       expect(result.current.storedSettings).toEqual(SAVED);
       expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(result.current.hasUnsavedQueryChanges).toBe(false);
       expect(getHash()).toBe("");
     });
 
@@ -113,7 +116,40 @@ describe("useStoredSettings", () => {
       const stored = { ...SAVED, granularity: "month" };
       expect(result.current.storedSettings).toEqual(stored);
       expect(result.current.hasUnsavedChanges).toBe(true);
+      expect(result.current.hasUnsavedQueryChanges).toBe(true);
       expect(getHash()).toBe(encodeSettings(stored));
+    });
+
+    it.each([
+      ["chart settings", { "display.settings": { "graph.show_values": true } }],
+      ["colors", { "display.colors": { series: "#EF8C8C" } }],
+    ] as const)(
+      "counts a change to the display's %s as unsaved, but not as a query change",
+      (_description, change) => {
+        const { result, getHash } = setup({ savedSettings: SAVED });
+
+        act(() => result.current.onChangeSettings(change));
+
+        const stored = { ...SAVED, ...change };
+        expect(result.current.storedSettings).toEqual(stored);
+        expect(result.current.hasUnsavedChanges).toBe(true);
+        expect(result.current.hasUnsavedQueryChanges).toBe(false);
+        expect(getHash()).toBe(encodeSettings(stored));
+      },
+    );
+
+    it("counts a query change made alongside a display change", () => {
+      const { result } = setup({ savedSettings: SAVED });
+
+      act(() =>
+        result.current.onChangeSettings({
+          "display.colors": { series: "#EF8C8C" },
+        }),
+      );
+      act(() => result.current.onChangeSettings({ granularity: "month" }));
+
+      expect(result.current.hasUnsavedChanges).toBe(true);
+      expect(result.current.hasUnsavedQueryChanges).toBe(true);
     });
 
     it("clears the hash when a change goes back to the saved settings", () => {

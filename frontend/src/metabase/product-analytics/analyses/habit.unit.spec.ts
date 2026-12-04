@@ -1,3 +1,4 @@
+import { color } from "metabase/ui/colors";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
@@ -21,10 +22,14 @@ const SETTINGS: HabitSettings = {
   counting: "person",
   granularity: "day",
   drill: null,
+  "display.settings": {},
+  "display.colors": {},
   "habit.active": null,
   "habit.values": "count",
   breakout: null,
 };
+
+const PICKED_COLOR = "#EF8C8C";
 
 const PEOPLE_KEY = getColumnKey({ name: "people" });
 
@@ -57,6 +62,45 @@ describe("HABIT_CONFIG.getVizSettings", () => {
         "graph.dimensions"
       ],
     ).toEqual(["periods", "breakout"]);
+  });
+
+  it("shows people in the shared color, which follows the palette", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings(SETTINGS);
+
+    expect(vizSettings.series_settings?.people).toEqual({
+      title: "People",
+      color: color("accent0"),
+      color_name: "accent0",
+    });
+  });
+
+  it("shows people in the picked color", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings({
+      ...SETTINGS,
+      "display.colors": { series: PICKED_COLOR },
+    });
+
+    expect(vizSettings.series_settings?.people).toEqual({
+      title: "People",
+      color: PICKED_COLOR,
+    });
+  });
+});
+
+describe("HABIT_CONFIG.getColorSlots", () => {
+  it("offers the chart's one color, which starts as the shared color", () => {
+    expect(HABIT_CONFIG.getColorSlots(SETTINGS)).toEqual([
+      { key: "series", label: "Color", color: color("accent0") },
+    ]);
+  });
+
+  it("gives the picked color", () => {
+    expect(
+      HABIT_CONFIG.getColorSlots({
+        ...SETTINGS,
+        "display.colors": { series: PICKED_COLOR },
+      }),
+    ).toEqual([{ key: "series", label: "Color", color: PICKED_COLOR }]);
   });
 });
 

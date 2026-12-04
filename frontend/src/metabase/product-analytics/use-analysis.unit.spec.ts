@@ -16,9 +16,9 @@ import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { CardId, Dataset, RawSeries, Table } from "metabase-types/api";
 import {
   createMockCard,
-  createMockColumn,
   createMockDataset,
   createMockField,
+  createMockHabitDatasetData,
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -40,13 +40,7 @@ const EVENT_TABLE = createOrdersTable({
 });
 
 const HABIT_DATASET: Dataset = createMockDataset({
-  data: {
-    cols: [
-      createMockColumn({ name: "periods", base_type: "type/Integer" }),
-      createMockColumn({ name: "people", base_type: "type/Integer" }),
-    ],
-    rows: [[1, 10]],
-  },
+  data: createMockHabitDatasetData([[1, 10]]),
 });
 
 const CARD_ID = 7;
@@ -309,6 +303,8 @@ describe("useAnalysis", () => {
       date_range: "past90days",
       counting: "person",
       granularity: "week",
+      "display.settings": {},
+      "display.colors": {},
       drill: null,
       "habit.active": null,
       "habit.values": "count",
@@ -367,6 +363,80 @@ describe("useAnalysis", () => {
         },
         {},
       ],
+    });
+  });
+
+  it("draws the chart with the user's display settings, and keeps the settings it derives", async () => {
+    const { result } = setup({
+      storedSettings: {
+        "display.settings": {
+          "graph.show_values": true,
+          // Settings the analysis derives, as a crafted link could give them.
+          "graph.y_axis.title_text": "Users",
+          series_settings: { people: { color: "#000000" } },
+        },
+      },
+    });
+
+    const derivedVizSettings = checkNotNull(result.current.derivedVizSettings);
+    expect(derivedVizSettings).toMatchObject({
+      "graph.metrics": ["people"],
+      "graph.y_axis.title_text": "People",
+    });
+    expect(derivedVizSettings).not.toHaveProperty("graph.show_values");
+    const vizSettings = { ...derivedVizSettings, "graph.show_values": true };
+    expect(result.current.vizSettings).toEqual(vizSettings);
+    await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
+    expect(result.current.rawSeries?.[0].card.visualization_settings).toEqual(
+      vizSettings,
+    );
+  });
+
+  it("derives the chart settings with the picked colors, and gives the color slots", () => {
+    const { result } = setup({
+      storedSettings: { "display.colors": { series: "#EF8C8C" } },
+    });
+
+    expect(
+      result.current.derivedVizSettings?.series_settings?.people,
+    ).toMatchObject({ color: "#EF8C8C" });
+    expect(result.current.vizSettings?.series_settings?.people).toMatchObject({
+      color: "#EF8C8C",
+    });
+    expect(result.current.colorSlots).toEqual([
+      { key: "series", label: "Color", color: "#EF8C8C" },
+    ]);
+  });
+
+  it("keeps the query and its result for a display change, without running again", async () => {
+    const { result, rerender } = setup({});
+    await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
+    const query = result.current.query;
+
+    rerender({
+      table: EVENT_TABLE,
+      storedSettings: { "display.settings": { "graph.show_values": true } },
+    });
+
+    expect(result.current.query).toBe(query);
+    expect(result.current.isRunning).toBe(false);
+    expect(
+      result.current.rawSeries?.[0].card.visualization_settings,
+    ).toMatchObject({ "graph.show_values": true });
+    expect(getRunRequests()).toHaveLength(1);
+  });
+
+  it("saves the user's display changes with the analysis", () => {
+    const { result } = setup({
+      storedSettings: {
+        "display.settings": { "graph.show_values": true },
+        "display.colors": { series: "#EF8C8C" },
+      },
+    });
+
+    expect(result.current.productAnalysis).toMatchObject({
+      "display.settings": { "graph.show_values": true },
+      "display.colors": { series: "#EF8C8C" },
     });
   });
 
@@ -439,6 +509,8 @@ describe("useAnalysis", () => {
       date_range: "past90days",
       counting: "person",
       granularity: "day",
+      "display.settings": {},
+      "display.colors": {},
       drill: null,
       "habit.active": null,
       "habit.values": "count",

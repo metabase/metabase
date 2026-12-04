@@ -26,7 +26,13 @@ export type AnalysisContext = {
  */
 export type CommonSettings = Pick<
   ProductAnalysis,
-  "base_query" | "date_range" | "counting" | "granularity" | "breakout"
+  | "base_query"
+  | "date_range"
+  | "counting"
+  | "granularity"
+  | "display.settings"
+  | "display.colors"
+  | "breakout"
 > & {
   /** A clicked cell, and what to show for it in a modal. */
   drill: Lib.AnalysisDrill | null;
@@ -56,14 +62,26 @@ export type AnalysisSettingDefinitions<TSettings> = CompleteSettingDefinitions<
   TSettings
 >;
 
+/** A color of the chart that the user can pick. */
+export type ColorSlot = {
+  /** Its key in the `display.colors` setting. */
+  key: string;
+  label: string;
+  /** The picked color, or the chart's own. */
+  color: string;
+};
+
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: CommonSettingsOptions;
   settings: AnalysisSettingDefinitions<AnalysisSettingsByKind[K]>;
   getTitle: (settings: AnalysisSettingsByKind[K]) => string;
   getDisplay: (settings: AnalysisSettingsByKind[K]) => CardDisplayType;
+  /** The chart settings the analysis derives, with the picked colors. */
   getVizSettings: (
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
+  /** The colors the user can pick, in the order the display panel lists them. */
+  getColorSlots: (settings: AnalysisSettingsByKind[K]) => ColorSlot[];
   /**
    * How a drill's result is shown, like titles for the analysis's own columns
    * in it. `baseQuery` is the base query the settings were read from.

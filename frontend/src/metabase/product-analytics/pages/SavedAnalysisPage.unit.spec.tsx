@@ -15,23 +15,26 @@ import {
   setupRecentViewsAndSelectionsEndpoints,
   setupTablesEndpoints,
 } from "__support__/server-mocks";
+import type { MockResponse } from "__support__/server-mocks/types";
 import { createMockState } from "__support__/state";
 import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { Api } from "metabase/api";
 import { idTag } from "metabase/api/tags";
 import { toRouteObjects } from "metabase/router";
+import { color } from "metabase/ui/colors";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type { Card } from "metabase-types/api";
+import type { Card, Dataset } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
-  createMockColumn,
   createMockDatabase,
   createMockDataset,
   createMockField,
+  createMockHabitDatasetData,
   createMockProductAnalysis,
   createMockTable,
   createMockUser,
@@ -40,7 +43,7 @@ import {
 import { getSavedSettings } from "../analysis-card";
 import { getRoutes } from "../routes";
 import { getHabitDrill, getHabitQuery } from "../test-utils";
-import { encodeSettings } from "../url-state";
+import { decodeSettings, encodeSettings } from "../url-state";
 import {
   JUST_CREATED_STATE,
   isJustCreated,
@@ -132,29 +135,32 @@ const CARD = createMockCard({
   product_analysis: ANALYSIS,
 });
 
-/** A Habit chart's result. A drill's title reads its columns. */
-const CHART_DATASET = createMockDataset({
-  data: {
-    cols: [
-      createMockColumn({ name: "periods", base_type: "type/Integer" }),
-      createMockColumn({ name: "people", base_type: "type/Integer" }),
-    ],
-  },
+/**
+ * A result Habit's chart can draw, so the chart has display options. A drill's
+ * title reads its columns.
+ */
+const HABIT_DATASET: Dataset = createMockDataset({
+  data: createMockHabitDatasetData(),
 });
 
 type SetupOpts = {
   card?: Card;
+  dataset?: Dataset;
+  /** The result of the analysis's own run. By default, `dataset`. */
+  adhocRun?: MockResponse<Dataset>;
   initialRoute?: string;
 };
 
 const setup = ({
   card = CARD,
+  dataset = createMockDataset(),
+  adhocRun = dataset,
   initialRoute = `/product-analysis/${card.id}`,
 }: SetupOpts = {}) => {
   setupTablesEndpoints([EVENT_TABLE]);
   setupCardEndpoints(card);
-  setupCardQueryEndpoints(card, CHART_DATASET);
-  setupAdhocQueryEndpoint(createMockDataset());
+  setupCardQueryEndpoints(card, dataset);
+  setupAdhocQueryEndpoint(adhocRun);
   // The save modal's collection picker.
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });
   setupCollectionsEndpoints({
@@ -178,6 +184,18 @@ const getCardRuns = () =>
   fetchMock.callHistory.calls(`path:/api/card/${CARD.id}/query`);
 const getQueryRuns = () => fetchMock.callHistory.calls("path:/api/dataset");
 const getCardFetches = () => fetchMock.callHistory.calls(`card-${CARD.id}-get`);
+
+const openDisplayPanel = async () => {
+  const button = await screen.findByRole("button", {
+    name: "Show display options",
+  });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+  return screen.findByRole("region", { name: "Chart settings" });
+};
+
+const findShowValuesToggle = () =>
+  screen.findByRole("switch", { name: "Show values on data points" });
 
 const changeGranularity = async (from: string, to: string) => {
   await userEvent.click(
@@ -294,6 +312,7 @@ describe("SavedAnalysisPage", () => {
       6,
     );
     const { router } = setup({
+      dataset: HABIT_DATASET,
       initialRoute: `/product-analysis/${CARD.id}#${encodeSettings({
         ...getSavedSettings(ANALYSIS),
         drill,
@@ -310,6 +329,135 @@ describe("SavedAnalysisPage", () => {
       within(dialog).getByRole("button", { name: "Close" }),
     );
     await waitFor(() => expect(router.location.hash).toBe(""));
+  });
+
+  describe("display options", () => {
+    it("keeps running the card for a display change, and saves it with the analysis", async () => {
+      const { router } = setup({ dataset: HABIT_DATASET });
+      await waitFor(() => expect(getCardRuns()).toHaveLength(1));
+
+      await openDisplayPanel();
+      await userEvent.click(await findShowValuesToggle());
+
+      await waitFor(() => expect(router.location.hash).not.toBe(""));
+      expect(await findShowValuesToggle()).toBeChecked();
+      expect(getCardRuns()).toHaveLength(1);
+      expect(getQueryRuns()).toHaveLength(0);
+
+      const displaySettings = { "graph.show_values": true };
+      const productAnalysis = {
+        ...ANALYSIS,
+        "display.settings": displaySettings,
+      };
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(
+        await screen.findByRole("radio", {
+          name: 'Replace original analysis, "Weekly habit"',
+        }),
+      ).toBeChecked();
+      fetchMock.modifyRoute(`card-${CARD.id}-get`, {
+        response: { ...CARD, product_analysis: productAnalysis },
+      });
+      await userEvent.click(screen.getByTestId("save-question-button"));
+
+      await waitFor(async () =>
+        expect(
+          await findRequestBodies({
+            method: "PUT",
+            urlSuffix: `/api/card/${CARD.id}`,
+          }),
+        ).toEqual([
+          expect.objectContaining({
+            product_analysis: productAnalysis,
+            // What a dashboard draws the card with.
+            visualization_settings: expect.objectContaining({
+              "graph.metrics": ["people"],
+              ...displaySettings,
+            }),
+          }),
+        ]),
+      );
+      await waitFor(() => expect(router.location.hash).toBe(""));
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(await findShowValuesToggle()).toBeChecked();
+    });
+
+    it("opens with the saved display changes and colors", async () => {
+      setup({
+        dataset: HABIT_DATASET,
+        card: {
+          ...CARD,
+          product_analysis: {
+            ...ANALYSIS,
+            "display.settings": { "graph.show_values": true },
+            "display.colors": { series: "#EF8C8C" },
+          },
+        },
+      });
+
+      const panel = await openDisplayPanel();
+
+      expect(await findShowValuesToggle()).toBeChecked();
+      expect(within(panel).getByLabelText("#EF8C8C")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("saves a picked color with the analysis", async () => {
+      const { router } = setup({ dataset: HABIT_DATASET });
+      const panel = await openDisplayPanel();
+
+      await userEvent.click(within(panel).getByLabelText(color("accent0")));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByLabelText(
+          color("accent1"),
+        ),
+      );
+
+      expect(
+        await within(panel).findByLabelText(color("accent1")),
+      ).toBeInTheDocument();
+      expect(
+        decodeSettings(router.location.hash.replace(/^#/, "")),
+      ).toMatchObject({ "display.colors": { series: color("accent1") } });
+      expect(getQueryRuns()).toHaveLength(0);
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+
+    it("keeps the display changes, and the last result's chart and options, while the analysis reruns", async () => {
+      const rerun = defer<Dataset>();
+      const { router } = setup({
+        dataset: HABIT_DATASET,
+        adhocRun: () => rerun.promise,
+      });
+      await openDisplayPanel();
+      await userEvent.click(await findShowValuesToggle());
+      await waitFor(() => expect(router.location.hash).not.toBe(""));
+
+      await changeGranularity("week", "Day");
+
+      await waitFor(() => expect(getQueryRuns()).toHaveLength(1));
+      expect(await screen.findByText("Doing science...")).toBeInTheDocument();
+      expect(screen.getByTestId("visualization-root")).toBeInTheDocument();
+      expect(await findShowValuesToggle()).toBeChecked();
+      expect(
+        screen.queryByText(
+          "Display options appear once the chart has results.",
+        ),
+      ).not.toBeInTheDocument();
+
+      rerun.resolve(HABIT_DATASET);
+
+      await waitFor(() =>
+        expect(screen.queryByText("Doing science...")).not.toBeInTheDocument(),
+      );
+      expect(await findShowValuesToggle()).toBeChecked();
+      expect(
+        decodeSettings(router.location.hash.replace(/^#/, "")),
+      ).toMatchObject({
+        granularity: "day",
+        "display.settings": { "graph.show_values": true },
+      });
+    });
   });
 
   it("lets a viewer who can't edit the card save a copy, but not rename it", async () => {

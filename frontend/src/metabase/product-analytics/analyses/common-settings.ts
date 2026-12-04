@@ -3,6 +3,7 @@ import { isOneOf } from "metabase-types/guards";
 
 import { getTableQuery, readBaseQuery } from "../base-query";
 import { parseDateRange } from "../date-range";
+import { isDisplayColors, isDisplaySettings } from "../display-settings";
 import { isAnalysisDrill } from "../drills/drill";
 
 import type {
@@ -42,6 +43,16 @@ export const getCommonSettings = ({
     isValid: (_context, settings) =>
       settings.breakout === null ||
       Lib.fromJsBreakoutClause(settings.breakout) !== null,
+  },
+  "display.settings": {
+    getDefault: () => ({}),
+    isValid: (_context, settings) =>
+      isDisplaySettings(settings["display.settings"]),
+  },
+  "display.colors": {
+    getDefault: () => ({}),
+    isValid: (_context, settings) =>
+      isDisplayColors(settings["display.colors"]),
   },
   drill: {
     getDefault: () => null,

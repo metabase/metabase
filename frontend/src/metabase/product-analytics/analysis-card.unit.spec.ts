@@ -25,6 +25,8 @@ const SETTINGS: Omit<HabitSettings, "drill"> = {
   date_range: "past30days",
   counting: "person",
   granularity: "week",
+  "display.settings": { "graph.show_values": true },
+  "display.colors": { series: "#EF8C8C" },
   "habit.active": null,
   "habit.values": "percent",
   breakout: null,

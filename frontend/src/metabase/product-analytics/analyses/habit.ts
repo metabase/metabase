@@ -18,6 +18,7 @@ import { getCommonSettings } from "./common-settings";
 import {
   getAxisTitleSettings,
   getPercentColumnSettings,
+  getSeriesColorSlot,
   getSeriesSettings,
 } from "./series-settings";
 import type { AnalysisConfig, CommonSettingsOptions } from "./types";
@@ -97,7 +98,11 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
           ? [PERIODS_COLUMN, BREAKOUT_COLUMN]
           : [PERIODS_COLUMN],
       "graph.metrics": [PEOPLE_COLUMN],
-      ...getSeriesSettings(PEOPLE_COLUMN, t`People`),
+      ...getSeriesSettings(
+        PEOPLE_COLUMN,
+        t`People`,
+        settings["display.colors"],
+      ),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
       ...getAxisTitleSettings({
         x: getPeriodsTitle(settings.granularity),
@@ -105,6 +110,7 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       }),
     };
   },
+  getColorSlots: (settings) => [getSeriesColorSlot(settings["display.colors"])],
   getDrillVizSettings: (
     { granularity, breakout: storedBreakout },
     baseQuery,
