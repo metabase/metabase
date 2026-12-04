@@ -351,7 +351,7 @@ describe("ExplainAccess", () => {
 
     expect(
       screen.getByText(
-        "The question gets the lowest level among the tables it reads. Each table uses the best level that any of their groups gives.",
+        "The question gets the lowest level among the tables it reads. Each table's level is the best that any of the person's groups gives it.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("1 million rows")).toBeInTheDocument();

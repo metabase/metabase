@@ -421,7 +421,7 @@ function TableDownloadRows({ tables, level }: TableDownloadRowsProps) {
   return (
     <>
       <BodyText c="text-secondary" py="sm">
-        {t`The question gets the lowest level among the tables it reads. Each table uses the best level that any of their groups gives.`}
+        {t`The question gets the lowest level among the tables it reads. Each table's level is the best that any of the person's groups gives it.`}
       </BodyText>
       {tables.map((table) => {
         const { value, groups } = table["download-results"];
