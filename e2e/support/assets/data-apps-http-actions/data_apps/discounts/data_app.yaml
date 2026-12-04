@@ -1,0 +1,12 @@
+allowed_actions:
+- 2cfpNUk0Pb5sItOz4jVAg
+allowed_hosts: []
+collection: httpActionsCollection
+description: Requests a discount from the test CRM through the requestDiscount HTTP action.
+entity_id: httpActionsDataApp001
+name: Discounts
+path: dist/index.js
+slug: discounts
+version: 1
+serdes/meta:
+- model: DataApp

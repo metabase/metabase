@@ -29,6 +29,12 @@
     "../enterprise/frontend/src/embedding-sdk-shared/types/globals.d.ts"
   ],
   // Data-app fixtures and host apps are standalone SDK apps (built by Vite,
-  // typechecked by their own tsconfig) — not part of the e2e TS program.
-  "exclude": ["support/assets/data-apps", "embedding-sdk-host-apps"]
+  // typechecked by their own tsconfig) — not part of the e2e TS program. So is
+  // the HTTP actions test backend, which Node runs as it is.
+  "exclude": [
+    "support/assets/data-apps",
+    "support/assets/data-apps-http-actions",
+    "support/http-actions-test-backend",
+    "embedding-sdk-host-apps"
+  ]
 }

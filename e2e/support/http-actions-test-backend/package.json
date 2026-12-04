@@ -1,0 +1,13 @@
+{
+  "name": "metabase-http-actions-test-backend",
+  "private": true,
+  "description": "A fake 3rd-party backend for the HTTP actions e2e tests",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test \"test/**/*.test.ts\""
+  }
+}

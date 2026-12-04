@@ -1,0 +1,50 @@
+name: requestDiscount
+description: Send a discount request to the test CRM for approval
+entity_id: 2cfpNUk0Pb5sItOz4jVAg
+type: http_action
+http_action:
+  parameters:
+    - slug: deal_id
+      type: integer
+      required: true
+    - slug: discount_pct
+      type: number
+      required: true
+      min: 0
+      # The CRM's own range. It refuses over 50 itself, which the e2e shows as the upstream's message.
+      max: 100
+    - slug: reason
+      type: string
+      max_length: 500
+    - slug: priority
+      type: enum
+      values: [low, normal, high]
+      default: normal
+  secrets: [crm_api_token]
+  env: [crm_base_url]
+  request:
+    method: POST
+    url: "{{env.crm_base_url}}/api/v2/deals/{{params.deal_id}}/discounts"
+    headers:
+      Authorization: "Bearer {{secrets.crm_api_token}}"
+      X-Idempotency-Key: "{{request.id}}"
+    query:
+      source: metabase
+    body:
+      type: json
+      content:
+        discount: "{{params.discount_pct}}"
+        reason: "{{params.reason}}"
+        priority: "{{params.priority}}"
+        requested_by: { id: "{{user.id}}", email: "{{user.email}}" }
+    timeout_ms: 10000
+    sign_identity: true
+  response:
+    success_status: [201]
+    error_message: error.message
+    result:
+      request_id: { path: id, type: string }
+      status: { type: enum, values: [approved, pending_approval] }
+      approved_by: string
+serdes/meta:
+  - model: Action

@@ -35,6 +35,10 @@ import {
   removeDataAppPaths,
   writeDataAppFiles,
 } from "./helpers/e2e-data-app-tasks";
+import {
+  startHttpActionsTestBackend,
+  stopHttpActionsTestBackend,
+} from "./helpers/e2e-http-actions-test-backend-tasks";
 import { signJwt } from "./helpers/e2e-jwt-tasks";
 import {
   startMockLlmServer,
@@ -317,6 +321,8 @@ const defaultConfig = {
       copyDataAppsFixture,
       writeDataAppFiles,
       removeDataAppPaths,
+      startHttpActionsTestBackend,
+      stopHttpActionsTestBackend,
       ...perTestCaptureTasks,
     });
 
