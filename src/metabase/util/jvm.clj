@@ -360,8 +360,8 @@
   `(run-in-virtual-thread (bound-fn* (^:once fn [] ~@body))))
 
 (defn thread-factory
-  "A ThreadFactory naming its threads `name-format`, with any `%d` replaced by a counter from 1. Threads are daemons
-  unless `:daemon?` is false."
+  "A ThreadFactory that names its nth thread `(format name-format n)`, counting from 1. Threads are daemons
+  unless `:daemon?` is false. A `name-format` that `format` rejects throws when the first thread is made."
   ^java.util.concurrent.ThreadFactory [^String name-format & {:keys [daemon?] :or {daemon? true}}]
   (let [counter (AtomicLong.)]
     #_{:clj-kondo/ignore [:metabase/discourage-thread-factory]} ; the helper the linter points to
