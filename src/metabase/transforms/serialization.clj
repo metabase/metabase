@@ -13,7 +13,7 @@
 (defn export-strings
   "A transform fn exporting the values as strings."
   [_store _rows values _opts]
-  (mapv str values))
+  (mapv #(some-> % str) values))
 
 (def string-transform
   "The transform of a column exported as a string and imported as it is."

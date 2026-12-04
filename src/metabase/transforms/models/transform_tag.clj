@@ -241,7 +241,7 @@
    :copy          [:entity_id :built_in_type]
    :transform     {:name transforms.serialization/string-transform}
    :insert!       #(create-transform-tags! % {:writer :import})
-   :update!       #(update-transform-tags! % {:writer :import})
+   :update!       #(do (update-transform-tags! % {:writer :import}) %)
    :delete!       delete-transform-tags!
    :storage-paths transforms.serialization/transform-tag-storage-paths})
 

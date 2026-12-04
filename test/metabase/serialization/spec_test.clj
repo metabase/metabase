@@ -80,6 +80,15 @@
   (testing "spec without a write function fails the spec schema"
     (is (some? (mr/explain ::serialization.spec/spec {:schema :string :insert! identity :update! identity})))))
 
+(deftest specs-update-returns-rows-test
+  (testing "the :update! of each spec returns the row it was given, so that an import loads the row and its children"
+    (mt/with-premium-features #{:serialization :transforms-basic :transforms-python :transforms-testing}
+      (doseq [[model-name model spec] (model-specs)
+              :let [pk  (serialization.spec/primary-key model)
+                    row {pk (if (= :model/Setting model) "no-such-setting" Integer/MAX_VALUE)}]]
+        (testing model-name
+          (is (= [row] (vec ((:update! spec) [row])))))))))
+
 (deftest schema-keys-match-external-keys-test
   (testing "the schema of each spec declares exactly the keys an import reads from its entities"
     (doseq [[model-name model spec] (model-specs)]
