@@ -551,6 +551,11 @@ describe("scenarios > search", () => {
           moderated_item_type: "card",
           moderated_item_id: ORDERS_COUNT_QUESTION_ID,
         });
+        H.createQuestion({
+          name: "Uncurated question",
+          collection_id: null,
+          query: { "source-table": ORDERS_ID, limit: 1 },
+        });
         H.createCollection({
           name: "Curated search collection",
           authority_level: "official",
@@ -569,6 +574,15 @@ describe("scenarios > search", () => {
         H.commandPaletteSearch("e");
         cy.wait("@search");
 
+        cy.contains(
+          '[data-testid="search-result-item"]',
+          "Uncurated question",
+        ).should("exist");
+        cy.contains(
+          '[data-testid="search-result-item"]',
+          "Official curated question",
+        ).should("exist");
+
         cy.intercept("GET", "/api/search?q=*curated=true*").as("curatedSearch");
         cy.findByTestId("curated-search-filter")
           .findByLabelText("Curated content only")
@@ -576,6 +590,10 @@ describe("scenarios > search", () => {
 
         cy.url().should("include", "curated=true");
         cy.wait("@curatedSearch");
+        cy.contains(
+          '[data-testid="search-result-item"]',
+          "Uncurated question",
+        ).should("not.exist");
 
         cy.contains(
           '[data-testid="search-result-item"]',
