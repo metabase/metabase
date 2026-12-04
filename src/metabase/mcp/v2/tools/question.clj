@@ -192,7 +192,7 @@
                           (message/msg ["Invalid inline query — see learn(\"query-dialect\")."]))))))]
     (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
       (common/throw-teaching-error
-       (message/msg ["Invalid inline query. See learn(\"query-dialect\"). %s"]
+       (message/msg ["Invalid inline query. %s"]
                     (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))))
     resolved))
 

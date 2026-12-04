@@ -342,9 +342,11 @@
                                    {:method "create"
                                     :name   card-name
                                     :query  {:database (mt/id)
-                                             :stages   [{:source-table (mt/id :orders), :limit -1}]}})]
+                                             :stages   [{:source-table (mt/id :orders), :limit -1}]}})
+              text      (-> result :content first :text)]
           (is (:isError result))
-          (is (str/includes? (-> result :content first :text) "limit"))
+          (is (str/includes? text "limit"))
+          (is (not (str/includes? text "learn")))
           (is (not (t2/exists? :model/Card :name card-name))))))))
 
 (deftest write-result-is-text-only-test
