@@ -23,7 +23,7 @@ export const getUserCanWriteSegments = (
   }
 
   const isRemoteSyncReadOnly =
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly(state);
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly(state);
 
   return !isRemoteSyncReadOnly || !isTablePublished;
 };
@@ -37,7 +37,7 @@ export const getUserCanWriteMeasures = (
   }
 
   const isRemoteSyncReadOnly =
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly(state);
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly(state);
 
   return !isRemoteSyncReadOnly || !isTablePublished;
 };

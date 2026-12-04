@@ -296,8 +296,8 @@
     #{}))
 
 (methodical/defmethod t2/batched-hydrate [:model/Table :can_write]
-  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when a
-  read-only instance syncs the Table."
+  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when
+  the Table is synced where synced content is read-only."
   [_model k tables]
   (let [rows     (into [] (remove nil?) tables)
         _        (run! check-permission-keys rows)
