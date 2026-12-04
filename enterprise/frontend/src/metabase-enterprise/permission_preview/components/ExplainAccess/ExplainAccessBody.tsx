@@ -44,6 +44,7 @@ import {
   usesSql,
 } from "./explain";
 import {
+  getCannotTellStatus,
   getCollectionStatus,
   getCreateQueriesStatus,
   getDownloadResultsStatus,
@@ -107,6 +108,7 @@ export function ExplainAccessBody({
               downloads={query.reasons.downloads}
               tables={tables}
               isRefused={read.decision === "denied"}
+              isUndecided={query.decision === "undecided"}
               onOpenDetail={onOpenDetail}
             />
           )}
@@ -541,12 +543,14 @@ function DownloadCard({ tables, download, onOpenDetail }: DownloadCardProps) {
     return null;
   }
   const isRefused = download.decision === "denied";
+  const isUndecided = download.decision === "undecided";
 
   return (
     <SheetCard title={t`Download`}>
       <DownloadRow
         name={reason.kind === "sql" ? t`SQL results` : t`Query builder results`}
         value={isRefused ? "no" : reason.value}
+        isUndecided={isUndecided}
         isUnexplainedRefusal={isRefused && reason.value !== "no"}
       >
         {reason.kind === "sql" ? (
@@ -559,7 +563,16 @@ function DownloadCard({ tables, download, onOpenDetail }: DownloadCardProps) {
           />
         )}
       </DownloadRow>
+      {isUndecided && <UndecidedDownloadNote />}
     </SheetCard>
+  );
+}
+
+function UndecidedDownloadNote() {
+  return (
+    <BodyText c="text-secondary" py="sm">
+      {t`Download access depends on whether they can see the results.`}
+    </BodyText>
   );
 }
 
@@ -568,6 +581,8 @@ interface DashboardDownloadCardProps {
   tables: PermissionDebugTable[];
   /** The person can't open the dashboard, so nothing on it exports */
   isRefused: boolean;
+  /** Run can't tell whether the person sees the dashboard's results */
+  isUndecided: boolean;
   onOpenDetail: (detail: ExplainDetail) => void;
 }
 
@@ -576,6 +591,7 @@ function DashboardDownloadCard({
   downloads: { cards, databases },
   tables,
   isRefused,
+  isUndecided,
   onOpenDetail,
 }: DashboardDownloadCardProps) {
   const getTableDatabaseName = (databaseId: DatabaseId) =>
@@ -605,6 +621,12 @@ function DashboardDownloadCard({
   };
   const isRefusedAbove = (items: { value: string }[]) =>
     isRefused && items.some((item) => item.value !== "no");
+  // A level of No alone still refuses, whatever Run answers
+  const isKindUndecided = (items: { value: string }[]) =>
+    isUndecided && getKindValue(items) !== "no";
+  const hasUndecidedKind =
+    (cards.length > 0 && isKindUndecided(cards)) ||
+    (databases.length > 0 && isKindUndecided(databases));
   const sqlCount = databases.reduce(
     (count, database) => count + database.cards,
     0,
@@ -618,6 +640,7 @@ function DashboardDownloadCard({
           name={t`Query builder results · ${cards.length}`}
           value={getKindValue(cards)}
           variesLabel={t`Varies by question`}
+          isUndecided={isKindUndecided(cards)}
           isUnexplainedRefusal={isRefusedAbove(cards)}
         >
           {cards.map((card) => (
@@ -636,6 +659,7 @@ function DashboardDownloadCard({
         <DownloadRow
           name={t`SQL results · ${sqlCount}`}
           value={getKindValue(databases)}
+          isUndecided={isKindUndecided(databases)}
           isUnexplainedRefusal={isAboveEveryGroup(
             getKindValue(databases),
             onlyDatabase.groups,
@@ -649,6 +673,7 @@ function DashboardDownloadCard({
           name={t`SQL results · ${sqlCount}`}
           value={getKindValue(databases)}
           variesLabel={t`Varies by database`}
+          isUndecided={isKindUndecided(databases)}
           isUnexplainedRefusal={isRefusedAbove(databases)}
         >
           {databases.map((database) => {
@@ -670,6 +695,7 @@ function DashboardDownloadCard({
           })}
         </DownloadRow>
       )}
+      {hasUndecidedKind && <UndecidedDownloadNote />}
     </SheetCard>
   );
 }
@@ -715,6 +741,8 @@ interface DownloadRowProps {
   value: string | null;
   /** What a row without one value reads */
   variesLabel?: string;
+  /** The export's answer depends on Run, which can't tell */
+  isUndecided?: boolean;
   /** Nothing can be exported and no row inside shows why */
   isUnexplainedRefusal: boolean;
   children: ReactNode;
@@ -724,6 +752,7 @@ function DownloadRow({
   name,
   value,
   variesLabel,
+  isUndecided,
   isUnexplainedRefusal,
   children,
 }: DownloadRowProps) {
@@ -731,7 +760,9 @@ function DownloadRow({
     <ToggleRow
       name={name}
       status={
-        value === null ? (
+        isUndecided ? (
+          <Status status={getCannotTellStatus()} />
+        ) : value === null ? (
           <BodyText c="text-secondary" flex="none">
             {variesLabel}
           </BodyText>
