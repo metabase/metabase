@@ -10,6 +10,8 @@
    as a recipient when set, but only if `security-center-email-recipients`
    targets the admin group (i.e. \"Send to all instance admins\" is on)."
   (:require
+   [buddy.core.codecs :as codecs]
+   [buddy.core.hash :as buddy-hash]
    [clojure.string :as str]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase-enterprise.security-center.settings :as settings]
@@ -178,9 +180,35 @@
   (and (some #(= :channel/email (:channel_type %)) (:handlers notif))
        (empty? (email-addresses (:email-recipients config)))))
 
+(defn- configured-channel-types
+  [{:keys [slack-channel]}]
+  (cond-> #{}
+    (channel.settings/email-configured?)     (conj :channel/email)
+    (compute-slack-recipients slack-channel) (conj :channel/slack)))
+
+(defn- digest
+  [x]
+  (-> x pr-str buddy-hash/sha256 codecs/bytes->hex))
+
+(defn- channel-fingerprint
+  "A digest of the settings that a notification through `channel-type` is sent with under `config`, to tell when they
+  change."
+  [channel-type {:keys [email-recipients slack-channel]}]
+  (case channel-type
+    :channel/email (digest [(channel.email/smtp-settings-digest) (sort (email-addresses email-recipients))])
+    :channel/slack (digest slack-channel)))
+
+(defn channel-fingerprints
+  "Per channel type that advisory notifications go through with the saved settings, its fingerprint."
+  []
+  (let [config (saved-config)]
+    (into {}
+          (map (juxt identity #(channel-fingerprint % config)))
+          (configured-channel-types config))))
+
 (defn- send-advisory!
-  "Sends `notif` for `advisory` and records the channels that failed. Sets `last_notified_at` when a channel
-  delivered. Throws when no channel delivered."
+  "Sends `notif` for `advisory` and records the channels that failed, with the fingerprints of their settings. Sets
+  `last_notified_at` when a channel delivered. Throws when no channel delivered."
   [advisory notif config triggered-from]
   (let [error       (try
                       (notification/send-notification! notif :notification/sync? true)
@@ -201,9 +229,13 @@
       (when (seq failed)
         (track-notification-sent! (assoc notif :handlers failed) triggered-from "failure"))
       ;; a partial delivery sets last_notified_at: the failed channel waits for the next repeat notification
-      (security-advisory/record-advisory-deliveries! (:id advisory)
-                                                     (mapv (comp channel-type->name :channel_type) failed)
-                                                     (boolean (seq delivered)))
+      (security-advisory/record-advisory-deliveries!
+       (:id advisory)
+       (into {}
+             (map (fn [{:keys [channel_type]}]
+                    [(keyword (channel-type->name channel_type)) (channel-fingerprint channel_type config)]))
+             failed)
+       (boolean (seq delivered)))
       (cond
         (empty? delivered)
         (throw (or error
@@ -235,16 +267,15 @@
                        {:advisory_id (:advisory_id advisory)})))
      (send-advisory! advisory notif config triggered-from))))
 
-(defn- configured-channel-types
-  [{:keys [slack-channel]}]
-  (cond-> #{}
-    (channel.settings/email-configured?)     (conj :channel/email)
-    (compute-slack-recipients slack-channel) (conj :channel/slack)))
-
 (defn failed-channel-types
-  "The channel types whose last notification of `advisory` failed, among those still configured."
-  [advisory]
-  (into #{}
-        (comp (map #(keyword "channel" %))
-              (filter (configured-channel-types (saved-config))))
-        (:notification_deliveries advisory)))
+  "The channel types whose last notification of `advisory` failed and whose settings haven't changed since, as
+  `fingerprints`, by default [[channel-fingerprints]], tell."
+  ([advisory]
+   (failed-channel-types advisory (channel-fingerprints)))
+  ([advisory fingerprints]
+   (into #{}
+         (keep (fn [[channel fingerprint]]
+                 (let [channel-type (keyword "channel" (name channel))]
+                   (when (= fingerprint (get fingerprints channel-type))
+                     channel-type))))
+         (:notification_deliveries advisory))))

@@ -57,8 +57,9 @@
   ::matching-query)
 
 (mr/def ::notification-deliveries
-  "The `:notification_deliveries` column of a SecurityAdvisory, decoded: the channels whose last notification failed."
-  [:sequential [:enum "email" "slack"]])
+  "The `:notification_deliveries` column of a SecurityAdvisory, decoded: per channel whose last notification failed,
+  the fingerprint of the channel settings it was sent with."
+  [:map-of [:enum :email :slack] :string])
 
 (mr/def ::security-advisory
   "A SecurityAdvisory as selected from the app DB: every column of `:security_advisory`."

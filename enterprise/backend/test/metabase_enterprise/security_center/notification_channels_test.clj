@@ -163,9 +163,9 @@
          overrides))
 
 (deftest undelivered-counts-test
-  (let [email-failed {:notification_deliveries ["email"]}]
+  (let [email-failed {:notification_deliveries {:email "fp"}}]
     (mt/with-temp [:model/SecurityAdvisory _ (advisory "SC-UNDELIV-001" email-failed)
                    :model/SecurityAdvisory _ (advisory "SC-UNDELIV-002" (assoc email-failed :acknowledged_at #t "2026-11-30T00:00:00Z"))]
-      (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
+      (mt/with-dynamic-fn-redefs [notification/channel-fingerprints (constantly {:channel/email "fp"})]
         (testing "counts open advisories only"
           (is (= 1 (get (#'notification-channels/undelivered-counts) "email"))))))))

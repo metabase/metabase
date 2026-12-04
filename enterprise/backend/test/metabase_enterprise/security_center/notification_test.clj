@@ -610,8 +610,10 @@
 ;;; ------------------------------------------- Failed channels (GDGT-3478) -------------------------------------------
 
 (defn- failed-channels
+  "The names of the channels recorded as failed for `advisory`, or nil when nothing was recorded."
   [advisory]
-  (t2/select-one-fn :notification_deliveries :model/SecurityAdvisory :id (:id advisory)))
+  (when-let [deliveries (t2/select-one-fn :notification_deliveries :model/SecurityAdvisory :id (:id advisory))]
+    (mapv name (sort (keys deliveries)))))
 
 (deftest notify-advisory-records-failed-channels-test
   (mt/with-temporary-setting-values [slack-token-valid? true]
@@ -657,13 +659,28 @@
             (is (thrown? Exception (notification/notify-advisory! advisory))))
           (is (nil? (failed-channels advisory))))))))
 
+(deftest ^:parallel failed-channel-types-fingerprints-test
+  (let [advisory {:notification_deliveries {:email "e1", :slack "s1"}}]
+    (testing "a failure counts while its channel's fingerprint is the current one"
+      (is (= #{:channel/email :channel/slack}
+             (notification/failed-channel-types advisory {:channel/email "e1", :channel/slack "s1"}))))
+    (testing "and not once the channel's settings changed, or it was turned off"
+      (is (= #{:channel/email}
+             (notification/failed-channel-types advisory {:channel/email "e1", :channel/slack "s2"})))
+      (is (= #{} (notification/failed-channel-types advisory {:channel/slack "s2"}))))))
+
 (deftest failed-channel-types-test
-  (mt/with-temporary-setting-values [slack-token-valid? true]
-    (mt/with-dynamic-fn-redefs [channel.settings/email-configured? (constantly true)]
-      (testing "a failed channel that is still configured"
-        (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
-          (is (= #{:channel/slack}
-                 (notification/failed-channel-types {:notification_deliveries ["slack"]})))))
-      (testing "ignored once Slack is turned off"
-        (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly nil)]
-          (is (= #{} (notification/failed-channel-types {:notification_deliveries ["slack"]}))))))))
+  (testing "a recorded failure stops counting once the Slack channel or the SMTP settings change"
+    (mt/with-temporary-setting-values [slack-token-valid? true
+                                       email-smtp-host    "smtp.example.com"
+                                       email-smtp-port    587]
+      (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#security-alerts")]
+        (mt/with-temp [:model/SecurityAdvisory advisory (advisory-fixture {:advisory_id "SC-FP-001", :match_status "active"})]
+          (with-send-redef (fn [& _] (throw (delivery-failure :channel/email :channel/slack)))
+            (is (thrown? Exception (notification/notify-advisory! advisory))))
+          (let [advisory (t2/select-one :model/SecurityAdvisory :id (:id advisory))]
+            (is (= #{:channel/email :channel/slack} (notification/failed-channel-types advisory)))
+            (mt/with-dynamic-fn-redefs [settings/security-center-slack-channel (constantly "#other")]
+              (is (= #{:channel/email} (notification/failed-channel-types advisory))))
+            (mt/with-temporary-setting-values [email-smtp-host "smtp.other.com"]
+              (is (= #{:channel/slack} (notification/failed-channel-types advisory))))))))))

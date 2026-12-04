@@ -2,8 +2,6 @@
   "The work of the `notification-channels` health check: [[refresh]] probes each Security Center notification channel
   without sending anything, and [[items]] turns the stored result into the items of the check."
   (:require
-   [buddy.core.codecs :as codecs]
-   [buddy.core.hash :as buddy-hash]
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.security-center.db :as security-center.db]
@@ -95,10 +93,7 @@
 (defn- email-fingerprint
   "A digest of the SMTP settings and the recipient addresses, so a result reads as stale once either changes."
   []
-  (-> [(email/smtp-settings-digest) (sort (notification/email-addresses))]
-      pr-str
-      buddy-hash/sha256
-      codecs/bytes->hex))
+  (:channel/email (notification/channel-fingerprints)))
 
 (defn- configured-channels
   "The channels advisory notifications go through with the saved settings, as `{:channel ..., :target ...}` for Slack
@@ -171,7 +166,8 @@
   "Per channel name, how many open advisories' last notification through it failed."
   []
   (->> (security-center.db/unacknowledged-advisories-with-statuses ["active" "error"])
-       (mapcat notification/failed-channel-types)
+       (mapcat (let [fingerprints (notification/channel-fingerprints)]
+                 #(notification/failed-channel-types % fingerprints)))
        (map name)
        frequencies))
 
