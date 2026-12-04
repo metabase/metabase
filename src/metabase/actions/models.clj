@@ -683,6 +683,8 @@
   (let [actions-by-id
         (when-let [action-ids (seq (keep :action_id dashcards))]
           (as-> (remove actions.http-action/http-type? (select-actions-for-ids action-ids)) actions
+            ;; the state of an HTTP action's result cache, which a dashcard's action never has
+            (map #(dissoc % :cache_invalidated_at) actions)
             (map-assoc-database-enable-actions actions)
             (t2/hydrate actions :can_write)
             (m/index-by :id actions)))]

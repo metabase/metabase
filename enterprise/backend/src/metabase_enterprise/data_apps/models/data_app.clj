@@ -115,7 +115,8 @@
   (hydrate-action-entity-ids k apps data-apps.db/allowed-actions-by-data-app-ids))
 
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :missing_actions]
-  "The entity ids, in byte order, each of `apps` lists that name no live HTTP action, read once for all of them."
+  "The entity ids each of `apps` lists that name no live HTTP action: no action, an archived one, or one of another
+  type. They are in byte order, and read once for all of the apps."
   [_model k apps]
   (hydrate-action-entity-ids k apps data-apps.db/missing-allowed-actions))
 
@@ -357,15 +358,19 @@
                                                  (= :import (:writer opts)) (without-held-bundles id->stored)))
                               :reread?       true
                               :after-update  (fn [updates id->stored id->updated]
-                                               (events/publish-event! :event/data-app-update
-                                                                      (events/update-and-touch-event
-                                                                       id->stored updates children-changed
-                                                                       (assoc opts :objects id->updated))))}))))
+                                               (let [event   (events/update-event id->stored updates {:objects id->updated})
+                                                     touched (when (seq children-changed)
+                                                               (:changes (events/touch-event
+                                                                          (into [] (keep id->updated) children-changed)
+                                                                          opts)))]
+                                                 (events/publish-event! :event/data-app-update
+                                                                        (update event :changes into touched))))}))))
 
 (defn- check-allowed-actions
   "Throw a 400 unless each of `entity-ids`, those an app's list of allowed actions gains, satisfies these rules:
 
-  - it names an HTTP action of the current worktree that isn't archived"
+  - it is the entity id of an HTTP action of the current worktree
+  - that action is not archived"
   [entity-ids]
   (when (seq entity-ids)
     (let [live    (into #{} (map :entity_id) (actions/unarchived-http-actions entity-ids))
@@ -376,8 +381,9 @@
 
 (mu/defn set-allowed-actions! :- :nil
   "Make `entity-ids` the HTTP actions the DataApp with `app-id`, of the current worktree, may call, in one transaction,
-  publishing the app's update event when the list changes. Ids it gains pass [[check-allowed-actions]]; those it holds
-  stay, as an import, which writes the children itself, keeps ids that name no action."
+  publishing the app's update event when the list changes. An id the list gains must name an unarchived HTTP action;
+  one it already holds is kept as it is, since an import keeps ids that name no action. An import writes the list
+  through the child's own functions instead."
   ([app-id     :- ms/PositiveInt
     entity-ids :- ::data-apps.schema/allowed-actions]
    (set-allowed-actions! app-id entity-ids nil))
@@ -420,14 +426,10 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defn- with-file-defaults
-  "The load `items` of data apps, with version 1 and allowed hosts `[]` when the file names none, as a read of an app
-  gives them, so that the import of an unchanged file updates nothing."
+(defn- default-versions
+  "The load `items` of data apps, each with version 1 when its file declares none."
   [items]
-  (mapv #(-> %
-             (update-in [:row :version] (fnil identity 1))
-             (update-in [:row :allowed_hosts] (fnil identity [])))
-        items))
+  (mapv #(update-in % [:row :version] (fnil identity 1)) items))
 
 (defmethod serialization/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
@@ -443,7 +445,7 @@
    :children            {:allowed_actions {:model       :model/DataAppAllowedAction
                                            :value       :action_entity_id
                                            :omit-empty? true}}
-   :before-load         with-file-defaults
+   :before-load         default-versions
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!

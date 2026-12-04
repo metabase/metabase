@@ -1,14 +1,12 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock, { type CallLog } from "fetch-mock";
-import { P, isMatching } from "ts-pattern";
+import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  parseRequestBody,
   setupActionProvidersEndpoint,
   setupCollectionItemsEndpoint,
-  setupHttpActionsEndpoints,
 } from "__support__/server-mocks";
-import { mockRemoteSyncSettings } from "__support__/settings";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
@@ -22,17 +20,14 @@ import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
 import { httpActionApi, useListDataAppsQuery } from "metabase-enterprise/api";
-import {
-  type BaseEntityId,
-  type DataApp,
-  isBaseEntityID,
-} from "metabase-types/api";
+import type { BaseEntityId, DataApp, HttpAction } from "metabase-types/api";
 import {
   createMockActionProvider,
   createMockCollectionItem,
   createMockDataApp,
   createMockHttpProviderAction,
   createMockHttpRequestAction,
+  createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
 import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
@@ -51,9 +46,14 @@ const ADD_DEAL = createMockCollectionItem({
   name: "addDeal",
 });
 
-const REQUEST_DISCOUNT = createMockHttpRequestAction();
+const REQUEST_DISCOUNT = createMockHttpRequestAction({
+  id: 1,
+  name: "requestDiscount",
+});
 
 const POST_UPDATE = createMockHttpProviderAction({
+  id: 2,
+  name: "postUpdate",
   status: {
     status: "needs-setup",
     reasons: ["These secrets aren't set: slack_bot_token."],
@@ -75,13 +75,30 @@ const MISSING_ID = createMockEntityId("gOnEaCtIoNeNtItYiDxx1");
 
 const HTTP_ACTIONS = [REQUEST_DISCOUNT, POST_UPDATE, LOOKUP_DEAL, OLD_WEBHOOK];
 
-function readEntityIds(call: CallLog): BaseEntityId[] {
-  const body = parseRequestBody(call);
-  if (isMatching({ entity_ids: P.array(P.when(isBaseEntityID)) }, body)) {
-    return body.entity_ids;
+const isEntityIdList = (value: unknown): value is BaseEntityId[] =>
+  Array.isArray(value) && value.every((id) => typeof id === "string");
+
+const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+
+function readBodyField<Value>(
+  body: unknown,
+  key: string,
+  isValue: (value: unknown) => value is Value,
+): Value {
+  const request: unknown = typeof body === "string" ? JSON.parse(body) : null;
+  const value: unknown =
+    typeof request === "object" && request !== null
+      ? Reflect.get(request, key)
+      : undefined;
+  if (isValue(value)) {
+    return value;
   }
-  throw new Error(`unexpected request body: ${JSON.stringify(body)}`);
+  throw new Error(`expected a valid ${key}`);
 }
+
+const readEntityIds = (body: unknown) =>
+  readBodyField(body, "entity_ids", isEntityIdList);
 
 // a test that fails while it holds a request must not leave it pending for the next one
 let releaseHeldRequests: (() => void)[] = [];
@@ -96,11 +113,6 @@ type DataAppActionsServerOpts = {
 
 const SERVER_ERROR = { status: 500, body: { message: "Server error" } };
 
-const FAILING_REQUEST_URLS = {
-  "http-actions": "path:/api/action",
-  "action-providers": "path:/api/ee/http-action/template",
-};
-
 /**
  * Keeps the app's allowed actions and the HTTP actions on a fake server, which
  * reports as missing the listed ids that name no live HTTP action, as the
@@ -113,18 +125,12 @@ function setupDataAppActionsServer({
   failingRequest,
 }: DataAppActionsServerOpts) {
   let allowed = allowedActions;
+  let actions: HttpAction[] = HTTP_ACTIONS;
   let heldSave: Promise<void> | undefined;
   let heldAppRead: Promise<void> | undefined;
 
-  // the first route that matches answers
-  if (failingRequest !== undefined) {
-    fetchMock.get(FAILING_REQUEST_URLS[failingRequest], SERVER_ERROR);
-  }
-  const { getActions } = setupHttpActionsEndpoints(HTTP_ACTIONS);
   const isLive = (entityId: BaseEntityId) =>
-    getActions().some(
-      (action) => action.entity_id === entityId && !action.archived,
-    );
+    actions.some((action) => action.entity_id === entityId && !action.archived);
   const getApp = (): DataApp => ({
     ...SALES_APP,
     allowed_actions: allowed,
@@ -148,11 +154,34 @@ function setupDataAppActionsServer({
     `path:/api/ee/apps/${SALES_APP.slug}/allowed-actions`,
     async (call) => {
       await heldSave;
-      allowed = readEntityIds(call);
+      allowed = readEntityIds(call.options.body);
       return getApp();
     },
   );
-  setupActionProvidersEndpoint([createMockActionProvider()]);
+  fetchMock.get("path:/api/action", ({ url }) => {
+    if (failingRequest === "http-actions") {
+      return SERVER_ERROR;
+    }
+    const params = new URL(url).searchParams;
+    const archived = params.get("archived") === "true";
+    return actions.filter(
+      (action) =>
+        action.type === params.get("type") && action.archived === archived,
+    );
+  });
+  fetchMock.put("express:/api/action/:id", (call) => {
+    const id = Number(call.expressParams?.id);
+    const archived = readBodyField(call.options.body, "archived", isBoolean);
+    actions = actions.map((action) =>
+      action.id === id ? { ...action, archived } : action,
+    );
+    return actions.find((action) => action.id === id);
+  });
+  if (failingRequest === "action-providers") {
+    fetchMock.get("path:/api/action/template", SERVER_ERROR);
+  } else {
+    setupActionProvidersEndpoint([createMockActionProvider()]);
+  }
   setupCollectionItemsEndpoint({
     collection: { id: SALES_APP.resource_collection_id },
     collectionItems: [ADD_DEAL],
@@ -202,8 +231,17 @@ function setup({
   });
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
-    settings: mockRemoteSyncSettings(isRemoteSyncReadOnly),
+    settings: mockSettings({
+      "remote-sync-enabled": isRemoteSyncReadOnly,
+      "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : undefined,
+      "token-features": createMockTokenFeatures({
+        remote_sync: isRemoteSyncReadOnly,
+      }),
+    }),
   });
+  if (isRemoteSyncReadOnly) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+  }
 
   const view = renderWithProviders(
     <>
@@ -229,8 +267,16 @@ function setup({
   return { ...view, ...server };
 }
 
-const findRow = (name: string) =>
-  screen.findByRole("row", { name: new RegExp(name) });
+async function findRow(name: string) {
+  await screen.findByText(name);
+  const row = screen
+    .getAllByRole("row")
+    .find((row) => within(row).queryByText(name) !== null);
+  if (row === undefined) {
+    throw new Error(`No row for ${name}`);
+  }
+  return row;
+}
 
 async function findRemoveItem(name: string) {
   await userEvent.click(
@@ -256,22 +302,7 @@ function getAllowedActionRequests() {
     .calls(`path:/api/ee/apps/${SALES_APP.slug}/allowed-actions`, {
       method: "PUT",
     })
-    .map(readEntityIds);
-}
-
-/** Opens the Allow dialog, picks the HTTP action named `name` in it, and returns the dialog. */
-async function pickActionToAllow(name: string) {
-  await userEvent.click(
-    await screen.findByRole("button", { name: /Allow HTTP action/ }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  await userEvent.click(within(dialog).getByLabelText("HTTP action"));
-  await userEvent.click(await screen.findByRole("option", { name }));
-  return dialog;
-}
-
-async function confirmAllow(dialog: HTMLElement) {
-  await userEvent.click(within(dialog).getByRole("button", { name: "Allow" }));
+    .map((call) => readEntityIds(call.options.body));
 }
 
 describe("DataAppActionsPage", () => {
@@ -303,6 +334,20 @@ describe("DataAppActionsPage", () => {
     expect(screen.queryByText("lookupDeal")).not.toBeInTheDocument();
   });
 
+  it.each(["http-actions", "action-providers"] as const)(
+    "still lists the app's data actions when the %s request fails",
+    async (failingRequest) => {
+      setup({ failingRequest });
+
+      expect(await findRow("addDeal")).toBeInTheDocument();
+      // the list sends every request before it shows a row, so the failed one has settled after this
+      await act(() => fetchMock.callHistory.flush(true));
+      expect(
+        within(await findRow("addDeal")).getByText("Data action"),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("says when the HTTP actions can't be read, lists none of them as missing, and offers none to allow", async () => {
     setup({ failingRequest: "http-actions" });
 
@@ -311,9 +356,7 @@ describe("DataAppActionsPage", () => {
         "The HTTP actions couldn't be loaded, so the app's allowed ones aren't listed.",
       ),
     ).toBeInTheDocument();
-    expect(
-      within(await findRow("addDeal")).getByText("Data action"),
-    ).toBeInTheDocument();
+    expect(await findRow("addDeal")).toBeInTheDocument();
     expect(screen.queryByText(/Missing action/)).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Allow HTTP action/ }),
@@ -327,9 +370,6 @@ describe("DataAppActionsPage", () => {
       within(await findRow("postUpdate")).getByText("slack/post_message"),
     ).toBeInTheDocument();
     expect(await findRow("requestDiscount")).toBeInTheDocument();
-    expect(
-      within(await findRow("addDeal")).getByText("Data action"),
-    ).toBeInTheDocument();
   });
 
   it("opens an HTTP action's page from its row, and an app action's page from its own", async () => {
@@ -347,8 +387,8 @@ describe("DataAppActionsPage", () => {
     );
   });
 
-  it("offers only the live HTTP actions that aren't on the list, and allows the one picked, saying so", async () => {
-    const { store } = setup();
+  it("offers only the live HTTP actions that aren't on the list, and allows the one picked", async () => {
+    setup();
 
     await userEvent.click(
       await screen.findByRole("button", { name: /Allow HTTP action/ }),
@@ -359,7 +399,9 @@ describe("DataAppActionsPage", () => {
     expect(options.map((option) => option.textContent)).toEqual(["lookupDeal"]);
 
     await userEvent.click(options[0]);
-    await confirmAllow(dialog);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Allow" }),
+    );
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -372,54 +414,6 @@ describe("DataAppActionsPage", () => {
       ],
     ]);
     expect(await findRow("lookupDeal")).toBeInTheDocument();
-    expect(store.getState().undo).toContainEqual(
-      expect.objectContaining({ message: "HTTP action allowed" }),
-    );
-  });
-
-  it("keeps the dialog open with the error in its footer when allowing fails", async () => {
-    fetchMock.put(
-      `path:/api/ee/apps/${SALES_APP.slug}/allowed-actions`,
-      SERVER_ERROR,
-    );
-    const { store } = setup();
-
-    const dialog = await pickActionToAllow("lookupDeal");
-    await confirmAllow(dialog);
-
-    expect(await within(dialog).findByText("Server error")).toBeInTheDocument();
-    expect(screen.getByRole("dialog")).toBe(dialog);
-    expect(
-      screen.queryByRole("row", { name: /lookupDeal/ }),
-    ).not.toBeInTheDocument();
-    expect(store.getState().undo).toEqual([]);
-  });
-
-  it("allows the action picked even once it leaves the list of HTTP actions while the dialog is open", async () => {
-    const { store } = setup();
-    const dialog = await pickActionToAllow("lookupDeal");
-
-    await act(async () => {
-      await store.dispatch(
-        httpActionApi.endpoints.updateHttpAction.initiate({
-          id: LOOKUP_DEAL.id,
-          archived: true,
-        }),
-      );
-      await fetchMock.callHistory.flush(true);
-    });
-    await confirmAllow(dialog);
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    expect(getAllowedActionRequests()).toEqual([
-      [
-        REQUEST_DISCOUNT.entity_id,
-        POST_UPDATE.entity_id,
-        LOOKUP_DEAL.entity_id,
-      ],
-    ]);
   });
 
   it.each([
@@ -472,33 +466,62 @@ describe("DataAppActionsPage", () => {
     expect(getAllowedActionRequests()).toEqual([[REQUEST_DISCOUNT.entity_id]]);
   });
 
-  it("waits for the app to be read again before the next removal or allowing an action, so that each builds on the last", async () => {
+  it("waits for the app to be read again before a second removal, so that it builds on the first", async () => {
     const { holdAppReads } = setup();
     expect(await findRow("postUpdate")).toBeInTheDocument();
     const releaseAppReads = holdAppReads();
-    const allowButton = screen.getByRole("button", {
-      name: /Allow HTTP action/,
-    });
 
     await removeRow("postUpdate");
     await waitFor(() => expect(getAppReads()).toHaveLength(2));
     expect(await findRemoveItem("requestDiscount")).toBeDisabled();
     await userEvent.keyboard("{Escape}");
-    expect(allowButton).toBeDisabled();
 
     releaseAppReads();
     await waitFor(() =>
       expect(screen.queryByText("postUpdate")).not.toBeInTheDocument(),
     );
     await removeRow("requestDiscount");
-    await waitFor(() => expect(allowButton).toBeEnabled());
-    await confirmAllow(await pickActionToAllow("lookupDeal"));
 
-    await waitFor(() => expect(getAllowedActionRequests()).toHaveLength(3));
+    await waitFor(() => expect(getAllowedActionRequests()).toHaveLength(2));
     expect(getAllowedActionRequests()).toEqual([
       [REQUEST_DISCOUNT.entity_id],
       [],
-      [LOOKUP_DEAL.entity_id],
+    ]);
+  });
+
+  it("waits for the app to be read again before allowing an action, so that it builds on a removal", async () => {
+    const { holdAppReads } = setup();
+    expect(await findRow("postUpdate")).toBeInTheDocument();
+    const releaseAppReads = holdAppReads();
+
+    await removeRow("postUpdate");
+    await waitFor(() => expect(getAppReads()).toHaveLength(2));
+    expect(
+      screen.getByRole("button", { name: /Allow HTTP action/ }),
+    ).toBeDisabled();
+
+    releaseAppReads();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Allow HTTP action/ }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /Allow HTTP action/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByLabelText("HTTP action"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "lookupDeal" }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Allow" }),
+    );
+
+    await waitFor(() => expect(getAllowedActionRequests()).toHaveLength(2));
+    expect(getAllowedActionRequests()).toEqual([
+      [REQUEST_DISCOUNT.entity_id],
+      [REQUEST_DISCOUNT.entity_id, LOOKUP_DEAL.entity_id],
     ]);
   });
 

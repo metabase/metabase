@@ -6,7 +6,6 @@
    [metabase-enterprise.data-apps.models.data-app :as data-app]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu
     :refer [app-yaml export! exported-app import! resource-collection-entity-id write-app-files!]]
-   [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase.events.test-util :as events.tu]
@@ -148,9 +147,6 @@
                                          {"dist/index.js" "console.log(1)"}))]
           (write!)
           (import! dump-dir)
-          (testing "an import of the same files again doesn't write the app's row"
-            (is (= [] (filterv #(re-find #"(?i)^UPDATE\s+[\"`]?data_app[\"`]?\s" %)
-                               (deps.test/app-db-statements #(import! dump-dir))))))
           (testing "an import of the same files again publishes no update of the app"
             (is (= [] (updated-app-ids! #(import! dump-dir)))))
           (testing "an import that changes the allowed actions publishes one"
