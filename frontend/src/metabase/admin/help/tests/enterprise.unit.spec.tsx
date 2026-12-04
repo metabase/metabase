@@ -5,6 +5,7 @@ import { screen, waitFor, within } from "__support__/ui";
 import { dayjs } from "metabase/dayjs";
 import { reinitialize } from "metabase/plugins";
 import type { TokenFeatures } from "metabase-types/api";
+import { createMockUser } from "metabase-types/api/mocks";
 
 import {
   CREATED_GRANT_ID,
@@ -62,6 +63,30 @@ describe("Help (EE)", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Request a helping hand" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the troubleshooting chat without a token", async () => {
+    setup({ isPaidPlan: false });
+
+    expect(
+      await screen.findByRole("heading", { name: "Troubleshoot with Metabot" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not show the troubleshooting chat to a non-admin with the Monitoring permission", async () => {
+    setup({
+      currentUser: createMockUser({
+        is_superuser: false,
+        permissions: { can_access_monitoring: true },
+      }),
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Diagnostic info" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /Troubleshoot with/ }),
     ).not.toBeInTheDocument();
   });
 
