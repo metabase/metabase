@@ -1,0 +1,22 @@
+(ns metabase-enterprise.metabot.doctor.redact
+  "The one point where the text that a doctor tool sends to the AI provider is redacted. Metabot also saves each tool
+  output in the app DB and shows it in AI auditing, so each tool returns its output through [[redact]].
+
+  The shared `read_resource` tool of the doctor profile does not pass through [[redact]]. Its output is the same as in
+  each other Metabot profile, so redaction here would not keep that data from the provider.
+
+  Two kinds of data are not redacted, on purpose:
+
+  - Email addresses. Other Metabot tools already send them to the provider: the system prompt has the email of the
+    user, and query results and field values can hold emails. Masking them only here protects nothing, and a masked
+    user name hides a typo that causes a refused login.
+  - A secret that an admin puts in a field that is not for secrets, for example a password in the additional options
+    of a JDBC connection. A driver error can quote that value, and the doctor does not remove it. Only the fields for
+    secrets get protection."
+  (:require
+   [metabase.util.malli :as mu]))
+
+(mu/defn redact :- :string
+  "It does not change the text yet: the redaction rules come with BOT-2820."
+  [s :- [:maybe :string]]
+  (str s))

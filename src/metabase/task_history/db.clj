@@ -190,6 +190,61 @@
    task   :- [:maybe ms/NonBlankString]]
   (t2/count :model/TaskHistory (if-let [where (task-history-where status task)] {:where where} {})))
 
+(def ^:private database-task-columns
+  "The columns of a TaskHistory row of one Database that the database task queries select."
+  [:id :task :status :started_at :ended_at :task_details])
+
+(mu/defn database-task-histories
+  "Up to `limit` TaskHistory rows of the Database with `db-id` and the task names `tasks`, newest first."
+  [db-id :- ms/PositiveInt
+   tasks :- [:set {:min 1} ms/NonBlankString]
+   limit :- ms/PositiveInt]
+  (t2/select (into [:model/TaskHistory] database-task-columns)
+             {:where    [:and [:= :db_id db-id] [:in :task tasks]]
+              :order-by [[:started_at :desc] [:id :desc]]
+              :limit    limit}))
+
+(mu/defn database-failed-task-histories
+  "The newest `per-task` failed TaskHistory rows of each task name of the Database with `db-id`, newest first. One task
+  that fails often does not push the failures of the other tasks out."
+  [db-id    :- ms/PositiveInt
+   per-task :- ms/PositiveInt]
+  ;; The window ranks only the ids, so only the rows that it keeps read their `task_details`.
+  (t2/select (into [:model/TaskHistory] database-task-columns)
+             {:where    [:in :id ^:allow-subquery
+                         {:select [:id]
+                          :from   [[^:allow-subquery
+                                    {:select [:id
+                                              [[:over [[:row_number]
+                                                       ^:allow-subquery
+                                                       {:partition-by [:task]
+                                                        :order-by     [[:started_at :desc] [:id :desc]]}]]
+                                               :rn]]
+                                     :from   [(t2/table-name :model/TaskHistory)]
+                                     :where  [:and [:= :db_id db-id] [:= :status [:literal "failed"]]]}
+                                    :ranked]]
+                          :where  [:<= :rn per-task]}]
+              :order-by [[:started_at :desc] [:id :desc]]}))
+
+(mu/defn database-sync-summaries
+  "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its
+  successful rows named `sync-task`, and the count and the newest `started_at` of its failed rows that started at
+  `failed-since` or later."
+  [db-ids       :- [:sequential ms/PositiveInt]
+   sync-task    :- ms/NonBlankString
+   failed-since :- ms/TemporalInstant]
+  (let [recent-failure? [:and [:= :status [:literal "failed"]] [:>= :started_at failed-since]]]
+    (mdb/select-batched #(t2/query {:select   [:db_id
+                                               [[:max [:case [:and [:= :task sync-task] [:= :status [:literal "success"]]]
+                                                       :ended_at]]
+                                                :last_sync_ended_at]
+                                               [[:sum [:case recent-failure? [:inline 1] :else [:inline 0]]] :failed_count]
+                                               [[:max [:case recent-failure? :started_at]] :newest_failed_at]]
+                                    :from     (t2/table-name :model/TaskHistory)
+                                    :where    [:in :db_id %]
+                                    :group-by [:db_id]})
+                        db-ids)))
+
 (mu/defn distinct-task-names
   "The distinct task names of the TaskHistory rows, in alphabetical order."
   []

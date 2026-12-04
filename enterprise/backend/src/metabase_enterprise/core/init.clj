@@ -24,6 +24,7 @@
    [metabase-enterprise.impersonation.init]
    [metabase-enterprise.mcp.init]
    [metabase-enterprise.memoize-monitor.init]
+   [metabase-enterprise.metabot.doctor.init]
    [metabase-enterprise.metabot.init]
    [metabase-enterprise.mfa.init]
    [metabase-enterprise.remote-sync.init]

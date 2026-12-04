@@ -26,13 +26,11 @@ import {
 } from "../../hooks";
 import type { MetabotAgentId } from "../../state";
 import type { MetabotChatConfig } from "../Metabot";
-import { METABOT_HOVER_CARD_BOUNDARY_ATTR } from "../MetabotHoverCard";
 
 import Styles from "./MetabotChat.module.css";
 import { MetabotChatEditor } from "./MetabotChatEditor";
-import { Messages } from "./MetabotChatMessage";
 import { MetabotContextUsageRing } from "./MetabotContextUsageRing";
-import { useScrollManager } from "./hooks";
+import { MetabotMessagesPane } from "./MetabotMessagesPane";
 
 const defaultConfig: MetabotChatConfig = {
   suggestionModels: [
@@ -55,7 +53,7 @@ export const MetabotChat = ({
   size = "md",
 }: {
   conversationId: string;
-  agentId?: MetabotAgentId;
+  agentId: MetabotAgentId;
   onNewConversation?: () => void;
   config?: MetabotChatConfig;
   className?: string;
@@ -69,7 +67,7 @@ export const MetabotChat = ({
       open: openAiProviderConfigurationModal,
     },
   ] = useDisclosure(false);
-  const metabot = useMetabotConversation(conversationId);
+  const metabot = useMetabotConversation(conversationId, agentId);
   const metabotName = useSetting("metabot-name");
   const { isConfigured } = useUserMetabotPermissions();
   const showIllustrations = useSetting("metabot-show-illustrations");
@@ -79,11 +77,6 @@ export const MetabotChat = ({
   const hasMessages = metabot.messages.length > 0;
 
   const isFullPageMetabot = useIsFullPageMetabot();
-
-  const { scrollContainerRef, fillerRef } = useScrollManager(
-    hasMessages,
-    metabot.conversationId,
-  );
 
   const suggestedPromptsReq = useGetSuggestedMetabotPromptsQuery(
     {
@@ -131,13 +124,20 @@ export const MetabotChat = ({
 
       {/* chat messages */}
       <Box className={Styles.messagesScrollArea}>
-        <Box
-          ref={scrollContainerRef}
+        <MetabotMessagesPane
           className={Styles.messagesContainer}
-          data-testid="metabot-chat-messages"
-          {...{ [METABOT_HOVER_CARD_BOUNDARY_ATTR]: "" }}
-        >
-          {!hasMessages && !metabot.isDoingScience && (
+          messages={metabot.messages}
+          conversationId={metabot.conversationId}
+          isDoingScience={metabot.isDoingScience}
+          debug={metabot.debugMode}
+          agentId={agentId}
+          size={size}
+          chartsAsLinks={!isFullPageMetabot}
+          supportsReasoning={supportsReasoning}
+          onRetryMessage={metabot.retryMessage}
+          onContinueMessage={metabot.continueResponse}
+          onRefreshConversation={metabot.refreshConversation}
+          emptyState={
             <>
               {/* empty state */}
               <Flex
@@ -201,35 +201,8 @@ export const MetabotChat = ({
                 </Stack>
               )}
             </>
-          )}
-
-          {(hasMessages || metabot.isDoingScience) && (
-            <Box
-              className={Styles.messages}
-              data-testid="metabot-chat-inner-messages"
-            >
-              {/* conversation messages */}
-              <Messages
-                messages={metabot.messages}
-                chartsAsLinks={!isFullPageMetabot}
-                onRetryMessage={metabot.retryMessage}
-                onContinueMessage={metabot.continueResponse}
-                onRefreshConversation={() => {
-                  metabot.setPrompt("");
-                  metabot.reloadConversation();
-                }}
-                isDoingScience={metabot.isDoingScience}
-                supportsReasoning={supportsReasoning}
-                debug={metabot.debugMode}
-                agentId={agentId}
-                conversationId={metabot.conversationId}
-                size={size}
-              />
-              {/* filler - height gets set via ref mutation */}
-              <div ref={fillerRef} data-testid="metabot-message-filler" />
-            </Box>
-          )}
-        </Box>
+          }
+        />
       </Box>
 
       {isConfigured && (
