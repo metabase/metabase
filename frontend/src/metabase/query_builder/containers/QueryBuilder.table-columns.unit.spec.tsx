@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
+  setupCardDatasetResponse,
   setupCardQueryEndpoints,
   setupCardStoreEndpoints,
   setupCardsEndpoints,
@@ -1410,17 +1411,12 @@ describe("QueryBuilder > table columns settings", () => {
         dataset: ORDERS_BY_YEAR_DATASET,
       });
       // the notebook previews the stage up to the step
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call) => {
-          const query = Lib.fromJsQuery(
-            SAMPLE_PROVIDER,
-            JSON.parse(String(call.options.body)),
-          );
-          return Lib.aggregations(query, -1).length === 1 &&
-            Lib.breakouts(query, -1).length === 1
-            ? ORDERS_BY_YEAR_DATASET
-            : createMockDataset({ data: { cols: [], rows: [] } });
-        },
+      setupCardDatasetResponse((requestBody) => {
+        const query = Lib.fromJsQuery(SAMPLE_PROVIDER, JSON.parse(requestBody));
+        return Lib.aggregations(query, -1).length === 1 &&
+          Lib.breakouts(query, -1).length === 1
+          ? ORDERS_BY_YEAR_DATASET
+          : createMockDataset({ data: { cols: [], rows: [] } });
       });
 
       await userEvent.click(

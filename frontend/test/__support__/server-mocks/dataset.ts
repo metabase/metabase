@@ -138,6 +138,21 @@ export function setupCardDataset(
   );
 }
 
+/**
+ * Replaces the route of `setupCardDataset`. `getDataset` gets the JSON text of
+ * the request body and returns the dataset to answer with.
+ */
+export function setupCardDatasetResponse(
+  getDataset: (requestBody: string) => Dataset,
+) {
+  fetchMock.removeRoute("dataset-post");
+  fetchMock.post(
+    "path:/api/dataset",
+    (call) => getDataset(String(call.options.body)),
+    { name: "dataset-post" },
+  );
+}
+
 export function setupNativeDatasetEndpoint(
   response: NativeDatasetResponse = { query: "SELECT 1", params: null },
 ) {
