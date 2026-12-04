@@ -124,3 +124,14 @@
   (is (= []
          (lint-ns '(ns example (:import (java.util UUID) (java.io File)))
                   {:linters {:metabase/import-shape-checker {:level :warning}}}))))
+
+(deftest ^:parallel single-import-clause-test
+  (is (=? [{:type    :metabase/single-import-clause
+            :message "Merge this into the ns form's first :import clause [:metabase/single-import-clause]"}]
+          (lint-ns '(ns example (:import (java.util UUID)) (:import (java.io File)))
+                   {:linters {:metabase/single-import-clause {:level :warning}}}))))
+
+(deftest ^:parallel single-import-clause-one-clause-test
+  (is (= []
+         (lint-ns '(ns example (:require [clojure.string :as str]) (:import (java.util UUID) (java.io File)))
+                  {:linters {:metabase/single-import-clause {:level :warning}}}))))
