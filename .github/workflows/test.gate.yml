@@ -3,10 +3,16 @@ name: Test gate
 # Decides whether a test suite should run, so each suite owns its own gating
 # instead of the caller computing a `skip` input for it.
 #
-# `force-run` and `force-skip` are global overrides; `defer` hands the decision
-# to the paths filter, which is the only path that pays for a checkout.
-# `stack-skip` runs nothing, but callers still enter each suite so that its
-# result job reports the required check.
+# `force-run`, `force-skip`, and `throttle-skip` are global overrides; `defer`
+# hands the decision to the paths filter, which is the only path that pays for
+# a checkout. `stack-skip` runs nothing, but callers still enter each suite so
+# that its result job reports the required check.
+#
+# When `check-throttle` is true and `vars.CI_THROTTLE_CONFIG` enables slow mode
+# for `master` (e.g. `{"master": 3}`), pushes to `master` on attempt 1 run CI
+# only on every Nth push; skipped runs receive `throttle-skip`, post a
+# `CI Throttled` (skipped) check run, and cancel the workflow run so checks do
+# not pass. Manual reruns (`run_attempt > 1`) bypass throttling.
 #
 # In a stack of PRs, only the ends run CI: the lowest unmerged PR (the one whose
 # base ref is the stack base) and the top PR (the one at the last position).
@@ -25,11 +31,18 @@ on:
           Leave empty to decide on the overrides alone and skip the paths filter.
         type: string
         default: ''
+      check-throttle:
+        description: >-
+          When true, apply the master slow-mode throttle (vars.CI_THROTTLE_CONFIG)
+          on push attempt 1. Only the top-level Run tests gate should enable this.
+        type: boolean
+        default: false
     outputs:
       run:
         description: Whether the calling suite should run.
         value: >-
           ${{ jobs.should-run.outputs.verdict != 'force-skip'
+          && jobs.should-run.outputs.verdict != 'throttle-skip'
           && jobs.should-run.outputs.verdict != 'stack-skip'
           && (inputs.filters == ''
           || jobs.should-run.outputs.verdict == 'force-run'
@@ -45,7 +58,7 @@ on:
         description: Whether the suite should run in full, ignoring the diff.
         value: ${{ jobs.should-run.outputs.verdict == 'force-run' }}
       verdict:
-        description: force-run, force-skip, stack-skip, or defer.
+        description: force-run, force-skip, throttle-skip, stack-skip, or defer.
         value: ${{ jobs.should-run.outputs.verdict }}
       diff-base:
         description: >-
@@ -60,7 +73,7 @@ jobs:
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
-      verdict: ${{ steps.decide.outputs.verdict }}
+      verdict: ${{ steps.throttle.outputs.verdict || steps.decide.outputs.verdict }}
       filters: ${{ steps.decide.outputs.filters }}
       diff-base: ${{ steps.diff-base.outputs.sha }}
     steps:
@@ -81,6 +94,81 @@ jobs:
           echo "verdict=$VERDICT" | tee -a "$GITHUB_OUTPUT"
           # Echoed back as JSON so a force-run can report every requested filter as matched.
           echo "filters=$(jq -Rc 'split("[,\\s]+";"") | map(select(length > 0))' <<< "$FILTERS")" | tee -a "$GITHUB_OUTPUT"
+      - name: Checkout throttle helper
+        if: >-
+          ${{ inputs.check-throttle
+          && github.event_name == 'push'
+          && github.ref_name == 'master'
+          && github.run_attempt == '1'
+          && vars.CI_THROTTLE_CONFIG != '' }}
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Apply master slow-mode throttle
+        id: throttle
+        if: >-
+          ${{ inputs.check-throttle
+          && github.event_name == 'push'
+          && github.ref_name == 'master'
+          && github.run_attempt == '1'
+          && vars.CI_THROTTLE_CONFIG != '' }}
+        uses: actions/github-script@v9
+        env:
+          CI_THROTTLE_CONFIG: ${{ vars.CI_THROTTLE_CONFIG }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REF_NAME: ${{ github.ref_name }}
+        with:
+          script: | # js
+            const { CI_THROTTLED_CHECK_NAME, decideThrottle } = require('./.github/scripts/ci-throttle.js');
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo,
+              workflow_id: 'run-tests.yml',
+              branch: process.env.REF_NAME,
+              event: 'push',
+              per_page: 30,
+            });
+
+            const decision = decideThrottle({
+              rawConfig: process.env.CI_THROTTLE_CONFIG,
+              branch: process.env.REF_NAME,
+              eventName: context.eventName,
+              runAttempt: Number(process.env.RUN_ATTEMPT),
+              totalCount: data.total_count,
+              runs: data.workflow_runs,
+              currentRunNumber: context.runNumber,
+            });
+            core.info(`throttle decision: ${JSON.stringify(decision)}`);
+
+            if (!decision.throttle) {
+              core.setOutput('verdict', '');
+              return;
+            }
+
+            await github.rest.checks.create({
+              ...context.repo,
+              name: CI_THROTTLED_CHECK_NAME,
+              head_sha: context.sha,
+              status: 'completed',
+              conclusion: 'skipped',
+              output: {
+                title: `CI skipped by slow-mode throttle (every ${decision.n} commits on ${process.env.REF_NAME})`,
+                summary:
+                  `Push #${decision.rank} on \`${process.env.REF_NAME}\` was skipped under slow-mode throttling ` +
+                  `(running 1 of every ${decision.n} pushes).\n\n` +
+                  `To run full CI on this commit, click **Re-run all jobs** in GitHub Actions ` +
+                  `or **Run CI** in CI Conductor.`,
+              },
+            });
+
+            core.setOutput('verdict', 'throttle-skip');
+
+            await github.rest.actions.cancelWorkflowRun({
+              ...context.repo,
+              run_id: context.runId,
+            });
+            // Wait briefly so GitHub's async cancellation terminates this job as
+            // `cancelled` rather than completing as `success`.
+            await new Promise((resolve) => setTimeout(resolve, 15_000));
       # A stacked PR that defers is the bottom or the top, and only the top has a base ref other
       # than the stack's. Callers diff the checkout, which is the PR's merge commit, so the base is
       # the newest commit of the stack's base branch that the merge commit contains. Where the stack
