@@ -2,12 +2,15 @@
   "Helpers shared by the data-testing tests."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase.driver :as driver]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
+   [next.jdbc]
    [toucan2.core :as t2]))
 
 (defn cast-types
@@ -40,6 +43,25 @@
      name
      (str schema "." name))))
 
+(defn table-query
+  "An MBQL query of the test-data table `table-key`."
+  [table-key]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id table-key)))))
+
+(defn column
+  "The column of `query` for the field `table-key`.`field-key`, through an implicit join when it is on another table."
+  [query table-key field-key]
+  (let [field-id (mt/id table-key field-key)]
+    (m/find-first #(= field-id (:id %)) (lib/visible-columns query))))
+
+(defn id+name
+  "An `id` and a `name` column, typed as the current driver spells an integer and a text type."
+  []
+  (let [[int-type text-type] (cast-types)]
+    [{:name "id" :cast_type int-type}
+     {:name "name" :cast_type text-type}]))
+
 (defn data-test-drivers
   "The test drivers that run data tests: every driver with `:transforms/testing` but H2, which data tests refuse until
   VER-182."
@@ -62,6 +84,65 @@
       (merge {:error-type (:error-type (ex-data e))
               :message    (ex-message e)}
              (select-keys (ex-data e) data-keys)))))
+
+(defn unreadable-statement-message
+  "The message of the `unreadable-statement` refusal of the SQL of `whose`, `the query under test` or
+  `expectation \"<name>\"`, for the command words `words`, a string."
+  [whose words]
+  (str "The SQL of " whose " holds statement(s) that the test cannot read: " words ". The test cannot find the "
+       "tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a "
+       "statement; remove it."))
+
+(defn unreadable-input-statement-message
+  "The message of the `unreadable-statement` refusal of the SQL of the input for the table labelled `table`, for the
+  command words `words`, a string."
+  [table words]
+  (str "The SQL of the test input for " table " holds statement(s) that the test cannot read: " words ". A test "
+       "cannot run such a statement; remove it."))
+
+(defn execute-on-test-data!
+  "Executes `sql` on the current driver's test-data database, outside any data test, and returns its rows."
+  [sql]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver/*driver* (mt/id) nil
+   (fn [^java.sql.Connection conn]
+     (next.jdbc/execute! conn [sql]))))
+
+(defn do-with-counted-procedure!
+  "Calls `f` with `called?`, while the Postgres test-data database holds the procedure `data_test_counted_procedure()`.
+  `called?` takes no argument and says whether the procedure has run. A rollback does not undo what the procedure
+  does, so a run inside a transaction that is rolled back still counts. Drops the procedure afterwards."
+  [f]
+  (let [drop! (fn []
+                (execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_counted_procedure()")
+                (execute-on-test-data! "DROP SEQUENCE IF EXISTS data_test_procedure_calls"))]
+    (try
+      (drop!)
+      (execute-on-test-data! "CREATE SEQUENCE data_test_procedure_calls")
+      (execute-on-test-data! (str "CREATE PROCEDURE data_test_counted_procedure() LANGUAGE sql "
+                                  "AS $$ SELECT nextval('data_test_procedure_calls') $$"))
+      (f #(-> (execute-on-test-data! "SELECT is_called FROM data_test_procedure_calls") first vals first boolean))
+      (finally
+        (drop!)))))
+
+(defn run-as-admin!
+  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's
+  connection is impersonated, so it needs a current user, as every API call has."
+  [subject-type subject saved-test]
+  (mt/with-test-user :crowberto
+    (data-testing.runner/run-test! subject-type subject saved-test)))
+
+(defn run-card-test!
+  "Save `card`, a map of Card columns, and a CardTest of it with `inputs` and `expectations`, and run the test, started
+  by crowberto."
+  [card inputs expectations]
+  (mt/with-temp [:model/Card     {card-id :id} card
+                 :model/CardTest {test-id :id} {:card_id      card-id
+                                                :inputs       inputs
+                                                :expectations expectations}]
+    (run-as-admin! :card
+                   (t2/select-one :model/Card :id card-id)
+                   (t2/select-one :model/CardTest :id test-id))))
 
 (defn refusal-or
   "The refusal that `thunk` throws, as [[refusal]] gives it with `data-keys`, or, when `thunk` does not throw, what `f`
@@ -146,13 +227,6 @@
               :schema   "public"
               :name     (str (name table) "_summary")
               :database (mt/id)}}))
-
-(defn run-as-admin!
-  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's
-  connection is impersonated, so it needs a current user, as every API call has."
-  [subject-type subject saved-test]
-  (mt/with-test-user :crowberto
-    (data-testing.runner/run-test! subject-type subject saved-test)))
 
 (defn add-members!
   "Make `refs`, `[test-type entity-id]` pairs, the members of the suite `suite-id`, in order."

@@ -578,3 +578,194 @@
               (checked :mysql "SELECT 'it''s' AS C FROM PEOPLE /*! UNION ALL SELECT 'x' FROM ORDERS */")))
       (is (=? (refused "lone-carriage-return")
               (checked :postgres "SELECT 'a\rb' AS C\rFROM PEOPLE"))))))
+
+(deftest a-statement-the-parser-keeps-as-text-is-refused-test
+  (let [refusal (fn [driver sql]
+                  (data-testing.test-util/refusal #(validator/check-statements driver nil sql) :statements))]
+    (doseq [[driver statements] {:postgres {"LOCK TABLE orders"                        "LOCK"
+                                            "REFRESH MATERIALIZED VIEW order_totals"   "REFRESH"
+                                            "REINDEX TABLE orders"                     "REINDEX"
+                                            "VACUUM orders"                            "VACUUM"
+                                            "CALL refund_order(1)"                     "CALL"
+                                            "DO $$ BEGIN DELETE FROM orders; END $$"   "DO"
+                                            "SHOW search_path"                         "SHOW"
+                                            "EXPLAIN SELECT * FROM orders"             "EXPLAIN"}
+                                 :mysql    {"REPLACE INTO orders (id) VALUES (1)"      "REPLACE"
+                                            "RENAME TABLE orders TO orders_old"        "RENAME"
+                                            "LOCK TABLES orders WRITE"                 "LOCK TABLES"
+                                            "OPTIMIZE TABLE orders"                    "OPTIMIZE"
+                                            "CALL refund_order(1)"                     "CALL"}}
+            [sql word]          statements]
+      (testing (str driver ": " sql)
+        (is (= {:error-type ::errors/unreadable-statement
+                :statements [word]
+                :message    (data-testing.test-util/unreadable-statement-message "the query under test" word)}
+               (refusal driver sql)))))
+    (testing "control: statements whose tables the parser lists are not refused"
+      (doseq [driver [:postgres :mysql]
+              sql    ["SELECT * FROM orders"
+                      "SELECT * FROM orders; SELECT * FROM people"
+                      "INSERT INTO orders (id) VALUES (1)"
+                      "UPDATE orders SET total = 0 WHERE id = 1"
+                      "DELETE FROM orders WHERE id = 1"
+                      "TRUNCATE TABLE orders"
+                      "DROP TABLE orders"
+                      "ALTER TABLE orders ADD COLUMN note INT"
+                      "CREATE TABLE orders_copy AS SELECT * FROM orders"
+                      "UPDATE orders SET total = 0; DELETE FROM orders WHERE id = 1"]]
+        (testing (str driver ": " sql)
+          (is (nil? (refusal driver sql)))))
+      (is (nil? (refusal :postgres "MERGE INTO orders o USING staging s ON o.id = s.id WHEN MATCHED THEN UPDATE SET total = s.total")))
+      (is (nil? (refusal :postgres "COPY orders FROM '/tmp/orders.csv'")))
+      (is (nil? (refusal :mysql "SHOW TABLES")))
+      (is (nil? (refusal :mysql "EXPLAIN SELECT * FROM orders"))))
+    (testing "several statements, one of them kept as text: the refusal names that one"
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["CALL"]}
+              (refusal :postgres "UPDATE orders SET total = 0 WHERE id = 1; CALL audit()")))
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["CALL"]}
+              (refusal :postgres "SELECT * FROM orders; CALL audit()"))))
+    (testing "each kind of statement kept as text is named once"
+      (is (=? {:error-type ::errors/unreadable-statement :statements ["VACUUM" "CALL"]}
+              (refusal :postgres "VACUUM orders; CALL audit(); VACUUM people"))))
+    (testing "the refusal names the expectation whose SQL holds the statement"
+      (is (= {:error-type  ::errors/unreadable-statement
+              :statements  ["CALL"]
+              :expectation "check"
+              :message     (data-testing.test-util/unreadable-statement-message "expectation \"check\"" "CALL")}
+             (data-testing.test-util/refusal #(validator/check-statements :postgres [:expectation "check"] "CALL audit()")
+                                             :statements :expectation))))
+    (testing "the refusal names the input whose SQL holds the statement, by its table"
+      (is (= {:error-type ::errors/unreadable-statement
+              :statements ["CALL"]
+              :input      "PUBLIC.PEOPLE"
+              :message    (data-testing.test-util/unreadable-input-statement-message "PUBLIC.PEOPLE" "CALL")}
+             (data-testing.test-util/refusal
+              #(validator/check-statements :postgres [:input {:schema "PUBLIC" :name "PEOPLE"}] "CALL audit()")
+              :statements :input :expectation))))
+    (testing "the refusal is a 400"
+      (is (= 400 (errors/status-code ::errors/unreadable-statement))))))
+
+(deftest expectation-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  (let [checked (fn [driver expectation]
+                  (driver/the-initialized-driver driver)
+                  (let [args (assoc complete-test :expectations [(merge {:type :empty :name "check"} expectation)])]
+                    (data-testing.test-util/refusal-or #(validator/validate driver args) #(get % "check")
+                                                       :statements :expectation)))
+        refused (fn [& words]
+                  {:error-type  ::errors/unreadable-statement
+                   :statements  (vec words)
+                   :expectation "check"
+                   :message     (data-testing.test-util/unreadable-statement-message "expectation \"check\"" (str/join ", " words))})]
+    (doseq [driver [:postgres :mysql]]
+      (testing driver
+        (testing "control: a SELECT is not refused"
+          (is (= "SELECT * FROM MB_T1 AS PEOPLE WHERE ID < 0"
+                 (checked driver {:sql "SELECT * FROM PEOPLE WHERE ID < 0"}))))
+        (testing "control: several statements, each read by the parser, are not refused"
+          (is (= "SELECT * FROM MB_T1 AS PEOPLE; SELECT * FROM MB_T1 AS PEOPLE"
+                 (checked driver {:sql "SELECT * FROM PEOPLE; SELECT * FROM PEOPLE"}))))
+        (testing "a statement the parser keeps as text is refused, naming the statement and the expectation"
+          (is (= (refused "CALL")
+                 (checked driver {:sql "CALL refund_order(1)"}))))
+        (testing "and after a statement the parser reads"
+          (is (= (refused "CALL")
+                 (checked driver {:sql "SELECT * FROM PEOPLE; CALL refund_order(1)"}))))
+        (testing "and in an expectation that compares the output with the rows of its SQL"
+          (is (= (refused "CALL")
+                 (checked driver {:type :equals :format :sql :sql "CALL refund_order(1)"}))))
+        (testing "SQL with a comment form that some database reads another way is refused for the comment first"
+          (is (=? {:error-type ::errors/ambiguous-comment :expectation "check"}
+                  (checked driver {:sql "CALL refund_order(1)\rSELECT * FROM PEOPLE"}))))
+        (testing "SQL that does not parse is refused as SQL that does not parse"
+          (is (=? {:error-type ::errors/unparseable-source :expectation "check"}
+                  (checked driver {:sql "SELECT * FROM (; CALL refund_order(1)"}))))
+        (testing "the statement is refused before the tables the SQL reads are checked"
+          (is (= (refused "CALL")
+                 (checked driver {:sql "SELECT * FROM ORDERS; CALL refund_order(1)"}))))))
+    (testing "on Postgres, SHOW and EXPLAIN are statements the parser keeps as text"
+      (is (= (refused "SHOW") (checked :postgres {:sql "SHOW search_path"})))
+      (is (= (refused "EXPLAIN") (checked :postgres {:sql "EXPLAIN SELECT * FROM PEOPLE"}))))
+    (testing "control: on MySQL, the parser reads SHOW TABLES and EXPLAIN, and they are not refused"
+      (is (= "SHOW TABLES" (checked :mysql {:sql "SHOW TABLES"})))
+      (is (= "EXPLAIN SELECT * FROM MB_T1 AS PEOPLE" (checked :mysql {:sql "EXPLAIN SELECT * FROM PEOPLE"}))))
+    (testing "an expectation that names the output is checked with the output's name in place"
+      (driver/the-initialized-driver :postgres)
+      (let [args (-> complete-test
+                     (assoc :expectations [{:type :empty :name "check" :sql "EXPLAIN SELECT * FROM {{output}}"}]
+                            :output-token "{{output}}")
+                     (assoc-in [:replacements {:table data-testing.compile/output-name}]
+                               {:db nil :schema nil :table "MB_OUT"}))]
+        (is (= (refused "EXPLAIN")
+               (data-testing.test-util/refusal #(validator/validate :postgres args) :statements :expectation)))))))
+
+(deftest input-sql-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  (let [select  {:type :empty :name "check" :sql "SELECT * FROM PEOPLE WHERE ID < 0"}
+        checked (fn [driver test-fields]
+                  (driver/the-initialized-driver driver)
+                  (data-testing.test-util/refusal-or
+                   #(validator/validate driver (merge complete-test {:expectations [select]} test-fields))
+                   #(get % "check")
+                   :statements :input :expectation))
+        input   (fn [sql]
+                  {:inputs [(assoc (sql-input "PUBLIC" "PEOPLE") :sql sql)]})
+        refused (fn [word]
+                  {:error-type ::errors/unreadable-statement
+                   :statements [word]
+                   :input      "PUBLIC.PEOPLE"
+                   :message    (data-testing.test-util/unreadable-input-statement-message "PUBLIC.PEOPLE" word)})
+        runs    "SELECT * FROM MB_T1 AS PEOPLE WHERE ID < 0"]
+    (doseq [driver [:postgres :mysql]]
+      (testing driver
+        (testing "control: an input whose SQL is a SELECT is not refused"
+          (is (= runs (checked driver (input "SELECT * FROM ORDERS WHERE ID < 3")))))
+        (testing "control: an input whose SQL is a VALUES list is not refused"
+          (is (= runs (checked driver (input (case driver
+                                               :postgres "VALUES (1, 'abc'), (2, 'def')"
+                                               :mysql    "VALUES ROW(1, 'abc'), ROW(2, 'def')"))))))
+        (testing "control: several statements, each read by the parser, are not refused"
+          (is (= runs (checked driver (input "SELECT 1 AS ID; SELECT 2 AS ID")))))
+        (testing "control: an input given as rows is not read as SQL"
+          (is (= runs (checked driver {:inputs [{:table   {:schema "PUBLIC" :name "PEOPLE"}
+                                                 :format  :rows
+                                                 :columns [{:name "SQL" :cast_type "VARCHAR"}]
+                                                 :rows    [{"SQL" "CALL refund_order(1)"}]}]}))))
+        (testing "an input whose SQL is a statement the parser keeps as text is refused, naming the statement and the input"
+          (is (= (refused "CALL")
+                 (checked driver (input "CALL refund_order(1)")))))
+        (testing "and an input whose SQL holds one after a statement the parser reads"
+          (is (= (refused "CALL")
+                 (checked driver (input "SELECT -1 AS ID; CALL refund_order(1)")))))
+        (testing "input SQL that does not parse is refused as SQL that does not parse, naming the input"
+          (is (=? {:error-type ::errors/unparseable-source
+                   :input      "PUBLIC.PEOPLE"
+                   :message    #"(?s)The SQL of the test input for PUBLIC\.PEOPLE could not be parsed: .+"}
+                  (checked driver (input "SELECT * FROM (; CALL refund_order(1)")))))
+        (testing "input SQL is not checked for comment forms"
+          (is (= runs (checked driver (input "SELECT 1 AS ID\rFROM ORDERS")))))
+        (testing "the query under test is checked before an input's SQL"
+          (is (=? {:error-type ::errors/missing-inputs}
+                  (checked driver (assoc (input "CALL refund_order(1)")
+                                         :referenced-tables #{{:schema "PUBLIC" :name "PEOPLE"}
+                                                              {:schema "PUBLIC" :name "ORDERS"}}))))
+          (is (=? {:error-type ::errors/unremapped-reference}
+                  (checked driver (assoc (input "CALL refund_order(1)")
+                                         :rewritten-query "SELECT ID FROM ORDERS")))))
+        (testing "an input's SQL is checked before an expectation's"
+          (is (= (refused "CALL")
+                 (checked driver (assoc (input "CALL refund_order(1)")
+                                        :expectations [{:type :empty :name "check" :sql "CALL audit()"}])))))
+        (testing "each input given as SQL is checked"
+          (is (=? {:error-type ::errors/unreadable-statement :input "PUBLIC.ORDERS"}
+                  (checked driver {:inputs            [(sql-input "PUBLIC" "PEOPLE")
+                                                       (assoc (sql-input "PUBLIC" "ORDERS") :sql "CALL refund_order(1)")]
+                                   :referenced-tables #{{:schema "PUBLIC" :name "PEOPLE"}
+                                                        {:schema "PUBLIC" :name "ORDERS"}}
+                                   :rewritten-query   "SELECT ID FROM MB_T1 JOIN MB_T2 ON TRUE"
+                                   :replacements      (merge (:replacements complete-test)
+                                                             {{:schema "PUBLIC" :table "ORDERS"} {:db nil :schema nil :table "MB_T2"}
+                                                              {:table "ORDERS"}                  {:db nil :schema nil :table "MB_T2"}})}))))))
+    (testing "on Postgres, SHOW and EXPLAIN are statements the parser keeps as text"
+      (is (= (refused "SHOW") (checked :postgres (input "SHOW search_path"))))
+      (is (= (refused "EXPLAIN") (checked :postgres (input "EXPLAIN SELECT 1")))))
+    (testing "control: on MySQL, the parser reads EXPLAIN, and it is not refused"
+      (is (= runs (checked :mysql (input "EXPLAIN SELECT 1")))))))
