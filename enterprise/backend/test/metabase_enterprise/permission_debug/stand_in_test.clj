@@ -268,5 +268,5 @@
     (testing "a stand-in can't be previewed as a user, so no one previews it without picking values"
       (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
         (let [stand-in-id (:id (stand-in-of (:id (start-group-preview! session-key group-id nil))))]
-          (is (= "Only active users who aren't admins can be previewed."
+          (is (= "Only people can be previewed, not API keys or the stand-in users of group previews."
                  (refusal {:user_id stand-in-id}))))))))
