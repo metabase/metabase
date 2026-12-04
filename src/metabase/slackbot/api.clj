@@ -33,18 +33,14 @@
    [metabase.util.malli.schema :as ms]
    [ring.util.codec :as codec])
   (:import
-   (java.util.concurrent ExecutorService Executors ThreadFactory)))
+   (java.util.concurrent ExecutorService Executors)))
 
 (set! *warn-on-reflection* true)
 
 (defonce ^:private event-handler-executor
   (delay
-    (let [counter (atom 0)
-          factory (reify ThreadFactory
-                    (newThread [_ r]
-                      (doto (Thread. r (str "slack-event-handler-" (swap! counter inc)))
-                        (.setDaemon true))))]
-      (Executors/newFixedThreadPool (long (slackbot.settings/slackbot-event-handler-pool-size)) factory))))
+    (Executors/newFixedThreadPool (long (slackbot.settings/slackbot-event-handler-pool-size))
+                                  (u/thread-factory "slack-event-handler-%d"))))
 
 (defn- submit-async
   "Submit a function for async execution on the bounded event handler thread pool."

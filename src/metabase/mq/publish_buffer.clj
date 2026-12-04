@@ -7,9 +7,10 @@
    [metabase.mq.queue.outbox :as q.outbox]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.mq.transport :as transport]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
+   (java.util.concurrent Executors ScheduledExecutorService TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -128,11 +129,7 @@
   "Starts a daemon thread that flushes the publish buffer every 100ms. Idempotent.
   Returns `true` if THIS call created the executor, `false` if one was already running."
   []
-  (let [exec (Executors/newSingleThreadScheduledExecutor
-              (reify ThreadFactory
-                (newThread [_ r]
-                  (doto (Thread. r "mq-publish-buffer-flush")
-                    (.setDaemon true)))))]
+  (let [exec (Executors/newSingleThreadScheduledExecutor (u/thread-factory "mq-publish-buffer-flush"))]
     (if (compare-and-set! publish-buffer-executor nil exec)
       (do (.scheduleAtFixedRate exec ^Runnable safe-flush! 100 100 TimeUnit/MILLISECONDS)
           true)

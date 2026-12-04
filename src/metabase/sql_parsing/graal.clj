@@ -311,6 +311,8 @@
   ;; `interrupt!` stops it.
   (Executors/newCachedThreadPool
    (let [n (AtomicInteger.)]
+     ;; needs a large stack, which u/thread-factory doesn't set
+     #_{:clj-kondo/ignore [:metabase/discourage-thread-factory]}
      (reify ThreadFactory
        (newThread [_ r]
          (doto (Thread. nil r (str "sql-parsing-python-" (.incrementAndGet n)) (long python-thread-stack-bytes))

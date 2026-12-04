@@ -26,8 +26,7 @@
    (java.util.concurrent CountDownLatch Executors Future TimeUnit)
    (java.util.concurrent.atomic AtomicBoolean)
    (java.util.zip GZIPInputStream)
-   (org.apache.commons.compress.compressors.gzip GzipCompressorOutputStream)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)))
+   (org.apache.commons.compress.compressors.gzip GzipCompressorOutputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -38,12 +37,7 @@
 (def ^:private thread-pool-size 5)
 
 (defn- do-with-streaming-response-thread-pool! [thunk]
-  (let [pool (Executors/newFixedThreadPool thread-pool-size
-                                           (.build
-                                            (doto (BasicThreadFactory/builder)
-                                              (.namingPattern "streaming-response-test-thread-pool-%d")
-                                              ;; Daemon threads do not block shutdown of the JVM
-                                              (.daemon true))))]
+  (let [pool (Executors/newFixedThreadPool thread-pool-size (u/thread-factory "streaming-response-test-thread-pool-%d"))]
     (mt/with-dynamic-fn-redefs [thread-pool/thread-pool (constantly pool)]
       (try
         (thunk)
@@ -831,10 +825,7 @@
 
 (deftest do-f-async-custom-executor-test
   (testing "the :executor option runs `f` on that executor instead of the shared streaming pool"
-    (let [executor      (java.util.concurrent.Executors/newSingleThreadExecutor
-                         (reify java.util.concurrent.ThreadFactory
-                           (newThread [_ r]
-                             (doto (Thread. ^Runnable r) (.setName "custom-streaming-executor")))))
+    (let [executor      (Executors/newSingleThreadExecutor (u/thread-factory "custom-streaming-executor"))
           ran-on        (promise)
           finished-chan (a/promise-chan)
           canceled-chan (a/promise-chan)]
