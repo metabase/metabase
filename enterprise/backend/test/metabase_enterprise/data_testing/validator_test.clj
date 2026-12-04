@@ -529,7 +529,7 @@
              (checked :postgres "SELECT * FROM PEOPLE WHERE ID > 1 --1 + (SELECT max(ID) FROM ORDERS)\n"))))
     (testing "on Postgres, SQL with a comment inside a comment is refused, naming the form and the expectation"
       (is (=? (assoc (refused "nested-comment")
-                     :message "The SQL of expectation \"check\" holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner `/*`.")
+                     :message "The SQL of expectation \"check\" holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner comment, from its `/*` to its `*/`, or close the outer comment before the inner one opens.")
               (checked :postgres "SELECT * /* a /* b */ c */ FROM PEOPLE")))
       (testing "also in the forms where the test would read ORDERS as a table and Postgres would not, or the reverse"
         (is (=? (refused "nested-comment")
@@ -543,7 +543,7 @@
                (checked :postgres "SELECT '/* /* */ */' AS C FROM PEOPLE"))))
       (testing "it is refused on a database other than Postgres too"
         (is (=? (assoc (refused "nested-comment")
-                       :message "The SQL of expectation \"check\" holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner `/*`.")
+                       :message "The SQL of expectation \"check\" holds a comment inside a comment. The test and the database can disagree on where such a comment ends, so the test cannot tell which tables the SQL names. Remove the inner comment, from its `/*` to its `*/`, or close the outer comment before the inner one opens.")
                 (checked :mysql "SELECT * /* a /* b */ FROM PEOPLE")))
         (is (=? (refused "nested-comment")
                 (checked :mysql "SELECT ID /* x /**/*/ FROM ORDERS -- */ */ FROM PEOPLE")))

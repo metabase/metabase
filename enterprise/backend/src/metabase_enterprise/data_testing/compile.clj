@@ -6,8 +6,10 @@
     rewrite  — `table-replacements`, `replace-tables`, `rewrite-query`
     queries  — `compile-input`, `rows-query`, `columns-query`, `row-count-query`, `comparison-query`
 
-  Every identifier is built with `h2x/identifier` and every cast with `h2x/cast`, which quote what cannot be written
-  bare, and every value is a bound parameter, so nothing an author writes is spliced into the SQL."
+  The queries this namespace builds (`rows-query`, `columns-query`, `row-count-query`, `comparison-query`) quote each
+  identifier with `h2x/identifier` and each cast with `h2x/cast`, and bind every value as a parameter. The author's
+  own SQL (an input given as SQL, the query under test, an expectation) is used as written, apart from the table
+  names that `replace-tables` changes."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
