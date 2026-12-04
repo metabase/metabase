@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import _ from "underscore";
 
 import { skipToken } from "metabase/api";
@@ -22,7 +22,8 @@ const RESOLVE_DELAY_MS = 300;
  *   resolves.
  * - `isCurrent` says whether `resolved` is what `action` as it is now resolves to.
  * - `error` is why `action` as it is now was refused, once it's been resolved.
- * - `errors` are those of the last resolve, keyed as a save's are.
+ * - `errors` are those of the last resolve that finished, keyed as a save's are. They stay while the next resolve runs,
+ *   so an error that is still true doesn't go away and come back.
  */
 export function useDraftResolution(action: HttpActionDraft | undefined) {
   const request = useMemo<ResolveHttpActionRequest | undefined>(
@@ -38,11 +39,16 @@ export function useDraftResolution(action: HttpActionDraft | undefined) {
     request !== undefined &&
     !isFetching &&
     _.isEqual(debouncedRequest, request);
-  const errors = useMemo<HttpActionErrors>(
+  const requestErrors = useMemo<HttpActionErrors>(
     () =>
       debouncedRequest !== undefined ? getHttpActionSaveErrors(error) : {},
     [debouncedRequest, error],
   );
+  // a resolve that is running has no error yet
+  const [errors, setErrors] = useState(requestErrors);
+  if (!isFetching && errors !== requestErrors) {
+    setErrors(requestErrors);
+  }
 
   return {
     resolved: data,
