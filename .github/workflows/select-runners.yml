@@ -1,0 +1,103 @@
+name: Select runners
+
+# Asks ci-conductor which runner each job of the calling workflow should use,
+# in one request (POST /api/runner-select with `jobs`). The rules are edited at
+# ci-conductor's /settings/runners.
+#
+# A calling workflow adds:
+#
+#   runners:
+#     uses: ./.github/workflows/select-runners.yml
+#     with:
+#       workflow: backend.yml
+#
+# and each job adds `runners` to its `needs` and reads its runner, falling
+# back to DEFAULT_RUNNER_KEY:
+#
+#   runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests'] || vars.DEFAULT_RUNNER_KEY }}
+#
+# This workflow must not fail: every job of the caller needs it. When
+# ci-conductor fails or takes longer than RUNNER_SELECT_TIMEOUT, `map` is `{}`
+# and every job falls back to DEFAULT_RUNNER_KEY. The run gets a warning
+# annotation saying why.
+
+env:
+  # Seconds for the whole runner-select request. No retry, so this is the
+  # most the caller's jobs wait on ci-conductor before falling back.
+  RUNNER_SELECT_TIMEOUT: 1
+
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        description: The calling workflow's file name in .github/workflows, e.g. backend.yml
+        type: string
+        required: true
+    outputs:
+      map:
+        description: JSON object of job key to runner label
+        value: ${{ jobs.select.outputs.map }}
+
+jobs:
+  select:
+    name: Select runners
+    # Not routed by ci-conductor: something has to run before it answers.
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    outputs:
+      map: ${{ steps.select.outputs.map }}
+    steps:
+      - name: Check out the calling workflow file
+        uses: actions/checkout@v7
+        continue-on-error: true
+        with:
+          sparse-checkout: .github/workflows/${{ inputs.workflow }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Ask ci-conductor
+        id: select
+        shell: bash
+        env:
+          BASE_URL: ${{ vars.CI_CONDUCTOR_BASE_URL }}
+          TIMEOUT: ${{ env.RUNNER_SELECT_TIMEOUT }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          TARGET: ${{ github.base_ref }}
+          WORKFLOW: ${{ inputs.workflow }}
+          FILE: .github/workflows/${{ inputs.workflow }}
+        run: | # sh
+          fallback() {
+            echo "::warning title=Runner selection::$1. Every job in $WORKFLOW uses DEFAULT_RUNNER_KEY."
+          }
+
+          if ! [[ ${TIMEOUT:=1} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::warning title=Runner selection::RUNNER_SELECT_TIMEOUT='$TIMEOUT' is not a number of seconds. Using 1."
+            TIMEOUT=1
+          fi
+
+          # Sets `map`, or leaves it `{}` and says why.
+          select_runners() {
+            if [ -z "$BASE_URL" ]; then
+              fallback "CI_CONDUCTOR_BASE_URL is not set"; return
+            fi
+            local body response status=0
+            if ! body=$(yq -o=json -I=0 '{"jobs": (.jobs | keys)}' "$FILE" \
+                | jq -c --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg target "$TARGET" \
+                    '. + {repo: $repo, branch: $branch, pr_target_branch: $target}'); then
+              fallback "Could not read the job keys from $FILE"; return
+            fi
+            response=$(curl -sS -f --max-time "$TIMEOUT" -X POST "$BASE_URL/api/runner-select" \
+              -H 'content-type: application/json' -d "$body") || status=$?
+            if [ "$status" -eq 28 ]; then
+              fallback "ci-conductor did not answer within ${TIMEOUT}s"; return
+            elif [ "$status" -ne 0 ]; then
+              fallback "The runner-select request failed (curl exit $status)"; return
+            fi
+            map=$(jq -ce '.jobs | map_values(.runner)' <<<"$response") \
+              || { map='{}'; fallback "ci-conductor's answer has no jobs"; }
+          }
+
+          map='{}'
+          select_runners
+          echo "$map" | jq .
+          echo "map=$map" >> "$GITHUB_OUTPUT"

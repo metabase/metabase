@@ -15,6 +15,11 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    with:
+      workflow: backend.yml
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -24,11 +29,11 @@ jobs:
   # it too. Only worth probing when nothing else has already decided the suite.
   static-viz-files-changed:
     name: Check whether static-viz files changed
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ needs.gate.outputs.verdict == 'defer'
       && !contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['static-viz-files-changed'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
       static_viz: ${{ steps.static_viz.outputs.static_viz }}
@@ -50,12 +55,12 @@ jobs:
 
   project-checks:
     name: 'Project tests: Suites'
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_migration_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['project-checks'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -81,9 +86,9 @@ jobs:
 
   mage-tests:
     name: Mage
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'mage_tests') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['mage-tests'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -97,9 +102,9 @@ jobs:
   # Only a checkout is needed: bin/mage fetches babashka, and the runner's Java resolves bb.edn's deps.
   codeowners-check:
     name: 'Project tests: CODEOWNERS'
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_codeowners_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['codeowners-check'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -117,9 +122,9 @@ jobs:
 
   project-tests:
     name: Project tests
-    needs: [project-checks, codeowners-check, mage-tests]
+    needs: [runners, project-checks, codeowners-check, mage-tests]
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['project-tests'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - name: Check Project tests status
@@ -176,7 +181,7 @@ jobs:
             process.exit(1);
 
   be-linter-clj-kondo:
-    needs: &backend-gate-needs [gate, static-viz-files-changed]
+    needs: &backend-gate-needs [gate, runners, static-viz-files-changed]
     # `!cancelled()` so a skipped static-viz probe -- the suite was already decided -- does not skip
     # this job; its failure still does.
     if: &backend-gate >-
@@ -184,7 +189,7 @@ jobs:
       && needs.static-viz-files-changed.result != 'failure'
       && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
       || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-linter-clj-kondo'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     name: Clj-Kondo
     steps:
@@ -198,7 +203,7 @@ jobs:
   be-linter-eastwood:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-linter-eastwood'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 45
     name: Eastwood
     steps:
@@ -211,7 +216,7 @@ jobs:
   be-tests:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -421,7 +426,7 @@ jobs:
   be-check:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-check'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -443,7 +448,7 @@ jobs:
       && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
       || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-cljfmt'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     name: Cljfmt
     steps:
@@ -471,6 +476,7 @@ jobs:
   be-tests-result:
     needs:
       - gate
+      - runners
       - static-viz-files-changed
       - project-tests
       - be-linter-clj-kondo
@@ -479,7 +485,7 @@ jobs:
       - be-check
       - be-tests
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     env:
       needs: ${{ toJson(needs) }}
