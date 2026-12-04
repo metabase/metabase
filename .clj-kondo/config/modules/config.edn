@@ -4306,7 +4306,7 @@
                     :model/Table
                     :model/TableUserSettings
                     :model/User}
-   :model-exports #{:model/DataApp}}
+   :model-exports #{:model/DataApp :model/DataAppAllowedAction}}
 
   enterprise/data-studio
   {:team "Data Apps"
@@ -4461,6 +4461,7 @@
                     :model/Collection
                     :model/Dashboard
                     :model/DataApp
+                    :model/DataAppAllowedAction
                     :model/Database
                     :model/Dimension
                     :model/Document

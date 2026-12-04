@@ -23,7 +23,8 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.match :as match])
+   [metabase.util.match :as match]
+   [toucan2.core :as t2])
   (:import
    (java.io ByteArrayInputStream)))
 
@@ -73,12 +74,18 @@
    [:allowed_hosts   [:sequential :string]]
    [:resource_collection_id ms/PositiveInt]
    [:bundle_hash     [:maybe :string]]
+   [:allowed_actions ::data-apps.schema/allowed-actions]
+   [:missing_actions [:sequential ::data-apps.schema/allowed-action-entity-id]]
    [:created_at      :any]
    [:updated_at      :any]])
 
 (def ^:private UpdateDataAppRequest
   [:map {:closed true}
    [:enabled :boolean]])
+
+(def ^:private SetAllowedActionsRequest
+  [:map {:closed true}
+   [:entity_ids ::data-apps.schema/allowed-actions]])
 
 (def ^:private PublicDataAppResponse
   [:map {:closed true}
@@ -149,12 +156,19 @@
 
 ;;; ------------------------------------------------ Apps ------------------------------------------------
 
+(defn- data-app-responses
+  "Return full data-app metadata of `apps`, with whether each app is outdated, the HTTP actions it may call and those of
+   them it can't, to superusers and only navigational fields to other users."
+  [apps]
+  (mapv (fn [app]
+          (cond-> (assoc app :outdated (data-app.config/outdated? app))
+            (not api/*is-superuser?*) (select-keys [:id :slug :name :enabled :outdated])))
+        (cond-> (vec apps) api/*is-superuser?* (t2/hydrate :allowed_actions :missing_actions))))
+
 (defn- data-app-response
-  "Return full data-app metadata, with whether the app is outdated, to superusers and only
-   navigational fields to other users."
+  "[[data-app-responses]] of the one `app`."
   [app]
-  (cond-> (assoc app :outdated (data-app.config/outdated? app))
-    (not api/*is-superuser?*) (select-keys [:id :slug :name :enabled :outdated])))
+  (first (data-app-responses [app])))
 
 (defn- check-not-outdated
   "Refuse an app built for an older contract than this Metabase serves with a 409 carrying
@@ -169,13 +183,33 @@
                     {:status-code 409, :error-code "data-app-outdated"})))
   app)
 
+(defn- check-allowed-actions-live
+  "Refuse an app whose allowed actions name one that it can't run, as none, an archived one or one of another type has
+  its entity id, with a 409 carrying `:error-code \"data-app-action-missing\"`, rather than let it open and fail later.
+  Superusers get the entity ids, also as `:missing-action-ids`; other users are told to ask an admin. Applied where
+  [[check-not-outdated]] is, and for the same reason superusers still read the metadata, which lists the ids."
+  [app]
+  (when-let [missing (not-empty (:missing_actions (t2/hydrate app :missing_actions)))]
+    (throw (if api/*is-superuser?*
+             (ex-info (tru (str "This app lists actions that don''t exist, were archived, or aren''t HTTP actions: {0}. "
+                                "Remove them from its allowed actions, in Data Studio or its data_app.yaml, or restore "
+                                "them.")
+                           (str/join ", " missing))
+                      {:status-code        409
+                       :error-code         "data-app-action-missing"
+                       :missing-action-ids missing
+                       :response/keys      #{:missing-action-ids}})
+             (ex-info (tru "This app uses an action that no longer exists. Ask an admin to fix it.")
+                      {:status-code 409, :error-code "data-app-action-missing"}))))
+  app)
+
 (api.macros/defendpoint :get "/" :- [:sequential [:or DataAppResponse PublicDataAppResponse]]
   "List the data apps the user can read. Disabled and outdated apps are listed only to superusers, who see them
   badged."
   []
   (->> (data-apps.db/readable-data-apps api/*current-user-id* (boolean api/*is-superuser?*))
        (remove #(and (not api/*is-superuser?*) (data-app.config/outdated? %)))
-       (mapv data-app-response)))
+       data-app-responses))
 
 ;; NOTE on the `slug-regex` constraint: the default path-param matcher allows slashes inside a segment, so `/:slug`
 ;; would otherwise swallow `/x/bundle`. The regex also excludes the literal `repo-status` and `generate` routes.
@@ -188,6 +222,19 @@
   (let [{:keys [id] :as app} (api/check-404 (data-apps.db/data-app-by-slug slug))]
     (api/update-check app {:enabled enabled})
     (data-app/update-data-apps! [{:id id :enabled enabled}])
+    (data-app-response (data-apps.db/data-app id))))
+
+(api.macros/defendpoint :put ["/:slug/allowed-actions" :slug slug-regex] :- DataAppResponse
+  "Set the HTTP actions a data app may call to `entity_ids`, outside its repository. Superusers only, and refused under
+  read-only remote sync, where the list changes only in git. An id the list gains must name an HTTP action that isn't
+  archived; ids it already holds are kept as they are."
+  [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
+   _query-params
+   {:keys [entity_ids]} :- SetAllowedActionsRequest]
+  (api/check-superuser)
+  (let [{:keys [id] :as app} (api/check-404 (data-apps.db/data-app-by-slug slug))]
+    (api/update-check app {:allowed_actions entity_ids})
+    (data-app/set-allowed-actions! id entity_ids)
     (data-app-response (data-apps.db/data-app id))))
 
 (api.macros/defendpoint :get "/generate/schema" :- GeneratedFiles
@@ -274,14 +321,16 @@
 ;; what iframe to render, before any data-app realm exists, so the request never carries the
 ;; marker. The bundle is fetched from inside that iframe, where it does.
 (api.macros/defendpoint :get ["/:slug" :slug slug-regex] :- [:or DataAppResponse PublicDataAppResponse]
-  "Fetch metadata for a single data app by its slug, disabled ones to superusers only."
+  "Fetch metadata for a single data app by its slug, disabled ones to superusers only. Other users get a 409 for an
+  outdated app or one whose allowed actions name an action it can't run; superusers read it, flagged."
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]]
   (let [app (data-apps.checks/live-app-by-slug slug)]
-    (data-app-response (cond-> app (not api/*is-superuser?*) check-not-outdated))))
+    (data-app-response (cond-> app (not api/*is-superuser?*) (-> check-not-outdated check-allowed-actions-live)))))
 
 (api.macros/defendpoint :get ["/:slug/bundle" :slug slug-regex] :- :any
   "Serve the cached JS bundle and its CSP for a single data app by slug, disabled ones to superusers only.
-   Honors `If-None-Match` against the content-hash ETag with a 304."
+   Honors `If-None-Match` against the content-hash ETag with a 304. An outdated app, or one whose allowed actions name
+   an action it can't run, gets a 409 instead, even with a matching ETag."
   {:scope api-scope/data-app}
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
    _query-params
@@ -290,7 +339,7 @@
    respond
    raise]
   (try
-    (let [row  (check-not-outdated (data-apps.checks/live-app-by-slug slug))
+    (let [row  (-> (data-apps.checks/live-app-by-slug slug) check-not-outdated check-allowed-actions-live)
           hash (:bundle_hash row)
           etag (some->> hash (format "\"%s\""))]
       (cond

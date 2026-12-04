@@ -10,7 +10,9 @@
      path: dist/index.js        # bundle path, relative to this app's directory (column `bundle_path`)
      allowed_hosts:             # optional — origins the sandboxed bundle may fetch/XHR
        - https://api.example.com
-       - https://*.internal.acme.com")
+       - https://*.internal.acme.com
+     allowed_actions:           # optional - entity ids of the HTTP actions the app may call
+       - vC72E5J6kRLVrxUWYLTlp")
 
 (set! *warn-on-reflection* true)
 

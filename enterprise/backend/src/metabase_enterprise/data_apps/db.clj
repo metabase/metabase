@@ -3,6 +3,7 @@
   model definitions and hydration methods."
   (:require
    [clojure.set :as set]
+   [metabase.actions.schema :as actions.schema]
    [metabase.app-db.core :as mdb]
    [metabase.data-apps.core :as data-apps]
    [metabase.data-apps.schema :as data-apps.schema]
@@ -277,6 +278,74 @@
                                     :archived false)
                         collection-ids)
     []))
+
+(mu/defn insert-allowed-actions! :- [:sequential ::data-apps.schema/data-app-allowed-action]
+  "Insert the DataAppAllowedAction `rows` and return the inserted instances."
+  [rows :- [:sequential ::data-apps.schema/data-app-allowed-action.create]]
+  (into [] (mapcat #(mdb/insert-returning-instances! :model/DataAppAllowedAction (vec %)))
+        (partition-all mdb/create-partition-size rows)))
+
+(mu/defn delete-allowed-actions!
+  "Delete the DataAppAllowedActions with `ids`, returning how many were deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/DataAppAllowedAction :id [:in %]) ids))
+
+(mu/defn allowed-actions-by-data-app-ids :- [:sequential ::data-apps.schema/data-app-allowed-action]
+  "The DataAppAllowedActions of the DataApps with `data-app-ids`."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/DataAppAllowedAction :data_app_id [:in %]) data-app-ids))
+
+(def ^:private http-action-types
+  "The HTTP action types, as the `type` column of Action stores them."
+  (mapv name actions.schema/http-types))
+
+(mu/defn live-http-action-entity-ids :- [:maybe [:set ms/NanoIdString]]
+  "Those of `entity-ids` that name an unarchived HTTP action, or nil."
+  [entity-ids :- [:sequential ms/NanoIdString]]
+  (mdb/select-batched-set #(t2/select-fn-set :entity_id :model/Action
+                                             {:where [:and
+                                                      [:in :entity_id %]
+                                                      [:in :type http-action-types]
+                                                      [:= :archived false]]})
+                          entity-ids))
+
+(mu/defn http-action-ids-by-entity-id :- [:map-of ms/NanoIdString ms/PositiveInt]
+  "The ids of the unarchived HTTP actions named by `entity-ids`, by entity id."
+  [entity-ids :- [:sequential ms/NanoIdString]]
+  (into {}
+        (map (juxt :entity_id :id))
+        (mdb/select-batched #(t2/select [:model/Action :id :entity_id]
+                                        {:where [:and
+                                                 [:in :entity_id %]
+                                                 [:in :type http-action-types]
+                                                 [:= :archived false]]})
+                            entity-ids)))
+
+(mu/defn allows-action? :- :boolean
+  "Whether the DataApp with `data-app-id` lists the action with `action-entity-id` among the HTTP actions it may call."
+  [data-app-id      :- ms/PositiveInt
+   action-entity-id :- ::data-apps.schema/allowed-action-entity-id]
+  (t2/exists? :model/DataAppAllowedAction :data_app_id data-app-id :action_entity_id action-entity-id))
+
+(mu/defn missing-allowed-actions :- [:sequential [:map
+                                                  [:data_app_id      ms/PositiveInt]
+                                                  [:action_entity_id ::data-apps.schema/allowed-action-entity-id]]]
+  "The `:data_app_id` and `:action_entity_id` of the DataAppAllowedActions of the DataApps with `data-app-ids` whose
+  entity id names no unarchived HTTP action."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (let [allowed-action-table (t2/table-name :model/DataAppAllowedAction)]
+    (mdb/select-batched
+     #(t2/select [:model/DataAppAllowedAction :data_app_id :action_entity_id]
+                 {:where [:and
+                          [:in :data_app_id %]
+                          [:not [:exists ^:allow-subquery
+                                 {:select [1]
+                                  :from   [[(t2/table-name :model/Action) :a]]
+                                  :where  [:and
+                                           [:= :a.entity_id (u/qualified-key allowed-action-table :action_entity_id)]
+                                           [:in :a.type http-action-types]
+                                           [:= :a.archived false]]}]]]})
+     data-app-ids)))
 
 (mu/defn synced-data-app-items :- [:sequential ::data-apps.schema/data-app]
   "The DataApps with `ids`, as remote sync lists them."

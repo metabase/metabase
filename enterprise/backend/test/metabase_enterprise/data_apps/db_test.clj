@@ -22,3 +22,21 @@
       (is (= (rows (data-apps.db/permissions-for-warnings group-ids [(mt/id)] table-ids))
              (rows (mt/with-partition-size 2
                      (data-apps.db/permissions-for-warnings group-ids [(mt/id)] table-ids))))))))
+
+(deftest allowed-action-reads-over-partitions-test
+  (mt/with-temp [:model/DataApp {app-1 :id}           {}
+                 :model/DataApp {app-2 :id}           {}
+                 :model/DataApp {app-3 :id}           {}
+                 :model/Action  {http :entity_id}     {:type :http_action :name "partitionedA"}
+                 :model/Action  {provider :entity_id} {:type :http_action_provider :name "partitionedB"}
+                 :model/Action  {implicit :entity_id} {:type :implicit}
+                 :model/Action  {archived :entity_id} {:type :http_action :name "partitionedC" :archived true}]
+    (data-apps.db/insert-allowed-actions! (for [app-id [app-1 app-2 app-3], id [http provider]]
+                                            {:data_app_id app-id :action_entity_id id}))
+    (let [reads {:rows #(set (map (juxt :data_app_id :action_entity_id)
+                                  (data-apps.db/allowed-actions-by-data-app-ids [app-1 app-2 app-3])))
+                 :live #(data-apps.db/live-http-action-entity-ids [http implicit provider archived "unknownAction00000001"])}]
+      (is (= #{http provider} ((:live reads))))
+      (doseq [[k read] reads]
+        (testing k
+          (is (= (read) (mt/with-partition-size 2 (read)))))))))

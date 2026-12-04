@@ -384,6 +384,7 @@
     :model/DashboardCardSeries
     :model/DashboardTab
     :model/DataApp
+    :model/DataAppAllowedAction
     :model/DatabaseRouter
     :model/DataComplexityScore
     :model/DataPermissions

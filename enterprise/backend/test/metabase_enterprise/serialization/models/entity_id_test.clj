@@ -77,6 +77,7 @@
     :model/StoredResultUse
     :model/CollectionPermissionGraphRevision
     :model/DashboardCardSeries
+    :model/DataAppAllowedAction
     :model/TestSuiteMember
     :model/LoginHistory
     :model/McpFeedback
