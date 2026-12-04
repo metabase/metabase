@@ -42,8 +42,6 @@
 
 (defmethod driver/additional-options-detail-key :sparksql [_driver] :jdbc-flags)
 
-(defmethod driver/additional-options-separators :sparksql [_driver] #{:semicolon})
-
 ;;; ------------------------------------------ Custom HoneySQL Clause Impls ------------------------------------------
 
 (def ^:private source-table-alias

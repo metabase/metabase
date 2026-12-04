@@ -37,7 +37,8 @@
 (deftest file-path-parameters-must-be-readable-test
   (testing "a user-supplied file-path connection parameter has to be in the readable paths"
     (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
-      (let [spec #(driver.u/validate-connection-file-paths! :presto-jdbc (merge {:host "h" :port 8080 :catalog "c" :user "u"} %))]
+      (let [spec #(driver.u/validate-connection-file-paths!
+                   :presto-jdbc (merge {:host "h" :port 8080 :catalog "c" :user "u"} %))]
         (testing "a path outside the allowed directories is refused"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
                                 (spec {:SSLKeyStorePath "/etc/secret.pem"})))

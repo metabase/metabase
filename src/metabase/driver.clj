@@ -402,8 +402,9 @@
   (the client writes there: a log file or directory), or `:read-write` (both). A value may be a comma-separated list
   of paths. Defaults to none.
 
-  Like [[host-carrying-parameters]] these are the parameters of the *client*, matched case-insensitively against what
-  an admin supplies -- a detail key, or an entry of `:additional-options` -- and
+  Like [[host-carrying-parameters]] these are the parameters of the *client*, matched against what an admin supplies
+  -- a detail key, or an entry of the driver's [[additional-options-detail-key]] -- the way
+  [[metabase.driver.util/normalize-connection-parameter]] normalizes names, and
   [[metabase.driver.util/validate-connection-file-paths!]] refuses a value outside the readable or writable paths
   respectively. Paths Metabase sets itself (an uploaded secret written to a temp file) are not what this is about:
   those are checked where Metabase reads them.
@@ -411,7 +412,7 @@
   `java.sql.Driver/getPropertyInfo` enumerates every parameter a JDBC client accepts, and
   `metabase.driver.sql-jdbc.file-path-parameters-test` fails on one whose name looks path-ish and appears neither here
   nor in [[non-file-path-parameters]]."
-  {:added "0.58.36" :arglists '([driver])}
+  {:added "0.66.0" :arglists '([driver])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
@@ -426,7 +427,7 @@
 
   Like [[non-host-parameters]], nothing reads this at connection time; it records that somebody looked, so
   [[file-path-parameters]] can be checked for completeness against what the client says it accepts."
-  {:added "0.58.36" :arglists '([driver])}
+  {:added "0.66.0" :arglists '([driver])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
@@ -434,23 +435,11 @@
   [_driver]
   [])
 
-(defmulti additional-options-separators
-  "The separators this driver's client accepts between the entries of `:additional-options`, as a set of `:ampersand`
-  (`a=1&b=2`), `:semicolon` (`a=1;b=2`), and `:comma` (`a=1,b=2`) -- more than one when the client splits on any of
-  them, as the Redshift client does. Defaults to `#{:ampersand}`. Reading the options every way the client might is
-  what lets [[metabase.driver.util/validate-connection-file-paths!]] see the values it will."
-  {:added "0.58.36" :arglists '([driver])}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
-
-(defmethod additional-options-separators :default
-  [_driver]
-  #{:ampersand})
-
 (defmulti additional-options-detail-key
-  "The detail key holding the free-form options this driver appends to its connection string, read the way
-  [[additional-options-separators]] says. Defaults to `:additional-options`."
-  {:added "0.58.36" :arglists '([driver])}
+  "The detail key holding the free-form options this driver appends to its connection string, which
+  [[metabase.driver.util/validate-connection-file-paths!]] reads for [[file-path-parameters]]. Defaults to
+  `:additional-options`."
+  {:added "0.66.0" :arglists '([driver])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 

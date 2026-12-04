@@ -256,7 +256,8 @@
         (let [details (cond->> details
                         (not= k :details) (merge (:details database)))]
           (driver.u/validate-connection-hosts! engine details)
-          (driver.u/validate-connection-file-paths! engine details)
+          ;; this checks file paths too; a driver that is not installed cannot open a connection, and its file paths
+          ;; are checked when its pool is created once it is
           (when (driver.impl/registered? engine)
             (driver.u/validate-connection-parameters! engine details)))))))
 

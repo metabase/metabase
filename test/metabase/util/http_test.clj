@@ -414,7 +414,7 @@
            (try (http/env-network-policy "MB_TEST_ALLOWED_NETWORKS" "allow-everything")
                 (catch ExceptionInfo e (ex-data e)))))))
 
-(deftest percent-decoded-test
+(deftest ^:parallel percent-decoded-test
   (testing "the decoded form, when there is one to see"
     (is (= "proxyHost=localhost" (http/percent-decoded "proxy%48ost=%6Cocalhost")))
     (is (= "/allowed-dir/../etc" (http/percent-decoded "/allowed-dir/..%2Fetc"))))

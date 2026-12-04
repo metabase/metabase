@@ -73,8 +73,6 @@
    "keyStorePrincipalId" "keyStoreSecret" "loginTimeout" "statementPoolingCacheSize" "trustServerCertificate"
    "trustStorePassword" "trustStoreType" "useDefaultJaasConfig"])
 
-(defmethod driver/additional-options-separators :sqlserver [_driver] #{:semicolon})
-
 (doseq [[feature supported?] {:case-sensitivity-string-filter-options false
                               :connection-impersonation               true
                               :connection-impersonation-requires-role true

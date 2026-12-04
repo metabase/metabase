@@ -3,14 +3,16 @@
 
   A JDBC client enumerates every parameter it accepts through `java.sql.Driver/getPropertyInfo`. This asks each
   driver under test for that list, narrows it to names that could carry a local file path, and fails on one the
-  driver has neither declared in [[metabase.driver/file-path-parameters]] nor written off
-  in [[metabase.driver/non-file-path-parameters]] -- so upgrading a JDBC dependency that adds a parameter surfaces it
-  here instead of quietly letting a database's `:additional-options` read or write somewhere new."
+  driver has neither declared in [[metabase.driver/file-path-parameters]], nor written off
+  in [[metabase.driver/non-file-path-parameters]], nor refuses outright through
+  [[metabase.driver/disallowed-connection-parameters]] -- so upgrading a JDBC dependency that adds a parameter
+  surfaces it here instead of quietly letting a database's `:additional-options` read or write somewhere new."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.util :as u])
@@ -77,7 +79,11 @@
             reviewed    (into #{} (map u/lower-case-en) (driver/non-file-path-parameters driver))
             ;; trimmed, since Redshift reports one of its own parameters as `"ssltruststore "`
             normalize   (comp u/lower-case-en str/trim)
-            unaccounted (remove #(or (declared (normalize %)) (reviewed (normalize %))) parameters)]
+            ;; a parameter the driver refuses outright needs no path check
+            unaccounted (remove #(or (declared (normalize %))
+                                     (reviewed (normalize %))
+                                     (driver.u/disallowed-connection-parameter driver %))
+                                parameters)]
         (is (= [] (vec unaccounted))
             (str "Connection parameters of " driver " that could name a local file and are neither declared in"
                  " `driver/file-path-parameters` nor written off in `driver/non-file-path-parameters`. Check the"
@@ -87,8 +93,4 @@
 
 (deftest ^:parallel declarations-are-well-formed-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-    (is (every? #{:read :write :read-write} (vals (driver/file-path-parameters driver/*driver*))))
-    (let [separators (driver/additional-options-separators driver/*driver*)]
-      (is (set? separators))
-      (is (seq separators))
-      (is (every? #{:ampersand :semicolon :comma} separators)))))
+    (is (every? #{:read :write :read-write} (vals (driver/file-path-parameters driver/*driver*))))))

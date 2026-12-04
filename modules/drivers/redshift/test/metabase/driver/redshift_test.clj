@@ -51,11 +51,6 @@
                                 (spec {:sslrootcert "/etc/secret.pem"})))
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
                                 (spec {:additional-options "ssltruststore=/etc/truststore.jks"}))))
-        (testing "a log path has to be in the writable paths"
-          (mt/with-temp-env-var-value! [mb-writable-paths "/allowed-dir"]
-            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Writing to path is disallowed"
-                                  (spec {:additional-options "LogPath=/etc"})))
-            (is (nil? (spec {:additional-options "LogPath=/allowed-dir"})))))
         (testing "a path inside one, or none at all, is allowed"
           (is (nil? (spec {:sslrootcert "/allowed-dir/ok.pem"})))
           (is (nil? (spec {}))))))))

@@ -42,7 +42,7 @@
    [next.jdbc :as next.jdbc])
   (:import
    (java.io File)
-   (java.net MalformedURLException URL URLDecoder)
+   (java.net MalformedURLException URL)
    (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
    (java.time.format DateTimeFormatter)
@@ -76,12 +76,11 @@
    "clientCertificateKeyStoreUrl" :read
    "trustCertificateKeyStoreUrl"  :read
    "serverSslCert"                :read
-   "serverRsaPublicKeyFile"       :read
    "localSocket"                  :read})
 
 (defmethod driver/non-file-path-parameters :mysql
   [_driver]
-  ["allowLocalInfile" "cacheCallableStmts" "cachePrepStmts" "callableStmtCacheSize" "keyStorePassword" "keyStoreType"
+  ["cacheCallableStmts" "cachePrepStmts" "callableStmtCacheSize" "keyStorePassword" "keyStoreType"
    "log" "maxQuerySizeToLog" "nullCatalogMeansCurrent" "prepStmtCacheSize" "prepStmtCacheSqlLimit" "profileSql"
    "trustServerCertificate" "trustStorePassword" "trustStoreType"])
 
@@ -806,15 +805,6 @@
   [spec allowed?]
   (sql-jdbc.common/handle-additional-options spec {:additional-options (str "allowLocalInfile=" allowed?)}))
 
-(defn- ssl-cert-url-local-path
-  "The local path a `file:` URL reads, or nil if `url` reads from somewhere else. A `file:` URL naming any host but
-  `localhost` is fetched over FTP."
-  [^URL url]
-  (when (and (= "file" (.getProtocol url))
-             (#{"" "localhost"} (u/lower-case-en (.getHost url))))
-    ;; the URL path is percent-encoded, but a `+` in it is a literal `+`
-    (URLDecoder/decode (str/replace (.getPath url) "+" "%2B") "UTF-8")))
-
 (defn- ensure-ssl-cert-readable!
   "Throw unless `readable-paths` allows what the client reads for `ssl-cert`. Mirrors the client's own reading of
   `serverSslCert`: inline PEM only when it starts with exactly `-----BEGIN CERTIFICATE-----`, a classpath resource
@@ -824,7 +814,7 @@
   (when-not (or (str/starts-with? ssl-cert "-----BEGIN CERTIFICATE-----")
                 (str/starts-with? ssl-cert "classpath:"))
     (if-let [url (try (URL. ssl-cert) (catch MalformedURLException _ nil))]
-      (when-not (driver-api/readable-path? (or (ssl-cert-url-local-path url) "/"))
+      (when-not (driver-api/readable-path? (or (driver.u/url-local-path url) "/"))
         (throw (ex-info (tru "Reading from path is disallowed: {0}" ssl-cert)
                         {:file-path ssl-cert, :access :read, :status-code 400})))
       (driver-api/ensure-readable-path! ssl-cert))))

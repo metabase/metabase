@@ -58,7 +58,8 @@
 
 (deftest file-path-parameters-must-be-readable-test
   (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
-    (let [check #(driver.u/validate-connection-file-paths! :mysql {:host "h" :port 3306 :dbname "db" :additional-options %})]
+    (let [check #(driver.u/validate-connection-file-paths!
+                  :mysql {:host "h" :port 3306 :dbname "db" :additional-options %})]
       (doseq [param ["keyStore" "trustStore" "serverSslCert" "localSocket"]]
         (testing param
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
