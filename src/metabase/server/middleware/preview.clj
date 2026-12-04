@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [clout.core :as clout]
    [metabase.analytics.core :as analytics]
+   [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]))
 
 (set! *warn-on-reflection* true)
@@ -39,13 +40,9 @@
   [path]
   (str/replace path #"/+$" ""))
 
-(defn- api-request?
-  [{:keys [uri]}]
-  (boolean (re-find #"^/api(/|$)" (or uri ""))))
-
 (defn- reading-request?
   [{:keys [request-method uri] :as request}]
-  (and (api-request? request)
+  (and (request/api-call? request)
        (or (contains? reading-methods request-method)
            (and (= :post request-method)
                 (let [request {:uri (strip-trailing-slash (or uri ""))}]

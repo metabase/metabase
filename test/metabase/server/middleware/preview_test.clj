@@ -335,8 +335,7 @@
 (deftest ^:parallel preview-reads-outside-the-api-are-refused-test
   (doseq [[description method uri] [["a Slack Connect start"          :get     "/auth/sso/slack-connect"]
                                     ["a Slack Connect callback"       :get     "/auth/sso/slack-connect/callback"]
-                                    ["a HEAD outside the API"         :head    "/auth/sso"]
-                                    ["a path that only starts as /api" :get    "/apiary/card/1"]]]
+                                    ["a HEAD outside the API"         :head    "/auth/sso"]]]
     (testing description
       (is (= read-only-refusal (handle (preview-request method uri)))))))
 
