@@ -41,6 +41,7 @@ import {
   createMockDataset,
   createMockField,
   createMockProductAnalysis,
+  createMockSegment,
   createMockTable,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -105,6 +106,12 @@ const createFields = (tableId: number, userIdOpts?: Partial<Field>) => [
   }),
 ];
 
+const SIGNED_UP_SEGMENT = createMockSegment({
+  id: 1,
+  table_id: 1,
+  name: "Signed up",
+});
+
 const SET_UP_TABLE = createMockTable({
   id: 1,
   db_id: 1,
@@ -122,6 +129,7 @@ const SET_UP_TABLE = createMockTable({
     fk_target_field_id: PEOPLE_ID_FIELD.id,
     target: PEOPLE_ID_FIELD,
   }),
+  segments: [SIGNED_UP_SEGMENT],
 });
 
 const PAGE_VIEWS_TABLE = createMockTable({
@@ -632,6 +640,67 @@ describe("NewAnalysisPage", () => {
       expect(
         await screen.findByRole("button", { name: "by week" }),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("segments", () => {
+    it("shows and hides the event table's segments", async () => {
+      setup({ initialRoute: SET_UP_TABLE_ROUTE });
+      const segmentsButton = await screen.findByRole("button", {
+        name: "Event segments",
+      });
+      await waitFor(() => expect(segmentsButton).toBeEnabled());
+      expect(segmentsButton).toHaveAttribute("aria-pressed", "false");
+      expect(
+        screen.queryByRole("region", { name: "Event segments" }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(segmentsButton);
+
+      expect(segmentsButton).toHaveAttribute("aria-pressed", "true");
+      expect(
+        within(
+          screen.getByRole("region", { name: "Event segments" }),
+        ).getByRole("listitem", { name: "Signed up" }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(segmentsButton);
+
+      expect(
+        screen.queryByRole("region", { name: "Event segments" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("reruns the analysis filtered by a segment from the panel, and shows the filters", async () => {
+      setup({ initialRoute: SET_UP_TABLE_ROUTE });
+      const segmentsButton = await screen.findByRole("button", {
+        name: "Event segments",
+      });
+      await waitFor(() => expect(segmentsButton).toBeEnabled());
+      await waitFor(() => expect(getRunRequests()).toHaveLength(1));
+
+      await userEvent.click(segmentsButton);
+      await userEvent.click(
+        within(screen.getByRole("listitem", { name: "Signed up" })).getByRole(
+          "button",
+          { name: "Segment actions" },
+        ),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", {
+          name: /Filter by this segment/,
+        }),
+      );
+
+      expect(
+        await screen.findByRole("button", { name: "1 filter" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        within(screen.getByTestId("analysis-filters"))
+          .getAllByTestId("filter-pill")
+          .map((pill) => pill.textContent),
+      ).toEqual(["Signed up"]);
+      await waitFor(() => expect(getRunRequests()).toHaveLength(2));
     });
   });
 

@@ -6755,7 +6755,13 @@
                   (is (=? ["expression" {:effective-type "type/Boolean"} "habit.active"]
                           (-> (:dataset_query response) :stages first :filters second)))
                   (is (=? [:expression {:effective-type :type/Boolean} "habit.active"]
-                          (-> (:dataset_query db-card3) :stages first :filters second)))))))
+                          (-> (:dataset_query db-card3) :stages first :filters second)))
+                  (testing "without a name"
+                    (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
+                                          (assoc-in card2 [:product_analysis :habit.active :name] nil))
+                    (let [habit-active (:habit.active (t2/select-one-fn :product_analysis :model/Card :id id))]
+                      (is (contains? habit-active :name))
+                      (is (nil? (:name habit-active)))))))))
           (testing "creating a bogus card"
             (mt/user-http-request :rasta :post 400 "card"
                                   (assoc-in card [:product_analysis :kind] "determination"))
