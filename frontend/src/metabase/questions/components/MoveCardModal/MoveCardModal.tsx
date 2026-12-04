@@ -7,6 +7,7 @@ import { getErrorMessage } from "metabase/api/utils";
 import { QuestionMoveConfirmModal } from "metabase/common/collections/components/QuestionMoveConfirmModal";
 import type { MoveDestination } from "metabase/common/collections/types";
 import {
+  canSaveToDashboard,
   canonicalCollectionId,
   getEntityTypeFromCardType,
 } from "metabase/common/collections/utils";
@@ -247,7 +248,9 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
       title={t`Where do you want to save this?`}
       onClose={onClose}
       onMove={handleChooseMoveLocation}
-      canMoveToDashboard={card.type === "question"}
+      canMoveToDashboard={canSaveToDashboard(
+        getEntityTypeFromCardType(card.type),
+      )}
       movingItem={{
         ...card,
         collection: {

@@ -880,6 +880,7 @@ describe("StaleContentPage", () => {
           "question",
           "model",
           "metric",
+          "product-analysis",
           "document",
           "transform",
         ],
@@ -889,6 +890,7 @@ describe("StaleContentPage", () => {
       "question",
       "model",
       "metric",
+      "product-analysis",
       "document",
       "transform",
     ]);

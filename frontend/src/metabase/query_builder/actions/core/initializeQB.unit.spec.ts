@@ -17,6 +17,7 @@ import * as questionActions from "metabase/questions/actions";
 import { setErrorPage } from "metabase/redux/app";
 import * as sharedQB from "metabase/redux/query-builder";
 import type { PendingMetabotCard } from "metabase/redux/store";
+import * as router from "metabase/router";
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
@@ -34,6 +35,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCard,
+  createMockProductAnalysis,
   createMockSegment,
   createMockUnsavedCard,
   createMockUser,
@@ -438,6 +440,81 @@ describe("QB Actions > initializeQB", () => {
           });
         });
       });
+    });
+  });
+
+  describe("product analyses", () => {
+    const analysisCard = createSavedStructuredCard({
+      id: 7,
+      name: "Weekly habit",
+      type: "product-analysis",
+      product_analysis: createMockProductAnalysis(),
+    });
+
+    it.each([
+      "/question/7-weekly-habit",
+      "/question/7-weekly-habit/notebook",
+      "/model/7-weekly-habit",
+    ])("redirects %s to the analysis page", async (pathname) => {
+      const navigateSpy = jest.spyOn(router, "navigate");
+      const runQuestionQuerySpy = jest.spyOn(querying, "runQuestionQuery");
+
+      const { result } = await setup({
+        card: analysisCard,
+        location: createMockLocation({ pathname }),
+      });
+
+      expect(navigateSpy).toHaveBeenCalledTimes(1);
+      expect(navigateSpy).toHaveBeenCalledWith(
+        "/product-analysis/7-weekly-habit",
+        { replace: true },
+      );
+      expect(result).toBeNull();
+      expect(runQuestionQuerySpy).not.toHaveBeenCalled();
+    });
+
+    function setupWithAnalysis(card: UnsavedCard) {
+      fetchMock.get(`path:/api/card/${analysisCard.id}`, analysisCard);
+      jest
+        .spyOn(cardActions, "loadCard")
+        .mockReturnValueOnce(Promise.resolve(analysisCard));
+      return setup({ card });
+    }
+
+    it("opens an ad-hoc question based on an analysis", async () => {
+      const navigateSpy = jest.spyOn(router, "navigate");
+      const adHocCard = createAdHocNativeCard({
+        original_card_id: analysisCard.id,
+      });
+
+      const { result } = await setupWithAnalysis(adHocCard);
+
+      expect(navigateSpy).not.toHaveBeenCalled();
+      expect(result.originalCard).toEqual(analysisCard);
+      expect(result.card).toEqual(
+        expect.objectContaining({
+          original_card_id: analysisCard.id,
+          dataset_query: adHocCard.dataset_query,
+        }),
+      );
+    });
+
+    it("redirects an ad-hoc question with its analysis's query to the analysis page", async () => {
+      const navigateSpy = jest.spyOn(router, "navigate");
+      const adHocCard = createAdHocCard({
+        original_card_id: analysisCard.id,
+        dataset_query: analysisCard.dataset_query,
+        display: analysisCard.display,
+        visualization_settings: analysisCard.visualization_settings,
+      });
+
+      const { result } = await setupWithAnalysis(adHocCard);
+
+      expect(navigateSpy).toHaveBeenCalledWith(
+        "/product-analysis/7-weekly-habit",
+        { replace: true },
+      );
+      expect(result).toBeNull();
     });
   });
 

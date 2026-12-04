@@ -37,7 +37,8 @@ function getDropTargetCollectionType(
   if (
     collection.type === "metric" ||
     collection.type === "model" ||
-    collection.type === "question"
+    collection.type === "question" ||
+    collection.type === "product-analysis"
   ) {
     return undefined;
   }

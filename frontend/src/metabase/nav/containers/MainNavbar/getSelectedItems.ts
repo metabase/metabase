@@ -64,6 +64,10 @@ export function isMetricPath(pathname: string): boolean {
   return pathname.startsWith("/metric");
 }
 
+export function isProductAnalysisPath(pathname: string): boolean {
+  return pathname.startsWith(`${Urls.PRODUCT_ANALYSIS_ROOT_URL}/`);
+}
+
 function isDashboardPath(pathname: string): boolean {
   return (
     pathname.startsWith("/dashboard") &&
@@ -114,7 +118,8 @@ export function getSelectedItems({
   if (
     (isQuestionPath(pathname) ||
       isModelPath(pathname) ||
-      isMetricPath(pathname)) &&
+      isMetricPath(pathname) ||
+      isProductAnalysisPath(pathname)) &&
     question
   ) {
     return [

@@ -81,16 +81,14 @@ export const useSaveAnalysis = ({
     savedCard !== undefined && savedCard.can_write && !savedCard.archived;
   const canSave =
     savedCard !== undefined
-      ? !savedCard.archived &&
+      ? hasUnsavedChanges &&
+        !savedCard.archived &&
         (savedCard.can_write || canWriteToCollections === true)
       : canWriteToCollections === true;
-  const isSaveDisabled =
-    card === undefined ||
-    datasetQuery === undefined ||
-    (savedCard !== undefined && !hasUnsavedChanges);
+  const isSaveDisabled = card === undefined || datasetQuery === undefined;
 
   const handleSave = () => {
-    if (card !== undefined && datasetQuery !== undefined && !isSaveDisabled) {
+    if (canSave && card !== undefined && datasetQuery !== undefined) {
       setSaveRequest({ card, datasetQuery, savedCard });
     }
   };

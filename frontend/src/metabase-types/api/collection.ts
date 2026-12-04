@@ -97,6 +97,7 @@ export const COLLECTION_ITEM_MODELS = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "snippet",
   "collection",

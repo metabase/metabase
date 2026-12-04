@@ -665,7 +665,9 @@ describe("DataStep", () => {
       dataset_query: ORDERS_COUNT_QUERY,
     });
     const CARDS = [ROOT_QUESTION, ROOT_MODEL, ROOT_METRIC, DASHBOARD_QUESTION];
-    const SEARCH_MODELS: Record<CardType, "card" | "dataset" | "metric"> = {
+    const SEARCH_MODELS: Partial<
+      Record<CardType, "card" | "dataset" | "metric">
+    > = {
       question: "card",
       model: "dataset",
       metric: "metric",
@@ -674,7 +676,7 @@ describe("DataStep", () => {
       createMockSearchResult({
         id: card.id,
         name: card.name,
-        model: SEARCH_MODELS[card.type],
+        model: checkNotNull(SEARCH_MODELS[card.type]),
         database_id: SAMPLE_DB_ID,
         collection: createMockCollection(ROOT_COLLECTION),
         dashboard:
@@ -707,7 +709,7 @@ describe("DataStep", () => {
           createMockCollectionItem({
             id: card.id,
             name: card.name,
-            model: SEARCH_MODELS[card.type],
+            model: checkNotNull(SEARCH_MODELS[card.type]),
           }),
         ),
       });

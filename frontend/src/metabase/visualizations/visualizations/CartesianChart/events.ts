@@ -337,6 +337,10 @@ export const canBrush = (
     return true;
   }
 
+  if (series[0].card.type === "product-analysis") {
+    return false;
+  }
+
   // Can't filter an aggregation in the stage that produces it (metabase#71073).
   if (dimensionColumn?.source === "aggregation") {
     return false;

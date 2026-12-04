@@ -205,10 +205,7 @@ export const getInitialValues = (
   };
 };
 
-/**
- * Product analyses save like questions: into a collection or a dashboard,
- * replacing the original by default.
- */
+/** Product analyses save like questions, replacing the original by default. */
 export const isQuestionOrAnalysis = (cardType: CardType): boolean =>
   cardType === "question" || cardType === "product-analysis";
 

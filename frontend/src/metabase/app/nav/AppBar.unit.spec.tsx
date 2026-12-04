@@ -33,6 +33,7 @@ import {
   createMockCard,
   createMockCollection,
   createMockDashboard,
+  createMockProductAnalysis,
   createMockSearchResult,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
@@ -546,6 +547,88 @@ describe("AppBar saved question breadcrumbs", () => {
   });
 });
 
+describe("AppBar product analysis breadcrumbs", () => {
+  const ANALYSIS_IN_COLLECTION = createMockCard({
+    id: 7,
+    name: "Weekly habit",
+    type: "product-analysis",
+    product_analysis: createMockProductAnalysis(),
+    collection_id: FOO_COLLECTION.id,
+  });
+  const matchMediaSpy = jest.spyOn(window, "matchMedia");
+
+  beforeEach(() => {
+    matchMediaSpy.mockReturnValue(getMediaQuery({ matches: false }));
+  });
+
+  afterEach(() => {
+    matchMediaSpy.mockReset();
+  });
+
+  function getAppBar() {
+    return screen.getByTestId("app-bar");
+  }
+
+  it("shows the collection of an analysis", async () => {
+    setup({
+      card: ANALYSIS_IN_COLLECTION,
+      isCardInQueryBuilder: false,
+      withKBar: true,
+      initialRoute: "/product-analysis/7-weekly-habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+    });
+
+    expect(
+      await within(getAppBar()).findByText(FOO_COLLECTION.name),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the root collection of an analysis in it", async () => {
+    setup({
+      card: { ...ANALYSIS_IN_COLLECTION, collection_id: null },
+      isCardInQueryBuilder: false,
+      withKBar: true,
+      initialRoute: "/product-analysis/7-weekly-habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+    });
+
+    expect(
+      await within(getAppBar()).findByRole("link", { name: /Our analytics/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the dashboard of an analysis saved into one", async () => {
+    setup({
+      card: { ...ANALYSIS_IN_COLLECTION, dashboard_id: BAR_DASHBOARD.id },
+      isCardInQueryBuilder: false,
+      withKBar: true,
+      initialRoute: "/product-analysis/7-weekly-habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+    });
+
+    expect(
+      await within(getAppBar()).findByText(BAR_DASHBOARD.name),
+    ).toBeInTheDocument();
+    expect(
+      within(getAppBar()).getByText(FOO_COLLECTION.name),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no breadcrumbs for a new analysis", async () => {
+    setup({
+      isCardInQueryBuilder: false,
+      withKBar: true,
+      initialRoute: "/product-analysis/new?kind=habit",
+      collections: [ROOT_COLLECTION, FOO_COLLECTION],
+    });
+
+    expect(await screen.findByTestId("app-bar")).toBeInTheDocument();
+    expect(
+      within(getAppBar()).queryByText(/Our analytics/),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("getSearchResultSelection", () => {
   const indexedEntity = createMockSearchResult({
     id: 42,
@@ -594,9 +677,11 @@ function setup({
   tokenFeatures,
   enterprisePlugins,
   withKBar = false,
+  isCardInQueryBuilder = true,
 }: {
   embedOptions?: Partial<InteractiveEmbeddingOptions>;
   card?: Card;
+  isCardInQueryBuilder?: boolean;
   dashboardState?: { dashboard: DashboardState };
   initialRoute?: string;
   collections?: Collection[];
@@ -635,7 +720,7 @@ function setup({
         }),
       }),
       qb: createMockQueryBuilderState({
-        card,
+        card: isCardInQueryBuilder ? card : null,
       }),
       ...dashboardState,
       ...(settings ? { settings } : {}),

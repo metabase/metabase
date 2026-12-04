@@ -8,7 +8,13 @@ import { getCollectionType } from "../utils";
 
 interface Props extends Omit<IconProps, "name" | "tooltip"> {
   collection: Collection;
-  entity: "collection" | "question" | "model" | "dashboard" | "metric";
+  entity:
+    | "collection"
+    | "question"
+    | "model"
+    | "dashboard"
+    | "metric"
+    | "product-analysis";
 }
 
 const getCollectionIconTooltipNames = () => ({
@@ -17,6 +23,7 @@ const getCollectionIconTooltipNames = () => ({
   model: t`model`,
   dashboard: t`dashboard`,
   metric: t`metric`,
+  "product-analysis": t`product analysis`,
 });
 
 export function CollectionInstanceAnalyticsIcon({
