@@ -2,7 +2,13 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
-import { setupCardsEndpoints } from "__support__/server-mocks";
+import {
+  setupAdhocQueryEndpoint,
+  setupCardDatasetResponse,
+  setupCardQueryEndpoints,
+  setupCardStoreEndpoints,
+  setupCardsEndpoints,
+} from "__support__/server-mocks";
 import {
   act,
   createMockDOMRect,
@@ -577,19 +583,11 @@ describe("QueryBuilder > table columns settings", () => {
     };
 
     const setupCardStore = (initialCard: Card) => {
-      let storedCard = initialCard;
-      fetchMock.get(`path:/api/card/${CARD_ID}`, () => storedCard);
-      fetchMock.put(`path:/api/card/${CARD_ID}`, (call) => {
-        storedCard = createMockCard({
-          ...storedCard,
-          ...JSON.parse(String(call.options.body)),
-        });
-        return storedCard;
-      });
-      fetchMock.post(`path:/api/card/${CARD_ID}/query`, () =>
-        getDataset(storedCard.dataset_query),
+      const { getCard } = setupCardStoreEndpoints({ cards: [initialCard] });
+      setupCardQueryEndpoints(initialCard, () =>
+        getDataset(checkNotNull(getCard(initialCard.id)).dataset_query),
       );
-      fetchMock.post("path:/api/dataset", (call) =>
+      setupAdhocQueryEndpoint((call) =>
         getDataset(JSON.parse(String(call.options.body))),
       );
     };
@@ -1413,17 +1411,12 @@ describe("QueryBuilder > table columns settings", () => {
         dataset: ORDERS_BY_YEAR_DATASET,
       });
       // the notebook previews the stage up to the step
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call) => {
-          const query = Lib.fromJsQuery(
-            SAMPLE_PROVIDER,
-            JSON.parse(String(call.options.body)),
-          );
-          return Lib.aggregations(query, -1).length === 1 &&
-            Lib.breakouts(query, -1).length === 1
-            ? ORDERS_BY_YEAR_DATASET
-            : createMockDataset({ data: { cols: [], rows: [] } });
-        },
+      setupCardDatasetResponse((requestBody) => {
+        const query = Lib.fromJsQuery(SAMPLE_PROVIDER, JSON.parse(requestBody));
+        return Lib.aggregations(query, -1).length === 1 &&
+          Lib.breakouts(query, -1).length === 1
+          ? ORDERS_BY_YEAR_DATASET
+          : createMockDataset({ data: { cols: [], rows: [] } });
       });
 
       await userEvent.click(
@@ -2785,7 +2778,7 @@ function getReturnedColumnNamesOfLastRun() {
 
 function setupDatasetEndpoint() {
   // registered before `setup` does, so this route answers the runs
-  fetchMock.post("path:/api/dataset", (call) =>
+  setupAdhocQueryEndpoint((call) =>
     getJoinDataset(JSON.parse(String(call.options.body))),
   );
 }
@@ -2874,7 +2867,7 @@ async function setupColumnsQuestion({
   mockGetBoundingClientRect(WIDE_RECT);
   columnsProvider = getColumnsProvider(sourceCards);
   // registered before `setup` does, so this route answers the runs
-  fetchMock.post("path:/api/dataset", (call) =>
+  setupAdhocQueryEndpoint((call) =>
     transformDataset(
       getQueryDataset(columnsProvider, JSON.parse(String(call.options.body))),
     ),

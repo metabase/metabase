@@ -1207,8 +1207,11 @@
            metabase.events.hierarchy
            metabase.events.impl
            metabase.events.init}
-   :uses #{models util}
-   :model-imports #{:model/Collection :model/SecurityAdvisory :model/Table}}
+   :uses #{lib.schema models util}
+   :model-imports #{:model/Collection
+                    :model/SecurityAdvisory
+                    :model/Table
+                    :model/User}}
 
   explorations
   {:team "UX West"
@@ -2509,6 +2512,7 @@
    :api  #{metabase.query-permissions.core metabase.query-permissions.schema}
    :uses #{api
            app-db
+           audit-app
            lib
            lib.be
            lib.metadata
@@ -2652,7 +2656,10 @@
   {:team       "Data Apps"
    :codeowners true
    :api  #{metabase.remote-sync.core metabase.remote-sync.schema}
-   :uses #{premium-features serialization util}
+   :uses #{app-db
+           premium-features
+           serialization
+           util}
    :model-imports #{:model/User}}
 
   replacement
@@ -3620,6 +3627,7 @@
    :uses #{api
            api-scope
            appearance
+           channel
            collections
            events
            lib.schema
@@ -4316,6 +4324,7 @@
   {:team "Verification"
    :api #{metabase-enterprise.data-testing.api
           metabase-enterprise.data-testing.card-api
+          metabase-enterprise.data-testing.core
           metabase-enterprise.data-testing.init
           metabase-enterprise.data-testing.run-api
           metabase-enterprise.data-testing.schema
@@ -4333,6 +4342,7 @@
            lib.schema
            model-persistence
            models
+           permissions
            premium-features
            queries
            query-permissions
@@ -4514,7 +4524,9 @@
    :api  #{metabase-enterprise.lint.api}
    :uses #{api
            lib.schema
+           settings
            util
+           enterprise/data-testing
            enterprise/dependencies}}
 
   enterprise/mcp

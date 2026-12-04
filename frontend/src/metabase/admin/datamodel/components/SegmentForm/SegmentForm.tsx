@@ -44,7 +44,7 @@ export const SegmentForm = ({
   // reads the store at call time rather than closing over a selected value.
   const store = useStore();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
   const { isValid, getFieldProps, getFieldMeta, handleSubmit, dirty } =
     useFormik({
@@ -85,7 +85,7 @@ export const SegmentForm = ({
             color="warning"
             display="inline-flex"
             mb="lg"
-            title={t`This segment can't be edited because its table is published and this instance publishes from Git.`}
+            title={t`This segment can't be edited because its table is published and synced content is read-only here.`}
             w="auto"
           />
         )}

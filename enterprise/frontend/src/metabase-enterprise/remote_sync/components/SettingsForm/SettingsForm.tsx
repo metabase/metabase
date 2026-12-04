@@ -44,13 +44,14 @@ import {
   trackBranchSwitched,
   trackRemoteSyncSettingsChanged,
 } from "../../analytics";
-import { getIsRemoteSyncReadOnly } from "../../selectors";
+import { getIsCurrentWorktreeReadOnly } from "../../selectors";
 import type { SettingsFormValues } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
+import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
@@ -122,7 +123,9 @@ export function SettingsForm(props: SettingsFormProps) {
       }
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
-      hasNonDefaultWorktrees={isEnabled === true && worktrees.length > 0}
+      hasNonDefaultWorktrees={
+        isEnabled === true && worktrees.some((worktree) => !worktree.is_default)
+      }
     />
   );
 }
@@ -294,6 +297,7 @@ function PageFormBody({
             <SyncSection
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
+              hasUnpushedChanges={hasUnpushedChanges}
             />
             <ActionsSection hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
           </Stack>
@@ -331,6 +335,7 @@ function ModalFormBody({
         <SyncSection
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
+          hasUnpushedChanges={hasUnpushedChanges}
         />
         <FormFooter onCancel={onCancel} />
       </Stack>
@@ -351,11 +356,13 @@ function ConnectionSection() {
 type SyncSectionProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
+  hasUnpushedChanges: boolean;
 };
 
 function SyncSection({
   regularCollections,
   tenantCollections,
+  hasUnpushedChanges,
 }: SyncSectionProps) {
   const { values } = useFormikContext<SettingsFormValues>();
 
@@ -364,10 +371,15 @@ function SyncSection({
       <BranchInput />
       {match(values.type)
         .with("read-write", () => (
-          <CollectionsSection
-            regularCollections={regularCollections}
-            tenantCollections={tenantCollections}
-          />
+          <>
+            <ProtectMainBranchSwitch hasUnpushedChanges={hasUnpushedChanges} />
+            {!values.protectMainBranch && (
+              <CollectionsSection
+                regularCollections={regularCollections}
+                tenantCollections={tenantCollections}
+              />
+            )}
+          </>
         ))
         .with("read-only", () => <AutoImportSwitch />)
         .exhaustive()}
@@ -402,7 +414,7 @@ type ActionsSectionProps = {
 
 function ActionsSection({ hasNonDefaultWorktrees }: ActionsSectionProps) {
   const isEnabled = useSetting("remote-sync-enabled");
-  const isReadOnly = useSelector(getIsRemoteSyncReadOnly);
+  const isReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   if (!isEnabled) {
     return null;

@@ -10,6 +10,7 @@
    [iapetos.collector :as collector]
    [iapetos.collector.ring :as collector.ring]
    [iapetos.core :as prometheus]
+   [iapetos.registry :as registry]
    [iapetos.registry.collectors :as collectors]
    [jvm-alloc-rate-meter.core :as alloc-rate-meter]
    [jvm-hiccup-meter.core :as hiccup-meter]
@@ -22,13 +23,16 @@
    [ring.adapter.jetty :as ring-jetty])
   (:import
    (com.mchange.v2.c3p0 C3P0Registry PoolBackedDataSource WrapperConnectionPoolDataSource)
-   (io.prometheus.client Collector GaugeMetricFamily SimpleCollector)
+   (io.prometheus.client Collector Collector$MetricFamilySamples Collector$MetricFamilySamples$Sample CollectorRegistry
+                         GaugeMetricFamily SimpleCollector)
+   (io.prometheus.client.exporter.common TextFormat)
    (io.prometheus.client.hotspot
     GarbageCollectorExports
     MemoryPoolsExports
     StandardExports
     ThreadExports)
-   (java.util ArrayList List)
+   (java.io StringWriter)
+   (java.util ArrayList Collections List)
    (org.eclipse.jetty.server Server)))
 
 (set! *warn-on-reflection* true)
@@ -196,23 +200,22 @@
   {:arglists '([id])}
   identity)
 
-(defonce ^:private pull-collector-last-runs
-  ;; id -> epoch-ms the collector's function last ran, used to enforce its :min-interval-s
+(defonce ^:private pull-collector-next-runs
+  ;; id -> when the collector's function may run next, a [[u/deadline-in]] deadline set from its :min-interval-s
   (atom {}))
 
 (def ^:private product-pull-collectors
   "Registered collector that runs the [[pull-collector]] implementations at scrape time, each throttled to
   its own `:min-interval-s`. A throwing function is skipped without failing the scrape."
   (letfn [(run-all! []
-            (let [now (System/currentTimeMillis)]
-              (doseq [id (keys (methods pull-collector))]
-                (try
-                  (let [{:keys [min-interval-s f]} (pull-collector id)]
-                    (when (>= (- now (get @pull-collector-last-runs id 0)) (long (* 1000 min-interval-s)))
-                      (swap! pull-collector-last-runs assoc id now)
-                      (f)))
-                  (catch Throwable e
-                    (log/warn "Error running pull collector" id (ex-message e))))))
+            (doseq [id (keys (methods pull-collector))]
+              (try
+                (let [{:keys [min-interval-s f]} (pull-collector id)]
+                  (when (u/deadline-passed? (get @pull-collector-next-runs id))
+                    (swap! pull-collector-next-runs assoc id (u/deadline-in (* 1000 min-interval-s)))
+                    (f)))
+                (catch Throwable e
+                  (log/warn "Error running pull collector" id (ex-message e)))))
             [])]
     (delay
       (collector/named
@@ -936,6 +939,20 @@
    (prometheus/counter :metabase-sync/failures
                        {:description "Number of sync operation failures."
                         :labels [:driver]})
+   (prometheus/counter :metabase-sync/step-query-rows
+                       {:description "Number of rows that the warehouse queries of sync steps returned."
+                        :labels [:driver :step]})
+   ;; its `_count` is the number of queries, so there is no counter of its own for them
+   (prometheus/histogram :metabase-sync/step-query-duration-ms
+                         {:description "Duration in milliseconds of each warehouse query of a sync step, to the end of its rows."
+                          :labels [:driver :step]
+                          :buckets [1000 30000 300000]})
+   (prometheus/counter :metabase-sync/catalog-reads
+                       {:description "Number of catalog reads (tables, fields, indexes, nested fields) that sync made."
+                        :labels [:driver :read]})
+   (prometheus/counter :metabase-sync/catalog-read-ms
+                       {:description "Total duration in milliseconds of the catalog reads that sync made."
+                        :labels [:driver :read]})
    (prometheus/counter :metabase-api/unhandled-errors
                        {:description "Number of unhandled API errors (500s without explicit status code)."})
    (prometheus/counter :metabase-frontend/errors
@@ -1054,6 +1071,39 @@
              #(some-> (:registry system) (prometheus/observe :metabase_application/jvm_allocation_rate %))))
     registry))
 
+(defn- without-created-sample
+  "`family` without its `<name>_created` sample. The Prometheus client adds one to each counter, histogram and summary
+  series, holding the time the series started; we don't use it, and it would add one stored series for each of them."
+  ^Collector$MetricFamilySamples [^Collector$MetricFamilySamples family]
+  (let [created (str (.name family) "_created")]
+    (Collector$MetricFamilySamples. (.name family)
+                                    (.unit family)
+                                    (.type family)
+                                    (.help family)
+                                    ^List (into [] (remove #(= created (.name ^Collector$MetricFamilySamples$Sample %)))
+                                                (.samples family)))))
+
+(defn- metrics-text
+  "The metrics of `registry` in the Prometheus text format (version 0.0.4), without `_created` samples."
+  ^String [registry]
+  (let [families (->> (.metricFamilySamples ^CollectorRegistry (registry/raw registry))
+                      enumeration-seq
+                      (mapv without-created-sample))]
+    (with-open [out (StringWriter.)]
+      (TextFormat/write004 out (Collections/enumeration families))
+      (str out))))
+
+(defn- wrap-metrics-endpoint
+  "Serve the metrics of `registry` at `/metrics`, and pass other requests to `handler`."
+  [handler registry]
+  (fn [{:keys [uri request-method] :as request}]
+    (cond
+      (not= uri "/metrics")       (handler request)
+      (not= request-method :get) {:status 405}
+      :else                      {:status  200
+                                  :headers {"Content-Type" TextFormat/CONTENT_TYPE_004}
+                                  :body    (metrics-text registry)})))
+
 (defn- start-web-server!
   "Start the prometheus web-server. If [[prometheus-server-port]] is not set it will throw."
   [port registry]
@@ -1062,7 +1112,8 @@
     (throw (ex-info (trs "Attempting to set up prometheus metrics web-server with no web-server port provided")
                     {})))
   (ring-jetty/run-jetty (-> (constantly {:status 200})
-                            (collector.ring/wrap-metrics registry {:path "/metrics"}))
+                            (collector.ring/wrap-instrumentation registry)
+                            (wrap-metrics-endpoint registry))
                         {:join?       false
                          :port        port
                          :max-threads 8}))

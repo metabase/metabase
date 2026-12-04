@@ -11,6 +11,7 @@
    [metabase.mq.queue.polling :as q.polling]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.mq.test-util :as mq.tu]
+   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import (clojure.lang ExceptionInfo)
            (java.util.concurrent CountDownLatch CyclicBarrier TimeUnit)))
@@ -249,7 +250,7 @@
               "Messages are buffered"))
         (testing "After flush, all messages are delivered"
           (swap! publish-buffer/*publish-buffer*
-                 update :queue/test assoc :deadline-ms 1)
+                 update :queue/test assoc :deadline (u/deadline-in 0))
           (publish-buffer/flush-publish-buffer!)
           (mq.tu/flush! test-mq)
           (is (= ["msg1" "msg2"] @heard)
