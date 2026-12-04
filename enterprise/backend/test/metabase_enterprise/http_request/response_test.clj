@@ -34,8 +34,9 @@
            (response/map-response {"result" {"status" "string" "first" {"path" "items[0]" "type" "string"}}}
                                   (resp 200 {:status "ok" :items ["a"]})
                                   []))))
-  (testing "missing fields are left out, no result gives {}"
+  (testing "missing and null fields are left out, no result gives {}"
     (is (= {:result {}} (response/map-response {:result {:a :string}} (resp 200 {:b 1}) [])))
+    (is (= {:result {}} (response/map-response {:result {:a :string}} (resp 200 {:a nil}) [])))
     (is (= {:result {}} (response/map-response {} (resp 204 "") [])))))
 
 (deftest ^:parallel success-status-list-test
@@ -159,9 +160,8 @@
            (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":\"1\"}") [])))))
 
 (deftest ^:parallel failure-when-equals-out-of-range-number-test
-  (testing "a number beyond the range of a double decodes as an infinite double"
-    (is (= [##Inf ##-Inf] (get (json/decode "{\"n\":[1e400,-1e400]}") "n"))))
-  (testing "which equals no finite number, so the call succeeds"
+  (testing "a number beyond the range of a double, which decodes as an infinite one, equals no finite number, so the
+            call succeeds"
     (doseq [body ["{\"n\":1e400}" "{\"n\":-1e400}" "{\"n\":[1e400]}"]]
       (testing body
         (is (= {:result {}}

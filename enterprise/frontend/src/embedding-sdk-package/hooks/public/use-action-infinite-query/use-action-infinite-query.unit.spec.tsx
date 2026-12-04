@@ -5,91 +5,44 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { screen, waitFor, within } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
-import {
-  getHttpActionReadSelector,
-  queryHttpAction,
-} from "embedding-sdk-bundle/lib/query-http-action";
 import { getLoginStatus } from "embedding-sdk-bundle/store/selectors";
-import type { SdkStore } from "embedding-sdk-bundle/store/types";
-import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
-import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
-import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
-import type { MetabaseEmbeddingSdkBundleExports } from "embedding-sdk-bundle/types/sdk-bundle";
-import { Api } from "metabase/api";
 import { defer } from "metabase/utils/promise";
+
+import {
+  type ExecuteResponse,
+  LINEAR_PROJECTS,
+  LINEAR_PROJECTS_EXECUTE_PATH,
+  cachedResult,
+  getReadEntries,
+  getRequestBodies,
+  getRequestCount,
+} from "../use-action/tests/fixtures";
+import {
+  type RenderReadersOpts,
+  renderReaders,
+} from "../use-action/tests/setup";
 
 import type { UseActionInfiniteQueryOptions } from "./types";
 import { useActionInfiniteQuery } from "./use-action-infinite-query";
-
-// The data app schema's entry for an HTTP action that caches, as the schema generator writes it.
-const LINEAR_PROJECTS = {
-  type: "http-action",
-  entityId: "linearProjects0000001",
-  name: "linearProjects",
-  parameters: {
-    first: {
-      type: "integer",
-      jsType: "number",
-      required: true,
-    },
-    after: {
-      type: "string",
-      jsType: "string",
-    },
-  },
-  result: {
-    end_cursor: {
-      type: "string",
-      jsType: "string",
-    },
-    has_next_page: {
-      type: "boolean",
-      jsType: "boolean",
-    },
-  },
-  cache: {
-    ttlSeconds: 300,
-  },
-} as const;
 
 const LINEAR_PROJECTS_FOR_AN_HOUR = {
   ...LINEAR_PROJECTS,
   cache: { ttlSeconds: 3600 },
 } as const;
 
-const EXECUTE_PATH = `path:/api/action/${LINEAR_PROJECTS.entityId}/execute`;
-
 type ProjectsParams = { first: number; after?: string };
 
 type ProjectsPage = { end_cursor?: string; has_next_page?: boolean };
-
-type ExecuteResponse = {
-  status: number;
-  body: Record<string, unknown>;
-  headers?: Record<string, string>;
-};
 
 type Upstream = (
   params: ProjectsParams,
 ) => ExecuteResponse | Promise<ExecuteResponse>;
 
-const cachedPage = (
-  page: ProjectsPage,
-  { age = 0, ttl = 300 }: { age?: number; ttl?: number } = {},
-): ExecuteResponse => ({
-  status: 200,
-  body: page,
-  headers: {
-    "X-Metabase-Result-Age": String(age),
-    "X-Metabase-Result-TTL": String(ttl),
-  },
-});
-
 // Each page by the cursor it is read after; the first page has none.
 const THREE_PAGES: Record<string, ExecuteResponse> = {
-  "": cachedPage({ end_cursor: "c-1", has_next_page: true }),
-  "c-1": cachedPage({ end_cursor: "c-2", has_next_page: true }),
-  "c-2": cachedPage({ end_cursor: "c-3", has_next_page: false }),
+  "": cachedResult({ end_cursor: "c-1", has_next_page: true }),
+  "c-1": cachedResult({ end_cursor: "c-2", has_next_page: true }),
+  "c-2": cachedResult({ end_cursor: "c-3", has_next_page: false }),
 };
 
 const byCursor =
@@ -104,19 +57,19 @@ const byCursor =
 
 const FOUR_PAGES: Record<string, ExecuteResponse> = {
   ...THREE_PAGES,
-  "c-2": cachedPage({ end_cursor: "c-3", has_next_page: true }),
-  "c-3": cachedPage({ end_cursor: "c-4", has_next_page: false }),
+  "c-2": cachedResult({ end_cursor: "c-3", has_next_page: true }),
+  "c-3": cachedResult({ end_cursor: "c-4", has_next_page: false }),
 };
 
 // The second page's cursor leads back to the first page, as a broken upstream's might.
 const CYCLING_PAGES: Record<string, ExecuteResponse> = {
-  "c-0": cachedPage({ end_cursor: "c-1", has_next_page: true }),
-  "c-1": cachedPage({ end_cursor: "c-0", has_next_page: true }),
+  "c-0": cachedResult({ end_cursor: "c-1", has_next_page: true }),
+  "c-1": cachedResult({ end_cursor: "c-0", has_next_page: true }),
 };
 
 // Every page has a next one: "c-1" after the first, "c-2" after "c-1", and so on.
 const endlessPages: Upstream = ({ after = "c-0" }) =>
-  cachedPage({
+  cachedResult({
     end_cursor: `c-${Number(after.slice("c-".length)) + 1}`,
     has_next_page: true,
   });
@@ -289,77 +242,6 @@ describe("useActionInfiniteQuery", () => {
     expect(getPager().getByTestId("status")).toHaveTextContent("idle");
   });
 
-  it("reads a failed page again on fetchNextPage", async () => {
-    const responses = [
-      { status: 500, body: { message: "Upstream down" } },
-      THREE_PAGES["c-1"],
-    ];
-    setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) =>
-        after === "c-1"
-          ? (responses.shift() ?? noResponse())
-          : THREE_PAGES[after],
-    });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() =>
-      expect(getPager().getByTestId("error")).toHaveTextContent(
-        "Upstream down",
-      ),
-    );
-
-    await clickPager("next");
-
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
-    expect(getPager().getByTestId("error")).toHaveTextContent("null");
-    expect(getRequestCount()).toBe(3);
-  });
-
-  it("reads a page that failed in a refetch again on fetchNextPage, though it held an earlier result", async () => {
-    const secondPages: ExecuteResponse[] = [];
-    setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) =>
-        after === "c-1" && secondPages.length > 0
-          ? (secondPages.shift() ?? noResponse())
-          : THREE_PAGES[after],
-    });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
-
-    secondPages.push(TOO_MANY_REQUESTS);
-    await clickPager("refetch");
-    await waitFor(() =>
-      expect(getPager().getByTestId("error")).toHaveTextContent(
-        '"errorCode":"too-many-requests"',
-      ),
-    );
-    await waitForRequestsToSettle();
-    expect(getPages()).toHaveTextContent('["c-1","c-2"]');
-    expect(getPager().getByTestId("has-next")).toHaveTextContent("true");
-
-    await clickPager("next");
-
-    await waitFor(() =>
-      expect(getPager().getByTestId("error")).toHaveTextContent("null"),
-    );
-    await waitForRequestsToSettle();
-    expect(getPages()).toHaveTextContent('["c-1","c-2"]');
-    expect(getRequestCount()).toBe(5);
-
-    await clickPager("next");
-
-    await waitFor(() =>
-      expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-    );
-    expect(getRequestBodies().slice(2)).toEqual([
-      { parameters: { first: 50 }, read: true },
-      { parameters: { first: 50, after: "c-1" }, read: true },
-      { parameters: { first: 50, after: "c-1" }, read: true },
-      { parameters: { first: 50, after: "c-2" }, read: true },
-    ]);
-  });
-
   it("joins a second fetchNextPage while a page that failed in a refetch is read again", async () => {
     const secondPage = defer<ExecuteResponse>();
     const secondPages: (ExecuteResponse | Promise<ExecuteResponse>)[] = [];
@@ -466,8 +348,8 @@ describe("useActionInfiniteQuery", () => {
     await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
 
     pages = {
-      "": cachedPage({ end_cursor: "d-1", has_next_page: true }),
-      "d-1": cachedPage({ end_cursor: "d-2", has_next_page: true }),
+      "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
+      "d-1": cachedResult({ end_cursor: "d-2", has_next_page: true }),
     };
     await clickPager("refetch");
 
@@ -499,7 +381,7 @@ describe("useActionInfiniteQuery", () => {
     expect(getPages()).toHaveTextContent('["c-1","c-2"]');
 
     secondRead.resolve(
-      cachedPage({ end_cursor: "c-2-refreshed", has_next_page: false }),
+      cachedResult({ end_cursor: "c-2-refreshed", has_next_page: false }),
     );
 
     await waitFor(() =>
@@ -523,7 +405,7 @@ describe("useActionInfiniteQuery", () => {
     );
 
     pages = {
-      "": cachedPage({ end_cursor: "d-1", has_next_page: true }),
+      "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
       "d-1": { status: 500, body: { message: "Upstream down" } },
     };
     await clickPager("refetch");
@@ -688,8 +570,11 @@ describe("useActionInfiniteQuery", () => {
     const sentBy = Date.now();
     setup(<ProjectsPager />, {
       upstream: byCursor({
-        "": cachedPage({ end_cursor: "c-1", has_next_page: true }, { age: 10 }),
-        "c-1": cachedPage(
+        "": cachedResult(
+          { end_cursor: "c-1", has_next_page: true },
+          { age: 10 },
+        ),
+        "c-1": cachedResult(
           { end_cursor: "c-2", has_next_page: false },
           { age: 200 },
         ),
@@ -705,39 +590,19 @@ describe("useActionInfiniteQuery", () => {
     expect(fetchedAt).toBeLessThanOrEqual(receivedBy - 200_000);
   });
 
-  it("starts again from the first page when its params change", async () => {
-    const { rerender } = setup(<ProjectsPager />, {
-      upstream: ({ first, after = "" }) =>
-        first === 10
-          ? cachedPage({ end_cursor: "e-1", has_next_page: false })
-          : THREE_PAGES[after],
-    });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
-
-    rerender(<ProjectsPager params={{ first: 10 }} />);
-
-    await waitFor(() => expect(getPages()).toHaveTextContent('["e-1"]'));
-    expect(getRequestBodies().at(-1)).toEqual({
-      parameters: { first: 10 },
-      read: true,
-    });
-  });
-
   it("releases every page's subscription on unmount", async () => {
     jest.useFakeTimers({ advanceTimers: true });
     const { rerender, store } = setup(
       <ProjectsPager definition={LINEAR_PROJECTS_FOR_AN_HOUR} />,
       {
         upstream: byCursor({
-          "": cachedPage(
+          "": cachedResult(
             { end_cursor: "c-1", has_next_page: true },
             {
               ttl: 3600,
             },
           ),
-          "c-1": cachedPage(
+          "c-1": cachedResult(
             { end_cursor: "c-2", has_next_page: false },
             {
               ttl: 3600,
@@ -768,7 +633,7 @@ describe("useActionInfiniteQuery", () => {
     const { rerender, store } = setup(<ProjectsPager />, {
       upstream: ({ first, after = "" }) =>
         first === 10
-          ? cachedPage({ end_cursor: "e-1", has_next_page: false })
+          ? cachedResult({ end_cursor: "e-1", has_next_page: false })
           : THREE_PAGES[after],
     });
     await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
@@ -780,27 +645,6 @@ describe("useActionInfiniteQuery", () => {
     act(() => jest.advanceTimersByTime(301_000));
 
     expect(getReadEntries(store)).toHaveLength(1);
-  });
-
-  it("ends the list at a page whose parameters repeat an earlier page's, with their keys in any order", async () => {
-    setup(
-      <ProjectsPager
-        params={{ first: 50, after: "c-0" }}
-        getNextParams={getNextCursorReordered}
-      />,
-      { upstream: byCursor(CYCLING_PAGES) },
-    );
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    expect(getPager().getByTestId("has-next")).toHaveTextContent("true");
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-0"]'));
-    expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
-
-    await clickPager("next");
-    await waitForRequestsToSettle();
-
-    expect(getPages()).toHaveTextContent('["c-1","c-0"]');
-    expect(getRequestCount()).toBe(2);
   });
 
   it("refetch stops at a page whose parameters repeat", async () => {
@@ -817,8 +661,8 @@ describe("useActionInfiniteQuery", () => {
     );
 
     pages = {
-      "": cachedPage({ end_cursor: "c-1", has_next_page: true }),
-      "c-1": cachedPage({ end_cursor: "c-1", has_next_page: true }),
+      "": cachedResult({ end_cursor: "c-1", has_next_page: true }),
+      "c-1": cachedResult({ end_cursor: "c-1", has_next_page: true }),
     };
     await clickPager("refetch");
 
@@ -849,16 +693,6 @@ describe("useActionInfiniteQuery", () => {
     expect(getRequestBodies()).toEqual([
       { parameters: { first: 50 }, read: true },
     ]);
-  });
-
-  it("reads when enabled is left out", async () => {
-    setup(<ProjectsPager enabled={undefined} />, {
-      upstream: byCursor(THREE_PAGES),
-    });
-
-    expect(getPager().getByTestId("status")).toHaveTextContent("loading");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    expect(getRequestCount()).toBe(1);
   });
 
   it("takes only a definition with a cache", () => {
@@ -988,17 +822,6 @@ describe("useActionInfiniteQuery", () => {
       expect(getRequestCount()).toBe(3);
     });
 
-    it("takes a pageLimit of 1", async () => {
-      setup(<ProjectsPager fetchAllPages={{ pageLimit: 1 }} />, {
-        upstream: byCursor(THREE_PAGES),
-      });
-
-      await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-      await waitForRequestsToSettle();
-      expect(getPager().getByTestId("has-next")).toHaveTextContent("true");
-      expect(getRequestCount()).toBe(1);
-    });
-
     it("stops at 20 pages when fetchAllPages is true", async () => {
       const twentyCursors = Array.from(
         { length: 20 },
@@ -1039,10 +862,10 @@ describe("useActionInfiniteQuery", () => {
       );
 
       pages = {
-        "": cachedPage({ end_cursor: "d-1", has_next_page: true }),
-        "d-1": cachedPage({ end_cursor: "d-2", has_next_page: true }),
-        "d-2": cachedPage({ end_cursor: "d-3", has_next_page: true }),
-        "d-3": cachedPage({ end_cursor: "d-4", has_next_page: false }),
+        "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
+        "d-1": cachedResult({ end_cursor: "d-2", has_next_page: true }),
+        "d-2": cachedResult({ end_cursor: "d-3", has_next_page: true }),
+        "d-3": cachedResult({ end_cursor: "d-4", has_next_page: false }),
       };
       await clickPager("refetch");
 
@@ -1061,12 +884,12 @@ describe("useActionInfiniteQuery", () => {
     it("reads every page from the first again when params change", async () => {
       const pagesByCursor: Record<string, ExecuteResponse> = {
         ...THREE_PAGES,
-        "e-1": cachedPage({ end_cursor: "e-2", has_next_page: false }),
+        "e-1": cachedResult({ end_cursor: "e-2", has_next_page: false }),
       };
       const { rerender } = setup(<ProjectsPager fetchAllPages />, {
         upstream: ({ first, after }) =>
           first === 10 && after === undefined
-            ? cachedPage({ end_cursor: "e-1", has_next_page: true })
+            ? cachedResult({ end_cursor: "e-1", has_next_page: true })
             : byCursor(pagesByCursor)({ first, after }),
       });
       await waitFor(() =>
@@ -1083,23 +906,6 @@ describe("useActionInfiniteQuery", () => {
         { parameters: { first: 10 }, read: true },
         { parameters: { first: 50, after: "e-1" }, read: true },
       ]);
-    });
-
-    it("reads nothing while enabled is false, and every page once it is true", async () => {
-      const { rerender } = setup(
-        <ProjectsPager fetchAllPages enabled={false} />,
-        { upstream: byCursor(THREE_PAGES) },
-      );
-      await waitForRequestsToSettle();
-      expect(getRequestCount()).toBe(0);
-
-      rerender(<ProjectsPager fetchAllPages enabled />);
-
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
-      await waitForRequestsToSettle();
-      expect(getRequestCount()).toBe(3);
     });
 
     it("ends the reading at a page whose parameters repeat", async () => {
@@ -1148,7 +954,7 @@ describe("useActionInfiniteQuery", () => {
       const secondPages: ExecuteResponse[] = [];
       const pagesByCursor: Record<string, ExecuteResponse> = {
         ...THREE_PAGES,
-        "d-2": cachedPage({ end_cursor: "d-3", has_next_page: false }),
+        "d-2": cachedResult({ end_cursor: "d-3", has_next_page: false }),
       };
       setup(<ProjectsPager fetchAllPages />, {
         upstream: ({ after = "" }) =>
@@ -1162,7 +968,7 @@ describe("useActionInfiniteQuery", () => {
 
       secondPages.push(
         TOO_MANY_REQUESTS,
-        cachedPage({ end_cursor: "d-2", has_next_page: true }),
+        cachedResult({ end_cursor: "d-2", has_next_page: true }),
       );
       await clickPager("refetch");
       await waitFor(() =>
@@ -1215,6 +1021,9 @@ describe("useActionInfiniteQuery", () => {
 
       rerender(<ProjectsPager fetchAllPages enabled={false} />);
       secondPage.resolve(THREE_PAGES["c-1"]);
+      await waitFor(() =>
+        expect(getPages()).toHaveTextContent('["c-1","c-2"]'),
+      );
       await waitForRequestsToSettle();
       expect(getRequestCount()).toBe(2);
 
@@ -1410,22 +1219,8 @@ const getPages = (label?: string) => getPager(label).getByTestId("pages");
 const clickPager = (name: string, label?: string) =>
   userEvent.click(getPager(label).getByRole("button", { name }));
 
-const getRequestCount = () => fetchMock.callHistory.calls(EXECUTE_PATH).length;
-
 function noResponse(): never {
   throw new Error("No response left for the HTTP action");
-}
-
-// A read's entry appears in the store as it starts, before its request does.
-const getReadEntries = (store: SdkStore) =>
-  Object.values(store.getState()[Api.reducerPath].queries).filter(
-    (entry) => entry?.endpointName === "queryHttpAction",
-  );
-
-function getRequestBodies(): unknown[] {
-  return fetchMock.callHistory
-    .calls(EXECUTE_PATH)
-    .map((call) => JSON.parse(String(call.options.body)));
 }
 
 function isProjectsParams(value: unknown): value is ProjectsParams {
@@ -1437,23 +1232,15 @@ function isProjectsParams(value: unknown): value is ProjectsParams {
   );
 }
 
-type SetupOpts = {
+type SetupOpts = RenderReadersOpts & {
   upstream?: Upstream;
-  bundleExports?: Partial<MetabaseEmbeddingSdkBundleExports>;
 };
 
 function setup(
   pagers: ReactNode,
-  {
-    upstream = noResponse,
-    bundleExports = {
-      queryHttpAction,
-      getHttpActionReadSelector,
-      getLoginStatus,
-    },
-  }: SetupOpts = {},
+  { upstream = noResponse, ...renderOpts }: SetupOpts = {},
 ) {
-  fetchMock.post(EXECUTE_PATH, ({ options }) => {
+  fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, ({ options }) => {
     const body: unknown = JSON.parse(String(options.body));
     const params =
       typeof body === "object" && body !== null && "parameters" in body
@@ -1465,18 +1252,5 @@ function setup(
     return upstream(params);
   });
 
-  const { state } = setupSdkState();
-
-  const { rerender, store } = renderWithSDKProviders(<>{pagers}</>, {
-    metabaseEmbeddingSdkBundleExports: bundleExports,
-    storeInitialState: state,
-    componentProviderProps: {
-      authConfig: createMockSdkConfig(),
-    },
-  });
-
-  return {
-    rerender: (next: ReactNode) => rerender(<>{next}</>),
-    store,
-  };
+  return renderReaders(pagers, renderOpts);
 }

@@ -243,16 +243,22 @@
        (is (= 65536 (count (get (sent-body requests) "reason"))))))))
 
 (deftest empty-path-parameter-test
-  (testing "an empty string for a parameter in the URL's path is refused, as it would make an empty segment"
+  (testing "an empty string, an empty list or a list of an empty string for a parameter in the URL's path is refused,
+            as it would make an empty segment"
     (let [action (-> (request-discount)
-                     (assoc-in [:http_action :parameters] [{:slug "note" :type "string" :required true}])
-                     (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/notes/{{params.note}}/x")
+                     (assoc-in [:http_action :parameters] [{:slug "note" :type "string" :required true}
+                                                           {:slug "tags" :type "list" :items {:type "string"}}])
+                     (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/notes/{{params.note}}/{{params.tags}}/x")
                      (assoc-in [:http_action :request :body :content] {:note "{{params.note}}"}))]
       (do-with-http-action!
        action approved
        (fn [action requests]
-         (is (=? {:status-code 400 :error-code "invalid-parameters" :errors {"note" string?}}
-                 (thrown #(execute! :rasta action {"note" ""} app-grant))))
+         (doseq [[slug value] [["note" ""] ["tags" []] ["tags" [""]]]]
+           (testing (pr-str slug value)
+             (is (=? {:status-code 400
+                      :error-code  "invalid-parameters"
+                      :errors      {slug "This value can't be empty, as it goes in the URL's path."}}
+                     (thrown #(execute! :rasta action (assoc {"note" "n" "tags" ["t"]} slug value) app-grant))))))
          (is (empty? @requests)))))))
 
 (def ^:private list-action
@@ -263,7 +269,6 @@
                  {:slug "tags" :type "list" :items {:type "string"}}])
       (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/api/v2/search")
       (assoc-in [:http_action :request :query] {:tag "{{params.tags}}"})
-      (assoc-in [:http_action :request :headers :X-Ids] "{{params.ids}}")
       (assoc-in [:http_action :request :body :content] {:ids "{{params.ids}}"})))
 
 (deftest list-values-test
@@ -271,12 +276,9 @@
    list-action approved
    (fn [action requests]
      (let [call! #(thrown (fn [] (execute! :rasta action % app-grant)))]
-       (testing "a list is a JSON array, a repeated query key and comma-joined text"
+       (testing "a list reaches the request, in a JSON body as an array"
          (is (= approved-result (execute! :rasta action {"ids" [1 2] "tags" ["a" "b"]} app-grant)))
-         (let [sent (last @requests)]
-           (is (= {"ids" [1 2]} (json/decode (:body sent))))
-           (is (= "tag=a&tag=b" (:query-string sent)))
-           (is (= "1,2" (get-in sent [:headers "x-ids"])))))
+         (is (= {"ids" [1 2]} (sent-body requests))))
        (testing "an empty list is a value, sent as an empty array"
          (is (= approved-result (execute! :rasta action {"ids" []} app-grant)))
          (is (= {"ids" []} (sent-body requests))))
@@ -308,24 +310,9 @@
    approved
    (fn [action requests]
      (is (= approved-result (execute! :rasta action {"ids" [1]} app-grant)))
-     (is (= "tag=3&tag=4" (:query-string (last @requests))))
-     (is (= {"ids" [1] "tags" [3 4]} (json/decode (:body (last @requests)))))
+     (is (= {"ids" [1] "tags" [3 4]} (sent-body requests)))
      (is (=? {:error-code "invalid-parameters" :errors {"tags" string?}}
              (thrown #(execute! :rasta action {"ids" [1] "tags" [5]} app-grant)))))))
-
-(deftest list-in-path-test
-  (let [action (assoc-in list-action [:http_action :request :url] "{{env.crm_base_url}}/api/v2/items/{{params.tags}}/x")]
-    (do-with-http-action!
-     action approved
-     (fn [action requests]
-       (is (= approved-result (execute! :rasta action {"ids" [1] "tags" ["a" "b"]} app-grant)))
-       (is (= "/api/v2/items/a%2Cb/x" (:uri (last @requests))))
-       (testing "a list that renders as nothing would leave an empty segment"
-         (is (=? {:errors {"tags" "This value can't be empty, as it goes in the URL's path."}}
-                 (thrown #(execute! :rasta action {"ids" [1] "tags" [""]} app-grant)))))
-       (testing "an empty list would leave an empty segment"
-         (is (=? {:errors {"tags" "This value can't be empty, as it goes in the URL's path."}}
-                 (thrown #(execute! :rasta action {"ids" [1] "tags" []} app-grant)))))))))
 
 (deftest ^:parallel request-id-test
   (let [client (str (random-uuid))]

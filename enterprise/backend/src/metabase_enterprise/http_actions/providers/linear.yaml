@@ -20,6 +20,8 @@ templates:
   # an input field whose variable isn't sent. A probe with a key (2026-12-03) showed Linear agrees: `projects` with
   # `filter: {status: {type: {eq: $st}}}`, and `issues` with `filter: {project: {id: {eq: $pid}}}`, sent with no
   # variables, returned the same 250 as with no filter, the issues without a project included.
+  # Each query is valid against Linear's schema: sent with no key, Linear answered it with a 401, not a 400. Check a
+  # changed query the same way.
   - id: list_projects
     name: List projects
     description: A page of the workspace's projects, newest first, with their status, health, lead, teams, initiatives and latest update

@@ -74,14 +74,16 @@ export function createHttpActionsCrmValues() {
 
 /**
  * Syncs the fixture repositories, and the actions that call the test backend,
- * into the instance, read-only.
+ * into the instance, read-only unless `syncType` says otherwise.
  */
 export function syncHttpActionsRepositories({
   repositories = [HTTP_ACTIONS_DISCOUNTS_REPOSITORY],
   message,
+  syncType = "read-only",
 }: {
   repositories?: string[];
   message: string;
+  syncType?: "read-only" | "read-write";
 }) {
   setupGitSync();
   repositories.forEach((repository) => copyDataAppsFixture(repository));
@@ -90,7 +92,7 @@ export function syncHttpActionsRepositories({
     destination: `${LOCAL_GIT_PATH}/actions`,
   });
   commitToRepo(message);
-  configureGitAndPullChanges("read-only");
+  configureGitAndPullChanges(syncType);
 }
 
 /** The requests it got since the task started it, oldest first, of `method` and `path` when given. */

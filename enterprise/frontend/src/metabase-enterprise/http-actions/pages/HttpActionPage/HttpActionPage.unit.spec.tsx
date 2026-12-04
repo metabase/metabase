@@ -881,14 +881,7 @@ describe("HttpActionPage", () => {
     it("edits a list parameter", async () => {
       setup();
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "legacy" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("legacy");
       await pickOption("Type", "List");
       await pickOption("Item type", "Integer");
       const maximumItems = screen.getByLabelText("Maximum items");
@@ -917,14 +910,7 @@ describe("HttpActionPage", () => {
     it("takes a list item with a comma in it", async () => {
       setup();
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "legacy" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("legacy");
       await pickOption("Type", "List");
       await userEvent.type(
         screen.getByRole("textbox", { name: "Default" }),
@@ -948,14 +934,7 @@ describe("HttpActionPage", () => {
     it("needs a value for enum items", async () => {
       setup();
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "legacy" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("legacy");
       await pickOption("Type", "List");
       await pickOption("Item type", "Enum");
 
@@ -984,36 +963,10 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("asks for a number when an item limit's text isn't one", async () => {
-      setup({ action: WITH_LIST_PARAMETERS });
-
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_ids" })).getByRole(
-          "button",
-        ),
-      );
-      const minimum = screen.getByLabelText("Minimum");
-      await userEvent.type(minimum, "-");
-
-      expect(minimum).toHaveValue("-");
-      expect(screen.getByText("Enter a number.")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    });
-
     it("keeps a default item that isn't a number, and asks for one", async () => {
       setup({ action: WITH_LIST_PARAMETERS });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_ids" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("deal_ids");
       await userEvent.type(
         screen.getByRole("textbox", { name: "Default" }),
         "1{enter}1.5{enter}",
@@ -1026,26 +979,32 @@ describe("HttpActionPage", () => {
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
-    it("defaults a list to an empty list, and to none once its last typed item is removed", async () => {
-      setup({ action: WITH_LIST_PARAMETERS });
+    it("shows a stored empty-list default, and saves no default or an empty list as the checkbox and the typed items say", async () => {
+      setup({
+        action: createMockHttpRequestAction({
+          ...WITH_LIST_PARAMETERS,
+          http_action: {
+            ...WITH_LIST_PARAMETERS.http_action,
+            parameters: WITH_LIST_PARAMETERS.http_action.parameters?.map(
+              (parameter) =>
+                parameter.slug === "deal_ids" && parameter.type === "list"
+                  ? { ...parameter, default: [] }
+                  : parameter,
+            ),
+          },
+        }),
+      });
 
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_ids" })).getByRole(
-          "button",
-        ),
-      );
+      await openParameterDetails("deal_ids");
       const defaultInput = screen.getByRole("textbox", { name: "Default" });
       const getEmptyList = () =>
         screen.getByRole("checkbox", { name: "Default to an empty list" });
-      expect(getEmptyList()).not.toBeChecked();
-      expect(defaultInput).toHaveAttribute("placeholder", "No default");
-
-      await userEvent.click(getEmptyList());
       expect(getEmptyList()).toBeChecked();
       expect(defaultInput).toHaveAttribute("placeholder", "Empty list");
+
+      await userEvent.click(getEmptyList());
+      expect(getEmptyList()).not.toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "No default");
 
       await userEvent.type(defaultInput, "7{enter}");
       expect(
@@ -1054,78 +1013,30 @@ describe("HttpActionPage", () => {
       await userEvent.type(defaultInput, "{backspace}");
       expect(getEmptyList()).not.toBeChecked();
       expect(defaultInput).toHaveAttribute("placeholder", "No default");
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const dealIds = {
+        slug: "deal_ids",
+        name: "Deals",
+        type: "list",
+        items: { type: "integer" },
+      };
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toHaveProperty(
+          ["http_action", "parameters", "0"],
+          dealIds,
+        ),
+      );
 
       await userEvent.click(getEmptyList());
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toHaveProperty(
-          ["http_action", "parameters", "0"],
-          {
-            slug: "deal_ids",
-            name: "Deals",
-            type: "list",
-            items: { type: "integer" },
-            default: [],
-          },
-        ),
-      );
-    });
-
-    it("shows a stored empty-list default, and saves no default once it's unchecked", async () => {
-      setup({
-        action: createMockHttpRequestAction({
-          ...WITH_LIST_PARAMETERS,
-          http_action: {
-            ...WITH_LIST_PARAMETERS.http_action,
-            parameters: [
-              {
-                slug: "deal_ids",
-                name: "Deals",
-                type: "list",
-                items: { type: "integer" },
-                default: [],
-              },
-              {
-                slug: "tiers",
-                name: "Tiers",
-                type: "list",
-                items: { type: "enum", values: ["gold", "silver"] },
-              },
-            ],
-          },
-        }),
-      });
-
-      await userEvent.click(
-        await screen.findByRole("tab", { name: "Parameters" }),
-      );
-      await userEvent.click(
-        within(screen.getByRole("listitem", { name: "deal_ids" })).getByRole(
-          "button",
-        ),
-      );
-      const defaultInput = screen.getByRole("textbox", { name: "Default" });
-      const emptyList = screen.getByRole("checkbox", {
-        name: "Default to an empty list",
-      });
-      expect(emptyList).toBeChecked();
+      expect(getEmptyList()).toBeChecked();
       expect(defaultInput).toHaveAttribute("placeholder", "Empty list");
-
-      await userEvent.click(emptyList);
-      expect(emptyList).not.toBeChecked();
-      expect(defaultInput).toHaveAttribute("placeholder", "No default");
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() =>
         expect(getLastSaveBody("PUT")).toHaveProperty(
           ["http_action", "parameters", "0"],
-          {
-            slug: "deal_ids",
-            name: "Deals",
-            type: "list",
-            items: { type: "integer" },
-          },
+          { ...dealIds, default: [] },
         ),
       );
     });

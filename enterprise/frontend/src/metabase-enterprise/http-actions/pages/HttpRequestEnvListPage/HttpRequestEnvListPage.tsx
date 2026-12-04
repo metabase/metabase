@@ -6,7 +6,6 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import {
-  Badge,
   Button,
   Card,
   Ellipsified,
@@ -30,6 +29,7 @@ import { HttpRequestEnvModal } from "../../components/HttpRequestEnvModal";
 import {
   type HttpRequestValueModal,
   type HttpRequestValueRow,
+  HttpRequestValueStatusBadge,
   getActionsColumn,
   getHttpRequestValueRows,
   getNameColumn,
@@ -140,42 +140,17 @@ function getColumns(
       header: t`Status`,
       minWidth: 100,
       cell: ({ row }) => (
-        <EnvStatus
+        <HttpRequestValueStatusBadge
           isSet={row.original.stored !== undefined}
-          hasDefault={envDefaults.has(row.original.name)}
+          defaultLabel={
+            envDefaults.has(row.original.name) ? t`Default in use` : undefined
+          }
         />
       ),
     },
     getUsedByColumn(),
     getActionsColumn({ onOpenModal }),
   ];
-}
-
-type EnvStatusProps = {
-  isSet: boolean;
-  hasDefault: boolean;
-};
-
-function EnvStatus({ isSet, hasDefault }: EnvStatusProps) {
-  if (isSet) {
-    return (
-      <Badge variant="light" color="positive">
-        {t`Set`}
-      </Badge>
-    );
-  }
-  if (hasDefault) {
-    return (
-      <Badge variant="light" color="neutral">
-        {t`Default in use`}
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="light" color="warning">
-      {t`Not set`}
-    </Badge>
-  );
 }
 
 type EnvValueProps = {

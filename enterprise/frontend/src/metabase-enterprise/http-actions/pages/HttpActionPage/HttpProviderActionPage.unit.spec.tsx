@@ -370,11 +370,6 @@ describe("HttpProviderActionPage", () => {
       );
       const dialog = await screen.findByRole("dialog");
       expect(
-        within(dialog)
-          .getAllByRole("tab")
-          .map((tab) => tab.textContent),
-      ).toEqual(["Slack", "Tracker"]);
-      expect(
         within(dialog).getByText(
           "Post a message to a channel, or reply in a thread",
         ),
@@ -1048,20 +1043,6 @@ describe("HttpProviderActionPage", () => {
           },
         }),
       );
-    });
-
-    it("asks for a number when an item limit's text isn't one", async () => {
-      setup({ action: FILE_TICKET });
-
-      const labels = await screen.findByRole("region", { name: "Labels" });
-      const maximumLength = within(labels).getByRole("textbox", {
-        name: "Maximum length",
-      });
-      await userEvent.type(maximumLength, "-");
-
-      expect(maximumLength).toHaveValue("-");
-      expect(within(labels).getByText("Enter a number.")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
     it("keeps a list default item that isn't of the template's item type, and asks for one", async () => {

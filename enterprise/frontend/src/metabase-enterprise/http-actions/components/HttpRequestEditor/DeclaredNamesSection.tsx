@@ -171,7 +171,14 @@ function DeclaredNameChip({
     >
       <Text fw="bold">{name}</Text>
       {isSet !== undefined && (
-        <DeclaredNameStatus isSet={isSet} defaultValue={defaultValue} />
+        <HttpRequestValueStatusBadge
+          isSet={isSet}
+          defaultLabel={
+            defaultValue !== undefined
+              ? t`Default: ${getUrlWithoutScheme(defaultValue)}`
+              : undefined
+          }
+        />
       )}
       {!isUsed && (
         <Badge variant="light" color="neutral">
@@ -190,20 +197,4 @@ function DeclaredNameChip({
       )}
     </Group>
   );
-}
-
-type DeclaredNameStatusProps = {
-  isSet: boolean;
-  defaultValue: string | undefined;
-};
-
-function DeclaredNameStatus({ isSet, defaultValue }: DeclaredNameStatusProps) {
-  if (!isSet && defaultValue !== undefined) {
-    return (
-      <Badge variant="light" color="neutral">
-        {t`Default: ${getUrlWithoutScheme(defaultValue)}`}
-      </Badge>
-    );
-  }
-  return <HttpRequestValueStatusBadge isSet={isSet} />;
 }
