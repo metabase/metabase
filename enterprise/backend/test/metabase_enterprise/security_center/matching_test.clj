@@ -139,7 +139,9 @@
       (is (pos? (t2/count :model/User))))))
 
 (defn- app-db-table-exists? [table-name]
-  (some? (t2/query-one ["SELECT 1 FROM information_schema.tables WHERE table_name = ?" table-name])))
+  (with-open [^java.sql.Connection conn (.getConnection (mdb/data-source))
+              rs   (.getTables (.getMetaData conn) nil nil table-name nil)]
+    (.next rs)))
 
 (deftest execute-matching-query-h2-ddl-test
   (when (= :h2 (mdb/db-type))
