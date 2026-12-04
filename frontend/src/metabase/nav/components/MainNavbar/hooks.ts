@@ -14,12 +14,12 @@ import { PLUGIN_TENANTS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { closeNavbar, openNavbar } from "metabase/redux/app";
 import { getEntityTypes } from "metabase/redux/embedding-data-picker";
-import type { StoreDashboard } from "metabase/redux/store";
 import { useLocation, useParams } from "metabase/router";
 import { useSetting, useUserSetting } from "metabase/settings";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type { Collection } from "metabase-types/api";
 
+import { getCurrentDashboard } from "./selectors";
 import type {
   DataLinks,
   NavbarCollections,
@@ -66,11 +66,10 @@ export function useNavbarShortcut(isOpen: boolean) {
   }, [isOpen, dispatch]);
 }
 
-export function useSelectedItems(
-  dashboard: StoreDashboard | undefined,
-): SelectedItems {
+export function useSelectedItems(): SelectedItems {
   const { pathname } = useLocation();
   const params = useParams();
+  const dashboard = useSelector(getCurrentDashboard);
   const cardId = getSelectedCardId(pathname, params);
   const collectionId = getSelectedCollectionId(pathname, params);
   const { currentData: card } = useGetCardQuery(

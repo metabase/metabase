@@ -19,7 +19,6 @@ import { SidebarCollectionLink } from "metabase/nav/components/SidebarItems";
 import { PLUGIN_DATA_APPS, PLUGIN_TENANTS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { closeNavbar } from "metabase/redux/app";
-import type { StoreDashboard } from "metabase/redux/store";
 import { getIsNavbarOpen } from "metabase/selectors/app";
 import {
   getCanAccessOnboardingPage,
@@ -54,13 +53,9 @@ import {
   isCollectionsTab,
 } from "./utils";
 
-type MainNavbarProps = {
-  dashboard: StoreDashboard | undefined;
-};
-
-export function MainNavbar({ dashboard }: MainNavbarProps) {
+export function MainNavbar() {
   const isOpen = useSelector(getIsNavbarOpen);
-  const selectedItems = useSelectedItems(dashboard);
+  const selectedItems = useSelectedItems();
   const dispatch = useDispatch();
   useNavbarShortcut(isOpen);
 
