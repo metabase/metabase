@@ -4,6 +4,7 @@ import type {
   Card,
   CardId,
   CardQueryMetadata,
+  CollectionItem,
   DashboardId,
   Dataset,
   FieldValue,
@@ -88,6 +89,52 @@ export function setupCardsDashboardsEndpoint(
 ) {
   fetchMock.post("path:/api/cards/dashboards", response, {
     body: { card_ids: cardIds },
+  });
+}
+
+function removeTrashedItem(trashedItems: CollectionItem[], cardId: CardId) {
+  const index = trashedItems.findIndex((item) => item.id === cardId);
+  if (index >= 0) {
+    trashedItems.splice(index, 1);
+  }
+}
+
+/**
+ * Answers `DELETE /api/card/:id` for each of `cardIds`. The handler removes
+ * the card from `trashedItems`, which it changes in place, so pass the list
+ * that `setupCollectionItemsEndpoint` serves for the trash.
+ */
+export function setupDeleteTrashedCardEndpoints(
+  trashedItems: CollectionItem[],
+  cardIds: CardId[],
+) {
+  cardIds.forEach((cardId) => {
+    fetchMock.delete(`path:/api/card/${cardId}`, () => {
+      removeTrashedItem(trashedItems, cardId);
+      return 204;
+    });
+  });
+}
+
+/**
+ * Answers `PUT /api/card/:id` for each of `cardIds`, the way the backend
+ * restores a card: a body with `archived: false` removes the card from
+ * `trashedItems`, which it changes in place. A request with another body gets
+ * a 400.
+ */
+export function setupRestoreTrashedCardEndpoints(
+  trashedItems: CollectionItem[],
+  cardIds: CardId[],
+) {
+  cardIds.forEach((cardId) => {
+    fetchMock.put(`path:/api/card/${cardId}`, (call) => {
+      const body = parseObjectBody(call);
+      if (!("archived" in body) || body.archived !== false) {
+        return 400;
+      }
+      removeTrashedItem(trashedItems, cardId);
+      return { id: cardId, archived: false };
+    });
   });
 }
 
