@@ -24,6 +24,14 @@ export function setupDashboardEndpoints(
   });
 }
 
+export function setupDashboardByEntityIdEndpoint(dashboard: Dashboard) {
+  fetchMock.get(`path:/api/dashboard/${dashboard.entity_id}`, dashboard);
+}
+
+export function setupDashboardByEntityIdNotFoundEndpoint(dashboard: Dashboard) {
+  fetchMock.get(`path:/api/dashboard/${dashboard.entity_id}`, 404);
+}
+
 export function setupAutoDashboardEndpoints(
   dashboard: Dashboard,
   metadata: DashboardQueryMetadata,
