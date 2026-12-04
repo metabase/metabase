@@ -331,15 +331,22 @@
             args      {:method "create"
                        :name   card-name
                        :query  (reaggregate-orders-query "unknown_count")}
-            scopes    #{"agent:content:read" "agent:content:write" "agent:query:run"}
-            denied    {"browse_data" "no", "execute_query" "no"}]
-        (doseq [[label policy details?]
-                [["both tools denied" denied false]
-                 ["Browse Data allowed" (assoc denied "browse_data" "yes") true]
-                 ["Execute Query allowed" (assoc denied "execute_query" "yes") true]]]
+            read      #{"agent:content:read"}
+            run       #{"agent:query:run"}
+            denied    {"browse_data" "no", "execute_query" "no"}
+            browse    (assoc denied "browse_data" "yes")
+            execute   (assoc denied "execute_query" "yes")]
+        (doseq [[label read-scopes policy details?]
+                ;; A single scope grants details only when its corresponding tool is allowed.
+                [["both tools denied"                    (into read run) denied  false]
+                 ["content read scope and Browse Data"   read            browse  true]
+                 ["query run scope and Execute Query"    run             execute true]
+                 ["query run scope and Browse Data"      run             browse  false]
+                 ["content read scope and Execute Query" read            execute false]]]
           (testing label
             (mt/with-dynamic-fn-redefs [mcp.perms/effective-policy (constantly [policy])]
-              (let [result (call-tool scopes (str (random-uuid)) "question_write" args)
+              (let [scopes (conj read-scopes "agent:content:write")
+                    result (call-tool scopes (str (random-uuid)) "question_write" args)
                     text   (-> result :content first :text)]
                 (is (:isError result))
                 (is (= details? (str/includes? text "Available column names")))
