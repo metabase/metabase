@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 import type { ForeignKey, Table, TableId } from "metabase-types/api";
 
 import { setupFieldEndpoints } from "./field";
+import type { MockResponse } from "./types";
 import { getRouteRequestBodies, parseRequestBody } from "./util";
 
 function escapeRegExp(value: string) {
@@ -46,9 +47,16 @@ export function setupTableEndpoints(
 
 export function setupGetTableEndpoint(
   table: Table,
-  { delay }: { delay?: number } = {},
+  {
+    delay,
+    response = table,
+  }: {
+    delay?: number;
+    /** What the endpoint answers, such as a function that reads a store. */
+    response?: MockResponse<Table>;
+  } = {},
 ) {
-  fetchMock.get(`path:/api/table/${table.id}`, table, { delay });
+  fetchMock.get(`path:/api/table/${table.id}`, response, { delay });
 }
 
 export function setupTableQueryMetadataEndpoint(table: Table) {
