@@ -9,6 +9,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.parameters.chain-filter :as chain-filter]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.query-processor :as qp]
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
@@ -107,7 +108,10 @@
          (is (= 2 (count (col-names result))))
          (testing "values match what an admin gets for the same venues"
            (let [ids      (map first (mt/rows result))
-                 expected (into {} (map (juxt first second)) (mt/rows (run-as-admin (mt/mbql-query venues {:fields [$id $category_id->categories.name]}))))]
+                 expected (into {}
+                                (map (juxt first second))
+                                (mt/rows (run-as-admin (mt/mbql-query venues
+                                                         {:fields [$id $category_id->categories.name]}))))]
              (is (= (map expected ids)
                     (map second (mt/rows result)))))))))))
 
@@ -172,9 +176,12 @@
                                                                    :fields      [$id [:expression "p"]]
                                                                    :limit       2})
                                :name-ref    (mt/mbql-query venues {:aggregation [[:count]]
-                                                                   :filter      [:= [:field "NAME" {:base-type :type/Text}] "Bird's Nest"]})
+                                                                   :filter      [:=
+                                                                                 [:field "NAME" {:base-type :type/Text}]
+                                                                                 "Bird's Nest"]})
                                :implicit-join-filter
-                               (mt/mbql-query checkins {:aggregation [[:count]], :filter [:> $venue_id->venues.price 2]})
+                               (mt/mbql-query checkins {:aggregation [[:count]]
+                                                        :filter      [:> $venue_id->venues.price 2]})
                                :explicit-join-condition
                                (mt/mbql-query checkins {:joins  [{:source-table $$venues
                                                                   :alias        "v"
@@ -185,7 +192,8 @@
                                :later-stage
                                (mt/mbql-query venues {:source-query {:source-table $$venues}
                                                       :aggregation  [[:count]]
-                                                      :filter       [:> [:field "PRICE" {:base-type :type/Integer}] 2]})}]
+                                                      :filter       [:> [:field "PRICE" {:base-type :type/Integer}]
+                                                                     2]})}]
          (testing clause
            (if hides-columns?
              (is (=? refused-hidden-column (run query)))
@@ -197,7 +205,9 @@
      (fn [{:keys [hides-columns?]}]
        (doseq [[shape query expected-cols]
                [[:field-id (mt/mbql-query venues {:fields [$id $price], :limit 2}) ["ID" "PRICE"]]
-                [:implicit-join (mt/mbql-query checkins {:fields [$id $venue_id->venues.price], :limit 2}) ["ID" "PRICE"]]
+                [:implicit-join
+                 (mt/mbql-query checkins {:fields [$id $venue_id->venues.price], :limit 2})
+                 ["ID" "PRICE"]]
                 [:explicit-join (mt/mbql-query checkins {:joins  [{:source-table $$venues
                                                                    :alias        "v"
                                                                    :condition    [:= $venue_id &v.venues.id]
@@ -232,13 +242,16 @@
                  filter-query (-> (lib/query base venues)
                                   (lib/aggregate (lib/count))
                                   (lib/filter (lib/> price 2)))
+                 ;; ids no real Card has, so they cannot stand in for the sandbox's own Card
+                 fields-card  Integer/MAX_VALUE
+                 filter-card  (dec Integer/MAX_VALUE)
                  mp           (as-> base mp
-                                (lib.tu/metadata-provider-with-card-from-query mp 1 fields-query)
-                                (lib.tu/metadata-provider-with-card-from-query mp 2 filter-query)
+                                (lib.tu/metadata-provider-with-card-from-query mp fields-card fields-query)
+                                (lib.tu/metadata-provider-with-card-from-query mp filter-card filter-query)
                                 (lib.tu/merged-mock-metadata-provider
                                  mp {:fields [(merge {:id (mt/id :venues :price)} field-props)]}))
                  card-query   #(lib/query mp (lib.metadata/card mp %))]
-             (doseq [[shape query] (cond-> {:saved-question (card-query 1)}
+             (doseq [[shape query] (cond-> {:saved-question (card-query fields-card)}
                                      ;; an ad-hoc ref to a sensitive column is refused before sandboxing runs
                                      (= state :inactive) (assoc :ad-hoc (assoc fields-query :lib/metadata mp)))]
                (testing shape
@@ -246,15 +259,21 @@
                    (is (=? {:status :completed} result))
                    (is (= ["ID"] (col-names result))))))
              (testing "in a filter of a saved question"
-               (is (=? refused-hidden-column (run (card-query 2)))))
+               (is (=? refused-hidden-column (run (card-query filter-card)))))
              (testing "in an ad-hoc filter"
-               (is (=? {:status :failed} (run (assoc filter-query :lib/metadata mp))))))))))))
+               (is (=? (if (= state :inactive)
+                         refused-hidden-column
+                         ;; refused before sandboxing runs
+                         {:status :failed, :error_type :invalid-query})
+                       (run (assoc filter-query :lib/metadata mp))))))))))))
 
 (deftest name-ref-does-not-fall-back-to-joined-column-test
   (testing "A name ref to a hidden column does not resolve to a same-named column of a joined table"
     (do-with-each-policy!
      (fn [{:keys [hides-columns?]}]
-       (let [query  (mt/mbql-query venues {:fields   [$id [:field "NAME" {:base-type :type/Text}] $category_id->categories.id]
+       (let [query  (mt/mbql-query venues {:fields   [$id
+                                                      [:field "NAME" {:base-type :type/Text}]
+                                                      $category_id->categories.id]
                                            :order-by [[:asc $id]]
                                            :limit    3})
              result (run query)]
@@ -284,7 +303,10 @@
              (let [base   (mt/metadata-provider)
                    mp     (lib.tu/metadata-provider-with-card-from-query
                            ;; an id no real Card has, so it cannot stand in for the sandbox's own Card
-                           base Integer/MAX_VALUE (lib/query base (lib.metadata/table base (mt/id :venues))) {:type card-type})
+                           base
+                           Integer/MAX_VALUE
+                           (lib/query base (lib.metadata/table base (mt/id :venues)))
+                           {:type card-type})
                    result (run (lib/query mp (lib.metadata/card mp Integer/MAX_VALUE)))]
                (is (=? {:status :completed} result))
                (is (= expected (col-names result)))))))))))
@@ -365,7 +387,8 @@
              (testing "exposed column in a filter"
                (is (=? {:status :completed} (run (wrap filter-query)))))
              (testing "hidden column in :fields"
-               (let [result (run (wrap (assoc-in fields-query [:query :fields] [[:field (mt/id :checkins :id) nil] price])))]
+               (let [fields [[:field (mt/id :checkins :id) nil] price]
+                     result (run (wrap (assoc-in fields-query [:query :fields] fields)))]
                  (is (=? {:status :completed} result))
                  (is (= (if hides-columns? ["ID"] ["ID" "PRICE"])
                         (col-names result)))))
@@ -402,7 +425,7 @@
                (is (=? {:status :completed} (run (wrap query)))))
              (testing "hidden column"
                (if hides-columns?
-                 (is (=? {:status :failed} (run (wrap hidden))))
+                 (is (=? refused-hidden-column (run (wrap hidden))))
                  (is (=? {:status :completed} (run (wrap hidden)))))))))))))
 
 (defn- venue-names
@@ -435,8 +458,12 @@
              (let [result (run (lib/query mp query))
                    values (set (mapcat identity (get-in result [:data :rows])))]
                (if hides-columns?
-                 ;; the query fails here (on master too); ideally it would run without the remap
                  (testing "no value of the hidden column comes back"
+                   (if (= shape :fields)
+                     ;; the remapped column is dropped, but the remap info still expects it, which fails the column
+                     ;; count check (in dev and test only); ideally the query would run without the remap
+                     (is (=? {:status :failed, :error #"(?s).*column number mismatch.*"} result))
+                     (is (=? refused-hidden-column result)))
                    (is (not-any? all-names values)))
                  (testing "the remap only shows names of venues the sandbox returns"
                    (is (=? {:status :completed} result))
@@ -444,7 +471,8 @@
                    (is (empty? (remove (venue-names) (filter all-names values))))))))))))))
 
 (deftest external-remap-of-hidden-fk-column-test
-  (testing "A column the sandbox hides that has an external remap is not remapped, so neither it nor its remap comes back"
+  (testing (str "A column the sandbox hides that has an external remap is not remapped, so neither it nor its remap"
+                " comes back")
     (do-with-each-policy!
      (fn [{:keys [hides-columns?]}]
        (let [mp    (-> (mt/metadata-provider)
@@ -482,7 +510,8 @@
                                              :limit  2})})
 
 (deftest sandbox-joining-another-sandboxed-table-test
-  (testing "A sandbox whose query joins a table that has its own sandbox does not refuse queries on that table's columns"
+  (testing (str "A sandbox whose query joins a table that has its own sandbox does not refuse queries on that table's"
+                " columns")
     (testing "both tables sandboxed"
       (met/with-gtaps! {:gtaps      {:venues     {:query (venues-sandbox-joining-categories)}
                                      :categories {:remappings {"cat" [:variable [:field (mt/id :categories :id) nil]]}}}
@@ -521,7 +550,8 @@
               (run (mt/mbql-query orders {:fields [$id $user_id->people.name] :limit 2})))))))
 
 (deftest implicit-join-through-hidden-fk-test
-  (testing "A column reached through an implicit join on an FK the sandbox hides is dropped from :fields and refused elsewhere"
+  (testing (str "A column reached through an implicit join on an FK the sandbox hides is dropped from :fields and"
+                " refused elsewhere")
     (met/with-gtaps! {:gtaps {:checkins {:query (mt/mbql-query checkins {:fields [$id $date $user_id]})}}}
       (grant-query-access! &group)
       (data-perms/set-table-permission! &group (mt/id :venues) :perms/view-data :unrestricted)
@@ -530,7 +560,9 @@
         (is (= ["ID" "DATE" "USER_ID"]
                (col-names (run (mt/mbql-query checkins {:order-by [[:asc $id]], :limit 2}))))))
       (testing "in :fields"
-        (let [result (run (mt/mbql-query checkins {:fields [$id $venue_id->venues.name], :order-by [[:asc $id]], :limit 2}))]
+        (let [result (run (mt/mbql-query checkins {:fields   [$id $venue_id->venues.name]
+                                                   :order-by [[:asc $id]]
+                                                   :limit    2}))]
           (is (=? {:status :completed} result))
           (is (= ["ID"] (col-names result)))))
       (testing "in a breakout"
@@ -580,3 +612,25 @@
         (mt/with-current-user (mt/user->id :rasta)
           (is (true? (#'transforms.u/source-query-permissions-ok? (lib/query (mt/metadata-provider) visible))))
           (is (false? (#'transforms.u/source-query-permissions-ok? (lib/query (mt/metadata-provider) hidden)))))))))
+
+(deftest chain-filter-on-hidden-column-test
+  (testing "Dashboard filter values for a column the sandbox hides are refused, as values or as a constraint"
+    (met/with-gtaps! (mbql-card-column-sandbox)
+      (grant-query-access! &group)
+      (testing "positive control"
+        (is (seq (:values (chain-filter/chain-filter (mt/id :venues :category_id) nil)))))
+      (doseq [[label thunk] {:values     #(chain-filter/chain-filter (mt/id :venues :price) nil)
+                             :search     #(chain-filter/chain-filter-search (mt/id :venues :name) nil "a")
+                             :constraint #(chain-filter/chain-filter (mt/id :venues :category_id)
+                                                                     [{:field-id (mt/id :venues :price)
+                                                                       :op       :=
+                                                                       :value    1}])}]
+        (testing label
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"(?s).*column you do not have permission.*"
+                                (try (thunk)
+                                     ;; the refusal can be the cause of a chain-filter error
+                                     (catch clojure.lang.ExceptionInfo e
+                                       (throw (or (some #(when (:permissions-error? (ex-data %)) %)
+                                                        (take-while some? (iterate ex-cause e)))
+                                                  e)))))))))))

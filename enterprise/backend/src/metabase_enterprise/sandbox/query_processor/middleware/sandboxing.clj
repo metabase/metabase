@@ -586,9 +586,9 @@
                             (f stage path)))))
 
 (mu/defn- user-field-refs :- [:sequential [:map
-                                            [:path      ::lib.walk/path]
-                                            [:kind      [:enum :fields :use]]
-                                            [:field-ref :mbql.clause/field]]]
+                                           [:path      ::lib.walk/path]
+                                           [:kind      [:enum :fields :use]]
+                                           [:field-ref :mbql.clause/field]]]
   "`{:path :kind :field-ref}` for each ref of [[stage-field-refs]] in the stages of `query` that did not come from a
   Sandbox."
   [query :- ::lib.schema/query]
@@ -696,7 +696,8 @@
               (remove exposed)
               (keep (fn [table-id]
                       (when-let [sandbox (get table-id->sandbox table-id)]
-                        [table-id (set (sandbox-exposed-field-ids (projected-sandbox-query query sandbox) table-id))]))))
+                        (let [sandbox-query (projected-sandbox-query query sandbox)]
+                          [table-id (set (sandbox-exposed-field-ids sandbox-query table-id))])))))
         ref-infos))
 
 (mr/def ::verdict
