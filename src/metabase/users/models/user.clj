@@ -464,15 +464,26 @@
                         {:status-code 400
                          :errors      {:email (tru "Email address already in use.")}}))))))
 
+(def stand-in-email-domain
+  "The domain of the email of a group preview's stand-in user, which no other kind of User may have: an address there
+  is deterministic, so a personal user holding it would make creating the stand-in fail."
+  "permission-preview.invalid")
+
 (defn- check-emails-and-locales
   "Throws a 400 unless each of `rows` satisfies these rules:
 
   - an email it gives, other than the one stored in `id->stored`, is well formed
+  - an email it gives, other than the one stored, is not on the [[stand-in-email-domain]] unless the User is a
+    stand-in
   - a locale it gives, other than the one stored, is available"
   [rows id->stored]
   (doseq [{:keys [id email locale] :as row} rows
           :let [stored (get id->stored id)]]
     (when (and (contains? row :email) (not= email (:email stored)) (not (u/email? email)))
+      (throw (ex-info (tru "Invalid email: {0}" (pr-str email)) {:status-code 400})))
+    (when (and (contains? row :email) (not= email (:email stored))
+               (some-> email u/lower-case-en (str/ends-with? (str "@" stand-in-email-domain)))
+               (not= :permission-preview (keyword (or (:type row) (:type stored)))))
       (throw (ex-info (tru "Invalid email: {0}" (pr-str email)) {:status-code 400})))
     (when (and locale (not= locale (:locale stored)) (not (i18n/available-locale? locale)))
       (throw (ex-info (tru "Invalid locale: {0}" (pr-str locale)) {:status-code 400})))))

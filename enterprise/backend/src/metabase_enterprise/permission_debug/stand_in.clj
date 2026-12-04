@@ -29,7 +29,7 @@
 (defn- stand-in-email
   "The email that identifies the stand-in user of the group with `group-id`."
   [group-id]
-  (format "permission-preview-group-%d@permission-preview.invalid" group-id))
+  (format "permission-preview-group-%d@%s" group-id user/stand-in-email-domain))
 
 (defn- create-stand-in!
   "Create the stand-in user of the group with `group-id` and return it."
