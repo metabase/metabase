@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import {
   setupActionEndpoints,
+  setupActionProvidersEndpoint,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCollectionItemsEndpoint,
@@ -10,6 +11,7 @@ import {
   setupDataAppGroupsEndpoint,
   setupDataAppRepoStatusEndpoint,
   setupDatabaseListEndpoint,
+  setupHttpActionsEndpoints,
   setupListDataAppsEndpoint,
   setupTableQueryMetadataEndpoint,
   setupUserAcknowledgementEndpoints,
@@ -181,6 +183,8 @@ describe("data app routes in Data Studio", () => {
       ],
     });
     setupActionEndpoints(ADD_TEAM_ACTION);
+    setupHttpActionsEndpoints([]);
+    setupActionProvidersEndpoint([]);
     setupTableQueryMetadataEndpoint(TEAMS_TABLE);
     setupDatabaseListEndpoint([DATABASE]);
     const { router } = setup({ initialRoute: "/data-studio/apps/teams" });

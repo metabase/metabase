@@ -5,6 +5,7 @@ import type {
   DataAppGroupPermissionWarning,
   DataAppRepoStatus,
   RemoveDataAppGroupRequest,
+  SetDataAppAllowedActionsRequest,
   SetDataAppEnabledRequest,
 } from "metabase-types/api";
 
@@ -32,7 +33,11 @@ export const dataAppApi = EnterpriseApi.injectEndpoints({
         method: "GET",
         url: `/api/ee/apps/${encodeURIComponent(slug)}`,
       }),
-      providesTags: (_, __, slug) => [idTag("data-app", slug)],
+      // `missing_actions` changes with the actions it names
+      providesTags: (_, __, slug) => [
+        idTag("data-app", slug),
+        listTag("action"),
+      ],
     }),
     getDataAppRepoStatus: builder.query<DataAppRepoStatus, void>({
       query: () => ({
@@ -121,6 +126,22 @@ export const dataAppApi = EnterpriseApi.injectEndpoints({
       invalidatesTags: (_, error, { slug }) =>
         invalidateTags(error, [listTag("data-app"), idTag("data-app", slug)]),
     }),
+    setDataAppAllowedActions: builder.mutation<
+      DataApp,
+      SetDataAppAllowedActionsRequest
+    >({
+      query: ({ slug, entity_ids }) => ({
+        method: "PUT",
+        url: `/api/ee/apps/${encodeURIComponent(slug)}/allowed-actions`,
+        body: { entity_ids },
+      }),
+      invalidatesTags: (_, error, { slug }) =>
+        invalidateTags(error, [
+          listTag("data-app"),
+          idTag("data-app", slug),
+          listTag("action"),
+        ]),
+    }),
   }),
 });
 
@@ -133,4 +154,5 @@ export const {
   useAddDataAppGroupsMutation,
   useRemoveDataAppGroupMutation,
   useSetDataAppEnabledMutation,
+  useSetDataAppAllowedActionsMutation,
 } = dataAppApi;

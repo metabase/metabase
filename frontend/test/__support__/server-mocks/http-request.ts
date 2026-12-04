@@ -2,7 +2,9 @@ import fetchMock from "fetch-mock";
 
 import type {
   HttpRequestEnv,
+  HttpRequestEnvId,
   HttpRequestSecret,
+  HttpRequestSecretId,
   StoredHttpRequestEnv,
   StoredHttpRequestSecret,
 } from "metabase-types/api";
@@ -28,5 +30,33 @@ export function setupCreateHttpRequestSecretEndpoint(
 export function setupCreateHttpRequestEnvEndpoint(env: StoredHttpRequestEnv) {
   fetchMock.post("path:/api/http-request/env", env, {
     name: "http-request-env-post",
+  });
+}
+
+/** `PUT /api/http-request/secret/:id` answers with `secret`, whatever it's sent. */
+export function setupUpdateHttpRequestSecretEndpoint(
+  secret: StoredHttpRequestSecret,
+) {
+  fetchMock.put(`path:/api/http-request/secret/${secret.id}`, secret, {
+    name: `http-request-secret-${secret.id}-put`,
+  });
+}
+
+export function setupDeleteHttpRequestSecretEndpoint(id: HttpRequestSecretId) {
+  fetchMock.delete(`path:/api/http-request/secret/${id}`, 204, {
+    name: `http-request-secret-${id}-delete`,
+  });
+}
+
+/** `PUT /api/http-request/env/:id` answers with `env`, whatever it's sent. */
+export function setupUpdateHttpRequestEnvEndpoint(env: StoredHttpRequestEnv) {
+  fetchMock.put(`path:/api/http-request/env/${env.id}`, env, {
+    name: `http-request-env-${env.id}-put`,
+  });
+}
+
+export function setupDeleteHttpRequestEnvEndpoint(id: HttpRequestEnvId) {
+  fetchMock.delete(`path:/api/http-request/env/${id}`, 204, {
+    name: `http-request-env-${id}-delete`,
   });
 }

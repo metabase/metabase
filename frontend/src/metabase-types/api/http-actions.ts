@@ -226,6 +226,11 @@ export type HttpRequestUsage = {
   name: string;
 };
 
+export type HttpRequestEnvUsage = HttpRequestUsage & {
+  /** What the item falls back to while the env value isn't set, such as its template's API root. */
+  default?: string;
+};
+
 export type HttpRequestSecretId = number;
 
 export type HttpRequestSecret =
@@ -270,7 +275,7 @@ export type HttpRequestEnv =
       name: string;
       value: string;
       set: true;
-      used_by: HttpRequestUsage[];
+      used_by: HttpRequestEnvUsage[];
       creator?: UserInfo | null;
       creator_id?: UserId | null;
       created_at: string;
@@ -279,7 +284,7 @@ export type HttpRequestEnv =
   | {
       name: string;
       set: false;
-      used_by: HttpRequestUsage[];
+      used_by: HttpRequestEnvUsage[];
     };
 
 export type StoredHttpRequestEnv = Extract<HttpRequestEnv, { set: true }>;

@@ -1,5 +1,7 @@
 import { t } from "ttag";
 
+import type { BaseEntityId } from "metabase-types/api";
+
 export const DATA_APP_ERROR_MESSAGE_TYPE = "metabase.data-app.error" as const;
 
 export type DataAppBundleErrorMessage = {
@@ -26,6 +28,14 @@ export const DATA_APP_OUTDATED_ERROR_CODE = "data-app-outdated";
 
 export const getOutdatedDataAppMessage = (version: number) =>
   t`This app was built for version ${version} of data apps. Migrate it to the current version, then rebuild and sync it again.`;
+
+/** `error-code` of the 409 the API returns for an app whose allowed actions name one it can't run. */
+export const DATA_APP_ACTION_MISSING_ERROR_CODE = "data-app-action-missing";
+
+export const getMissingActionsDataAppMessage = (
+  entityIds: readonly BaseEntityId[],
+) =>
+  t`This app lists actions that don’t exist, were archived, or aren’t HTTP actions: ${entityIds.join(", ")}. Remove them from its allowed actions, in Data Studio or its data_app.yaml, or restore them.`;
 
 /** iframe to host: "my listener is installed, send me a port". */
 export const DATA_APP_BROKER_READY_MESSAGE_TYPE =

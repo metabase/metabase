@@ -27,12 +27,14 @@ import { useGetDataAppQuery } from "metabase-enterprise/api";
 
 import { installHostBroker } from "../../../broker/host-broker";
 import {
+  DATA_APP_ACTION_MISSING_ERROR_CODE,
   DATA_APP_ERROR_MESSAGE_TYPE,
   DATA_APP_LOAD_TIMEOUT_MS,
   DATA_APP_OUTDATED_ERROR_CODE,
   DATA_APP_READY_MESSAGE_TYPE,
   DATA_APP_ROUTE_MESSAGE_TYPE,
   type DataAppBundleErrorMessage,
+  getMissingActionsDataAppMessage,
   getOutdatedDataAppMessage,
 } from "../../../constants";
 import {
@@ -49,6 +51,11 @@ import S from "./DataAppView.module.css";
 const OUTDATED_ERROR_PATTERN = {
   status: 409,
   data: { "error-code": DATA_APP_OUTDATED_ERROR_CODE, message: P.string },
+};
+
+const ACTION_MISSING_ERROR_PATTERN = {
+  status: 409,
+  data: { "error-code": DATA_APP_ACTION_MISSING_ERROR_CODE, message: P.string },
 };
 
 const CenteredEmptyState = ({
@@ -377,6 +384,16 @@ function DataAppFrame({
       );
     }
 
+    if (isMatching(ACTION_MISSING_ERROR_PATTERN, metaError)) {
+      return (
+        <CenteredEmptyState
+          title={t`This data app can’t be opened`}
+          message={metaError.data.message}
+          illustrationElement={<Icon name="warning" size={64} />}
+        />
+      );
+    }
+
     if (status === 403) {
       return (
         <CenteredEmptyState
@@ -402,6 +419,17 @@ function DataAppFrame({
       <CenteredEmptyState
         title={t`This data app is outdated`}
         message={getOutdatedDataAppMessage(meta.version)}
+        illustrationElement={<Icon name="warning" size={64} />}
+      />
+    );
+  }
+
+  const missingActionIds = meta.missing_actions ?? [];
+  if (missingActionIds.length > 0) {
+    return (
+      <CenteredEmptyState
+        title={t`This data app can’t be opened`}
+        message={getMissingActionsDataAppMessage(missingActionIds)}
         illustrationElement={<Icon name="warning" size={64} />}
       />
     );
