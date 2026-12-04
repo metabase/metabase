@@ -769,32 +769,32 @@
         collection-id  (scoped-collection-id collection-id (confined-collection-id metabot profile-id))
         limit          (or limit 50)
         picked-engine  (or engine (search.engine/keyword-engine))
-        found          (search/search
-                        (search/search-context
-                         (cond-> {:search-string                       (if search-expr
-                                                                         (search/query-expr-search-string search-expr)
-                                                                         query)
-                                  :models                              search-models
-                                  :search-engine                       (name picked-engine)
-                                  :table-db-id                         database-id
-                                  :created-at                          created-at
-                                  :last-edited-at                      last-edited-at
-                                  :current-user-id                     api/*current-user-id*
-                                  :is-impersonated-user?               (perms/impersonated-user?)
-                                  :is-sandboxed-user?                  (perms/sandboxed-user?)
-                                  :is-routed-user?                     (perms/routed-user?)
-                                  :is-superuser?                       api/*is-superuser?*
-                                  :filter-items-in-personal-collection "exclude-others"
-                                  :context                             :metabot
-                                  :archived                            false
-                                  :limit                               limit
-                                  :offset                              0}
-                           weights               (assoc :weights weights)
-                           use-verified?         (assoc :curated true)
-                           collection-id         (assoc :collection collection-id)
-                           search-expr           (assoc :search-expr search-expr)
-                           vector-only?          (assoc :vector-only? true)
-                           max-semantic-distance (assoc :max-semantic-distance max-semantic-distance))))
+        search-context (search/search-context
+                        (cond-> {:search-string                       (if search-expr
+                                                                        (search/query-expr-search-string search-expr)
+                                                                        query)
+                                 :models                              search-models
+                                 :search-engine                       (name picked-engine)
+                                 :table-db-id                         database-id
+                                 :created-at                          created-at
+                                 :last-edited-at                      last-edited-at
+                                 :current-user-id                     api/*current-user-id*
+                                 :is-impersonated-user?               (perms/impersonated-user?)
+                                 :is-sandboxed-user?                  (perms/sandboxed-user?)
+                                 :is-routed-user?                     (perms/routed-user?)
+                                 :is-superuser?                       api/*is-superuser?*
+                                 :filter-items-in-personal-collection "exclude-others"
+                                 :context                             :metabot
+                                 :archived                            false
+                                 :limit                               limit
+                                 :offset                              0}
+                          weights               (assoc :weights weights)
+                          use-verified?         (assoc :curated true)
+                          collection-id         (assoc :collection collection-id)
+                          search-expr           (assoc :search-expr search-expr)
+                          vector-only?          (assoc :vector-only? true)
+                          max-semantic-distance (assoc :max-semantic-distance max-semantic-distance)))
+        found          (with-search-turn #(search/search search-context))
         {:keys [data total]} found]
     (log/info "[METABOT-SEARCH] Search finished" {:engine       picked-engine
                                                   :query-shape  (if search-expr :expression :string)

@@ -31,7 +31,6 @@
    [metabase.test.util :as tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
-   [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2])
@@ -1522,6 +1521,14 @@
           (constantly [{:id 1 :model "card" :name "listed"}])
           #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches are running"
                                  (search/search {:entity-types ["question"] :limit 10 :filters-only? true})))))))))
+
+(deftest single-query-search-takes-a-turn-test
+  (mt/with-test-user :rasta
+    (do-with-search-turns
+     0 50
+     (fn [_]
+       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches are running"
+                             (search/search-by-query {:query "orders"})))))))
 
 (deftest multi-query-total-is-deduped-not-summed-test
   (testing "under multi-query fusion, :total is the size of the deduped fused set, not the sum of
