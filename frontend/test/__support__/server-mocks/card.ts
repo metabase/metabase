@@ -32,6 +32,19 @@ export function setupCardEndpoints(card: Card) {
   setupCardSeriesEndpoint(card.id);
 }
 
+/**
+ * Answers `GET /api/card/:id` with `response`. A function can hold the answer
+ * until the test resolves a promise, and a number answers with that status.
+ */
+export function setupGetCardEndpoint(
+  cardId: CardId,
+  response: MockResponse<Card | number>,
+) {
+  fetchMock.get(`path:/api/card/${cardId}`, response, {
+    name: `card-${cardId}-get-response`,
+  });
+}
+
 export function setupCardSeriesEndpoint(cardId: CardId, series: Card[] = []) {
   fetchMock.get(`path:/api/card/${cardId}/series`, series, {
     name: `card-${cardId}-series`,
