@@ -59,13 +59,6 @@
                                           (setting/get :use-tenants)))
    :session-timeout-seconds (request/enabled-session-timeout-seconds)})
 
-(def mfa-supported-methods
-  "The sign-in providers that support multi-factor authentication."
-  ;; Hard-coded rather than `(descendants :metabase.auth-identity.provider/supports-mfa)` so the session queries do
-  ;; not depend on load order of the provider namespaces.
-  ;; [[metabase.server.middleware.session-test/mfa-providers-list-test]] keeps this in sync with the hierarchy.
-  #{:provider/password :provider/ldap})
-
 (defn tenant-allows-sign-in
   "The HoneySQL predicate that holds when the user's tenant lets the user sign in: the user has no tenant or, when
   `enable-tenants?`, an active one. `id-column` and `active-column` are the joined tenant's id and `is_active`."
@@ -106,19 +99,6 @@
   (let [predicates (liveness-predicates liveness)]
     ;; a fixed order, so the compiled SQL is the same for the same inputs
     (into [] (keep predicates) [:not-ended :user-active :tenant-active :not-expired :not-mcp :not-timed-out])))
-
-(mu/defn sign-in-conditions :- [:sequential :any]
-  "The [[live-session-conditions]] of a Session that may still sign a request in: when `mfa-required?`, a Session of a
-  provider that supports multi-factor authentication must also have passed a second factor."
-  [liveness      :- ::session.schema/liveness-params
-   mfa-required? :- :boolean]
-  (cond-> (live-session-conditions liveness)
-    mfa-required? (conj [:or
-                         [:not= :session.mfa_auth_identity_id nil]
-                         (into [:and]
-                               (map (fn [provider]
-                                      [:not= :auth_identity.provider [:literal (name provider)]]))
-                               mfa-supported-methods)])))
 
 (defn user-info-columns
   "The `:select` columns of the user a request runs as, whose id is `id-column` and whose row is aliased `user-alias`."

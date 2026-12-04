@@ -24,12 +24,10 @@
   live-session-conditions
   liveness-params
   mcp-provider
-  mfa-supported-methods
   not-mcp-session
   select-group-manager
   session-from-and-joins
   session-left-joins
-  sign-in-conditions
   user-info-columns]
  [metabase.session.models.session
   generate-session-key

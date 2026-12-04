@@ -14,7 +14,6 @@
    [metabase.session.models.session :as models.session]
    [metabase.session.query :as session.query]
    [metabase.session.schema :as session.schema]
-   [metabase.session.settings :as session.settings]
    [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -137,9 +136,7 @@
   [token :- :string]
   (when (and (str/starts-with? token token-prefix)
              (premium-features/enable-advanced-permissions?))
-    (some-> (session.db/permission-preview-user-info (hash-token token)
-                                                     (session.query/liveness-params)
-                                                     (session.settings/mfa-required?))
+    (some-> (session.db/permission-preview-user-info (hash-token token) (session.query/liveness-params))
             (update :is-group-manager? boolean)
             (assoc :embedding/auth-method "preview"))))
 

@@ -12,6 +12,7 @@
    [metabase.initialization-status.core :as init-status]
    [metabase.premium-features.core :as premium-features]
    [metabase.request.core :as request]
+   [metabase.server.db :as server.db]
    [metabase.server.middleware.session :as mw.session]
    [metabase.session.core :as session]
    [metabase.session.test-util :as session.tu]
@@ -901,7 +902,7 @@
            (auth-identity/descendants :metabase.auth-identity.provider/supports-mfa))))
   (testing "and the hard-coded list the session query is compiled from says the same thing"
     (is (= #{:provider/password :provider/ldap}
-           session/mfa-supported-methods))))
+           @#'server.db/mfa-supported-methods))))
 
 (deftest mfa-session-preservation-test
   (init-status/set-complete!)

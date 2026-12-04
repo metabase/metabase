@@ -11,6 +11,12 @@
 
 (set! *warn-on-reflection* true)
 
+;; Hard-coded rather than `(descendants :metabase.auth-identity.provider/supports-mfa)` so the session query below
+;; does not depend on load order of the provider namespaces.
+;; [[metabase.server.middleware.session-test/mfa-providers-list-test]] keeps this in sync with the hierarchy.
+(def ^:private mfa-supported-methods
+  #{:provider/password :provider/ldap})
+
 (defn- session-with-id-query
   "The query of the user of the live Session whose `key_hashed` is `session-key-hash`, with the `anti-csrf-token` of a
   full-app-embed session."
@@ -23,12 +29,19 @@
            :where  (into [:and
                           [:= :session.key_hashed session-key-hash]
                           [:= :session.anti_csrf_token anti-csrf-token]]
-                         (session/sign-in-conditions
-                          {:db-type                 (mdb/db-type)
-                           :max-age-minutes         max-age-minutes
-                           :enable-tenants?         enable-tenants?
-                           :session-timeout-seconds session-timeout-seconds}
-                          mfa-required?))
+                         cat
+                         [(session/live-session-conditions
+                           {:db-type                 (mdb/db-type)
+                            :max-age-minutes         max-age-minutes
+                            :enable-tenants?         enable-tenants?
+                            :session-timeout-seconds session-timeout-seconds})
+                          (when mfa-required?
+                            [[:or
+                              [:not= :session.mfa_auth_identity_id nil]
+                              (into [:and]
+                                    (map (fn [mfa-supporting-provider]
+                                           [:not= :auth_identity.provider [:literal (name mfa-supporting-provider)]]))
+                                    mfa-supported-methods)]])])
            :limit  [:inline 1]})
    :user.id
    enable-advanced-permissions?))
