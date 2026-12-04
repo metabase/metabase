@@ -6801,3 +6801,55 @@
         (testing "they don't change the card's query"
           (is (=? {:status "completed"}
                   (mt/user-http-request :crowberto :post 202 (str card-url "/query")))))))))
+
+(defn- create-analysis-card!
+  "Creates a product analysis card of `analysis` through the API, and returns its id."
+  [analysis]
+  (:id (mt/user-http-request :crowberto :post 200 "card"
+                             (-> (card-with-name-and-query (mt/random-name) {})
+                                 (dissoc :dataset_query)
+                                 (assoc :type "product-analysis"
+                                        :product_analysis analysis)))))
+
+(deftest product-analysis-model-read-matches-schema-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [card-id  (create-analysis-card! (assoc (orders-habit-analysis)
+                                                   :display.settings {:graph.show_values true}
+                                                   :display.colors   {:series "#EF8C8C"}))
+            analysis (t2/select-one-fn :product_analysis :model/Card :id card-id)]
+        (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
+        (is (nil? (mr/explain :metabase.lib.schema/product-analysis analysis)))))))
+
+(deftest product-analysis-revert-test
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-model-cleanup [:model/Card]
+      (let [first-analysis (assoc (orders-habit-analysis)
+                                  :display.settings {:graph.show_values true}
+                                  :display.colors   {:series "#EF8C8C"})
+            card-id        (create-analysis-card! first-analysis)
+            first-name     (t2/select-one-fn :name :model/Card :id card-id)
+            first-revision (t2/select-one :model/Revision :model "Card" :model_id card-id {:order-by [[:id :asc]]})]
+        (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                              {:name             "Weekly"
+                               :product_analysis (assoc (orders-habit-analysis)
+                                                        :granularity      "week"
+                                                        :display.settings {:graph.show_values false}
+                                                        :display.colors   {:series "#000000"})})
+        (mt/user-http-request :crowberto :post 200 "revision/revert"
+                              {:entity "card" :id card-id :revision_id (:id first-revision)})
+        (testing "a revert restores the card's name"
+          (is (= first-name (t2/select-one-fn :name :model/Card :id card-id))))
+        (testing "a revert restores the card's analysis"
+          (is (=? {:kind              :habit
+                   :granularity       :day
+                   :habit.values      :count
+                   :date-range        "past100years"
+                   :columns.person    (:columns.person first-analysis)
+                   :columns.timestamp (:columns.timestamp first-analysis)
+                   :display.settings  {:graph.show_values true}
+                   :display.colors    {"series" "#EF8C8C"}}
+                  (t2/select-one-fn :product_analysis :model/Card :id card-id))))
+        (testing "the restored analysis runs"
+          (is (=? {:status "completed"}
+                  (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id)))))))))
