@@ -5,6 +5,9 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [malli.core :as mc]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.extract :as extract]
@@ -12,12 +15,16 @@
    [metabase-enterprise.serialization.v2.load :as serdes.load]
    [metabase-enterprise.serialization.v2.storage :as storage]
    [metabase-enterprise.serialization.v2.storage.files :as storage.files]
+   [metabase.actions.models :as actions.models]
+   [metabase.actions.schema :as actions.schema]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.yaml :as yaml]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
@@ -120,6 +127,77 @@
                       (try (import!) nil (catch Exception e (take-while some? (iterate ex-cause e))))))
             (is (not (t2/exists? :model/TestFixture :entity_id eid)))))))))
 
+(defn- create-query-action!
+  "Create, in the current app DB, a model in `coll` on `db` and a query action of it by `creator`. Returns the action's
+  id."
+  [db coll creator]
+  (let [model (ts/create! :model/Card
+                          :name "Orders" :type :model :database_id (:id db) :collection_id (:id coll)
+                          :creator_id (:id creator)
+                          :dataset_query (lib/native-query (lib-be/application-database-metadata-provider (:id db))
+                                                           "SELECT 1 AS ID"))]
+    (:id (first (actions.models/create-actions!
+                 [(lib/normalize ::actions.schema/action.for-insert
+                                 {:type          :query
+                                  :name          "Refund"
+                                  :model_id      (:id model)
+                                  :database_id   (:id db)
+                                  :creator_id    (:id creator)
+                                  :dataset_query {:database (:id db)
+                                                  :type     :native
+                                                  :native   {:query "UPDATE PUBLIC.ORDERS SET TOTAL = 0 WHERE ID = 1"}}})])))))
+
+(deftest action-test-with-a-fixture-round-trip-test
+  (testing "an export without transforms takes the fixture that an action test names, and an import loads both"
+    (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+      (ts/with-dbs [source-db dest-db]
+        (let [[fixture-eid test-eid]
+              (ts/with-db source-db
+                (let [db        (ts/create! :model/Database :name "my-db" :engine :postgres)
+                      coll      (ts/create! :model/Collection :name "Finance")
+                      creator   (ts/create! :model/User :email "creator@example.com")
+                      fixture   (ts/create! :model/TestFixture
+                                            :name         "orders two rows"
+                                            :creator_id   (:id creator)
+                                            :columns      fixture-columns
+                                            :fixture_rows fixture-rows)
+                      _unused   (ts/create! :model/TestFixture
+                                            :name         "used by nothing"
+                                            :creator_id   (:id creator)
+                                            :columns      fixture-columns
+                                            :fixture_rows fixture-rows)
+                      action-id (create-query-action! db coll creator)
+                      test      (ts/create! :model/ActionTest
+                                            :action_id  action-id
+                                            :creator_id (:id creator)
+                                            :name       "Refund from fixture"
+                                            :inputs     (fixture-inputs (:entity_id fixture)))]
+                  (storage/store! (seq (into [] (extract/extract {:no-transforms true})))
+                                  (storage.files/file-writer dump-dir))
+                  [(:entity_id fixture) (:entity_id test)]))]
+          (testing "the export holds the fixture the test names, and not the one no test names"
+            (is (= ["orders_two_rows.yaml"]
+                   (vec (.list (io/file dump-dir "data_test_fixtures"))))))
+          (testing "premise: the test's file names the fixture by its entity id"
+            (is (str/includes? (slurp (io/file dump-dir "collections" "main" "finance" "refund" "refund_from_fixture.yaml"))
+                               (str "fixture_id: " fixture-eid))))
+          (ts/with-db dest-db
+            (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))
+            (testing "the import has the fixture, with its columns and rows, and the action test that names it"
+              (is (=? {:name "orders two rows" :columns fixture-columns :fixture_rows fixture-rows}
+                      (t2/select-one :model/TestFixture :entity_id fixture-eid)))
+              (is (= (fixture-inputs fixture-eid)
+                     (t2/select-one-fn :inputs :model/ActionTest :entity_id test-eid))))))))))
+
+(deftest every-saved-test-model-names-its-fixtures-as-export-dependencies-test
+  (mt/with-temp [:model/TestFixture {fixture-id :id fixture-eid :entity_id} {}]
+    (doseq [test-type (mc/children (mr/resolve-schema ::data-testing.schema/test-type))
+            :let      [model (:model (data-testing.test-type/spec test-type))]]
+      (testing (str model " depends on the fixture that an input of it names")
+        (is (= [#{[:model/TestFixture fixture-id]} #{}]
+               (serialization/export-dependencies model [{:inputs (fixture-inputs fixture-eid)}
+                                                         {:inputs []}])))))))
+
 (defn- exported-fixture-names
   "The names of the TestFixtures that an export of `opts` from the current app DB takes."
   [opts]
@@ -141,6 +219,7 @@
                                    :columns fixture-columns :fixture_rows fixture-rows))
             by-card    (fixture! "used by a card test")
             by-segment (fixture! "used by a segment test")
+            by-action  (fixture! "used by an action test")
             _unused    (fixture! "used by nothing")
             card     (ts/create! :model/Card :name "Revenue" :collection_id (:id coll) :database_id (:id db)
                                  :creator_id (:id creator)
@@ -152,13 +231,15 @@
                     :inputs (fixture-inputs (:entity_id by-card)))
         (ts/create! :model/SegmentTest :segment_id (:id segment) :creator_id (:id creator) :name "Segment check"
                     :inputs (fixture-inputs (:entity_id by-segment)))
-        (testing "an export without transforms takes the fixtures that its card and segment tests use, and no others"
-          (is (= #{"used by a card test" "used by a segment test"}
+        (ts/create! :model/ActionTest :action_id (create-query-action! db coll creator) :creator_id (:id creator)
+                    :name "Action check" :inputs (fixture-inputs (:entity_id by-action)))
+        (testing "an export without transforms takes the fixtures that its card, segment and action tests use, and no others"
+          (is (= #{"used by a card test" "used by a segment test" "used by an action test"}
                  (exported-fixture-names {:no-transforms true}))))
         (testing "an export without transforms or tests' subjects takes no fixture"
           (is (= #{} (exported-fixture-names {:no-transforms true :no-collections true :no-data-model true}))))
         (testing "control: an export with transforms takes every fixture"
-          (is (= #{"used by a card test" "used by a segment test" "used by nothing"}
+          (is (= #{"used by a card test" "used by a segment test" "used by an action test" "used by nothing"}
                  (exported-fixture-names {}))))))))
 
 (deftest push-and-pull-test

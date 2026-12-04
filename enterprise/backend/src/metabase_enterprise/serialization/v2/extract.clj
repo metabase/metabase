@@ -204,14 +204,19 @@
 
 (defn- used-fixture-ids
   "The primary keys of the TestFixtures that the saved tests an export takes depend on: the CardTests of the Cards with
-  `card-ids` that `opts` select, and the SegmentTests that each of `segment-test-opts` selects."
-  [card-ids segment-test-opts opts]
-  (let [card-tests    (eduction (mapcat #(select/select-rows :model/CardTest (assoc opts :card-ids (vec %))))
-                                (selected-id-batches :model/Card card-ids opts))
+  `card-ids` and the ActionTests of the Actions with `action-ids` that `opts` select, and the SegmentTests that each of
+  `segment-test-opts` selects."
+  [card-ids action-ids segment-test-opts opts]
+  (let [subject-tests (fn [test-model subject-model ids-key subject-ids]
+                        (eduction (mapcat #(select/select-rows test-model (assoc opts ids-key (vec %))))
+                                  (selected-id-batches subject-model subject-ids opts)))
         segment-tests (eduction (mapcat #(select/select-rows :model/SegmentTest %)) segment-test-opts)]
     (into #{}
           (keep (fn [[[model id]]] (when (= :model/TestFixture model) id)))
-          (serialization/export-escapes {:model/CardTest card-tests :model/SegmentTest segment-tests}))))
+          (serialization/export-escapes
+           {:model/CardTest    (subject-tests :model/CardTest :model/Card :card-ids card-ids)
+            :model/ActionTest  (subject-tests :model/ActionTest :model/Action :action-ids action-ids)
+            :model/SegmentTest segment-tests}))))
 
 (defn extract
   "A reducible of the exported entities an export of `opts` takes: the content of the Collections it selects (see
@@ -234,6 +239,7 @@
         ;; An export that does not take every TestFixture takes those its saved tests use.
         fixtures   (when-not (contains? models :model/TestFixture)
                      (used-fixture-ids (get by-model :model/Card)
+                                       (get by-model :model/Action)
                                        (cond-> []
                                          (contains? models :model/SegmentTest)  (conj opts)
                                          (some #{:model/SegmentTest} table-dm) (conj (assoc opts :table-ids table-ids)))
