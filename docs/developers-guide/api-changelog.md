@@ -5,7 +5,23 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 # Breaking changes to the API interface
 
+## Metabase 0.67.0
+
+- `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
+  `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
+  uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
+  `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
+  `data_authority`.
+
 ## Metabase 0.66.0
+
+- Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
+  `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
+  the user can read the job, the job has tags, and the request is not in a remote sync worktree.
+  `POST /api/transform-job/:job-id/run` returns `403 Forbidden` when `can_execute` is `false`; before, a job without
+  tags returned `202 Accepted` with a `null` `job_run_id`. `POST /api/transform-job/:job-id/runs/:run-id/cancel`
+  returns `403 Forbidden` in a remote sync worktree, and `DELETE /api/transform/:id/table` returns `400 Bad Request`
+  there.
 
 - `GET /api/card/:id` no longer accepts the query parameter `legacy-mbql`. The endpoint ignores it, and always
   returns the Card's `dataset_query` as MBQL 5. Before, `?legacy-mbql=true` returned the query as MBQL 4 (legacy
@@ -203,6 +219,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - The sandbox host used by custom visualizations and data apps is now at
   `GET /api/ee/browser-sandboxing/sandbox-host`, replacing `GET /api/ee/custom-viz-plugin/sandbox-host`.
+
+- `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`
+  from the corresponding successful unsubscribe response. Send that token within five minutes. The email
+  link's `hash` can still be used to unsubscribe.
 
 ## Metabase 0.65.0
 

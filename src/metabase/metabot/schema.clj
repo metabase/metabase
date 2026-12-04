@@ -240,7 +240,10 @@
    [:status        ::client-message-status]
    ;; how much of the window the conversation occupied once this message was
    ;; produced; absent on all user rows and legacy agent records
-   [:contextTokens {:optional true} :int]])
+   [:contextTokens {:optional true} :int]
+   ;; how long the server worked on the reply, in milliseconds; absent on user rows, on a reply
+   ;; that has not ended, on the copied replies of a fork, and on replies older than `finished_at`
+   [:elapsedMs     {:optional true} :int]])
 
 (mr/def ::ai-usage-log
   "A AiUsageLog as selected from the app DB: every column of `:ai_usage_log`."
@@ -535,7 +538,8 @@
    [:error_status          {:optional true} [:maybe :int]]
    [:retry_delay_ms        {:optional true} [:maybe :int]]
    [:finish_reason         {:optional true} [:maybe :string]]
-   [:usage_log_id          {:optional true} [:maybe ms/PositiveInt]]])
+   [:usage_log_id          {:optional true} [:maybe ms/PositiveInt]]
+   [:trace_id              {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-llm-call.update
   "What an update of a MetabotLlmCall takes: its `:id` and the columns that the end of the attempt sets."
@@ -575,7 +579,8 @@
    [:status                        ::metabot-tool-call.status]
    [:error_class  {:optional true} [:maybe :string]]
    [:input        {:optional true} [:maybe ::schema.v2/tool-io]]
-   [:output       {:optional true} [:maybe ::schema.v2/tool-io]]])
+   [:output       {:optional true} [:maybe ::schema.v2/tool-io]]
+   [:trace_id     {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-tool-call.update
   "What an update of a MetabotToolCall takes: its `:id` and the columns that the end of the call sets."
@@ -585,7 +590,8 @@
    [:finished_at {:optional true} [:maybe ms/TemporalInstant]]
    [:status      {:optional true} ::metabot-tool-call.status]
    [:error_class {:optional true} [:maybe :string]]
-   [:output      {:optional true} [:maybe ::schema.v2/tool-io]]])
+   [:output      {:optional true} [:maybe ::schema.v2/tool-io]]
+   [:trace_id    {:optional true} [:maybe :string]]])
 
 (mr/def ::external-metabot
   "A Metabot as serialization writes it, with portable references in place of ids."

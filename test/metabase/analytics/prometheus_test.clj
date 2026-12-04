@@ -4,6 +4,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [iapetos.core :as prometheus-core]
    [iapetos.registry :as registry]
    [metabase.analytics.prometheus :as prometheus]
    [metabase.app-db.connection-pool-setup :as mdb.connection-pool-setup]
@@ -220,12 +221,33 @@
 (deftest email-collector-test
   (testing "Registry has email metrics registered"
     (mt/with-prometheus-system! [port _]
-      (is (= #{"metabase_email_messages_total" "metabase_email_messages_created" "metabase_email_message_errors_total" "metabase_email_message_errors_created"}
+      (is (= #{"metabase_email_messages_total" "metabase_email_message_errors_total"}
              (->> (metric-lines port)
                   (map #(str/split % #"\s+"))
                   (map first)
                   (filter #(str/starts-with? % "metabase_email_"))
                   set))))))
+
+(deftest no-created-series-test
+  (testing "the endpoint has no `_created` series, which the Prometheus client adds to each counter and histogram"
+    (mt/with-prometheus-system! [port system]
+      (let [registry (-> (:registry system)
+                         (prometheus-core/register
+                          (prometheus-core/counter :test/things-created {:description "A counter whose own name ends in created."})
+                          (prometheus-core/histogram :test/durations {:description "A histogram." :buckets [1 10]})))]
+        (prometheus-core/inc registry :test/things-created)
+        (prometheus-core/observe registry :test/durations 5)
+        (let [body  (:body (http/get (format "http://localhost:%s/metrics" port)))
+              names (into #{} (comp (remove #(str/starts-with? % "#"))
+                                    (map #(re-find #"^[_a-zA-Z0-9:]+" %)))
+                          (str/split-lines body))]
+          (testing "a counter and a histogram keep their other series"
+            (is (contains? names "test_things_created_total"))
+            (is (contains? names "test_durations_count"))
+            (is (contains? names "test_durations_bucket")))
+          (testing "no series and no family declaration ends in `_created`"
+            (is (= [] (filterv #(str/ends-with? % "_created") names)))
+            (is (= [] (vec (re-seq #"(?m)^# TYPE \S+_created .*$" body))))))))))
 
 (defn approx=
   "Check that `actual` is within `epsilon` of `expected`.

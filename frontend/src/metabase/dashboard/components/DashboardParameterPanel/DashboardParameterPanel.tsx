@@ -12,6 +12,7 @@ import { FullWidthContainer } from "metabase/styled-components/layout/FullWidthC
 import { isSmallScreen } from "metabase/utils/dom";
 import { DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID } from "metabase/visualizations/lib/save-dashboard-pdf";
 
+import { CollapsibleParametersRow } from "../CollapsibleParametersRow";
 import DashboardS from "../Dashboard/Dashboard.module.css";
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
 import { ParametersList } from "../Dashboard/components";
@@ -98,7 +99,15 @@ export function DashboardParameterPanel() {
           isFixedWidth={dashboard?.width === "fixed"}
           data-testid="fixed-width-filters"
         >
-          <ParametersList />
+          <CollapsibleParametersRow parameters={visibleParameters}>
+            {({ listRef, listClassName, hiddenParameterIds }) => (
+              <ParametersList
+                ref={listRef}
+                className={listClassName}
+                hiddenParameterIds={hiddenParameterIds}
+              />
+            )}
+          </CollapsibleParametersRow>
         </FixedWidthContainer>
       </FullWidthContainer>
     </span>

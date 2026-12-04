@@ -75,7 +75,7 @@ export type GetEntityPickerSyntheticLibraryItemFunction = {
 
 type LibraryPlugin = {
   isEnabled: boolean;
-  getDataStudioLibraryRoutes: (IsAdmin: ComponentType) => ReactNode;
+  getDataStudioLibraryRoutes: () => ReactNode;
   useGetLibraryCollection: (params?: { skip?: boolean }) => {
     data: undefined | LibraryCollection;
     isLoading: boolean;

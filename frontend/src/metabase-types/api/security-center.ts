@@ -120,4 +120,5 @@ export type HealthCheck = {
 
 export type ListHealthChecksResponse = {
   checks: HealthCheck[];
+  refreshing: boolean;
 };

@@ -40,7 +40,11 @@ import { isSmallScreen } from "metabase/utils/dom";
 import type { Collection, IconName } from "metabase-types/api";
 
 import { SidebarSection } from "../Sidebar";
-import { SidebarCollectionLink, SidebarLink } from "../SidebarItems";
+import {
+  SidebarCollectionLink,
+  SidebarCollectionRowActionContext,
+  SidebarLink,
+} from "../SidebarItems";
 import SidebarItemsS from "../SidebarItems/SidebarItems.module.css";
 import {
   trackAddDataModalOpened,
@@ -437,13 +441,6 @@ export function TabsNavbarView({
           onSelect={onItemSelect}
           TreeNode={SidebarCollectionLink}
           role="tree"
-          rightSection={(item) =>
-            typeof item.id === "number" && (
-              <PLUGIN_REMOTE_SYNC.ChangesBadge
-                target={{ type: "collection", id: item.id }}
-              />
-            )
-          }
         />
       </NavTabSection>
     ) : null;
@@ -489,37 +486,29 @@ export function TabsNavbarView({
     </Tooltip>
   );
 
+  const renderOtherUsersButton = (collection: Collection) =>
+    isOtherUsersButtonOnRow &&
+    showOtherUsersCollections &&
+    collection.personal_owner_id != null &&
+    collection.personal_owner_id === currentUserId
+      ? otherUsersCollectionsButton
+      : null;
+
   const collectionsList = (
     <>
       {newFolderButton}
-      <Tree
-        data={sharedCollections}
-        selectedId={collectionItem?.id}
-        onSelect={onItemSelect}
-        TreeNode={SidebarCollectionLink}
-        role="tree"
-        aria-label="collection-tree"
-        rightSection={(item) => {
-          // Unjustified type cast. FIXME
-          const collection = item as unknown as Collection;
-          const isOwnPersonalCollection =
-            collection.personal_owner_id != null &&
-            collection.personal_owner_id === currentUserId;
-          return (
-            <>
-              {typeof item.id === "number" && (
-                <PLUGIN_REMOTE_SYNC.ChangesBadge
-                  target={{ type: "collection", id: item.id }}
-                />
-              )}
-              {isOtherUsersButtonOnRow &&
-                showOtherUsersCollections &&
-                isOwnPersonalCollection &&
-                otherUsersCollectionsButton}
-            </>
-          );
-        }}
-      />
+      <SidebarCollectionRowActionContext.Provider
+        value={renderOtherUsersButton}
+      >
+        <Tree
+          data={sharedCollections}
+          selectedId={collectionItem?.id}
+          onSelect={onItemSelect}
+          TreeNode={SidebarCollectionLink}
+          role="tree"
+          aria-label="collection-tree"
+        />
+      </SidebarCollectionRowActionContext.Provider>
       {showOtherUsersCollections && !isOtherUsersButtonOnRow && (
         <SidebarLink
           icon="group"

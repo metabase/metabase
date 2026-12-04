@@ -8,7 +8,7 @@ import { ForwardRefLink } from "metabase/common/components/Link";
 import { Tree } from "metabase/common/components/tree";
 import { getUserIsAdmin } from "metabase/current-user";
 import { AreaTabGroupHeading } from "metabase/nav/components/AreaLayout";
-import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Button, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -193,13 +193,6 @@ export function SyncedContentList({
         TreeNode={SidebarCollectionLink}
         role="tree"
         aria-label={t`Synced collections`}
-        rightSection={(item) =>
-          typeof item.id === "number" && (
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "collection", id: item.id }}
-            />
-          )
-        }
       />
       {dataApps.map((app) => (
         <SidebarLink
@@ -266,13 +259,6 @@ export function OfficialDataLinks({
         TreeNode={SidebarCollectionLink}
         role="tree"
         aria-label={t`Metrics and tables`}
-        rightSection={(item) =>
-          typeof item.id === "number" && (
-            <PLUGIN_REMOTE_SYNC.ChangesBadge
-              target={{ type: "collection", id: item.id }}
-            />
-          )
-        }
       />
       {withSubheadings && (
         <AreaTabGroupHeading ps="1.125rem" pt="md">

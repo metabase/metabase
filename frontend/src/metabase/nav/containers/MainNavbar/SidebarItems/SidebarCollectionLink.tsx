@@ -1,16 +1,20 @@
 import cx from "classnames";
-import type { KeyboardEvent } from "react";
-import { forwardRef, useCallback, useEffect, useRef } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+import {
+  createContext,
+  forwardRef,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+} from "react";
 import { usePrevious } from "react-use";
 
 import { getCollectionIcon } from "metabase/common/collections/utils";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { CollectionDropTarget } from "metabase/common/components/dnd/CollectionDropTarget";
 import { TreeNode } from "metabase/common/components/tree/TreeNode";
-import type {
-  ITreeNodeItem,
-  TreeNodeProps,
-} from "metabase/common/components/tree/types";
+import type { TreeNodeProps } from "metabase/common/components/tree/types";
 import CS from "metabase/css/core/index.css";
 import { getIsTenantUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
@@ -34,6 +38,15 @@ type Props = DroppableProps &
 
 const TIME_BEFORE_EXPANDING_ON_HOVER = 600;
 
+/**
+ * PROTOTYPE: lets a nav tree put an action at the end of some collection rows
+ * (e.g. the other users' collections button on your own personal collection).
+ * The shared Tree no longer passes a right section through to its rows.
+ */
+export const SidebarCollectionRowActionContext = createContext<
+  ((collection: Collection) => ReactNode) | null
+>(null);
+
 const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
   function SidebarCollectionLink(
     {
@@ -46,7 +59,6 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
       isSelected,
       hasChildren,
       onToggleExpand,
-      rightSection,
     }: Props,
     ref,
   ) {
@@ -92,6 +104,7 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
     );
 
     const collectionIcon = getCollectionIcon(collection, { isTenantUser });
+    const renderRowAction = useContext(SidebarCollectionRowActionContext);
     // PROTOTYPE: plain folders show as open while expanded.
     const icon =
       isExpanded && collectionIcon.name === "folder"
@@ -104,8 +117,7 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
           <Icon {...icon} />
         </TreeNode.IconContainer>
         <SidebarItemName>{collection.name}</SidebarItemName>
-        {/* Unjustified type cast. FIXME */}
-        {rightSection?.(collection as unknown as ITreeNodeItem)}
+        {renderRowAction?.(collection)}
       </>
     );
 

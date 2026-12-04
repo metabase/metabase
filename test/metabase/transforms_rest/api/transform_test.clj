@@ -6,6 +6,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.metadata.jvm :as lib.metadata.jvm]
@@ -2593,6 +2594,21 @@
                                #(t2/update! (t2/table-name :model/Transform) {:table_dependencies nil}))]
                (is (= few many))))))))))
 
+(deftest delete-target-table-uses-write-connection-test
+  (mt/test-driver :h2
+    (mt/with-premium-features #{:transforms-basic}
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
+                                                                     :schema   "PUBLIC"
+                                                                     :name     "write_connection_drop_target"
+                                                                     :database (mt/id)}}]
+          (let [drop-connection-types (atom [])]
+            (with-redefs [driver/drop-transform-target! (fn [_driver _database _target]
+                                                          (swap! drop-connection-types conj
+                                                                 @#'driver.conn/*connection-type*))]
+              (mt/user-http-request :crowberto :delete 204 (format "transform/%d/table" transform-id)))
+            (is (= [:write-data] @drop-connection-types))))))))
+
 (deftest run-transform-in-worktree-test
   (when config/ee-available?
     (mt/test-driver :h2
@@ -2607,4 +2623,14 @@
                             (mt/user-http-request :crowberto :get 200 (format "transform/%d" transform-id) opts))))
                   (testing "run in worktree is refused and starts nothing"
                     (mt/user-http-request :crowberto :post 403 (format "transform/%d/run" transform-id) opts)
-                    (is (not (t2/exists? :model/TransformRun :transform_id transform-id)))))))))))))
+                    (is (not (t2/exists? :model/TransformRun :transform_id transform-id))))))
+              (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
+                                                                           :schema   "PUBLIC"
+                                                                           :name     "worktree_drop_target"
+                                                                           :database (mt/id)}}]
+                (testing "target table delete in worktree is refused and drops nothing"
+                  (let [drops (atom [])]
+                    (with-redefs [driver/drop-transform-target! (fn [_driver _database target] (swap! drops conj target))]
+                      (mt/user-http-request :crowberto :delete 400 (format "transform/%d/table" transform-id)
+                                            (worktree.tu/worktree-request-options worktree-id)))
+                    (is (empty? @drops))))))))))))

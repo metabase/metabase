@@ -332,7 +332,12 @@
             (testing "a conversation someone else started"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered someone)))))
           (testing "no conversation does none of them"
-            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil)))))))))
+            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil))))
+          (testing "the dashboard card runner is offered only where run_query is"
+            (is (= [true false false false]
+                   (for [conversation-id [own thread someone nil]]
+                     (contains? (:tools (init-agent-as-admin conversation-id [] (internal-metabot) :internal))
+                                "run_dashboard_card"))))))))))
 
 (deftest run-query-not-offered-to-embedded-metabot-test
   ;; The request names the profile, so an embedded Metabot can ask for one that offers run_query.
@@ -567,9 +572,11 @@
                 "one call, not the profile's 20 iterations")
             (is (= :terminal-error (:finish-reason (last parts))))
             (is (some #(and (= :text (:type %))
+                            (= :agent-loop (:origin %))
                             (str/includes? (:text %) "do not have permission"))
                       parts)
-                "the refusal is emitted as assistant text — a tool result is not rendered to the user")
+                (str "the refusal is emitted as assistant text that the agent loop wrote — a tool result is not "
+                     "rendered to the user"))
             (is (some #(= :data (:type %)) parts)
                 "state data part still closes the turn")))
         (testing (str ":internal has the notebook builder, so the agent is told to build the question "
@@ -1185,6 +1192,8 @@
             (is (=? {:tool_choice "none" :tools seq} last-request))
             (is (=? {:role :user :content #(str/includes? % "step limit")} (last (:input last-request))))
             (is (= reply (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))
+            (is (not-any? #(contains? % :origin) (filter #(= :text (:type %)) parts))
+                "the reply from the LLM has no `:origin`")
             (is (=? [{:type :text}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
@@ -1232,7 +1241,7 @@
           (let [{:keys [parts requests]} (mt/with-log-level [metabase.metabot.agent.core :fatal]
                                            (step-limit-turn! :document-generate-content last-response))]
             (is (= 3 (count requests)))
-            (is (=? [{:type :text :text step-limit-text}
+            (is (=? [{:type :text :text step-limit-text :origin :agent-loop}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))
@@ -1245,7 +1254,7 @@
                                                          #(mut/mock-llm-response [{:type :text :text "Unexpected"}])
                                                          :request-canceled-chan canceled)]
           (is (= 2 (count requests)))
-          (is (=? {:type :text :text step-limit-text}
+          (is (=? {:type :text :text step-limit-text :origin :agent-loop}
                   (last (filter #(= :text (:type %)) parts)))))))))
 
 (deftest step-limit-reply-usage-test
@@ -2737,6 +2746,19 @@
                                       "tag"                  "agent"
                                       "session_id"           "00000000-0000-0000-0000-000000000001"}}]
                           token-events)))))))))))
+
+(deftest turn-memory-holds-the-assistant-message-id-test
+  (testing "memory holds the pk of the turn's assistant message, for the query runs of its tools (BOT-2381)"
+    (is (= 42
+           (-> (#'agent/init-agent {:profile-id :internal, :tracking-opts {:message-id 42}})
+               :memory-atom
+               deref
+               :message-id))))
+  (testing "a turn with no assistant message holds none"
+    (is (nil? (-> (#'agent/init-agent {:profile-id :internal})
+                  :memory-atom
+                  deref
+                  :message-id)))))
 
 (deftest chart-configs-loaded-into-charts-test
   (let [query (lib/native-query (mt/metadata-provider) "select 1")
