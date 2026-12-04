@@ -227,3 +227,31 @@
   (testing "tests and the app-db module are not checked"
     (is (empty? (foreign-write-findings '(t2/insert! :model/Card card) 'metabase.dashboards.foo-test "test/metabase/dashboards/foo_test.clj")))
     (is (empty? (foreign-write-findings '(t2/insert! :model/Card card) 'metabase.app-db.custom-migrations)))))
+
+(defn- public-defn-findings [form ns-sym & [filename]]
+  (binding [clj-kondo.impl.utils/*ctx* {:config     {:linters {:metabase/db-public-fn-uses-mu-defn {:level :warning}}}
+                                        :ignores    (atom nil)
+                                        :findings   (atom [])
+                                        :namespaces (atom {})}]
+    (toucan.db-ns/lint-public-defn! {:node     (hooks/parse-string (pr-str form))
+                                     :ns       ns-sym
+                                     :filename (or filename "src/metabase/foo/db.clj")
+                                     :config   {:metabase/modules nil}})
+    @(:findings clj-kondo.impl.utils/*ctx*)))
+
+(deftest ^:parallel db-public-fn-uses-mu-defn-test
+  (testing "a public defn in a module db namespace is flagged"
+    (is (=? [{:type :metabase/db-public-fn-uses-mu-defn}]
+            (public-defn-findings '(defn card [id] id) 'metabase.queries.db)))
+    (is (=? [{:type :metabase/db-public-fn-uses-mu-defn}]
+            (public-defn-findings '(clojure.core/defn card [id] id) 'metabase-enterprise.sandbox.db)))
+    (is (=? [{:type :metabase/db-public-fn-uses-mu-defn}]
+            (public-defn-findings '(defn table [id] id) 'metabase.driver.bigquery-cloud-sdk.db))))
+  (testing "defn- and macros linted as defn are not flagged"
+    (is (empty? (public-defn-findings '(defn- card [id] id) 'metabase.queries.db)))
+    (is (empty? (public-defn-findings '(deftool card [id] id) 'metabase.queries.db))))
+  (testing "namespaces that are not a module's db namespace are not checked"
+    (is (empty? (public-defn-findings '(defn card [id] id) 'metabase.queries.models.card)))
+    (is (empty? (public-defn-findings '(defn card [id] id) 'metabase.queries.models.db))))
+  (testing "files in a test source tree are exempt"
+    (is (empty? (public-defn-findings '(defn card [id] id) 'metabase.queries.db "test/metabase/queries/db.clj")))))

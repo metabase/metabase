@@ -293,3 +293,18 @@
              (not (re-find #"^metabase\.app-db\." (str ns))))
     (lint-foreign-model-write! (modules/config input) ns node))
   input)
+
+(defn lint-public-defn!
+  "Register a `:metabase/db-public-fn-uses-mu-defn` finding for a public `defn` in a `<module>.db` namespace. Public
+  functions there use `mu/defn`, so their arguments have schemas to check."
+  [{:keys [node ns filename] :as input}]
+  (let [[head fn-name] (:children node)]
+    ;; `defn-` shares this hook, and macros linted as `defn` (`deftool`, `defjob`) are named differently.
+    (when (and ns
+               (= "defn" (name (:value head)))
+               (db-namespace? (modules/config input) ns)
+               (not (test-file? filename)))
+      (hooks/reg-finding!
+       (assoc (meta fn-name)
+              :message "Public functions in a <module>.db namespace must use mu/defn; use defn- for a private one"
+              :type :metabase/db-public-fn-uses-mu-defn)))))
