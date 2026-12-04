@@ -133,7 +133,7 @@
     (first attr-value)
     attr-value))
 
-(defn- check-single-value!
+(defn- check-single-value
   "Throw unless `attr-value` is a single value. A list or map value is not coerced and normalizes to `[nil]`, which
   would leave nothing to filter on."
   [attr-value error-data]
@@ -158,7 +158,7 @@
     (when (not attr-value)
       (throw (ex-info (tru "Query requires user attribute `{0}`" (name attr-name))
                       (assoc error-data :type qp.error-type/missing-required-parameter))))
-    (check-single-value! attr-value error-data)
+    (check-single-value attr-value error-data)
     (let [param-value (attr-value->param-value field-base-type attr-value)]
       (when (nil? param-value)
         ;; Without this a nil `param-value` propagates as `[nil]`, which
@@ -275,16 +275,35 @@
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
+(defn- with-sandbox-ids
+  "Add the ids of `sandbox` to the error log line of `e`, so an admin can find the sandbox to fix: the sandbox query
+  has no card or dashboard of its own. Return `e` unchanged if it has no ex-data."
+  [^Throwable e sandbox]
+  (let [ids (m/assoc-some {}
+                          :sandbox-id       (:id sandbox)
+                          :sandbox-table-id (:table_id sandbox))]
+    (if-not (and (ex-data e) (seq ids))
+      e
+      (doto ^Throwable (ex-info (ex-message e)
+                                (-> (ex-data e)
+                                    (merge ids)
+                                    (update :log/keys (fnil into #{}) (keys ids)))
+                                (ex-cause e))
+        (.setStackTrace (.getStackTrace e))))))
+
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (-> ((if card-id
-         card-sandbox->query
-         table-sandbox->query) metadata-providerable sandbox)
-      (ensure-native-queries-have-metadata card-id)
-      (assoc-in [:middleware :disable-remaps?] true)
-      preprocess-query))
+  (try
+    (-> ((if card-id
+           card-sandbox->query
+           table-sandbox->query) metadata-providerable sandbox)
+        (ensure-native-queries-have-metadata card-id)
+        (assoc-in [:middleware :disable-remaps?] true)
+        preprocess-query)
+    (catch Throwable e
+      (throw (with-sandbox-ids e sandbox)))))
 
 (defn- project-only-columns-from-original-table
   "A sandbox query is only allowed to return columns returned by the original table. If the sandbox query returns

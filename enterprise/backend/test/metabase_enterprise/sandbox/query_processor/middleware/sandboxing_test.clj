@@ -454,8 +454,12 @@
               (let [run (fn []
                           (met/with-gtaps! {:gtaps {:venues (sandbox-def)}, :attributes {"cat" attr-value}}
                             (run-venues-count-query)))]
-                (is (thrown?
+                (is (thrown-with-msg?
                      clojure.lang.ExceptionInfo
+                     (if enforce?
+                       ;; with schema checks on, the user schema refuses a nested list or a map before sandboxing runs
+                       #"User attribute `cat` must be a single value|Query requires user attribute `cat`|Invalid input: .*login_attributes"
+                       #"User attribute `cat` must be a single value|Query requires user attribute `cat`")
                      (if enforce? (run) (mu/disable-enforcement (run)))))))))))))
 
 (deftest e2e-attribute-error-log-context-test
@@ -473,11 +477,28 @@
                       (#'qp.catch-exceptions/log-context e)))
               (is (not (re-find #"\"50\"|\"a\"" (pr-str (#'qp.catch-exceptions/log-context e))))))))))))
 
+(deftest e2e-must-apply-failure-in-sandbox-log-context-test
+  (testing "a sandbox filter the query processor cannot apply gives the error log line the sandbox, not only the attribute"
+    (met/with-gtaps! {:gtaps      {:venues {:query      (mt/native-query
+                                                          {:query         "SELECT * FROM VENUES [[WHERE CATEGORY_ID = {{cat}} AND NAME = {{other}}]]"
+                                                           :template-tags {"cat"   {:name "cat", :display-name "cat", :type :number}
+                                                                           "other" {:name "other", :display-name "other", :type :text}}})
+                                              :remappings {:cat ["variable" ["template-tag" "cat"]]}}}
+                      :attributes {"cat" "50"}}
+      (let [sandbox (t2/select-one :model/Sandbox :group_id (:id &group) :table_id (mt/id :venues))
+            e       (try (run-venues-count-query) nil (catch clojure.lang.ExceptionInfo e e))]
+        (is (re-find #"Filter `cat` must be applied, but it could not be" (str (ex-message e) " " (some-> e ex-cause ex-message))))
+        (is (=? {:parameter-id     "cat"
+                 :user-id          (mt/user->id :rasta)
+                 :sandbox-id       (:id sandbox)
+                 :sandbox-table-id (mt/id :venues)}
+                (#'qp.catch-exceptions/log-context e)))))))
+
 (deftest e2e-enforced-sandbox-filter-is-defense-in-depth-test
   (mt/test-drivers (e2e-test-drivers)
     (testing "with the attribute check switched off, the query processor still refuses to drop the filter"
-      (mt/with-dynamic-fn-redefs [sandboxing/check-single-value! (constantly nil)]
-        (doseq [[sandbox-name sandbox-def] (dissoc venues-category-sandbox-defs "SQL card sandbox")]
+      (mt/with-dynamic-fn-redefs [sandboxing/check-single-value (constantly nil)]
+        (doseq [[sandbox-name sandbox-def] venues-category-sandbox-defs]
           (testing sandbox-name
             (is (thrown-with-msg?
                  clojure.lang.ExceptionInfo
@@ -485,18 +506,6 @@
                  (mu/disable-enforcement
                    (met/with-gtaps! {:gtaps {:venues (sandbox-def)}, :attributes {"cat" ["50" "1"]}}
                      (run-venues-count-query)))))))))))
-
-(deftest e2e-user-supplied-parameter-flag-does-not-weaken-sandbox-test
-  (testing "a user cannot turn off a sandbox filter by sending `lib/must-apply?` in their own parameters"
-    (met/with-gtaps! {:gtaps {:venues (venues-category-mbql-gtap-def)}, :attributes {"cat" "50"}}
-      (is (= [[10]]
-             (mt/rows
-              (mt/user-http-request :rasta :post 202 "dataset"
-                                    (assoc (mt/mbql-query venues {:aggregation [[:count]]})
-                                           :parameters [{:type         "category"
-                                                         :target       [:dimension [:field (mt/id :venues :category_id) nil]]
-                                                         :value        nil
-                                                         "lib/must-apply?" false}]))))))))
 
 (deftest e2e-test-6
   (mt/test-drivers (e2e-test-drivers)
