@@ -1,8 +1,20 @@
+import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import type { RowValue, Table } from "metabase-types/api";
-import { createMockColumn } from "metabase-types/api/mocks";
-import { createOrdersTable } from "metabase-types/api/mocks/presets";
+import { createMockColumn, createMockSegment } from "metabase-types/api/mocks";
+import {
+  ORDERS,
+  ORDERS_ID,
+  createOrdersTable,
+  createPeopleTable,
+  createProductsTable,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import { computeAnalysisSettings } from "./analyses/config";
 import { getAnalysisState } from "./analysis-state";
@@ -16,6 +28,43 @@ export const ORDERS_EVENT_TABLE = createOrdersTable({
     "columns.timestamp": "CREATED_AT",
     "columns.person": "USER_ID",
   },
+});
+
+/** A segment of the sample database's Orders table. */
+export const DISCOUNTED_ORDERS_SEGMENT = createMockSegment({
+  id: 1,
+  table_id: ORDERS_ID,
+  name: "Discounted",
+  description: "Orders with a discount",
+  definition: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        filters: [
+          {
+            type: "operator",
+            operator: "not-null",
+            args: [{ type: "column", fieldId: ORDERS.DISCOUNT }],
+          },
+        ],
+      },
+    ],
+  }),
+});
+
+/** The sample database, with `DISCOUNTED_ORDERS_SEGMENT` on its Orders table. */
+export const SEGMENTS_PROVIDER = createMetadataProvider({
+  metadata: createMockMetadata({
+    databases: [
+      createSampleDatabase({
+        tables: [
+          createOrdersTable({ segments: [DISCOUNTED_ORDERS_SEGMENT] }),
+          createPeopleTable(),
+          createProductsTable(),
+        ],
+      }),
+    ],
+  }),
 });
 
 /** The unique key of the column `query` returns with this name. */
