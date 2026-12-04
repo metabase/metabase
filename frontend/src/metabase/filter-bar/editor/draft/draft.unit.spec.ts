@@ -1,9 +1,10 @@
-import { type AnyExtension, Editor } from "@tiptap/core";
+import { Editor } from "@tiptap/core";
 
 import type { Token } from "../../model";
 import {
   AND,
   OR,
+  createTestExtensions,
   findDraft,
   getCaretDraft,
   getStages,
@@ -13,17 +14,14 @@ import {
 } from "../../test-utils";
 import type { FilterColumn, FilterOperator } from "../../types";
 import { tokensToContent } from "../document";
-import { createEditorExtensions } from "../extensions";
 
 import {
-  columnDraftContent,
   editClickedPart,
-  insertDraft,
+  insertDraftWithColumn,
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { createDraftPlaceholders } from "./plugins/placeholders";
-import { findPartStep, getInputs, readDraft, readValues } from "./read";
+import { findPartStep, getInputs, readDraft } from "./read";
 import type { ColumnPart, OperatorPart } from "./types";
 
 const A = pill("A");
@@ -52,15 +50,11 @@ const toOperatorPart = (operator: FilterOperator): OperatorPart => ({
 
 type SetupOpts = {
   stages: Token<string>[][];
-  extensions?: AnyExtension[];
 };
 
-const setup = ({ stages, extensions = [] }: SetupOpts) => {
+const setup = ({ stages }: SetupOpts) => {
   const editor = new Editor({
-    extensions: [
-      ...createEditorExtensions({ caretClassName: "caret" }),
-      ...extensions,
-    ],
+    extensions: createTestExtensions(),
     content: tokensToContent(stages),
   });
   return { editor };
@@ -77,12 +71,8 @@ const createWithDraft = (
   return { editor };
 };
 
-const setupPillDraft = (
-  operator: FilterOperator,
-  values: unknown[],
-  extensions: AnyExtension[] = [],
-) => {
-  const { editor } = setup({ stages: [[A]], extensions });
+const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
+  const { editor } = setup({ stages: [[A]] });
   const operatorPart = toOperatorPart(operator);
   insertPillDraft(
     editor,
@@ -93,7 +83,7 @@ const setupPillDraft = (
   );
   const read = () => {
     const draft = getCaretDraft(editor);
-    return { ...readDraft(draft), values: readValues(draft) };
+    return readDraft(draft);
   };
   const inputs = () => getInputs(getCaretDraft(editor));
   return { editor, operatorPart, read, inputs };
@@ -221,12 +211,7 @@ describe("draft", () => {
 
     it("matches the operator step once the draft has a column", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       type(editor, "is");
       expect(findPartStep(editor.state.selection.$from)).toMatchObject({
         range: { from: 1, to: 8 },
@@ -236,12 +221,7 @@ describe("draft", () => {
 
     it("does not match once the draft has an operator", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       placeDraftInput(
         editor,
         getCaretDraft(editor),
@@ -265,36 +245,21 @@ describe("draft", () => {
   describe("column part", () => {
     it("replaces the draft text with the column, the caret after it", () => {
       const { editor } = createWithDraft([A], 1, "st");
-      insertDraft(
-        editor,
-        { from: 1, to: 7 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 7 }, COLUMN_PART);
       expect(findDraft(editor)).toEqual({ pos: 1, text: "" });
       expect(editor.state.selection.from).toBe(4);
     });
 
     it("keeps and / or as text after the column", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       type(editor, "or ");
       expect(findDraft(editor)?.text).toBe("or ");
     });
 
     it("removes the column on Backspace right after it", () => {
       const { editor } = setup({ stages: [[A]] });
-      insertDraft(
-        editor,
-        { from: 1, to: 1 },
-        columnDraftContent(COLUMN_PART),
-        0,
-      );
+      insertDraftWithColumn(editor, { from: 1, to: 1 }, COLUMN_PART);
       press(editor, "Backspace");
       expect(findDraft(editor)).toBeNull();
     });
@@ -448,12 +413,6 @@ describe("draft", () => {
       expect(read()).toMatchObject({ texts: ["20", "100"] });
     });
 
-    it("leaves Tab at the last input with no next part to others", () => {
-      const { editor, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
-      editor.commands.setTextSelection(inputs()[1].to);
-      expect(press(editor, "Tab")).toBe(false);
-    });
-
     it("adds no value node to a list with no values", () => {
       const { read } = setupPillDraft(LIST, []);
       expect(read()).toMatchObject({ step: "value", valuesPart: null });
@@ -470,11 +429,7 @@ describe("draft", () => {
       { name: "the edited column", keys: 2, expected: ["C"] },
       { name: "the edited operator", keys: 1, expected: ["is"] },
     ])("shows the label of $name", ({ keys, expected }) => {
-      const { editor } = setupPillDraft(
-        LIST,
-        ["a"],
-        [createDraftPlaceholders()],
-      );
+      const { editor } = setupPillDraft(LIST, ["a"]);
       Array.from({ length: keys }).forEach(() => press(editor, "ArrowLeft"));
       expect(getPlaceholders(editor)).toEqual(expected);
     });
@@ -486,9 +441,7 @@ describe("draft", () => {
     ])(
       "shows $expected for $operator.operator with $values",
       ({ operator, values, expected }) => {
-        const { editor } = setupPillDraft(operator, values, [
-          createDraftPlaceholders(),
-        ]);
+        const { editor } = setupPillDraft(operator, values);
         expect(getPlaceholders(editor)).toEqual(expected);
       },
     );

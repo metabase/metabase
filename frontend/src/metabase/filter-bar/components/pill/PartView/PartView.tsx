@@ -1,14 +1,14 @@
 import { match } from "ts-pattern";
 
-import type { DraftPart } from "../../editor";
-import type { FilterParts } from "../../types";
-import { useFilterBarContext } from "../FilterBar/FilterBarContext";
-import { OperatorPart } from "../OperatorPart/OperatorPart";
-import S from "../PillNodeView/PillNodeView.module.css";
+import type { DraftPart } from "../../../editor";
+import type { FilterParts } from "../../../types";
+import { useFilterBarContext } from "../../FilterBar/FilterBarContext";
+import PartsS from "../PartsCommon.module.css";
 import { PillPart } from "../PillPart/PillPart";
-import { PillRange } from "../PillRange/PillRange";
 
+import { OperatorPart } from "./OperatorPart";
 import { PillValues } from "./PillValues";
+import { RangeParts } from "./RangeParts";
 
 type PartViewProps = {
   part: DraftPart;
@@ -31,12 +31,14 @@ export const PartView = ({ part, isEditing = false }: PartViewProps) => {
       const format = (values: FilterParts) => formatValues(targetStage, values);
       return match(parts.operator.valueKind)
         .with("none", () => null)
-        .with("range", () => <PillRange parts={parts} formatValues={format} />)
+        .with("range", () => <RangeParts parts={parts} formatValues={format} />)
         .otherwise((valueKind) =>
           isEditing ? (
             <PillPart variant="value" part="value" isTruncated={false}>
               {format(parts)}
-              {valueKind === "multi" && <span className={S.comma}>{", "}</span>}
+              {valueKind === "multi" && (
+                <span className={PartsS.comma}>{", "}</span>
+              )}
             </PillPart>
           ) : (
             <PillValues parts={parts} formatValues={format} />

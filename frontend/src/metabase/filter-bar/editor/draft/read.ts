@@ -8,6 +8,7 @@ import { match } from "ts-pattern";
 
 import { getDraftPart } from "../nodes/nodes";
 import {
+  type DraftNode,
   isColumnNode,
   isDraftInputNode,
   isDraftNode,
@@ -15,14 +16,7 @@ import {
   isValueNode,
 } from "../nodes/types";
 
-import type {
-  Draft,
-  DraftPart,
-  DraftParts,
-  DraftState,
-  DraftStep,
-  OperatorPart,
-} from "./types";
+import type { DraftPart, DraftPos, DraftState, DraftStep } from "./types";
 
 const asColumnPart = (part: DraftPart | null) =>
   part?.type === "column" ? part : null;
@@ -33,41 +27,30 @@ const asOperatorPart = (part: DraftPart | null) =>
 const asValuesPart = (part: DraftPart | null) =>
   part?.type === "values" ? part : null;
 
-export const findValueKind = (operator: OperatorPart | null) =>
-  operator?.operator.valueKind ?? null;
-
-export const findDraftAt = ($pos: ResolvedPos): Draft | undefined => {
+export const findDraftAt = ($pos: ResolvedPos): DraftPos | undefined => {
   const found = findParentNodeClosestToPos($pos, isDraftNode);
   return found && isDraftNode(found.node)
     ? { node: found.node, pos: found.pos }
     : undefined;
 };
 
-export const findDrafts = (doc: PmNode): Draft[] =>
-  findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
-    isDraftNode(node) ? [{ node, pos }] : [],
-  );
-
 export const findDraftStartingAt = (doc: PmNode, pos: number) => {
   const node = doc.nodeAt(pos);
   return isDraftNode(node) ? { node, pos } : null;
 };
 
-export const getInputs = (draft: Draft) =>
+export const getInputs = (draft: DraftPos) =>
   findChildren(draft.node, isDraftInputNode).map(({ node, pos }) => {
     const from = draft.pos + 2 + pos;
     return { node, from, to: from + node.content.size };
   });
 
-export const getInputRange = (draft: Draft) => {
+export const getInputRange = (draft: DraftPos) => {
   const [input] = getInputs(draft);
   return input ?? { from: draft.pos + 1, to: draft.pos + 1 };
 };
 
-export const hasParts = (draft: PmNode) => draft.childCount > 1;
-
-export const isEmptyDraft = (draft: PmNode) =>
-  !hasParts(draft) && draft.textContent === "";
+export const hasParts = (draft: DraftNode) => draft.childCount > 1;
 
 const getStep = (before: readonly PmNode[]): DraftStep => {
   if (before.some(isOperatorNode)) {
@@ -87,10 +70,8 @@ const readPart = (
   return isEdited ? edited : null;
 };
 
-export const readDraft = (draft: Draft): DraftState => {
-  const children = Array.from({ length: draft.node.childCount }, (_, index) =>
-    draft.node.child(index),
-  );
+export const readDraft = (draft: DraftPos): DraftState => {
+  const { children } = draft.node;
   const inputIndex = children.findIndex(isDraftInputNode);
   const input = children[inputIndex];
   const step = getStep(inputIndex >= 0 ? children.slice(0, inputIndex) : []);
@@ -98,7 +79,7 @@ export const readDraft = (draft: Draft): DraftState => {
   const column = children.find(isColumnNode);
   const operator = children.find(isOperatorNode);
   const values = children.find(isValueNode);
-  return {
+  const fields = {
     step,
     edited,
     column: asColumnPart(readPart(column, step === "column", edited)),
@@ -107,39 +88,29 @@ export const readDraft = (draft: Draft): DraftState => {
     texts: children.filter(isDraftInputNode).map((node) => node.textContent),
     text: draft.node.textContent,
   };
+  return {
+    ...fields,
+    values: fields.valuesPart
+      ? fields.valuesPart.parts.values
+      : getFieldValues(fields),
+  };
 };
 
-export const getValueKind = (draft: Draft) =>
-  findValueKind(readDraft(draft).operator);
-
-const getFieldValues = (info: DraftState) => {
+const getFieldValues = (
+  info: Pick<DraftState, "texts" | "operator" | "step">,
+) => {
   const texts = info.texts.map((text) => text.trim());
   const isEmpty = texts.every((text) => text === "");
   if (info.step !== "value" || isEmpty) {
     return [];
   }
-  return match(findValueKind(info.operator))
+  return match(info.operator?.operator.valueKind)
     .with("single", () => texts.slice(0, 1))
     .with("range", () => texts.slice(0, 2))
     .otherwise(() => []);
 };
 
-const getValues = (info: DraftState): readonly unknown[] =>
-  info.valuesPart ? info.valuesPart.parts.values : getFieldValues(info);
-
-export const readValues = (draft: Draft) => getValues(readDraft(draft));
-
-export const readParts = (draft: Draft): DraftParts => {
-  const info = readDraft(draft);
-  return {
-    column: info.column,
-    operator: info.operator,
-    values: getValues(info),
-    valuesPart: info.valuesPart,
-  };
-};
-
-export const getDraftRange = (draft: Draft) => ({
+export const getDraftRange = (draft: DraftPos) => ({
   from: draft.pos,
   to: draft.pos + draft.node.nodeSize,
 });

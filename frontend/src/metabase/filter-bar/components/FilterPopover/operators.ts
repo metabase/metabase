@@ -1,7 +1,8 @@
 import type { DraftPick } from "../../editor";
 import type { FilterOperator, FilterOperatorGroup } from "../../types";
-import { findExact, isMatch } from "../SuggestionList/search";
-import type { SuggestionGroup } from "../SuggestionList/utils";
+
+import { findExact, isMatch } from "./SuggestionList/search";
+import type { SuggestionGroup } from "./SuggestionList/utils";
 
 const hasSymbolKey = (operator: FilterOperator) =>
   /^[^a-z]+$/i.test(operator.operator);
@@ -19,25 +20,26 @@ export const findOperators = (
     getSearchTerms(operator).some((term) => isMatch(term, query)),
   );
 
-export const getOperatorSuggestions = <F>(
-  groups: readonly FilterOperatorGroup[],
+const toOperatorGroup = <F>(
+  group: readonly FilterOperator[],
   query: string,
-): SuggestionGroup<DraftPick<F>>[] =>
-  groups
-    .map((group) => findOperators(group, query))
-    .filter((group) => group.length > 0)
-    .map((group) => ({
-      key: `operators:${group[0].operator}`,
-      rows: group.map((operator) => ({
-        type: "item",
-        key: `operator:${operator.operator}`,
-        label: operator.displayName,
-        hint: hasSymbolKey(operator) ? operator.operator : undefined,
-        value: { type: "operator", operator },
-      })),
-    }));
+): SuggestionGroup<DraftPick<F>> | null => {
+  const operators = findOperators(group, query);
+  return operators.length > 0
+    ? {
+        key: `operators:${operators[0].operator}`,
+        rows: operators.map((operator) => ({
+          type: "item",
+          key: `operator:${operator.operator}`,
+          label: operator.displayName,
+          hint: hasSymbolKey(operator) ? operator.operator : undefined,
+          value: { type: "operator", operator },
+        })),
+      }
+    : null;
+};
 
-export const findExactOperator = (
+const findExactOperator = (
   operators: readonly FilterOperator[],
   query: string,
 ) => {
@@ -48,4 +50,18 @@ export const findExactOperator = (
   return (
     byKey ?? findExact(operators, (operator) => operator.displayName, query)
   );
+};
+
+export const getOperatorSuggestions = <F>(
+  groups: readonly FilterOperatorGroup[],
+  query: string,
+) => {
+  const exact = findExactOperator(groups.flat(), query);
+  return {
+    step: "operator" as const,
+    groups: groups
+      .map((group) => toOperatorGroup<F>(group, query))
+      .filter((group) => group !== null),
+    exact: exact ? { type: "operator" as const, operator: exact } : null,
+  };
 };

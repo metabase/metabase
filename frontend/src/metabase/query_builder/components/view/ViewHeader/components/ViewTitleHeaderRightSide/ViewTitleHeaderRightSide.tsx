@@ -4,7 +4,6 @@ import { useCallback } from "react";
 import { t } from "ttag";
 
 import { getUserCanWriteToCollections } from "metabase/current-user";
-import { getIsWebApp } from "metabase/embedding/selectors";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { RunButtonWithTooltip } from "metabase/querying/components/QueryVisualization/RunButtonWithTooltip";
 import { MODAL_TYPES } from "metabase/querying/constants";
@@ -22,6 +21,7 @@ import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
+import { useIsQueryFilterBarEnabled } from "../../use-is-query-filter-bar-enabled";
 import { canExploreResults } from "../../utils";
 import { ExploreResultsLink } from "../ExploreResultsLink";
 import { FilterBarButton } from "../FilterBarButton";
@@ -104,7 +104,7 @@ export function ViewTitleHeaderRightSide({
 }: ViewTitleHeaderRightSideProps): React.JSX.Element {
   const isShowingNotebook = queryBuilderMode === "notebook";
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
-  const isWebApp = useSelector(getIsWebApp);
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
 
   const hasExploreResultsLink =
     canExploreResults(question) &&
@@ -174,7 +174,7 @@ export function ViewTitleHeaderRightSide({
         isObjectDetail,
         isActionListVisible,
       }) &&
-        (isWebApp ? (
+        (isFilterBarEnabled ? (
           <FilterBarButton
             question={question}
             isExpanded={areFiltersExpanded}

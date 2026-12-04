@@ -194,7 +194,9 @@ describe("QueryFilterBar", () => {
     });
     const { onChange } = await setup({ query });
     act(() => {
-      getTiptapEditor()?.commands.focus("end");
+      const editor = getTiptapEditor();
+      editor?.view.focus();
+      editor?.commands.setTextSelection(editor.state.doc.content.size);
     });
 
     await typeText("and");

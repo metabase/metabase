@@ -1,33 +1,27 @@
-import { type Editor, Extension, InputRule, type Range } from "@tiptap/core";
+import { type Editor, Extension, InputRule, findChildren } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 
 import { PAREN_TEXT } from "../../../model";
 import { insertBoolOp } from "../../commands";
-import { getStageAt } from "../../document";
 import { getEditedPill, pillContent } from "../../nodes/nodes";
-import { draftContent, insertDraft } from "../layout";
-import {
-  findDraftAt,
-  findDrafts,
-  getDraftRange,
-  hasParts,
-  isEmptyDraft,
-} from "../read";
+import { type DraftNode, isDraftNode } from "../../nodes/types";
+import { insertDraftWithText } from "../layout";
+import { findDraftAt, getDraftRange, hasParts } from "../read";
+import type { DraftPos } from "../types";
 
-export const removeDraft = (
-  transaction: Transaction,
-  draft: PmNode,
-  range: Range,
-) => {
-  const pill = getEditedPill(draft);
-  return pill
-    ? transaction.replaceWith(
-        range.from,
-        range.to,
-        transaction.doc.type.schema.nodeFromJSON(pillContent(pill)),
-      )
-    : transaction.delete(range.from, range.to);
+/** Restores the previous pill for draft, or if empty, removes draft node altogether */
+export const abandonDraft = (transaction: Transaction, draft: DraftPos) => {
+  const range = getDraftRange(draft);
+  const pill = getEditedPill(draft.node);
+  if (!pill || isEmptyDraft(draft.node)) {
+    return transaction.delete(range.from, range.to);
+  }
+  return transaction.replaceWith(
+    range.from,
+    range.to,
+    transaction.doc.type.schema.nodeFromJSON(pillContent(pill)),
+  );
 };
 
 const createBoolOpRule = () =>
@@ -54,33 +48,31 @@ const createTyping = (editor: Editor) =>
         if (isParen) {
           return false;
         }
-        if (text.trim() === "") {
-          return true;
+        if (text.trim() !== "") {
+          insertDraftWithText(editor, { from, to }, text);
         }
-        return insertDraft(
-          editor,
-          { from, to },
-          draftContent(text),
-          getStageAt(editor.state.doc, from),
-        );
+        return true;
       },
     },
   });
 
-const removeLeftDrafts = (transaction: Transaction) => {
+const isEmptyDraft = (draft: DraftNode) =>
+  !hasParts(draft) && draft.textContent === "";
+
+const getAllDrafts = (doc: PmNode): DraftPos[] =>
+  findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
+    isDraftNode(node) ? [{ node, pos }] : [],
+  );
+
+const removeLeftoverDrafts = (transaction: Transaction) => {
   const caretDraft = findDraftAt(transaction.selection.$from);
-  const drafts = findDrafts(transaction.doc).filter(
-    ({ node, pos }) => pos !== caretDraft?.pos || isEmptyDraft(node),
+  const drafts = getAllDrafts(transaction.doc).filter(
+    ({ node }) => node !== caretDraft?.node || isEmptyDraft(node),
   );
   drafts.reverse().forEach((draft) => {
-    const range = getDraftRange(draft);
-    if (isEmptyDraft(draft.node)) {
-      transaction.delete(range.from, range.to);
-    } else {
-      removeDraft(transaction, draft.node, range);
-    }
+    abandonDraft(transaction, draft);
   });
-  return drafts.length > 0 ? transaction : null;
+  return transaction;
 };
 
 /**
@@ -100,7 +92,7 @@ export const createDraftLifecycle = () =>
             const isChanged = transactions.some(
               ({ docChanged, selectionSet }) => docChanged || selectionSet,
             );
-            return isChanged ? removeLeftDrafts(state.tr) : null;
+            return isChanged ? removeLeftoverDrafts(state.tr) : null;
           },
         }),
       ];

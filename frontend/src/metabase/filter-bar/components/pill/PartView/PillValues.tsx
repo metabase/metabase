@@ -1,4 +1,4 @@
-import type { FilterParts } from "../../types";
+import type { FilterParts } from "../../../types";
 import { PillPart } from "../PillPart/PillPart";
 
 import S from "./PillValues.module.css";

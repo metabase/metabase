@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import type { FilterParts } from "../../types";
+import type { FilterParts } from "../../../types";
 import { PillPart } from "../PillPart/PillPart";
 
 type PillRangeProps = {
@@ -8,7 +8,7 @@ type PillRangeProps = {
   formatValues: (parts: FilterParts) => string;
 };
 
-export const PillRange = ({ parts, formatValues }: PillRangeProps) => (
+export const RangeParts = ({ parts, formatValues }: PillRangeProps) => (
   <>
     <PillPart variant="value" part="value">
       {formatValues({ ...parts, values: parts.values.slice(0, 1) })}
