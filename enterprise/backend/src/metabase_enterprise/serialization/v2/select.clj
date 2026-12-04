@@ -134,11 +134,17 @@
                                      :from   [(t2/table-name :model/Segment)]
                                      :where  (where-clause :model/Segment (dissoc opts :ids))}])
 
+(defmethod where :model/MeasureTest [_ opts]
+  ;; The tests of the Measures that an export with the same options takes. `:ids` names measure tests, not Measures.
+  [:in :measure_id ^:allow-subquery {:select [:id]
+                                     :from   [(t2/table-name :model/Measure)]
+                                     :where  (where-clause :model/Measure (dissoc opts :ids))}])
+
 (defn select-rows
   "A reducible of the realized rows of `model` an export of `opts` takes, in stable export order: the ones with the
   primary keys `:ids` when given, the ones [[where]] picks for the `:collection-set`, `:table-ids`, `:card-ids` or
-  `:action-ids` given, and unarchived ones with `:skip-archived`. SegmentTests follow the Segments the same options
-  pick."
+  `:action-ids` given, and unarchived ones with `:skip-archived`. SegmentTests and MeasureTests follow the Segments and
+  Measures the same options pick."
   [model opts]
   (if (= model :model/Setting)
     (setting/exportable-settings)

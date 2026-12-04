@@ -21,6 +21,7 @@
    [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.replacement.spec :as replacement]
    [metabase.revisions.core :as revisions]
@@ -78,6 +79,12 @@
   together."
   [_model _k measures]
   (collection/hydrate-table-content-can-read measures))
+
+(methodical/defmethod t2/batched-hydrate [:model/Measure :can_query]
+  "Whether the current user may run the definition of each of `measures`: they read it, and the query permission check
+  allows its `definition`."
+  [_model k measures]
+  (query-perms/assoc-can-query measures k :definition))
 
 (methodical/defmethod t2/batched-hydrate [:model/Measure :can_write]
   "Whether the current user can write each of `measures`, which they can when they write Measures of its Table."
@@ -205,11 +212,24 @@
                              (events/update-event {id previous}
                                                   [{:id id :dimensions dimensions :dimension_mappings dimension-mappings}])))))
 
+(defenterprise delete-measure-tests-for-measures!
+  "Delete the tests of the measures with `measure-ids`. No-op in OSS."
+  metabase-enterprise.data-testing.models.measure-test
+  [_measure-ids]
+  nil)
+
+(defn- delete-tests-and-publish!
+  "Delete the tests of the Measures `rows`, with the data testing feature, then publish their delete event."
+  [rows]
+  (delete-measure-tests-for-measures! (mapv :id rows))
+  (events/publish-event! :event/measure-delete (events/delete-event rows)))
+
 (mu/defn delete-measures! :- :nil
-  "Delete the Measures with `ids` in one transaction, publishing their delete event right before the first statement."
+  "Delete the Measures with `ids` and, with the data testing feature, their tests, in one transaction, publishing their
+  delete event right before the first statement."
   [ids :- [:sequential ::lib.schema.id/measure]]
   (app-db/delete-batched! :model/Measure ids
-                          {:before-delete #(events/publish-event! :event/measure-delete (events/delete-event %))}))
+                          {:before-delete delete-tests-and-publish!}))
 
 (def ^:private revision-columns
   "The columns of a Measure that its Revisions track and a revert restores."

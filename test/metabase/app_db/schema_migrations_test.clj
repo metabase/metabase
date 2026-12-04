@@ -5290,6 +5290,72 @@
         (testing "rollback drops segment_test"
           (is (thrown? Exception (t2/select :segment_test))))))))
 
+(deftest measure-test-table-test
+  (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it"
+    (impl/test-migrations ["lmkpae" "rklp5n"] [migrate!]
+      (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                              :last_name     "Owner"
+                                                              :email         "measure-test-owner@test.com"
+                                                              :entity_id     (u/generate-nano-id)
+                                                              :date_joined   [:now]
+                                                              :password      "password"
+                                                              :password_salt "salt"})
+            db-id        (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                      :engine     "h2"
+                                                                      :created_at [:now]
+                                                                      :updated_at [:now]
+                                                                      :details    "{}"})
+            table-id     (t2/insert-returning-pk! :metabase_table {:name       "customers"
+                                                                   :db_id      db-id
+                                                                   :active     true
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]})
+            measure-id   (t2/insert-returning-pk! :measure {:name       "Active customers"
+                                                            :entity_id  (u/generate-nano-id)
+                                                            :table_id   table-id
+                                                            :creator_id user-id
+                                                            :definition "{}"
+                                                            :created_at [:now]
+                                                            :updated_at [:now]})
+            boundary     (with-open [conn (.getConnection (mdb/data-source))]
+                           (liquibase/with-liquibase [liquibase conn]
+                             (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            measure-test (fn [entity-id]
+                           {:entity_id    entity-id
+                            :measure_id   measure-id
+                            :creator_id   user-id
+                            :name         "Churned customers are excluded"
+                            :inputs       "[]"
+                            :expectations "[]"})]
+        (migrate!)
+        (let [entity-id (u/generate-nano-id)
+              test-id   (t2/insert-returning-pk! :measure_test (measure-test entity-id))]
+          (testing "a measure test is stored with its timestamps, in the default worktree, with no now"
+            (is (=? {:measure_id measure-id :creator_id user-id :entity_id entity-id :created_at some? :updated_at some?
+                     :worktree_id 1 :now nil}
+                    (t2/select-one :measure_test :id test-id))))
+          (testing "now stores a moment"
+            (t2/update! :measure_test :id test-id {:now (java.time.OffsetDateTime/parse "2026-10-13T00:00:00Z")})
+            (is (some? (t2/select-one-fn :now :measure_test :id test-id))))
+          (testing "entity_id is unique within a worktree"
+            (is (thrown? Exception (t2/insert! :measure_test (measure-test entity-id)))))
+          (testing "a measure test must name a measure that exists"
+            (is (thrown? Exception (t2/insert! :measure_test (assoc (measure-test (u/generate-nano-id))
+                                                                    :measure_id Integer/MAX_VALUE)))))
+          (when (= :postgres (mdb/db-type))
+            (testing "entity_id compares byte by byte"
+              (is (= "C" (:collation_name (t2/query-one {:select [:collation_name]
+                                                         :from   [:information_schema.columns]
+                                                         :where  [:and [:= :table_name "measure_test"] [:= :column_name "entity_id"]]}))))))
+          (testing "deleting the measure deletes its tests"
+            (t2/delete! :measure :id measure-id)
+            (is (nil? (t2/select-one :measure_test :id test-id)))))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "rollback drops measure_test"
+          (is (thrown? Exception (t2/select :measure_test))))))))
+
 (deftest backfill-collection-permission-columns-test
   (impl/test-migrations ["fonded" "fonder"] [migrate!]
     (let [group-id      (t2/select-one-fn :id :permissions_group {:order-by [[:id :asc]]})

@@ -209,6 +209,38 @@
   [segment-id]
   (t2/query-one {:update (t2/table-name :model/Segment) :set {:definition "{}"} :where [:= :id segment-id]}))
 
+(defn from-google-measure
+  "Measure attributes for a measure on the people table: the count of the people whose source is Google."
+  []
+  (let [mp (mt/metadata-provider)]
+    {:name       "Google people"
+     :table_id   (mt/id :people)
+     :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                     (lib/aggregate (lib/count-where (lib/= (lib.metadata/field mp (mt/id :people :source)) "Google"))))}))
+
+(def google-measure-inputs
+  "Test inputs for a measure test of [[from-google-measure]]: a people table of one person from Google and one from
+  Twitter."
+  google-segment-inputs)
+
+(def google-measure-expectations
+  "Expectations for a measure test of [[from-google-measure]], which pass when the measure counts one person."
+  [{:type "empty" :name "one person from Google" :sql "SELECT * FROM {{output}} WHERE result <> 1"}])
+
+(defn measure-on
+  "Measure attributes for a measure named `measure-name` on the table `table-id`, counting every row."
+  [table-id measure-name]
+  (let [mp (mt/metadata-provider)]
+    {:name       measure-name
+     :definition (-> (lib/query mp (lib.metadata/table mp table-id))
+                     (lib/aggregate (lib/count)))}))
+
+(defn empty-measure-definition!
+  "Stores an empty definition on the measure `measure-id`, which the model refuses to save but older measures still
+  have."
+  [measure-id]
+  (t2/query-one {:update (t2/table-name :model/Measure) :set {:definition "{}"} :where [:= :id measure-id]}))
+
 (defmacro with-transforms-enabled
   "Body with `features` licensed and the transforms setting on."
   [features & body]

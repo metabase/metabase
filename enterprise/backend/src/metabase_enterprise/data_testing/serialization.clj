@@ -111,6 +111,30 @@
           #{[:model/Segment segment_id]})
         entities))
 
+(defn measure-test-storage-paths
+  "The storage path of each of the MeasureTest `entities`, in the directory of the file of its Measure."
+  [entities _ctx]
+  ;; The table that a measure's definition reads places the measure's file. The stub's definition names only that
+  ;; table, so the path does not depend on exporting the measure's own definition, which can fail.
+  (subject-storage-paths entities :model/Measure :measure_id
+                         [:definition :table_id]
+                         {:table [:model/Table (fn [{:keys [definition] table-id :table_id}]
+                                                 ;; `table_id` follows the definition, except in a row written
+                                                 ;; around the Measure model.
+                                                 (or (some-> (not-empty definition) lib/primary-source-table-id)
+                                                     table-id))]}
+                         (fn [stub {:keys [table]}]
+                           (assoc stub :definition {:lib/type :mbql/query
+                                                    :stages   [{:lib/type     :mbql.stage/mbql
+                                                                :source-table table}]}))))
+
+(defn measure-test-import-dependencies
+  "The Measure each of the MeasureTest `entities` tests."
+  [entities]
+  (mapv (fn [{:keys [measure_id]}]
+          #{[:model/Measure measure_id]})
+        entities))
+
 (defn test-suite-storage-paths
   "The storage path of each of the TestSuite `entities`: a file named after the suite, in `test_suites`."
   [entities _ctx]

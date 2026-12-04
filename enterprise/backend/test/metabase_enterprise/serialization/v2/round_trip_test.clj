@@ -138,9 +138,11 @@
     metabase-enterprise.serialization.v2.e2e-test;
   - CardTest: the card-test round-trip tests, in metabase-enterprise.serialization.v2.e2e-test;
   - SegmentTest: segment-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
+  - MeasureTest: measure-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
   - DataApp: metabase-enterprise.data-apps.serialization-test;
   - TestSuite: the push and pull tests of metabase-enterprise.data-testing.suite-remote-sync-test."
-  #{:model/ActionTest :model/CardTest :model/DataApp :model/OsiAiContext :model/SegmentTest :model/TestSuite :model/TransformTest})
+  #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
+    :model/TestSuite :model/TransformTest})
 
 (defn add-to-baseline!
   "Use this within v2.extract-test where relevant to add their fixtures to the baseline."

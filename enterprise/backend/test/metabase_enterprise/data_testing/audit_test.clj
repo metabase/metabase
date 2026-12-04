@@ -5,6 +5,7 @@
    [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.models.data-test-run]
+   [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
@@ -349,6 +350,61 @@
             (is (= [run-id] (mapv :id (data-testing.run-tracking/reap-orphaned-runs! 5))))
             (is (= (entry :segment-test-run-timeout "timeout")
                    (mt/latest-audit-log-entry :segment-test-run-timeout run-id))))
+          (finally
+            (data-testing.run-tracking/finish-run! run-id :timeout)
+            (t2/delete! :model/DataTestRun :id run-id)))))))
+
+(deftest measure-test-audit-events-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/measure-on (mt/id :people) "A measure")]
+      (mt/with-model-cleanup [:model/MeasureTest]
+        (let [{measure-test-id :id} (first (data-testing.models.measure-test/create-measure-tests!
+                                            [{:measure_id   measure-id
+                                              :creator_id   (mt/user->id :crowberto)
+                                              :name         "Original"
+                                              :description  "Checks output"
+                                              :inputs       []
+                                              :expectations []}]))
+              entry (fn [topic details]
+                      {:model_id measure-test-id
+                       :user_id  (mt/user->id :crowberto)
+                       :details  details
+                       :topic    topic
+                       :model    "MeasureTest"})
+              full  (fn [test-name] {:measure_id measure-id :name test-name :description "Checks output" :now nil})]
+          (testing "create"
+            (is (= (entry :measure-test-create (full "Original"))
+                   (mt/latest-audit-log-entry :measure-test-create measure-test-id))))
+          (testing "update"
+            (data-testing.models.measure-test/update-measure-tests! [{:id measure-test-id :name "Renamed"}])
+            (is (= (entry :measure-test-update (assoc (full "Renamed") :previous {:name "Original"} :new {:name "Renamed"}))
+                   (mt/latest-audit-log-entry :measure-test-update measure-test-id))))
+          (testing "delete"
+            (data-testing.models.measure-test/delete-measure-tests! [measure-test-id])
+            (is (= (entry :measure-test-delete (full "Renamed"))
+                   (mt/latest-audit-log-entry :measure-test-delete measure-test-id)))))))))
+
+(deftest measure-test-run-audit-events-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :people) "A measure")
+                   :model/MeasureTest {measure-test-id :id} {:measure_id measure-id}]
+      (let [initiated-by (mt/user->id :rasta)
+            {run-id :id} (data-testing.run-tracking/start-run! :measure measure-test-id initiated-by)
+            entry        (fn [topic status]
+                           {:model_id run-id
+                            :user_id  initiated-by
+                            :details  {:test_type "measure" :test_id measure-test-id :status status}
+                            :topic    topic
+                            :model    "DataTestRun"})]
+        (try
+          (testing "start, under the measure-test topic"
+            (is (= (entry :measure-test-run-start "started")
+                   (mt/latest-audit-log-entry :measure-test-run-start run-id))))
+          (testing "cluster reaping records the timeout under the measure-test topic"
+            (t2/update! :model/DataTestRun :id run-id {:last_heartbeat (minutes-ago 10)})
+            (is (= [run-id] (mapv :id (data-testing.run-tracking/reap-orphaned-runs! 5))))
+            (is (= (entry :measure-test-run-timeout "timeout")
+                   (mt/latest-audit-log-entry :measure-test-run-timeout run-id))))
           (finally
             (data-testing.run-tracking/finish-run! run-id :timeout)
             (t2/delete! :model/DataTestRun :id run-id)))))))

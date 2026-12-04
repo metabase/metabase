@@ -6,6 +6,7 @@ import type { DataApp } from "./data-app";
 import type {
   ActionTest,
   CardTest,
+  MeasureTest,
   SegmentTest,
   TransformTest,
 } from "./data-test";
@@ -81,6 +82,11 @@ export type RemoteSyncMeasureData = Pick<
   "id" | "name" | "table_id" | "table"
 >;
 
+export type RemoteSyncMeasureTestData = Pick<
+  MeasureTest,
+  "id" | "name" | "measure_id" | "measure"
+>;
+
 export type RemoteSyncNativeQuerySnippetData = Pick<
   NativeQuerySnippet,
   "id" | "name" | "collection_id" | "collection"
@@ -135,6 +141,7 @@ type RemoteSyncItemDataByModel = {
   fieldusersettings: RemoteSyncFieldUserSettingsData;
   glossary: RemoteSyncGlossaryData;
   measure: RemoteSyncMeasureData;
+  measuretest: RemoteSyncMeasureTestData;
   nativequerysnippet: RemoteSyncNativeQuerySnippetData;
   pythonlibrary: RemoteSyncPythonLibraryData;
   segment: RemoteSyncSegmentData;

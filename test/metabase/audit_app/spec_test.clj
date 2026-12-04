@@ -68,6 +68,7 @@
     :card-test-create :card-test-update :card-test-delete
     :action-test-create :action-test-update :action-test-delete
     :segment-test-create :segment-test-update :segment-test-delete
+    :measure-test-create :measure-test-update :measure-test-delete
     :test-suite-create :test-suite-update :test-suite-delete})
 
 (defn- data-topics
@@ -107,6 +108,7 @@
   #{:action-test-create :action-test-delete :action-test-update
     :card-test-create :card-test-delete :card-test-update
     :custom-viz-plugin-create :custom-viz-plugin-delete :custom-viz-plugin-update
+    :measure-test-create :measure-test-delete :measure-test-update
     :segment-test-create :segment-test-delete :segment-test-update
     :tenant-create :tenant-update
     :test-suite-create :test-suite-delete :test-suite-update

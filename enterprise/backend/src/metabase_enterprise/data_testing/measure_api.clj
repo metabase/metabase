@@ -1,0 +1,133 @@
+(ns metabase-enterprise.data-testing.measure-api
+  "`/api/ee/measure-test`: saved tests of measures."
+  (:require
+   [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
+   [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase.api.common :as api]
+   [metabase.api.macros :as api.macros]
+   [metabase.api.routes.common :refer [+auth]]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(mu/defn- refusing :- [:maybe ::data-testing.schema/run-result]
+  "Call `thunk`, rethrowing a typed refusal as [[data-testing.errors/refusing]] does, under the `measure-test` prefix."
+  [thunk :- ifn?]
+  (data-testing.errors/refusing "measure-test" thunk))
+
+(mu/defn- validate-test! :- :nil
+  "Refuse a test of the Measure `measure-id` with the inputs, expectations and `now` of `definition` unless it could
+  run."
+  [measure-id :- ::lib.schema.id/measure
+   definition :- ::data-testing.runner/definition]
+  (refusing #(data-testing.models.measure-test/validate-test measure-id definition)))
+
+(api.macros/defendpoint :get "/" :- [:sequential ::data-testing.schema/measure-test.response]
+  "List the measure tests the caller can read, with their newest runs, optionally only those of one measure. The tests
+  of archived measures are left out unless `include-archived` is true. Needs Data Studio access.
+
+  A measure test, with its inputs and expectations, is readable by every user who can read its measure."
+  [_route-params
+   {:keys [measure-id include-archived]} :- [:map {:closed true}
+                                             [:measure-id       {:optional true} [:maybe ms/PositiveInt]]
+                                             [:include-archived {:default false} [:maybe ms/BooleanValue]]]]
+  (api/check-data-studio-access)
+  (-> (mi/readable (data-testing.db/measure-tests {:measure-id measure-id :include-archived? include-archived}))
+      (t2/hydrate :last_run)))
+
+(api.macros/defendpoint :get "/:id" :- ::data-testing.schema/measure-test.response
+  "Get a measure test with its newest run.
+
+  A measure test, with its inputs and expectations, is readable by every user who can read its measure."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (-> (api/read-check :model/MeasureTest id)
+      (t2/hydrate :last_run)))
+
+(mr/def ::create-request
+  "What a client sends to create a test."
+  (data-testing.schema/test-create :measure_id ::lib.schema.id/measure))
+
+(mr/def ::update-request
+  "What a client sends to update a test. Omitted fields are left unchanged."
+  (data-testing.schema/test-update :measure_id ::lib.schema.id/measure))
+
+(api.macros/defendpoint :post "/" :- ::data-testing.schema/measure-test
+  "Create a measure test. Its expectations read the output: one row with one column, `result`, holding the measure's
+  aggregated value over the inputs, whatever the measure computes. Expectation SQL names the output `{{output}}`, spaces
+  inside the braces allowed; any other `{{...}}` is refused. The test needs an input for each table that the measure's
+  query reads.
+
+  An input that gives rows must declare every column that the measure's query reads from the input's table. A test
+  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that
+  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or
+  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a
+  declared name that differs from the table's only in case does not match it.
+
+  A test of an archived measure is refused.
+
+  A test of a measure whose definition is empty, cannot be read, names no table, names a table that no longer exists,
+  or has other than one aggregation is refused as one whose query cannot be compiled."
+  [_route-params
+   _query-params
+   {:keys [measure_id] :as body} :- ::create-request]
+  (api/create-check :model/MeasureTest body)
+  (validate-test! measure_id (data-testing.runner/test-definition body))
+  (first (data-testing.models.measure-test/create-measure-tests! [(assoc body :creator_id api/*current-user-id*)])))
+
+(api.macros/defendpoint :put "/:id" :- ::data-testing.schema/measure-test
+  "Update a measure test. The update is refused when it leaves the test on an archived measure."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   _query-params
+   body :- ::update-request]
+  (let [measure-test (api/read-check :model/MeasureTest id)]
+    (api/update-check measure-test body)
+    (refusing #(data-testing.models.measure-test/check-edit (merge measure-test body) (vec (keys body))))
+    (when (seq body)
+      (data-testing.models.measure-test/update-measure-tests! [(assoc body :id id)])))
+  (data-testing.db/measure-test id))
+
+(api.macros/defendpoint :delete "/:id" :- :nil
+  "Delete a measure test."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/write-check :model/MeasureTest id)
+  (data-testing.models.measure-test/delete-measure-tests! [id])
+  nil)
+
+(api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
+  "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query
+  access to the measure's database. These are checked before any refusal of the test; only an admin has them for a
+  measure whose definition is empty.
+
+  A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
+  including one that could not be evaluated, which comes back as that expectation's own `:error`.
+
+  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
+  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
+  carries none.
+
+  A run of a test whose measure is archived is refused. A run of a test of a measure whose definition is empty,
+  cannot be read, names no table, names a table that no longer exists, or has other than one aggregation is refused
+  as one whose query cannot be compiled."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (let [measure-test (api/read-check :model/MeasureTest id)]
+    (api/check-403 (mi/can-query? (t2/hydrate measure-test :can_query)))
+    (refusing #(data-testing.runner/run-test! :measure
+                                              (data-testing.models.measure-test/testable-measure
+                                               (:measure_id measure-test))
+                                              measure-test))))
+
+(def ^{:arglists '([request respond raise])} routes
+  "`/api/ee/measure-test` routes."
+  (api.macros/ns-handler *ns* +auth))

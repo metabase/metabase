@@ -146,6 +146,34 @@
                                        {1 (pinned+ -10 :days) 2 (pinned+ -60 :days) 3 (real+ -10 :days)}
                                        [1]))))))))
 
+(defn- run-measure-test!
+  "Save a measure with `definition` and a test of it with `inputs`, one expectation and the further `test-fields`, then
+  run the test. Returns its [[outcome!]]."
+  [definition test-fields inputs [expectation]]
+  (mt/with-temp [:model/Measure     {measure-id :id} {:name "Recent orders" :definition definition}
+                 :model/MeasureTest {test-id :id}    (merge {:measure_id   measure-id
+                                                             :inputs       inputs
+                                                             :expectations [expectation]}
+                                                            test-fields)]
+    (outcome! :measure (t2/select-one :model/Measure :id measure-id) :model/MeasureTest test-id)))
+
+(deftest measure-reads-the-pinned-clock-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :transforms/testing)
+    (let [mp         (mt/metadata-provider)
+          [int-type] (data-testing.test-util/cast-types)
+          definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/filter (lib/time-interval (created-at) -30 :day))
+                         (lib/aggregate (lib/count)))
+          ;; Two orders in the pinned month, one in the real one: the pinned count is 2, the real count 1.
+          inputs     [(orders-input {1 (pinned+ -10 :days) 2 (pinned+ -20 :days) 3 (real+ -10 :days)})]
+          counts-two [{:type :equals :name "selects" :format :rows
+                       :columns [{:name "result" :cast_type int-type}]
+                       :rows    [{"result" 2}]}]]
+      (testing "a measure that counts the orders of the last 30 days counts those of the pinned month"
+        (is (= {:pinned :passed :unpinned :failed}
+               {:pinned   (run-measure-test! definition {:now now} inputs counts-two)
+                :unpinned (run-measure-test! definition {} inputs counts-two)}))))))
+
 (deftest pinned-run-reads-the-day-in-the-report-timezone-test
   (mt/test-drivers #{:postgres}
     ;; pgjdbc starts a session in the JVM's timezone. For a session nothing set to fail this test, the report timezone

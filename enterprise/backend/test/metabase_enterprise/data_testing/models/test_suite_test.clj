@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
+   [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
@@ -10,6 +11,7 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
+   [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -48,6 +50,10 @@
                  :model/SegmentTest   {segment-test-id :id
                                        segment-eid :entity_id} {:segment_id segment-id}
                  :model/SegmentTest   {cascaded-eid :entity_id} {:segment_id segment-id}
+                 :model/Measure       {measure-id :id}     (data-testing.test-util/from-google-measure)
+                 :model/MeasureTest   {measure-test-id :id
+                                       measure-eid :entity_id} {:measure_id measure-id}
+                 :model/MeasureTest   {measure-cascaded-eid :entity_id} {:measure_id measure-id}
                  :model/TestSuite     {suite-1 :id}        {}
                  :model/TestSuite     {suite-2 :id}        {}]
     (t2/insert! :model/TestSuiteMember
@@ -56,19 +62,28 @@
                  {:suite_id suite-1 :test_type :transform :test_entity_id transform-eid :position 2}
                  {:suite_id suite-2 :test_type :card :test_entity_id card-eid :position 0}
                  {:suite_id suite-2 :test_type :segment :test_entity_id segment-eid :position 1}
-                 {:suite_id suite-2 :test_type :segment :test_entity_id cascaded-eid :position 2}])
+                 {:suite_id suite-2 :test_type :segment :test_entity_id cascaded-eid :position 2}
+                 {:suite_id suite-2 :test_type :measure :test_entity_id measure-eid :position 3}
+                 {:suite_id suite-2 :test_type :measure :test_entity_id measure-cascaded-eid :position 4}])
     (testing "deleting a card test removes it from both suites, and nothing else"
       (data-testing.models.card-test/delete-card-tests! [card-test-id])
       (is (= #{[:card kept-eid] [:transform transform-eid]} (members suite-1)))
-      (is (= #{[:segment segment-eid] [:segment cascaded-eid]} (members suite-2))))
+      (is (= #{[:segment segment-eid] [:segment cascaded-eid] [:measure measure-eid] [:measure measure-cascaded-eid]}
+             (members suite-2))))
     (testing "deleting a transform test removes it"
       (data-testing.models/delete-transform-tests! [transform-test-id])
       (is (= #{[:card kept-eid]} (members suite-1))))
     (testing "deleting a segment test removes it"
       (data-testing.models.segment-test/delete-segment-tests! [segment-test-id])
-      (is (= #{[:segment cascaded-eid]} (members suite-2))))
+      (is (= #{[:segment cascaded-eid] [:measure measure-eid] [:measure measure-cascaded-eid]} (members suite-2))))
     (testing "deleting a segment removes the members of its tests"
       (segment/delete-segments! [segment-id])
+      (is (= #{[:measure measure-eid] [:measure measure-cascaded-eid]} (members suite-2))))
+    (testing "deleting a measure test removes it"
+      (data-testing.models.measure-test/delete-measure-tests! [measure-test-id])
+      (is (= #{[:measure measure-cascaded-eid]} (members suite-2))))
+    (testing "deleting a measure removes the members of its tests"
+      (measure/delete-measures! [measure-id])
       (is (= #{} (members suite-2))))))
 
 (deftest test-suite-audit-events-test

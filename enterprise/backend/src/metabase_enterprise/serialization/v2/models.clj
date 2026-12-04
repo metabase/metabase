@@ -8,6 +8,7 @@
    :model/Field
    :model/FieldUserSettings
    :model/Measure
+   :model/MeasureTest
    :model/Segment
    :model/SegmentTest
    :model/Table
@@ -24,6 +25,7 @@
    :model/Dimension
    :model/Segment
    :model/SegmentTest
+   :model/MeasureTest
    ;; a dynamic goal in viz settings can name a Measure
    :model/Measure])
 

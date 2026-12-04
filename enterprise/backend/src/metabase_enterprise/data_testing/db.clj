@@ -125,6 +125,12 @@
   []
   (t2/select [:model/Database :id :engine]))
 
+(mu/defn synced-measure-tests-clause :- [:fn vector?]
+  "The clause over the MeasureTest table aliased `alias` selecting the tests of the measures remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (remote-sync/synced-fk-clause alias :measure_id :model/Measure opts))
+
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."
   [{:keys [transform-id]} :- [:map {:closed true}
@@ -272,7 +278,7 @@
 
 (def ^:private saved-test-model
   "The models of the saved tests."
-  [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest])
+  [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest])
 
 (mu/defn saved-test-ids-of-subjects :- [:sequential ms/PositiveInt]
   "The ids of the tests of `model` whose `subject-column` holds one of `subject-ids`."
@@ -513,6 +519,29 @@
                                               [:include-archived? {:optional true} [:maybe :boolean]]]]
   (tests-of-subjects :model/SegmentTest :segment_id :model/Segment segment-id include-archived?))
 
+(mu/defn measure
+  "The Measure with `measure-id`, or nil."
+  [measure-id :- ::lib.schema.id/measure]
+  (t2/select-one :model/Measure :id measure-id))
+
+(mu/defn measures-by-ids
+  "The Measures with `measure-ids`."
+  [measure-ids :- [:sequential ::lib.schema.id/measure]]
+  (app-db/select-batched #(t2/select :model/Measure :id [:in %]) measure-ids))
+
+(mu/defn measure-test :- [:maybe ::data-testing.schema/measure-test]
+  "The MeasureTest with `id`, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/MeasureTest :id id))
+
+(mu/defn measure-tests :- [:sequential ::data-testing.schema/measure-test]
+  "The MeasureTests in name order: only those of the Measure with `:measure-id` when it is given, and those of archived
+  Measures only when `:include-archived?`."
+  [{:keys [measure-id include-archived?]} :- [:map {:closed true}
+                                              [:measure-id        {:optional true} [:maybe ::lib.schema.id/measure]]
+                                              [:include-archived? {:optional true} [:maybe :boolean]]]]
+  (tests-of-subjects :model/MeasureTest :measure_id :model/Measure measure-id include-archived?))
+
 (mu/defn transform
   "The Transform with `transform-id`, or nil."
   [transform-id :- ::lib.schema.id/transform]
@@ -570,6 +599,19 @@
                      (update row :segment
                              (fn [segment]
                                (some-> segment
+                                       (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
+
+(mu/defn synced-measure-test-items :- [:sequential ::data-testing.schema/measure-test]
+  "The MeasureTests with `ids`, with their Measure, its Table, and the Table's Collection and ancestors, as remote sync
+  lists them."
+  [ids :- [:sequential pos-int?]]
+  (let [root (collection.root/hydrated-root-collection)]
+    (-> (app-db/select-batched #(t2/select [:model/MeasureTest :id :name :measure_id] :id [:in %]) ids)
+        (t2/hydrate [:measure [:table [:collection :effective_ancestors]]])
+        (->> (mapv (fn [row]
+                     (update row :measure
+                             (fn [measure]
+                               (some-> measure
                                        (update :table #(some-> % (update :collection (fn [collection] (or collection root))))))))))))))
 
 (def ^:private run-model

@@ -66,6 +66,7 @@
    "fieldusersettings"  ::warehouse-schema.schema/field-user-settings
    "glossary"           ::glossary.schema/glossary
    "measure"            ::measures.schema/measure
+   "measuretest"        ::data-testing.schema/measure-test
    "nativequerysnippet" ::native-query-snippets.schema/native-query-snippet
    "pythonlibrary"      ::transforms-python.schema/python-library
    "segment"            ::segments.schema/segment
