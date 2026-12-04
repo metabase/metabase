@@ -4,18 +4,20 @@ import _ from "underscore";
 
 import { getErrorMessage } from "metabase/api/utils";
 import type {
-  HttpActionDraft,
+  ActionProviderTemplate,
+  ActionTestResult,
+  HttpActionFailureCondition,
+  HttpActionProviderDefinition,
   HttpActionTestParameters,
-  WritebackActionId,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { isValueOfType } from "../../utils";
-import type { HttpParameterValue } from "../HttpParameterInputs";
+import { getFailureConditionLabel } from "../../utils";
 
 import type {
   HttpActionTestParameter,
   HttpActionTestTarget,
+  HttpActionTestValue,
   HttpActionTestValues,
 } from "./types";
 
@@ -41,27 +43,29 @@ export function isUnsettableBoolean(
 export function getTestValue(
   parameter: HttpActionTestParameter,
   values: HttpActionTestValues,
-): HttpParameterValue | undefined {
+): HttpActionTestValue | undefined {
   const value = _.has(values, parameter.slug)
     ? values[parameter.slug]
     : parameter.default;
-  return match(parameter)
-    .with({ type: "boolean" }, () => {
+  return match(parameter.type)
+    .with("integer", "number", () =>
+      typeof value === "number" ? value : undefined,
+    )
+    .with("boolean", () => {
       if (typeof value === "boolean") {
         return value;
       }
       return isUnsettableBoolean(parameter) ? undefined : false;
     })
-    .with({ type: "enum" }, ({ values: enumValues }) =>
-      typeof value === "string" && enumValues?.includes(value)
+    .with("enum", () =>
+      typeof value === "string" && parameter.values?.includes(value)
         ? value
         : undefined,
     )
-    .otherwise(({ type }) => {
-      // NaN stands for a number's text that isn't one yet, which its error refuses
-      const isOfType = isValueOfType(Number.isNaN(value) ? 0 : value, type);
-      return isOfType ? value : undefined;
-    });
+    .with("string", "date", "datetime", () =>
+      typeof value === "string" ? value : undefined,
+    )
+    .exhaustive();
 }
 
 export function getTestRequestParameters(
@@ -69,13 +73,24 @@ export function getTestRequestParameters(
   values: HttpActionTestValues,
 ): HttpActionTestParameters {
   return Object.fromEntries(
-    parameters.flatMap((parameter): [string, HttpParameterValue][] => {
+    parameters.flatMap((parameter): [string, HttpActionTestValue][] => {
       const value = getTestValue(parameter, values);
       return value === undefined || value === ""
         ? []
         : [[parameter.slug, value]];
     }),
   );
+}
+
+/** The typed parameters of `template`, as the template action with `definition` narrows them. */
+export function getProviderActionTestParameters(
+  template: ActionProviderTemplate | undefined,
+  definition: HttpActionProviderDefinition,
+): HttpActionTestParameter[] {
+  return (template?.parameters ?? []).map((parameter) => ({
+    ...parameter,
+    ...definition.parameters?.[parameter.slug],
+  }));
 }
 
 /** The body of the error a test was refused with: its message, error code and errors by parameter. */
@@ -85,19 +100,6 @@ export function getRefusedTestError(error: unknown) {
     message: getErrorMessage(error),
     ..._.pick(data, "error-code", "errors"),
   };
-}
-
-/**
- * The test of `draft`: once its action is saved, as `actionId`, a draft of that action, so that the run names the
- * action in its audit row and in `{{action.entity_id}}`.
- */
-export function getDraftTestTarget(
-  draft: HttpActionDraft,
-  actionId: WritebackActionId | undefined,
-): HttpActionTestTarget {
-  return actionId === undefined
-    ? { action: draft }
-    : { action_id: actionId, action: draft };
 }
 
 /**
@@ -113,6 +115,27 @@ export function isTestRequestChanged(
     current === undefined ||
     !_.isEqual(getRequestPart(sent), getRequestPart(current))
   );
+}
+
+type FailedCondition = NonNullable<
+  NonNullable<ActionTestResult["error"]>["failure-condition"]
+>;
+
+/**
+ * The condition a test failed on, by its position and in words, `conditions` being those the test was sent with; by its
+ * path alone when `conditions` has another condition at its index.
+ */
+export function getFailedConditionMessage(
+  { index, path }: FailedCondition,
+  conditions: readonly HttpActionFailureCondition[],
+): string {
+  const position = index + 1;
+  const condition = conditions[index];
+  const label =
+    condition !== undefined && condition.path === path
+      ? getFailureConditionLabel(condition)
+      : path;
+  return t`Failed: condition ${position}, ${label}`;
 }
 
 export const getStaleTestResponseMessage = () =>
