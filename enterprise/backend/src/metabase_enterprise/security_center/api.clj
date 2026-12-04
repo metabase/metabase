@@ -84,7 +84,7 @@
         sync-error (settings/security-center-last-sync-error)]
     {:last_checked_at        (settings/security-center-last-synced-at)
      :last_sync_attempted_at (settings/security-center-last-sync-attempted-at)
-     ;; the raw error is an exception message, which can hold the store URL or app DB details
+     ;; non-admins get a fixed message instead of the raw exception text
      :last_sync_error        (if (and sync-error (not api/*is-superuser?*))
                                (tru "The last check for security advisories failed.")
                                sync-error)
