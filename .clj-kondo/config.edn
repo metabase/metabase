@@ -86,6 +86,7 @@
   :metabase/toucan-model-ns                                  {:level :warning}
   :metabase/import-shape-checker                             {:level :warning}
   :metabase/require-shape-checker                            {:level :warning}
+  :metabase/single-import-clause                             {:level :warning}
   :metabase/tests-must-live-in-known-modules                 {:level :warning}
   :metabase/validate-defendpoint-route-uses-kebab-case       {:level :warning}
   :metabase/validate-defendpoint-query-params-use-kebab-case {:level :warning}
