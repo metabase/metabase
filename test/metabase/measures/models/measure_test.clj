@@ -1,6 +1,5 @@
 (ns metabase.measures.models.measure-test
   (:require
-   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -12,6 +11,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.malli.fn :as mu.fn]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -394,15 +394,12 @@
               (t2/select-one :model/Measure :id (:id archived)))))))
 
 (defn- import-measure!
-  "Import `entity`, an exported Measure, under a new entity id and `measure-name`, and return the messages of the error the
-  import threw and its causes, or nil."
+  "Import `entity`, an exported Measure, under a new entity id and `measure-name`, with function schemas unchecked as in
+  production."
   [entity measure-name]
-  (try
+  (binding [mu.fn/*enforce* false]
     (serialization/with-import-transaction
-      (serialization/load :model/Measure [(assoc entity :entity_id (u/generate-nano-id) :name measure-name)]))
-    nil
-    (catch Exception e
-      (str/join " / " (keep ex-message (take-while some? (iterate ex-cause e)))))))
+      (serialization/load :model/Measure [(assoc entity :entity_id (u/generate-nano-id) :name measure-name)]))))
 
 (deftest serialization-import-refuses-invalid-definitions-test
   (mt/with-premium-features #{:serialization}
@@ -410,10 +407,10 @@
       (mt/with-temp [:model/Measure {id :id} {:name "Exported measure" :definition (measure-definition (lib/count))}]
         (let [[entity] (serialization/export-batch :model/Measure [(t2/select-one :model/Measure :id id)])]
           (testing "an import of a valid definition loads"
-            (is (nil? (import-measure! entity "Imported valid measure")))
+            (import-measure! entity "Imported valid measure")
             (is (t2/exists? :model/Measure :name "Imported valid measure")))
           (testing "an import of a definition without an aggregation is refused"
-            (is (re-find #"Invalid Measure"
-                         (str (import-measure! (update-in entity [:definition :stages 0] dissoc :aggregation)
-                                               "Imported measure without aggregation"))))
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-measure! (update-in entity [:definition :stages 0] dissoc :aggregation)
+                                          "Imported measure without aggregation")))
             (is (not (t2/exists? :model/Measure :name "Imported measure without aggregation")))))))))

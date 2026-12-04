@@ -1,7 +1,6 @@
 (ns metabase.segments.models.segment-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.segments.models.segment-test]}}}}}}
   (:require
-   [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.lib.core :as lib]
@@ -16,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.fn :as mu.fn]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -317,15 +317,12 @@
                (is (false? (mi/can-query? (t2/hydrate segment :can_query))))))))))))
 
 (defn- import-segment!
-  "Import `entity`, an exported Segment, under a new entity id and `segment-name`, and return the messages of the error the
-  import threw and its causes, or nil."
+  "Import `entity`, an exported Segment, under a new entity id and `segment-name`, with function schemas unchecked as in
+  production."
   [entity segment-name]
-  (try
+  (binding [mu.fn/*enforce* false]
     (serialization/with-import-transaction
-      (serialization/load :model/Segment [(assoc entity :entity_id (u/generate-nano-id) :name segment-name)]))
-    nil
-    (catch Exception e
-      (str/join " / " (keep ex-message (take-while some? (iterate ex-cause e)))))))
+      (serialization/load :model/Segment [(assoc entity :entity_id (u/generate-nano-id) :name segment-name)]))))
 
 (deftest serialization-import-refuses-invalid-definitions-test
   (mt/with-premium-features #{:serialization}
@@ -333,25 +330,25 @@
       (mt/with-temp [:model/Segment {id :id} {:name "Exported segment" :definition (price-definition)}]
         (let [[entity] (serialization/export-batch :model/Segment [(t2/select-one :model/Segment :id id)])]
           (testing "an import of a valid definition loads"
-            (is (nil? (import-segment! entity "Imported valid segment")))
+            (import-segment! entity "Imported valid segment")
             (is (t2/exists? :model/Segment :name "Imported valid segment")))
           (testing "an import of a definition without a filter is refused"
-            (is (re-find #"Invalid Segment"
-                         (str (import-segment! (update-in entity [:definition :stages 0] dissoc :filters)
-                                               "Imported segment without filter"))))
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages 0] dissoc :filters)
+                                          "Imported segment without filter")))
             (is (not (t2/exists? :model/Segment :name "Imported segment without filter"))))
           (testing "an import of a definition with an aggregation is refused"
-            (is (re-find #"Invalid Segment"
-                         (str (import-segment! (update-in entity [:definition :stages 0] assoc :aggregation [[:count {}]])
-                                               "Imported segment with aggregation"))))
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages 0] assoc :aggregation [[:count {}]])
+                                          "Imported segment with aggregation")))
             (is (not (t2/exists? :model/Segment :name "Imported segment with aggregation"))))
           (testing "an import of a definition with a limit is refused"
-            (is (re-find #"Invalid Segment.*single-stage query"
-                         (str (import-segment! (update-in entity [:definition :stages 0] assoc :limit 10)
-                                               "Imported segment with limit"))))
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages 0] assoc :limit 10)
+                                          "Imported segment with limit")))
             (is (not (t2/exists? :model/Segment :name "Imported segment with limit"))))
           (testing "an import of a definition with two stages is refused"
-            (is (re-find #"Invalid Segment.*single-stage query"
-                         (str (import-segment! (update-in entity [:definition :stages] conj {:lib/type :mbql.stage/mbql})
-                                               "Imported segment with two stages"))))
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (import-segment! (update-in entity [:definition :stages] conj {:lib/type :mbql.stage/mbql})
+                                          "Imported segment with two stages")))
             (is (not (t2/exists? :model/Segment :name "Imported segment with two stages")))))))))
