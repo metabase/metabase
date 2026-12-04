@@ -83,6 +83,21 @@
                         (tru "The secret {0} can''t be sent to {1}." secret-name (origin-string request-origin))
                         secret-values))))))
 
+(defn- checked-origin
+  "The [[origin]] of `url`. Throws a 400 `host-not-allowed` unless it is an http or https URL with a host."
+  [url secret-values]
+  (or (origin url)
+      (throw (failure 400 "host-not-allowed" (tru "The URL must be an http or https URL with a host.") secret-values))))
+
+(defn check-secret-origins!
+  "Throws what [[send!]] throws for `rendered` before it connects, `secrets` being its `:secrets`: a 400
+  `host-not-allowed` for a URL that isn't http or https with a host, and a 400 `not-configured` for a secret the
+  request uses that isn't among `secrets` or isn't bound to the URL's origin. Every secret value of `secrets` is masked
+  in the message."
+  [{:keys [url secret-names]} secrets]
+  (let [secret-values (keep :value (vals secrets))]
+    (check-secret-origins (checked-origin url secret-values) secret-names secrets secret-values)))
+
 (defn- host-not-allowed [policy host secret-values]
   (failure 400 "host-not-allowed"
            (tru "The host {0} is on a network that HTTP requests may not reach under the {1} network policy."
@@ -191,10 +206,7 @@
                                              [:identity-header {:optional true} [:maybe :string]]]]
   (let [secret-values  (keep :value (vals secrets))
         policy         (http-request.settings/http-request-allowed-networks)
-        request-origin (or (origin url)
-                           (throw (failure 400 "host-not-allowed"
-                                           (tru "The URL must be an http or https URL with a host.")
-                                           secret-values)))
+        request-origin (checked-origin url secret-values)
         host           (second request-origin)
         proxied?       (u.http/jvm-proxied-url? url)]
     (check-secret-origins request-origin secret-names secrets secret-values)

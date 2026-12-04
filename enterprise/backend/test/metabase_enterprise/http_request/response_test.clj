@@ -3,9 +3,11 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-request.response :as response]
-   [metabase.util.json :as json])
+   [metabase.util.json :as json]
+   [ring.util.time :as ring.time])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (java.util Date)))
 
 (set! *warn-on-reflection* true)
 
@@ -55,6 +57,40 @@
   (is (= {:status-code 502 :error-code "upstream-unavailable" :upstream-status 503
           :message "The request failed with status 503"}
          (failure {} (resp 503 "") []))))
+
+(defn- http-date
+  "The HTTP date `seconds` from now."
+  [seconds]
+  (ring.time/format-date (Date. (long (+ (System/currentTimeMillis) (* 1000 seconds))))))
+
+(deftest retry-after-test
+  (let [retry-after #(:retry-after (failure {} (resp %1 {} :headers {"Retry-After" %2}) []))]
+    (testing "an upstream 429 says to slow down, with the seconds to wait"
+      (is (= {:status-code 429 :error-code "too-many-requests" :upstream-status 429 :retry-after 120
+              :message "slow down"}
+             (failure {:error_message "error"} (resp 429 {:error "slow down"} :headers {"retry-after" "120"}) []))))
+    (testing "delta-seconds or an HTTP date, from 1 to 300 s, so the answer never says to retry at once"
+      (is (= 1 (retry-after 429 "0")))
+      (is (= 300 (retry-after 429 "86400")))
+      (is (= 300 (retry-after 429 "99999999999999999999999")))
+      (is (<= 119 (retry-after 429 (http-date 120)) 120))
+      (is (= 300 (retry-after 429 (http-date 86400))))
+      (is (= 1 (retry-after 429 (http-date -60))))
+      (is (= 1 (retry-after 503 "0"))))
+    (testing "a 429 without a valid header waits 30 s"
+      (is (= 30 (:retry-after (failure {} (resp 429 {}) []))))
+      (is (= 30 (retry-after 429 "soon")))
+      (is (= 30 (retry-after 429 "-5"))))
+    (testing "a 503 keeps its 502 and carries the header's seconds, but only when it sends a valid one"
+      (is (= {:status-code 502 :error-code "upstream-unavailable" :upstream-status 503 :retry-after 2
+              :message "The request failed with status 503"}
+             (failure {} (resp 503 "" :headers {"Retry-After" "2"}) [])))
+      (is (= 300 (retry-after 503 (http-date 86400))))
+      (is (not (contains? (failure {} (resp 503 "") []) :retry-after)))
+      (is (not (contains? (failure {} (resp 503 "" :headers {"Retry-After" "soon"}) []) :retry-after))))
+    (testing "no other status carries it"
+      (is (not (contains? (failure {} (resp 500 "" :headers {"Retry-After" "2"}) []) :retry-after)))
+      (is (not (contains? (failure {} (resp 400 "" :headers {"Retry-After" "2"}) []) :retry-after))))))
 
 (deftest ^:parallel not-json-with-result-test
   (is (= {:status-code 502 :error-code "upstream-invalid-response" :upstream-status 200

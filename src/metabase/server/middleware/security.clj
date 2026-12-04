@@ -520,7 +520,9 @@
            "Vary"                        "Origin"})
         {"Access-Control-Allow-Headers"  "*"
          "Access-Control-Allow-Methods"  "*"
-         "Access-Control-Expose-Headers" "Content-Disposition, X-Metabase-Anti-CSRF-Token, X-Metabase-Version, X-Metabase-Workspaces-Version, Mcp-Session-Id"
+         "Access-Control-Expose-Headers" (str "Content-Disposition, X-Metabase-Anti-CSRF-Token, X-Metabase-Version, "
+                                              "X-Metabase-Workspaces-Version, Mcp-Session-Id, X-Metabase-Result-Age, "
+                                              "X-Metabase-Result-TTL, Cache-Status")
          ;; Needed for Embedding SDK. Should cache preflight requests for the specified number of seconds.
          "Access-Control-Max-Age"  "60"})))))
 

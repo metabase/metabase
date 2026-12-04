@@ -48,7 +48,10 @@
                                                    [:id        {:optional true} ms/PositiveInt]
                                                    [:slug      {:optional true} [:maybe :string]]
                                                    [:entity_id {:optional true} [:maybe :string]]]]]
-   [:client-request-id   {:optional true} [:maybe :string]]])
+   [:client-request-id   {:optional true} [:maybe :string]]
+   ;; an HTTP action's call only: a superuser's skip of the stored result, and a read hook's call
+   [:fresh?              {:optional true} [:maybe :boolean]]
+   [:read?               {:optional true} [:maybe :boolean]]])
 
 (defn- check-action-read-perms
   "Throws a permissions error unless the current user, when there is one, can read `action`."

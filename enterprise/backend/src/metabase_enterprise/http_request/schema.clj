@@ -153,10 +153,14 @@
    [:fn {:error/message "a condition has equals or absent, not both"}
     #(not (and (contains? % :equals) (contains? % :absent)))]])
 
+(def max-cache-ttl-seconds
+  "The longest an HTTP action may keep a result: an hour."
+  3600)
+
 (mr/def ::cache
-  "How long the `result` of a success may be reused, in seconds: at most an hour."
+  "How long the `result` of a success may be reused, in seconds: at most [[max-cache-ttl-seconds]]."
   [:map {:closed true}
-   [:ttl_seconds [:int {:min 1 :max 3600}]]])
+   [:ttl_seconds [:int {:min 1 :max max-cache-ttl-seconds}]]])
 
 (mr/def ::response
   "The `response` of an HTTP action: the statuses that count as success (any 2xx by default), the path of the error
