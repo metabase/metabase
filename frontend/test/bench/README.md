@@ -97,7 +97,7 @@ Three details decide whether a reading means anything:
   does. `measure.ts` forces `lo` to 1500 and puts it back on exit.
 - **Only the backend port is shaped.** The harness drives Chrome over CDP on
   loopback as well. Delaying that channel would move the moment each reading is
-  taken without moving the load the reading describes, so a `prio` qdisc and
+  taken without moving the load the reading describes, so an `ets` qdisc and
   four `u32` filters scope netem to the port in the measured URL.
 - **A packet crosses `lo` egress once per direction**, so netem is given half of
   `NETWORK_LATENCY`. The variable stays a round trip, the same thing it meant
