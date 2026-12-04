@@ -104,7 +104,8 @@
   "Start a read-only preview as the user `user_id`, or as the group `group_id` with the attribute values `attributes`
   that its rules read, through the group's stand-in user: the last preview of a group to start sets the values of
   every open preview of it. Returns the preview's `id`, its `token` and when it expires. The token is shown only here:
-  send it as the `X-Metabase-Preview-Token` header, and every request that carries it runs as that person. A preview
+  send it as the `X-Metabase-Preview-Token` header, and every request that carries it, except on a path that only a
+  bearer token authenticates, runs as that person. A preview
   lasts 10 minutes, is never renewed, and ends with the admin's session. When the Activity log is enabled, it records
   one row: the admin, and the person or group previewed."
   [_route-params
