@@ -42,6 +42,7 @@ import { useSaveAnalysis } from "../use-save-analysis";
 import { useSettledValue } from "../use-settled-value";
 import { useStoredSettings } from "../use-stored-settings";
 
+import { AnalysisActionsMenu } from "./AnalysisActionsMenu";
 import { AnalysisResult } from "./AnalysisResult";
 import { AnalysisTitle, getNewAnalysisTitle } from "./AnalysisTitle";
 import { AnalysisToolbar } from "./AnalysisToolbar";
@@ -135,6 +136,7 @@ export const AnalysisWorkspace = ({
     datasetQuery,
     drill,
     rawSeries,
+    dataset,
     isRunning,
     error: analysisError,
   } = useAnalysis({
@@ -295,6 +297,14 @@ export const AnalysisWorkspace = ({
           isSetupOpen={isSetupOpen}
           canSave={canSave}
           isSaveDisabled={isSaveDisabled}
+          actionsMenu={
+            <AnalysisActionsMenu
+              savedCard={saved?.card}
+              rawSeries={rawSeries}
+              dataset={dataset}
+              baseQuery={baseQuery}
+            />
+          }
           onTableChange={onTableChange}
           onChangeSettings={onChangeSettings}
           onToggleFilters={toggleFilters}
