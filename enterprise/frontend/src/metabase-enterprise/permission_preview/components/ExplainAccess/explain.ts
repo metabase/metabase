@@ -130,7 +130,10 @@ export function usesSql(reasons: PermissionDebugReasons) {
   return (reasons["sql-cards"] ?? []).length > 0;
 }
 
-/** Whether a table is one that holds a question's download at `level` */
+/**
+ * Whether `table` sets a question's download at `level`: its level is `level`,
+ * and it is the question's only table or the question's tables differ in level
+ */
 export function setsDownloadLimit(
   table: PermissionDebugTable,
   tables: PermissionDebugTable[],
