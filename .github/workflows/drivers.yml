@@ -1395,12 +1395,14 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-starburst-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.starburst-should-run == 'true' }}
-    # trino is a memory hog and frequently runs out of memory on 16GB runners.
-    # note that running out of memory manifests as random job cancellations
-    # that give no indication of memory being the root cause of the problem.
-    runs-on: ubuntu-latest-8-cores
+    # trino is a memory hog and frequently runs out of memory on 16GB runners,
+    # so ci-conductor's runner rules should give this job more memory (it ran
+    # on ubuntu-latest-8-cores before). Running out of memory manifests as
+    # random job cancellations that give no indication of memory being the
+    # root cause of the problem.
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['be-tests-starburst-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
