@@ -36,8 +36,7 @@
 
 (def known-placeholder-pattern
   "What a `graphql` query can't hold: text that names a placeholder of a known namespace, as `{{params.x}}`. The query is
-  sent as written, so such text would reach the service as braces. The Data Studio editor checks a query with a copy of
-  this pattern, and both are tested on the same table of cases."
+  sent as written, so such text would reach the service as braces."
   #"\{\{\s*(?:params|user|env|secrets|request|app|action|config)\.[^{}]*\}\}")
 
 (defn- invalid-parameters

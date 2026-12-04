@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 import { t } from "ttag";
+import _ from "underscore";
 
 import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
@@ -49,11 +50,10 @@ export function HttpRequestBodyEditor({
   const isGet = request.method === "GET";
   const canAddFormField = !readOnly && request.bodyType === "form";
   // the query's and the variables' errors show under their editors
-  const sectionErrors = Object.fromEntries(
-    Object.entries(errors).filter(
-      ([key]) =>
-        !isErrorKeyIn(key, QUERY_KEY) && !isErrorKeyIn(key, VARIABLES_KEY),
-    ),
+  const sectionErrors = _.omit(
+    errors,
+    (_message, key) =>
+      isErrorKeyIn(key, QUERY_KEY) || isErrorKeyIn(key, VARIABLES_KEY),
   );
 
   return (

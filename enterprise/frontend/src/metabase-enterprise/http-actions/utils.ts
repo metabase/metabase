@@ -93,9 +93,6 @@ const OPTIONAL_BLOCK = /\[\[[\s\S]*?\]\]/g;
 const ESCAPED_PAIR = /(\\+)(\{\{|\}\}|\[\[|\]\])/g;
 // a private-use character, as the backend puts in place of an escaped pair, which no placeholder or block holds
 const ESCAPED_PAIR_TEXT = "\uE000";
-// the same pattern as `known-placeholder-pattern` in metabase.http-request.render, tested on the same table of cases
-const KNOWN_PLACEHOLDER =
-  /\{\{\s*(?:params|user|env|secrets|request|app|action|config)\.[^{}]*\}\}/;
 
 const USER_FIELDS = ["id", "email", "first_name", "last_name", "groups"];
 
@@ -189,14 +186,6 @@ function getUnescapedPlaceholderNames(
     secrets: namesIn("secrets"),
     env: namesIn("env"),
   };
-}
-
-/**
- * The first text in `query`, a GraphQL query, that names a placeholder of a known namespace, as `{{params.x}}`; undefined
- * when it names none. A query is sent as written, so such text would reach the service as braces.
- */
-export function findKnownPlaceholder(query: string): string | undefined {
-  return KNOWN_PLACEHOLDER.exec(query)?.[0];
 }
 
 /** The `failure_when` of an action with a `graphql` body that sets none. */

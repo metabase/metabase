@@ -222,8 +222,7 @@
                  (render/request-template-errors {:method "POST"
                                                   :url    "https://h/graphql"
                                                   :body   {:type "graphql" :query query}}))]
-    (testing "a query that names a placeholder of a known namespace is refused; the editor checks with the same pattern,
-              on this table"
+    (testing "a query that names a placeholder of a known namespace is refused"
       (doseq [[query refused?] [["{{params.x}}"                     true]
                                 ["{{ params.x }}"                   true]
                                 ["{{user.email}}"                   true]
