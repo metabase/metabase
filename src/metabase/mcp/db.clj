@@ -300,7 +300,7 @@
   (t2/delete! :model/McpGroupPermission
               {:where [:not (usage-controls/visible-groups-clause :group_id advanced?)]}))
 
-(defn user-id->tenant-id
+(mu/defn user-id->tenant-id
   "Map of user id to `tenant_id` for `user-ids`. An empty collection asks nothing of the
   database and answers `{}` — `[:in ()]` is not valid SQL.
 
@@ -315,7 +315,9 @@
 
   `int?` rather than `Long` on purpose: `core_user.id` comes back from JDBC as an `Integer`, so a
   Long-only check would pass its tests and refuse every real call."
-  [user-ids]
+  [user-ids :- [:set int?]]
+  ;; The schema refuses the same values, but in prod a failed schema check only logs a warning, so this guard is
+  ;; what keeps them out of the SQL there.
   (when-not (coll? user-ids)
     (throw (ex-info "MCP: user ids must be a collection of integers" {:user-ids user-ids})))
   (when-let [invalid (seq (remove int? user-ids))]
