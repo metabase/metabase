@@ -314,6 +314,61 @@ export function setupRootCollectionItemsEndpoint({
   );
 }
 
+/**
+ * Serves the root collection of each namespace. `GET /api/collection/root`
+ * returns `rootCollection` with the requested `namespace`.
+ * `GET /api/collection/root/items` returns `rootCollectionItems` without a
+ * `namespace`, the items in `namespaceRootItems` for a listed namespace, and no
+ * items for other namespaces.
+ *
+ * Register it before `setupCollectionsEndpoints` and
+ * `setupCollectionByIdEndpoint`: fetch-mock answers with the first route that
+ * matches.
+ */
+export function setupNamespacedRootCollectionEndpoints({
+  rootCollection,
+  rootCollectionItems,
+  namespaceRootItems = {},
+  delay,
+}: {
+  rootCollection: Collection;
+  rootCollectionItems: CollectionItem[];
+  namespaceRootItems?: Partial<
+    Record<NonNullable<CollectionNamespace>, CollectionItem[]>
+  >;
+  delay?: number;
+}) {
+  const getNamespace = (url: string) =>
+    new URL(url).searchParams.get("namespace");
+  const itemsByNamespace = new Map<string, CollectionItem[]>(
+    Object.entries(namespaceRootItems),
+  );
+
+  fetchMock.get(
+    "path:/api/collection/root",
+    (call) => ({ ...rootCollection, namespace: getNamespace(call.url) }),
+    { name: "namespaced-collection-root", delay },
+  );
+  fetchMock.get(
+    "path:/api/collection/root/items",
+    (call) => {
+      const namespace = getNamespace(call.url);
+      const items =
+        namespace == null
+          ? rootCollectionItems
+          : (itemsByNamespace.get(namespace) ?? []);
+      return {
+        data: items,
+        total: items.length,
+        models: [],
+        limit: null,
+        offset: null,
+      };
+    },
+    { name: "namespaced-root-collection-items", delay },
+  );
+}
+
 export function setupDashboardItemsEndpoint({
   dashboard,
   dashboardItems,
