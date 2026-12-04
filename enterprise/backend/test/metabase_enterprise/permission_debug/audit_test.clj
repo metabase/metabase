@@ -295,3 +295,17 @@
        (read-everything! (partial client/client (session.tu/insert-session! person-id)) items)
        (doseq [[table row-count] (rows-of-the-person person-id)]
          (is (pos? row-count) (name table)))))))
+
+(deftest a-preview-request-is-not-counted-as-react-sdk-traffic-test
+  (mt/with-prometheus-system! [_ system]
+    (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})
+          sdk-responses   #(mt/metric-value system :metabase-sdk/response {:status "200"})]
+      (testing "guard: the admin's own request with the React SDK header counts"
+        (client/client (admin-session-key!) :get 200 "user/current"
+                       {:request-options {:headers {"x-metabase-client" "embedding-sdk-react"}}})
+        (is (= 1.0 (sdk-responses))))
+      (testing "the same request in a preview doesn't count"
+        (client/client :get 200 "user/current"
+                       {:request-options {:headers {"x-metabase-preview-token" token
+                                                    "x-metabase-client"        "embedding-sdk-react"}}})
+        (is (= 1.0 (sdk-responses)))))))

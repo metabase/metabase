@@ -255,7 +255,8 @@
   (some-> s (u/truncate 254)))
 
 (defn embedding-mw
-  "Reads Metabase Client and Version headers and binds them to *metabase-client{-version}*."
+  "Reads Metabase Client and Version headers and binds them to *metabase-client{-version}*. A permission preview's
+  responses (a request with `:previewing-admin-id`) aren't counted as embedding traffic."
   [handler]
   (fn embedding-mw-fn
     [request respond raise]
@@ -266,19 +267,21 @@
           route (embedding-route (:uri request))
           ;; *client* is the SDK/client identity from the header, with -preview suffix if applicable
           client (truncate-header (cond-> metabase-client-header
-                                    preview? (some-> (str "-preview"))))]
+                                    preview? (some-> (str "-preview"))))
+          count-response? (and (nil? route)
+                               (embedding-context? metabase-client-header)
+                               (not (:previewing-admin-id request)))]
       (binding [*client*            client
                 *client-identifier* identifier
                 *route*             route
                 *version*           version]
         (handler request
                  (fn responder [response]
-                   ;; Only track prometheus when NO route match AND header is an embedding context
-                   (when (and (nil? route) (embedding-context? metabase-client-header))
+                   (when count-response?
                      (track-sdk-response metabase-client-header response))
                    (respond response))
                  (fn raiser [response]
-                   (when (and (nil? route) (embedding-context? metabase-client-header))
+                   (when count-response?
                      (track-sdk-response metabase-client-header
                                          (if (:status response)
                                            response
