@@ -2,11 +2,10 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.execute :as http-actions.execute]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.actions.core :as actions]
-   [metabase.actions.http :as actions.http]
-   [metabase.actions.provider-test-util :as provider-tu]
    [metabase.analytics.snowplow :as snowplow]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.dashboards.models.dashboard-card :as dashboard-card]
@@ -175,19 +174,19 @@
            (testing desc
              (is (=? not-allowed
                      (actions-rest.tu/thrown #(mt/with-test-user :crowberto
-                                                (http-actions.execute/test-http-action! action parameters opts)))))
+                                                (http-actions.impl/test-http-action! action parameters opts)))))
              (testing "under request/as-admin, as the public endpoints run"
                (is (=? not-allowed
                        (actions-rest.tu/thrown #(request/as-admin
-                                                  (http-actions.execute/test-http-action! action parameters opts))))))))
+                                                  (http-actions.impl/test-http-action! action parameters opts))))))))
          (testing "the grant with no current user"
            (is (=? not-allowed
                    (actions-rest.tu/thrown #(request/as-admin
-                                              (http-actions.execute/test-http-action! action parameters {:http-grant :admin-test}))))))
+                                              (http-actions.impl/test-http-action! action parameters {:http-grant :admin-test}))))))
          (testing "the grant, for the endpoint's superuser"
            (is (=? {:result {:request_id "req-1"}}
                    (mt/with-test-user :crowberto
-                     (http-actions.execute/test-http-action! action parameters {:http-grant :admin-test}))))))
+                     (http-actions.impl/test-http-action! action parameters {:http-grant :admin-test}))))))
        (is (= 1 (count @requests)))))))
 
 (deftest test-ring-shaped-response-test
@@ -321,7 +320,7 @@
             http_action))
     (is (= {:github_api_url "https://api.github.com"} env_defaults))
     (testing "the resolved definition is one an `http_action` may have, so detach can save it as is"
-      (is (nil? (actions.http/validate! {:name "detached" :type :http_action :http_action http_action} false))))
+      (is (nil? (http-actions.impl/validate! {:name "detached" :type :http_action :http_action http_action} false))))
     (testing "nothing is saved"
       (is (some? resolved)))))
 

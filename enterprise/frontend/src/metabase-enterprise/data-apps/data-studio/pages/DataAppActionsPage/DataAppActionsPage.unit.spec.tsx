@@ -16,11 +16,10 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
-import { actionApi } from "metabase/api";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { defer } from "metabase/utils/promise";
-import { useListDataAppsQuery } from "metabase-enterprise/api";
+import { httpActionApi, useListDataAppsQuery } from "metabase-enterprise/api";
 import type { BaseEntityId, DataApp, HttpAction } from "metabase-types/api";
 import {
   createMockActionProvider,
@@ -480,7 +479,7 @@ describe("DataAppActionsPage", () => {
 
     await act(async () => {
       await store.dispatch(
-        actionApi.endpoints.updateHttpAction.initiate({
+        httpActionApi.endpoints.updateHttpAction.initiate({
           id: REQUEST_DISCOUNT.id,
           archived: true,
         }),
