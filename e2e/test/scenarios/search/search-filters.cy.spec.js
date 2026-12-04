@@ -543,7 +543,7 @@ describe("scenarios > search", () => {
       });
     });
 
-    describe("verified filter", () => {
+    describe("curated filter", () => {
       beforeEach(() => {
         H.activateToken("pro-self-hosted");
         H.createModerationReview({
@@ -551,28 +551,43 @@ describe("scenarios > search", () => {
           moderated_item_type: "card",
           moderated_item_id: ORDERS_COUNT_QUESTION_ID,
         });
+        H.createCollection({
+          name: "Curated search collection",
+          authority_level: "official",
+        }).then(({ body }) => {
+          H.createQuestion({
+            name: "Official curated question",
+            collection_id: body.id,
+            query: { "source-table": ORDERS_ID, limit: 1 },
+          });
+        });
       });
 
-      it("should filter results by verified items", () => {
+      it("should filter results by curated content", () => {
         cy.visit("/");
 
         H.commandPaletteSearch("e");
         cy.wait("@search");
 
-        cy.intercept("GET", "/api/search?q=*verified=true*").as(
-          "verifiedSearch",
-        );
-        cy.findByTestId("verified-search-filter")
-          .findByLabelText("Verified items only")
+        cy.intercept("GET", "/api/search?q=*curated=true*").as("curatedSearch");
+        cy.findByTestId("curated-search-filter")
+          .findByLabelText("Curated content only")
           .click();
 
-        cy.url().should("include", "verified=true");
-        cy.wait("@verifiedSearch");
+        cy.url().should("include", "curated=true");
+        cy.wait("@curatedSearch");
 
-        cy.findAllByTestId("search-result-item").each((result) => {
-          cy.wrap(result).within(() => {
-            cy.findByLabelText("verified_filled icon").should("exist");
-          });
+        cy.contains(
+          '[data-testid="search-result-item"]',
+          "Official curated question",
+        ).within(() => {
+          cy.findByLabelText("verified_filled icon").should("not.exist");
+        });
+        cy.contains(
+          '[data-testid="search-result-item"]',
+          "Orders, Count",
+        ).within(() => {
+          cy.findByLabelText("verified_filled icon").should("exist");
         });
       });
     });

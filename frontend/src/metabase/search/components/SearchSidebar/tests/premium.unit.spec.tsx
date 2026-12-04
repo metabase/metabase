@@ -2,9 +2,12 @@ import userEvent from "@testing-library/user-event";
 
 import { screen, within } from "__support__/ui";
 import type { URLSearchFilterQueryParams } from "metabase/common/search/types";
+import { reinitialize } from "metabase/plugins";
 import type { SearchSidebarSetupOptions } from "metabase/search/components/SearchSidebar/tests/setup";
 import { setup } from "metabase/search/components/SearchSidebar/tests/setup";
 import { createMockTokenFeatures } from "metabase-types/api/mocks";
+
+beforeEach(reinitialize);
 
 const setupPremium = async (opts?: SearchSidebarSetupOptions) => {
   setup({

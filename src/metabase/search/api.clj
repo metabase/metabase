@@ -319,6 +319,8 @@
   - `curated`: set to true to search verified items, official-collection content, and qualifying Library content
   - `verified`: compatibility alias for `curated`; includes the same curation categories
 
+  Deprecated in-place search approximates curation: it does not check Library ancestry for card-like models.
+
   Supported item types vary by filter."
   {:scope api-scope/data-app}
   [_route-params
