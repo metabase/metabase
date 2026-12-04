@@ -246,10 +246,7 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 
     recentModels: (recentModelsResult.data ?? [])
       .filter(isRecentModel)
-      .filter(
-        (model) =>
-          !filters.curated || models?.some(({ id }) => id === model.id),
-      )
+      .filter((model) => !filters.curated || model.curated)
       .slice(0, recentsCap),
   };
 }

@@ -2,9 +2,30 @@
   "The recent views of Cards, Models and Metrics."
   (:require
    [metabase.activity-feed.recent-views.render :as recent-views.render]
-   [metabase.models.interface :as mi]))
+   [metabase.collections.curation :as curation]
+   [metabase.collections.models.collection :as collection]
+   [metabase.models.interface :as mi]
+   [metabase.premium-features.core :as premium-features]
+   [metabase.queries.db :as queries.db]))
 
 (set! *warn-on-reflection* true)
+
+(defn load-cards
+  "Load recent Cards with canonical curation verdicts, independent of search pagination."
+  [card-ids]
+  (let [models    (queries.db/recent-view-cards card-ids)
+        verified? (premium-features/has-feature? :content-verification)
+        official? (premium-features/has-feature? :official-collections)
+        library?  (premium-features/has-feature? :library)
+        roots     (if library? (collection/root-collection-types models) (repeat nil))]
+    (mapv (fn [model root-type]
+            (assoc model :curated
+                   (curation/curated? {:model                "dataset"
+                                       :verified             (and verified? (= "verified" (:moderated-status model)))
+                                       :official_collection  (and official?
+                                                                  (= "official" (some-> (:collection_authority_level model) name)))
+                                       :root_collection_type (when library? root-type)})))
+          models roots)))
 
 (defn render-card
   "The recent view item of the loaded Question `card`, or nil when it must not be shown."
@@ -41,6 +62,7 @@
      :database_id       (:database_id dataset)
      :description       (:description dataset)
      :model             :dataset
+     :curated           (:curated dataset)
      :result_metadata   (:result_metadata dataset)
      :can_write         (mi/can-write? dataset)
      :timestamp         (str timestamp)

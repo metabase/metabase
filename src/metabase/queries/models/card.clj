@@ -3113,13 +3113,13 @@
               :hydrate queries.collection-items/hydrate}})
 
 (defmethod recent-views/spec :model/Card [_model]
-  {"card"    {:load   queries.db/recent-view-cards
+  {"card"    {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-card
               :type   "question"}
-   "dataset" {:load   queries.db/recent-view-cards
+   "dataset" {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-model
               :type   "model"}
-   "metric"  {:load   queries.db/recent-view-cards
+   "metric"  {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-metric
               :type   "metric"}})
 
