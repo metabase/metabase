@@ -117,5 +117,6 @@
             {:keys [id]} (import! (assoc-in (fixture) [:http_action :request :body] body))
             exported     (export id)]
         (is (= body (get-in exported [:http_action :request :body])))
-        (is (= body (get-in (yaml/parse-string (yaml-of exported)) [:http_action :request :body])))
+        (is (= body (get-in (serialization/parse-entity-yaml (serialization/entity-yaml exported))
+                            [:http_action :request :body])))
         (is (= exported (export (:id (import! exported)))))))))
