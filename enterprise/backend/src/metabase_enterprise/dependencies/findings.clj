@@ -1,6 +1,5 @@
 (ns metabase-enterprise.dependencies.findings
-  "Every entity whose analysis failed, with its errors and their causes, and the drains that make the dependencies and
-  the findings current."
+  "Every entity whose analysis failed, with its errors and their causes, and the drain that makes the findings current."
   (:require
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.db :as dependencies.db]
@@ -42,29 +41,16 @@
   (ex-info (tru "The analysis cannot run while one of its jobs is disabled by its batch size.")
            {:status-code 503}))
 
-(mu/defn- drain! :- :nil
-  "Run `batches`, `run-batch-in-place!` fns of jobs, in turn until none has work left or the drain's time limit passed.
-  Throws a 503 when Metabase is in read-only mode or one of the jobs `enabled?` reports is disabled."
-  [batches  :- [:sequential [:fn ifn?]]
-   enabled? :- [:sequential [:fn ifn?]]]
-  (when (cloud-migration/read-only-mode)
-    (throw (ex-info (tru "The analysis cannot run while Metabase is in read-only mode.")
-                    {:status-code 503})))
-  (when (or (not (every? #(%) enabled?))
-            (= :disabled (task.util/drain! batches)))
-    (throw (job-disabled-error))))
-
 (mu/defn drain-pending! :- :nil
   "Run the jobs until none has work left for [[failed-entities]] of the same `opts` or the drain's time limit passed.
   Throws a 503 when Metabase is in read-only mode or a job is disabled."
   [opts :- ::dependencies.schema/findings-opts]
-  (drain! (job-batches opts) jobs-enabled?))
-
-(mu/defn drain-dependencies! :- :nil
-  "Run the UpdateDependencies job until it has no work left or the drain's time limit passed, leaving the jobs it
-  triggers to their schedule. Throws a 503 when Metabase is in read-only mode or the job is disabled."
-  []
-  (drain! [#(task.dependency/run-batch-in-place! {})] [task.dependency/enabled?]))
+  (when (cloud-migration/read-only-mode)
+    (throw (ex-info (tru "The analysis cannot run while Metabase is in read-only mode.")
+                    {:status-code 503})))
+  (when (or (not (every? #(%) jobs-enabled?))
+            (= :disabled (task.util/drain! (job-batches opts))))
+    (throw (job-disabled-error))))
 
 ;;; ------------------------------------------- Reading the findings -------------------------------------------
 

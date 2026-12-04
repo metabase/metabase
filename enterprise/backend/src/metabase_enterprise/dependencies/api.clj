@@ -3,18 +3,17 @@
    [clojure.string :as str]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
-   [metabase-enterprise.dependencies.findings :as deps.findings]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as analysis-finding-error]
    [metabase-enterprise.dependencies.models.dependency :as dependency]
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.schema :as deps.schema]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.sandbox.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
-   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.documents.schema :as documents.schema]
    [metabase.graph.core :as graph]
@@ -477,12 +476,14 @@
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
   The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which
-  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency."
+  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency. On a
+  node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type]} :- [:map {:closed true}
                          [:id {:optional true} ms/PositiveInt]
                          [:type {:optional true} ::deps.dependency-types/dependency-types]]]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [starting-nodes [[type id]]
         upstream-graph (readable-graph-dependencies {:include-archived-items :all})
         downstream-graph (graph/cached-graph (readable-graph-dependents))
@@ -591,7 +592,9 @@
    - `query`: Search string to filter results by name or location (case-insensitive)
    - `include-personal-collections`: Include items in personal collections (default: false)
    - `sort-column`: Column to sort by - name, location, or view-count (default: name)
-   - `sort-direction`: Sort direction - asc or desc (default: asc)"
+   - `sort-direction`: Sort direction - asc or desc (default: asc)
+
+   On a node whose scheduler is disabled, the dependencies awaiting computation are computed first."
   [_route-params
    {:keys [id type dependent-types dependent-card-types broken
            query include-personal-collections sort-column sort-direction]
@@ -599,6 +602,7 @@
          sort-column :name
          sort-direction :asc}} :- dependents-args]
   (api/read-check (dependencies.db/entity type id))
+  (task.dependency/drain-unless-scheduled!)
   (let [downstream-graph (graph/cached-graph (readable-graph-dependents {:broken broken}))
         nodes (vec (-> (graph/children-of downstream-graph [[type id]])
                        (get [type id])))
@@ -880,44 +884,20 @@
               (fetch-and-hydrate-nodes nodes-by-type))
         (sort-dependents sort-column sort-direction))))
 
-(mr/def ::backfill-status
+(api.macros/defendpoint :get "/backfill-status" :- [:map
+                                                    [:complete :boolean]
+                                                    [:failed [:sequential [:map
+                                                                           [:type ::deps.dependency-types/dependency-types]
+                                                                           [:id   ms/PositiveInt]]]]]
   "Whether no entity awaits the computation of its dependencies, as `complete`, and the entities whose dependencies
-  the job gave up computing until they change, as `failed`. Those don't count as awaiting, so the graph is only whole
-  when `complete` is true and `failed` is empty."
-  [:map {:closed true}
-   [:complete :boolean]
-   [:failed [:sequential [:map {:closed true}
-                          [:type ::deps.dependency-types/dependency-types]
-                          [:id   ms/PositiveInt]]]]])
-
-(mu/defn- backfill-status :- ::backfill-status
-  []
+  the job gave up computing until they change, as `failed`, for superusers. Those don't count as awaiting, so the
+  graph is only whole when `complete` is true and `failed` is empty."
+  [_route-params _query-params]
+  (api/check-superuser)
   ;; Unpaged, assuming the job gives up on few entities. Page `failed` if instances with many show up.
   {:complete (not (deps.dependency-status/has-pending-entities?))
    :failed   (mapv (fn [{:keys [entity_type entity_id]}] {:type entity_type :id entity_id})
                    (dependencies.db/given-up-dependency-statuses))})
-
-(api.macros/defendpoint :get "/backfill-status" :- ::backfill-status
-  "The status of the dependency graph of the request's worktree, as the response schema describes it, for superusers."
-  [_route-params _query-params _body _request]
-  (api/check-superuser)
-  (backfill-status))
-
-(api.macros/defendpoint :post "/backfill" :- ::backfill-status
-  "Compute the dependencies of every entity of the request's worktree awaiting them now, without the scheduler, for
-  superusers, and return the status `GET /backfill-status` returns for that worktree; other worktrees keep awaiting
-  the job. Leaves the result metadata and analysis jobs the computation triggers to their schedule. Calls on one node
-  take batches in turn with each other and that node's job; calls on different nodes can compute the same entity at
-  once, which can count a failure for it or make a later batch compute it again. Stops after the drain's time limit,
-  with `complete` false while entities still await. Fails with a 503 when Metabase is in read-only mode or a
-  `MB_DEPENDENCY_BACKFILL_BATCH_SIZE` that isn't positive disables the job."
-  [_route-params _query-params _body _request]
-  (api/check-superuser)
-  ;; while only the default worktree exists a request works in every worktree, so a worktree created mid-drain would
-  ;; join it
-  (mdb/with-worktree-scope (or (mdb/worktree-id) mdb/default-worktree-id)
-    (deps.findings/drain-dependencies!)
-    (backfill-status)))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/dependencies` routes."
