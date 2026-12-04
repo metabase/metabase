@@ -596,7 +596,7 @@
   [:map-of [:ref ::id/table] [:ref ::sandboxing.details.entry]])
 
 (mr/def ::sandboxing.exposed-field-ids
-  "For each Table whose sandbox has been applied to a query, the IDs of its Fields that the sandbox returns. Stashed on the query by the enterprise sandboxing middleware, which drops or refuses refs to the Table's other Fields."
+  "For each Table whose sandbox has been applied to a query, the IDs of its Fields that the sandbox returns."
   [:map-of [:ref ::id/table] [:sequential [:ref ::id/field]]])
 
 (mr/def ::query.snapshot

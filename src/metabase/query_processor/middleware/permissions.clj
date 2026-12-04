@@ -31,7 +31,8 @@
   [_query])
 
 (defenterprise check-sandboxes-applied
-  "OSS implementation always returns `nil` because sandboxing is an EE-only feature."
+  "Throw if `query` reads a Table with an enforced Sandbox around that Sandbox. The OSS implementation always returns
+  `nil` because sandboxing is an EE-only feature."
   metabase-enterprise.sandbox.query-processor.middleware.sandboxing
   [_query])
 
