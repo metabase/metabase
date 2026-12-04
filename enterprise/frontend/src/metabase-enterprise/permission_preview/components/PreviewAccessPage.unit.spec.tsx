@@ -345,15 +345,9 @@ describe("PreviewAccessPage", () => {
     const toolbar = await screen.findByRole("status", {
       name: "Previewing as",
     });
-    await waitFor(() =>
-      expect(toolbar).toHaveTextContent("Starting the preview…"),
-    );
+    expect(toolbar).toHaveTextContent("Previewing as Sandy Sales");
     expect(await screen.findByText("Loading…")).toBeVisible();
     expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
-    const explainButton = screen.getByRole("button", {
-      name: "Explain access",
-    });
-    expect(explainButton).toBeDisabled();
 
     releaseStart();
 
@@ -366,7 +360,9 @@ describe("PreviewAccessPage", () => {
       screen.getByRole("status", { name: "Previewing as" }),
     ).toHaveTextContent("Previewing as Sandy Sales");
 
-    await userEvent.click(explainButton);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Explain access" }),
+    );
 
     expect(
       await screen.findByText(
@@ -568,6 +564,24 @@ describe("PreviewAccessPage", () => {
     expect(
       await screen.findByText("A member of Sales can see this question."),
     ).toBeInTheDocument();
+  });
+
+  it("keeps the toolbar naming the new person, with Explain access enabled, while the switch's start is pending", async () => {
+    const { holdNextStarts, releaseStart } = setup();
+    await userEvent.click(await screen.findByText("Sandy Sales"));
+    await getFrame("Sandy Sales");
+
+    holdNextStarts();
+    await userEvent.click(screen.getByText("Tina Tenant"));
+
+    expect(
+      screen.getByRole("status", { name: "Previewing as" }),
+    ).toHaveTextContent("Previewing as Tina Tenant");
+    expect(
+      screen.getByRole("button", { name: "Explain access" }),
+    ).toBeEnabled();
+    releaseStart();
+    await getFrame("Tina Tenant");
   });
 
   it("resets the explanation to the cards view when a different person is selected", async () => {
@@ -889,7 +903,7 @@ describe("PreviewAccessPage", () => {
       window.matchMedia = lightModeMatchMedia;
     });
 
-    it("shows neither 'Starting the preview…' nor 'Loading…' for the first 100ms after a pick", async () => {
+    it("shows no 'Loading…' for the first 100ms after a pick", async () => {
       jest.useFakeTimers();
       const user = userEvent.setup({
         advanceTimers: jest.advanceTimersByTime,
@@ -897,16 +911,12 @@ describe("PreviewAccessPage", () => {
       const { releaseStart } = setup({ holdStart: true });
 
       await user.click(await screen.findByText("Sandy Sales"));
-      const toolbar = screen.getByRole("status", { name: "Previewing as" });
-      expect(toolbar).not.toHaveTextContent("Starting the preview…");
       expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 
       act(() => jest.advanceTimersByTime(LOADER_DELAY_MS - 1));
-      expect(toolbar).not.toHaveTextContent("Starting the preview…");
       expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 
       act(() => jest.advanceTimersByTime(1));
-      expect(toolbar).toHaveTextContent("Starting the preview…");
       expect(screen.getByText("Loading…")).toBeInTheDocument();
       releaseStart();
       await getFrame("Sandy Sales");

@@ -322,7 +322,6 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
         ) : (
           <PreviewToolbar
             target={target}
-            isStarted={session != null}
             linkText={linkText}
             frameKey={frameKey}
             onOpen={handleOpen}

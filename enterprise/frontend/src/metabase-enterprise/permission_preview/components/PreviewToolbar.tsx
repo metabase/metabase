@@ -11,7 +11,6 @@ import {
 } from "metabase/ui";
 
 import { AddressBox } from "./AddressBox";
-import { DelayedContent } from "./DelayedContent";
 import { GroupPreviewInfo } from "./GroupPreviewInfo";
 import S from "./PreviewToolbar.module.css";
 import { PreviewedUserName } from "./PreviewedUserName";
@@ -19,7 +18,6 @@ import type { PreviewTarget } from "./types";
 
 interface PreviewToolbarProps {
   target: PreviewTarget;
-  isStarted: boolean;
   linkText: string;
   frameKey: string | null;
   onOpen: (item: string, linkText: string) => void;
@@ -31,7 +29,6 @@ interface PreviewToolbarProps {
 /** Says whose view the frame shows and that it is read-only, above the address box. */
 export function PreviewToolbar({
   target,
-  isStarted,
   linkText,
   frameKey,
   onOpen,
@@ -67,11 +64,7 @@ export function PreviewToolbar({
         <Flex align="center" gap="sm">
           <Icon name="eye" c="inherit" />
           <Text fw="bold" c="inherit">
-            {isStarted ? (
-              getSentence(target)
-            ) : (
-              <DelayedContent>{t`Starting the preview…`}</DelayedContent>
-            )}
+            {getSentence(target)}
           </Text>
         </Flex>
         <Tooltip
@@ -101,7 +94,6 @@ export function PreviewToolbar({
           className={isExplainOpen ? undefined : S.toolbarButton}
           variant={isExplainOpen ? "filled" : "default"}
           aria-pressed={isExplainOpen}
-          disabled={!isStarted}
           onClick={onToggleExplain}
         >{t`Explain access`}</Button>
       </Flex>
