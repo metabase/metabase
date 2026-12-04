@@ -25,7 +25,6 @@ const FORWARDED_REQUEST_HEADERS = new Set([
   "accept",
   "x-metabase-locale",
   "x-metabase-client-version",
-  "x-metabase-request-id",
   "x-metabase-embed-referrer",
   "traceparent",
 ]);
@@ -200,8 +199,6 @@ export function installHostBroker(
       const controller = new AbortController();
       inFlight.set(data.id, controller);
       const response = await handleBrokerRequest(data, controller.signal, {
-        // The host stamps the app identity: the backend uses it to pick which HTTP actions the
-        // request may use, so a value the frame sends would let one app borrow another's.
         "x-metabase-client-identifier": appSlug,
       });
       inFlight.delete(data.id);
