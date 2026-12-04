@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.group-access :as group-access]
+   [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.actions-rest.test-util :as actions-rest.tu]
    [metabase.lib.core :as lib]
@@ -158,44 +159,40 @@
 (defn- read-through-app!
   "Rasta's read of `action` through the data `app`, as a read hook calls it."
   [app action]
-  (mt/user-http-request :rasta :post 200 (format "action/%s/execute" (:id action))
-                        {:request-options {:headers {"x-metabase-client"            "data-app"
-                                                     "x-metabase-client-identifier" (:slug app)}}}
+  (mt/user-http-request :rasta :post 200 (format "action/%s/execute" (:id action)) (data-apps.tu/as-app (:slug app))
                         {:parameters {} :read true}))
 
 (deftest hand-written-files-not-changed-test
   (actions-rest.tu/do-with-http-setup!
-   linear-response {}
-   (fn [base-url requests]
-     (mt/with-temp [:model/HttpRequestEnv    _ {:name "linear_api_url" :value base-url}
-                    :model/HttpRequestSecret _ {:name "linear_api_key" :value "key-123" :allowed_hosts [base-url]}]
-       (remote-sync.tu/with-repository [url]
-         (remote-sync.tu/with-remote-sync [url :read-write]
-           (mt/with-model-cleanup [:model/Action :model/RemoteSyncTask]
-             (remote-sync.tu/commit! url "main" hand-written-files)
-             (is (=? {:status "successful" :outcome {:kind "pulled" :count 2}} (import!)))
-             (testing "importing HTTP action files in another layout than the export's leaves nothing to push"
-               (is (= #{} (dirty-actions))))
-             (let [actions (t2/select :model/Action :entity_id [:in ["linearTeamsActionId00" "linearIssuesAction000"]])]
-               (do-with-listing-app!
-                actions
-                (fn [app]
-                  (testing "running them through a data app, which stores their results, changes neither"
-                    (is (= [{:nodes [{:id "t1" :key "ENG"}]} {:nodes [] :has_next_page false}]
-                           (mapv #(read-through-app! app %) (sort-by :name #(compare %2 %1) actions))))
-                    (is (= 2 (count @requests)))
-                    (is (= #{} (dirty-actions))))
-                  (testing "nor do runs answered from the stored results"
-                    (run! #(read-through-app! app %) actions)
-                    (is (= 2 (count @requests)))
-                    (is (= #{} (dirty-actions))))))
-               (testing "an edit through the API is a change to push"
-                 (mt/user-http-request :crowberto :put 200 (str "action/" (:id (first (filter (comp #{"linearTeams"} :name) actions))))
-                                       {:description "Edited"})
-                 (is (= #{["linearTeams" "update"]} (dirty-actions))))
-               (testing "a push of it leaves nothing to push"
-                 (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
-                 (is (= #{} (dirty-actions))))))))))))
+   linear-response {:env-name "linear_api_url" :secret-name "linear_api_key" :secret-value "key-123"}
+   (fn [_base-url requests]
+     (remote-sync.tu/with-repository [url]
+       (remote-sync.tu/with-remote-sync [url :read-write]
+         (mt/with-model-cleanup [:model/Action :model/RemoteSyncTask]
+           (remote-sync.tu/commit! url "main" hand-written-files)
+           (is (=? {:status "successful" :outcome {:kind "pulled" :count 2}} (import!)))
+           (testing "importing HTTP action files in another layout than the export's leaves nothing to push"
+             (is (= #{} (dirty-actions))))
+           (let [actions (t2/select :model/Action :entity_id [:in ["linearTeamsActionId00" "linearIssuesAction000"]])]
+             (do-with-listing-app!
+              actions
+              (fn [app]
+                (testing "running them through a data app, which stores their results, changes neither"
+                  (is (= [{:nodes [{:id "t1" :key "ENG"}]} {:nodes [] :has_next_page false}]
+                         (mapv #(read-through-app! app %) (sort-by :name #(compare %2 %1) actions))))
+                  (is (= 2 (count @requests)))
+                  (is (= #{} (dirty-actions))))
+                (testing "nor do runs answered from the stored results"
+                  (run! #(read-through-app! app %) actions)
+                  (is (= 2 (count @requests)))
+                  (is (= #{} (dirty-actions))))))
+             (testing "an edit through the API is a change to push"
+               (mt/user-http-request :crowberto :put 200 (str "action/" (:id (first (filter (comp #{"linearTeams"} :name) actions))))
+                                     {:description "Edited"})
+               (is (= #{["linearTeams" "update"]} (dirty-actions))))
+             (testing "a push of it leaves nothing to push"
+               (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
+               (is (= #{} (dirty-actions)))))))))))
 
 (defn- move-line-to-top
   "`text` with its `line` moved to the top."

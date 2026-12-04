@@ -186,4 +186,13 @@ describe("getHttpProviderActionClientErrors", () => {
     expect(getErrors({ other: { default: ["x"] } }, template)).toEqual({});
     expect(getErrors({ ids: { default: ["x"] } }, undefined)).toEqual({});
   });
+
+  it("asks for a number in an item limit while its text isn't one", () => {
+    expect(
+      getErrors({ labels: { items: { max_length: NaN } } }, template),
+    ).toEqual({
+      "http_action_provider.parameters.labels.items.max_length":
+        "Enter a number.",
+    });
+  });
 });
