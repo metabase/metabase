@@ -7,6 +7,7 @@ on:
       - "release-**"
   pull_request:
     types: [opened, synchronize, reopened]
+  merge_group:
 
 permissions:
   id-token: write
@@ -29,7 +30,7 @@ jobs:
   create-test-plan:
     needs: gate
     name: Create test plan
-    if: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.gate.outputs.verdict == 'defer' }}
     continue-on-error: true
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10

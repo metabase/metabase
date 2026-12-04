@@ -26,7 +26,7 @@ runs:
 
     # Anything headed for master runs master's own sources, so a PR can test its own changes.
     - name: Fetch ci-conductor sources from master
-      if: ${{ github.base_ref != 'master' && github.ref_name != 'master' }}
+      if: ${{ github.base_ref != 'master' && github.ref_name != 'master' && github.event.merge_group.base_ref != 'refs/heads/master' }}
       uses: actions/checkout@v7
       with:
         repository: metabase/metabase
@@ -41,7 +41,7 @@ runs:
     # e2e/support/config.js and e2e/support/ci_conductor.ts resolve these by relative
     # path at bundle time, so the sources have to land where the branch expects them.
     - name: Overlay ci-conductor sources from master
-      if: ${{ github.base_ref != 'master' && github.ref_name != 'master' }}
+      if: ${{ github.base_ref != 'master' && github.ref_name != 'master' && github.event.merge_group.base_ref != 'refs/heads/master' }}
       shell: bash
       run: |
         set -euo pipefail

@@ -69,18 +69,18 @@ jobs:
             core.setOutput('build_editions', JSON.stringify(editions));
 
       - name: Prepare release scripts
-        if: ${{ contains(github.ref, 'release-x') }}
+        if: ${{ contains(github.event.merge_group.base_ref || github.ref, 'release-x') }}
         uses: ./.github/actions/prepare-release-scripts
 
       - name: Get build dependencies
-        if: ${{ contains(github.ref, 'release-x') }}
+        if: ${{ contains(github.event.merge_group.base_ref || github.ref, 'release-x') }}
         uses: actions/github-script@v9
         id: dependencies
         with:
           script: | # js
             const { getBuildRequirements, getVersionFromReleaseBranch } = require('${{ github.workspace }}/release/dist/index.cjs');
 
-            const version = getVersionFromReleaseBranch('${{ github.ref }}');
+            const version = getVersionFromReleaseBranch('${{ github.event.merge_group.base_ref || github.ref }}');
             const requirements = getBuildRequirements(version);
 
             core.setOutput('java_version', requirements.java);
@@ -99,7 +99,7 @@ jobs:
       MB_EDITION: ${{ matrix.edition }}
       INTERACTIVE: false
       # Faster builds for devs
-      SKIP_LICENSES: ${{ github.event_name == 'pull_request' }}
+      SKIP_LICENSES: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
       # Emit bundle stats on trunk/release builds (tracked over time) and on PRs
       # (the bundle-size check reads them for both the PR head and its base ref).
       EMIT_BUNDLE_STATS: ${{ (github.ref_name == 'master' || startsWith(github.ref_name, 'release-') || github.event_name == 'pull_request') && 'true' || 'false' }}

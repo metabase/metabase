@@ -14,7 +14,10 @@ import type {
   FailedTestsBody,
   NormalizedTest,
 } from "../../release/ci-conductor/src/contract";
-import { toNumber } from "../../release/ci-conductor/src/util";
+import {
+  normalizeBranchName,
+  toNumber,
+} from "../../release/ci-conductor/src/util";
 
 // `Cypress` and `CypressCommandLine` are global namespaces provided by the
 // "cypress" types (see e2e/tsconfig.json), so they're referenced without import.
@@ -342,7 +345,7 @@ export async function reportFailedTestsToConductor(
       // PR head sha / target branch when set by e2e-test.yml, else the ambient
       // (push/local) values. Empty strings collapse to null.
       sha: COMMIT_SHA || GITHUB_SHA || null,
-      target_branch: TARGET_BRANCH || GITHUB_BASE_REF || null,
+      target_branch: normalizeBranchName(TARGET_BRANCH || GITHUB_BASE_REF),
       // The retry ceiling so conductor can interpret per-test `attempts`.
       // CYPRESS_RETRIES isn't set in CI by default; e2e/support/config.js
       // surfaces the resolved Cypress config value into this env at startup.

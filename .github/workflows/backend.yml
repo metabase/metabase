@@ -443,7 +443,7 @@ jobs:
       - name: Run cljfmt
         env:
           DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
-          CHECK_CHANGED: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
+          CHECK_CHANGED: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.gate.outputs.verdict == 'defer' }}
         run: |
           if [[ "$CHECK_CHANGED" == true ]]; then
             exec ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
@@ -452,7 +452,7 @@ jobs:
       # Reuse Mage's Babashka to test the launcher on formatter tooling changes.
       - name: Test cljfmt CI launcher
         if: >-
-          ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
+          ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.gate.outputs.verdict == 'defer'
           && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
         run: ./bin/bb -m mage.cljfmt-check-integration
 

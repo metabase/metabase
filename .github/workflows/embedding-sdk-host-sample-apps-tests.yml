@@ -45,7 +45,7 @@ jobs:
 
             const testSuites = JSON.parse(process.env.TEST_SUITES);
 
-            const ref = '${{ github.base_ref || github.ref }}';
+            const ref = '${{ github.base_ref || github.event.merge_group.base_ref || github.ref }}';
             const branchName = ref.replace(/^refs\/heads\//, '');
 
             const isMainBranchRef = branchName === 'master';
@@ -205,7 +205,7 @@ jobs:
         environment: ["production", "development"]
     if: |
       !cancelled() && needs.get-sample-apps-data.result == 'success' &&
-      (github.ref == 'refs/heads/master' || github.base_ref == 'master')
+      (github.ref == 'refs/heads/master' || github.base_ref == 'master' || github.event.merge_group.base_ref == 'refs/heads/master')
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 45
     name: e2e-sample-app-shoppy-e2e-tests-${{ matrix.environment }}-bundle
@@ -371,7 +371,7 @@ jobs:
       CI_CONDUCTOR_TEST_SUITE: embedding-sdk-host-app
       REPO_ID: ${{ github.event.repository.id }}
       COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
+      TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
       QUARANTINE_FAILURES_FILE: ${{ github.workspace }}/target/quarantine-failures.jsonl
       # `Fail job if tests failed` is the arbiter until ci-conductor takes over.
       # Exactly one of the two gates the job.

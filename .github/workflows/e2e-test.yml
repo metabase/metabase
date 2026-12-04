@@ -58,7 +58,7 @@ env:
   # GITHUB_BASE_REF the target, so we pass the PR head sha / base ref explicitly
   # (falling back to push-event values). The reporter reads these. DEV-1999.
   COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
+  TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref || github.ref_name }}
 
 jobs:
   e2e-tests:
