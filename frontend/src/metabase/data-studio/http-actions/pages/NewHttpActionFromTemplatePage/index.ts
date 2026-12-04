@@ -1,0 +1,1 @@
+export { NewHttpActionFromTemplatePage } from "./NewHttpActionFromTemplatePage";

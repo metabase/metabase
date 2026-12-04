@@ -1,10 +1,15 @@
 import fetchMock from "fetch-mock";
 
 import { lazyLoaders } from "__support__/lazy-routes";
-import { setupUserKeyValueEndpoints } from "__support__/server-mocks";
+import {
+  setupActionProvidersEndpoint,
+  setupHttpActionsEndpoints,
+  setupUserKeyValueEndpoints,
+} from "__support__/server-mocks";
 import { createMockSettingsState, createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
 import { delay } from "__support__/utils";
+import { PLUGIN_DATA_APPS, reinitialize } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
@@ -156,6 +161,34 @@ describe("Data Studio data apps route", () => {
     expect(
       await screen.findByRole("heading", { name: "Build data apps" }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Data Studio HTTP actions route", () => {
+  afterEach(() => {
+    reinitialize();
+  });
+
+  it("routes /data-studio/http-actions", async () => {
+    PLUGIN_DATA_APPS.isEnabled = true;
+    setupHttpActionsEndpoints([]);
+    setupActionProvidersEndpoint([]);
+    setupUserKeyValueEndpoints({
+      namespace: "data_studio",
+      key: "isNavbarOpened",
+      value: true,
+    });
+
+    renderWithProviders(<Route path="/">{getDataStudioRoutes(Outlet)}</Route>, {
+      withRouter: true,
+      initialRoute: Urls.dataStudioHttpActions(),
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+        settings: createMockSettingsState({ "has-user-setup": true }),
+      }),
+    });
+
+    expect(await screen.findByTestId("http-actions-page")).toBeInTheDocument();
   });
 });
 
