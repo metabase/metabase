@@ -17,7 +17,8 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.interface :as interface]
    [metabase.sql-tools.settings :as settings]
-   [metabase.test :as mt])
+   [metabase.test :as mt]
+   [metabase.util :as u])
   (:import
    (com.metabase.sqlglot SqlglotInterruptedException)
    (java.util.concurrent TimeoutException)
@@ -119,6 +120,20 @@
             (is (= reason (:reason result)))
             (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type true)
                    result))))))))
+
+(deftest referenced-tables-matches-graalpy-test
+  (testing "both parsers find the same tables in each referenced_tables case that expects no error"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)
+          norm  (fn [tables]
+                  (sort (mapv (fn [[catalog schema table]]
+                                [(some-> catalog u/lower-case-en) (some-> schema u/lower-case-en) (u/lower-case-en table)])
+                              tables)))]
+      (doseq [{:keys [name sql dialect tables error]} (case-files/expanded-cases "referenced_tables")
+              :when (not error)]
+        (testing (str name ", dialect " (pr-str dialect))
+          (is (= (norm tables) (norm (protocol/referenced-tables graal dialect sql))) "GraalPy")
+          (is (= (norm tables) (norm (protocol/referenced-tables java dialect sql))) "Java"))))))
 
 (deftest swap-tables-matches-graalpy-test
   (testing "both parsers swap the tables of each swap_tables case into the same text, or refuse it for the same reason"
