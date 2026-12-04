@@ -80,6 +80,10 @@
       (is (= [{:file "broken.yaml"}]
              (map ex-data (ingest/ingest-errors ingestable)))))))
 
+(def ^:private plugin-files
+  "The resource files a custom viz plugin's YAML lists."
+  ["metabase-plugin.json" "dist/index.js" "dist/assets/icon.svg"])
+
 (deftest shared-top-level-paths-test
   (is (not (contains? ingest/replaced-top-level-paths "custom_viz_plugins")))
   (is (true? (ingest/entity-file-path? "custom_viz_plugins/thumbs/custom_viz_plugin.yaml")))
@@ -88,7 +92,7 @@
 (deftest read-resources-test
   (let [app-entity    {:serdes/meta [{:model "DataApp" :id "x"}] :path "dist/index.js"}
         plugin-entity {:serdes/meta [{:model "CustomVizPlugin" :id "x"}]
-                       :files ["metabase-plugin.json" "dist/index.js" "dist/assets/icon.svg"]}
+                       :files plugin-files}
         files         {"metabase-plugin.json" "{\"name\": \"x\", \"icon\": \"icon.svg\"}"
                        "dist/index.js"        "{}"
                        "dist/assets/icon.svg" "<svg/>"}
@@ -126,7 +130,7 @@
       (.mkdirs plugin-dir)
       (spit (io/file plugin-dir "custom_viz_plugin.yaml")
             (yaml/generate-string {:identifier "thumbs"
-                                   :files ["metabase-plugin.json" "dist/index.js" "dist/assets/icon.svg"]
+                                   :files plugin-files
                                    :serdes/meta [{:model "CustomVizPlugin"}]}))
       (spit (io/file plugin-dir "metabase-plugin.json") "{\"name\": \"thumbs\", \"icon\": \"icon.svg\"}")
       (io/make-parents (io/file plugin-dir "dist" "assets" "icon.svg"))
@@ -137,7 +141,7 @@
         (is (nil? (get-in ingested [:serdes/resources "dist/index.js"])))
         (testing "the stored entity is the YAML as written"
           (is (= {:identifier "thumbs"
-                  :files ["metabase-plugin.json" "dist/index.js" "dist/assets/icon.svg"]
+                  :files plugin-files
                   :serdes/meta [{:model "CustomVizPlugin"}]}
                  (serialization/storable (dissoc ingested :serdes/resources)))))))))
 
