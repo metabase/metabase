@@ -12,12 +12,14 @@ import {
   setupDashboardParameterSearchEndpoint,
   setupDashboardParameterValuesEndpoint,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupParameterRemappingEndpoint,
   setupParameterSearchValuesEndpoint,
   setupParameterValuesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -129,6 +131,20 @@ type ResultRule = {
   total: RowValue;
 };
 
+type LastUsedValues = Dashboard["last_used_param_values"];
+
+function isLastUsedValue(value: unknown): value is LastUsedValues[string] {
+  const isList = (type: "string" | "number") =>
+    Array.isArray(value) && value.every((item) => typeof item === type);
+  return (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    isList("string") ||
+    isList("number")
+  );
+}
+
 function isSentParameter(value: unknown): value is SentParameter {
   return isObject(value) && "id" in value && "value" in value;
 }
@@ -159,41 +175,45 @@ function setupFilteredDashcardQueryEndpoint(
   }: {
     column?: DatasetColumn;
     unfilteredTotal?: RowValue;
-    lastUsedValues?: Record<string, unknown>;
+    lastUsedValues?: LastUsedValues;
   } = {},
 ) {
-  fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-    const allSent = getSentParameters(call.options.body);
-    if (lastUsedValues != null) {
-      allSent.forEach(({ id, value }) => {
-        if (value == null) {
-          delete lastUsedValues[id];
-        } else {
-          lastUsedValues[id] = value;
-        }
+  setupDashcardQueryEndpoints(
+    DASHBOARD_ID,
+    { id: DASHCARD_ID, card_id: ORDERS_CARD.id },
+    (call) => {
+      const allSent = getSentParameters(call.options.body);
+      if (lastUsedValues != null) {
+        allSent.forEach(({ id, value }) => {
+          if (isLastUsedValue(value)) {
+            lastUsedValues[id] = value;
+          } else {
+            delete lastUsedValues[id];
+          }
+        });
+      }
+      const sent = allSent.filter(({ value }) => value != null);
+      const sentValues = Object.fromEntries(
+        sent.map(({ id, value }) => [id, value]),
+      );
+      const rule = rules.find(({ values, parameterId, type, value }) =>
+        values != null
+          ? isSameValue(
+              Object.entries(sentValues).sort(),
+              Object.entries(values).sort(),
+            )
+          : sent.length === 1 &&
+            (parameterId == null || sent[0].id === parameterId) &&
+            sent[0].type === type &&
+            isSameValue(sent[0].value, value),
+      );
+      const total =
+        rule?.total ?? (sent.length === 0 ? unfilteredTotal : "No match");
+      return createMockDataset({
+        data: { rows: [[total]], cols: [column] },
       });
-    }
-    const sent = allSent.filter(({ value }) => value != null);
-    const sentValues = Object.fromEntries(
-      sent.map(({ id, value }) => [id, value]),
-    );
-    const rule = rules.find(({ values, parameterId, type, value }) =>
-      values != null
-        ? isSameValue(
-            Object.entries(sentValues).sort(),
-            Object.entries(values).sort(),
-          )
-        : sent.length === 1 &&
-          (parameterId == null || sent[0].id === parameterId) &&
-          sent[0].type === type &&
-          isSameValue(sent[0].value, value),
-    );
-    const total =
-      rule?.total ?? (sent.length === 0 ? unfilteredTotal : "No match");
-    return createMockDataset({
-      data: { rows: [[total]], cols: [column] },
-    });
-  });
+    },
+  );
 }
 
 function getLastSentParameters() {
@@ -226,48 +246,48 @@ function getMappedFieldId(mapping: unknown): [string, number] | undefined {
 function setupPersistedDashboardEndpoints(
   dashboard: Dashboard,
   fieldsById: Record<number, Field>,
-  lastUsedValues?: Record<string, unknown>,
+  lastUsedValues?: LastUsedValues,
 ) {
-  let persistedDashboard = dashboard;
-  const withLastUsedValues = () =>
-    lastUsedValues != null
-      ? { ...persistedDashboard, last_used_param_values: { ...lastUsedValues } }
-      : persistedDashboard;
-  fetchMock.get(`path:/api/dashboard/${dashboard.id}`, withLastUsedValues);
-  fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    if (!isObject(body) || Array.isArray(body)) {
-      throw new Error("Expected a dashboard update object");
-    }
-    const savedDashcards: unknown[] = Array.isArray(body.dashcards)
-      ? body.dashcards
-      : [];
-    const savedParamFields = Object.fromEntries(
-      savedDashcards
-        .flatMap((item) =>
-          isObject(item) && Array.isArray(item.parameter_mappings)
-            ? item.parameter_mappings.map(getMappedFieldId)
-            : [],
-        )
-        .filter((entry): entry is [string, number] => entry != null)
-        .filter(([, fieldId]) => fieldsById[fieldId] != null)
-        .map(([parameterId, fieldId]) => [parameterId, [fieldsById[fieldId]]]),
-    );
-    persistedDashboard = {
-      ...persistedDashboard,
-      ...body,
-      // The real API returns each dashcard with its card, which the PUT body omits
-      dashcards: persistedDashboard.dashcards.map((dashcard) => {
-        const saved = savedDashcards.find(
-          (item) => isObject(item) && item.id === dashcard.id,
-        );
-        return isObject(saved) && Array.isArray(saved.parameter_mappings)
-          ? { ...dashcard, parameter_mappings: saved.parameter_mappings }
-          : dashcard;
-      }),
-      param_fields: { ...persistedDashboard.param_fields, ...savedParamFields },
-    };
-    return withLastUsedValues();
+  setupDashboardStoreEndpoints(dashboard, {
+    // The backend adds the last used values of the current user
+    serveDashboard: (storedDashboard) =>
+      lastUsedValues != null
+        ? { ...storedDashboard, last_used_param_values: { ...lastUsedValues } }
+        : storedDashboard,
+    updateDashboard: (storedDashboard, body) => {
+      const savedDashcards = body.dashcards;
+      const savedDashcardList: unknown[] = Array.isArray(savedDashcards)
+        ? savedDashcards
+        : [];
+      const savedParamFields = Object.fromEntries(
+        savedDashcardList
+          .flatMap((item) =>
+            isObject(item) && Array.isArray(item.parameter_mappings)
+              ? item.parameter_mappings.map(getMappedFieldId)
+              : [],
+          )
+          .filter((entry): entry is [string, number] => entry != null)
+          .filter(([, fieldId]) => fieldsById[fieldId] != null)
+          .map(([parameterId, fieldId]) => [
+            parameterId,
+            [fieldsById[fieldId]],
+          ]),
+      );
+      return {
+        ...storedDashboard,
+        ...body,
+        // The real API returns each dashcard with its card, which the PUT body omits
+        dashcards: storedDashboard.dashcards.map((dashcard) => {
+          const saved = savedDashcardList.find(
+            (item) => isObject(item) && item.id === dashcard.id,
+          );
+          return isObject(saved) && Array.isArray(saved.parameter_mappings)
+            ? { ...dashcard, parameter_mappings: saved.parameter_mappings }
+            : dashcard;
+        }),
+        param_fields: { ...storedDashboard.param_fields, ...savedParamFields },
+      };
+    },
   });
 }
 
@@ -313,7 +333,9 @@ async function setup({
   hasLastUsedValues = false,
 }: SetupOpts) {
   const database = createSampleDatabase();
-  const lastUsedValues = hasLastUsedValues ? {} : undefined;
+  const lastUsedValues: LastUsedValues | undefined = hasLastUsedValues
+    ? {}
+    : undefined;
   const dashboard: Dashboard = createMockDashboard({
     id: DASHBOARD_ID,
     parameters,
@@ -1577,11 +1599,15 @@ describe("DashboardApp > filters", () => {
         type: "string/=",
         sectionId: "location",
       });
-      fetchMock.get(
-        `path:/api/dashboard/${DASHBOARD_ID}/params/${parameter.id}/values`,
-        { values: [["AK"], ["AL"], ["AR"]], has_more_values: false },
-        { delay: 300 },
-      );
+      setupDashboardParameterValuesEndpoint({
+        dashboardId: DASHBOARD_ID,
+        parameterId: parameter.id,
+        parameterValues: {
+          values: [["AK"], ["AL"], ["AR"]],
+          has_more_values: false,
+        },
+        delay: 300,
+      });
       await setup({
         parameters: [parameter],
         targets: { [parameter.id]: STATE_TARGET },
