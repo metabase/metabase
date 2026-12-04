@@ -5,6 +5,7 @@
   NOTE: This namespace is deprecated, all of these emails will soon be converted to System Email Notifications."
   (:require
    [buddy.core.codecs :as codecs]
+   [buddy.sign.jwt :as jwt]
    [clojure.string :as str]
    [java-time.api :as t]
    [medley.core :as m]
@@ -167,11 +168,11 @@
 
 (defn send-user-joined-admin-notification-email!
   "Send an email to the `invitor` (the Admin who invited `new-user`) letting them know `new-user` has joined."
-  [new-user & {:keys [google-auth?]}]
+  [new-user & {:keys [sso-auth?]}]
   {:pre [(map? new-user)]}
   (let [recipients (all-admin-recipients)]
     (send-email-with-logo!
-     {:subject      (str (if google-auth?
+     {:subject      (str (if sso-auth?
                            (trs "{0} created a {1} account" (:common_name new-user) (app-name-trs))
                            (trs "{0} accepted their {1} invite" (:common_name new-user) (app-name-trs))))
       :recipients   recipients
@@ -183,7 +184,7 @@
                                                                   :site_url             (system/site-url)}
                                               :payload           {:style {:color_text_dark channel.render/color-text-dark}}
                                               :joinedUserName    (or (:first_name new-user) (:email new-user))
-                                              :joinedViaSSO      google-auth?
+                                              :joinedViaSSO      sso-auth?
                                               :joinedUserEmail   (:email new-user)
                                               :joinedDate        (t/format "EEEE, MMMM d" (t/zoned-date-time)) ; e.g. "Wednesday, July 13".
                                               :joinedUserEditUrl (str (system/site-url) "/admin/people")})})))
@@ -255,7 +256,7 @@
         user-ids-with-monitoring (when (premium-features/enable-advanced-permissions?)
                                    (mapv :user_id (channel.db/user-ids-with-permission monitoring)))
         user-ids (filter
-                  #(perms/user-has-permission-for-database? % :perms/manage-database :yes database-id)
+                  #(perms/user-has-permission-for-databases? (perms/user-info %) :perms/manage-database :yes [database-id])
                   user-ids-with-monitoring)]
     (into
      []
@@ -360,6 +361,28 @@
     (json/encode {:salt            (channel.settings/site-uuid-for-unsubscribing-url)
                   :email           email
                   :notification-id notification-id}))))
+
+(def ^:private unsubscribe-undo-token-ttl-seconds (* 5 60))
+
+(mu/defn unsubscribe-undo-token :- :string
+  "Sign a short-lived Undo token for the removed recipient of a notification or pulse."
+  [audience :- :string, id :- ms/PositiveInt, email :- :string]
+  (jwt/sign {:aud   audience
+             :id    id
+             :email email
+             :exp   (+ (quot (t/to-millis-from-epoch (t/instant)) 1000) unsubscribe-undo-token-ttl-seconds)}
+            (channel.settings/site-uuid-for-unsubscribing-url)
+            {:alg :hs256}))
+
+(mu/defn unsubscribe-undo-claims :- [:map {:closed true} [:id ms/PositiveInt] [:email :string]]
+  "Return the target ID and email authorized by an Undo token for the given audience, or throw a 400."
+  [audience :- :string, token :- :string]
+  (let [secret (channel.settings/site-uuid-for-unsubscribing-url)]
+    (or (try
+          (select-keys (jwt/unsign token secret {:alg :hs256 :aud audience}) [:id :email])
+          (catch Exception _
+            nil))
+        (throw (ex-info (tru "Invalid undo token.") {:status-code 400})))))
 
 (defn pulse->alert-condition-kwd
   "Given an `alert` return a keyword representing what kind of goal needs to be met."

@@ -8,6 +8,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.field-values :as params.field-values]
+   [metabase.permissions.core :as perms]
    [metabase.request.core :as request]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -45,8 +46,8 @@
                             {:filter [:and [:> $id 1] [:< $id 4]]})]
             (Thread/sleep 1)
             (mt/with-test-user :crowberto
-              (t2/update! :model/Card card-id {:dataset_query new-query
-                                               :updated_at    (t/local-date-time)})))
+              (t2/update! :model/Card :id card-id {:dataset_query new-query
+                                                   :updated_at    (t/local-date-time)})))
           (params.field-values/get-or-create-field-values! f)
           (is (= [(range 4 6)
                   (range 2 4)]
@@ -66,7 +67,7 @@
           (is (= 5 (count (:values (id->values (mt/id :categories :name))))))
           (is (= {} (id->values (mt/id :categories :id))))
           (is (nil? (params.field-values/get-or-create-field-values!
-                     (t2/select-one :model/Field (mt/id :categories :id)))))
+                     (t2/select-one :model/Field :id (mt/id :categories :id)))))
           (testing "no warehouse query runs for the field without FieldValues"
             (is (= #{(mt/id :categories :name)}
                    (t2/select-fn-set :field_id :model/FieldValues
@@ -83,7 +84,7 @@
                                          {:gtaps      {:categories {:remappings {"State" [:dimension [:field (mt/id :categories :name) nil]]}}}
                                           :attributes login-attributes}
                                          (ee-params.field-values/hash-input-for-sandbox field)))
-              field (t2/select-one :model/Field (mt/id :categories :name))]
+              field (t2/select-one :model/Field :id (mt/id :categories :name))]
           (mt/with-temp [:model/User {user-id-1 :id} {}
                          :model/User {user-id-2 :id} {}]
             (testing "2 users with the same attribute"
@@ -111,7 +112,7 @@
     (testing "gtap with card and remappings"
       ;; hack so that we don't have to setup all the sandbox permissions the table
       (mt/with-dynamic-fn-redefs [ee-params.field-values/field-is-sandboxed? (constantly true)]
-        (let [field (t2/select-one :model/Field (mt/id :categories :name))
+        (let [field (t2/select-one :model/Field :id (mt/id :categories :name))
               hash-input-for-user-id-with-attributes (fn [user-id login-attributes field]
                                                        (mt/with-temp-vals-in-db :model/User user-id {:login_attributes login-attributes}
                                                          (request/with-current-user user-id
@@ -221,7 +222,7 @@
     (mt/with-premium-features #{:sandboxes}
       ;; hack so that we don't have to setup all the sandbox permissions for the table
       (mt/with-dynamic-fn-redefs [ee-params.field-values/field-is-sandboxed? (constantly true)]
-        (let [field      (t2/select-one :model/Field (mt/id :orders :user_id))
+        (let [field      (t2/select-one :model/Field :id (mt/id :orders :user_id))
               hash-input (fn [user-id login-attributes]
                            (mt/with-temp-vals-in-db :model/User user-id {:login_attributes login-attributes}
                              (request/with-current-user user-id
@@ -349,3 +350,35 @@
           (is (seq (:values fv-1)))
           (is (seq (:values fv-2)))
           (is (not= (:values fv-1) (:values fv-2))))))))
+
+(deftest sandbox-tokens-for-tables-matches-one-table-calls-test
+  (testing "the sandbox tokens of many Tables read together are those of each Table read on its own"
+    (met/with-gtaps! {:gtaps      {:venues {:remappings {:cat ["variable" [:field (mt/id :venues :category_id) nil]]}}}
+                      :attributes {"cat" 50}}
+      (let [table-ids [(mt/id :venues) (mt/id :checkins) (mt/id :users)]
+            answers   (fn []
+                        [(into {} (map (juxt identity ee-params.field-values/sandbox-token-for-table)) table-ids)
+                         (ee-params.field-values/sandbox-tokens-for-tables table-ids)])]
+        (testing "sandboxed user"
+          (let [[alone together] (answers)]
+            (is (some? (get alone (mt/id :venues))))
+            (is (= alone together))))
+        (testing "superuser"
+          (request/with-current-user (mt/user->id :crowberto)
+            (let [[alone together] (answers)]
+              (is (= alone together)))))))))
+
+(deftest data-access-token-reader-binding-test
+  (testing "a reader created under one binding answers as the plain token under the binding it is used under"
+    (met/with-gtaps! {:gtaps      {:venues {:remappings {:cat ["variable" [:field (mt/id :venues :category_id) nil]]}}}
+                      :attributes {"cat" 50}}
+      (let [target  {:database-id (mt/id) :table-ids #{(mt/id :venues) (mt/id :checkins)}}
+            as-user (perms/data-access-token target)
+            admin   (request/as-admin (perms/data-access-token target))]
+        (is (seq (:sandbox as-user)))
+        (is (not= as-user admin))
+        (testing "created as admin, used as the sandboxed user"
+          (is (= as-user ((request/as-admin (perms/data-access-token-reader [target])) target))))
+        (testing "created as the sandboxed user, used as admin"
+          (let [reader (perms/data-access-token-reader [target])]
+            (is (= admin (request/as-admin (reader target))))))))))

@@ -4,6 +4,7 @@ import { type Dayjs, dayjs } from "metabase/dayjs";
 import { parseTimestamp } from "metabase/utils/time-dayjs";
 import { isNotNull } from "metabase/utils/types";
 import type {
+  DatasetColumn,
   DateTimeAbsoluteUnit,
   RawSeries,
   RowValue,
@@ -326,7 +327,7 @@ export function expectedTickCount(
 export function computeTimeseriesTicksInterval(
   xDomain: Extent,
   xInterval: TimeSeriesInterval,
-  chartLayout: ChartLayout,
+  chartLayout: Pick<ChartLayout, "outerWidth" | "padding" | "ticksDimensions">,
   formatter: TimeSeriesAxisFormatter,
 ) {
   const minTickCount = 2;
@@ -352,8 +353,7 @@ export function computeTimeseriesTicksInterval(
     const interval = TICKS_TIMESERIES_INTERVALS[i];
     const maxTickCount = maxTicksForChartWidth(
       chartLayout,
-      interval.unit,
-      getFormatter(formatter, xInterval.unit, interval.unit),
+      getLongestTickLabel(formatter, xInterval.unit, interval.unit),
     );
     const intervalTicksCount = expectedTickCount(
       interval,
@@ -391,25 +391,50 @@ export function getFormatter(
   return formatter;
 }
 
-function maxTicksForChartWidth(
-  chartLayout: ChartLayout,
-  unit: CartesianChartDateTimeAbsoluteUnit,
+// A chart lays out several times (legend candidates, final layout, axis
+// options), so the longest representative label of each unit pair is kept per formatter
+const longestTickLabels = new WeakMap<
+  TimeSeriesAxisFormatter,
+  Map<string, string>
+>();
+
+function getLongestTickLabel(
   formatter: TimeSeriesAxisFormatter,
+  dataUnit: CartesianChartDateTimeAbsoluteUnit,
+  chartUnit: CartesianChartDateTimeAbsoluteUnit,
+): string {
+  let labelsByUnit = longestTickLabels.get(formatter);
+  if (labelsByUnit == null) {
+    labelsByUnit = new Map();
+    longestTickLabels.set(formatter, labelsByUnit);
+  }
+  const key = `${dataUnit}/${chartUnit}`;
+  const cachedLabel = labelsByUnit.get(key);
+  if (cachedLabel != null) {
+    return cachedLabel;
+  }
+  const unitFormatter = getFormatter(formatter, dataUnit, chartUnit);
+  const longestLabel = getRepresentativeDates(chartUnit)
+    .map((date) => getPaddedAxisLabel(unitFormatter(date)))
+    .reduce((longest, label) =>
+      label.length > longest.length ? label : longest,
+    );
+  labelsByUnit.set(key, longestLabel);
+  return longestLabel;
+}
+
+function maxTicksForChartWidth(
+  chartLayout: Pick<ChartLayout, "outerWidth" | "padding" | "ticksDimensions">,
+  longestLabel: string,
 ) {
   const availableWidth =
     chartLayout.outerWidth -
     chartLayout.padding.left -
     chartLayout.padding.right;
   const TICK_BUFFER_PIXELS = 4;
-  const representativeDates = getRepresentativeDates(unit).map((date) =>
-    getPaddedAxisLabel(formatter(date)),
-  );
-  const longestDate = representativeDates.reduce((longest, date) => {
-    return date.length > longest.length ? date : longest;
-  });
-  const longestDateWidth =
-    chartLayout.ticksDimensions.getXTickWidth(longestDate);
-  return Math.floor(availableWidth / (longestDateWidth + TICK_BUFFER_PIXELS));
+  const longestLabelWidth =
+    chartLayout.ticksDimensions.getXTickWidth(longestLabel);
+  return Math.floor(availableWidth / (longestLabelWidth + TICK_BUFFER_PIXELS));
 }
 
 /**
@@ -496,11 +521,14 @@ export const DEFAULT_TIMEZONE = "Etc/UTC";
 export function getTimezoneOrOffset(
   series: RawSeries,
   showWarning?: ShowWarning,
+  dimensionColumns?: DatasetColumn[],
 ): { timezone?: string; offsetMinutes?: number } {
   // Dashboard multiseries cards might have series with different timezones.
-  const timezones = Array.from(
-    new Set(series.map((s) => s.data.results_timezone)),
+  const valuesTimezones = series.map(
+    (s, index) =>
+      dimensionColumns?.[index]?.converted_timezone ?? s.data.results_timezone,
   );
+  const timezones = Array.from(new Set(valuesTimezones));
   if (timezones.length > 1) {
     showWarning?.(multipleTimezoneWarning(timezones).text);
   }
@@ -512,13 +540,12 @@ export function getTimezoneOrOffset(
     );
   }
 
+  const valuesTimezone = valuesTimezones[0];
   const offsetMinutes =
-    results_timezone != null
-      ? tryParseOffsetMinutes(results_timezone)
-      : undefined;
+    valuesTimezone != null ? tryParseOffsetMinutes(valuesTimezone) : undefined;
 
   const timezone =
-    offsetMinutes == null ? results_timezone || DEFAULT_TIMEZONE : undefined;
+    offsetMinutes == null ? valuesTimezone || DEFAULT_TIMEZONE : undefined;
 
   return {
     timezone,

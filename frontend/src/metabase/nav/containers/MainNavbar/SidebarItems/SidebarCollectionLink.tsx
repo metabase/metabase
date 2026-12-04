@@ -7,10 +7,7 @@ import { getCollectionIcon } from "metabase/common/collections/utils";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { CollectionDropTarget } from "metabase/common/components/dnd/CollectionDropTarget";
 import { TreeNode } from "metabase/common/components/tree/TreeNode";
-import type {
-  ITreeNodeItem,
-  TreeNodeProps,
-} from "metabase/common/components/tree/types";
+import type { TreeNodeProps } from "metabase/common/components/tree/types";
 import CS from "metabase/css/core/index.css";
 import { getIsTenantUser } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
@@ -18,7 +15,7 @@ import { Flex, Icon } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
 
-import { SidebarItemName } from "./SidebarItemName";
+import { LongItemNameTooltip, SidebarItemName } from "./SidebarItemName";
 import S from "./SidebarItems.module.css";
 
 type DroppableProps = {
@@ -46,7 +43,6 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
       isSelected,
       hasChildren,
       onToggleExpand,
-      rightSection,
     }: Props,
     ref,
   ) {
@@ -99,8 +95,6 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
           <Icon {...icon} />
         </TreeNode.IconContainer>
         <SidebarItemName>{collection.name}</SidebarItemName>
-        {/* Unjustified type cast. FIXME */}
-        {rightSection?.(collection as unknown as ITreeNodeItem)}
       </>
     );
 
@@ -132,30 +126,32 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
             size={12}
           />
         </TreeNode.ExpandToggleButton>
-        {nonNavigable ? (
-          <Flex
-            className={CS.cursorPointer}
-            align="center"
-            w="100%"
-            miw={0}
-            onKeyDown={onKeyDown}
-          >
-            {content}
-          </Flex>
-        ) : (
-          <Flex
-            component={ForwardRefLink}
-            className={S.link}
-            align="center"
-            w="100%"
-            miw={0}
-            to={url}
-            onClick={onSelect}
-            onKeyDown={onKeyDown}
-          >
-            {content}
-          </Flex>
-        )}
+        <LongItemNameTooltip itemName={collection.name}>
+          {nonNavigable ? (
+            <Flex
+              className={CS.cursorPointer}
+              align="center"
+              w="100%"
+              miw={0}
+              onKeyDown={onKeyDown}
+            >
+              {content}
+            </Flex>
+          ) : (
+            <Flex
+              component={ForwardRefLink}
+              className={S.link}
+              align="center"
+              w="100%"
+              miw={0}
+              to={url}
+              onClick={onSelect}
+              onKeyDown={onKeyDown}
+            >
+              {content}
+            </Flex>
+          )}
+        </LongItemNameTooltip>
       </TreeNode.Root>
     );
   },

@@ -88,8 +88,9 @@
     :or   {pulse-channel :email}}
    f]
   (mt/with-temp [:model/Pulse        {pulse-id :id, :as pulse} (->> pulse
-                                                                    (merge {:name            "Pulse Name"
-                                                                            :alert_condition "rows"}))
+                                                                    (merge {:name "Pulse Name"}
+                                                                           (when-not (:dashboard_id pulse)
+                                                                             {:alert_condition "rows"})))
                  :model/PulseCard    _ (merge {:pulse_id        pulse-id
                                                :card_id         (u/the-id card)
                                                :position        0}
@@ -166,7 +167,7 @@
                             (pulse.test-util/with-captured-channel-send-messages!
                               (mt/with-temporary-setting-values [site-url "https://testmb.com"]
                                 (notification.tu/with-javascript-visualization-stub
-                                  (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id))))))))
+                                  (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))))))
                       (thunk []
                         (if fixture
                           (fixture {:card-id card-id, :pulse-id pulse-id} thunk*)
@@ -224,12 +225,12 @@
 
      :http
      (fn [{:keys [card-id pulse-id]} [request]]
-       (let [pulse (t2/select-one :model/Pulse pulse-id)
-             card  (t2/select-one :model/Card card-id)]
+       (let [pulse (t2/select-one :model/Pulse :id pulse-id)
+             card  (t2/select-one :model/Card :id card-id)]
          (is (=? {:body {:type               "alert"
                          :alert_id           pulse-id
                          :alert_creator_id   (mt/malli=? int?)
-                         :alert_creator_name (t2/select-one-fn :common_name :model/User (:creator_id pulse))
+                         :alert_creator_name (t2/select-one-fn :common_name :model/User :id (:creator_id pulse))
                          :data               {:type          "question"
                                               :question_id   card-id
                                               :question_name (:name card)
@@ -597,17 +598,19 @@
                  (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) test-card-regex))))))))
 
 (deftest nonuser-email-test
-  (testing "Both users and Nonusers get an email, with unsubscribe text for nonusers"
+  (testing "A saved dashboard subscription includes an unsubscribe link for external recipients"
     (notification.tu/with-send-notification-sync
       (mt/with-temp [:model/Card                  {card-id :id} {:name          "Test card"
                                                                  :dataset_query {:database (mt/id)
                                                                                  :type     :native
                                                                                  :native   {:query "select * from checkins"}}
                                                                  :display       :table}
-                     :model/Pulse                 {pulse-id :id} {:name            "Pulse Name"
-                                                                  :alert_condition "rows"}
+                     :model/Dashboard             {dashboard-id :id} {}
+                     :model/DashboardCard         {dashcard-id :id} {:dashboard_id dashboard-id :card_id card-id}
+                     :model/Pulse                 {pulse-id :id} {:name "Pulse Name" :dashboard_id dashboard-id}
                      :model/PulseCard             _ {:pulse_id pulse-id
-                                                     :card_id  card-id}
+                                                     :card_id  card-id
+                                                     :dashboard_card_id dashcard-id}
                      :model/PulseChannel          {pc-id :id} {:pulse_id pulse-id
                                                                :details  {:emails ["nonuser@metabase.com"]}}
                      :model/PulseChannelRecipient _ {:user_id          (pulse.test-util/rasta-id)
@@ -615,7 +618,8 @@
         (pulse.test-util/email-test-setup!
          (pulse.send/send-pulse! (models.pulse/retrieve-notification pulse-id))
          (is (mt/received-email-body? :rasta #"Manage your subscriptions"))
-         (is (mt/received-email-body? "nonuser@metabase.com" #"Unsubscribe")))))))
+         (is (mt/received-email-body? "nonuser@metabase.com" #"Unsubscribe"))
+         (is (mt/received-email-body? "nonuser@metabase.com" (re-pattern (str "pulse-id(?:&#x3D;|=)" pulse-id)))))))))
 
 (deftest partial-channel-failure-will-deliver-all-that-success-test
   (testing "if a pulse is set to send to multiple channels and one of them fail, the other channels should still receive the message"
@@ -645,7 +649,7 @@
                     (pulse.test-util/with-captured-channel-send-messages!
                       (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                             #"Failed to deliver to channel/slack$"
-                                            (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id)))))
+                                            (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id)))))
                     count)))))))))
 
 (deftest failure-on-several-channels-names-each-channel-test
@@ -667,7 +671,7 @@
         (with-redefs [channel/render-notification (fn [channel-type & _]
                                                     (throw (ex-info (str (name channel-type) " failed") {})))]
           (let [e (is (thrown? clojure.lang.ExceptionInfo
-                               (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id))))]
+                               (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))]
             ;; the channels come in the pulse's channel order, which the test does not fix
             (is (re-matches #"Failed to deliver to (channel/email, channel/slack|channel/slack, channel/email)"
                             (ex-message e)))
@@ -695,7 +699,7 @@
         (mt/with-dynamic-fn-redefs [notification.send/send-notification-async!
                                     (fn [notification]
                                       (#'notification.send/put-notification! queue notification))]
-          (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id) :async? true))
+          (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id) :async? true))
         (is (= #{:channel/email :channel/slack}
                (set (for [notification (repeatedly #(#'notification.send/take-notification-with-timeout! queue 0))
                           :while       notification]
@@ -719,7 +723,7 @@
                                                :channel_id   channel-id}]
         (with-redefs [channel/render-notification (fn [& _] (throw (ex-info "http failed" {})))]
           (let [e (is (thrown? clojure.lang.ExceptionInfo
-                               (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id))))]
+                               (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))]
             (is (= (str "Failed to deliver to channel/http " channel-id) (ex-message e)))
             (is (=? {:failed-handlers [{:channel_type :channel/http
                                         :channel_id   channel-id}]}
@@ -749,7 +753,7 @@
                :model/PulseChannel _              {:pulse_id pulse-id
                                                    :channel_type "http"
                                                    :channel_id   (:id channel)}]
-              (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id))
+              (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
               (is (=? {:body {:alert_creator_id   (mt/user->id :rasta)
                               :alert_creator_name "Rasta Toucan"
                               :alert_id           pulse-id
@@ -792,7 +796,7 @@
             (mt/with-fake-inbox
               (let [results (pulse.test-util/with-captured-channel-send-messages!
                               (mt/with-temporary-setting-values [site-url "https://testmb.com"]
-                                (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id))))]
+                                (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))]
                 (is (seq (:channel/email results)))))))))))
 
 (deftest send-skip-alert-test

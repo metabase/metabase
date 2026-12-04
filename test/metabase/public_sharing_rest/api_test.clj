@@ -8,11 +8,14 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [dk.ative.docjure.spreadsheet :as spreadsheet]
+   [malli.core :as mc]
+   [malli.transform :as mtx]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.analytics.stats :as stats]
    [metabase.api.common :as api]
    [metabase.app-db.encryption-test-util :as encryption-tu]
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.chain-filter-test :as chain-filter-test]
@@ -34,6 +37,7 @@
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.random :as u.random]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [throttle.core :as throttle]
@@ -160,7 +164,7 @@
     (is (nil? (raw-public-uuid-prefix model id))))
   (let [uuid (str (random-uuid))]
     (testing "sharing encrypts the uuid at rest and derives the prefix"
-      (t2/update! model id {:public_uuid uuid})
+      (t2/update! model :id id {:public_uuid uuid})
       (let [raw (raw-public-uuid model id)]
         (is (encryption/decryptable-string? raw) "public_uuid is stored as ciphertext")
         (is (not= uuid raw) "public_uuid is not stored in plaintext")
@@ -170,13 +174,13 @@
       (is (= id (public-sharing/public-uuid->id model uuid)) "resolves by uuid via the prefix lookup"))
     (testing "an unrelated update while public sharing is disabled leaves uuid + prefix intact"
       (mt/with-temporary-setting-values [enable-public-sharing false]
-        (t2/update! model id {:name "renamed while unshared"}))
+        (t2/update! model :id id {:name "renamed while unshared"}))
       (is (= uuid (encryption/maybe-decrypt (raw-public-uuid model id))) "public_uuid untouched")
       (is (= (subs uuid 0 public-sharing/public-uuid-prefix-length) (raw-public-uuid-prefix model id))
           "prefix untouched")
       (is (= id (public-sharing/public-uuid->id model uuid)) "still resolves"))
     (testing "unsharing clears uuid + prefix"
-      (t2/update! model id {:public_uuid nil})
+      (t2/update! model :id id {:public_uuid nil})
       (is (nil? (raw-public-uuid model id)))
       (is (nil? (raw-public-uuid-prefix model id)))
       (is (nil? (public-sharing/public-uuid->id model uuid)) "no longer resolves"))))
@@ -205,7 +209,7 @@
       (mt/with-temporary-setting-values [enable-public-sharing true]
         (mt/with-actions [{action-id :action-id} {}]
           ;; with-actions creates the action already shared; unshare it so the lifecycle starts from a clean slate
-          (t2/update! :model/Action action-id {:public_uuid nil})
+          (t2/update! :model/Action :id action-id {:public_uuid nil})
           (assert-public-uuid-lifecycle! :model/Action action-id))))))
 
 (deftest ^:synchronized public-uuid-resolves-via-endpoint-test
@@ -239,7 +243,7 @@
 (defn- assert-forged-plaintext-does-not-resolve!
   [model id]
   (let [uuid (str (random-uuid))]
-    (t2/update! model id {:public_uuid uuid})
+    (t2/update! model :id id {:public_uuid uuid})
     (is (= id (public-sharing/public-uuid->id model uuid)) "a genuine encrypted public_uuid resolves")
     (let [forged (str (random-uuid))]
       (set-raw-public-uuid! model id forged)
@@ -339,7 +343,7 @@
                                          :name         "price"
                                          :display-name "Price"
                                          :type         :dimension
-                                         :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :price)))
+                                         :field-id     (mt/id :venues :price)
                                          :widget-type  :category}
                     "snippet: greeting" {:type         :snippet
                                          :name         "snippet: greeting"
@@ -365,6 +369,57 @@
                                :source-table (mt/id :venues)
                                :aggregation  [["count" {:lib/uuid string?}]]}]}
                   (-> response :dashcards first :card :dataset_query))))))))
+
+(defn- count-query-on
+  "A query that counts the rows of `table-kw`."
+  [table-kw]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id table-kw)))
+        (lib/aggregate (lib/count)))))
+
+(defn- fetch-public-dashboard-on-tables!
+  "The response of `GET /api/public/dashboard/:uuid` and its statement count, for a dashboard with one Card on each of
+  `table-kws`, fetched with no user."
+  [table-kws]
+  (mt/with-model-cleanup [:model/Card]
+    (with-temp-public-dashboard [dash]
+      (doseq [table-kw table-kws]
+        (add-card-to-dashboard! (t2/insert-returning-instance! :model/Card
+                                                               {:name                   "Count"
+                                                                :type                   :question
+                                                                :creator_id             (mt/user->id :crowberto)
+                                                                :database_id            (mt/id)
+                                                                :dataset_query          (count-query-on table-kw)
+                                                                :display                "table"
+                                                                :visualization_settings {}})
+                                dash))
+      (let [url      (str "public/dashboard/" (:public_uuid dash))
+            response (atom nil)
+            n        (events.tu/real-statement-count! #(reset! response (client/client :get 200 url)))]
+        {:response @response :statements n}))))
+
+(deftest fetch-dashboard-statement-count-test
+  (testing "GET /api/public/dashboard/:uuid costs the same number of statements for cards on more tables"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (fetch-public-dashboard-on-tables! [:venues :users])
+      (is (= 4 (count (:dashcards (:response (fetch-public-dashboard-on-tables! [:venues :users :checkins :categories]))))))
+      (is (= (:statements (fetch-public-dashboard-on-tables! [:venues]))
+             (:statements (fetch-public-dashboard-on-tables! [:venues :users :checkins :categories])))))))
+
+(deftest fetch-dashboard-blank-queries-on-several-tables-test
+  (testing "GET /api/public/dashboard/:uuid blanks each Card's query to its own source table and keeps the same keys"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (let [table-kws [:venues :users :checkins]
+            {:keys [response]} (fetch-public-dashboard-on-tables! table-kws)
+            stage-of  #(:source-table (first (get-in % [:card :dataset_query :stages])))
+            dashcards (sort-by stage-of (:dashcards response))]
+        (is (= (sort (map #(mt/id %) table-kws))
+               (map stage-of dashcards)))
+        (doseq [dashcard dashcards]
+          (is (= #{:id :name :description :display :visualization_settings :parameters :entity_id :dataset_query}
+                 (set (keys (:card dashcard)))))
+          (is (=? [["count" {:lib/uuid string?}]]
+                  (:aggregation (first (get-in dashcard [:card :dataset_query :stages]))))))))))
 
 (deftest public-queries-are-counted-test
   (testing "GET /api/public/card/:uuid/query counts as a public query"
@@ -580,7 +635,7 @@
                        :name         "price"
                        :display-name "Price"
                        :type         :dimension
-                       :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :price)))
+                       :field-id     (mt/id :venues :price)
                        :widget-type  :category}})
            :parameters [{:id "_PRICE_" :type :category :target [:dimension [:template-tag "price"]]}]})]
         (is (=? {:status     "completed"
@@ -706,7 +761,7 @@
                                   {:database (mt/id)
                                    :type     :native
                                    :native   {:query         "SELECT count(*) AS Count FROM venues where {{venue_id}}"
-                                              :template-tags {"venue_id" {:dimension    [:field (mt/id :venues :id) nil],
+                                              :template-tags {"venue_id" {:field-id (mt/id :venues :id),
                                                                           :display-name "Venue ID",
                                                                           :id           "_VENUE_ID_",
                                                                           :name         "venue_id",
@@ -807,7 +862,7 @@
                                                            :display-name "Date"
                                                            :id           "_DATE_"
                                                            :type         "dimension"
-                                                           :dimension    [:field (mt/id :checkins :date) nil]
+                                                           :field-id     (mt/id :checkins :date)
                                                            :widget-type  "date/quarter-year"}}}}))
 
 (deftest make-sure-csv--etc---downloads-take-editable-params-into-account---6407----
@@ -945,7 +1000,7 @@
         (is (= {:name true, :dashcards 1, :tabs 0}
                (fetch-public-dashboard dash)))
         (testing "We shouldn't see Cards that have been archived"
-          (t2/update! :model/Card (u/the-id card) {:archived true})
+          (t2/update! :model/Card :id (u/the-id card) {:archived true})
           (is (= {:name true, :dashcards 0, :tabs 0}
                  (fetch-public-dashboard dash)))))
       (testing "dashboard with tabs should return tabs"
@@ -958,7 +1013,7 @@
   (testing "GET /api/public/dashboard/:uuid round-trips the dashboard's auto_apply_filters value"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (with-temp-public-dashboard [dash]
-        (t2/update! :model/Dashboard (:id dash) {:auto_apply_filters false})
+        (t2/update! :model/Dashboard :id (:id dash) {:auto_apply_filters false})
         (is (false? (:auto_apply_filters (client/client :get 200 (str "public/dashboard/" (:public_uuid dash))))))))))
 
 (deftest public-dashboard-with-nested-card-and-parameter-test
@@ -1014,6 +1069,27 @@
                     (is (= "An error occurred."
                            (mt/user-http-request :crowberto :post 400 execute-path {:parameters {"id" 1 "name" "Blueberries" "price" 1234}})))))))))))))
 
+(deftest public-dashboard-action-prefill-ignores-signed-in-user-test
+  (testing "prefill on a public dashboard works for a signed-in user who can't read the action, as for anyone"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-temp [:model/Collection {collection-id :id} {}]
+          (perms/revoke-collection-permissions! (perms-group/all-users) collection-id)
+          (let [mp (mt/metadata-provider)]
+            (mt/with-actions [{card-id :id}       {:type          :model
+                                                   :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :categories)))
+                                                   :collection_id collection-id}
+                              {:keys [action-id]} {:type :implicit :kind "row/update"}]
+              (let [public-uuid (str (random-uuid))]
+                (mt/with-temp [:model/Dashboard     {dashboard-id :id} {:public_uuid public-uuid}
+                               :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id
+                                                                        :action_id    action-id
+                                                                        :card_id      card-id}]
+                  (is (= {:id 1 :name "African"}
+                         (mt/user-http-request :rasta :post 200
+                                               (format "public/dashboard/%s/dashcard/%s/execute/values" public-uuid dashcard-id)
+                                               {:parameters {"id" 1}}))))))))))))
+
 (deftest public-dashboard-action-prefill-validates-dashcard-belongs-to-dashboard-test
   (testing "prefill should validate that the dashcard belongs to the dashboard"
     (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -1055,12 +1131,12 @@
                   (is (partial= [:name] ; id is hidden
                                 (-> public-action :visualization_settings :fields keys))))
                 (testing "the action should only include the columns shown for public actions"
-                  (= #{:name
-                       :id
-                       :database_id
-                       :visualization_settings
-                       :parameters}
-                     (set (keys public-action))))))))))))
+                  (is (= #{:name
+                           :id
+                           :database_id
+                           :visualization_settings
+                           :parameters}
+                         (set (keys public-action)))))))))))))
 
 ;;; --------------------------------- GET /api/public/dashboard/:uuid/card/:card-id ----------------------------------
 
@@ -1093,7 +1169,7 @@
               (is (= "Not found."
                      (client/client :get 404 (dashcard-url dash card dashcard))))))
           (testing "if the Card has been archived."
-            (t2/update! :model/Card (u/the-id card) {:archived true})
+            (t2/update! :model/Card :id (u/the-id card) {:archived true})
             (is (= "Not found."
                    (client/client :get 404 (dashcard-url dash card dashcard))))))))))
 
@@ -1118,6 +1194,168 @@
                                                             :value  [10]
                                                             :id     "_VENUE_ID_"}])))))))))
 
+(deftest execute-public-dashcard-omits-goal-values-test
+  (testing "GET /api/public/dashboard/:uuid/dashcard/:id/card/:id leaves dynamic goals to the /goal-values route"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}]
+        (with-temp-public-dashboard-and-card [dash card dashcard]
+          (t2/update! :model/Card :id (u/the-id card)
+                      {:display                :scalar
+                       :visualization_settings {:scalar.segments [{:min   {:id goal-id :type "card" :column "count"}
+                                                                   :max   nil
+                                                                   :color "red"}]}})
+          (let [response (client/client :get 202 (dashcard-url dash card dashcard))]
+            (is (= [[100]] (mt/rows response)))
+            (is (not (contains? (:data response) :referenced_entities)))))))))
+
+;;; ------------------------------------------ GET /api/public/.../goal-values -------------------------------------------
+
+(defn- goal-ref
+  "A dynamic goal reading column `count` of the `type` entity with `id`."
+  [type id]
+  {:id id :type type :column "count"})
+
+(defn- scalar-goal-settings
+  "Scalar viz settings with one segment per goal in `goals`."
+  [& goals]
+  {:scalar.segments (vec (for [goal goals] {:min goal :max nil :color "red"}))})
+
+(defn- venues-count-measure
+  "A measure definition counting venues."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (lib/count)))))
+
+(defn- card-goal-values-url [card]
+  (str "public/card/" (:public_uuid card) "/goal-values"))
+
+(defn- dashcard-goal-values-url [dash card dashcard]
+  (str (dashcard-url dash card dashcard) "/goal-values"))
+
+(deftest public-card-goal-values-test
+  (testing "GET /api/public/card/:uuid/goal-values runs the card and measure goals in the card's saved settings"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card    {goal-id :id}    {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}
+                     :model/Measure {measure-id :id} {:name       "Venue count"
+                                                      :table_id   (mt/id :venues)
+                                                      :definition (venues-count-measure)}]
+        (with-temp-public-card [card {:display                :scalar
+                                      :visualization_settings (scalar-goal-settings (goal-ref "card" goal-id)
+                                                                                    (goal-ref "measure" measure-id))}]
+          (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[1000]]}}}
+                   :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                  (client/client :get 202 (card-goal-values-url card)))))))))
+
+(def ^:private source-col-keys
+  "The keys each column of a goal source result carries."
+  #{:name})
+
+(defn- source-col-key-sets
+  "The key set of each column of the `source-type` source with `id` in goal values `response`."
+  [response source-type id]
+  (map #(set (keys %)) (get-in response [source-type id :data :cols])))
+
+(defn- price-goal-settings
+  "Scalar viz settings with a goal on the `PRICE` column of card `card-id` and on measure `measure-id`."
+  [card-id measure-id]
+  (scalar-goal-settings {:id card-id :type "card" :column "PRICE"} (goal-ref "measure" measure-id)))
+
+(deftest public-goal-values-source-columns-test
+  (testing "GET /api/public/.../goal-values gives each source column its name only"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card    {goal-id :id}    {:dataset_query (mt/mbql-query venues {:fields   [$price]
+                                                                                            :order-by [[:asc $id]]
+                                                                                            :limit    1})}
+                     :model/Measure {measure-id :id} {:name       "Venue count"
+                                                      :table_id   (mt/id :venues)
+                                                      :definition (venues-count-measure)}]
+        (with-temp-public-dashboard-and-card [dash card dashcard]
+          (t2/update! :model/Card :id (u/the-id card)
+                      {:display                :scalar
+                       :visualization_settings (price-goal-settings goal-id measure-id)})
+          (doseq [[label url] {"card"     (card-goal-values-url card)
+                               "dashcard" (dashcard-goal-values-url dash card dashcard)}]
+            (testing label
+              (let [response (client/client :get 202 url)]
+                (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[3]]}}}
+                         :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                        response))
+                (is (= [source-col-keys] (source-col-key-sets response :card goal-id)))
+                (is (= [source-col-keys] (source-col-key-sets response :measure measure-id)))))))))))
+
+(deftest public-card-goal-values-runs-saved-sources-only-test
+  (testing "GET /api/public/card/:uuid/goal-values ignores a request that names other goal sources"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card {goal-id :id}  {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}
+                     :model/Card {other-id :id} {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+        (with-temp-public-card [card {:display                :scalar
+                                      :visualization_settings (scalar-goal-settings (goal-ref "card" goal-id))}]
+          (let [response (client/client :get 202 (card-goal-values-url card)
+                                        :sources (json/encode [{:type "card" :id other-id}])
+                                        :card_id other-id)]
+            (is (= #{goal-id} (set (keys (:card response)))))
+            (is (not (contains? response :measure)))))))))
+
+(deftest public-card-goal-values-failed-source-test
+  (testing "GET /api/public/card/:uuid/goal-values gives a failed source the generic error, not the driver's message"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (mt/native-query {:query "SELECT * FROM no_such_table"})}]
+        (with-temp-public-card [card {:display                :scalar
+                                      :visualization_settings (scalar-goal-settings (goal-ref "card" goal-id))}]
+          (let [response (client/client :get 202 (card-goal-values-url card))]
+            (is (=? {:card {goal-id {:status "failed" :error "An error occurred while running the query."}}}
+                    response))
+            (is (not (re-find #"(?i)no_such_table" (pr-str response))))))))))
+
+(deftest public-dashcard-goal-values-test
+  (testing "GET /api/public/dashboard/:uuid/dashcard/:id/card/:id/goal-values"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card    {goal-id :id}    {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}
+                     :model/Measure {measure-id :id} {:name       "Venue count"
+                                                      :table_id   (mt/id :venues)
+                                                      :definition (venues-count-measure)}]
+        (with-temp-public-dashboard-and-card [dash card dashcard]
+          (testing "runs the card and measure goals in the card's saved settings"
+            (t2/update! :model/Card :id (u/the-id card)
+                        {:display                :scalar
+                         :visualization_settings (scalar-goal-settings (goal-ref "card" goal-id)
+                                                                       (goal-ref "measure" measure-id))})
+            (is (=? {:card    {goal-id    {:status "completed" :data {:rows [[1000]]}}}
+                     :measure {measure-id {:status "completed" :data {:rows [[100]]}}}}
+                    (client/client :get 202 (dashcard-goal-values-url dash card dashcard)))))
+          (testing "runs the goals in the dashcard's own settings"
+            (t2/update! :model/Card :id (u/the-id card) {:visualization_settings {}})
+            (t2/update! :model/DashboardCard :id (u/the-id dashcard)
+                        {:visualization_settings (scalar-goal-settings (goal-ref "card" goal-id))})
+            (let [response (client/client :get 202 (dashcard-goal-values-url dash card dashcard))]
+              (is (=? {:card {goal-id {:status "completed" :data {:rows [[1000]]}}}} response))
+              (is (not (contains? response :measure)))))
+          (testing "skips the card's goals that the dashcard overrides"
+            (t2/update! :model/Card :id (u/the-id card)
+                        {:visualization_settings (scalar-goal-settings (goal-ref "measure" measure-id))})
+            (let [response (client/client :get 202 (dashcard-goal-values-url dash card dashcard))]
+              (is (=? {:card {goal-id {:status "completed"}}} response))
+              (is (not (contains? response :measure))))))))))
+
+(deftest public-dashcard-series-card-goal-values-test
+  (testing "GET /api/public/dashboard/:uuid/dashcard/:id/card/:id/goal-values runs no goals for a series card"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Card {goal-id :id}   {:dataset_query (mt/mbql-query checkins {:aggregation [[:count]]})}
+                     :model/Card series-card     {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
+                                                  :display                :scalar
+                                                  :visualization_settings (scalar-goal-settings (goal-ref "card" goal-id))}]
+        (with-temp-public-dashboard-and-card [dash card dashcard]
+          (t2/update! :model/Card :id (u/the-id card)
+                      {:display                :scalar
+                       :visualization_settings (scalar-goal-settings (goal-ref "card" goal-id))})
+          (mt/with-temp [:model/DashboardCardSeries _ {:dashboardcard_id (u/the-id dashcard)
+                                                       :card_id          (u/the-id series-card)
+                                                       :position         0}]
+            (testing "the series card passes the membership check, as on the chart route"
+              (is (= [[100]] (mt/rows (client/client :get 202 (dashcard-url dash series-card dashcard))))))
+            (is (empty? (client/client :get 202 (dashcard-goal-values-url dash series-card dashcard))))))))))
+
 (deftest execute-public-dashcard-with-default-parameters-test
   (testing "GET /api/public/dashboard/:uuid/card/:card-id with parameters with default values"
     (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -1128,7 +1366,7 @@
                                     {:database (mt/id)
                                      :type     :native
                                      :native   {:query         "SELECT count(*) AS Count FROM venues where {{venue_id}}"
-                                                :template-tags {"venue_id" {:dimension    [:field (mt/id :venues :id) nil]
+                                                :template-tags {"venue_id" {:field-id (mt/id :venues :id)
                                                                             :display-name "Venue ID"
                                                                             :id           "_VENUE_ID_"
                                                                             :name         "venue_id"
@@ -1179,7 +1417,7 @@
         (mt/with-temp [:model/Collection {collection-id :id}]
           (perms/revoke-collection-permissions! (perms-group/all-users) collection-id)
           (with-temp-public-dashboard-and-card [dash {card-id :id, :as card} dashcard]
-            (t2/update! :model/Card card-id {:collection_id collection-id})
+            (t2/update! :model/Card :id card-id {:collection_id collection-id})
             (is (= "You don't have permissions to do that."
                    (mt/user-http-request :rasta :post 403 (format "card/%d/query" card-id)))
                 "Sanity check: shouldn't be allowed to run the query normally")
@@ -1195,8 +1433,8 @@
           (mt/with-temp [:model/Collection {collection-id :id}]
             (perms/revoke-collection-permissions! (perms-group/all-users) collection-id)
             (with-temp-public-dashboard-and-card [dash {card-id :id, :as card} dashcard]
-              (let [original-last-viewed-at (t2/select-one-fn :last_viewed_at :model/Dashboard (:id dash))]
-                (t2/update! :model/Card card-id {:collection_id collection-id})
+              (let [original-last-viewed-at (t2/select-one-fn :last_viewed_at :model/Dashboard :id (:id dash))]
+                (t2/update! :model/Card :id card-id {:collection_id collection-id})
                 (mt/with-temporary-setting-values [synchronous-batch-updates true]
                   (mt/user-http-request :rasta :get 202 (dashcard-url dash card dashcard)))
                 (is (not= original-last-viewed-at (t2/select-one-fn :last_viewed_at :model/Dashboard :id (:id dash))))))))))))
@@ -1458,7 +1696,7 @@
         (api.dashboard-test/with-chain-filter-fixtures [{:keys [dashboard param-keys]}]
           (let [uuid (str (random-uuid))]
             (is (= 1
-                   (t2/update! :model/Dashboard (u/the-id dashboard) {:public_uuid uuid})))
+                   (t2/update! :model/Dashboard :id (u/the-id dashboard) {:public_uuid uuid})))
             (testing "GET /api/public/dashboard/:uuid/params/:param-key/values"
               (testing "parameter with source is a static list"
                 (is (= {:values          [["African"] ["American"] ["Asian"]]
@@ -1497,10 +1735,10 @@
           (let [card-uuid (str (random-uuid))
                 field-filter-uuid (str (random-uuid))]
             (is (= 1
-                   (t2/update! :model/Card (u/the-id card) {:public_uuid card-uuid}))
+                   (t2/update! :model/Card :id (u/the-id card) {:public_uuid card-uuid}))
                 "Enabled public setting on card")
             (is (= 1
-                   (t2/update! :model/Card (u/the-id field-filter-card) {:public_uuid field-filter-uuid}))
+                   (t2/update! :model/Card :id (u/the-id field-filter-card) {:public_uuid field-filter-uuid}))
                 "Enabled public setting on field-filter-card")
             (testing "GET /api/public/card/:uuid/params/:param-key/values"
               (testing "parameter with source is a static list"
@@ -1604,7 +1842,7 @@
                                                                   :name         "category"
                                                                   :display-name "Category"
                                                                   :type         :dimension
-                                                                  :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))
+                                                                  :field-id     (mt/id :venues :category_id)
                                                                   :widget-type  :id}})))]
           (is (= {:_CATEGORY_ [{:id                 (mt/id :venues :category_id)
                                 :table_id           (mt/id :venues)
@@ -1719,13 +1957,13 @@
                                                                             :name         "id"
                                                                             :display-name "ID"
                                                                             :type         :dimension
-                                                                            :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :id)))
+                                                                            :field-id     (mt/id :venues :id)
                                                                             :widget-type  :id}
                                                                 "category" {:id           "_CATEGORY_"
                                                                             :name         "category"
                                                                             :display-name "Category"
                                                                             :type         :dimension
-                                                                            :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))
+                                                                            :field-id     (mt/id :venues :category_id)
                                                                             :widget-type  :id}})))]
           (testing ":name_field of a PK, the :dimensions :human_readable_field, and no FK :target without a session"
             (is (= {:_ID_       [(assoc venues-id :name_field venues-name, :dimensions [])]
@@ -1751,7 +1989,7 @@
                                                                                     :name         "category"
                                                                                     :display-name "Category"
                                                                                     :type         :dimension
-                                                                                    :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))
+                                                                                    :field-id     (mt/id :venues :category_id)
                                                                                     :widget-type  :id}}))}
                        :model/DashboardCard _    {:dashboard_id       (:id dash)
                                                   :card_id            (:id card)
@@ -1801,7 +2039,7 @@
               (api.dashboard-test/with-chain-filter-fixtures [{:keys [dashboard param-keys]}]
                 (let [uuid (str (random-uuid))]
                   (is (= 1
-                         (t2/update! :model/Dashboard (u/the-id dashboard) {:public_uuid uuid})))
+                         (t2/update! :model/Dashboard :id (u/the-id dashboard) {:public_uuid uuid})))
                   (testing "GET /api/public/dashboard/:uuid/params/:param-key/values"
                     (is (= {:values          [[2 "American"] [3 "Artisan"] [4 "Asian"] [5 "BBQ"] [6 "Bakery"]]
                             :has_more_values false}
@@ -1816,7 +2054,7 @@
               (api.card-test/with-card-param-values-fixtures [{:keys [card param-keys]}]
                 (let [uuid (str (random-uuid))]
                   (is (= 1
-                         (t2/update! :model/Card (u/the-id card) {:public_uuid uuid})))
+                         (t2/update! :model/Card :id (u/the-id card) {:public_uuid uuid})))
                   (testing "GET /api/public/card/:uuid/params/:param-key/values"
                     (is (= {:values          [["African"] ["American"] ["Asian"]]
                             :has_more_values false}
@@ -1895,7 +2133,7 @@
                                                                           :name         "NAME"
                                                                           :display_name "Name"
                                                                           :type         :dimension
-                                                                          :dimension    [:field (mt/id :venues :name) nil]
+                                                                          :field-id     (mt/id :venues :name)
                                                                           :required     true}}}}
                                       :name       "native card with field filter"
                                       :parameters [{:id     param-field-values
@@ -1912,7 +2150,7 @@
                                                                         :name         "ID"
                                                                         :display_name "Id"
                                                                         :type         :dimension
-                                                                        :dimension    [:field (mt/id :people :id) nil]
+                                                                        :field-id     (mt/id :people :id)
                                                                         :required     true}}}}
                                       :name       "native card with named field filter"
                                       :parameters [{:id     param-labeled-field-values
@@ -2057,7 +2295,7 @@
                    (is (= "Not found."
                           (client/client :get 404 (dashcard-url dash card dashcard))))))
                (testing "if the Card has been archived."
-                 (t2/update! :model/Card (u/the-id card) {:archived true})
+                 (t2/update! :model/Card :id (u/the-id card) {:archived true})
                  (is (= "Not found."
                         (client/client :get 404 (dashcard-url dash card dashcard)))))))))))))
 
@@ -2078,7 +2316,7 @@
                                                    :display-name "D"
                                                    :type         :dimension
                                                    :widget-type  :date/all-options
-                                                   :dimension    [:field (mt/id :orders :created_at) nil]}}}}
+                                                   :field-id     (mt/id :orders :created_at)}}}}
    :parameters    [{:id     "d"
                     :type   :date/all-options
                     :name   "D"
@@ -2131,6 +2369,40 @@
             (assert-generic-query-error
              (client/client-full-response :get (format "public/card/%s/query" uuid)
                                           :parameters unparseable-date-param))))))))
+
+(defn- matches?
+  "Whether `body`, a response as the test client parsed its JSON, matches `schema` once decoded the way a JSON client
+  would read that schema."
+  [schema body]
+  ;; The test client reads a JSON array as a list, and `:tuple` only accepts a vector.
+  (let [transformer (mtx/transformer
+                     (mtx/json-transformer)
+                     {:name :tuples, :decoders {:tuple #(cond-> % (sequential? %) vec)}})]
+    (mr/validate schema (mc/decode schema body transformer))))
+
+(deftest public-query-result-schema-test
+  (testing "GET /api/public/card/:uuid/query returns the bodies its schemas document"
+    (mt/dataset test-data
+      (mt/with-temporary-setting-values [enable-public-sharing true]
+        (with-temp-public-card [{uuid :public_uuid} (date-param-native-card :table)]
+          (let [url (format "public/card/%s/query" uuid)]
+            (testing "a completed query"
+              (let [body (client/client :get 202 url)]
+                (is (= "completed" (:status body)))
+                (is (matches? ::api.public/query-result body))))
+            (testing "a failed query"
+              (let [{:keys [status body]} (client/client-full-response :get url :parameters unparseable-date-param)]
+                (is (contains? #{400 500} status))
+                (is (= "failed" (:status body)))
+                (is (matches? ::api.public/query-error body))))))
+        (testing "a completed query with a trend line"
+          (with-temp-public-card [{uuid :public_uuid} {:display       :line
+                                                       :dataset_query (mt/mbql-query orders
+                                                                        {:aggregation [[:count] [:sum $total]]
+                                                                         :breakout    [!month.created_at]})}]
+            (let [body (client/client :get 202 (format "public/card/%s/query" uuid))]
+              (is (seq (get-in body [:data :insights])))
+              (is (matches? ::api.public/query-result body)))))))))
 
 (deftest public-pivot-dashcard-error-does-not-leak-query-test
   (testing "GET /api/public/pivot/dashboard/:uuid/dashcard/:dashcard-id/card/:card-id"
@@ -2435,7 +2707,7 @@
   [user-kw dashboard-id]
   (binding [api/*current-user-id* (mt/user->id user-kw)]
     (:last_used_param_values
-     (t2/hydrate (t2/select-one :model/Dashboard dashboard-id) :last_used_param_values))))
+     (t2/hydrate (t2/select-one :model/Dashboard :id dashboard-id) :last_used_param_values))))
 
 (deftest dashcard-tile-query-does-not-save-last-used-parameters-test
   (testing "GET api/public/tiles/dashboard/:uuid/dashcard/:dashcard-id/card/:card-id/:zoom/:x/:y"
@@ -2478,7 +2750,7 @@
                                          :lonField (tiles.api-test/encoded-lon-field-ref)))]
               (testing "sanity: the tile renders while the Card is live"
                 (is (= 200 (tile-status))))
-              (t2/update! :model/Card card-id {:archived true})
+              (t2/update! :model/Card :id card-id {:archived true})
               (testing "and 404s once it is archived"
                 (is (= 404 (tile-status)))))))))))
 
@@ -2546,7 +2818,7 @@
                      :model/TimelineEvent _archived    {:timeline_id (:id first-timeline) :archived true}
                      :model/TimelineEvent second-event {:timeline_id (:id second-timeline)}
                      :model/TimelineEvent _unrelated   {:timeline_id (:id unrelated)}
-                     :model/TimelineEvent _on-archived {:timeline_id (:id archived)}
+                     :model/TimelineEvent _on-archived {:timeline_id (:id archived) :archived true}
                      :model/Dashboard dashboard (public-dashboard-properties)
                      :model/Card first-card
                      {:display "line"
@@ -2566,7 +2838,7 @@
                      :model/DashboardCard unselected-dashcard {:dashboard_id (:id dashboard)
                                                                :card_id (:id unselected-card)}
                      :model/DashboardCard empty-dashcard {:dashboard_id (:id dashboard) :card_id (:id empty-card)}]
-        (t2/delete! :model/Timeline (:id missing))
+        (t2/delete! :model/Timeline :id (:id missing))
         (perms/revoke-collection-permissions! (perms-group/all-users) collection)
         (let [token (jwt/sign {:resource {:dashboard (:id dashboard)} :params {}} secret)
               expected {(:id first-dashcard) [(:id first-event)]
@@ -2632,9 +2904,9 @@
             (mt/user-http-request :rasta :put 200 card-path {:display "table"}))
           (testing "changing display cannot reveal an inaccessible timeline"
             (mt/user-http-request :rasta :put 403 card-path {:display "line"})
-            (is (= :table (t2/select-one-fn :display :model/Card (:id card))))
+            (is (= :table (t2/select-one-fn :display :model/Card :id (:id card))))
             (is (= (:visualization_settings card)
-                   (t2/select-one-fn :visualization_settings :model/Card (:id card))))
+                   (t2/select-one-fn :visualization_settings :model/Card :id (:id card))))
             (doseq [path paths]
               (is (= {(:id dashcard) []} (dashboard-event-ids (mt/client :get 200 path))))))
           (testing "timeline readers can restore a supported display"
@@ -2673,7 +2945,7 @@
                        :model/DashboardCard dashcard {:dashboard_id (:id dashboard)
                                                       :action_id    action-id
                                                       :card_id      model-id}]
-          (t2/update! :model/Card model-id
+          (t2/update! :model/Card :id model-id
                       {:visualization_settings {:timeline.selected_timeline_ids [(:id timeline)]}})
           (is (= {(:id dashcard) []} (dashboard-event-ids (public-dashboard dashboard)))))))))
 
@@ -2723,4 +2995,4 @@
           (is (= 401 (:status (if body
                                 (mt/client-full-response method 401 path body)
                                 (mt/client-full-response method 401 path)))))))
-      (is (= (:name event) (t2/select-one-fn :name :model/TimelineEvent (:id event)))))))
+      (is (= (:name event) (t2/select-one-fn :name :model/TimelineEvent :id (:id event)))))))

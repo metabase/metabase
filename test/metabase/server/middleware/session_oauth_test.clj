@@ -8,11 +8,11 @@
    [metabase.initialization-status.core :as init-status]
    [metabase.mcp.http-handler :as mcp.http-handler]
    [metabase.oauth-server.core :as oauth-server]
-   [metabase.oauth-server.events.revoke-on-deactivation] ; for side effects: revokes tokens on deactivation
    [metabase.oauth-server.test-util :as oauth-server.tu]
    [metabase.server.middleware.session :as mw.session]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
+   [metabase.users.models.user :as user]
    [oidc-provider.store :as oidc.store]
    [toucan2.core :as t2]))
 
@@ -26,7 +26,8 @@
   (partial #'mw.session/merge-current-user-info mcp.http-handler/options))
 
 (def ^:private oauth-token->token-scopes
-  (partial #'mw.session/oauth-token->token-scopes oauth-server/full-access-scope))
+  (let [{:keys [full-access-scope mcp-scopes]} (:oauth-bearer mcp.http-handler/options)]
+    (partial #'mw.session/oauth-token->token-scopes full-access-scope mcp-scopes)))
 
 (defn- bearer-request [token]
   {:headers {"authorization" (str "Bearer " token)}})
@@ -56,13 +57,19 @@
   (testing "a token carrying the full-access scope maps to the unrestricted sentinel (general REST reachable)"
     (is (= #{::scope/unrestricted}
            (oauth-token->token-scopes #{oauth-server/full-access-scope}))))
-  (testing "GHY-4942: the other scopes it was granted ride along, since MCP ignores the sentinel and gates on them"
-    (is (= #{::scope/unrestricted "agent:sql:run"}
-           (oauth-token->token-scopes #{oauth-server/full-access-scope "agent:sql:run"}))))
-  (testing "any narrower scope set is passed through verbatim (only opted-in agent endpoints reachable)"
+  (testing "the other REST scopes it was granted ride along"
+    (is (= #{::scope/unrestricted "agent:query:execute"}
+           (oauth-token->token-scopes #{oauth-server/full-access-scope "agent:query:execute"}))))
+  (testing "any narrower REST scope set is passed through verbatim (only opted-in agent endpoints reachable)"
     (is (= #{"agent:query:execute"}
            (oauth-token->token-scopes #{"agent:query:execute"})))
-    (is (= #{} (oauth-token->token-scopes #{})))))
+    (is (= #{} (oauth-token->token-scopes #{}))))
+  (testing "GHY-4969: a token holding any MCP scope is an MCP token, so it keeps only its MCP scopes"
+    (is (= #{"agent:sql:run" "agent:content:read"}
+           (oauth-token->token-scopes #{"agent:sql:run" "agent:content:read" "agent:query:execute"})))
+    (testing "and `mb:full` next to an MCP scope never becomes the unrestricted sentinel"
+      (is (= #{"agent:sql:run"}
+             (oauth-token->token-scopes #{oauth-server/full-access-scope "agent:sql:run"}))))))
 
 (deftest token-scopes-satisfy-scope-middleware-test
   (testing "the full-access mapping passes endpoints that declare no :scope; a narrow one is rejected"
@@ -75,7 +82,9 @@
                                 (fn [e] (deliver p e)))
                        @p))]
       (is (= 200 (reached (oauth-token->token-scopes #{oauth-server/full-access-scope}))))
-      (is (= 403 (reached (oauth-token->token-scopes #{"agent:query:execute"})))))))
+      (is (= 403 (reached (oauth-token->token-scopes #{"agent:query:execute"}))))
+      (testing "GHY-4969: an MCP token holding `mb:full` cannot reach the general REST API"
+        (is (= 403 (reached (oauth-token->token-scopes #{oauth-server/full-access-scope "agent:sql:run"}))))))))
 
 ;;; -------------------------------------------- end-to-end bridge (DB-backed) ----------------------------------------
 
@@ -158,9 +167,11 @@
                     (client/client :get 401 "user/current"
                                    {:request-options {:headers {"authorization" (str "Bearer " token)}}}))
                   (testing "an agent API endpoint that declares a scope does not serve it"
-                    (client/client :post 401 "agent/v1/search"
-                                   {:request-options {:headers {"authorization" (str "Bearer " token)}}}
-                                   {:term_queries ["orders"]})))))))))))
+                    ;; opt in to the deprecated Agent API, so its 403 does not mask the 401
+                    (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
+                      (client/client :post 401 "agent/v1/search"
+                                     {:request-options {:headers {"authorization" (str "Bearer " token)}}}
+                                     {:term_queries ["orders"]}))))))))))))
 
 (deftest non-oauth-auth-is-unaffected-by-oauth-fail-closed-test
   (testing "GHY-4542: session and API-key requests carry nil `:token-scopes` and must keep passing the scope
@@ -197,7 +208,9 @@
   (testing "GHY-4542: a narrow OAuth token reaching an agent API endpoint that declares a scope it does not hold gets
             a 403 carrying the RFC 6750 section 3 `insufficient_scope` challenge, naming the scope that endpoint
             requires, so the client knows to re-authorize for it"
-    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+    ;; opt in to the deprecated Agent API, so its 403 does not mask the scope 403
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"
+                                       deprecated-agent-api-enabled? true]
       (oauth-server.tu/with-oauth-client [client-id]
         (mt/with-model-cleanup [:model/OAuthAccessToken]
           (let [token    (str (random-uuid))
@@ -255,10 +268,10 @@
             (save-access-token! token user-id client-id [oauth-server/full-access-scope] (in-one-hour))
             (testing "authenticates before deactivation"
               (is (= user-id (:metabase-user-id (merge-current-user-info (bearer-request token))))))
-            (t2/update! :model/User user-id {:is_active false})
+            (user/update-users! [{:id user-id :is_active false}])
             (testing "after deactivation the token no longer authenticates"
               (is (nil? (:metabase-user-id (merge-current-user-info (bearer-request token))))))
-            (t2/update! :model/User user-id {:is_active true})
+            (user/update-users! [{:id user-id :is_active true}])
             (testing "after reactivation the same token STILL does not authenticate"
               (is (nil? (:metabase-user-id (merge-current-user-info (bearer-request token))))))))))))
 
@@ -282,13 +295,13 @@
             (save-access-token! token user-id client-id [oauth-server/full-access-scope] (in-one-hour))
             (testing "resolves while the user is active"
               (is (= user-id (:user-id (oauth-server/resolve-access-token token)))))
-            (t2/query {:update :core_user :set {:is_active false} :where [:= :id user-id]})
+            (t2/query {:update (t2/table-name :model/User) :set {:is_active false} :where [:= :id user-id]})
             (testing "stops resolving once the user is deactivated"
               (is (nil? (oauth-server/resolve-access-token token)))
               (testing "and the token itself was not revoked — the resolver's gate did the refusing"
                 (is (nil? (t2/select-one-fn :revoked_at :model/OAuthAccessToken :token token)))))
             (finally
-              (t2/query {:update :core_user :set {:is_active true} :where [:= :id user-id]})
+              (t2/query {:update (t2/table-name :model/User) :set {:is_active true} :where [:= :id user-id]})
               (t2/delete! :model/OAuthAccessToken :token token))))))))
 
 (deftest bearer-only-paths-ignore-sessions-and-api-keys-test

@@ -13,6 +13,7 @@
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
    [metabase.util.secret :as u.secret]
+   [metabase.util.throttle :as u.throttle]
    [oidc-provider.store :as oidc.store]
    [oidc-provider.util :as oidc-util]
    [toucan2.core :as t2])
@@ -73,13 +74,10 @@
                    ".well-known/oauth-protected-resource/api/metabase-mcp"
                    ".well-known/oauth-protected-resource/api/mcp"]]
         (testing url
-          (let [response      (mt/user-http-request :crowberto :get 200 url)
-                resource-path (str/replace (:resource response) "http://localhost:3000" "")]
+          (let [response (mt/user-http-request :crowberto :get 200 url)]
             (is (= #{"agent:content:read" "agent:content:write" "agent:query:run"
                      "agent:sql:run" "agent:delivery:write"}
-                   (set (:scopes_supported response))))
-            (is (empty? (remove (set (oauth-server/mcp-resource-scopes resource-path))
-                                (:scopes_supported response))))))))))
+                   (set (:scopes_supported response))))))))))
 
 (deftest authorization-server-metadata-stays-wide-test
   (testing "GHY-4543: the RFC 8414 document keeps advertising every v2 scope, alongside the rest of the default grant.
@@ -327,7 +325,7 @@
                    (set (:scopes (t2/select-one :model/OAuthClient :client_id (:client_id response))))))))
         (testing "omitting `scope` still registers the client with the default ceiling"
           (let [response (register-client! {:redirect_uris ["https://example.com/callback"]})]
-            (is (= (set (oauth-server/default-grant-scopes))
+            (is (= (set (oauth-server/supported-scopes))
                    (set (:scopes (t2/select-one :model/OAuthClient :client_id (:client_id response))))))))))))
 
 (deftest discovery-registration-endpoint-disabled-test
@@ -362,7 +360,7 @@
                         :client_name        "Test Auth Client"
                         :grant_types        ["authorization_code" "refresh_token"]
                         :response_types     ["code"]
-                        :scopes             ["agent:content:read"]
+                        :scopes             ["mb:full"]
                         :application_type   "web"
                         :registration_type  "static"}
          [inserted]    (t2/insert-returning-instances! :model/OAuthClient (merge defaults overrides))]
@@ -379,12 +377,12 @@
                          :client_id     client-id
                          :redirect_uri  "https://example.com/callback"
                          :response_type "code"
-                         :scope         "agent:content:read"
+                         :scope         "mb:full"
                          :state         "test-state")
               body      (:body response)]
           (is (str/includes? (get-in response [:headers "Content-Type"]) "text/html"))
           (is (str/includes? body "Test Auth Client"))
-          (is (str/includes? body "agent:content:read"))
+          (is (str/includes? body "mb:full"))
           (is (str/includes? body client-id))
           (is (str/includes? body "test-state"))
           (is (str/includes? body "/oauth/authorize/decision")))))))
@@ -453,25 +451,25 @@
           (doseq [[description error params]
                   [["an unsupported response_type"
                     "unsupported_response_type" [:client_id client-id :response_type "token"
-                                                 :scope "agent:content:read"]]
+                                                 :scope "mb:full"]]
                    ["a missing response_type"
-                    "invalid_request" [:client_id client-id :scope "agent:content:read"]]
+                    "invalid_request" [:client_id client-id :scope "mb:full"]]
                    ["a scope the client did not register"
                     "invalid_scope" [:client_id client-id :response_type "code" :scope "agent:sql:execute"]]
                    ["a public client without PKCE"
                     "invalid_request" [:client_id public-client-id :response_type "code"
-                                       :scope "agent:content:read"]]
+                                       :scope "mb:full"]]
                    ["code_challenge_method without code_challenge"
-                    "invalid_request" [:client_id client-id :response_type "code" :scope "agent:content:read"
+                    "invalid_request" [:client_id client-id :response_type "code" :scope "mb:full"
                                        :code_challenge_method "S256"]]
                    ["an unsupported code_challenge_method"
-                    "invalid_request" [:client_id client-id :response_type "code" :scope "agent:content:read"
+                    "invalid_request" [:client_id client-id :response_type "code" :scope "mb:full"
                                        :code_challenge "abc" :code_challenge_method "plain"]]
                    ["a relative resource indicator"
-                    "invalid_target" [:client_id client-id :response_type "code" :scope "agent:content:read"
+                    "invalid_target" [:client_id client-id :response_type "code" :scope "mb:full"
                                       :resource "not-absolute"]]
                    ["a resource indicator with a fragment"
-                    "invalid_target" [:client_id client-id :response_type "code" :scope "agent:content:read"
+                    "invalid_target" [:client_id client-id :response_type "code" :scope "mb:full"
                                       :resource "http://localhost:3000/api/mcp#fragment"]]]]
             (testing description
               (let [response (apply authorize-request! 400
@@ -509,7 +507,7 @@
           :client_id     client-id
           :redirect_uri  "https://example.com/callback"
           :response_type "code"
-          :scope         "agent:content:read"
+          :scope         "mb:full"
           :state         "test-state"
           (mapcat identity extra-params))))
 
@@ -567,8 +565,8 @@
                              :client_id     client-id
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
-                             :scope         "agent:content:read"
-                             :granted_scope "agent:content:read"
+                             :scope         "mb:full"
+                             :granted_scope "mb:full"
                              :state         "test-state"}
                             302
                             :csrf-cookie csrf-cookie)
@@ -600,7 +598,7 @@
                              :client_id     client-id
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
-                             :scope         "agent:content:read"
+                             :scope         "mb:full"
                              :state         "test-state"}
                             302
                             :csrf-cookie csrf-cookie)
@@ -664,8 +662,8 @@
                               :client_id     client-id
                               :redirect_uri  "https://example.com/callback"
                               :response_type "code"
-                              :scope         "agent:content:read"
-                              :granted_scope "agent:content:read"
+                              :scope         "mb:full"
+                              :granted_scope "mb:full"
                               :state         "test-state"}
                              302
                              :csrf-cookie csrf-cookie)
@@ -703,8 +701,8 @@
       :client_id     client-id
       :redirect_uri  "https://example.com/callback"
       :response_type "code"
-      :scope         "agent:content:read"
-      :granted_scope "agent:content:read"
+      :scope         "mb:full"
+      :granted_scope "mb:full"
       :state         "test-state"}
      302
      :csrf-cookie (extract-csrf-cookie consent-resp))))
@@ -743,7 +741,7 @@
                           :client_id     client-id
                           :redirect_uri  "https://example.com/callback"
                           :response_type "code"
-                          :scope         "agent:content:read"
+                          :scope         "mb:full"
                           :state         "test-state"}
                          403)]
           (is (= "csrf_validation_failed" (:error (:body response)))))))))
@@ -763,7 +761,7 @@
                              :client_id     client-id
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
-                             :scope         "agent:content:read"
+                             :scope         "mb:full"
                              :state         "test-state"}
                             403
                             :csrf-cookie csrf-cookie)]
@@ -788,7 +786,7 @@
                              :client_id     client-id
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
-                             :scope         "agent:content:read"
+                             :scope         "mb:full"
                              :state         "tampered-state"}  ;; tampered state
                             403
                             :csrf-cookie csrf-cookie)]
@@ -812,7 +810,7 @@
                              :client_id     client-id
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
-                             :scope         "agent:content:read"
+                             :scope         "mb:full"
                              :state         "test-state"}
                             403
                             :csrf-cookie csrf-cookie)]
@@ -836,7 +834,7 @@
                              :client_id     client-id
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
-                             :scope         "agent:content:read"
+                             :scope         "mb:full"
                              :state         "test-state"}
                             403
                             :csrf-cookie csrf-cookie)]
@@ -881,8 +879,8 @@
                        :client_id     client-id
                        :redirect_uri  "https://example.com/callback"
                        :response_type "code"
-                       :scope         "agent:content:read"
-                       :granted_scope "agent:content:read"
+                       :scope         "mb:full"
+                       :granted_scope "mb:full"
                        :state         "test-state"}
                       302
                       :csrf-cookie csrf-cookie)
@@ -929,6 +927,44 @@
                     :redirect_uri  "https://example.com/callback"}
                    :authorization (basic-auth-header client-id client-secret)))
               "Should return full token response"))))))
+
+(deftest read-only-mode-token-flow-test
+  (testing "OAuth clients can exchange codes and refresh tokens in read-only mode"
+    (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [{client-id :client_id, client-secret :client_secret} (create-test-client!)
+              authorization (basic-auth-header client-id client-secret)]
+          (mt/with-temporary-setting-values [read-only-mode true]
+            (let [tokens    (token-request! {:grant_type   "authorization_code"
+                                             :code         (authorize-and-get-code! client-id)
+                                             :redirect_uri "https://example.com/callback"}
+                                            :authorization authorization)
+                  refreshed (token-request! {:grant_type    "refresh_token"
+                                             :refresh_token (:refresh_token tokens)}
+                                            :authorization authorization)]
+              (is (=? {:id (mt/user->id :crowberto)}
+                      (client/client :get 200 "api/user/current"
+                                     {:request-options {:headers {"authorization"
+                                                                  (str "Bearer " (:access_token refreshed))}}})))
+              (testing "Refresh revokes the rotated refresh token"
+                (is (=? {:error "invalid_grant"}
+                        (token-request! {:grant_type    "refresh_token"
+                                         :refresh_token (:refresh_token tokens)}
+                                        :expected-status 400
+                                        :authorization authorization)))))))))))
+
+(deftest read-only-mode-dynamic-registration-test
+  (testing "Registering a new OAuth client is still blocked in read-only mode"
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true
+                                       read-only-mode                            true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client-count (t2/count :model/OAuthClient)]
+          (is (= {:error "Metabase is in read-only-mode mode!"}
+                 (register-client! {:redirect_uris ["https://example.com/callback"]
+                                    :client_name   "Read-only Client"}
+                                   :expected-status 400)))
+          (is (= client-count (t2/count :model/OAuthClient))))))))
 
 (deftest token-auth-code-invalid-code-test
   (testing "GHY-4491: Authorization code grant -- an unknown code is an invalid grant (RFC 6749 section 5.2)"
@@ -1002,7 +1038,7 @@
                                   :redirect_uri "https://example.com/callback"}
                 client-throttler @#'api.oauth/token-client-throttler
                 ip-throttler     @#'api.oauth/token-ip-throttler
-                now              (System/currentTimeMillis)]
+                now              (u.throttle/now-ms)]
             (reset! (:attempts client-throttler)
                     (repeat client-attempt-count [client-id (- now (* 10 60 1000))]))
             (reset! (:attempts ip-throttler) (repeat 50 [ip-address (- now (* 59 60 1000))]))
@@ -1124,7 +1160,7 @@
                 authorization (basic-auth-header client-id client-secret)
                 client-throttler @#'api.oauth/token-client-throttler
                 ip-throttler     @#'api.oauth/token-ip-throttler
-                now              (System/currentTimeMillis)
+                now              (u.throttle/now-ms)
                 attempts         (fn [throttler throttle-key age-minutes]
                                    (when age-minutes
                                      (concat (repeat (- (:attempts-threshold throttler) 2)
@@ -1183,7 +1219,7 @@
                                                   :client_name    "Other Client"
                                                   :grant_types    ["authorization_code"]
                                                   :response_types ["code"]
-                                                  :scopes         ["agent:content:read"]})
+                                                  :scopes         ["mb:full"]})
               code          (authorize-and-get-code! (:client_id client-a))
               response      (token-request!
                              {:grant_type    "authorization_code"
@@ -1349,8 +1385,8 @@
                               :client_id     client-id
                               :redirect_uri  "https://example.com/callback"
                               :response_type "code"
-                              :scope         "agent:content:read"
-                              :granted_scope "agent:content:read"
+                              :scope         "mb:full"
+                              :granted_scope "mb:full"
                               :state         "test-state"}
                              extra-params)
                       302
@@ -1443,7 +1479,7 @@
             this endpoint's own resource check knows the URI was malformed."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (let [{:keys [client_id client_secret]} (create-test-client!)
+        (let [{:keys [client_id client_secret]} (create-test-client! {:scopes ["agent:content:read"]})
               granted-resource (str "http://localhost:3000" (mcp/mcp-canonical-path))
               consent-resp     (authorize-request! 200
                                                    :client_id     client_id
@@ -1616,7 +1652,7 @@
                              :client_id     client-id
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
-                             :scope         "agent:content:read"
+                             :scope         "mb:full"
                              :state         state)
               consent-body  (:body consent-resp)
               csrf-token    (extract-csrf-token-from-consent consent-body)
@@ -1631,8 +1667,8 @@
                            :client_id     client-id
                            :redirect_uri  "https://example.com/callback"
                            :response_type "code"
-                           :scope         "agent:content:read"
-                           :granted_scope "agent:content:read"
+                           :scope         "mb:full"
+                           :granted_scope "mb:full"
                            :state         state}
                           302
                           :csrf-cookie csrf-cookie)
@@ -1654,7 +1690,7 @@
                          :client_id     client-id
                          :redirect_uri  "https://example.com/callback"
                          :response_type "code"
-                         :scope         "agent:content:read"
+                         :scope         "mb:full"
                          :state         "test-state")
               body      (:body response)]
           (is (not (str/includes? body "<script>alert('xss')</script>"))
@@ -1668,6 +1704,9 @@
   "Extract an arbitrary hidden form field's value from the consent page HTML."
   [field-name body]
   (second (re-find (re-pattern (str "name=\"" field-name "\"[^>]*value=\"([^\"]*)\"")) body)))
+
+(defn- mcp-resource-uri []
+  (str "http://localhost:3000" (mcp/mcp-canonical-path)))
 
 (deftest authorize-narrows-scope-to-mcp-resource-test
   (testing "an RFC 8707 `resource` indicator naming the MCP surface narrows the grant to the
@@ -1752,6 +1791,7 @@
                                :redirect_uri  "https://example.com/callback"
                                :response_type "code"
                                :scope         (str/join " " v2-scopes)
+                               :resource      (mcp-resource-uri)
                                :state         "test-state"))
               consent!      (fn [response]
                               (is (str/includes? (get-in response [:headers "Content-Type"]) "text/html")
@@ -1777,7 +1817,7 @@
 (defn- first-non-mcp-default-scope
   "A scope in the default grant ceiling that the MCP surface does not accept."
   []
-  (first (remove (set (mcp/v2-scopes)) (oauth-server/default-grant-scopes))))
+  (first (remove (set (mcp/v2-scopes)) (oauth-server/supported-scopes))))
 
 (deftest grant-ceiling-widens-only-dynamic-clients-test
   (testing (str "GHY-4543: only a dynamically registered client is widened. It always gains the MCP scopes, and the "
@@ -1794,13 +1834,16 @@
                           (let [client-id (:client_id (create-test-client!
                                                        {:scopes            ["agent:content:read"]
                                                         :registration_type registration-type}))]
-                            (mt/user-http-request-full-response
-                             :crowberto :get "oauth/authorize"
-                             :client_id     client-id
-                             :redirect_uri  "https://example.com/callback"
-                             :response_type "code"
-                             :scope         scope
-                             :state         "test-state")))))
+                            (apply mt/user-http-request-full-response
+                                   :crowberto :get "oauth/authorize"
+                                   :client_id     client-id
+                                   :redirect_uri  "https://example.com/callback"
+                                   :response_type "code"
+                                   :scope         scope
+                                   :state         "test-state"
+                                   ;; GHY-4969: an MCP scope survives only a request naming the MCP resource
+                                   (when (some #{scope} (mcp/v2-scopes))
+                                     [:resource (mcp-resource-uri)]))))))
           consent?  (fn [response] (is (= 200 (:status response)) (pr-str (:body response))))
           refused?  (fn [response]
                       (is (= 400 (:status response)))
@@ -1839,6 +1882,7 @@
                              :redirect_uri  "https://example.com/callback"
                              :response_type "code"
                              :scope         "agent:query:run"
+                             :resource      (mcp-resource-uri)
                              :state         "test-state")))))]
       (testing "with MCP enabled a dynamic client is widened onto the MCP scopes and reaches consent"
         (let [response (authorize true)]
@@ -1863,8 +1907,8 @@
                   [["an unregistered scope"                [:response_type "code" :scope "*"]]
                    ["no scope at all"                      [:response_type "code"]]
                    ["a scope the client did not register"  [:response_type "code" :scope "agent:sql:execute"]]
-                   ["an unsupported response_type"         [:response_type "token" :scope "agent:content:read"]]
-                   ["a malformed resource indicator"       [:response_type "code" :scope "agent:content:read"
+                   ["an unsupported response_type"         [:response_type "token" :scope "mb:full"]]
+                   ["a malformed resource indicator"       [:response_type "code" :scope "mb:full"
                                                             :resource "http://bad uri"]]]]
             (testing label
               (let [response (apply authorize-request! 400
@@ -1894,8 +1938,26 @@
                                             :resource      (str "http://localhost:3000" (mcp/mcp-canonical-path))
                                             :state         "test-state")]
           (is (= {:error             "invalid_scope"
-                  :error_description "The requested scopes are not accepted by the requested resource."}
-                 (:body response))))))))
+                  :error_description (str "The requested scopes are not accepted by the requested resource. "
+                                          "The MCP server's resource URL is http://localhost:3000"
+                                          (mcp/mcp-canonical-path) ".")}
+                 (:body response))))
+        (testing "GHY-4969: the error_description never echoes the client's resource, which may hold characters
+                  RFC 6749 forbids there (it allows only printable ASCII)"
+          (let [resource  "https://example.com/‮evilé"
+                client-id (:client_id (create-test-client! {:scopes ["agent:content:read"]}))
+                response  (authorize-request! 400
+                                              :client_id     client-id
+                                              :scope         "agent:content:read"
+                                              :redirect_uri  "https://example.com/callback"
+                                              :response_type "code"
+                                              :resource      resource
+                                              :state         "test-state")
+                desc      (get-in response [:body :error_description])]
+            (is (= "invalid_scope" (get-in response [:body :error])))
+            (is (string? desc))
+            (is (not (str/includes? desc "evil")))
+            (is (re-matches #"[\x20-\x21\x23-\x5B\x5D-\x7E]*" desc))))))))
 
 (deftest authorize-drops-unregistered-scopes-test
   (testing "GHY-4542: a scope that is not registered via `defscope` is dropped from the request rather than
@@ -1909,16 +1971,16 @@
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (doseq [[label registered requested resource expected absent]
                 [["a wildcard alongside a registered scope"
-                  ["agent:content:read" "*"] "agent:content:read *" nil "agent:content:read" []]
+                  ["mb:full" "*"] "mb:full *" nil "mb:full" []]
                  ["a hierarchical wildcard alongside a registered scope"
-                  ["agent:content:read" "agent:*"] "agent:* agent:content:read" nil "agent:content:read" []]
+                  ["mb:full" "agent:*"] "agent:* mb:full" nil "mb:full" []]
                  ["a scope deprecated since the client registered"
-                  ["agent:content:read" "agent:table:read"] "agent:table:read agent:content:read" nil
-                  "agent:content:read" ["agent:table:read"]]
+                  ["mb:full" "agent:table:read"] "agent:table:read mb:full" nil
+                  "mb:full" ["agent:table:read"]]
                  ["several survivors, keeping the requested order"
-                  ["agent:content:read" "agent:question:create" "agent:table:read"]
-                  "agent:table:read agent:content:read agent:question:create" nil
-                  "agent:content:read agent:question:create" ["agent:table:read"]]
+                  ["mb:full" "agent:question:create" "agent:table:read"]
+                  "agent:table:read mb:full agent:question:create" nil
+                  "mb:full agent:question:create" ["agent:table:read"]]
                  ["a resource indicator narrowing the survivors further"
                   ["agent:content:read" "agent:question:create" "agent:table:read"]
                   "agent:table:read agent:content:read agent:question:create"
@@ -1946,16 +2008,16 @@
             endpoint that declares a scope. Followed through consent, the decision, and the token exchange."
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (let [{:keys [client_id client_secret]} (create-test-client! {:scopes ["*" "agent:content:read"]})
+        (let [{:keys [client_id client_secret]} (create-test-client! {:scopes ["*" "mb:full"]})
               consent-resp (authorize-request! 200
                                                :client_id     client_id
                                                :redirect_uri  "https://example.com/callback"
                                                :response_type "code"
-                                               :scope         "* agent:content:read"
+                                               :scope         "* mb:full"
                                                :state         "test-state")
               body         (:body consent-resp)
               granted      (extract-hidden-field "scope" body)]
-          (is (= "agent:content:read" granted))
+          (is (= "mb:full" granted))
           (let [decision (form-post-decision!
                           :crowberto
                           {:approved      "true"
@@ -1965,6 +2027,7 @@
                            :redirect_uri  "https://example.com/callback"
                            :response_type "code"
                            :scope         granted
+                           :granted_scope granted
                            :state         "test-state"}
                           302
                           :csrf-cookie (extract-csrf-cookie consent-resp))
@@ -1973,7 +2036,7 @@
                                           :code         code
                                           :redirect_uri "https://example.com/callback"}
                                          :authorization (basic-auth-header client_id client_secret))]
-            (is (= "agent:content:read" (:scope token))
+            (is (= "mb:full" (:scope token))
                 "the minted token carries only the registered scope")))))))
 
 (defn- sign-decision-params
@@ -1993,11 +2056,11 @@
         ;; as :rasta, so this test's decisions don't share :crowberto's per-user decision throttle with the rest of
         ;; the namespace
         (let [{:keys [client_id client_secret]} (create-test-client!
-                                                 {:scopes ["*" "agent:content:read" "agent:table:read"]})
+                                                 {:scopes ["*" "mb:full" "agent:table:read"]})
               consent-resp (get-consent-page! :rasta client_id)
               csrf-token   (extract-csrf-token-from-consent (:body consent-resp))
               csrf-cookie  (extract-csrf-cookie consent-resp)
-              approve!     (fn [scope expected-status]
+              approve!     (fn [scope expected-status & [granted]]
                              (let [params (cond-> {:client_id     client_id
                                                    :redirect_uri  "https://example.com/callback"
                                                    :response_type "code"
@@ -2005,26 +2068,27 @@
                                             scope (assoc :scope scope))]
                                (form-post-decision!
                                 :rasta
-                                (assoc params
-                                       :approved   "true"
-                                       :csrf_token csrf-token
-                                       :params_sig (sign-decision-params csrf-token params))
+                                (cond-> (assoc params
+                                               :approved   "true"
+                                               :csrf_token csrf-token
+                                               :params_sig (sign-decision-params csrf-token params))
+                                  granted (assoc :granted_scope granted))
                                 expected-status
                                 :csrf-cookie csrf-cookie)))
               refused      {:error             "invalid_request"
                             :error_description "The authorization request is invalid."}]
           (testing "a correctly signed approval of a registered scope still issues a code"
-            (let [response (approve! "agent:content:read" 302)]
+            (let [response (approve! "mb:full" 302 "mb:full")]
               (is (some? (extract-query-param (get-in response [:headers "Location"]) "code")))))
           (testing "a re-signed wildcard is dropped, so the code is issued for the registered scope alone and the
                     token it buys carries no wildcard"
-            (let [response (approve! "* agent:content:read" 302)
+            (let [response (approve! "* mb:full" 302 "mb:full")
                   code     (extract-query-param (get-in response [:headers "Location"]) "code")
                   token    (token-request! {:grant_type   "authorization_code"
                                             :code         code
                                             :redirect_uri "https://example.com/callback"}
                                            :authorization (basic-auth-header client_id client_secret))]
-              (is (= "agent:content:read" (:scope token)))))
+              (is (= "mb:full" (:scope token)))))
           (testing "a re-signed request whose scopes are all unregistered is refused, since dropping leaves nothing"
             (is (= refused (:body (approve! "*" 400))))
             (is (= refused (:body (approve! "agent:table:read" 400)))))
@@ -2106,8 +2170,7 @@
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [client-id (:client_id (create-test-client! {:scopes [oauth-server/full-access-scope]}))]
           (testing "the scope is advertised nowhere"
-            (is (not (contains? (set (oauth-server/supported-scopes)) oauth-server/full-access-scope)))
-            (is (not (contains? (set (oauth-server/default-grant-scopes)) oauth-server/full-access-scope))))
+            (is (not (contains? (set (oauth-server/supported-scopes)) oauth-server/full-access-scope))))
           (testing "yet the consent screen still renders for a client registered with it"
             (is (mt/user-http-request :crowberto :get 200 "oauth/authorize"
                                       :client_id     client-id
@@ -2137,7 +2200,7 @@
                                                  :client_id     client-id
                                                  :redirect_uri  "https://example.com/callback"
                                                  :response_type "code"
-                                                 :scope         "agent:content:read"
+                                                 :scope         "mb:full"
                                                  :state         "test-state"
                                                  :resource      resource)]
                 (is (= {:error             "invalid_target"
@@ -2163,7 +2226,7 @@
                                :client_id     client-id
                                :redirect_uri  "https://example.com/callback"
                                :response_type "code"
-                               :scope         "agent:content:read"
+                               :scope         "mb:full"
                                :state         "test-state"
                                :resource      resource}
                               400
@@ -2179,7 +2242,8 @@
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [{:keys [client_id client_secret]} (create-test-client!)]
-          (doseq [resource malformed-resources]
+          ;; an empty `resource` list counts as none, but an empty string is a malformed indicator
+          (doseq [resource (conj malformed-resources "")]
             (testing (pr-str resource)
               (is (= {:error             "invalid_target"
                       :error_description invalid-target-description}
@@ -2194,9 +2258,6 @@
 (def ^:private v2-scope-set
   #{"agent:content:read" "agent:content:write" "agent:query:run"
     "agent:sql:run" "agent:delivery:write"})
-
-(defn- mcp-resource-uri []
-  (str "http://localhost:3000" (mcp/mcp-canonical-path)))
 
 (defn- register-mcp-client!
   "Register a confidential DCR client with `registration` merged into the body. Returns the registration response."
@@ -2320,7 +2381,7 @@
     (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (let [not-mcp                   (first (remove v2-scope-set (oauth-server/default-grant-scopes)))
+        (let [not-mcp                   (first (remove v2-scope-set (oauth-server/supported-scopes)))
               {:keys [authorize token]} (register-then-authorize-mcp!
                                          {:scope "agent:content:read agent:query:run"}
                                          (str/join " " (conj (sort v2-scope-set) not-mcp)))]
@@ -2346,16 +2407,24 @@
      :state         "test-state")))
 
 (deftest dynamic-client-ceiling-still-bounds-requests-test
-  (testing (str "GHY-4543: a narrow registration is widened to the default ceiling, not beyond it. A client that "
-                "omits the resource indicator is not narrowed, so the ceiling is what refuses these.")
+  (testing (str "GHY-4543: a narrow registration is widened to the default ceiling, not beyond it. GHY-4969: a client "
+                "that omits the resource indicator and asks for a non-MCP scope asks for a REST token, so only the "
+                "MCP scopes are dropped, and the ceiling is what refuses these.")
     (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (testing "control: the same flow reaches consent for a scope inside the default ceiling"
+        (testing "control: the same flow reaches consent for a non-MCP scope inside the default ceiling"
+          (let [response (register-then-authorize-without-resource!
+                          {:scope "agent:content:read agent:query:run"}
+                          (first-non-mcp-default-scope))]
+            (is (= 200 (:status response)) (pr-str (:body response)))))
+        (testing "an MCP scope inside the ceiling, asked for alone without a resource, defaults to the MCP resource"
           (let [response (register-then-authorize-without-resource!
                           {:scope "agent:content:read agent:query:run"}
                           "agent:content:write")]
-            (is (= 200 (:status response)) (pr-str (:body response)))))
+            (when (is (= 200 (:status response)) (pr-str (:body response)))
+              (is (= ["agent:content:write"] (offered-scopes response)))
+              (is (= (mcp-resource-uri) (extract-hidden-field "resource" (:body response)))))))
         (doseq [scope [oauth-server/full-access-scope "*" "agent:*" "bogus:nonsense"]]
           (testing scope
             (let [response (register-then-authorize-without-resource!
@@ -2366,14 +2435,17 @@
 
 (deftest dynamic-client-registered-with-extra-scope-keeps-it-test
   (testing (str "GHY-4543: the ceiling is the registration `scope` *plus* the default, so a first-party client that "
-                "registers for `mb:full`, which the default deliberately omits, can still authorize for it.")
+                "registers for `mb:full`, which the default deliberately omits, can still authorize for it. "
+                "GHY-4969: with no resource indicator the token is a REST token, so the MCP scope asked for "
+                "alongside it is dropped.")
     (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (let [response (register-then-authorize-without-resource!
                         {:scope oauth-server/full-access-scope}
                         (str oauth-server/full-access-scope " agent:content:read"))]
-          (is (= 200 (:status response)) (pr-str (:body response))))))))
+          (is (= 200 (:status response)) (pr-str (:body response)))
+          (is (= [oauth-server/full-access-scope] (offered-scopes response))))))))
 
 ;;; ---------------------------------------------- Per-scope consent -----------------------------------------------
 
@@ -2428,13 +2500,13 @@
                                        oauth-server-dynamic-registration-enabled true]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         (testing "a non-baseline scope requested without a resource indicator"
-          (let [client-id    (:client_id (create-test-client! {:scopes ["agent:content:write"]}))
+          (let [client-id    (:client_id (create-test-client! {:scopes ["mb:full"]}))
                 consent-resp (mt/user-http-request-full-response
                               :crowberto :get 200 "oauth/authorize"
                               :client_id     client-id
                               :redirect_uri  "https://example.com/callback"
                               :response_type "code"
-                              :scope         "agent:content:write"
+                              :scope         "mb:full"
                               :state         "test-state")
                 consent-body (:body consent-resp)
                 response     (form-post-decision!
@@ -2445,7 +2517,7 @@
                                :client_id     client-id
                                :redirect_uri  "https://example.com/callback"
                                :response_type "code"
-                               :scope         "agent:content:write"
+                               :scope         "mb:full"
                                :state         "test-state"}
                               400
                               :csrf-cookie (extract-csrf-cookie consent-resp))]
@@ -2501,34 +2573,49 @@
 
 (deftest consent-page-scope-order-test
   (testing (str "GHY-4555: the five v2 scopes are listed least to most harmful whatever order they were requested in, "
-                "and any other requested scope follows in request order")
+                "and any other requested scope follows in request order. GHY-4969: v2 scopes and other scopes can no "
+                "longer share a consent page, so each order is checked on its own page.")
     (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
       (t2/with-transaction [_conn nil {:rollback-only true}]
         ;; a registered non-v2 scope: GHY-4542 drops unregistered scopes before the page is rendered
-        (let [not-v2    (first-non-mcp-default-scope)
-              requested [not-v2 "agent:delivery:write" "agent:sql:run" oauth-server/full-access-scope
-                         "agent:content:write" "agent:query:run" "agent:content:read"]
-              client-id (:client_id (create-test-client! {:scopes requested}))
-              body      (:body (mt/user-http-request-full-response
-                                :crowberto :get 200 "oauth/authorize"
-                                :client_id     client-id
-                                :redirect_uri  "https://example.com/callback"
-                                :response_type "code"
-                                :scope         (str/join " " requested)
-                                :state         "test-state"))]
-          (is (= ["agent:content:read" "agent:query:run"
-                  "agent:content:write" "agent:sql:run" "agent:delivery:write"
-                  not-v2 oauth-server/full-access-scope]
-                 (map :scope (consent-checkboxes body))))
-          (testing "the baseline is ticked and locked; everything else, `mb:full` included, starts ticked (GHY-4826)"
-            (is (= {"agent:content:read"           [true true]
-                    "agent:query:run"              [true true]
-                    "agent:content:write"          [true false]
-                    "agent:sql:run"                [true false]
-                    "agent:delivery:write"         [true false]
-                    not-v2                         [true false]
-                    oauth-server/full-access-scope [true false]}
-                   (into {} (map (juxt :scope (juxt :checked? :disabled?))) (consent-checkboxes body))))))))))
+        (let [not-v2     (first-non-mcp-default-scope)
+              consent!   (fn [requested & resource]
+                           (let [client-id (:client_id (create-test-client! {:scopes requested}))]
+                             (:body (apply mt/user-http-request-full-response
+                                           :crowberto :get 200 "oauth/authorize"
+                                           :client_id     client-id
+                                           :redirect_uri  "https://example.com/callback"
+                                           :response_type "code"
+                                           :scope         (str/join " " requested)
+                                           :state         "test-state"
+                                           resource))))
+              checkboxes (fn [body]
+                           (into {} (map (juxt :scope (juxt :checked? :disabled?))) (consent-checkboxes body)))]
+          (testing "the v2 scopes, against the MCP resource"
+            (let [body (consent! ["agent:delivery:write" "agent:sql:run" "agent:content:write" "agent:query:run"
+                                  "agent:content:read"]
+                                 :resource (mcp-resource-uri))]
+              (is (= ["agent:content:read" "agent:query:run"
+                      "agent:content:write" "agent:sql:run" "agent:delivery:write"]
+                     (map :scope (consent-checkboxes body))))
+              (testing "the baseline is ticked and locked; everything else starts ticked (GHY-4826)"
+                (is (= {"agent:content:read"   [true true]
+                        "agent:query:run"      [true true]
+                        "agent:content:write"  [true false]
+                        "agent:sql:run"        [true false]
+                        "agent:delivery:write" [true false]}
+                       (checkboxes body))))))
+          (testing "other scopes, without a resource indicator"
+            (let [body (consent! [not-v2 oauth-server/full-access-scope])]
+              (is (= [not-v2 oauth-server/full-access-scope]
+                     (map :scope (consent-checkboxes body))))
+              (testing "every one, `mb:full` included, starts ticked and unlocked (GHY-4826)"
+                (is (= {not-v2                         [true false]
+                        oauth-server/full-access-scope [true false]}
+                       (checkboxes body)))))
+            (testing "in request order"
+              (is (= [oauth-server/full-access-scope not-v2]
+                     (map :scope (consent-checkboxes (consent! [oauth-server/full-access-scope not-v2]))))))))))))
 
 (deftest consent-page-opts-into-script-nonce-test
   (testing (str "GHY-4568: the consent page's inline script needs a `script-src` nonce. Dev mode allows "
@@ -2564,20 +2651,22 @@
 
 (defn- consent-page-at!
   "GET `/oauth/authorize` as `user` for `client-id` redirecting to `redirect-uri`, requesting `scope` (every v2 scope by
-  default) against the canonical MCP resource. Returns the full 200 response."
+  default) against `resource` (the canonical MCP resource by default, none when nil).
+  Returns the full 200 response."
   ([user client-id redirect-uri]
    (consent-page-at! user client-id redirect-uri all-v2-scopes))
-  ([user client-id redirect-uri scope]
+  ([user client-id redirect-uri scope & {:keys [resource] :or {resource (mcp-resource-uri)}}]
    ;; see [[get-mcp-consent-page!]] for why the session is revalidated first
    (mt/user-http-request user :get 200 "api/user/current")
-   (mt/user-http-request-full-response
-    user :get 200 "oauth/authorize"
-    :client_id     client-id
-    :redirect_uri  redirect-uri
-    :response_type "code"
-    :scope         scope
-    :resource      (mcp-resource-uri)
-    :state         "test-state")))
+   ;; the test client sends a nil query parameter as an empty one, so a missing resource leaves the key out
+   (apply mt/user-http-request-full-response
+          user :get 200 "oauth/authorize"
+          (mapcat identity (cond-> {:client_id     client-id
+                                    :redirect_uri  redirect-uri
+                                    :response_type "code"
+                                    :scope         scope
+                                    :state         "test-state"}
+                             resource (assoc :resource resource))))))
 
 (defn- insert-token!
   "Insert a `model` (`:model/OAuthAccessToken` or `:model/OAuthRefreshToken`) row for `user` on `client-id` holding
@@ -2633,10 +2722,11 @@
                  (checkbox-states (consent-page-at! :crowberto client_id redirect)))))))))
 
 (defn- authorize-at!
-  "Run the consent flow as crowberto for the registered `client` at `redirect-uri`, requesting `scope` and ticking
-  exactly `granted`, then exchange the code. Returns the token response."
-  [client redirect-uri scope granted]
-  (let [consent  (consent-page-at! :crowberto (:client_id client) redirect-uri scope)
+  "Run the consent flow as crowberto for the registered `client` at `redirect-uri`, requesting `scope` against
+  `resource` (as [[consent-page-at!]] takes it) and ticking exactly `granted`, then exchange the code.
+  Returns the token response."
+  [client redirect-uri scope granted & {:keys [resource] :or {resource (mcp-resource-uri)}}]
+  (let [consent  (consent-page-at! :crowberto (:client_id client) redirect-uri scope :resource resource)
         body     (:body consent)
         decision (form-post-decision!
                   :crowberto
@@ -2647,15 +2737,16 @@
                            :redirect_uri  redirect-uri
                            :response_type "code"
                            :scope         (extract-hidden-field "scope" body)
-                           :resource      (mcp-resource-uri)
                            :state         "test-state"}
-                    (seq granted) (assoc :granted_scope (vec granted)))
+                    ;; posted back from the page, as a browser would, so a resource the server added round-trips too
+                    (extract-hidden-field "resource" body) (assoc :resource (extract-hidden-field "resource" body))
+                    (seq granted)                          (assoc :granted_scope (vec granted)))
                   302
                   :csrf-cookie (extract-csrf-cookie consent))]
-    (token-request! {:grant_type   "authorization_code"
-                     :code         (extract-query-param (get-in decision [:headers "Location"]) "code")
-                     :redirect_uri redirect-uri
-                     :resource     (mcp-resource-uri)}
+    (token-request! (cond-> {:grant_type   "authorization_code"
+                             :code         (extract-query-param (get-in decision [:headers "Location"]) "code")
+                             :redirect_uri redirect-uri}
+                      resource (assoc :resource resource))
                     :authorization (basic-auth-header (:client_id client) (:client_secret client)))))
 
 (defn- access-token-scopes
@@ -2750,7 +2841,7 @@
             (let [response (authorize (str/join " " (sort v2-scope-set)) :resource mcp-uri)]
               (is (= 200 (:status response)) (pr-str (:body response)))
               (is (= v2-scope-set (some-> (extract-hidden-field "scope" (:body response)) (str/split #" ") set)))))
-          ;; No resource indicator, so nothing is narrowed and the ceiling alone decides.
+          ;; No resource indicator, so only MCP scopes are dropped and the ceiling alone decides on this one.
           (testing "the client cannot request an agent-API scope outside its registration"
             (let [response (authorize not-mcp)]
               (is (= 400 (:status response)))
@@ -2761,7 +2852,7 @@
 (def ^:private consent-request-params
   {:redirect_uri  "https://example.com/callback"
    :response_type "code"
-   :scope         "agent:content:read"
+   :scope         "mb:full"
    :state         "test-state"})
 
 (defn- consent-get!
@@ -2787,7 +2878,7 @@
                                                                              extra-cookies))})}}
      (assoc params
             :approved      "true"
-            :granted_scope "agent:content:read"
+            :granted_scope "mb:full"
             :csrf_token    csrf-token
             :params_sig    (sign-decision-params csrf-token params)))))
 
@@ -2914,3 +3005,314 @@
           (testing "the session really authenticates, so the refusal is about who, not whether"
             (client/client session-key :get 200 "api/user/current"))
           (refused-like-anonymous! {"x-metabase-session" session-key} (:client_id (create-test-client!))))))))
+
+;;; ------------------------------------------ Refresh scope vs. the grant -------------------------------------------
+
+(defn- refresh-with-scope!
+  "Refresh `token-response` as `client`, sending `scope` and, when given, `resource`. Returns the response body."
+  [client token-response scope & {:keys [resource expected-status] :or {expected-status 200}}]
+  (token-request! (cond-> {:grant_type    "refresh_token"
+                           :refresh_token (:refresh_token token-response)
+                           :scope         scope}
+                    resource (assoc :resource resource))
+                  :expected-status expected-status
+                  :authorization (basic-auth-header (:client_id client) (:client_secret client))))
+
+(deftest refresh-drops-unregistered-scopes-and-narrows-to-resource-test
+  (testing (str "A refresh that names a `scope` gets the same treatment as an authorization request: unregistered "
+                "scopes are dropped and the rest narrowed to the resource. A client may refresh with the `scope` it "
+                "registered with, which can be every supported scope, so a refresh that only checked the request "
+                "against the grant would refuse every scope the authorization request had narrowed away.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [redirect "https://example.com/callback"
+              client   (register-app-client! "MCP Client" redirect)
+              tokens   (atom (authorize-at! client redirect all-v2-scopes (vec v2-scope-set)))
+              wide     (str/join " " (conj (oauth-server/supported-scopes) "mb:full"))]
+          (is (= v2-scope-set (token-scope-set @tokens)))
+          (doseq [[label scope resource]
+                  [["unregistered scopes alongside the grant"
+                    (str "offline_access " all-v2-scopes " *")
+                    nil]
+                   ["scopes the MCP resource does not accept, narrowed to the resource the refresh token was issued for"
+                    wide
+                    nil]
+                   ["scopes the MCP resource does not accept, narrowed to the resource the request names"
+                    wide
+                    (mcp-resource-uri)]
+                   ["a repeated scope"
+                    (str all-v2-scopes " " all-v2-scopes)
+                    nil]]]
+            (testing label
+              (let [response (refresh-with-scope! client @tokens scope :resource resource)]
+                (reset! tokens response)
+                (is (= (str/split all-v2-scopes #" ") (str/split (:scope response) #" "))
+                    "the token carries each surviving scope once, in the requested order")
+                (is (= v2-scope-set (access-token-scopes response)))
+                (is (= #{v2-scope-set} (live-refresh-scopes client))
+                    "the rotated refresh token holds no dropped scope")))))))))
+
+(deftest refresh-grants-the-held-part-of-the-requested-scope-test
+  (testing (str "RFC 6749 section 3.3: a refresh asking for scopes the refresh token does not hold is granted the ones "
+                "it does hold, and the response's `scope` says which. A client that always refreshes with the same "
+                "`scope` would otherwise stop working once the user declined part of it at consent.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [redirect "https://example.com/callback"
+              client   (register-app-client! "MCP Client" redirect)
+              held     (conj v2-baseline-scope-set "agent:content:write")
+              tokens   (authorize-at! client redirect all-v2-scopes ["agent:content:write"])
+              response (refresh-with-scope! client tokens all-v2-scopes)]
+          (is (= held (token-scope-set tokens)))
+          (is (= (filter held (str/split all-v2-scopes #" ")) (str/split (:scope response) #" ")))
+          (is (= held (access-token-scopes response)))
+          (is (= #{held} (live-refresh-scopes client))))))))
+
+(deftest refresh-scope-rejection-is-invalid-scope-test
+  (testing (str "RFC 6749 section 5.2: a refresh whose `scope` cannot be granted at all is `invalid_scope`, not "
+                "`invalid_request`. That tells the client the scope is at fault, so it can retry without `scope`, "
+                "which RFC 6749 section 6 treats as the original grant, rather than discarding a refresh token that "
+                "still works.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [redirect "https://example.com/callback"
+              client   (register-app-client! "MCP Client" redirect)
+              held     (conj v2-baseline-scope-set "agent:content:write")
+              tokens   (authorize-at! client redirect all-v2-scopes ["agent:content:write"])
+              not-mcp  (first-non-mcp-default-scope)]
+          (is (some? not-mcp) "a supported scope the MCP surface does not accept")
+          (doseq [[label scope description]
+                  [["only unregistered scopes"
+                    "offline_access *"
+                    (str "None of the requested scopes are supported. Request only scopes listed in "
+                         "scopes_supported at http://localhost:3000/.well-known/oauth-authorization-server")]
+                   ["only scopes the resource the refresh token was issued for does not accept"
+                    (str not-mcp " mb:full")
+                    (str "The requested scopes are not accepted by the requested resource. "
+                         "The MCP server's resource URL is http://localhost:3000" (mcp/mcp-canonical-path) ".")]
+                   ["only scopes the refresh token does not hold"
+                    "agent:sql:run agent:delivery:write"
+                    (str "None of the requested scopes were granted to this refresh token. "
+                         "Omit scope to refresh with the original grant.")]]]
+            (testing label
+              (is (= {:error             "invalid_scope"
+                      :error_description description}
+                     (refresh-with-scope! client tokens scope :expected-status 400)))))
+          (testing "a rejected refresh leaves the refresh token live, so retrying without `scope` gets the original grant"
+            (is (= held (token-scope-set (refresh! client tokens))))))))))
+
+(deftest refresh-blank-scope-keeps-the-original-grant-test
+  (testing (str "RFC 6749 section 6: a refresh with a blank `scope` gets the original grant. oidc-provider reads a "
+                "whitespace-only `scope` as asking for no scopes, and rotation revokes the old refresh token, so it "
+                "would mint a token that can do nothing and leave the user to sign in again.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [redirect "https://example.com/callback"
+              client   (register-app-client! "MCP Client" redirect)
+              tokens   (atom (authorize-at! client redirect all-v2-scopes (vec v2-scope-set)))]
+          (doseq [scope ["" "   "]]
+            (testing (pr-str scope)
+              (let [response (refresh-with-scope! client @tokens scope)]
+                (reset! tokens response)
+                (is (= v2-scope-set (token-scope-set response)))
+                (is (= v2-scope-set (access-token-scopes response)))))))))))
+
+(deftest refresh-scope-keeps-the-answer-for-a-refresh-that-fails-anyway-test
+  (testing (str "A refresh that oidc-provider refuses before it looks at the scope gets the same answer whatever "
+                "`scope` it sends: a dead or misused refresh token is `invalid_grant`, which tells the client the user "
+                "must sign in again, and bad client credentials never get as far as a scope check against a live "
+                "token. Sent with a `scope` no refresh could be granted, so trimming it first would answer "
+                "`invalid_scope`.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [redirect "https://example.com/callback"
+              issue!   (fn []
+                         (let [client (register-app-client! "MCP Client" redirect)]
+                           [client (authorize-at! client redirect all-v2-scopes (vec v2-scope-set))]))
+              refresh  (fn [client tokens scope]
+                         (token-request! (cond-> {:grant_type    "refresh_token"
+                                                  :refresh_token (:refresh_token tokens)}
+                                           scope (assoc :scope scope))
+                                         :expected-status 400
+                                         :authorization (basic-auth-header (:client_id client) (:client_secret client))))]
+          (doseq [[label error setup]
+                  [["an unknown refresh token"
+                    "invalid_grant"
+                    (fn [] (let [[client] (issue!)] [client {:refresh_token "not-a-refresh-token"}]))]
+                   ["an expired refresh token still stored"
+                    "invalid_grant"
+                    (fn [] (let [[client tokens] (issue!)]
+                             (t2/update! :model/OAuthRefreshToken {:client_id (:client_id client) :revoked_at nil}
+                                         {:expiry 1})
+                             [client tokens]))]
+                   ["another client's refresh token"
+                    "invalid_grant"
+                    (fn [] (let [[_ tokens] (issue!)
+                                 [other]    (issue!)]
+                             [other tokens]))]
+                   ["a wrong client secret"
+                    "invalid_request"
+                    (fn [] (let [[client tokens] (issue!)]
+                             [(assoc client :client_secret "wrong-secret") tokens]))]]]
+            (testing label
+              (let [[client tokens] (setup)
+                    response        (refresh client tokens "offline_access *")]
+                (is (= error (:error response)))
+                (is (= (refresh client tokens nil) response)
+                    "the same answer as the refresh without `scope`")))))))))
+
+;;; ------------------------------------ Clients that omit the resource indicator ------------------------------------
+
+;; Some MCP clients, Microsoft Copilot Studio among them, never send `resource`. Without the default such a request
+;; reads as one for a REST token, every scope is dropped, and the user sees `invalid_scope` instead of the consent page.
+(deftest authorize-without-resource-defaults-to-mcp-for-mcp-only-scopes-test
+  (testing "BOT-2689: a request with no resource that asks only for MCP scopes is a request for the MCP server"
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [redirect "https://example.com/callback"
+              client   (register-app-client! "Copilot Studio" redirect)
+              consent  (consent-page-at! :crowberto (:client_id client) redirect all-v2-scopes :resource nil)]
+          ;; the client has already failed the test on any other status, and the page's fields are not there to read
+          (when (= 200 (:status consent))
+            (testing "the consent page offers the MCP scopes, signed with the MCP resource"
+              (is (= v2-scope-set (set (offered-scopes consent))))
+              (is (= (mcp-resource-uri) (extract-hidden-field "resource" (:body consent)))))
+            (let [tokens (authorize-at! client redirect all-v2-scopes (vec v2-scope-set) :resource nil)]
+              (testing "the code exchange, which names no resource either, yields a token bound to the MCP resource"
+                (is (=? {:resource [(mcp-resource-uri)]} tokens))
+                (is (= v2-scope-set (token-scope-set tokens) (access-token-scopes tokens))))
+              (testing "a refresh that names the MCP scopes but no resource narrows to the token's resource"
+                (let [refreshed (refresh-with-scope! client tokens all-v2-scopes)]
+                  (is (= v2-scope-set (token-scope-set refreshed) (access-token-scopes refreshed))))))))))))
+
+;; The default needs every scope to be an MCP scope, so MCP and REST tokens stay separate.
+(deftest authorize-without-resource-stays-rest-for-mixed-scopes-test
+  (testing "BOT-2689: a request with no resource that also asks for a non-MCP scope stays a REST request"
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [not-mcp  (first-non-mcp-default-scope)
+              response (register-then-authorize-without-resource! {} (str all-v2-scopes " " not-mcp))]
+          (when (is (= 200 (:status response)) (pr-str (:body response)))
+            (is (= [not-mcp] (offered-scopes response)))
+            (is (nil? (extract-hidden-field "resource" (:body response))))))))))
+
+;; A token issued before MCP and REST tokens were separated holds MCP scopes but no resource. A refresh naming those
+;; scopes and no resource would read as a REST request and narrow every scope away.
+(deftest refresh-of-a-token-without-resource-defaults-to-mcp-test
+  (testing "BOT-2689: refreshing a resource-less MCP token keeps its scopes and binds it to the MCP resource"
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client        (register-app-client! "Copilot Studio" "https://example.com/callback")
+              refresh-token (str (random-uuid))
+              _             (insert-token! :model/OAuthRefreshToken :crowberto (:client_id client) v2-scope-set
+                                           :token (oidc-util/hash-token refresh-token))
+              refreshed     (refresh-with-scope! client {:refresh_token refresh-token} all-v2-scopes)]
+          (is (=? {:resource [(mcp-resource-uri)]} refreshed))
+          (is (= v2-scope-set (token-scope-set refreshed) (access-token-scopes refreshed)))
+          ;; A later refresh would bind an unbound MCP token again, so only the stored token shows what rotation kept.
+          (testing "the rotated refresh token keeps the MCP resource"
+            (is (= [(mcp-resource-uri)]
+                   (t2/select-one-fn :resource :model/OAuthRefreshToken
+                                     :token (oidc-util/hash-token (:refresh_token refreshed)))))))))))
+
+(def ^:private mcp-alias-uri
+  "A legacy alias of the MCP endpoint, which a token issued before the canonical path existed may be bound to."
+  "http://localhost:3000/api/mcp")
+
+(defn- stored-token!
+  "Insert a refresh token for `client` holding `scopes`, with `overrides` such as `:resource`.
+  Returns a token response naming it."
+  [client scopes & {:as overrides}]
+  (let [refresh-token (str (random-uuid))]
+    (insert-token! :model/OAuthRefreshToken :crowberto (:client_id client) scopes
+                   (assoc overrides :token (oidc-util/hash-token refresh-token)))
+    {:refresh_token refresh-token}))
+
+(defn- refresh-json!
+  "Refresh as `client` with the JSON `body`, which can carry an empty `resource` that a form cannot.
+  Returns the response body."
+  [client body]
+  (client/client :post 200 "oauth/token"
+                 {:request-options {:headers {"authorization" (basic-auth-header (:client_id client)
+                                                                                 (:client_secret client))}}}
+                 (assoc body :grant_type "refresh_token")))
+
+(defn- resources
+  "The `resource` of `token-response` and the one stored on its rotated refresh token."
+  [token-response]
+  {:response (:resource token-response)
+   :stored   (t2/select-one-fn :resource :model/OAuthRefreshToken
+                               :token (oidc-util/hash-token (:refresh_token token-response)))})
+
+;; RFC 6749 section 6 lets a refresh leave out `scope`, and oidc-provider then keeps the token's scopes. The token must
+;; still be bound to the MCP resource, or a client that never sends `scope` keeps an unbound token for good.
+(deftest scope-less-refresh-of-a-token-without-resource-defaults-to-mcp-test
+  (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                     oauth-server-dynamic-registration-enabled true]
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (let [client       (register-app-client! "Copilot Studio" "https://example.com/callback")
+            mcp-resource [(mcp-resource-uri)]]
+        (testing "a token holding only MCP scopes keeps them and is bound to the MCP resource"
+          (let [refreshed (refresh! client (stored-token! client v2-scope-set))]
+            (is (= {:response mcp-resource, :stored mcp-resource} (resources refreshed)))
+            (is (= v2-scope-set (token-scope-set refreshed) (access-token-scopes refreshed)))
+            (testing "and the next refresh without scope keeps the binding"
+              (let [again (refresh! client refreshed)]
+                (is (= mcp-resource (:stored (resources again))))
+                (is (= v2-scope-set (token-scope-set again)))))))
+        (testing "a token already bound to a resource keeps it"
+          (is (= {:response [mcp-alias-uri], :stored [mcp-alias-uri]}
+                 (resources (refresh! client (stored-token! client v2-scope-set :resource [mcp-alias-uri]))))))
+        (testing "a refresh that names a resource gets that one"
+          (is (= {:response [mcp-alias-uri], :stored [mcp-alias-uri]}
+                 (resources (refresh-json! client (assoc (stored-token! client v2-scope-set)
+                                                         :resource mcp-alias-uri))))))
+        (testing "a token holding a non-MCP scope stays unbound, so MCP and REST tokens stay separate"
+          (let [not-mcp   (first-non-mcp-default-scope)
+                refreshed (refresh! client (stored-token! client #{not-mcp}))]
+            (is (= {:response nil, :stored nil} (resources refreshed)))
+            (is (= #{not-mcp} (token-scope-set refreshed)))))
+        (testing "a token holding an MCP scope and an unregistered one stays unbound"
+          (is (= {:response nil, :stored nil}
+                 (resources (refresh! client (stored-token! client #{"agent:content:read" "*"}))))))))))
+
+;; oidc-provider treats a stored `[]` as a binding that contains nothing, and a requested `[]` as the new tokens'
+;; resource, so either would break or drop the binding.
+(deftest empty-resource-counts-as-none-test
+  (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                     oauth-server-dynamic-registration-enabled true]
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (let [client       (register-app-client! "Copilot Studio" "https://example.com/callback")
+            mcp-resource [(mcp-resource-uri)]]
+        (testing "a token stored with an empty resource is bound to the MCP resource on a refresh without scope"
+          (is (= {:response mcp-resource, :stored mcp-resource}
+                 (resources (refresh! client (stored-token! client v2-scope-set :resource []))))))
+        (testing "a token stored with an empty resource is bound to the MCP resource on a refresh with scope"
+          (is (= {:response mcp-resource, :stored mcp-resource}
+                 (resources (refresh-with-scope! client (stored-token! client v2-scope-set :resource [])
+                                                 all-v2-scopes)))))
+        (testing "a refresh that names an empty resource keeps the token's own"
+          (is (= {:response [mcp-alias-uri], :stored [mcp-alias-uri]}
+                 (resources (refresh-json! client (assoc (stored-token! client v2-scope-set :resource [mcp-alias-uri])
+                                                         :resource []))))))))))
+
+;; Unregistered scopes are dropped before the default checks the rest, as [[scope-to-grant]] drops them before
+;; narrowing, so an unregistered scope next to MCP scopes doesn't turn the request into a REST one.
+(deftest unregistered-scope-does-not-stop-the-mcp-default-test
+  (testing "BOT-2689: a refresh with no resource asking for MCP scopes and an unregistered one is defaulted to MCP"
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client    (register-app-client! "Copilot Studio" "https://example.com/callback")
+              refreshed (refresh-with-scope! client (stored-token! client v2-scope-set)
+                                             (str all-v2-scopes " bogus:scope"))]
+          (is (=? {:resource [(mcp-resource-uri)]} refreshed))
+          (is (= v2-scope-set (token-scope-set refreshed) (access-token-scopes refreshed))))))))

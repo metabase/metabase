@@ -11,7 +11,6 @@
    [metabase.session.core :as session]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.honey-sql-2 :as h2x]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -37,7 +36,7 @@
                 (merge {:id         id
                         :key_hashed (session/hash-session-key (str (random-uuid)))
                         :user_id    user-id
-                        :created_at :%now}
+                        :created_at [:now]}
                        extra-cols))
     id))
 
@@ -50,10 +49,10 @@
         (sm.db/sessions liveness-params filters :created_at :desc nil nil nil)))
 
 (defn- ago [amount unit]
-  (h2x/add-interval-honeysql-form (mdb/db-type) (h2x/current-datetime-honeysql-form (mdb/db-type)) (- amount) unit))
+  [:date-add [:current-timestamp] (- amount) unit])
 
 (defn- from-now [amount unit]
-  (h2x/add-interval-honeysql-form (mdb/db-type) (h2x/current-datetime-honeysql-form (mdb/db-type)) amount unit))
+  [:date-add [:current-timestamp] amount unit])
 
 (deftest live-session-conditions-max-age-test
   (testing "a session past `max-session-age` is neither listed nor counted"
@@ -105,7 +104,7 @@
         ;; `:event/user-credentials-revoked`, whose handler deletes the user's sessions outright (SEC-863). Going
         ;; through the model would leave nothing for `[:= :user.is_active true]` to reject, and this test would pass
         ;; with that predicate deleted.
-        (t2/update! (t2/table-name :model/User) user-id {:is_active false})
+        (t2/update! (t2/table-name :model/User) :id user-id {:is_active false})
         (is (t2/exists? (t2/table-name :model/Session) :id id)
             "the session row survives deactivation; it is the predicate that must reject it")
         (is (= #{} (listed-ids lp :user-id user-id)))

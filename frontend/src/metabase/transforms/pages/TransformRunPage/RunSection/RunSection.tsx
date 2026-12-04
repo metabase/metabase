@@ -7,6 +7,7 @@ import {
   skipToken,
   useCancelCurrentTransformRunMutation,
   useListDagRunTransformRunsQuery,
+  useListTransformJobsQuery,
   useRunTransformDagMutation,
   useRunTransformMutation,
   useUpdateTransformMutation,
@@ -15,6 +16,8 @@ import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { Link } from "metabase/common/components/Link";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import { isActiveRunStatus } from "metabase/transforms/utils";
 import {
@@ -26,10 +29,13 @@ import {
   Icon,
   Menu,
   Stack,
+  Text,
+  Tooltip,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { isResourceNotFoundError } from "metabase/utils/errors";
 import type {
+  RemoteSyncWorktree,
   Transform,
   TransformDagDirection,
   TransformDagRunId,
@@ -51,7 +57,6 @@ import { RunDagConfirmModal } from "./RunDagConfirmModal";
 type RunSectionProps = {
   transform: Transform;
   readOnly?: boolean;
-  permissionsReadOnly?: boolean;
   noTitle?: boolean;
 };
 
@@ -98,12 +103,7 @@ function useScheduledDagRun(transform: Transform) {
   };
 }
 
-export function RunSection({
-  transform,
-  readOnly,
-  permissionsReadOnly,
-  noTitle,
-}: RunSectionProps) {
+export function RunSection({ transform, readOnly, noTitle }: RunSectionProps) {
   const { isScheduled, schedule } = useScheduledDagRun(transform);
 
   const content = (
@@ -111,11 +111,7 @@ export function RunSection({
       <Stack>
         <Group p="xl" justify="space-between">
           <RunStatusSection transform={transform} isScheduled={isScheduled} />
-          <RunButtonSection
-            transform={transform}
-            permissionsReadOnly={permissionsReadOnly}
-            onScheduled={schedule}
-          />
+          <RunButtonSection transform={transform} onScheduled={schedule} />
         </Group>
         <RunOutputSection transform={transform} />
       </Stack>
@@ -161,7 +157,7 @@ function RunStatusSection({ transform, isScheduled }: RunStatusSectionProps) {
 
   const runExtra = status === "succeeded" && previousStatus === "canceling" && (
     <Box
-      c="text-disabled"
+      c="text-secondary"
       ml="xl"
     >{t`This run succeeded before it had a chance to cancel.`}</Box>
   );
@@ -198,15 +194,10 @@ function RunStatusSection({ transform, isScheduled }: RunStatusSectionProps) {
 
 type RunButtonSectionProps = {
   transform: Transform;
-  permissionsReadOnly?: boolean;
   onScheduled: (dagRunId: TransformDagRunId) => void;
 };
 
-function RunButtonSection({
-  transform,
-  permissionsReadOnly,
-  onScheduled,
-}: RunButtonSectionProps) {
+function RunButtonSection({ transform, onScheduled }: RunButtonSectionProps) {
   const [runTransform] = useRunTransformMutation();
   const [runTransformDag, { isLoading: isSubmittingDag }] =
     useRunTransformDagMutation();
@@ -218,6 +209,9 @@ function RunButtonSection({
   ] = useDisclosure(false);
   const [dagDirection, setDagDirection] =
     useState<TransformDagDirection | null>(null);
+  const worktree = useSelector(PLUGIN_REMOTE_SYNC.getCurrentWorktree);
+  const isRunDisabled = transform.can_execute === false;
+  const disabledReason = getRunDisabledReason({ worktree });
 
   const handleRun = async () => {
     trackTransformTriggerManualRun({ transformId: transform.id });
@@ -260,26 +254,31 @@ function RunButtonSection({
 
   return (
     <>
-      <RunButton
-        id={transform.id}
-        run={transform.last_run}
-        allowCancellation
-        onRun={handleRun}
-        onCancel={openConfirmModal}
-        isDisabled={permissionsReadOnly}
-        menuItems={
-          permissionsReadOnly ? undefined : (
-            <>
-              <Menu.Item onClick={() => setDagDirection("upstream")}>
-                {t`Run this and all upstream transforms`}
-              </Menu.Item>
-              <Menu.Item onClick={() => setDagDirection("downstream")}>
-                {t`Run this and all downstream transforms`}
-              </Menu.Item>
-            </>
-          )
-        }
-      />
+      <Tooltip
+        label={disabledReason}
+        disabled={!isRunDisabled || disabledReason == null}
+      >
+        <RunButton
+          id={transform.id}
+          run={transform.last_run}
+          allowCancellation
+          onRun={handleRun}
+          onCancel={openConfirmModal}
+          isDisabled={isRunDisabled}
+          menuItems={
+            isRunDisabled ? undefined : (
+              <>
+                <Menu.Item onClick={() => setDagDirection("upstream")}>
+                  {t`Run this and all upstream transforms`}
+                </Menu.Item>
+                <Menu.Item onClick={() => setDagDirection("downstream")}>
+                  {t`Run this and all downstream transforms`}
+                </Menu.Item>
+              </>
+            )
+          }
+        />
+      </Tooltip>
       <RunDagConfirmModal
         transformId={transform.id}
         direction={dagDirection}
@@ -301,6 +300,16 @@ function RunButtonSection({
       />
     </>
   );
+}
+
+type RunDisabledReasonOpts = {
+  worktree: RemoteSyncWorktree | null;
+};
+
+function getRunDisabledReason({ worktree }: RunDisabledReasonOpts) {
+  if (worktree != null) {
+    return t`Transforms can't be run in a worktree.`;
+  }
 }
 
 type RunOutputSectionProps = {
@@ -363,12 +372,42 @@ function TagSection({ transform, readOnly }: TagSectionProps) {
   };
 
   return (
-    <Box flex={1}>
+    <Stack flex={1} gap="sm">
       <TagMultiSelect
         onChange={handleTagListChange}
         readOnly={readOnly}
         tagIds={transform.tag_ids ?? []}
       />
-    </Box>
+      <NoActiveJobNote tagIds={transform.tag_ids ?? []} />
+    </Stack>
+  );
+}
+
+type NoActiveJobNoteProps = {
+  tagIds: TransformTagId[];
+};
+
+function NoActiveJobNote({ tagIds }: NoActiveJobNoteProps) {
+  const hasTags = tagIds.length > 0;
+  const { data: jobs } = useListTransformJobsQuery(hasTags ? {} : skipToken);
+
+  if (!hasTags || jobs == null) {
+    return null;
+  }
+
+  const hasActiveJob = jobs.some(
+    (job) => job.active && job.tag_ids?.some((tagId) => tagIds.includes(tagId)),
+  );
+  if (hasActiveJob) {
+    return null;
+  }
+
+  return (
+    <Text c="text-secondary" size="sm" data-testid="no-active-job-note">
+      {t`No enabled job runs these tags.`}{" "}
+      <Anchor component={Link} to={Urls.transformJobList()} lh="inherit">
+        {t`Go to jobs`}
+      </Anchor>
+    </Text>
   );
 }

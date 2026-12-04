@@ -9,6 +9,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.util :as u]
+   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [deferred-trun tru]]
    [metabase.util.log :as log]))
 
@@ -38,7 +39,7 @@
 (defn- constraint->column-names
   "Given a constraint with `constraint-name` fetch the column names associated with that constraint."
   [database constraint-name]
-  (let [jdbc-spec (sql-jdbc.conn/db->pooled-connection-spec (u/the-id database))
+  (let [jdbc-spec (sql-jdbc.conn/db->pooled-connection-spec database)
         sql-args  ["select table_catalog, table_schema, column_name from information_schema.key_column_usage where constraint_name = ?" constraint-name]]
     (first
      (reduce
@@ -223,7 +224,9 @@
 (defmethod sql-jdbc.actions/select-created-row :mysql
   [driver create-hsql conn {:strs [insert_id]}]
   (let [jdbc-spec        {:connection conn}
-        table-components (-> create-hsql :insert-into :components)
+        ;; `:insert-into` is `[table-identifier]` (see `sql-jdbc.actions/table-hsql`). Without the table's name,
+        ;; `primary-keys` would list the keys of every table in the database.
+        table-components (h2x/identifier->components (first (:insert-into create-hsql)))
         pks              (primary-keys driver jdbc-spec table-components)
         select-sql-args  (select-created-row-sql-args driver create-hsql pks insert_id)
         query-results    (jdbc/query jdbc-spec

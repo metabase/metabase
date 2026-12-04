@@ -1,9 +1,27 @@
 (ns metabase.metabot.tools.shared
   "Shared tool helpers and state accessors."
   (:require
+   [malli.util :as mut]
+   [metabase.metabot.curation :as curation]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
+
+(def show-chart-arg
+  "The optional `show_chart` argument of the tools that build a query. Passing false shows the user nothing, for a
+   query the model builds only to read its values with run_query."
+  [:show_chart {:optional true
+                :description (str "Pass false for a query you build only to read its values with run_query: "
+                                  "the user is then shown no chart. Defaults to true.")}
+   [:maybe :boolean]])
+
+(defn without-show-chart
+  "Returns the tool definition `tool` with `show_chart` left out of its `:schema`, so the model is not told about the
+   argument. A tool without the argument is returned unchanged."
+  [tool]
+  (update tool :schema (fn [[arrow [cat args-schema] output]]
+                         [arrow [cat (mut/dissoc args-schema :show_chart)] output])))
 
 (def chart-types
   "Display types the chart tools can produce, as model-facing strings. The main
@@ -12,6 +30,18 @@
   ["table" "bar" "line" "pie" "sunburst" "treemap" "boxplot" "area" "combo"
    "row" "pivot" "scatter" "waterfall" "sankey" "scalar"
    "smartscalar" "gauge" "progress" "funnel" "object" "map"])
+
+(def visualization-arg
+  "The optional `visualization` argument of the tools that build a query: the chart type the query is drawn as."
+  [:visualization {:optional true} [:map {:closed true}
+                                    [:chart_type (into [:enum] chart-types)]]])
+
+(defn visualization-chart-type
+  "The chart type keyword a `visualization` argument names, or `:table` when it names none. The tool args keep
+  nested keys as the model sent them, so `chart_type` may be a string or keyword key, in either case style."
+  [visualization]
+  (or (some-> visualization (update-keys (comp keyword u/->kebab-case-en name)) :chart-type keyword)
+      :table))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *memory-atom*
@@ -30,6 +60,19 @@
    agent loop so that tools can adapt their output to the active profile."
   nil)
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *tool-call-id*
+  "The LLM provider's id of the tool call that is running, bound for the length of the call. Each call of a turn runs
+  on its own thread, so agent memory, which the calls share, cannot hold it."
+  nil)
+
+(defn curated-only?
+  "Whether the current session's tools may only reach curated content: its Metabot has `use_verified_content` on and
+  its profile isn't exempt (see [[curation/curated-only?]]). False outside an agent session, where no Metabot is
+  bound."
+  []
+  (curation/curated-only? *metabot* *profile-id*))
+
 (defn current-memory
   "Returns the current agent memory map, or nil if not in an agent context."
   []
@@ -43,15 +86,37 @@
   []
   (:conversation-id (current-memory)))
 
+(defn current-message-id
+  "The pk of the assistant MetabotMessage that the current turn writes, from agent memory, or nil when the turn has
+  none."
+  []
+  (:message-id (current-memory)))
+
+(defn query-run-link
+  "What a query that the running tool call runs belongs to, as the query's `:info` records it: the conversation, the
+  assistant message of the turn, and the tool call. Nil outside a conversation."
+  []
+  (when-let [conversation-id (current-conversation-id)]
+    (let [message-id   (current-message-id)
+          ;; The id is model output. The column holds 255 characters, as `metabot_tool_call.tool_call_id` does.
+          tool-call-id (some-> *tool-call-id* str not-empty)]
+      (cond-> {:metabot-conversation-id conversation-id}
+        (pos-int? message-id) (assoc :metabot-message-id message-id)
+        tool-call-id          (assoc :metabot-tool-call-id (cond-> tool-call-id
+                                                             (> (count tool-call-id) 255) (subs 0 255)))))))
+
 (defn request-canceled-chan
   "The channel that receives a value when the current turn's request is canceled, or nil when the turn has none."
   []
   (:request-canceled-chan (current-memory)))
 
 (defn current-queries-state
-  "Returns the current queries state map from agent memory."
-  []
-  (get-in (current-memory) [:state :queries] {}))
+  "Returns the current queries state map from agent memory.
+  Reads the memory in `memory-atom`, which a tool gets in its ctx, or else the bound [[*memory-atom*]]."
+  ([]
+   (current-queries-state *memory-atom*))
+  ([memory-atom]
+   (get-in (some-> memory-atom deref) [:state :queries] {})))
 
 (defn current-charts-state
   "Returns the current charts state map from agent memory."

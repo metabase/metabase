@@ -4,6 +4,15 @@
    [clojure.test :as t]
    [metabase.util.match :as match]))
 
+;;; A record that, like toucan2's `IdentityQuery`, has its own `reduce` that goes over something other than its
+;;; entries.
+(defrecord ^:private ReducesOverRows [rows]
+  #?@(:clj  [clojure.lang.IReduceInit
+             (reduce [_ f init] (reduce f init rows))]
+      :cljs [IReduce
+             (-reduce [_ f] (reduce f rows))
+             (-reduce [_ f init] (reduce f init rows))]))
+
 (t/deftest ^:parallel basic-match-test
   (t/testing "can we use `match-many` to find the instances of a clause?"
     (t/is (= [[:field 10 nil]
@@ -38,7 +47,7 @@
     (t/is (= [41]
              ;; return just the dest IDs of Fields in a fk-> clause
              (match/match-many a-query
-               [:field dest-id {:source-field (_ :guard integer?)}] (inc dest-id))))
+               [:field dest-id {:source-field #'integer?}] (inc dest-id))))
     (t/is (= [10 20]
              (match/match-many (:breakout a-query) [:field id nil] id)))))
 
@@ -210,7 +219,7 @@
     (t/is (= {:fields [[:field 1 nil]
                        [:magical-field [:field 2 {:temporal-unit :day}]]
                        [:magical-field [:field 4 {:source-field 3, :temporal-unit :month}]]]}
-             (match/replace another-query [:field _ (_ :guard :temporal-unit)] [:magical-field &match])))))
+             (match/replace another-query [:field _ {:temporal-unit &truthy}] [:magical-field &match])))))
 
 (t/deftest ^:parallel replace-&parents-test
   (t/testing "can we use the anaphor `&parents` to look at the parents of the match?"
@@ -233,7 +242,7 @@
              (match/replace {:filter [:and
                                       [:= [:field 1 nil] 4000]
                                       [:= [:field 2 nil] 5000]]}
-               (_ :guard integer?)
+               #'integer?
                (when (= := (last &parents))
                  (float &match)))))))
 
@@ -245,7 +254,7 @@
                               [:field 1 {:temporal-unit :day}]
                               [:absolute-datetime #inst "2016-11-08T00:00:00.000-00:00" :day]]
                              [:= [:field 100 nil] 20]]
-               [_ [:field _ (_ :guard :temporal-unit)] & _] nil)))))
+               [_ [:field _ {:temporal-unit &truthy}] & _] nil)))))
 
 (t/deftest ^:parallel replace-short-circut-test
   (t/testing (str "can we use short-circuting patterns to do something tricky like only replace `:field-id` clauses that "
@@ -320,11 +329,11 @@
 
 (t/deftest ^:parallel match-one-and-syntax
   (t/is (= 10 (match/match-one [1 2 3]
-                (:and [a b c] (_ :guard vector?)) (* a 10))))
+                (:and [a b c] #'vector?) (* a 10))))
   (t/is (= nil (match/match-one [1 2 3]
-                 (:and [a b c] (_ :guard map?)) (* a 10))))
+                 (:and [a b c] #'map?) (* a 10))))
   (t/is (= nil (match/match-one [1 2 3]
-                 (:and [a b] (_ :guard vector?)) (* a 10))))
+                 (:and [a b] #'vector?) (* a 10))))
   (t/is (= 6 (match/match-one [1 2 3]
                (:and [a b c] (v :guard vector?)) (reduce * 1 v))))
   (t/testing "later patterns can refer to earlier bindings"
@@ -373,8 +382,8 @@
                 [(a :guard (odd? a))] a
                 [(b :guard (even? b))] (- b))))
   (t/is (= -2 (match/match-one [2]
-                [(_ :guard odd?)] 1
-                [(_ :guard even?)] -2)))
+                [#'odd?] 1
+                [#'even?] -2)))
   (t/is (= 2 (match/match-one [{:b 2}]
                [(_ :guard :a)] 1
                [(_ :guard :b)] 2)))
@@ -386,6 +395,14 @@
   #?(:clj (t/is (thrown? clojure.lang.Compiler$CompilerException
                          (eval '(match/match-one [1]
                                   [(a :guard (fn [x] (odd? x)))] a))))))
+
+(t/deftest ^:parallel guard-option-keys-test
+  #?(:clj
+     (t/is (thrown-with-msg? Exception #"Syntax error macroexpanding"
+                             (macroexpand '(metabase.util.match/match-one 2 (x :gaurd odd?) x)))))
+  (t/is (= [1 2] (match/match-one [[1 2]] [(v :len 2)] v)))
+  (t/is (= :hit (match/match-one :k (:or #'string? #'keyword?) :hit)))
+  (t/is (= :hit (match/match-one [1 [2]] [_ & #'vector?] :hit))))
 
 (t/deftest ^:parallel return-nil-matches-test
   (t/testing "a clause can return nil and that is still considered a match"
@@ -403,17 +420,40 @@
   (t/is (= [6 15] (match/match-many [[1 2 3] [4 5 6]]
                     [a b c] (+ a b c))))
   (t/is (= [1 2 3 4 5 6] (match/match-many [[1 2 3] [4 5 6]]
-                           (_ :guard number?) &match)))
+                           #'number? &match)))
   (t/is (= [100] (match/match-many [[1 2 3] [4 5 6]]
-                   (_ :guard keyword?) &match
+                   #'keyword? &match
                    _ 100)))
   (t/testing "absent of matches returns nil"
     (t/is (= nil (match/match-many [[1 2 3] [4 5 6]]
-                   (_ :guard keyword?) &match))))
+                   #'keyword? &match))))
   (t/testing "nils aren't recorded into the result"
     (t/is (= [15] (match/match-many [[1 2 3] [4 5 6]]
                     [a b c] (when (> a 1)
                               (+ a b c)))))))
+
+(t/deftest ^:parallel match-all-test
+  (t/testing "unlike `match-many`, keeps looking inside matched values, outer matches first"
+    (let [form {:filter [:= [:field 1 {:source-field [:field 2 nil]}] 3]}]
+      (t/is (= [1 2]
+               (match/match-all form
+                 [:field id & _] id)))))
+  (t/testing "collects from every level of a tree"
+    (t/is (= [1 3 4]
+             (match/match-all {:id 1 :children [{:children [{:id 3} {:id 4}]}]}
+               {:id id} id))))
+  (t/testing "a nil result isn't recorded, and doesn't stop the search"
+    (let [form [:x 1 [:x 2 [:x 3 [:x 4]]]]]
+      (t/is (= [2 4]
+               (match/match-all form
+                 [:x n & _] (when (even? n) n))))))
+  (t/testing "absent of matches returns nil"
+    (t/is (= nil (match/match-all [[1 2 3] [4 5 6]]
+                   #'keyword? &match))))
+  (t/testing "looks into map keys and values, sequentials and sets"
+    (t/is (= [:k :v :s :l :m :w]
+             (match/match-all {:k [:v #{:s}] :l {:m :w}}
+               #'keyword? &match)))))
 
 (t/deftest ^:parallel parents-test
   (t/is (= [:foo :bar :baz :qux]
@@ -436,3 +476,161 @@
     (t/is (= [:field {"key1_updated" 1} [:field {"key2_updated" 2} nil]]
              (match/replace-all [:field {"key1" 1} [:field {"key2" 2} nil]]
                (_ :guard string?) (str &match "_updated"))))))
+
+(t/deftest ^:parallel replace-in-sequences-test
+  (t/testing "non-vector sequences are replaced in and come back as sequences"
+    (let [form' (match/replace '(:x 1 (1 2)) 1 2)]
+      (t/is (= '(:x 2 (2 2)) form'))
+      (t/is (seq? form'))
+      (t/is (seq? (last form'))))
+    (t/is (= '(0 9 2) (match/replace (range 3) 1 9))))
+  (t/testing "empty sequences"
+    (t/is (= () (match/replace () 1 2)))
+    (t/is (= [] (match/replace [] 1 2))))
+  (t/testing "&parents still sees the clause name"
+    (t/is (= [[:field] [:field]]
+             (match/match-many (match/replace '(:field 1 2) (n :guard number?) (inc n))
+               (n :guard number?) &parents)))))
+
+(t/deftest ^:parallel match-in-sets-test
+  (t/testing "match-one looks inside sets"
+    (t/is (= [:field 1]
+             (match/match-one [:a {:b #{[:field 1]}}] [:field & _] &match))))
+  (t/testing "match-many and match-all look inside nested sets"
+    (t/is (= #{1 2}
+             (set (match/match-many [:a #{[:field 1] [:field 2]}] [:field n] n))))
+    (t/is (= [1 2]
+             (match/match-all [:a #{[:field 1 {:b #{[:field 2]}}]}] [:field n & _] n))))
+  (t/testing "sets don't add to &parents"
+    (t/is (= [:a :b]
+             (match/match-one [:a {:b #{1}}] 1 &parents)))))
+
+(t/deftest ^:parallel replace-in-sets-test
+  (t/testing "elements of sets are replaced, and sets come back as sets"
+    (t/is (= [:a #{[:f 2] [:f 3]} {:b #{[:f 4]}}]
+             (match/replace [:a #{[:field 1] [:field 2]} {:b #{[:field 3]}}] [:field n] [:f (inc n)]))))
+  (t/testing "sorted sets stay sorted"
+    (let [form' (match/replace (sorted-set 1 2 3) (n :guard number?) (- n))]
+      (t/is (= [-3 -2 -1] (seq form')))
+      (t/is (sorted? form'))))
+  (t/testing "metadata is kept"
+    (t/is (= {:x 1}
+             (meta (match/replace (with-meta #{1} {:x 1}) 1 2)))))
+  (t/testing "elements that are replaced with the same value are merged"
+    (t/is (= #{0}
+             (match/replace #{1 2} (n :guard number?) 0))))
+  (t/testing "an untouched form with a set in it comes back identical"
+    (let [form {:a 1, :s #{:x [:y]}}]
+      (t/is (identical? form (match/replace form [:z] nil)))
+      (t/is (identical? form (match/replace form :z nil))))))
+
+(t/deftest ^:parallel scalar-patterns-see-every-value-test
+  (t/testing "a pattern that can match a scalar still sees map keys and scalars next to a vector pattern"
+    (t/is (= [:a [:b]]
+             (match/match-many {:a [:b]} (:or [:b] :a) &match)))
+    (t/is (= [:a [:b] :b]
+             (match/match-all {:a [:b]} (:or [:b] (_ :guard keyword?)) &match)))
+    (t/is (= {:z [:c]}
+             (match/replace {:a [:b]} [:b] [:c] :a :z)))
+    (t/is (= {:c [:c]}
+             (match/replace-all {:b [:b]} :b :c))))
+  (t/testing "a default clause in match-all still sees scalars"
+    (t/is (= [[:a 1] :a 1]
+             (match/match-all [:a 1] [:x] :x _ &match)))))
+
+(t/deftest ^:parallel patterns-without-checks-test
+  (t/testing "patterns without a length or key check give the same answer for a scalar with or without a default"
+    (t/is (= (match/match-one :x [] :hit _ :miss)
+             (match/match-one :x [] :hit)))
+    (t/is (= (match/match-one :x [& _] :hit _ :miss)
+             (match/match-one :x [& _] :hit)))
+    (t/is (= (match/match-one :x {} :hit _ :miss)
+             (match/match-one :x {} :hit)))))
+
+#?(:clj
+   (t/deftest ^:parallel eductions-test
+     (t/testing "match walks look inside eductions, which are sequential but not collections"
+       (let [form {:a (eduction (map identity) [[:field 1 nil]])}]
+         (t/is (= 1 (match/match-one form [:field id _] id)))
+         (t/is (= [1] (match/match-many form (_ :guard int?) &match)))))
+     (t/testing "vector patterns don't match an eduction itself"
+       (t/is (nil? (match/match-one (eduction (map identity) [:x :y]) [a _] a))))))
+
+(t/deftest ^:parallel match-in-map-keys-test
+  (t/testing "match-one looks inside map keys, before the values"
+    (t/is (= [:field 1]
+             (match/match-one {[:field 1] [:field 2]} [:field & _] &match))))
+  (t/testing "match-many and match-all look inside map keys"
+    (t/is (= [1 2]
+             (match/match-many {[:field 1] [:field 2]} [:field n] n)))
+    (t/is (= [1 2 3]
+             (match/match-all {[:field 1 {:a [:field 2]}] [:field 3]} [:field n & _] n))))
+  (t/testing "keys don't add themselves to &parents"
+    (t/is (= [[:a] [:a :b]]
+             (match/match-many {:a {:b 1}} (_ :guard #{:b 1}) &parents)))))
+
+(t/deftest ^:parallel replace-in-map-keys-test
+  (t/testing "keys and values are replaced"
+    (t/is (= {[:f 2] [:f 3] :a {[:f 4] 1}}
+             (match/replace {[:field 1] [:field 2] :a {[:field 3] 1}} [:field n] [:f (inc n)]))))
+  (t/testing "keys can be swapped with each other"
+    (t/is (= {:a 2 :b 1}
+             (match/replace {:a 1 :b 2} :a :b :b :a))))
+  (t/testing "a key can be renamed"
+    (t/is (= {:b 1}
+             (match/replace {:a 1} :a :b))))
+  (t/testing "untouched maps are returned as is"
+    (let [m {:a 1 :b [:c]}]
+      (t/is (identical? m (match/replace m :d :e)))))
+  (t/testing "metadata is kept when keys are replaced"
+    (t/is (= {:x 1}
+             (meta (match/replace (with-meta {:a 1} {:x 1}) :a :b))))))
+
+(t/deftest ^:parallel records-with-custom-reduce-test
+  (let [form {:q (->ReducesOverRows [[:field 1] [:field 2]])}]
+    (t/testing "match macros walk the entries of a record"
+      (t/is (= [:field 1]
+               (match/match-one form [:field & _] &match)))
+      (t/is (= [1 2]
+               (match/match-many form [:field n] n)))
+      (t/is (= [[:q :rows :field] [:q :rows :field]]
+               (match/match-many form (_ :guard int?) &parents))))
+    (t/testing "replace walks the entries of a record, with and without &parents"
+      (t/is (= {:q (->ReducesOverRows [[:field 2] [:field 3]])}
+               (match/replace form [:field n] [:field (inc n)])))
+      (t/is (= {:q (->ReducesOverRows [[:field 1] [:field 2]])}
+               (match/replace form
+                 [:field n] (if (some #{:rows} &parents) &match [:field (inc n)])))))))
+
+(t/deftest ^:parallel replace-&parents-in-map-keys-and-sets-test
+  (t/testing "map keys and set elements don't add to &parents"
+    (t/is (= {:a {[:x [:a]] 1, :s #{[:x [:a :s]]}}}
+             (match/replace {:a {[:x] 1, :s #{[:x]}}}
+               [:x] [:x &parents])))))
+
+(t/deftest ^:parallel vector-patterns-match-lists-and-seqs-test
+  (t/testing "vector patterns match lists and seqs"
+    (t/is (= 1 (match/match-one '(:field 1) [:field n] n)))
+    (t/is (= 5 (match/match-one (map identity [:field 5]) [:field n] n)))
+    (t/is (= [2 3] (match/match-many '(:a (:field 2 {}) [:field 3]) [:field n & _] n))))
+  (t/testing "length is still checked"
+    (t/is (nil? (match/match-one '(:field 1 2) [:field n] n))))
+  (t/testing "&match keeps its type"
+    (t/is (list? (match/match-one '(:field 1) [:field _] &match))))
+  (t/testing "& rest is a vector for vectors and a list for lists"
+    (t/is (= [[2 3] true] ((juxt identity vector?) (match/match-one [:field 1 2 3] [:field _ & r] r))))
+    (t/is (= ['(2 3) true] ((juxt identity list?) (match/match-one '(:field 1 2 3) [:field _ & r] r))))
+    (t/is (= () (match/match-one '(:field 1) [:field _ & r] r))))
+  (t/testing "matches? works with lists too"
+    (t/is (true? (match/matches? '(:field 1) [:field (_ :guard number?)])))
+    (t/is (false? (match/matches? '(:field 1) [:expression & _])))))
+
+(t/deftest ^:parallel replace-keeps-lists-test
+  (let [form' (match/replace '(:x (:field 1) (:keep 1) [:field 2])
+                [:field n] (if (vector? &match) [:field (inc n)] (list :field (inc n)))
+                [:keep & _] &match)]
+    (t/is (= '(:x (:field 2) (:keep 1) [:field 3]) form'))
+    (t/is (seq? form'))
+    (t/is (seq? (second form')))
+    (t/is (seq? (nth form' 2)))
+    (t/is (vector? (nth form' 3)))))

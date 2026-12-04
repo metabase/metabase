@@ -21,6 +21,7 @@ import {
 } from "metabase-types/api";
 import {
   createMockColumn,
+  createMockDatetimeColumn,
   createMockSingleSeries,
 } from "metabase-types/api/mocks";
 
@@ -473,6 +474,35 @@ describe("timeseries intervals", () => {
         });
       },
     );
+
+    it("formats the representative labels of each unit once per formatter", () => {
+      const formatter = jest.fn(mockFormatter);
+      const xDomain: [number, number] = [
+        new Date("2026-01-01").getTime(),
+        new Date("2026-01-08").getTime(),
+      ];
+      const chartLayout = createMockChartLayout({
+        outerWidth: 400,
+        ticksDimensions: { getXTickWidth: () => 80 },
+      });
+
+      computeTimeseriesTicksInterval(
+        xDomain,
+        { unit: "hour", count: 1 },
+        chartLayout,
+        formatter,
+      );
+      const callsForOneSelection = formatter.mock.calls.length;
+      expect(callsForOneSelection).toBeGreaterThan(0);
+
+      computeTimeseriesTicksInterval(
+        xDomain,
+        { unit: "hour", count: 1 },
+        chartLayout,
+        formatter,
+      );
+      expect(formatter.mock.calls.length).toBe(callsForOneSelection);
+    });
   });
 
   describe("ensureResultsTimezone", () => {
@@ -606,6 +636,18 @@ describe("timeseries intervals", () => {
         ...createTimezoneSeries({ resultsTimezone: "Europe/London" }),
       ];
       getTimezoneOrOffset(series, showWarningMock);
+      expect(showWarningMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("should show warning when series dimensions are in different timezones", () => {
+      const series: RawSeries = [
+        ...createTimezoneSeries({ resultsTimezone: "UTC" }),
+        ...createTimezoneSeries({ resultsTimezone: "UTC" }),
+      ];
+      getTimezoneOrOffset(series, showWarningMock, [
+        createMockDatetimeColumn({ converted_timezone: "Asia/Tokyo" }),
+        createMockDatetimeColumn(),
+      ]);
       expect(showWarningMock).toHaveBeenCalledTimes(1);
     });
 

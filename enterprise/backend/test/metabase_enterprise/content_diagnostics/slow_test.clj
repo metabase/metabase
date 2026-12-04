@@ -49,6 +49,9 @@
                ;; a cache hit at a huge time must NOT count toward the median (it would shift it to 65s)
                :model/QueryExecution _ {:card_id slow-card :started_at now
                                         :cache_hit true :running_time 99999}
+               ;; nor must a dynamic goal's run of the card
+               :model/QueryExecution _ {:card_id slow-card :started_at now :context :dynamic-goal
+                                        :cache_hit false :running_time 99999}
                ;; fast card: 500ms < 10s - never flagged, and never a culprit
                :model/Card           {fast-card :id} {:collection_id coll-id :name "Quick Lookup"}
                :model/QueryExecution _ {:card_id fast-card :started_at now
@@ -515,7 +518,7 @@
                 (is (contains? by-type "transform"))
                 (is (not (contains? (get-in by-type ["transform" :details]) :view_count))))
               (testing "view_count is hydrated live at read time, not frozen at scan time"
-                (t2/update! :model/Card card-id {:view_count 99})
+                (t2/update! :model/Card :id card-id {:view_count 99})
                 (let [card-f (some #(when (= "card" (:entity_type %)) %)
                                    (:data (mt/user-http-request :crowberto :get 200
                                                                 "ee/content-diagnostics/slow" :query prefix)))]

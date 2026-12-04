@@ -1,4 +1,4 @@
-(ns metabase.agent-api.api-test
+(ns ^:synchronized metabase.agent-api.api-test
   "Agent API functional tests using session-based authentication.
    JWT and scope-related tests live in metabase-enterprise.agent-api.api-test."
   (:require
@@ -7,25 +7,33 @@
    [environ.core :as env]
    [java-time.api :as t]
    [metabase.agent-api.api :as agent-api.api]
-   [metabase.agent-api.settings :as agent-api.settings]
    [metabase.ai-tracing.log :as ait.log]
    [metabase.ai-tracing.settings :as ai-tracing.settings]
+   [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.api.macros :as api.macros]
+   [metabase.api.macros.defendpoint.tools-manifest :as tools-manifest]
    [metabase.api.macros.scope :as api.scope]
    [metabase.collections.models.collection :as collection]
+   [metabase.dashboards.models.dashboard :as dashboard]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib-be.db :as lib-be.db]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.normalize :as lib.normalize]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.mcp.core :as mcp]
    [metabase.metabot.agent.profiles :as metabot.profiles]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.metabot.tools :as metabot.tools]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.resources :as metabot-resources]
+   [metabase.metabot.tools.search :as metabot-search]
    [metabase.oauth-server.test-util :as oauth-server.tu]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.queries.models.card :as card]
    [metabase.query-processor :as qp]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
@@ -33,17 +41,26 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
+   [metabase.test.server.handler :as test.server.handler]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
+   [metabase.warehouse-schema.models.table :as table]
    [oidc-provider.util :as oidc.util]
    [toucan2.core :as t2])
   (:import
-   (java.sql SQLException)))
+   (java.sql SQLException)
+   (org.eclipse.jetty.io EofException)))
 
 (set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
+
+;; The Agent API is deprecated and off until an admin opts in. These tests exercise it, so they opt in.
+;; The namespace is `^:synchronized` because this fixture sets a Setting.
+(use-fixtures :each (fn [thunk]
+                      (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
+                        (thunk))))
 
 (defn- orders-count-query
   "Create a simple count query on the orders table using lib functions."
@@ -158,16 +175,34 @@
       (testing "a session request with nil token-scopes is still unrestricted"
         (is (= 200 (status {:metabase-user-id (mt/user->id :rasta)})))))))
 
-(deftest agent-api-enabled-setting-test
-  (testing "External Agent API routes return 403 when disabled"
-    (mt/with-temporary-setting-values [agent-api.settings/agent-api-enabled? false]
-      (is (= "Agent API is not enabled."
-             (mt/user-http-request :rasta :get 403 "agent/v1/ping"))))))
+(def ^:private agent-api-off-message
+  "The Agent API is deprecated and off by default. An admin can turn it on in Admin > AI > MCP.")
+
+(deftest deprecated-agent-api-enabled-setting-test
+  (testing "External Agent API routes return 403 until an admin opts in to the deprecated Agent API"
+    (mt/with-temporary-setting-values [deprecated-agent-api-enabled? nil]
+      (is (= agent-api-off-message
+             (mt/user-http-request :rasta :get 403 "agent/v1/ping")))
+      ;; `agent-api-enabled?` is a stub with no effect. An upgraded instance can still hold a value for it: a stored
+      ;; row, or the env var. The rows are written raw, because the setter of the stub stores nothing.
+      (testing "a stored value of the old setting agent-api-enabled? is not an opt-in"
+        (mt/with-temporary-raw-setting-values [:agent-api-enabled? "true"]
+          (is (= agent-api-off-message
+                 (mt/user-http-request :rasta :get 403 "agent/v1/ping")))))
+      (testing "the env var of the old setting agent-api-enabled? is not an opt-in"
+        (mt/with-temp-env-var-value! [mb-agent-api-enabled "true"]
+          (is (= agent-api-off-message
+                 (mt/user-http-request :rasta :get 403 "agent/v1/ping")))))))
+  (testing "External Agent API routes are served after the opt-in, whatever the old agent-api-enabled? holds"
+    (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
+      (mt/with-temporary-raw-setting-values [:agent-api-enabled? "false"]
+        (is (= {:message "pong"}
+               (mt/user-http-request :rasta :get 200 "agent/v1/ping")))))))
 
 (deftest ai-features-enabled-setting-test
   (testing "External Agent API routes return 403 when AI features are globally disabled"
-    (mt/with-temporary-raw-setting-values [:ai-features-enabled? "false"
-                                           :agent-api-enabled?   "true"]
+    (mt/with-temporary-raw-setting-values [:ai-features-enabled?          "false"
+                                           :deprecated-agent-api-enabled? "true"]
       (is (= "AI features are not enabled."
              (mt/user-http-request :rasta :get 403 "agent/v1/ping"))))))
 
@@ -195,28 +230,44 @@
 (deftest search-test
   (binding [search.ingestion/*force-sync* true]
     (search.tu/with-appdb-search-if-available-otherwise-legacy
-      (mt/with-temp [:model/Table _ {:name "AgentSearchTestTable"}]
+      (mt/with-model-cleanup [:model/Table]
+        (table/create-tables! [(assoc (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at)
+                                      :name "AgentSearchTestTable")])
         (testing "Returns search results for term queries"
           (is (=? {:data        [{:type "table" :name "AgentSearchTestTable"}]
                    :total_count 1}
                   (mt/user-http-request :rasta :post 200 "agent/v1/search"
                                         {:term_queries ["AgentSearchTestTable"]}))))))))
 
+(deftest search-query-cap-test
+  (testing "a list of more queries than the cap is refused before any search runs"
+    (is (=? {:errors {:term_queries some?}}
+            (mt/user-http-request :rasta :post 400 "agent/v1/search"
+                                  {:term_queries (mapv #(str "query " %) (range 11))})))))
+
 (deftest search-content-types-test
   (testing "search surfaces saved questions, dashboards, and collections (not just tables/metrics/models)"
     (binding [search.ingestion/*force-sync* true]
       (search.tu/with-appdb-search-if-available-otherwise-legacy
-        (mt/with-temp [:model/Card      _ {:name "AgentSearchAcmeQuestion"}
-                       :model/Dashboard _ {:name "AgentSearchAcmeDashboard"}
-                       :model/Collection _ {:name "AgentSearchAcmeCollection"}]
-          (let [results (->> (mt/user-http-request :rasta :post 200 "agent/v1/search"
-                                                   {:term_queries ["AgentSearchAcme"]})
-                             :data
-                             (map (juxt :name :type))
-                             set)]
-            (is (contains? results ["AgentSearchAcmeQuestion" "question"]))
-            (is (contains? results ["AgentSearchAcmeDashboard" "dashboard"]))
-            (is (contains? results ["AgentSearchAcmeCollection" "collection"]))))))))
+        (mt/with-model-cleanup [:model/Card]
+          (card/create-cards! [{:name                   "AgentSearchAcmeQuestion"
+                                :creator_id             (mt/user->id :rasta)
+                                :database_id            (mt/id)
+                                :display                :table
+                                :visualization_settings {}
+                                :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}])
+          (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+            (dashboard/create-dashboards! [(assoc (dissoc (mt/with-temp-defaults :model/Dashboard) :created_at :updated_at :entity_id)
+                                                  :name "AgentSearchAcmeDashboard")])
+            (collection/create-collections! [{:name "AgentSearchAcmeCollection" :location "/"}])
+            (let [results (->> (mt/user-http-request :rasta :post 200 "agent/v1/search"
+                                                     {:term_queries ["AgentSearchAcme"]})
+                               :data
+                               (map (juxt :name :type))
+                               set)]
+              (is (contains? results ["AgentSearchAcmeQuestion" "question"]))
+              (is (contains? results ["AgentSearchAcmeDashboard" "dashboard"]))
+              (is (contains? results ["AgentSearchAcmeCollection" "collection"])))))))))
 
 (deftest coerce-query-list-test
   (let [coerce #'agent-api.api/coerce-query-list]
@@ -245,7 +296,7 @@
   "Canonical name of the application database \u2014 the literal string the LLM is expected
   to put as the first element of every portable FK in a representations query."
   []
-  (t2/select-one-fn :name :model/Database (mt/id)))
+  (t2/select-one-fn :name :model/Database :id (mt/id)))
 
 (defn- orders-query
   "Build a portable MBQL 5 representations external-query map against the `ORDERS` table in
@@ -321,6 +372,19 @@
                                                   :aggregation [(orders-field-ref "ID")])})]
       (is (=? {:error "aggregation-entry-not-aggregation"} response)))))
 
+(deftest construct-query-ambiguous-field-recovery-test
+  (let [mp           (mt/metadata-provider)
+        ambiguous-mp (lib.tu/merged-mock-metadata-provider
+                      mp {:fields [(assoc (lib.metadata/field mp (mt/id :orders :total)) :id Integer/MAX_VALUE)]})]
+    (mt/with-dynamic-fn-redefs [lib-be/application-database-metadata-provider (constantly ambiguous-mp)]
+      (let [response (mt/user-http-request :rasta :post 400 "agent/v2/construct-query"
+                                           {:query (orders-query :fields [(orders-field-ref "TOTAL")])})]
+        (is (= "ambiguous-field" (:error response)))
+        (is (str/includes? (:message response)
+                           (str "The field name matches more than one column in this table, "
+                                "so it cannot be referenced by name. "
+                                "Tell the user about the ambiguous column name.")))))))
+
 (deftest construct-query-metadata-lookup-failure-test
   (mt/with-prometheus-system! [_ system]
     (let [query (orders-query :fields [(orders-field-ref "ID")])]
@@ -355,25 +419,111 @@
         (is (=? {:error (name error) :message expected}
                 (mt/user-http-request :rasta :post 400 "agent/v2/construct-query" {:query query})))))))
 
-(deftest database-error-callback-failure-test
-  (mt/with-prometheus-system! [_ system]
-    (doseq [database-error? [false true]
-            delivery [:throw :raise]]
-      (let [failure          (if database-error? (SQLException. "Database failure") (Exception. "Handler failure"))
-            callback-failure (if database-error? (SQLException. "Callback failure") (Exception. "Callback failure"))
-            calls            (atom 0)
-            callback         (fn [_] (swap! calls inc) (throw callback-failure))
-            handler          (#'agent-api.api/wrap-database-errors
-                              (fn [_request _respond raise]
-                                (case delivery
-                                  :throw (throw failure)
-                                  :raise (raise failure))))
-            initial          (mt/metric-value system :metabase-api/unhandled-errors)
-            caught           (try (handler {} callback callback) (catch Throwable e e))]
-        (is (identical? callback-failure caught))
-        (is (= 1 @calls))
-        (is (= (+ initial (if database-error? 1 0))
-               (mt/metric-value system :metabase-api/unhandled-errors)))))))
+(defn- recovery-uri
+  "The `metabase://` URI that a recovery hint tells the agent to read, e.g.
+  \"Call `read_resource` with `metabase://table/5/fields` to ...\" → \"metabase://table/5/fields\"."
+  [message]
+  (second (re-find #"`(metabase://[^`]+)`" message)))
+
+(defn- check-read-resource
+  "Check that `user` can read `uri` with `POST /v1/read-resource`.
+
+  The endpoint returns 200 with a per-item `:error` for a URI it cannot read, so check the item too."
+  [user uri]
+  (let [{:keys [resources]} (mt/user-http-request user :post 200 "agent/v1/read-resource" {:uris [uri]})
+        resource            (first resources)]
+    (is (= uri (:uri resource)))
+    (is (some? (:content resource)))
+    (is (nil? (:error resource)))))
+
+(defn- unknown-table-query
+  "A count query on `[db \"PUBLIC\" table]`, by default on the misspelled `ORDRS` table of the test database."
+  ([] (unknown-table-query (db-name) "ORDRS"))
+  ([db table]
+   {:lib/type "mbql/query"
+    :stages   [{:lib/type     "mbql.stage/mbql"
+                :source-table [db "PUBLIC" table]
+                :aggregation  [["count" {}]]}]}))
+
+(deftest construct-query-recovery-hints-name-the-real-ids-test
+  (let [tables-uri  (str "metabase://database/" (mt/id) "/tables")
+        orders-uri  (str "metabase://table/" (mt/id :orders) "/fields")
+        check-error (fn [endpoint query error uri]
+                      (let [response (mt/user-http-request :crowberto :post 400 endpoint {:query query})]
+                        (is (= error (:error response)))
+                        (is (= uri (recovery-uri (:message response))))))]
+    (doseq [endpoint ["agent/v2/construct-query" "agent/v2/query"]]
+      (testing endpoint
+        (testing "an unknown table names the query's database"
+          (check-error endpoint (unknown-table-query) "unknown-table" tables-uri)
+          (check-read-resource :crowberto tables-uri))
+        (testing "an ambiguous table names the query's database"
+          ;; The app DB's unique keys forbid a duplicate table, so both tables exist only in the metadata provider.
+          (let [mp (lib.tu/mock-metadata-provider
+                    (mt/metadata-provider)
+                    {:tables [{:id 99999901 :db-id (mt/id) :schema "PUBLIC" :name "SHIPMENTS"}
+                              {:id 99999902 :db-id (mt/id) :schema "PUBLIC" :name "SHIPMENTS"}]})]
+            (mt/with-dynamic-fn-redefs [lib-be/application-database-metadata-provider (constantly mp)]
+              (check-error endpoint (unknown-table-query (db-name) "SHIPMENTS") "ambiguous-table" tables-uri))))
+        (testing "an unknown column names its table"
+          (check-error endpoint
+                       (orders-query :aggregation [["count" {}]]
+                                     :breakout    [["field" {} [(db-name) "PUBLIC" "ORDERS" "CREATD_AT"]]])
+                       "unknown-field"
+                       orders-uri)
+          (check-read-resource :crowberto orders-uri))
+        (testing "an unknown column on another table names that table"
+          (let [products-uri (str "metabase://table/" (mt/id :products) "/fields")]
+            (check-error endpoint
+                         (orders-query :aggregation [["count" {}]]
+                                       :breakout    [["field" {} [(db-name) "PUBLIC" "PRODUCTS" "CATEGRY"]]])
+                         "unknown-field"
+                         products-uri)
+            (check-read-resource :crowberto products-uri)))
+        (testing "an ambiguous foreign key names the source table"
+          (mt/with-temp-vals-in-db :model/Field (mt/id :orders :user_id) {:fk_target_field_id (mt/id :products :id)}
+            (check-error endpoint
+                         (orders-query :aggregation [["count" {}]]
+                                       :breakout    [["field" {} [(db-name) "PUBLIC" "PRODUCTS" "CATEGORY"]]])
+                         "ambiguous-fk"
+                         orders-uri)))))))
+
+(deftest construct-query-recovery-hint-names-the-database-only-when-readable-test
+  (testing "the pipeline finds the database by name before any permission check, so a user who cannot read it
+           gets the placeholder instead of its id"
+    (mt/with-no-data-perms-for-all-users!
+      (let [response (mt/user-http-request :rasta :post 400 "agent/v2/construct-query" {:query (unknown-table-query)})]
+        (is (= "unknown-table" (:error response)))
+        (is (= "metabase://database/<numeric id>/tables" (recovery-uri (:message response)))))))
+  (testing "a user who can read the database gets its id, and can read the URI"
+    (mt/with-full-data-perms-for-all-users!
+      (let [response (mt/user-http-request :rasta :post 400 "agent/v2/construct-query" {:query (unknown-table-query)})
+            uri      (recovery-uri (:message response))]
+        (is (= (str "metabase://database/" (mt/id) "/tables") uri))
+        (check-read-resource :rasta uri)))))
+
+(deftest construct-query-recovery-hint-skips-a-routing-destination-test
+  (testing "`read_resource` never opens a routing destination, so even an admin gets the placeholder"
+    (mt/with-temp [:model/Database {router-id :id}     {}
+                   :model/Database {destination :name} {:router_database_id router-id}]
+      (let [response (mt/user-http-request :crowberto :post 400 "agent/v2/construct-query"
+                                           {:query (unknown-table-query destination "ORDERS")})]
+        (is (= "unknown-table" (:error response)))
+        (is (= "metabase://database/<numeric id>/tables" (recovery-uri (:message response))))))))
+
+(deftest construct-query-unknown-field-on-an-unqueryable-table-test
+  (testing "a misspelled column on a table the user cannot query gets a 403 that does not name the table"
+    (mt/with-no-data-perms-for-all-users!
+      (perms/set-table-permission! (perms/all-users-group) (mt/id :orders) :perms/view-data :unrestricted)
+      (perms/set-table-permission! (perms/all-users-group) (mt/id :orders) :perms/create-queries :query-builder)
+      (testing "the user can query ORDERS, so a 403 below comes from PRODUCTS"
+        (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+                              {:query (orders-query :aggregation [["count" {}]])}))
+      (let [query    (orders-query
+                      :aggregation [["count" {}]]
+                      :breakout    [["field" {} [(db-name) "PUBLIC" "PRODUCTS" "CATEGRY"]]])
+            response (mt/user-http-request :rasta :post 403 "agent/v2/construct-query" {:query query})]
+        (is (not (str/includes? (pr-str response) (str "metabase://table/" (mt/id :products)))))))))
 
 (deftest construct-query-permission-checks-test
   (testing "Rejects a first-stage source-table the current user cannot query"
@@ -455,8 +605,26 @@
                              (update (orders-query) :stages conj [["count" {}]])})
             endpoint      ["agent/v2/construct-query" "agent/v2/query"]]
       (testing (str endpoint ", " label)
-        (is (=? {:error "invalid-representations-query"}
-                (mt/user-http-request :rasta :post 400 endpoint {:query query})))))))
+        (let [response (mt/user-http-request :rasta :post 400 endpoint {:query query})]
+          (is (=? {:error "invalid-representations-query"
+                   :error-code "invalid-representations-query"
+                   :message #"(?s)Representations query has an invalid structure\..*"}
+                  response))
+          (is (= #{:error :error-code :message :humanized :details} (set (keys response)))))))))
+
+(deftest construct-query-post-aggregation-errors-test
+  (doseq [[error query] [["post-agg-filter-with-trailing-clauses"
+                          (orders-query :aggregation [["count" {}]]
+                                        :filters [[">" {} ["aggregation" {} 0] 1]]
+                                        :limit 5)]
+                         ["post-agg-filter-needs-multi-stage"
+                          (orders-query :aggregation [["count" {}] ["count" {}]]
+                                        :filters [[">" {} ["aggregation" {} 0] 1]])]]
+          endpoint ["agent/v2/construct-query" "agent/v2/query"]]
+    (testing (str endpoint ", " error)
+      (let [response (mt/user-http-request :rasta :post 400 endpoint {:query query})]
+        (is (=? {:error error :error-code error :message #".*MBQL 5 requires.*"} response))
+        (is (= #{:error :error-code :message} (set (keys response))))))))
 
 (deftest construct-query-ignores-legacy-envelope-test
   (testing (str "Legacy `source_entity` / `referenced_entities` envelope from the pre-repr program API "
@@ -730,10 +898,14 @@
 (deftest search-finds-metrics-test
   (binding [search.ingestion/*force-sync* true]
     (search.tu/with-appdb-search-if-available-otherwise-legacy
-      (mt/with-temp [:model/Card _metric {:name          "AgentSearchTestMetric"
-                                          :type          :metric
-                                          :database_id   (mt/id)
-                                          :dataset_query (orders-count-query)}]
+      (mt/with-model-cleanup [:model/Card]
+        (card/create-cards! [{:name                   "AgentSearchTestMetric"
+                              :type                   :metric
+                              :creator_id             (mt/user->id :rasta)
+                              :database_id            (mt/id)
+                              :display                :table
+                              :visualization_settings {}
+                              :dataset_query          (orders-count-query)}])
         (testing "Returns metrics in search results"
           (is (=? {:data        [{:type "metric" :name "AgentSearchTestMetric"}]
                    :total_count 1}
@@ -743,10 +915,14 @@
 (deftest search-finds-models-test
   (binding [search.ingestion/*force-sync* true]
     (search.tu/with-appdb-search-if-available-otherwise-legacy
-      (mt/with-temp [:model/Card _model {:name          "AgentSearchTestModel"
-                                         :type          :model
-                                         :database_id   (mt/id)
-                                         :dataset_query (orders-count-query)}]
+      (mt/with-model-cleanup [:model/Card]
+        (card/create-cards! [{:name                   "AgentSearchTestModel"
+                              :type                   :model
+                              :creator_id             (mt/user->id :rasta)
+                              :database_id            (mt/id)
+                              :display                :table
+                              :visualization_settings {}
+                              :dataset_query          (orders-count-query)}])
         (testing "Returns models in search results"
           (is (=? {:data        [{:type "model" :name "AgentSearchTestModel"}]
                    :total_count 1}
@@ -772,10 +948,13 @@
                :description     nil}
               create-resp))
       (is (t2/exists? :model/Card :id (:id create-resp)))
-      (t2/delete! :model/Card :id (:id create-resp))))
+      (t2/delete! :model/Card :id (:id create-resp)))))
+
+(deftest create-question-optional-fields-test
   (testing "Creates a question with optional fields"
-    (mt/with-temp [:model/Collection {coll-id :id} {:name "Agent Question Collection"}]
-      (let [construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{coll-id :id} (first (collection/create-collections! [{:location "/" :name "Agent Question Collection"}]))
+            construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
                                                  {:query (orders-query :limit 10)})
             create-resp    (mt/user-http-request :rasta :post 200 "agent/v1/question"
                                                  {:name          "Agent Question With Options"
@@ -790,27 +969,47 @@
                  :collection_path "Our analytics / Agent Question Collection"
                  :description     "A test question"}
                 create-resp))
-        (t2/delete! :model/Card :id (:id create-resp)))))
+        (t2/delete! :model/Card :id (:id create-resp))))))
+
+(deftest question-goal-reference-test
+  (testing "A goal reading a missing card is refused when a question is created or updated with it"
+    (mt/with-model-cleanup [:model/Card]
+      (let [query (:query (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+                                                {:query (orders-query :limit 10)}))
+            viz   {:gauge.segments [{:min {:type "card" :id Integer/MAX_VALUE :column "count"} :max 100 :color "red"}]}]
+        (mt/user-http-request :rasta :post 404 "agent/v1/question"
+                              {:name "Agent goal question" :query query :display "gauge" :visualization_settings viz})
+        (is (not (t2/exists? :model/Card :name "Agent goal question")))
+        (let [{card-id :id} (mt/user-http-request :rasta :post 200 "agent/v1/question"
+                                                  {:name "Agent question without a goal" :query query})]
+          (mt/user-http-request :rasta :put 404 (str "agent/v1/question/" card-id) {:visualization_settings viz})
+          (is (= {} (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
+
+(deftest create-question-without-run-permissions-test
   (testing "Returns 403 when caller cannot run the proposed query"
     ;; Mirrors retro's data-perms-bypass repro: collection write does not imply the right
     ;; to save a card whose query references data the user cannot run.
     (mt/with-restored-data-perms!
       (mt/with-non-admin-groups-no-root-collection-perms
-        (mt/with-temp [:model/Collection {writable-id :id} {:name "Writable For Create-Q"}]
-          (perms/grant-collection-readwrite-permissions! (perms-group/all-users) writable-id)
-          (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :blocked)
-          (let [construct-resp (mt/user-http-request :crowberto :post 200 "agent/v2/construct-query"
-                                                     {:query (orders-query :limit 10)})]
-            (mt/user-http-request :rasta :post 403 "agent/v1/question"
-                                  {:name          "Should Not Save"
-                                   :query         (:query construct-resp)
-                                   :collection_id writable-id}))))))
+        (mt/with-model-cleanup [:model/Collection]
+          (let [{writable-id :id} (first (collection/create-collections! [{:location "/" :name "Writable For Create-Q"}]))]
+            (perms/grant-collection-readwrite-permissions! (perms-group/all-users) writable-id)
+            (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :blocked)
+            (let [construct-resp (mt/user-http-request :crowberto :post 200 "agent/v2/construct-query"
+                                                       {:query (orders-query :limit 10)})]
+              (mt/user-http-request :rasta :post 403 "agent/v1/question"
+                                    {:name          "Should Not Save"
+                                     :query         (:query construct-resp)
+                                     :collection_id writable-id}))))))))
+
+(deftest create-question-without-collection-write-permissions-test
   (testing "Returns 403 when caller cannot write to target collection"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Collection {locked-id :id} {:name "Locked For Create-Q"}]
-        ;; rasta has data perms by default in test setup, but no write on `locked-id`.
-        (let [construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
-                                                   {:query (orders-query :limit 10)})]
+      (mt/with-model-cleanup [:model/Collection]
+        (let [{locked-id :id} (first (collection/create-collections! [{:location "/" :name "Locked For Create-Q"}]))
+              construct-resp  (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+                                                    {:query (orders-query :limit 10)})]
+          ;; rasta has data perms by default in test setup, but no write on `locked-id`.
           (mt/user-http-request :rasta :post 403 "agent/v1/question"
                                 {:name          "Should Not Save"
                                  :query         (:query construct-resp)
@@ -896,6 +1095,24 @@
         (mt/user-http-request :rasta :post 403
                               (format "agent/v1/question/%d/query" card-id))))))
 
+(deftest execute-question-runs-no-goal-queries-test
+  (testing "Running a saved question whose chart reads a dynamic goal runs only the question's own query"
+    (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (orders-count-query)}
+                   :model/Card {card-id :id} {:dataset_query          (orders-count-query)
+                                              :display                :progress
+                                              :visualization_settings {:progress.goal {:id     goal-id
+                                                                                       :type   "card"
+                                                                                       :column "count"}}}]
+      (let [runs          (atom 0)
+            process-query (mt/original-fn #'qp/process-query)]
+        (mt/with-dynamic-fn-redefs [qp/process-query (fn [& args]
+                                                       (swap! runs inc)
+                                                       (apply process-query args))]
+          (let [resp (mt/user-http-request :crowberto :post 202 (format "agent/v1/question/%d/query" card-id))]
+            (is (=? {:status "completed" :row_count 1} resp))
+            (is (not (contains? (:data resp) :referenced_entities)))
+            (is (= 1 @runs))))))))
+
 (deftest execute-question-rejects-parameterized-test
   (testing "Refuses a card with a native template-tag variable (400)"
     (mt/with-temp [:model/Card {card-id :id}
@@ -938,9 +1155,10 @@
 
 (deftest create-question-collection-path-test
   (testing "collection_path is the full breadcrumb, mirroring the app's location"
-    (mt/with-temp [:model/Collection {parent-id :id} {:name "Parent Coll"}
-                   :model/Collection {child-id :id}  {:name "Child Coll" :location (format "/%d/" parent-id)}]
-      (let [construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{parent-id :id} (first (collection/create-collections! [{:location "/" :name "Parent Coll"}]))
+            {child-id :id} (first (collection/create-collections! [{:name "Child Coll" :location (format "/%d/" parent-id)}]))
+            construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
                                                  {:query (orders-query :limit 10)})
             create-resp    (mt/user-http-request :rasta :post 200 "agent/v1/question"
                                                  {:name          "Nested Q"
@@ -961,22 +1179,23 @@
       (t2/delete! :model/Card :id (:id create-resp))))
   (testing "collection_path omits ancestors the caller can't read — no hidden-name leak"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Collection {a-id :id} {:name "Visible Parent"}
-                     :model/Collection {b-id :id} {:name "Hidden Parent" :location (format "/%d/" a-id)}
-                     :model/Collection {c-id :id} {:name "Leaf Coll" :location (format "/%d/%d/" a-id b-id)}]
-        ;; rasta can write the leaf and read its top ancestor, but has no access to the middle one.
-        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) a-id)
-        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) c-id)
-        (let [construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
-                                                   {:query (orders-query :limit 10)})
-              create-resp    (mt/user-http-request :rasta :post 200 "agent/v1/question"
-                                                   {:name          "Perm Filtered Q"
-                                                    :query         (:query construct-resp)
-                                                    :collection_id c-id})]
-          ;; rasta can't read the root collection here either, so "Our analytics" is dropped too —
-          ;; the point is that the unreadable middle parent never appears.
-          (is (= "Visible Parent / Leaf Coll" (:collection_path create-resp)))
-          (t2/delete! :model/Card :id (:id create-resp)))))))
+      (mt/with-model-cleanup [:model/Collection]
+        (let [{a-id :id} (first (collection/create-collections! [{:location "/" :name "Visible Parent"}]))
+              {b-id :id} (first (collection/create-collections! [{:name "Hidden Parent" :location (format "/%d/" a-id)}]))
+              {c-id :id} (first (collection/create-collections! [{:name "Leaf Coll" :location (format "/%d/%d/" a-id b-id)}]))]
+          ;; rasta can write the leaf and read its top ancestor, but has no access to the middle one.
+          (perms/grant-collection-readwrite-permissions! (perms-group/all-users) a-id)
+          (perms/grant-collection-readwrite-permissions! (perms-group/all-users) c-id)
+          (let [construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+                                                     {:query (orders-query :limit 10)})
+                create-resp    (mt/user-http-request :rasta :post 200 "agent/v1/question"
+                                                     {:name          "Perm Filtered Q"
+                                                      :query         (:query construct-resp)
+                                                      :collection_id c-id})]
+            ;; rasta can't read the root collection here either, so "Our analytics" is dropped too —
+            ;; the point is that the unreadable middle parent never appears.
+            (is (= "Visible Parent / Leaf Coll" (:collection_path create-resp)))
+            (t2/delete! :model/Card :id (:id create-resp))))))))
 
 ;;; ------------------------------------------------ Create Metric Tests --------------------------------------------
 
@@ -999,8 +1218,9 @@
       (is (=? {:type :metric} (t2/select-one :model/Card :id (:id create-resp))))
       (t2/delete! :model/Card :id (:id create-resp))))
   (testing "Creates a metric with optional fields"
-    (mt/with-temp [:model/Collection {coll-id :id} {:name "Agent Metric Collection"}]
-      (let [construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{coll-id :id} (first (collection/create-collections! [{:location "/" :name "Agent Metric Collection"}]))
+            construct-resp (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
                                                  {:query (orders-query :aggregation [["count" {}]])})
             create-resp    (mt/user-http-request :rasta :post 200 "agent/v1/metric"
                                                  {:name          "Agent Metric With Options"
@@ -1083,17 +1303,18 @@
 
 (deftest update-metric-move-test
   (testing "Moving a metric sets collection_id"
-    (mt/with-temp [:model/Collection {dest-coll-id :id} {:name "Agent Metric Move Dest"}
-                   :model/Card       {card-id :id}      {:name          "Metric To Move"
-                                                         :type          :metric
-                                                         :dataset_query (orders-count-query)
-                                                         :display       :scalar}]
-      (let [resp (mt/user-http-request :rasta :put 200 (str "agent/v1/metric/" card-id)
-                                       {:collection_id dest-coll-id})]
-        (is (=? {:collection_id   dest-coll-id
-                 :collection_path "Our analytics / Agent Metric Move Dest"}
-                resp)))
-      (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Card :id card-id))))))
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{dest-coll-id :id} (first (collection/create-collections! [{:location "/" :name "Agent Metric Move Dest"}]))]
+        (mt/with-temp [:model/Card {card-id :id} {:name          "Metric To Move"
+                                                  :type          :metric
+                                                  :dataset_query (orders-count-query)
+                                                  :display       :scalar}]
+          (let [resp (mt/user-http-request :rasta :put 200 (str "agent/v1/metric/" card-id)
+                                           {:collection_id dest-coll-id})]
+            (is (=? {:collection_id   dest-coll-id
+                     :collection_path "Our analytics / Agent Metric Move Dest"}
+                    resp)))
+          (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Card :id card-id))))))))
 
 (deftest update-metric-archive-test
   (testing "Archiving a metric also sets :archived_directly so it lands in the Trash"
@@ -1179,6 +1400,16 @@
 
 ;;; ----------------------------------------------- Create Dashboard Tests ------------------------------------------
 
+(deftest create-dashboard-tracks-snowplow-test
+  (snowplow-test/with-fake-snowplow-collector
+    (let [resp (mt/user-http-request :rasta :post 200 "agent/v1/dashboard"
+                                     {:name "Agent Snowplow Dashboard"})]
+      (is (some #{{:data    {"dashboard_id" (:id resp)
+                             "event"        "dashboard_created"}
+                   :user-id (str (mt/user->id :rasta))}}
+                (snowplow-test/pop-event-data-and-user-id!)))
+      (t2/delete! :model/Dashboard :id (:id resp)))))
+
 (deftest create-dashboard-test
   (testing "Creates an empty dashboard, defaulting to the caller's personal collection"
     (let [personal-id   (:id (collection/user->personal-collection (mt/user->id :rasta)))
@@ -1217,8 +1448,9 @@
                       dashcards)))
         (t2/delete! :model/Dashboard :id (:id resp)))))
   (testing "Creates a dashboard in a specific collection"
-    (mt/with-temp [:model/Collection {coll-id :id} {:name "Agent Dashboard Collection"}]
-      (let [resp (mt/user-http-request :rasta :post 200 "agent/v1/dashboard"
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{coll-id :id} (first (collection/create-collections! [{:location "/" :name "Agent Dashboard Collection"}]))
+            resp (mt/user-http-request :rasta :post 200 "agent/v1/dashboard"
                                        {:name          "Collection Dashboard"
                                         :collection_id coll-id})]
         (is (=? {:collection_id   coll-id
@@ -1270,7 +1502,7 @@
                  :location    "/"
                  :description nil}
                 resp))
-        (t2/delete! :model/Collection :id (:id resp)))))
+        (collection/delete-collections! [(:id resp)]))))
   (testing "Creates a nested collection under a parent"
     (mt/with-temp [:model/Collection {parent-id :id} {:name "Agent Parent Coll"}]
       (let [resp (mt/user-http-request :crowberto :post 200 "agent/v1/collection"
@@ -1284,7 +1516,7 @@
                 resp))
         ;; location should encode the parent's id in the materialized path
         (is (= (str "/" parent-id "/") (:location resp)))
-        (t2/delete! :model/Collection :id (:id resp)))))
+        (collection/delete-collections! [(:id resp)]))))
   (testing "Returns 404 when parent_collection_id does not exist"
     (mt/user-http-request :crowberto :post 404 "agent/v1/collection"
                           {:name                 "Bad Parent Coll"
@@ -1324,16 +1556,17 @@
 
 (deftest update-question-move-test
   (testing "Moving a card sets collection_id (subsumes move_card)"
-    (mt/with-temp [:model/Collection {dest-coll-id :id} {:name "Agent Move Dest"}
-                   :model/Card       {card-id :id}      {:name          "Card To Move"
-                                                         :dataset_query (orders-count-query)
-                                                         :display       :table}]
-      (let [resp (mt/user-http-request :rasta :put 200 (str "agent/v1/question/" card-id)
-                                       {:collection_id dest-coll-id})]
-        (is (=? {:collection_id   dest-coll-id
-                 :collection_path "Our analytics / Agent Move Dest"}
-                resp)))
-      (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Card :id card-id))))))
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{dest-coll-id :id} (first (collection/create-collections! [{:location "/" :name "Agent Move Dest"}]))]
+        (mt/with-temp [:model/Card {card-id :id} {:name          "Card To Move"
+                                                  :dataset_query (orders-count-query)
+                                                  :display       :table}]
+          (let [resp (mt/user-http-request :rasta :put 200 (str "agent/v1/question/" card-id)
+                                           {:collection_id dest-coll-id})]
+            (is (=? {:collection_id   dest-coll-id
+                     :collection_path "Our analytics / Agent Move Dest"}
+                    resp)))
+          (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Card :id card-id))))))))
 
 (deftest update-question-archive-test
   (testing "Archiving a card also sets :archived_directly so it lands in the Trash"
@@ -1444,8 +1677,6 @@
   (testing "Returns 403 when swapping :query to one referencing data the caller cannot run"
     ;; Guard against the gap retro identified in branch review:
     ;; collection write on a card does NOT grant the right to repoint it at forbidden data.
-    ;; REST's `check-allowed-to-modify-query` runs in the REST wrapper above `queries/update-card!`;
-    ;; the agent endpoint calls `update-card!` directly, so we have to gate it ourselves.
     (mt/with-restored-data-perms!
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {writable-id :id} {:name "Writable For Q-Swap"}
@@ -1486,40 +1717,43 @@
       (is (= "Renamed by Agent" (t2/select-one-fn :name :model/Dashboard :id dash-id)))
       (is (= "Set by agent" (t2/select-one-fn :description :model/Dashboard :id dash-id)))))
   (testing "Moving a dashboard sets collection_id and moves its cards"
-    (mt/with-temp [:model/Collection {dest-coll-id :id} {:name "Agent Dash Dest"}
-                   :model/Dashboard  {dash-id :id}      {:name "Dash To Move"}
-                   :model/Card       {card-id :id}      {:name          "Card On Dash"
-                                                         :dataset_query (orders-count-query)
-                                                         :display       :table
-                                                         :dashboard_id  dash-id}]
-      (let [resp (mt/user-http-request :rasta :put 200 (str "agent/v1/dashboard/" dash-id)
-                                       {:collection_id dest-coll-id})]
-        (is (=? {:collection_id   dest-coll-id
-                 :collection_path "Our analytics / Agent Dash Dest"}
-                resp)))
-      (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Dashboard :id dash-id)))
-      ;; cards on the dashboard should follow
-      (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Card :id card-id)))))
+    (mt/with-model-cleanup [:model/Collection]
+      (let [{dest-coll-id :id} (first (collection/create-collections! [{:location "/" :name "Agent Dash Dest"}]))]
+        (mt/with-temp [:model/Dashboard {dash-id :id} {:name "Dash To Move"}
+                       :model/Card {card-id :id} {:name          "Card On Dash"
+                                                  :dataset_query (orders-count-query)
+                                                  :display       :table
+                                                  :dashboard_id  dash-id}]
+          (let [resp (mt/user-http-request :rasta :put 200 (str "agent/v1/dashboard/" dash-id)
+                                           {:collection_id dest-coll-id})]
+            (is (=? {:collection_id   dest-coll-id
+                     :collection_path "Our analytics / Agent Dash Dest"}
+                    resp)))
+          (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Dashboard :id dash-id)))
+          ;; cards on the dashboard should follow
+          (is (= dest-coll-id (t2/select-one-fn :collection_id :model/Card :id card-id)))))))
   (testing "Returns 404 when dashboard does not exist"
     (mt/user-http-request :rasta :put 404 "agent/v1/dashboard/999999"
                           {:name "doesn't matter"}))
   (testing "Returns 403 when caller lacks write access on the dashboard"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Collection {locked-coll-id :id} {:name "Locked Coll For Dash"}
-                     :model/Dashboard  {dash-id :id}        {:name          "Hidden Dash"
-                                                             :collection_id locked-coll-id}]
-        (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
-                              {:name "Forbidden Rename"}))))
+      (mt/with-model-cleanup [:model/Collection]
+        (let [{locked-coll-id :id} (first (collection/create-collections! [{:location "/" :name "Locked Coll For Dash"}]))]
+          (mt/with-temp [:model/Dashboard {dash-id :id} {:name          "Hidden Dash"
+                                                         :collection_id locked-coll-id}]
+            (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
+                                  {:name "Forbidden Rename"}))))))
   (testing "Returns 403 when caller can write source collection but not target"
     (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Collection {writable-id :id} {:name "Writable Dash Src"}
-                     :model/Collection {locked-id   :id} {:name "Locked Dash Dest"}
-                     :model/Dashboard  {dash-id     :id} {:name          "Dash In Writable"
-                                                          :collection_id writable-id}]
-        (perms/grant-collection-readwrite-permissions!
-         (perms-group/all-users) writable-id)
-        (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
-                              {:collection_id locked-id})))))
+      (mt/with-model-cleanup [:model/Collection]
+        (let [{writable-id :id} (first (collection/create-collections! [{:location "/" :name "Writable Dash Src"}]))
+              {locked-id   :id} (first (collection/create-collections! [{:location "/" :name "Locked Dash Dest"}]))]
+          (mt/with-temp [:model/Dashboard {dash-id     :id} {:name          "Dash In Writable"
+                                                             :collection_id writable-id}]
+            (perms/grant-collection-readwrite-permissions!
+             (perms-group/all-users) writable-id)
+            (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
+                                  {:collection_id locked-id})))))))
 
 (deftest update-dashboard-archive-test
   (testing "Archiving a dashboard cascades to its cards"
@@ -1576,6 +1810,84 @@
           (mt/user-http-request :crowberto :put 200 (str "agent/v1/dashboard/" dash-id)
                                 {:dashcards [{:action "add" :card_id card-id}]})
           (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))
+
+(deftest update-dashboard-dashcards-add-restricted-goal-card-test
+  (testing "Adding a card to a shared dashboard needs read access to the sources of its goals"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Collection restricted {}
+                     :model/Card {goal-id :id} {:collection_id (:id restricted)
+                                                :dataset_query (orders-count-query)}
+                     :model/Card {card-id :id} {:name          "Orders gauge"
+                                                :dataset_query (orders-count-query)
+                                                :display       :gauge
+                                                :visualization_settings
+                                                {:gauge.segments [{:min   {:type "card" :id goal-id :column "count"}
+                                                                   :max   100
+                                                                   :color "red"}]}}]
+        (perms/revoke-collection-permissions! (perms-group/all-users) restricted)
+        (doseq [[sharing dashboard-props] [["public"   {:public_uuid (str (random-uuid))}]
+                                           ["embedded" {:enable_embedding true}]]]
+          (testing sharing
+            (mt/with-temp [:model/Dashboard {dash-id :id} dashboard-props]
+              (is (re-find #"You don't have permissions to do that\."
+                           (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
+                                                 {:dashcards [{:action "add" :card_id card-id}]})))
+              (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id)))
+              (testing "a user who can read the goal source can add it"
+                (mt/user-http-request :crowberto :put 200 (str "agent/v1/dashboard/" dash-id)
+                                      {:dashcards [{:action "add" :card_id card-id}]})
+                (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))
+          (testing "private: the same user can add it"
+            (mt/with-temp [:model/Dashboard {dash-id :id} {}]
+              (mt/user-http-request :rasta :put 200 (str "agent/v1/dashboard/" dash-id)
+                                    {:dashcards [{:action "add" :card_id card-id}]})
+              (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
+
+(deftest update-dashboard-dashcards-statements-do-not-grow-with-mutations-test
+  (testing "adds to a shared dashboard and removals cost the same number of statements for any number of mutations"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Collection {coll-id :id} {}]
+        (perms/grant-collection-readwrite-permissions! (perms/all-users-group) coll-id)
+        (let [cards!     (fn [n]
+                           (vec (for [i (range n)]
+                                  (:id (first (t2/insert-returning-instances!
+                                               :model/Card
+                                               {:name                   (str "mutation card " i)
+                                                :creator_id             (mt/user->id :crowberto)
+                                                :database_id            (mt/id)
+                                                :collection_id          coll-id
+                                                :display                :line
+                                                :visualization_settings {}
+                                                :dataset_query          (orders-count-query)}))))))
+              dashboard! (fn [existing]
+                           (let [{dash-id :id} (first (t2/insert-returning-instances!
+                                                       :model/Dashboard
+                                                       {:name "Mutations" :creator_id (mt/user->id :crowberto)
+                                                        :collection_id coll-id :public_uuid (str (random-uuid))}))]
+                             (when (pos? existing)
+                               (t2/insert! :model/DashboardCard
+                                           (for [i (range existing)]
+                                             {:dashboard_id dash-id :row (* 4 i) :col 0 :size_x 4 :size_y 4
+                                              :visualization_settings {:virtual_card {:display "text"} :text "hello"}
+                                              :parameter_mappings []})))
+                             dash-id))
+              statements (fn [dash-id mutations]
+                           (t2/with-call-count [call-count]
+                             (mt/user-http-request :rasta :put 200 (str "agent/v1/dashboard/" dash-id) {:dashcards mutations})
+                             (call-count)))
+              adds       (fn [n] (mapv (fn [id] {:action "add" :card_id id}) (cards! n)))
+              removes    (fn [dash-id] (mapv (fn [id] {:action "remove" :dashcard_id id})
+                                             (t2/select-pks-vec :model/DashboardCard :dashboard_id dash-id)))]
+          (mt/with-model-cleanup [:model/Card :model/Dashboard]
+            (statements (dashboard! 0) (adds 2))
+            (let [small (statements (dashboard! 0) (adds 3))
+                  large (statements (dashboard! 0) (adds 9))]
+              (is (= small large)))
+            (let [small-dash (dashboard! 3)
+                  large-dash (dashboard! 9)
+                  small      (statements small-dash (removes small-dash))
+                  large      (statements large-dash (removes large-dash))]
+              (is (= small large)))))))))
 
 (deftest update-dashboard-dashcards-multi-add-test
   (testing "Add multiple cards in one call - each one autoplaced w/o overlap"
@@ -1995,9 +2307,11 @@
     (let [resp (mt/user-http-request :crowberto :post 400 "agent/v1/execute-sql"
                                      {:database_id (mt/id)
                                       :sql         "SELECT * FROM table_that_does_not_exist"})]
-      ;; The streaming pipeline wraps the failure in :via[0]/:status.
-      (is (= "failed" (some-> resp :via first :status)))
-      (is (string? (some-> resp :via first :error)))))
+      (is (=? {:status     "failed"
+               :error      #(str/includes? % "TABLE_THAT_DOES_NOT_EXIST")
+               :error_type "invalid-query"}
+              resp))
+      (is (= #{:status :error :error_type} (set (keys resp))))))
   (testing "A successful query records a QueryExecution audit row tagged :agent"
     ;; Bypass-of-userland regression (#1): without `prepare-agent-query` no audit row was
     ;; written. Verify a row lands and carries the agent context. QueryExecutions are saved in async batches by
@@ -2017,6 +2331,41 @@
 
 ;;; ------------------------------------------------- Read Resource Tests -----------------------------------------
 
+(deftest read-resource-uri-preview-test
+  (doseq [[uri success?] [[(str "metabase://databases?ignored=" (apply str (repeat 4000 "x"))) true]
+                          [(apply str (repeat 4096 "\"")) false]
+                          [(apply str (repeat 4096 "\u08FF")) false]]]
+    (let [response (mt/user-http-request :crowberto :post 200 "agent/v1/read-resource" {:uris [uri]})
+          resource (first (:resources response))
+          attribute (second (re-find #"<resource uri=\"([^\"]*)\">" (:output response)))]
+      (is (= success? (contains? resource :content)))
+      (is (= uri (:uri resource)))
+      (is (<= (count attribute) 200))
+      (is (str/ends-with? attribute "...[truncated]")))))
+
+(deftest read-resource-non-numeric-database-id-test
+  (testing "a database or collection name points at its listing URI, not at `search`"
+    (let [{[database-item collection-item] :resources}
+          (mt/user-http-request :crowberto :post 200 "agent/v1/read-resource"
+                                {:uris ["metabase://database/redshift/schemas/core/tables"
+                                        "metabase://collection/our-analytics/items"]})]
+      (doseq [[item listing-uri] [[database-item   "metabase://databases"]
+                                  [collection-item "metabase://collections?tree=true"]]]
+        (testing (:uri item)
+          (is (not (contains? item :content)))
+          (is (str/includes? (:error item) listing-uri))
+          (is (not (str/includes? (:error item) "Call `search`"))))))))
+
+(deftest read-resource-tool-description-test
+  (let [endpoint    (some (fn [[_ endpoint]]
+                            (when (= "read_resource" (get-in endpoint [:form :metadata :tool :name]))
+                              endpoint))
+                          (api.macros/ns-routes 'metabase.agent-api.api))
+        description (:description (tools-manifest/endpoint->tool-definition "/api/agent" endpoint))]
+    (is (str/includes? description "metabase://collection/root/items"))
+    (doseq [text ["metabase://chart/" "metabase://query/" "conversation" "save_entity"]]
+      (is (not (str/includes? description text)) text))))
+
 (deftest read-resource-test
   (testing "Dispatches a top-level URI through the shared resolver"
     (let [resp (mt/user-http-request :crowberto :post 200 "agent/v1/read-resource"
@@ -2033,13 +2382,12 @@
                                      {:uris [(str "metabase://table/" (mt/id :orders))]})]
       (is (= 1 (count (:resources resp))))
       (is (some? (-> resp :resources first :content)))))
-  (testing "Returns 400 when too many URIs"
-    (let [uris (vec (repeat 10 "metabase://databases"))]
-      (mt/user-http-request :crowberto :post 400 "agent/v1/read-resource"
-                            {:uris uris})))
-  (testing "this endpoint publishes the tool's own argument schema, so its limits cannot drift from
-           the ones the agent loop enforces. The hand-written copy this replaced had already lost
-           the 5-URI cap."
+  (testing "Rejects batches above the five-URI limit"
+    (let [uris (conj (vec (repeat 5 "metabase://databases")) "metabase://collections")
+          resp (mt/user-http-request :crowberto :post 400 "agent/v1/read-resource" {:uris uris})]
+      (is (str/includes? (pr-str (:errors resp)) "at most 5 URIs"))
+      (is (str/includes? (pr-str (:errors resp)) "Request fewer URIs"))))
+  (testing "This endpoint publishes the tool's argument schema"
     ;; Compared on the `:uris` entry: `mr/def` stamps its own docstring onto the map's properties,
     ;; so the outer form differs by a `:description` the endpoint never publishes.
     (is (= (nth (:args (tools.core/validate-tool! metabot-resources/read-resource-tool)) 2)
@@ -2100,7 +2448,8 @@
                             result ((get-in entries ["get_field_values" :fn]) args)]
                         (is (some? (get-in unrestricted [:structured-output :value_metadata :statistics])))
                         (if blocked?
-                          (is (= {:result-type :field-metadata :field_id "count" :value_metadata nil}
+                          (is (= {:result-type :field-metadata :field_id "count" :reference_name "count"
+                                  :value_metadata nil}
                                  (:structured-output result)))
                           (is (= unrestricted result)))))))
                 (let [response (mt/user-http-request :rasta :post 200 "agent/v1/read-resource"
@@ -2165,3 +2514,163 @@
       (is (not (contains? q :qp/source-card-id)))
       (is (every? (fn [stage] (not (contains? stage :qp/stage-had-source-card))) (:stages q))
           "internal keys are stripped from every stage"))))
+
+;;; ------------------------------------------------- Error Responses ---------------------------------------------
+
+(defn- reject-app-db-lookup
+  "Throw an app DB lookup error without leaving the surrounding transaction aborted."
+  [& _]
+  (t2/with-transaction [_conn]
+    (t2/query {:select [:no_such_column] :from [(t2/table-name :model/Field)]})))
+
+(defn- logs-app-db-error?
+  "Whether captured log `messages` include the app DB error that [[reject-app-db-lookup]] causes."
+  [messages]
+  (some #(re-find #"(?i)no_such_column" (str (:message %) (some-> (:e %) ex-message))) messages))
+
+(deftest unexpected-error-is-generic-test
+  (testing "An unexpected failure is a generic 500 whatever `hide-stacktraces` says, and the log gets the detail"
+    (mt/with-prometheus-system! [_ system]
+      (doseq [[search log-message detail] [[reject-app-db-lookup "Database failure in Agent API" #"(?i)no_such_column"]
+                                           [(fn [_] (throw (ex-info "Search index is unavailable" {})))
+                                            "Unhandled error in Agent API request"
+                                            #"Search index is unavailable"]]
+              hide-stacktraces?             [false true]]
+        (mt/with-dynamic-fn-redefs [metabot-search/search search]
+          (mt/with-temporary-setting-values [hide-stacktraces hide-stacktraces?]
+            (mt/with-log-messages-for-level [messages [metabase.agent-api :error]]
+              (let [initial (mt/metric-value system :metabase-api/unhandled-errors)]
+                (is (= {:message "Something went wrong"}
+                       (mt/user-http-request :rasta :post 500 "agent/v1/search" {:term_queries ["orders"]})))
+                (is (= (inc initial) (mt/metric-value system :metabase-api/unhandled-errors)))
+                (is (=? [{:message log-message, :e #(re-find detail (ex-message %))}] (messages)))))))))))
+
+(deftest error-response-callback-failure-test
+  (mt/with-prometheus-system! [_ system]
+    (doseq [endpoint-kind [:bare :sync :async]
+            callback-kind [:ordinary :database :disconnect]
+            delivery [:respond :throw :raise]]
+      (let [failure          (if (= callback-kind :database) (SQLException. "Database failure") (Exception. "Handler failure"))
+            callback-failure (case callback-kind
+                               :ordinary (Exception. "Callback failure")
+                               :database (SQLException. "Callback failure")
+                               :disconnect (EofException. "Client went away"))
+            calls            (atom 0)
+            callback         (fn [_] (swap! calls inc) (throw callback-failure))
+            handler          (fn [_request respond raise]
+                               (case delivery
+                                 :respond (respond {:status 200 :body "ok"})
+                                 :throw (throw failure)
+                                 :raise (raise failure)))
+            endpoint         (case endpoint-kind
+                               :bare handler
+                               :sync (api.macros/endpoint-handler* nil
+                                                                   (fn [& _] (handler {} identity #(throw %)))
+                                                                   {:async? false})
+                               :async (api.macros/endpoint-handler* nil
+                                                                    (api.macros/-core-fn-async
+                                                                     (fn [respond raise & _] (handler {} respond raise)))
+                                                                    {:async? true}))
+            handler          (#'agent-api.api/wrap-error-responses endpoint)
+            initial          (mt/metric-value system :metabase-api/unhandled-errors)
+            caught           (try (handler {} callback callback) (catch Throwable e e))]
+        (is (identical? callback-failure caught))
+        (is (= 1 @calls))
+        (is (= (if (= delivery :respond) initial (inc initial))
+               (mt/metric-value system :metabase-api/unhandled-errors)))))))
+
+(deftest client-error-wrapping-database-error-is-generic-test
+  (testing "A client status does not expose an app DB failure in the cause chain"
+    (mt/with-prometheus-system! [_ system]
+      (doseq [status-code [400 403]]
+        (mt/with-dynamic-fn-redefs [metabot-search/search
+                                    (fn [& args]
+                                      (try
+                                        (apply reject-app-db-lookup args)
+                                        (catch Throwable e
+                                          (throw (ex-info "App DB lookup detail"
+                                                          {:status-code status-code :error "internal-app-db"} e)))))]
+          (mt/with-log-messages-for-level [messages [metabase.agent-api :error]]
+            (let [initial (mt/metric-value system :metabase-api/unhandled-errors)]
+              (is (= {:message "Something went wrong"}
+                     (mt/user-http-request :rasta :post 500 "agent/v1/search" {:term_queries ["orders"]})))
+              (is (= initial (mt/metric-value system :metabase-api/unhandled-errors)))
+              (is (=? [{:message "Database failure in Agent API"}] (messages)))
+              (is (some #(re-find #"(?i)no_such_column" (ex-message %))
+                        (take-while some? (iterate ex-cause (:e (first (messages))))))))))))))
+
+(deftest client-error-wrapping-toucan-failure-is-generic-test
+  (doseq [status-code [400 403]]
+    (let [cause (ex-info "Metadata connection failure" {:toucan2/context-trace []}
+                         (IllegalStateException. "Metadata connection unavailable"))]
+      (mt/with-dynamic-fn-redefs [metabot-search/search
+                                  (fn [& _] (throw (ex-info "Internal metadata detail" {:status-code status-code} cause)))]
+        (mt/with-log-messages-for-level [messages [metabase.agent-api :error]]
+          (is (= {:message "Something went wrong"}
+                 (mt/user-http-request :rasta :post 500 "agent/v1/search" {:term_queries ["orders"]})))
+          (is (=? [{:message "Database failure in Agent API"}] (messages))))))))
+
+(deftest client-disconnect-is-not-an-error-test
+  (testing "A client that disconnects before its response is written gets no error response, count or error log"
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-log-messages-for-level [messages [metabase.agent-api :error]]
+        (let [statuses (atom [])
+              request  (#'client/build-mock-request {:method      :get
+                                                     :url         "agent/v1/ping"
+                                                     :credentials (mt/user->credentials :rasta)})
+              initial  (mt/metric-value system :metabase-api/unhandled-errors)]
+          (try
+            ((test.server.handler/test-handler) request
+                                                (fn [response]
+                                                  (swap! statuses conj (:status response))
+                                                  (throw (EofException. "Client went away")))
+                                                (fn [_e]))
+            (catch EofException _))
+          (is (= 200 (first @statuses)))
+          (is (not-any? #{500} @statuses))
+          (is (= initial (mt/metric-value system :metabase-api/unhandled-errors)))
+          (is (empty? (messages))))))))
+
+(deftest client-error-has-no-stacktrace-test
+  (testing "A 400 keeps its message and error code but no stack trace, whatever `hide-stacktraces` says"
+    (doseq [hide-stacktraces? [false true]]
+      (mt/with-temporary-setting-values [hide-stacktraces hide-stacktraces?]
+        (let [body (mt/user-http-request :rasta :post 400 "agent/v2/construct-query"
+                                         {:query (orders-query :aggregation [(orders-field-ref "ID")])})]
+          (is (=? {:message string? :error "aggregation-entry-not-aggregation"} body))
+          (is (= #{:message :error} (set (keys body)))))))))
+
+(deftest database-error-while-reading-rows-keeps-its-text-test
+  (testing "A database error raised while rows are read keeps its text, like one raised when the query starts"
+    (let [details (update (:details (mt/db)) :db str ";LAZY_QUERY_EXECUTION=TRUE")
+          sql     "SELECT X, 10 / (X - 4) AS Y FROM SYSTEM_RANGE(1, 10)"]
+      (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details details}]
+        (is (=? {:status     "failed"
+                 :error      #(str/includes? % "Division by zero")
+                 :error_type "invalid-query"}
+                (mt/user-http-request :crowberto :post 400 "agent/v1/execute-sql" {:database_id db-id :sql sql})))))))
+
+(deftest query-run-app-db-failure-is-generic-test
+  (testing "A query run that fails in an app DB lookup is a generic failure, and the log gets the detail"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (orders-limit-query 5)}]
+      (let [handle (u/encode-base64 (json/encode (lib/prepare-for-serialization (orders-limit-query 5))))]
+        (mt/with-dynamic-fn-redefs [lib-be.db/columns reject-app-db-lookup]
+          (doseq [[endpoint body] [["agent/v1/execute" {:query handle}]
+                                   ["agent/v2/query" {:query handle}]
+                                   [(format "agent/v1/question/%d/query" card-id) {}]]]
+            (testing endpoint
+              (mt/with-log-messages-for-level [messages [metabase.agent-api :error]]
+                (is (= {:status "failed" :error "Something went wrong"}
+                       (mt/user-http-request :crowberto :post 500 endpoint body)))
+                (is (logs-app-db-error? (messages)))))))))))
+
+(deftest construct-query-structural-locations-test
+  (let [response (mt/user-http-request :rasta :post 400 "agent/v2/construct-query"
+                                       {:query (orders-query :filters [{:op ">"} {:op "<"}])})]
+    (is (= "invalid-representations-query" (:error response)))
+    (is (= (str "Representations query has an invalid structure.\n"
+                "Invalid at stages[0].filters[0]: should be a vector, "
+                "clause must be [operator-string, options-map, \u2026args]; "
+                "stages[0].filters[1]: should be a vector, "
+                "clause must be [operator-string, options-map, \u2026args]. Fix the named paths.")
+           (:message response)))))

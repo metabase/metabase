@@ -1,24 +1,30 @@
-import { Popover } from "@mantine/core";
+import {
+  type MantineThemeComponent,
+  Popover,
+  type PopoverProps,
+} from "@mantine/core";
 
 import PopoverStyles from "./Popover.module.css";
 
 export const DEFAULT_POPOVER_Z_INDEX = 300;
 
-export const popoverOverrides = {
+export const DEFAULT_POPOVER_MIDDLEWARES = {
+  shift: true,
+  flip: true,
+  size: {
+    // This fixes extra scrollbars on the body when the popover has the same width as viewport
+    padding: 5,
+  },
+} as const satisfies PopoverProps["middlewares"];
+
+export const popoverOverrides: Record<"Popover", MantineThemeComponent> = {
   Popover: Popover.extend({
     defaultProps: {
       radius: "md",
       shadow: "sm_outline",
       withinPortal: true,
       hideDetached: false,
-      middlewares: {
-        shift: true,
-        flip: true,
-        size: {
-          // This fixes extra scrollbars on the body when the popover has the same width as viewport
-          padding: 5,
-        },
-      },
+      middlewares: DEFAULT_POPOVER_MIDDLEWARES,
       transitionProps: { duration: 0 },
     },
     classNames: {

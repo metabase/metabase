@@ -10,9 +10,7 @@
    [metabase.driver.mysql :as mysql]
    [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
-   [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
@@ -951,7 +949,7 @@
                            (mt/run-mbql-query venues
                              {:joins [{:source-table $$categories
                                        :alias        "Cat"
-                                       :condition    [:= $id $id]
+                                       :condition    [:= $category_id &Cat.categories.id]
                                        :fields       [&Cat.categories.id]}]
                               :order-by [[:asc $id] [:asc &Cat.categories.id]]
                               :limit 1}))]
@@ -970,7 +968,7 @@
                                venues
                                {:joins [{:source-table $$categories
                                          :alias        evil-join-alias
-                                         :condition    [:= $id $id]
+                                         :condition    [:= $category_id [:field %categories.id {:join-alias evil-join-alias}]]
                                          :fields       [[:field %categories.id {:join-alias evil-join-alias}]]}]
                                 :order-by [[:asc $id] [:asc [:field %categories.id {:join-alias evil-join-alias}]]]
                                 :limit 1})]
@@ -1155,10 +1153,9 @@
                              (mt/metadata-provider)
                              mt/id)]
       (qp.store/with-metadata-provider metadata-provider
-        (let [legacy-query (lib.convert/->legacy-MBQL
-                            (lib.tu.mocks-31769/query metadata-provider))]
-          (mt/with-native-query-testing-context legacy-query
-            (let [results (qp/process-query legacy-query)]
+        (let [query (lib.tu.mocks-31769/query metadata-provider)]
+          (mt/with-native-query-testing-context query
+            (let [results (qp/process-query query)]
               (is (= [["Products → Category"                     "Products__CATEGORY"]
                       ["Count"                                   "count"]
                       ["Card 2 - Products → Category → Category" "Card 2 - Products → Category__CATEGORY"]]
@@ -1218,6 +1215,15 @@
    [3 "The Apple Pan" nil]
    [4 "Wurstküche" nil]])
 
+(defmethod driver/database-supports? [::driver/driver ::arbitrary-join-conditions]
+  [_driver _feature _database]
+  true)
+
+;;; Clickhouse doesn't support certain join conditions so we exclude it when necessary
+(defmethod driver/database-supports? [:clickhouse ::arbitrary-join-conditions]
+  [_driver _feature _database]
+  false)
+
 (defn- check-venues+categories-on-condition
   [condition expected-rows]
   (let [query (mt/mbql-query venues
@@ -1249,7 +1255,7 @@
     (check-venues+categories-on-condition
      [:=
       [:* 1 (mt/$ids venues $category_id)]
-      [:+ 0 (mt/$ids categories &c.categories.id)]]
+      [:- (mt/$ids categories &c.categories.id) 0]]
      venues+categories-expected-rows-for-fk=pk-join-condition)))
 
 (deftest ^:parallel join-expressions-lhs-col-rhs-expr-test
@@ -1320,7 +1326,7 @@
       [2 "Stout Burgers & Beers" "Dim Sum"]])))
 
 (deftest ^:parallel join-expressions-lhs-col-rhs-literal-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions ::arbitrary-join-conditions)
     (check-venues+categories-on-condition
      [:=
       (mt/$ids venues $name)
@@ -1357,7 +1363,7 @@
       [2 "Stout Burgers & Beers" "Café Sweets"]])))
 
 (deftest ^:parallel join-expressions-lhs-expr-rhs-col-with-operator-<-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions ::arbitrary-join-conditions)
     (check-venues+categories-on-condition
      [:<
       [:+ 1 (mt/$ids venues $price)]
@@ -1366,7 +1372,7 @@
       [1 "Red Medicine" "Bakery"]])))
 
 (deftest ^:parallel join-expressions-lhs-col-rhs-col-with-operator-!=-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions ::arbitrary-join-conditions)
     (check-venues+categories-on-condition
      [:!=
       (mt/$ids venues $category_id)
@@ -1379,9 +1385,7 @@
 (defn- check-venues+categories-with-value-wrapped-args
   [[op & args] expected-rows]
   (check-venues+categories-on-condition
-   (into [op] (map (comp lib.convert/->legacy-MBQL
-                         lib.expression/value))
-         args)
+   (into [op] (map (fn [arg] [:value arg {:base_type :type/Integer}])) args)
    expected-rows))
 
 (deftest ^:parallel join-expressions-operator-<-always-true-condition-test
@@ -1466,7 +1470,7 @@
              {:description "products + orders with lhs and rhs expressions"
               :condition   [:=
                             [:+ 0 (mt/$ids products $id)]
-                            [:* 1 (mt/$ids orders &o.orders.product_id)]]}]]
+                            [:/ (mt/$ids orders &o.orders.product_id) 1]]}]]
       (testing (str "\n" description "\n" condition)
         (is (= [["Doohickey" 297271.47 14388.0]
                 ["Gadget" 406619.75 18865.0]

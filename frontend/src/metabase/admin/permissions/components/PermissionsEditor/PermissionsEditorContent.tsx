@@ -1,29 +1,26 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { Subhead } from "metabase/common/components/type/Subhead";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import CS from "metabase/css/core/index.css";
-import { Box, Flex, Icon, Input, Text, TextInput } from "metabase/ui";
-import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
-
-import type {
-  PermissionEditorBreadcrumb,
-  PermissionEditorType,
-} from "../../types";
 import {
+  type PermissionEditorBreadcrumb,
+  type PermissionEditorType,
   PermissionsTable,
   type PermissionsTableProps,
-} from "../PermissionsTable";
+} from "metabase/permissions";
+import { Box, Flex, Icon, Input, Text, TextInput } from "metabase/ui";
+import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 
 import { PermissionsEditorBreadcrumbs } from "./PermissionsEditorBreadcrumbs";
 
 export type PermissionsEditorContentProps = PermissionEditorType &
   Pick<PermissionsTableProps, "onChange" | "onSelect" | "onAction"> & {
     onBreadcrumbsItemSelect?: (item: PermissionEditorBreadcrumb) => void;
-    postHeaderContent?: React.FC;
-    preHeaderContent?: React.FC;
+    postHeaderContent?: ReactNode;
+    preHeaderContent?: ReactNode;
   };
 
 export function PermissionsEditorContent({
@@ -37,8 +34,8 @@ export function PermissionsEditorContent({
   onChange,
   onSelect,
   onAction,
-  postHeaderContent: PostHeaderContent = () => null,
-  preHeaderContent: PreHeaderContent = () => null,
+  postHeaderContent,
+  preHeaderContent,
 }: PermissionsEditorContentProps) {
   const [filter, setFilter] = useState("");
   //this needs to be state to trigger a rerender when it's set
@@ -65,7 +62,7 @@ export function PermissionsEditorContent({
 
   return (
     <Flex direction="column" pl="xxl" h="100%" data-testid="permissions-editor">
-      <PreHeaderContent />
+      {preHeaderContent}
       <Subhead data-testid="permissions-editor-breadcrumbs">
         {title}{" "}
         {breadcrumbs && onBreadcrumbsItemSelect && (
@@ -78,7 +75,7 @@ export function PermissionsEditorContent({
 
       {description && <Text lh="normal">{description}</Text>}
 
-      <PostHeaderContent />
+      {postHeaderContent}
 
       <TextInput
         mt="lg"

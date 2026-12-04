@@ -13,23 +13,25 @@ import S from "./MetabotChainOfThought.module.css";
 import { MetabotToolProgress } from "./MetabotToolProgress";
 import { ReasoningStep } from "./ReasoningStep";
 import { ResourceGroupStep, ToolStep } from "./ToolStep";
-import { useAutoCollapseOnSettle, useMeteredLabel, useNow } from "./hooks";
+import { useAutoCollapseOnSettle, useMeteredLabel } from "./hooks";
 import {
   buildDisplayItems,
   isRenderableStep,
   isToolStep,
   latestPreviewLabel,
-  reasoningLabel,
   settledHeader,
+  settledReasoningLabel,
   soleReasoningStep,
 } from "./utils";
 
 type MetabotChainOfThoughtProps = {
+  conversationId: string;
   part: MetabotAgentChainOfThoughtMessage;
   supportsReasoning?: boolean;
 };
 
 export const MetabotChainOfThought = ({
+  conversationId,
   part,
   supportsReasoning = true,
 }: MetabotChainOfThoughtProps) => {
@@ -39,17 +41,17 @@ export const MetabotChainOfThought = ({
   return (
     <>
       {!part.finished && <MetabotResponseLoader />}
-      <ChainOfThought part={part} />
+      <ChainOfThought conversationId={conversationId} part={part} />
     </>
   );
 };
 
 const ChainOfThought = ({
+  conversationId,
   part,
 }: Omit<MetabotChainOfThoughtProps, "supportsReasoning">) => {
   const isStreaming = !part.finished;
   const { open, toggle } = useAutoCollapseOnSettle(isStreaming);
-  const now = useNow(isStreaming);
   const preview = useMeteredLabel(latestPreviewLabel(part.steps), !open);
 
   const renderableItems = buildDisplayItems(part.steps);
@@ -57,11 +59,6 @@ const ChainOfThought = ({
   if (!isStreaming && renderableItems.length === 0) {
     return null;
   }
-
-  const durationMs =
-    part.startedAtMs != null && part.endedAtMs != null
-      ? part.endedAtMs - part.startedAtMs
-      : undefined;
 
   const thinkingOnly = !part.steps.some(
     (step) => isToolStep(step) && isRenderableStep(step),
@@ -73,20 +70,7 @@ const ChainOfThought = ({
   );
   const isActive = (index: number) => isStreaming && index === activeIndex;
 
-  const headerContent = isStreaming
-    ? preview
-    : settledHeader(durationMs, thinkingOnly);
-
-  const stepReasoningLabel = (index: number): string => {
-    const start = part.steps[index].startedAtMs;
-    const end =
-      part.steps[index + 1]?.startedAtMs ??
-      part.endedAtMs ??
-      (isStreaming ? now : undefined);
-    return reasoningLabel(
-      start != null && end != null ? end - start : undefined,
-    );
-  };
+  const headerContent = isStreaming ? preview : settledHeader(thinkingOnly);
 
   const soleReasoning = isStreaming ? null : soleReasoningStep(renderableItems);
 
@@ -146,9 +130,11 @@ const ChainOfThought = ({
                   return (
                     <div key={`reasoning-${index}`} className={S.step}>
                       <ReasoningStep
+                        conversationId={conversationId}
                         text={step.text}
-                        label={active ? t`Thinking` : stepReasoningLabel(index)}
+                        label={active ? t`Thinking` : settledReasoningLabel()}
                         active={active}
+                        shown={open}
                       />
                     </div>
                   );

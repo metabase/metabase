@@ -2,22 +2,30 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.activity-feed.core :as activity-feed]
    [metabase.activity-feed.models.recent-views :as recent-views]
    [metabase.collections.test-utils :as collections.tu]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.search :as tools.search]
    [metabase.metabot.tools.search :as metabot.search]
    [metabase.permissions.core :as perms]
+   [metabase.queries.models.card :as card]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.users.models.user :as user]
    [metabase.util.json :as json]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (def ^:private add-collection-paths
   #'tools.search/add-collection-paths)
@@ -184,10 +192,10 @@
             natural unscoped call (e.g. created_by: \"me\" with no type) still returns results."
     (testing "created_by with no type: narrows to creator-indexing types and discloses it, does not throw"
       (let [{:keys [types disclosures]} (validate-filters! {:created_by "me"})]
-        (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question"] types))
+        (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question" "segment"] types))
         (is (= 1 (count disclosures)))
         (is (re-find #"\"created_by\" narrowed the search to" (first disclosures)))
-        (is (re-find #"\"collection\", \"database\", \"segment\", \"table\" don't index a creator"
+        (is (re-find #"\"collection\", \"database\", \"table\" don't index a creator"
                      (first disclosures)))))
     (testing "collection_id with no type: narrows to collection-dwelling types and discloses it, does not throw"
       ;; Features pinned: without :library the table exclusion is disclosed too, so the count
@@ -208,7 +216,9 @@
         (is (re-find #"\"archived: true\" narrowed the search to" (first disclosures)))))
     (testing "created_by with a type set that is entirely creator-supporting is unaffected — no narrowing"
       (is (= {:types nil :disclosures []}
-             (validate-filters! {:created_by "me" :type ["question" "dashboard"]}))))
+             (validate-filters! {:created_by "me" :type ["question" "dashboard"]})))
+      (is (= {:types nil :disclosures []}
+             (validate-filters! {:created_by "me" :type ["segment"]}))))
     (testing "naming an incompatible type explicitly is still a teaching error, not a silent narrow"
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"created_by only applies to types that index a creator"
                             (validate-filters! {:created_by "me" :type ["database"]})))
@@ -254,16 +264,15 @@
             minus only its own exclusions, so a later disclosure advertised types an earlier filter
             had already removed — telling the model the search covered ground it did not."
     (let [{:keys [types disclosures]} (validate-filters! {:created_by "me" :archived true})
-          final-types "\"action\", \"dashboard\", \"document\", \"measure\", \"metric\", \"model\", \"question\""]
-      (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question"] types)
+          final-types "\"action\", \"dashboard\", \"document\", \"measure\", \"metric\", \"model\", \"question\", \"segment\""]
+      (is (= ["action" "dashboard" "document" "measure" "metric" "model" "question" "segment"] types)
           "sanity: both filters narrow, so this exercises the multi-narrowing path")
       (is (= 2 (count disclosures)))
       (testing "every disclosure names exactly the final set, not its own private subtraction"
         (doseq [d disclosures]
           (is (= final-types (second (re-find #"narrowed the search to (.+?) —" d))) d)))
       (testing "each disclosure still explains why its own filter excluded what it did"
-        (is (some #(re-find (re-pattern (str "\"collection\", \"database\", \"segment\", \"table\" "
-                                             "don't index a creator"))
+        (is (some #(re-find (re-pattern "\"collection\", \"database\", \"table\" don't index a creator")
                             %)
                   disclosures))
         (is (some #(re-find #"\"database\", \"table\" have no archived state" %)
@@ -280,7 +289,7 @@
                 "are paged separately. List them in their own call, and search \"question\" in another.")
            (thrown-message #(validate-filters! {:type ["question" "snippet"]}))))
     (is (= (str "created_by only applies to types that index a creator: \"action\", \"dashboard\", \"document\", "
-                "\"measure\", \"metric\", \"model\", \"question\". Remove \"database\" from type or drop created_by.")
+                "\"measure\", \"metric\", \"model\", \"question\", \"segment\". Remove \"database\" from type or drop created_by.")
            (thrown-message #(validate-filters! {:created_by "me" :type ["database"]}))))
     (is (= (str "collection_id cannot filter \"database\", \"segment\" — these types don't live in collections. "
                 "Remove them from type or drop collection_id.")
@@ -294,7 +303,7 @@
            (thrown-message #(validate-filters! {:recent true :type ["measure"]})))))
   (testing "GHY-4544: a disclosure quotes its filter label and type lists, and states its reason as prose"
     (is (= [(str "\"created_by\" narrowed the search to \"action\", \"dashboard\", \"document\", \"measure\", "
-                 "\"metric\", \"model\", \"question\" — \"collection\", \"database\", \"segment\", \"table\" "
+                 "\"metric\", \"model\", \"question\", \"segment\" — \"collection\", \"database\", \"table\" "
                  "don't index a creator.")]
            (:disclosures (validate-filters! {:created_by "me"}))))))
 
@@ -482,37 +491,73 @@
             type: [\"table\"] finds a table whose data_source is metabase-transform"
     (binding [search.ingestion/*force-sync* true]
       (search.tu/with-appdb-search-if-available-otherwise-legacy
-        (mt/with-temp [:model/Table {table-id :id} {:db_id       (mt/id)
-                                                    :name        "McpTransformOutputTable"
-                                                    :active      true
-                                                    :data_source :metabase-transform}]
-          (mt/with-current-user (mt/user->id :crowberto)
-            (let [content (tools.search/search-tool {:term_queries ["McpTransformOutputTable"] :type ["table"]}
-                                                    {:token-scopes #{"agent:content:read"}})
-                  rows    (-> content :content first :text v2.tu/strip-data-boundary json/decode+kw :data)]
-              (is (not (:isError content)))
-              (is (some #(and (= "table" (:type %)) (= table-id (:id %))) rows)
-                  (str "the table is in the results: " (pr-str rows))))))))))
+        (mt/with-model-cleanup [:model/Table]
+          (let [[{table-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:db_id       (mt/id)
+                                                                                                                                      :name        "McpTransformOutputTable"
+                                                                                                                                      :active      true
+                                                                                                                                      :data_source :metabase-transform})])]
+            (mt/with-current-user (mt/user->id :crowberto)
+              (let [content (tools.search/search-tool {:term_queries ["McpTransformOutputTable"] :type ["table"]}
+                                                      {:token-scopes #{"agent:content:read"}})
+                    rows    (-> content :content first :text v2.tu/strip-data-boundary json/decode+kw :data)]
+                (is (not (:isError content)))
+                (is (some #(and (= "table" (:type %)) (= table-id (:id %))) rows)
+                    (str "the table is in the results: " (pr-str rows)))))))))))
 
 (deftest library-table-ranks-first-test
   (testing "search ranks a table in the Library above a final-layer table outside it"
     (search.tu/with-appdb-search-if-available-without-fallback
       (collections.tu/with-library [{data :data}]
         ;; The final layer puts the outside table first unless the Library boost applies.
-        (mt/with-temp [:model/Table {outside-id :id} {:db_id      (mt/id)
-                                                      :name       "mcpboost outside"
-                                                      :active     true
-                                                      :data_layer :final}
-                       :model/Table {inside-id :id}  {:db_id         (mt/id)
-                                                      :name          "mcpboost inside"
-                                                      :active        true
-                                                      :is_published  true
-                                                      :collection_id (:id data)}]
-          (mt/with-current-user (mt/user->id :crowberto)
-            (let [content (tools.search/search-tool {:term_queries ["mcpboost"] :type ["table"]}
-                                                    {:token-scopes #{"agent:content:read"}})]
-              (is (= [inside-id outside-id]
-                     (->> content :content first :text v2.tu/strip-data-boundary json/decode+kw :data (map :id)))))))))))
+        (mt/with-model-cleanup [:model/Table]
+          (let [[{outside-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:db_id      (mt/id)
+                                                                                                                                        :name       "mcpboost outside"
+                                                                                                                                        :active     true
+                                                                                                                                        :data_layer :final})])
+                [{inside-id :id}] (table/create-tables! [(merge (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at) {:db_id         (mt/id)
+                                                                                                                                       :name          "mcpboost inside"
+                                                                                                                                       :active        true})])]
+            (table-user-settings/create-table-user-settings! [{:table_id inside-id :is_published true :collection_id (:id data)}])
+            (mt/with-current-user (mt/user->id :crowberto)
+              (let [content (tools.search/search-tool {:term_queries ["mcpboost"] :type ["table"]}
+                                                      {:token-scopes #{"agent:content:read"}})]
+                (is (= [inside-id outside-id]
+                       (->> content :content first :text v2.tu/strip-data-boundary json/decode+kw :data (map :id))))))))))))
+
+(deftest metric-source-card-is-a-numeric-id-test
+  (testing "a metric defined on a model names the model by its numeric id, which `fields` can pick"
+    (binding [search.ingestion/*force-sync* true]
+      (search.tu/with-appdb-search-if-available-otherwise-legacy
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp                (mt/metadata-provider)
+                [{model-id :id}]  (card/create-cards! [{:name                   "mcpcardmetric model"
+                                                        :type                   :model
+                                                        :creator_id             (mt/user->id :rasta)
+                                                        :database_id            (mt/id)
+                                                        :display                :table
+                                                        :visualization_settings {}
+                                                        :dataset_query          (lib/query mp (lib.metadata/table mp (mt/id :venues)))}])
+                [{metric-id :id}] (card/create-cards! [{:name                   "mcpcardmetric count"
+                                                        :type                   :metric
+                                                        :creator_id             (mt/user->id :rasta)
+                                                        :database_id            (mt/id)
+                                                        :display                :table
+                                                        :visualization_settings {}
+                                                        :dataset_query          (-> (lib/query mp (lib.metadata/card mp model-id))
+                                                                                    (lib/aggregate (lib/count)))}])]
+            (mt/with-current-user (mt/user->id :crowberto)
+              (let [search (fn [args]
+                             (->> (tools.search/search-tool (merge {:term_queries ["mcpcardmetric"] :type ["metric"]} args)
+                                                            {:token-scopes #{"agent:content:read"}})
+                                  :content first :text v2.tu/strip-data-boundary json/decode+kw :data
+                                  (filter #(= metric-id (:id %)))))]
+                (testing "in the detailed row, without the portable entity id the v2 tools don't accept"
+                  (let [row (first (search {:response_format "detailed"}))]
+                    (is (=? {:source_card_id model-id, :source_card_name "mcpcardmetric model"} row))
+                    (is (not (contains? row :source_card_portable_entity_id)))))
+                (testing "and as a picked field"
+                  (is (= [{:id metric-id, :source_card_id model-id}]
+                         (search {:fields ["id" "source_card_id"]}))))))))))))
 
 (deftest collection-row-path-omits-unreadable-ancestors-test
   (testing "GHY-4137: a collection row builds its path from its own :location — that path must
@@ -551,8 +596,8 @@
                    :model/Dashboard {dash-id :id} {:name "Recent Dashboard"}]
       (mt/with-current-user (mt/user->id :crowberto)
         (mt/with-model-cleanup [:model/RecentViews]
-          (activity-feed/update-users-recent-views! (mt/user->id :crowberto) :model/Card card-id :view)
-          (activity-feed/update-users-recent-views! (mt/user->id :crowberto) :model/Dashboard dash-id :view)
+          (recent-views/update-users-recent-views! (mt/user->id :crowberto) :model/Card card-id :view)
+          (recent-views/update-users-recent-views! (mt/user->id :crowberto) :model/Dashboard dash-id :view)
           (let [{:keys [rows]} (recents-page {} :concise 50 0)
                 ids            (set (map :id rows))]
             (is (contains? ids card-id) "the card is listed with no type filter")
@@ -567,10 +612,10 @@
             for the analogous reason (the ranking-limit cap); the recents branch must match."
     ;; A fresh temp user, so no other test sharing the app db can have viewed anything as this user —
     ;; recents are per-user, so an isolated user makes the count deterministic under parallel CI.
-    (mt/with-temp [:model/User {uid :id} {}]
-      (mt/with-model-cleanup [:model/Card :model/RecentViews]
-        ;; One more card than the per-model cap, so the cap binds regardless of anything else.
-        (let [card-ids (mapv (fn [i]
+    (mt/with-temporary-setting-values [synchronous-batch-updates true]
+      (mt/with-model-cleanup [:model/Card :model/RecentViews :model/User]
+        (let [[{uid :id}] (user/create-users! [{:email (mt/random-email)}])
+              card-ids (mapv (fn [i]
                                (t2/insert-returning-pk!
                                 :model/Card {:name         (str "recents-floor-" i)
                                              :database_id  (mt/id)
@@ -583,7 +628,7 @@
               cap       @#'recent-views/*recent-views-stored-per-user-per-model*]
           (mt/with-current-user uid
             (doseq [id card-ids]
-              (activity-feed/update-users-recent-views! uid :model/Card id :view))
+              (recent-views/update-users-recent-views! uid :model/Card id :view))
             (testing "recents-page: total is capped at the per-model retention limit even though 21 were viewed"
               (is (= cap (:total (recents-page {} :concise 10 0)))
                   "total equals the retention cap, not the 21 actually viewed"))
@@ -602,9 +647,10 @@
             line the response reads \"total\":20,\"returned\":20 as an exact, exhausted count, when
             the user may have viewed far more than 20 and can never page past the cap. A prior fix
             covered this only at limit: 10, where the arithmetic truncation still fires normally."
-    (mt/with-temp [:model/User {uid :id} {}]
-      (mt/with-model-cleanup [:model/Card :model/RecentViews]
-        (let [card-ids (mapv (fn [i]
+    (mt/with-temporary-setting-values [synchronous-batch-updates true]
+      (mt/with-model-cleanup [:model/Card :model/RecentViews :model/User]
+        (let [[{uid :id}] (user/create-users! [{:email (mt/random-email)}])
+              card-ids (mapv (fn [i]
                                (t2/insert-returning-pk!
                                 :model/Card {:name         (str "recents-floor-default-" i)
                                              :database_id  (mt/id)
@@ -617,7 +663,7 @@
               cap       @#'recent-views/*recent-views-stored-per-user-per-model*]
           (mt/with-current-user uid
             (doseq [id card-ids]
-              (activity-feed/update-users-recent-views! uid :model/Card id :view))
+              (recent-views/update-users-recent-views! uid :model/Card id :view))
             ;; No :limit passed — exercises the tool's own default (20), matching the cap exactly.
             (let [content (tools.search/search-tool {:recent true} {:token-scopes #{"agent:content:read"}})
                   text    (-> content :content first :text v2.tu/strip-data-boundary)]
@@ -652,7 +698,7 @@
                                                     {:token-scopes #{"agent:content:read"}})
                   text    (-> content :content first :text v2.tu/strip-data-boundary)]
               (is (not (:isError content)) "the call must not 400")
-              (is (= #{"action" "dashboard" "document" "measure" "metric" "model" "question"}
+              (is (= #{"action" "dashboard" "document" "measure" "metric" "model" "question" "segment"}
                      (set @captured-entity-types))
                   "the engine only received the creator-indexing types")
               (is (re-find #"\"name\":\"My I5 Card\"" text))

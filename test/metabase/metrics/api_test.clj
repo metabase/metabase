@@ -2,9 +2,10 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.api-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -24,12 +25,12 @@
                                             :database_id sample-db-id))]
     (if (seq metric-ids)
       (try
-        (t2/query {:update :report_card
+        (t2/query {:update (t2/table-name :model/Card)
                    :set    {:archived true}
                    :where  [:in :id metric-ids]})
         (thunk)
         (finally
-          (t2/query {:update :report_card
+          (t2/query {:update (t2/table-name :model/Card)
                      :set    {:archived false}
                      :where  [:in :id metric-ids]})))
       (thunk))))
@@ -113,16 +114,17 @@
 
 (deftest list-metric-hydrates-collection-test
   (testing "GET /api/metric hydrates collection information"
-    (mt/with-temp [:model/Collection collection {:name "Test Collection"}
-                   :model/Card       _metric    {:name          "Metric in Collection"
-                                                 :type          :metric
-                                                 :collection_id (:id collection)
-                                                 :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (let [response        (mt/user-http-request :rasta :get 200 "metric")
-            returned-metric (first (:data response))]
-        (is (= (:id collection) (:collection_id returned-metric)))
-        (is (= (:id collection) (get-in returned-metric [:collection :id])))
-        (is (= "Test Collection" (get-in returned-metric [:collection :name])))))))
+    (mt/with-model-cleanup [:model/Collection]
+      (let [collection (first (collection/create-collections! [{:location "/" :name "Test Collection"}]))]
+        (mt/with-temp [:model/Card _metric {:name          "Metric in Collection"
+                                            :type          :metric
+                                            :collection_id (:id collection)
+                                            :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+          (let [response        (mt/user-http-request :rasta :get 200 "metric")
+                returned-metric (first (:data response))]
+            (is (= (:id collection) (:collection_id returned-metric)))
+            (is (= (:id collection) (get-in returned-metric [:collection :id])))
+            (is (= "Test Collection" (get-in returned-metric [:collection :name])))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                            GET /api/metric/:id                                                 |
@@ -218,7 +220,7 @@
                                     %)
                                  dimension_mappings)]
         (is (some? orphan-mapping))
-        (t2/update! :model/Card (:id metric) {:dimension_mappings mappings})
+        (t2/update! :model/Card :id (:id metric) {:dimension_mappings mappings})
         (let [response             (mt/user-http-request :rasta :get 200 (str "metric/" (:id metric)))
               response-ids         (into #{} (map :id) (:dimensions response))
               response-mapping-ids (into #{} (map :dimension_id) (:dimension_mappings response))]
@@ -323,7 +325,6 @@
           mbql5-definition (-> (lib/query mp table-metadata)
                                (lib/aggregate (lib/count)))]
       (mt/with-temp [:model/Measure measure {:name       "Test Measure"
-                                             :table_id   (mt/id :venues)
                                              :definition mbql5-definition}]
         (mt/with-full-data-perms-for-all-users!
           (let [response (mt/user-http-request :rasta :post 202 "metric/dataset"
@@ -492,3 +493,31 @@
               (is (= (inc before) (count rows))
                   "exactly one new QueryExecution row")
               (is (= :metric (:context (first rows)))))))))))
+
+(deftest get-metric-keeps-updated-at-test
+  (testing "GET /api/metric/:id seeds the dimensions of a metric without changing its updated_at"
+    (let [mp (mt/metadata-provider)
+          q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                 (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
+        (let [before (t2/select-one :model/Card :id metric-id)]
+          (is (nil? (:dimensions before)))
+          (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
+          (let [after (t2/select-one :model/Card :id metric-id)]
+            (is (seq (:dimensions after)))
+            (is (= (:updated_at before) (:updated_at after)))))))))
+
+(deftest remove-metric-dimension-changes-updated-at-test
+  (testing "POST /api/metric/:id/dimension/remove changes updated_at of metric"
+    (let [mp (mt/metadata-provider)
+          q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                 (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
+        (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
+        (t2/update! :model/Card :id metric-id {:updated_at #t "2000-01-01T00:00:00Z"})
+        (let [before (t2/select-one :model/Card :id metric-id)]
+          (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
+                                {:dimension_ids [(:id (first (:dimensions before)))]})
+          (let [after (t2/select-one :model/Card :id metric-id)]
+            (is (< (count (:dimensions after)) (count (:dimensions before))))
+            (is (not= (:updated_at before) (:updated_at after)))))))))

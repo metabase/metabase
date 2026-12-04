@@ -1,3 +1,4 @@
+import type { CollectionItemModel } from "./collection";
 import type { ScheduleSettings } from "./settings";
 import type { SchemaName, Table } from "./table";
 
@@ -10,10 +11,12 @@ export type InitialSyncStatus = LongTaskStatus;
 export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
+  "database-enable-workspaces"?: boolean;
 };
 
 export type DatabaseFeature =
   | "actions"
+  | "actions/bulk"
   | "actions/data-editing"
   | "basic-aggregations"
   | "binning"
@@ -59,14 +62,15 @@ export type DatabaseFeature =
   | "transforms/python"
   | "transforms/table";
 
+export type DatabaseNativePermissions = "write" | "none";
+
 export interface Database extends DatabaseData {
   id: DatabaseId;
-  is_saved_questions: boolean;
   features?: DatabaseFeature[];
   creator_id?: number;
   timezone?: string;
   default_schema?: string | null;
-  native_permissions: "write" | "none";
+  native_permissions: DatabaseNativePermissions;
   transforms_permissions?: "write" | "none";
   initial_sync_status: InitialSyncStatus;
   initial_sync_error?: string | null;
@@ -84,6 +88,8 @@ export interface Database extends DatabaseData {
   is_stub?: boolean;
   router_database_id?: number | null;
   router_user_attribute?: string | null;
+  /** Whether an admin has granted anonymous traffic permission to query this router database. */
+  router_anonymous_access_granted?: boolean | null;
 
   // Only appears in  GET /api/database/:id
   "can-manage"?: boolean;
@@ -104,7 +110,6 @@ export interface DatabaseData {
   // [[metabase.models.interface/to-json]] for `:model/Database`:
   details?: Record<string, unknown>;
   write_data_details?: Record<string, unknown> | null;
-  admin_details?: Record<string, unknown> | null;
   schedules: DatabaseSchedules;
   auto_run_queries: boolean | null;
   refingerprint: boolean | null;
@@ -126,6 +131,32 @@ export interface DatabaseUsageInfo {
   metric: number;
   segment: number;
   transform: number;
+}
+
+/** One of the two anonymous surfaces: a public link, or a published guest embed. */
+export type AnonymousSurface = "public-link" | "guest-embed";
+
+export type AnonymouslyReachableModel = Extract<
+  CollectionItemModel,
+  "card" | "dataset" | "metric" | "dashboard" | "document"
+>;
+
+/**
+ * An anonymously reachable question, dashboard or document that can get data from a
+ * database.
+ */
+export interface AnonymouslyReachableEntity {
+  id: number;
+  model: AnonymouslyReachableModel;
+  name: string;
+  surfaces: AnonymousSurface[];
+  reaches_indirectly: boolean;
+}
+
+/** The server caps `data`; `total` says how many there are in all. */
+export interface DatabaseAnonymousReach {
+  total: number;
+  data: AnonymouslyReachableEntity[];
 }
 
 export interface GetDatabaseRequest {
@@ -161,7 +192,6 @@ export type GetDatabaseHealthResponse =
 
 export type ListDatabasesRequest = {
   include?: "tables" | "schemas";
-  saved?: boolean;
   include_editable_data_model?: boolean;
   exclude_uneditable_details?: boolean;
   include_only_uploadable?: boolean;
@@ -197,11 +227,6 @@ export interface ListDatabaseSchemaTablesRequest {
   include_measures?: boolean;
 }
 
-export interface ListVirtualDatabaseTablesRequest {
-  id: DatabaseId;
-  schema: string;
-}
-
 export interface GetDatabaseMetadataRequest {
   id: DatabaseId;
   include_hidden?: boolean;
@@ -230,7 +255,6 @@ export interface UpdateDatabaseRequest {
   refingerprint?: boolean | null;
   details?: Record<string, unknown>;
   write_data_details?: Record<string, unknown> | null;
-  admin_details?: Record<string, unknown> | null;
   schedules?: DatabaseSchedules;
   description?: string;
   caveats?: string;
@@ -268,12 +292,6 @@ export interface DatabaseIdFieldListQuery {
   include_editable_data_model?: boolean;
 }
 
-export interface SavedQuestionDatabase {
-  id: -1337;
-  name: "Saved Questions";
-  is_saved_questions: true;
-}
-
 export interface CreateDestinationDatabaseRequest {
   router_database_id: DatabaseId;
   destination_database: { name: string; details?: Record<string, unknown> };
@@ -282,4 +300,5 @@ export interface CreateDestinationDatabaseRequest {
 export interface UpdateDatabaseRouterRequest {
   id: DatabaseId;
   user_attribute: string | null;
+  anonymous_access_granted?: boolean;
 }

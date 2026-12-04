@@ -9,7 +9,6 @@
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [honey.sql :as sql]
    [metabase.app-db.connection :as mdb.connection]
@@ -18,7 +17,10 @@
    [metabase.app-db.encryption :as mdb.encryption]
    [metabase.app-db.jdbc-protocols :as mdb.jdbc-protocols]
    [metabase.app-db.liquibase :as liquibase]
+   [metabase.app-db.liquibase.rollback :as rollback]
+   [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.setting :as mdb.setting]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
    [metabase.funnysql.core :as funnysql]
    [metabase.util :as u]
@@ -89,12 +91,15 @@
         ;; Releasing the locks does not depend on the changesets, so we skip this step as it might require locking.
         (when-not (= :release-locks direction)
           (liquibase/consolidate-liquibase-changesets! conn liquibase))
+        ;; The version bookkeeping every other direction reads and writes; `print` must not touch the database.
+        (when-not (#{:print :release-locks} direction)
+          (versions/ensure-version-tracking! conn (.getDatabase liquibase)))
         (log/info "Liquibase is ready.")
         (case direction
           :up            (liquibase/migrate-up-if-needed! liquibase data-source)
           :force         (liquibase/force-migrate-up-if-needed! liquibase data-source)
-          :down          (apply liquibase/rollback-major-version! conn liquibase false args)
-          :down-force    (apply liquibase/rollback-major-version! conn liquibase true args)
+          :down          (apply rollback/rollback-major-version! conn liquibase false args)
+          :down-force    (apply rollback/rollback-major-version! conn liquibase true args)
           :print         (print-migrations-and-quit-if-needed! liquibase data-source)
           :release-locks (liquibase/force-release-locks! liquibase))
         ;; Migrations were successful; commit everything and re-enable auto-commit
@@ -121,9 +126,8 @@
   "Test connection to a `data-source`. Returns truthy on success; throws an exception or returns falsey if unable to
   connect."
   [^javax.sql.DataSource data-source]
-  (let [[first-row] (jdbc/query {:datasource data-source} ["SELECT 1"])
-        [result]    (vals first-row)]
-    (= result 1)))
+  (with-open [conn (.getConnection data-source)]
+    (.isValid conn 0)))
 
 (defn- unpooled-data-source
   "The plain [[javax.sql.DataSource]] a c3p0 pool was built from, or `data-source` unchanged if it isn't a c3p0 pool.
@@ -175,10 +179,10 @@
          (not (pos? (compare ((juxt :major :minor :patch) required-version)
                              [major minor patch]))))))
 
+;; Public for [[metabase.app-db.core/verify-application-db-connection!]], which most callers should use instead.
 (mu/defn verify-db-connection
-  "Test connection to application database with `data-source` and throw an exception if we have any troubles
-  connecting. Public so [[metabase.app-db.core/verify-application-db-connection!]] can call it from outside this
-  namespace; most callers should use that wrapper instead of invoking this directly."
+  "Check the application database connection through `data-source`, and throw if it fails or has an unsupported version.
+  Returns whether the database is MariaDB."
   [db-type     :- :keyword
    data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
   (log/info (u/format-color 'cyan "Verifying %s Database Connection ..." (name db-type)))
@@ -190,10 +194,10 @@
          (catch Throwable e
            (throw (ex-info error-msg {} e)))))
   (with-open [conn (.getConnection ^javax.sql.DataSource data-source)]
-    (let [metadata (.getMetaData conn)
+    (let [metadata   (.getMetaData conn)
           db-version (db-version metadata)
-          db-type (or (when (= "MariaDB" (.getDatabaseProductName metadata)) :mariadb)
-                      db-type)]
+          mariadb?   (= "MariaDB" (.getDatabaseProductName metadata))
+          db-type    (if mariadb? :mariadb db-type)]
       (if (supported-app-db-version? db-type db-version)
         (log/infof "Successfully verified %s %s application database connection. %s"
                    (.getDatabaseProductName metadata) (.getDatabaseProductVersion metadata) (u/emoji "✅"))
@@ -210,33 +214,57 @@
                                                            (:minor required-version)
                                                            (:patch required-version))))
                                             "https://www.metabase.com/docs/latest/installation-and-operation/migrating-from-h2#supported-databases-for-storing-your-metabase-application-data"])
-                        {}))))))
+                        {})))
+      mariadb?)))
 
 (mu/defn- error-if-downgrade-required!
   [data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
   (log/info (u/format-color 'cyan "Checking if a database downgrade is required..."))
   (with-open [conn (.getConnection ^javax.sql.DataSource data-source)]
     (liquibase/with-liquibase [liquibase conn]
-      (let [latest-available (liquibase/latest-available-major-version liquibase)
-            latest-applied   (liquibase/latest-applied-major-version conn (.getDatabase liquibase))]
-        ;; `latest-applied` will be `nil` for fresh installs
-        (when (and latest-applied (< latest-available latest-applied))
-          (let [later-changesets (liquibase/changesets-from-later-version conn (.getDatabase liquibase) latest-available latest-applied)]
-            (log/warn (u/format-color 'red "Database has migrations from v%d but this binary only knows up to v%d:"
-                                      latest-applied latest-available))
-            (doseq [cs later-changesets]
-              (log/warn (u/format-color 'red "  - %s" cs))))
+      (let [database         (.getDatabase liquibase)
+            _                (versions/ensure-version-tracking! conn database)
+            ;; this binary's own major (for dev builds this is the synthetic version, so a dev DB doesn't look
+            ;; 'downgraded' against itself).
+            current-major    (versions/current-recorded-major)
+            ;; The version that ran the deployment the schema is currently at
+            recorded-version (versions/last-deployment-version conn database)
+            recorded-major   (some-> recorded-version versions/version->major)]
+        (cond
+          ;; nothing recorded yet (fresh install), or the DB is at/behind us -> fine
+          (or (nil? recorded-major) (>= current-major recorded-major))
+          nil
+
+          ;; The DB was last migrated by a *development* build: it may carry un-released migrations this binary knows
+          ;; nothing about. Refuse, pointing at the development tooling that can roll those deployments back.
+          (versions/synthetic-dev-major? recorded-major)
           (throw (ex-info
-                  (str (u/format-color 'red (trs "ERROR: Downgrade detected."))
+                  (str (u/format-color 'red (trs "ERROR: Development build detected."))
                        "\n\n"
-                       (trs "Your metabase instance appears to have been downgraded without a corresponding database downgrade.")
+                       (trs "This database was last migrated by a development build ({0}), which this version (v{1}) cannot use." recorded-version current-major)
                        "\n\n"
-                       (trs "You must run `java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar migrate down` from version {0}." latest-applied)
-                       "\n\n"
-                       (trs "Once your database has been downgraded, try running the application again.")
-                       "\n\n"
-                       (trs "See: https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase#rolling-back-an-upgrade-or-to-an-older-version"))
-                  {})))))))
+                       (trs "Roll back its development deployments from a development checkout with `clojure -M:dev:migrate rollback last-deployment` (dev.migrate/rollback!), or rebuild the database."))
+                  {}))
+
+          ;; A genuine downgrade: a newer *released* version migrated this database.
+          :else
+          (do
+            (let [later-changesets (versions/changesets-from-later-version conn database current-major recorded-major)]
+              (log/warn (u/format-color 'red "Database has migrations from v%d but this binary only knows up to v%d:"
+                                        recorded-major current-major))
+              (doseq [cs later-changesets]
+                (log/warn (u/format-color 'red "  - %s" cs))))
+            (throw (ex-info
+                    (str (u/format-color 'red (trs "ERROR: Downgrade detected."))
+                         "\n\n"
+                         (trs "Your metabase instance appears to have been downgraded without a corresponding database downgrade.")
+                         "\n\n"
+                         (trs "You must run `java --add-opens java.base/java.nio=ALL-UNNAMED -jar metabase.jar migrate down` from version {0}." recorded-major)
+                         "\n\n"
+                         (trs "Once your database has been downgraded, try running the application again.")
+                         "\n\n"
+                         (trs "See: https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase#rolling-back-an-upgrade-or-to-an-older-version"))
+                    {}))))))))
 
 (mu/defn- run-schema-migrations!
   "Run through our DB migration process and make sure DB is fully prepared"
@@ -295,18 +323,22 @@
         [:manage-encryption-state?      {:optional true} :boolean]]]
    (u/profile (trs "Database setup")
      (u/with-us-locale
-       (binding [mdb.connection/*application-db*           (mdb.connection/application-db db-type data-source :create-pool? false) ; should already be a pool
-                 config/*disable-setting-cache*            true
-                 custom-migrations/*create-sample-content* create-sample-content?]
-         (verify-db-connection db-type data-source)
-         (error-if-downgrade-required! data-source)
-         (let [db-state (mdb.encryption/encryption-state)]
-           (when manage-encryption-state?
-             (mdb.encryption/check-encryption db-state))
-           (run-schema-migrations! data-source auto-migrate?)
-           (migrate-settings! db-state)
-           (when manage-encryption-state?
-             (mdb.encryption/record-encryption-state! db-state))))))
+       (binding [config/*disable-setting-cache* true
+                 custom-migrations/*create-sample-content* create-sample-content?
+                 mdb.worktree/*scope* {:type :all}]
+         (mdb.connection/with-application-db
+           (mdb.connection/application-db db-type data-source :create-pool? false) ; should already be a pool
+           ;; Migrations ask whether this is MariaDB while Liquibase holds a connection. Answering now spares them a
+           ;; second checkout.
+           (mdb.connection/record-mariadb! (verify-db-connection db-type data-source))
+           (error-if-downgrade-required! data-source)
+           (let [db-state (mdb.encryption/encryption-state)]
+             (when manage-encryption-state?
+               (mdb.encryption/check-encryption db-state))
+             (run-schema-migrations! data-source auto-migrate?)
+             (migrate-settings! db-state)
+             (when manage-encryption-state?
+               (mdb.encryption/record-encryption-state! db-state)))))))
    :done))
 
 (defn release-migration-locks!
@@ -328,7 +360,7 @@
 ;;; Done at namespace load time these days.
 
 ;;; create a custom HoneySQL quoting style called `::application-db` that uses the appropriate quote function based on
-;;; [[*application-db*]]; register this as the default quoting style for Toucan. Then
+;;; the current application DB; register this as the default quoting style for Toucan. Then
 (defn quote-for-application-db
   "Quote SQL identifier string `s` appropriately for the currently bound application database."
   ([s]

@@ -1,7 +1,11 @@
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import { mockSettings } from "__support__/settings";
+import { reinitialize } from "metabase/plugins";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
   AnalysisFindingError,
   AnalysisFindingErrorType,
+  CardType,
   DependencyEntry,
   DependencyGroupType,
   DependencyNode,
@@ -18,6 +22,8 @@ import {
   createMockCollection,
   createMockDashboardDependencyNode,
   createMockDashboardDependencyNodeData,
+  createMockDataAppDependencyNode,
+  createMockDataAppDependencyNodeData,
   createMockDatabase,
   createMockDocumentDependencyNode,
   createMockDocumentDependencyNodeData,
@@ -31,6 +37,7 @@ import {
   createMockTable,
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
+  createMockTokenFeatures,
   createMockTransformDependencyNode,
   createMockUserInfo,
 } from "metabase-types/api/mocks";
@@ -140,6 +147,10 @@ describe("getNodeIcon", () => {
       node: createMockActionDependencyNode(),
       expectedIcon: "bolt",
     },
+    {
+      node: createMockDataAppDependencyNode(),
+      expectedIcon: "app",
+    },
   ])("should get the $node.type node icon", ({ node, expectedIcon }) => {
     expect(getNodeIcon(node)).toBe(expectedIcon);
   });
@@ -227,6 +238,15 @@ describe("getNodeLink", () => {
         url: "/data-studio/actions/1",
       },
     },
+    {
+      node: createMockDataAppDependencyNode({
+        data: createMockDataAppDependencyNodeData({ slug: "bird-sightings" }),
+      }),
+      expectedLink: {
+        label: "View this data app",
+        url: "/apps/bird-sightings",
+      },
+    },
   ])("should get the $node.type node link", ({ node, expectedLink }) => {
     expect(getNodeLink(node)).toEqual(expectedLink);
   });
@@ -236,6 +256,109 @@ describe("getNodeLink", () => {
       data: createMockActionDependencyNodeData({ model_id: 2 }),
     });
     expect(getNodeLink(node)).toBeNull();
+  });
+
+  it.each<DependencyNode>([
+    createMockCardDependencyNode({
+      data: createMockCardDependencyNodeData({
+        collection: createMockCollection({ namespace: "data-apps" }),
+      }),
+    }),
+    createMockActionDependencyNode({
+      data: createMockActionDependencyNodeData({
+        model_id: null,
+        collection: createMockCollection({ namespace: "data-apps" }),
+      }),
+    }),
+  ])("should not link the $type node in a data app's collection", (node) => {
+    expect(getNodeLink(node)).toBeNull();
+  });
+
+  describe("with library", () => {
+    beforeEach(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({ library: true }),
+      });
+      setupEnterpriseOnlyPlugin("library");
+    });
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("should link metric in library to its Data Studio page (metabase#84380)", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          name: "My metric",
+          collection: createMockCollection({ type: "library-metrics" }),
+        }),
+      });
+      expect(getNodeLink(node)).toEqual({
+        label: "View this metric",
+        url: "/data-studio/library/metrics/1",
+      });
+    });
+
+    it("should link metric outside library to its main app page", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          name: "My metric",
+          collection: createMockCollection({ type: null }),
+        }),
+      });
+      expect(getNodeLink(node)?.url).toBe("/metric/1-my-metric");
+    });
+
+    it("should link metric's library collection to Data Studio library", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          dashboard: null,
+          document: null,
+          collection: createMockCollection({
+            id: 7,
+            name: "Metrics",
+            type: "library-metrics",
+            location: "/5/",
+          }),
+        }),
+      });
+      expect(getNodeLocationInfo(node)).toEqual({
+        icon: "collection",
+        links: [
+          {
+            label: "Metrics",
+            url: "/data-studio/library?expandedId=5&expandedId=7",
+          },
+        ],
+      });
+    });
+
+    it("should link question's Library Dashboards collection to main app", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "question",
+          dashboard: null,
+          document: null,
+          collection: createMockCollection({
+            id: 9,
+            name: "Dashboards",
+            type: "library-dashboards",
+            location: "/5/",
+          }),
+        }),
+      });
+      expect(getNodeLocationInfo(node)).toEqual({
+        icon: "collection",
+        links: [{ label: "Dashboards", url: "/collection/9-dashboards" }],
+      });
+    });
   });
 });
 
@@ -357,6 +480,15 @@ describe("getNodeLabel", () => {
       node: createMockSandboxDependencyNode({ data: { table_id: 1 } }),
       expected: "Row and column security rule",
     },
+    {
+      node: createMockDataAppDependencyNode({
+        data: createMockDataAppDependencyNodeData({
+          slug: "bird-sightings",
+          name: "Bird sightings",
+        }),
+      }),
+      expected: "Bird sightings",
+    },
   ])("should get label for $node.type", ({ node, expected }) => {
     expect(getNodeLabel(node)).toBe(expected);
   });
@@ -430,6 +562,19 @@ describe("getParameterIcon", () => {
 });
 
 describe("getNodeLocationInfo", () => {
+  it("should link only database for table without schema", () => {
+    const node = createMockTableDependencyNode({
+      data: createMockTableDependencyNodeData({
+        db_id: 1,
+        schema: "",
+        db: createMockDatabase({ id: 1, name: "Sample Database" }),
+      }),
+    });
+    expect(getNodeLocationInfo(node)?.links).toEqual([
+      { label: "Sample Database", url: expect.any(String) },
+    ]);
+  });
+
   it("should return dashboard location for card in dashboard", () => {
     const node = createMockCardDependencyNode({
       data: createMockCardDependencyNodeData({
@@ -570,6 +715,11 @@ describe("getNodeLocationInfo", () => {
     const node = createMockTransformDependencyNode();
     expect(getNodeLocationInfo(node)).toBeNull();
   });
+
+  it("should return null for data app", () => {
+    const node = createMockDataAppDependencyNode();
+    expect(getNodeLocationInfo(node)).toBeNull();
+  });
 });
 
 describe("getNodeCreatedAt", () => {
@@ -589,6 +739,14 @@ describe("getNodeCreatedAt", () => {
     {
       node: createMockSandboxDependencyNode(),
       expected: null,
+    },
+    {
+      node: createMockDataAppDependencyNode({
+        data: createMockDataAppDependencyNodeData({
+          created_at: "2021-02-03T00:00:00Z",
+        }),
+      }),
+      expected: "2021-02-03T00:00:00Z",
     },
   ])("should get created_at for $node.type", ({ node, expected }) => {
     expect(getNodeCreatedAt(node)).toBe(expected);
@@ -771,6 +929,10 @@ describe("getDependencyGroupType", () => {
       node: createMockActionDependencyNode(),
       expected: "action",
     },
+    {
+      node: createMockDataAppDependencyNode(),
+      expected: "data-app",
+    },
   ])("should get group type for $node.type", ({ node, expected }) => {
     expect(getDependencyGroupType(node)).toBe(expected);
   });
@@ -789,6 +951,10 @@ describe("getDependencyGroupTypeInfo", () => {
     {
       groupType: "action",
       expected: { label: "Data action", color: "text-secondary" },
+    },
+    {
+      groupType: "data-app",
+      expected: { label: "Data app", color: "accent4" },
     },
     {
       groupType: "metric",
@@ -864,6 +1030,13 @@ describe("getDependentGroups", () => {
     const node = createMockCardDependencyNode({ dependents_count: {} });
     expect(getDependentGroups(node)).toEqual([]);
   });
+
+  it("should return the data apps that depend on the node", () => {
+    const node = createMockCardDependencyNode({
+      dependents_count: { "data-app": 2 },
+    });
+    expect(getDependentGroups(node)).toEqual([{ type: "data-app", count: 2 }]);
+  });
 });
 
 describe("getDependencyGroupTitle", () => {
@@ -898,6 +1071,8 @@ describe("getDependentGroupLabel", () => {
     { type: "model", count: 3, expected: "3 models" },
     { type: "dashboard", count: 1, expected: "1 dashboard" },
     { type: "dashboard", count: 2, expected: "2 dashboards" },
+    { type: "data-app", count: 1, expected: "1 data app" },
+    { type: "data-app", count: 2, expected: "2 data apps" },
   ])("should format $count $type", ({ type, count, expected }) => {
     expect(getDependentGroupLabel({ type, count })).toBe(expected);
   });
@@ -1120,4 +1295,17 @@ describe("getNodeDataSourceEntry", () => {
   ])("should return $expected for $description", ({ node, expected }) => {
     expect(getNodeSourceReplacementEntry(node)).toEqual(expected);
   });
+
+  it.each<CardType>(["question", "model"])(
+    "should return null for a %s card in a data app's collection",
+    (type) => {
+      const node = createMockCardDependencyNode({
+        data: createMockCardDependencyNodeData({
+          type,
+          collection: createMockCollection({ namespace: "data-apps" }),
+        }),
+      });
+      expect(getNodeSourceReplacementEntry(node)).toBeNull();
+    },
+  );
 });

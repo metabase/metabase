@@ -1,4 +1,5 @@
-import { type ComponentProps, forwardRef, useMemo } from "react";
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
+import { type ComponentProps, forwardRef } from "react";
 
 import {
   setEditingParameter,
@@ -7,10 +8,10 @@ import {
   setParameterValueToDefault,
 } from "metabase/dashboard/actions";
 import { useDashboardContext } from "metabase/dashboard/context";
+import { useLinkedFilterParameters } from "metabase/dashboard/hooks";
 import { ParametersList } from "metabase/parameters/components/ParametersList";
 import { useDispatch } from "metabase/redux";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
-import { getValuePopulatedParameters } from "metabase-lib/v1/parameters/utils/parameter-values";
 
 export interface DashboardParameterListProps extends Pick<
   ComponentProps<typeof ParametersList>,
@@ -18,6 +19,7 @@ export interface DashboardParameterListProps extends Pick<
   | "widgetsPopoverPosition"
   | "vertical"
   | "hasTestIdProps"
+  | "hiddenParameterIds"
 > {
   className?: string;
   parameters: UiParameter[];
@@ -36,6 +38,7 @@ export const DashboardParameterList = forwardRef<
     widgetsPopoverPosition,
     vertical,
     hasTestIdProps = true,
+    hiddenParameterIds,
   },
   ref,
 ) {
@@ -47,18 +50,8 @@ export const DashboardParameterList = forwardRef<
     isEditing,
     dashboard,
     hideParameters,
-    parameters: dashboardParameters,
-    parameterValues,
   } = useDashboardContext();
-
-  const linkedFilterParameters = useMemo(
-    () =>
-      getValuePopulatedParameters({
-        parameters: dashboardParameters,
-        values: parameterValues,
-      }),
-    [dashboardParameters, parameterValues],
-  );
+  const linkedFilterParameters = useLinkedFilterParameters();
 
   return (
     <ParametersList
@@ -83,6 +76,7 @@ export const DashboardParameterList = forwardRef<
       widgetsPopoverPosition={widgetsPopoverPosition}
       vertical={vertical}
       hasTestIdProps={hasTestIdProps}
+      hiddenParameterIds={hiddenParameterIds}
     />
   );
 });

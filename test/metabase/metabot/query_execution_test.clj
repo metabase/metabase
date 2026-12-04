@@ -33,6 +33,59 @@
       (is (=? {:returned 2 :truncated? true :rows #(= 2 (count %))}
               (query-execution/execute-page! (venues-query 3) 2 :agent))))))
 
+(deftest execute-page-info-option-test
+  (let [info    (atom nil)
+        run!    (fn [options]
+                  (mt/with-dynamic-fn-redefs [qp/process-query (fn [query]
+                                                                 (reset! info (:info query))
+                                                                 {:status :completed, :data {:cols [], :rows []}})]
+                    (mt/with-current-user (mt/user->id :rasta)
+                      (query-execution/execute-page! (venues-query 1) 1 :metabot options)))
+                  @info)
+        link    {:metabot-conversation-id "0d3a6f0e-5f0b-4a53-8f2e-2f3c9b0f6f11"
+                 :metabot-message-id      42
+                 :metabot-tool-call-id    "call-7"}
+        its-own {:executed-by (mt/user->id :rasta), :context :metabot}]
+    (testing "the :info option names what the run belongs to"
+      (is (= (merge link its-own)
+             (select-keys (run! {:info link}) (concat (keys link) (keys its-own))))))
+    (testing "the option sets no other key of :info, and none that this namespace sets"
+      (is (= its-own
+             (select-keys (run! {:info {:card-id 1, :context :question, :executed-by (mt/user->id :crowberto)}})
+                          [:card-id :context :executed-by]))))
+    (testing "a query map cannot name its own link"
+      (mt/with-dynamic-fn-redefs [qp/process-query (fn [query]
+                                                     (reset! info (:info query))
+                                                     {:status :completed, :data {:cols [], :rows []}})]
+        (mt/with-current-user (mt/user->id :rasta)
+          (query-execution/execute-page! (assoc (venues-query 1) :info link) 1 :metabot)))
+      (is (= {} (select-keys @info (keys link)))))))
+
+(deftest execute-dashcard-page-info-option-test
+  (testing "a dashboard card's run carries the :info option's link beside the card's own :info"
+    (let [info (atom nil)
+          link {:metabot-conversation-id "0d3a6f0e-5f0b-4a53-8f2e-2f3c9b0f6f11"
+                :metabot-message-id      42
+                :metabot-tool-call-id    "call-7"}
+          mp   (lib-be/application-database-metadata-provider (mt/id))
+          q    (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (mt/with-temp [:model/Card          card      {:dataset_query q}
+                     :model/Dashboard     dashboard {}
+                     :model/DashboardCard dashcard  {:dashboard_id (:id dashboard), :card_id (:id card)}]
+        (mt/with-dynamic-fn-redefs [qp/process-query (fn [query & _]
+                                                       (reset! info (:info query))
+                                                       {:status :completed, :data {:cols [], :rows []}})]
+          (mt/with-current-user (mt/user->id :rasta)
+            (query-execution/execute-dashcard-page! {:dashboard  dashboard
+                                                     :dashcard   dashcard
+                                                     :card       card
+                                                     :parameters []}
+                                                    1 :metabot {:info (assoc link :card-id 1)})))
+        (is (=? (merge link {:card-id      (:id card)
+                             :dashboard-id (:id dashboard)
+                             :context      :metabot})
+                @info))))))
+
 (deftest execute-page-failure-is-an-agent-error-test
   (mt/with-current-user (mt/user->id :rasta)
     (let [captured (atom nil)]
@@ -61,6 +114,21 @@
       (testing "any other failure does not"
         (mt/with-dynamic-fn-redefs [qp/process-query (constantly {:status :failed, :error "Column FOO not found"})]
           (is (=? {:error :query-failed, :permissions-error? false} (failure))))))))
+
+(deftest caller-facing-failure-test
+  (testing "a failure of the query or its database is the caller's to see, and a failure inside Metabase is not"
+    (doseq [[expected failure] [[true  {:error_type :invalid-query}]
+                                [true  {:error_type :missing-required-permissions}]
+                                [true  {:error_type :connection-pool-checkout-timeout}]
+                                [true  {:error_type :db}]
+                                [true  {:error_type :timed-out}]
+                                [true  {:ex-data {:status-code 404}}]
+                                [false {:error_type :qp}]
+                                [false {:error_type :driver}]
+                                [false {:ex-data {:status-code 500}}]
+                                [false {}]]]
+      (is (= expected (query-execution/caller-facing-failure? (assoc failure :status :failed :error "Failed")))
+          (pr-str failure)))))
 
 (defn- received
   "The value `chan` delivers within 5 seconds, or nil."

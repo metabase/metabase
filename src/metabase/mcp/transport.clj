@@ -7,7 +7,6 @@
   (:require
    [clojure.core.async :as a]
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [compojure.response :as compojure.response]
    [metabase.ai-tracing.core :as ait]
    [metabase.api.common :as api]
@@ -25,6 +24,7 @@
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.util.performance :as perf]
    [throttle.core :as throttle])
   (:import
    (java.io BufferedWriter OutputStreamWriter Writer)
@@ -78,6 +78,23 @@
   before an admin turned MCP off."
   (message/msg [(str "MCP access is not enabled for your account. "
                      "Ask an administrator to enable it under Admin > AI > Usage controls > MCP tools access.")]))
+
+(def ^:private standard-input-schema-client-names
+  "Words in a lowercased `clientInfo.name` that mark a client known to read the standard MCP input schemas."
+  ;; VS Code's Copilot is left out: it coerces a `null` argument to `false`, `0` or `""` before sending the call, while
+  ;; the strict schemas type that argument with `null`, which it leaves alone.
+  #{"claude" "codex" "cursor" "zed"})
+
+(defn- standard-input-schema-client?
+  "True when `client-name`, from the `initialize` handshake, names a client known to read the standard input schemas.
+  Every other client gets the OpenAI strict ones."
+  [client-name]
+  ;; Copilot Studio initializes as "mcs" and asks the user for every required argument it can't fill.
+  (boolean (when (string? client-name)
+             (let [client-name (u/lower-case-en client-name)]
+               (or (= "mcs" client-name)
+                   ;; whole words only, so `zed` doesn't match inside "standardized"
+                   (some standard-input-schema-client-names (str/split client-name #"[^a-z0-9]+")))))))
 
 (defn- mcp-app-ui-capability?
   "Return true if initialize params advertise support for MCP Apps HTML resources."
@@ -346,7 +363,7 @@
 (defn- handle-post
   "Handle a POST request containing one or more JSON-RPC messages."
   [{:keys [dispatch-method-fn capabilities instructions endpoint-paths default-path]} user-id request]
-  (let [body            (walk/keywordize-keys (:body request))
+  (let [body            (perf/keywordize-keys (:body request))
         session-id      (get-in request [:headers "mcp-session-id"])
         eval-session-id (eval-session-override request)
         batch?          (sequential? body)
@@ -379,11 +396,14 @@
       ;; Initialize: create session and return response with session header
       (and (not batch?) (valid-message? body) (= "initialize" (:method body)))
       (let [params           (:params body)
+            client-name      (get-in params [:clientInfo :name])
             ;; A client the admin switched off would only get a broken card: its iframe is blocked by CORS.
             supports-mcp-ui? (and (mcp-app-ui-capability? params)
-                                  (mcp/inline-ui-enabled-for-client? (get-in params [:clientInfo :name])))
-            session-id       (mcp.session/create! user-id {:supports-mcp-ui?
-                                                           supports-mcp-ui?})
+                                  (mcp/inline-ui-enabled-for-client? client-name))
+            session-id       (mcp.session/create!
+                              user-id
+                              {:supports-mcp-ui?        supports-mcp-ui?
+                               :standard-input-schemas? (standard-input-schema-client? client-name)})
             init-response (handle-initialize (:id body) params capabilities instructions)]
         ;; Record the session row (EE-only, best-effort). Identity + PII are captured once
         ;; here, from the on-thread request, and never overwritten.
@@ -715,8 +735,11 @@
      `:endpoint-paths`.
    - `:default-ask-scopes` — optional scopes emitted as the `scope` parameter of the 401
      `WWW-Authenticate` challenge, i.e. what a client that has not been told otherwise asks for.
-     Omit to let clients ask for everything the resource metadata advertises."
-  [{:keys [tools-hash-fn endpoint-paths default-path default-ask-scopes] :as opts}]
+     Omit to let clients ask for everything the resource metadata advertises.
+   - `:accepted-scopes` — the set of scope strings that mark an OAuth token as issued for this surface. An
+     OAuth-authenticated request whose token holds none of them gets the 401 `invalid_token` challenge.
+     Other auth methods are not checked."
+  [{:keys [tools-hash-fn endpoint-paths default-path default-ask-scopes accepted-scopes] :as opts}]
   (open-api/handler-with-open-api-spec
    (fn [request respond raise]
      (let [origin-error    (validate-origin request)
@@ -758,16 +781,15 @@
            (some? origin-error)
            (respond origin-error)
 
-           ;; The session middleware never authenticates an OAuth token without scopes. Should one arrive, refuse it
-           ;; as an invalid token.
-           (and (:authenticated-via-oauth? request) (empty? token-scopes))
+           ;; An OAuth token holding none of this surface's scopes was not issued for this server, e.g. a REST token,
+           ;; so the MCP auth spec requires `invalid_token`. A token without scopes falls here too.
+           (and (:authenticated-via-oauth? request) (not-any? accepted-scopes token-scopes))
            (respond @invalid-token)
 
            ;; MCP authenticates only with an OAuth bearer token. The session middleware already ignores sessions and
            ;; API keys on the MCP paths; this check keeps a request with a current user but no OAuth marker from
-           ;; dispatching should one arrive anyway. It gets the 401 discovery challenge below. An `mb:full` token
-           ;; carries the unrestricted sentinel next to its other granted scopes; the sentinel is not an MCP scope, so
-           ;; only those strings reach MCP.
+           ;; dispatching should one arrive anyway. It gets the 401 discovery challenge below. A token that reaches
+           ;; here holds an MCP scope, so the session middleware kept only MCP scopes; the filter keeps only strings.
            (and current-user-id (:authenticated-via-oauth? request))
            (dispatch current-user-id (into #{} (filter string?) token-scopes))
 

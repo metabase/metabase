@@ -8,12 +8,12 @@
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.jdbc.query :as t2.jdbc.query]))
 
 (defn run-with-dependencies-setup!
   "Run `thunk` with the metadata provider of the test database, as Rasta and with the dependencies feature, each write
@@ -31,14 +31,14 @@
   process. Use this in tests after writes and before asserting on dependency data."
   []
   (mt/with-premium-features #{:dependencies}
-    (while (#'task.dependency/update-dependencies!))))
+    (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
   "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one
   took anything."
   []
   (loop [runs 1]
-    (let [took? (some? (#'task.analysis-finding/run-batch!))]
+    (let [took? (some? (#'task.analysis-finding/run-batch! {}))]
       (if (and took? (< runs 20))
         (recur (inc runs))
         took?))))
@@ -117,6 +117,25 @@
   (mt/with-dynamic-fn-redefs [mdb/do-after-commit (fn [f] (f))]
     (thunk)))
 
+(defn app-db-statements
+  "The SQL statements that `thunk` sends to the app DB, in order."
+  [thunk]
+  (let [sqls      (atom [])
+        run-query (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
+    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model [sql :as sql-args] opts]
+                                                                  (swap! sqls conj sql)
+                                                                  (run-query rf init conn model sql-args opts))]
+      (thunk))
+    @sqls))
+
+(defn data-app-bundle-reads
+  "The SQL statements that `thunk` sends to the app DB and that read the `bundle` column of `data_app`: a `SELECT *`,
+  or a select that names the column."
+  [thunk]
+  ;; app DB quoting differs: "..." on Postgres and H2, `...` on MySQL
+  (filterv #(re-find #"(?i)^SELECT\s+(?:(?:[\"`]?data_app[\"`]?\.)?\*|.*\bbundle\b.*)\s+FROM\s+[\"`]?data_app[\"`]?(?:\s|$)" %)
+           (app-db-statements thunk)))
+
 (defn mock-card [metadata-provider {:keys [id query details]}]
   (merge {:lib/type        :metadata/card
           :id              id
@@ -126,7 +145,7 @@
                               :type     :native
                               :native   {:query         query
                                          :template-tags (lib/extract-template-tags metadata-provider query)}}
-                             (lib.convert/->legacy-MBQL query))
+                             query)
           :name            (str (gensym))
           :result-metadata (when (not (string? query))
                              (->> (lib/returned-columns query)

@@ -3,7 +3,8 @@
   that all authentication providers must implement.
 
   The provider system uses three multimethods:
-  - validate: Validate credentials before database insert/update (throws on error)
+  - validate: Validate credentials before database insert/update (throws on error), in
+    [[metabase.auth-identity.validation]]
   - authenticate: Core authentication logic (returns success/failure/redirect)
   - login!: Complete login orchestration (calls authenticate, creates session)
 
@@ -41,7 +42,7 @@
        :auth-identity {...}})
 
     ;; Optional: Implement validation
-    (methodical/defmethod provider/validate :provider/my-provider
+    (methodical/defmethod validation/validate :provider/my-provider
       [_provider auth-identity-data]
       (when-not (valid? auth-identity-data)
         (throw (ex-info \"Invalid credentials\" {:error :invalid}))))
@@ -56,12 +57,16 @@
    [java-time.api :as t]
    [metabase.auth-identity.db :as auth-identity.db]
    [metabase.auth-identity.hierarchy :as auth-identity.hierarchy]
+   [metabase.auth-identity.models.auth-identity :as auth-identity]
    [metabase.auth-identity.schema :as auth-identity.schema]
    [metabase.auth-identity.session :as auth-session]
+   [metabase.channel.email.messages :as messages]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.request.schema :as request.schema]
+   [metabase.settings.core :as setting]
+   [metabase.users.models.user :as user]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
@@ -84,43 +89,6 @@
 (def ^:private disabled-account-message (deferred-tru "Your account is disabled. Please contact your administrator."))
 (def ^:private disabled-account-snippet (deferred-tru "Your account is disabled."))
 (def ^:private personal-only-message (deferred-tru "This login is only for personal accounts."))
-
-;;; -------------------------------------------------- Multimethod: validate --------------------------------------------------
-
-(methodical/defmulti validate
-  "Validate credentials and settings for a provider before insert/update into AuthIdentity.
-   Throws an exception with error details if invalid. This ensures transaction rollback on validation failure.
-   Returns nil if valid.
-
-   This method is called from define-before-insert and define-before-update hooks in the AuthIdentity model.
-
-   Args:
-     provider: Provider keyword (e.g., ::provider/password)
-     auth-identity-data: Map containing :credentials, :metadata, etc.
-
-   Returns:
-     nil if valid
-
-   Throws:
-     ExceptionInfo if validation fails
-
-   Examples:
-     ;; Password provider validates credentials structure
-     (validate ::provider/password {:credentials {:password_hash \"...\" :password_salt \"...\"}})
-     => nil
-
-     ;; Throws if invalid
-     (validate ::provider/password {:credentials {:password_hash nil}})
-     => throws ExceptionInfo"
-  {:arglists '([provider auth-identity-data])}
-  (fn [provider _auth-identity-data]
-    provider)
-  :hierarchy #'auth-identity.hierarchy/hierarchy)
-
-(methodical/defmethod validate ::provider
-  [_provider _auth-identity-data]
-  ;; Default: no validation (SSO providers typically don't need credential validation)
-  nil)
 
 ;;; -------------------------------------------------- Multimethod: authenticate --------------------------------------------------
 
@@ -293,6 +261,7 @@
    [:authenticated-user {:optional true} [:maybe (ms/InstanceOfClass clojure.lang.IDeref)]]
    [:claims {:optional true} [:maybe ms/JWTClaims]]
    [:code {:optional true} [:maybe :string]]
+   [:created-new-user? {:optional true} [:maybe :boolean]]
    [:device-info {:optional true} [:maybe DeviceInfo]]
    [:email {:optional true} [:maybe :string]]
    [:error {:optional true} [:maybe :keyword]]
@@ -418,7 +387,17 @@
   [:user-id :user_id :user :user-data :auth-identity :provider-id :success? :session
    :error :message :mfa/enroll? :mfa/pending? :mfa/methods :mfa/first-factor :session/provider
    :jwt-data :claims
-   :tenant-slug :tenant-attributes :user-provisioning-enabled?])
+   :tenant-slug :tenant-attributes :user-provisioning-enabled? :created-new-user?])
+
+(defn- notify-admins-of-new-sso-user!
+  "Email admins that an SSO login provisioned a new user, if `send-new-sso-user-admin-email?` is enabled. A failure
+  to send is logged rather than failing a login whose user has already been committed."
+  [{user-id :id}]
+  (when (setting/get :send-new-sso-user-admin-email?)
+    (try
+      (messages/send-user-joined-admin-notification-email! (auth-identity.db/user user-id) :sso-auth? true)
+      (catch Exception e
+        (log/errorf e "Error sending new SSO user notification to admins for user %d" user-id)))))
 
 (methodical/defmethod login! :around ::provider
   [provider request]
@@ -443,6 +422,8 @@
     ;; user's tenant assignment was lost) must not leave a half-provisioned account behind (UXW-4898)
     (t2/with-transaction [_]
       (next-method provider $))
+    (cond-> $
+      (:created-new-user? $) (u/prog1 (notify-admins-of-new-sso-user! (:user <>))))
     (apply-inactive-check $)
     (apply-mfa-gate provider $)
     (cond-> $
@@ -468,12 +449,11 @@
   (t2/with-transaction [_]
     (let [reactivating? (and (:is_active user-data)
                              (not (auth-identity.db/user-active? user-id)))]
-      (auth-identity.db/update-user! user-id
-                                     (cond-> (select-keys user-data (conj (sso-user-fields) :is_active))
-                                       reactivating? (assoc :is_superuser false))))
+      (user/update-users! [(cond-> (assoc (select-keys user-data (conj (sso-user-fields) :is_active)) :id user-id)
+                             reactivating? (assoc :is_superuser false))]))
     (when-not (auth-identity.db/auth-identity-exists? user-id (name provider))
-      (auth-identity.db/insert-auth-identity! (cond-> {:user_id user-id :provider (name provider)}
-                                                (:provider-id user-data) (assoc :provider_id (:provider-id user-data)))))
+      (auth-identity/create-auth-identity! (cond-> {:user_id user-id :provider (name provider)}
+                                             (:provider-id user-data) (assoc :provider_id (:provider-id user-data)))))
     (auth-identity.db/user-login-status user-id)))
 
 (mu/defn- create-user!
@@ -490,26 +470,61 @@
       (throw (ex-info "Unable to provision SSO user: tenant assignment could not be applied"
                       {:status-code 500})))
     (t2/with-transaction [_]
-      (u/prog1
-        (auth-identity.db/insert-user-returning-login-columns! (select-keys user-data insert-fields))
-        (auth-identity.db/insert-auth-identity! (cond-> {:user_id (:id <>) :provider (name provider)}
-                                                  (:provider-id user-data) (assoc :provider_id (:provider-id user-data))))
+      (let [[{user-id :id :as new-user}] (user/create-users! [(select-keys user-data insert-fields)])]
+        (auth-identity/create-auth-identity! (cond-> {:user_id user-id :provider (name provider)}
+                                               (:provider-id user-data) (assoc :provider_id (:provider-id user-data))))
         (notification/with-skip-sending-notification true
-          (events/publish-event! :event/user-invited {:object (assoc (auth-identity.db/user (:id <>))
-                                                                     :sso_source (name provider))}))))))
+          (events/publish-event! :event/user-invited {:object (assoc new-user :sso_source (name provider))}))
+        (select-keys (auth-identity.db/user-login-columns user-id) [:id :last_login :is_active :tenant_id])))))
+
+(defn- create-or-update-user!
+  [provider request]
+  (let [existing-user (:user request)
+        user-data     (:user-data request)
+        {:keys [email first_name last_name sso_source provider-id tenant_id is_active]} user-data]
+    (when-not (or (nil? user-data) (string? email))
+      (throw (ex-info "email must be a string" {:email email})))
+    (when-not (every? #(or (nil? %) (string? %)) [first_name last_name provider-id])
+      (throw (ex-info "first name, last name and provider id must be strings" {:first_name  first_name
+                                                                               :last_name   last_name
+                                                                               :provider-id provider-id})))
+    (when-not (or (nil? sso_source) (keyword? sso_source) (string? sso_source))
+      (throw (ex-info "sso_source must be a keyword or a string" {:sso_source sso_source})))
+    (when-not (or (nil? tenant_id) (pos-int? tenant_id))
+      (throw (ex-info "tenant_id must be a positive integer" {:tenant_id tenant_id})))
+    (when-not (or (nil? is_active) (boolean? is_active))
+      (throw (ex-info "is_active must be a boolean" {:is_active is_active})))
+    (doseq [k [:login_attributes :jwt_attributes]
+            :let [attributes (get user-data k)]]
+      (when-not (or (nil? attributes)
+                    (and (map? attributes)
+                         (every? (fn [[attr-key attr-value]]
+                                   (and (or (string? attr-key) (keyword? attr-key))
+                                        (or (nil? attr-value) (string? attr-value) (number? attr-value) (boolean? attr-value))))
+                                 attributes)))
+        (throw (ex-info "user attributes must map names to scalar values" {k attributes}))))
+    (cond
+      existing-user
+      {:user              (cond-> existing-user
+                            user-data (update-user! user-data provider))
+       :created-new-user? false}
+
+      user-data
+      {:user              (create-user! user-data provider)
+       :created-new-user? true}
+
+      :else
+      {:user              nil
+       :created-new-user? false})))
 
 (methodical/defmethod login! ::create-user-if-not-exists
   [provider request]
-  (let [user (or (when-let [user (:user request)]
-                   (cond-> user
-                     (:user-data request) (update-user! (:user-data request) provider)))
-                 (when-let [user-data (:user-data request)]
-                   (create-user! user-data provider)))
-        redirect-url (or (:redirect-url request) "/")]
+  (let [{:keys [user created-new-user?]} (create-or-update-user! provider request)]
     (assoc request
-           :success? true
-           :user user
-           :redirect-url redirect-url)))
+           :success?          true
+           :user              user
+           :redirect-url      (or (:redirect-url request) "/")
+           :created-new-user? created-new-user?)))
 
 (methodical/prefer-method! #'login! ::provider ::create-user-if-not-exists)
 

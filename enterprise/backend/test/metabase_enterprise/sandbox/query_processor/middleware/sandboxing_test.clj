@@ -9,6 +9,7 @@
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase-enterprise.sandbox.query-processor.middleware.sandboxing :as sandboxing]
+   [metabase-enterprise.sandbox.test-util :as mt.tu]
    [metabase-enterprise.test :as met]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
@@ -20,7 +21,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.compile :as qp.compile]
@@ -38,6 +39,7 @@
    [metabase.query-processor.util :as qp.util]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.request.core :as request]
+   [metabase.system.core :as system]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.interface :as tx]
@@ -46,7 +48,6 @@
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.log :as log]
-   [metabase.util.match :as match]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -172,17 +173,9 @@
        :order-by [[:asc $venue_id->venues.price]]
        :breakout [$venue_id->venues.price]}))))
 
-;; TODO -- #19754 adds [[mt/remove-source-metadata]] that can be used here (once it gets merged)
-(defn- remove-metadata [m]
-  (match/replace m
-    {:source-metadata _}
-    (remove-metadata (dissoc &match :source-metadata))))
-
 (defn- apply-row-level-permissions [query]
   (-> (lib/query (mt/metadata-provider) query)
-      (#'sandboxing/apply-sandboxing)
-      lib/->legacy-MBQL
-      remove-metadata))
+      (#'sandboxing/apply-sandboxing)))
 
 (deftest middleware-test
   (testing "Make sure the middleware does the correct transformation given the GTAPs we have"
@@ -190,49 +183,56 @@
                               :venues (dissoc (venues-price-mbql-gtap-def) :query)}
                       :attributes {"user" 5, "price" 1}}
       (testing "Should add a filter for attributes-only GTAP"
-        (is (=? (mt/query checkins
-                  {:type :query
-                   :query {:source-query {:source-table $$checkins
-                                          :fields [[:field %id {}]
-                                                   [:field %date {}]
-                                                   [:field %user_id {}]
-                                                   [:field %venue_id {}]]
-                                          :filter [:and
-                                                   ;; This still gets :default bucketing! auto-bucket-datetimes
-                                                   ;; puts :day bucketing on both parts of this filter, since it's
-                                                   ;; matching a YYYY-mm-dd string. Then optimize-temporal-clauses
-                                                   ;; sees that the
-                                                   ;; :type/Date column already has :day
-                                                   ;; granularity, and switches both to :default
-                                                   [:> !default.date [:absolute-datetime
-                                                                      #t "2014-01-01"
-                                                                      :default]]
-                                                   [:=
-                                                    $user_id
-                                                    [:value 5 {:base_type :type/Integer
-                                                               :semantic_type :type/FK
-                                                               :database_type "INTEGER"}]]]
-                                          ::sandboxing/sandbox? true
-                                          :query-permissions/sandboxed-table $$checkins}
-                           :joins [{:source-query
-                                    {:source-table $$venues
-                                     :fields [[:field %venues.id {}]
-                                              [:field %venues.name {}]
-                                              [:field %venues.category_id {}]
-                                              [:field %venues.latitude {}]
-                                              [:field %venues.longitude {}]
-                                              [:field %venues.price {}]]
-                                     :filter [:=
-                                              $venues.price
-                                              [:value 1 {:base_type :type/Integer
-                                                         :semantic_type :type/Category
-                                                         :database_type "INTEGER"}]]
-                                     ::sandboxing/sandbox? true
-                                     :query-permissions/sandboxed-table $$venues}
-                                    :alias "v"
-                                    :strategy :left-join
-                                    :condition [:= $venue_id &v.venues.id]}]
-                           :aggregation [[:count]]}
+        (is (=? (mt/$ids checkins
+                  {:stages [{:source-table $$checkins
+                             :fields [[:field {} %id]
+                                      [:field {} %date]
+                                      [:field {} %user_id]
+                                      [:field {} %venue_id]]
+                             :filters [;; This still gets :default bucketing! auto-bucket-datetimes
+                                       ;; puts :day bucketing on both parts of this filter, since it's
+                                       ;; matching a YYYY-mm-dd string. Then optimize-temporal-clauses
+                                       ;; sees that the
+                                       ;; :type/Date column already has :day
+                                       ;; granularity, and switches both to :default
+                                       [:>
+                                        {}
+                                        [:field {:temporal-unit :default} %date]
+                                        [:absolute-datetime {} #t "2014-01-01" :default]]
+                                       [:=
+                                        {}
+                                        [:field {} %user_id]
+                                        [:value
+                                         {:base-type :type/Integer
+                                          :semantic-type :type/FK
+                                          :database-type "INTEGER"}
+                                         5]]]
+                             ::sandboxing/sandbox? true
+                             :query-permissions/sandboxed-table $$checkins}
+                            {:joins [{:stages [{:source-table $$venues
+                                                :fields [[:field {} %venues.id]
+                                                         [:field {} %venues.name]
+                                                         [:field {} %venues.category_id]
+                                                         [:field {} %venues.latitude]
+                                                         [:field {} %venues.longitude]
+                                                         [:field {} %venues.price]]
+                                                :filters [[:=
+                                                           {}
+                                                           [:field {} %venues.price]
+                                                           [:value
+                                                            {:base-type :type/Integer
+                                                             :semantic-type :type/Category
+                                                             :database-type "INTEGER"}
+                                                            1]]]
+                                                ::sandboxing/sandbox? true
+                                                :query-permissions/sandboxed-table $$venues}]
+                                      :alias "v"
+                                      :strategy :left-join
+                                      :conditions [[:=
+                                                    {}
+                                                    [:field {} %venue_id]
+                                                    [:field {:join-alias "v"} %venues.id]]]}]
+                             :aggregation [[:count {}]]}]
 
                    ::sandboxing/original-metadata [{:base_type :type/Integer
                                                     :semantic_type :type/Quantity
@@ -253,15 +253,15 @@
     (testing "Should substitute appropriate value in native query"
       (met/with-gtaps! {:gtaps {:venues (venues-category-native-sandbox-def)}
                         :attributes {"cat" 50}}
-        (is (=? (mt/query nil
+        (is (=? (mt/$ids nil
                   {:database (mt/id)
-                   :type :query
-                   :query {:aggregation [[:count]]
-                           :source-query {:native (str "SELECT * FROM \"PUBLIC\".\"VENUES\" "
-                                                       "WHERE \"PUBLIC\".\"VENUES\".\"CATEGORY_ID\" = 50 "
-                                                       "ORDER BY \"PUBLIC\".\"VENUES\".\"ID\" ASC")
-                                          :query-permissions/sandboxed-table $$venues
-                                          :params []}}
+                   :stages [{:lib/type :mbql.stage/native
+                             :native (str "SELECT * FROM \"PUBLIC\".\"VENUES\" "
+                                          "WHERE \"PUBLIC\".\"VENUES\".\"CATEGORY_ID\" = 50 "
+                                          "ORDER BY \"PUBLIC\".\"VENUES\".\"ID\" ASC")
+                             :query-permissions/sandboxed-table $$venues
+                             :params []}
+                            {:aggregation [[:count {}]]}]
 
                    ::sandboxing/original-metadata [{:base_type :type/Integer
                                                     :semantic_type :type/Quantity
@@ -647,7 +647,10 @@
   (testing "make sure GTAP queries still include ID of user who ran them in the remark"
     (met/with-gtaps! {:gtaps {:venues (venues-category-mbql-gtap-def)}
                       :attributes {"cat" 50}}
-      (is (= (format "Metabase:: userID: %d queryType: MBQL queryHash: <hash>" (mt/user->id :rasta))
+      (is (= (format "Metabase:: userID: %d queryType: MBQL queryHash: <hash> accountID: %s context: ad-hoc databaseID: %d"
+                     (mt/user->id :rasta)
+                     (system/site-uuid)
+                     (mt/id))
              (run-query-returning-remark!
               (fn []
                 (mt/user-http-request :rasta :post "dataset" (mt/mbql-query venues {:aggregation [[:count]]})))))))))
@@ -728,6 +731,8 @@
                               ;; should return a field for the original field
                               (update :field_ref (fn [[tag _id opts]]
                                                    [tag id opts]))
+                              ;; except for the fingerprint, which describes rows the sandbox hides (BOT-2115)
+                              (assoc :fingerprint (symbol "nil #_\"key is not present.\""))
                               (dissoc :fk_target_field_id
                                       :lib/original-display-name
                                       :lib/transformation-added-base-type))))]
@@ -1095,17 +1100,16 @@
                             test-preprocessing
                             (fn []
                               (testing "`fix-bad-field-id-refs` middleware should infer `:field` `:join-alias` correctly"
-                                (is (= [:=
-                                        [:field (mt/id :products :category) {:join-alias "products"}]
-                                        [:value "Widget" {:base_type :type/Text
-                                                          :semantic_type (t2/select-one-fn :semantic_type :model/Field
-                                                                                           :id (mt/id :products :category))
-                                                          :database_type "CHARACTER VARYING"}]]
-                                       (get-in (-> drill-thru-query
-                                                   qp.preprocess/preprocess
-                                                   ;; legacy usage -- don't do things like this going forward
-                                                   lib/->legacy-MBQL)
-                                               [:query :filter])))))]
+                                (is (=? [[:=
+                                          {}
+                                          [:field {:join-alias "products"} (mt/id :products :category)]
+                                          [:value
+                                           {:base-type :type/Text
+                                            :semantic-type (t2/select-one-fn :semantic_type :model/Field
+                                                                             :id (mt/id :products :category))
+                                            :database-type "CHARACTER VARYING"}
+                                           "Widget"]]]
+                                        (-> drill-thru-query qp.preprocess/preprocess :stages last :filters)))))]
                         (testing "As an admin"
                           (mt/with-test-user :crowberto
                             (test-preprocessing)
@@ -1192,7 +1196,7 @@
         metadata (get-in results [:data :results_metadata :columns])]
     (is (seq metadata))
     (mt/with-test-user :crowberto
-      (t2/update! :model/Card card-id {:result_metadata metadata}))))
+      (t2/update! :model/Card :id card-id {:result_metadata metadata}))))
 
 (deftest native-fk-remapping-test
   (testing "FK remapping should still work for questions with native sandboxes (EE #520)"
@@ -1208,11 +1212,10 @@
                                                    :attributes {"user_id" 1, "user_cat" "Widget"}}
                                    (qp.store/with-metadata-provider (remap-metadata-provider)
                                      (mt/run-mbql-query orders)))]
-        (testing "Sanity check: merged results metadata should not get normalized incorrectly"
-          (is (=? {:type {:type/Number {}}}
-                  (-> (get-in mbql-sandbox-results [:data :cols])
-                      (nth 3)
-                      :fingerprint))))
+        (testing "Sanity check: merged results metadata carries no fingerprint (BOT-2115)"
+          (is (nil? (-> (get-in mbql-sandbox-results [:data :cols])
+                        (nth 3)
+                        :fingerprint))))
         (doseq [orders-gtap-card-has-metadata? [true false]
                 products-gtap-card-has-metadata? [true false]]
           (testing (format "\nwith GTAP metadata for Orders? %s Products? %s"
@@ -1619,9 +1622,9 @@
                                               :model/Sandbox
                                               :group_id (:id &group)
                                               :table_id (mt/id :venues))]
-        (is (nil? (t2/select-one-fn :result_metadata :model/Card sandbox-card-id)))
+        (is (nil? (t2/select-one-fn :result_metadata :model/Card :id sandbox-card-id)))
         (is (= 10 (count (mt/rows (streaming.test-util/process-query-basic-streaming :api (mt/mbql-query venues))))))
-        (is (not (nil? (t2/select-one-fn :result_metadata :model/Card sandbox-card-id))))))))
+        (is (not (nil? (t2/select-one-fn :result_metadata :model/Card :id sandbox-card-id))))))))
 
 (deftest filter-by-column-sandboxing-test
   (mt/test-drivers (mt/normal-drivers)
@@ -2064,9 +2067,38 @@
         (is (contains? (set (map :name (lib/returned-columns sandbox-query)))
                        "tier_and_details.u1.id")))
       (testing "nested customers fields are preserved; the joined orders.total column is still filtered out"
-        (let [result (#'sandboxing/project-only-columns-from-original-table mp sandbox-query 100)]
+        (let [result (#'sandboxing/project-only-columns-from-original-table mp sandbox-query {:table_id 100})]
           (is (= #{1001 1002 1100 1200 1201 1202}
                  (set (map :id (lib/returned-columns result))))))))))
+
+(deftest project-only-columns-from-original-table-logs-dropped-column-names-test
+  (testing "Dropping native sandbox columns warns about missing columns only (#85688)"
+    (let [mp            (lib.tu/mock-metadata-provider
+                         {:database {:id 1 :name "db" :engine :h2}
+                          :tables   [{:id 100 :name "customers" :db-id 1}]
+                          :fields   [{:id 1001 :name "id" :base-type :type/Integer :table-id 100
+                                      :semantic-type :type/PK}
+                                     {:id 1002 :name "hidden_col" :base-type :type/Text :table-id 100
+                                      :visibility-type :sensitive}]})
+          sandbox-query (lib/update-query-stage (lib/native-query mp "SELECT * FROM customers")
+                                                0 assoc :lib/stage-metadata
+                                                (lib/->normalized-stage-metadata
+                                                 [{:name "id" :display_name "ID" :base_type :type/Integer}
+                                                  {:name "hidden_col" :display_name "Hidden" :base_type :type/Text}
+                                                  {:name "secret_col" :display_name "Secret" :base_type :type/Text}]))
+          sandbox       {:id 7, :card_id 8, :table_id 100}]
+      (mt/with-log-messages-for-level [messages [metabase-enterprise.sandbox.query-processor.middleware.sandboxing :debug]]
+        (let [result (#'sandboxing/project-only-columns-from-original-table mp sandbox-query sandbox)]
+          (is (= ["id"] (map :name (lib/returned-columns result)))))
+        (let [warnings (filter #(= :warn (:level %)) (messages))]
+          (testing "missing column is named with sandbox, card, table and fix"
+            (is (=? [{:message #"Sandbox 7 \(Card 8\) of Table 100 returns column \"secret_col\".*select only columns of the Table in Card 8, or re-save it\."}]
+                    warnings)))
+          (testing "hidden column is logged at debug level only"
+            (is (some #(and (= :debug (:level %))
+                            (str/includes? (:message %) "\"hidden_col\", which is hidden"))
+                      (messages))
+                (pr-str (messages)))))))))
 
 (deftest sandboxing-throws-on-ee-without-token
   (mt/test-drivers (e2e-test-drivers)
@@ -2135,6 +2167,36 @@
                   result))
           (is (= ["First row, first column" "First row, second column"]
                  (->> result :data :rows first (drop 1)))))))))
+
+(defn- select-star-native-sandbox-def [table-key]
+  {:query (lib/native-query (mt/metadata-provider)
+                            (format-honeysql {:select [:*], :from [[(identifier table-key)]]}))})
+
+(deftest join-native-sandbox-with-empty-result-metadata-test
+  (testing "A native sandbox card with empty result metadata should return columns (#74173)"
+    (mt/test-drivers (mt/normal-driver-select {:+parent :sql, :+features [:nested-queries :left-join :inner-join]})
+      (met/with-gtaps! {:gtaps {:categories (select-star-native-sandbox-def :categories)
+                                :venues     (select-star-native-sandbox-def :venues)}}
+        (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :categories))
+              mp      (lib.tu/merged-mock-metadata-provider
+                       (mt/metadata-provider)
+                       {:cards [{:id card-id, :result-metadata []}]})
+              categories         (lib.metadata/table mp (mt/id :categories))
+              venues             (lib.metadata/table mp (mt/id :venues))
+              category-id        (lib.metadata/field mp (mt/id :categories :id))
+              venues-id          (lib.metadata/field mp (mt/id :venues :id))
+              venues-category-id (lib.metadata/field mp (mt/id :venues :category_id))
+              query   (-> (lib/query mp categories)
+                          (lib/join (-> (lib/join-clause venues [(lib/= category-id venues-category-id)])
+                                        (lib/with-join-strategy :inner-join)
+                                        (lib/with-join-alias "Venues")))
+                          (lib/order-by (lib/with-join-alias venues-id "Venues"))
+                          (lib/limit 2))]
+          (mt/with-native-query-testing-context query
+            (is (= [[4 "Asian" 1 "Red Medicine" 4 10.0646 -165.374 3]
+                    [11 "Burger" 2 "Stout Burgers & Beers" 11 34.0996 -118.329 2]]
+                   (mt/formatted-rows [int str int str int 4.0 4.0 int]
+                                      (qp/process-query query))))))))))
 
 (deftest test-66781
   (testing "Handle user attribute filters against implicitly joined tables that are also sandboxed correctly (#66781)"
@@ -2269,7 +2331,7 @@
     (mt/dataset test-data
       ;; `with-gtaps!` runs both the remapping form and the body against a temp copy of the DB, so the metadata
       ;; provider and field ids must be resolved *inside* that copy context (not captured beforehand).
-      (met/with-gtaps! {:gtaps      {:people {:remappings {:id [:dimension (lib.convert/->legacy-MBQL
+      (met/with-gtaps! {:gtaps      {:people {:remappings {:id [:dimension (lib.convert/->legacy-MBQL-ref
                                                                             (lib/ref (lib.metadata/field (mt/metadata-provider) (mt/id :people :id))))]}}}
                         :attributes {"id" "1"}}
         (let [mp (mt/metadata-provider)
@@ -2289,7 +2351,7 @@
                              qp/process-query mt/rows ffirst))]
         ;; `with-gtaps!` runs both the remapping form and the body against a temp copy of the DB, so the metadata
         ;; provider and field ids must be resolved *inside* that copy context (not captured beforehand).
-        (met/with-gtaps! {:gtaps      {:orders {:remappings {"uid" [:dimension (lib.convert/->legacy-MBQL
+        (met/with-gtaps! {:gtaps      {:orders {:remappings {"uid" [:dimension (lib.convert/->legacy-MBQL-ref
                                                                                 (lib/ref (lib.metadata/field (mt/metadata-provider) (mt/id :orders :user_id))))]}}}
                           :attributes {"uid" "1"}}
           (let [mp              (mt/metadata-provider)
@@ -2323,7 +2385,7 @@
       (mt/with-actions-test-data
         ;; `with-gtaps!` runs the remapping form and body against a temp copy of the DB, so the metadata provider
         ;; and field ids must be resolved *inside* that copy context (not captured beforehand).
-        (met/with-gtaps! {:gtaps      {:products {:remappings {"category" [:dimension (lib.convert/->legacy-MBQL
+        (met/with-gtaps! {:gtaps      {:products {:remappings {"category" [:dimension (lib.convert/->legacy-MBQL-ref
                                                                                        (lib/ref (lib.metadata/field (mt/metadata-provider) (mt/id :products :category))))]}}}
                           :attributes {"category" "Gizmo"}}
           (testing "sanity check: the sandbox filters rows to the user's category"
@@ -2335,7 +2397,7 @@
               (is (seq rows))
               (is (every? #(= "Gizmo" (first %)) rows))))
           (testing "after the sandbox filter column is dropped, the query fails closed rather than returning unfiltered rows"
-            (let [db-spec (sql-jdbc.conn/db->pooled-connection-spec (mt/db))]
+            (let [db-spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
               (jdbc/execute! db-spec ["ALTER TABLE \"PUBLIC\".\"PRODUCTS\" DROP COLUMN \"CATEGORY\";"]))
             ;; The consumer query selects only ID (a column that still exists). This is what makes the
             ;; assertion distinguish fail-CLOSED from fail-OPEN: if the sandbox were silently dropped
@@ -2409,3 +2471,176 @@
                   :let [source-col (col-by-name (:remapped_from col))]]
             (is (= (:name col)
                    (:remapped_to source-col)))))))))
+
+(defn- col-fingerprints
+  "`{col-name fingerprint}` for every col in a query `result`."
+  [result]
+  (into {} (map (juxt :name :fingerprint)) (mt/cols result)))
+
+(defn- results-metadata-fingerprints
+  "`{col-name fingerprint}` for every column of the `:results_metadata` of a query `result`. The insights step copies
+  the cols' fingerprint when they carry one; a row-restricted run returns none here either, since the frontend posts
+  `:results_metadata` back as the Card's `result_metadata` on save."
+  [result]
+  (into {} (map (juxt :name :fingerprint)) (-> result :data :results_metadata :columns)))
+
+(deftest sandboxed-results-omit-fingerprints-test
+  (testing "BOT-2115: result cols for a sandboxed user carry no fingerprint, since it describes rows the sandbox hides"
+    (testing "control: the same non-admin without a sandbox gets the fingerprint, in cols and results_metadata"
+      (let [result (mt/user-http-request :rasta :post 202 "dataset" (mt/mbql-query venues))]
+        (is (=? {"PRICE"    {:global {:distinct-count 4}}
+                 "LATITUDE" {:type {:type/Number {:min number?}}}}
+                (col-fingerprints result)))
+        (is (=? {"PRICE" {:global {:distinct-count 4}}}
+                (results-metadata-fingerprints result)))))
+    (met/with-gtaps! {:gtaps      {:venues (venues-price-mbql-gtap-def)}
+                      :attributes {:price 1}}
+      ;; built inside the sandbox, which runs against a temp copy of the test DB
+      (let [query  (mt/mbql-query venues)
+            result (mt/user-http-request :rasta :post 202 "dataset" query)]
+        (testing "sanity check: the sandbox is in force"
+          (is (true? (-> result :data :is_sandboxed)))
+          (is (= #{1} (into #{} (map #(nth % 5)) (mt/rows result)))))
+        (is (seq (mt/cols result)))
+        (is (every? nil? (vals (col-fingerprints result))))
+        (testing "results_metadata carries no fingerprint either: the frontend posts it back as the Card's result_metadata"
+          (is (seq (-> result :data :results_metadata :columns)))
+          (is (every? nil? (vals (results-metadata-fingerprints result)))))
+        (testing "an unsandboxed admin still gets the fingerprint, in cols and results_metadata"
+          (let [result (mt/user-http-request :crowberto :post 202 "dataset" query)]
+            (is (=? {"PRICE"    {:global {:distinct-count 4}}
+                     "LATITUDE" {:type {:type/Number {:min number?}}}}
+                    (col-fingerprints result)))
+            (is (=? {"PRICE" {:global {:distinct-count 4}}}
+                    (results-metadata-fingerprints result)))))))))
+
+(deftest sandboxed-card-and-dashcard-results-omit-fingerprints-test
+  (testing "BOT-2115: saved card and dashcard results for a sandboxed user carry no fingerprint"
+    (met/with-gtaps! {:gtaps      {:venues (venues-price-mbql-gtap-def)}
+                      :attributes {:price 1}}
+      ;; the HTTP endpoints need real Card, Dashboard and DashboardCard rows; a mock metadata provider cannot stand in
+      #_{:clj-kondo/ignore [:discouraged-var]}
+      (mt/with-temp [:model/Collection    {collection-id :id} {}
+                     :model/Card          {card-id :id}       {:dataset_query (mt/mbql-query venues)
+                                                               :collection_id collection-id}
+                     :model/Dashboard     {dashboard-id :id}  {:collection_id collection-id}
+                     :model/DashboardCard {dashcard-id :id}   {:dashboard_id dashboard-id
+                                                               :card_id      card-id}]
+        (perms/grant-collection-read-permissions! &group collection-id)
+        (testing "an admin run persists the card's result_metadata, fingerprints over the whole table included"
+          (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))
+          (is (=? [{:name "ID"} {:name "NAME"} {:name "CATEGORY_ID"} {:name "LATITUDE"} {:name "LONGITUDE"}
+                   {:name "PRICE", :fingerprint {:global {:distinct-count 4}}}]
+                  (t2/select-one-fn :result_metadata :model/Card :id card-id))))
+        (let [persisted (t2/select-one-fn :result_metadata :model/Card :id card-id)]
+          (doseq [[path url] {"card"     (format "card/%d/query" card-id)
+                              "dashcard" (format "dashboard/%d/dashcard/%d/card/%d/query"
+                                                 dashboard-id dashcard-id card-id)}]
+            (testing path
+              (let [result (mt/user-http-request :rasta :post 202 url)]
+                (is (true? (-> result :data :is_sandboxed)))
+                (is (seq (mt/cols result)))
+                (is (every? nil? (vals (col-fingerprints result))))
+                (testing "the sandboxed run's results_metadata carries no fingerprint either"
+                  (is (=? {:name "PRICE", :fingerprint (symbol "nil #_\"key is not present.\"")}
+                          (last (-> result :data :results_metadata :columns)))))
+                (testing "and is not persisted on the Card, where every reader would see it (BOT-2115)"
+                  (is (= persisted (t2/select-one-fn :result_metadata :model/Card :id card-id))))))))))))
+
+(deftest sandboxed-join-results-omit-fingerprints-test
+  (testing "BOT-2115: when a sandboxed table is joined to an unrestricted one, no result col carries a fingerprint"
+    (met/with-gtaps! {:gtaps      {:venues (venues-price-mbql-gtap-def)}
+                      :attributes {:price 1}}
+      (data-perms/set-table-permission! &group (mt/id :categories) :perms/create-queries :query-builder)
+      (data-perms/set-database-permission! &group (mt/id) :perms/view-data :unrestricted)
+      (let [result (mt/user-http-request :rasta :post 202 "dataset"
+                                         (mt/mbql-query venues
+                                           {:joins [{:source-table $$categories
+                                                     :fields       :all
+                                                     :condition    [:= $category_id &c.categories.id]
+                                                     :alias        "c"}]}))]
+        (is (true? (-> result :data :is_sandboxed)))
+        (testing "sanity check: the joined table's cols are in the result"
+          (is (contains? (set (map :table_id (mt/cols result))) (mt/id :categories))))
+        (is (every? nil? (vals (col-fingerprints result))))))))
+
+(deftest native-sandbox-results-omit-fingerprints-test
+  (testing "BOT-2115: result cols for a user sandboxed by a native query carry no fingerprint"
+    (met/with-gtaps! {:gtaps {:venues {:query (mt/native-query {:query "SELECT * FROM VENUES WHERE PRICE = 1"})}}}
+      (let [result (mt/user-http-request :rasta :post 202 "dataset" (mt/mbql-query venues))]
+        (is (true? (-> result :data :is_sandboxed)))
+        (is (= 22 (count (mt/rows result))))
+        (is (every? nil? (vals (col-fingerprints result))))))))
+
+(deftest sandboxed-binned-query-still-works-test
+  (testing "BOT-2115: stripping fingerprints from results must not break binning, which needs them in preprocessing"
+    (met/with-gtaps! {:gtaps      {:venues (venues-price-mbql-gtap-def)}
+                      :attributes {:price 1}}
+      (let [result (mt/user-http-request :rasta :post 202 "dataset"
+                                         (mt/mbql-query venues
+                                           {:aggregation [[:count]]
+                                            :breakout    [[:field %latitude {:binning {:strategy :num-bins
+                                                                                       :num-bins 10}}]]}))]
+        (is (=? {:status "completed", :data {:is_sandboxed true}} result))
+        (is (= 22 (reduce + (map second (mt/rows result)))))
+        (is (=? {:binning_info {:binning_strategy "num-bins"}} (first (mt/cols result))))
+        (is (every? nil? (vals (col-fingerprints result))))))))
+
+(deftest sandboxed-cached-results-omit-fingerprints-test
+  (testing "BOT-2115: a cached result replayed to a sandboxed user carries no fingerprint"
+    (cache-test/with-mock-cache! [save-chan]
+      (met/with-gtaps! {:gtaps      {:venues (venues-price-mbql-gtap-def)}
+                        :attributes {:price 1}}
+        (letfn [(run-query []
+                  (qp/process-query (assoc (mt/mbql-query venues)
+                                           :cache-strategy {:type             :ttl
+                                                            :multiplier       60
+                                                            :avg-execution-ms 10
+                                                            :min_duration_ms  0})))]
+          (let [result (run-query)]
+            (is (nil? (:cached (:cache/details result))))
+            (is (true? (-> result :data :is_sandboxed)))
+            (is (seq (mt/cols result)))
+            (is (every? nil? (vals (col-fingerprints result))))
+            (is (every? nil? (vals (results-metadata-fingerprints result)))))
+          (testing "cache entry should be saved within 5 seconds"
+            (let [[_ chan] (a/alts!! [save-chan (a/timeout 5000)])]
+              (is (= save-chan chan))))
+          (let [result (run-query)]
+            (is (true? (:cached (:cache/details result))))
+            (is (true? (-> result :data :is_sandboxed)))
+            (is (seq (mt/cols result)))
+            (is (every? nil? (vals (col-fingerprints result))))
+            (testing "results_metadata is rebuilt on replay and carries no fingerprint either"
+              (is (seq (-> result :data :results_metadata :columns)))
+              (is (every? nil? (vals (results-metadata-fingerprints result)))))))))))
+
+(deftest sandboxed-pivot-results-omit-fingerprints-test
+  (testing "BOT-2115: pivot query results for a sandboxed user carry no fingerprint"
+    (met/with-gtaps! {:gtaps      {:venues (venues-price-mbql-gtap-def)}
+                      :attributes {:price 1}}
+      (let [result (qp.pivot/run-pivot-query
+                    (merge (mt/mbql-query venues
+                             {:aggregation [[:count]]
+                              :breakout    [$price $category_id]})
+                           {:pivot-rows [0] :pivot-cols [1]}))]
+        (is (=? {:status :completed, :data {:is_sandboxed true}} result))
+        (is (seq (mt/cols result)))
+        (is (every? nil? (vals (col-fingerprints result))))))))
+
+(deftest explicit-fields-not-exposed-by-sandbox-card-test
+  (testing "a query selecting a field that the sandbox card does not expose still runs (#66617)"
+    (mt/test-drivers #{:h2}
+      (met/with-gtaps! {:gtaps      {:venues {:remappings {:cat ["variable" [:field (mt/id :venues :category_id) nil]]}
+                                              :query      (mt.tu/restricted-column-query (mt/id))}}
+                        :attributes {"cat" 50}}
+        (let [mp    (mt/metadata-provider)
+              query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                        (lib/with-fields [(lib.metadata/field mp (mt/id :venues :id))
+                                          (lib.metadata/field mp (mt/id :venues :name))
+                                          (lib.metadata/field mp (mt/id :venues :price))]))]
+          (is (= [:id :name]
+                 (->> (qp/process-query query)
+                      mt/cols
+                      (map (comp keyword u/lower-case-en :name)))))
+          (is (= 2 (count (first (mt/rows (qp/process-query query)))))))))))

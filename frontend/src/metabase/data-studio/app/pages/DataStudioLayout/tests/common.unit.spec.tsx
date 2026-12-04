@@ -18,7 +18,7 @@ describe("DataStudioLayout", () => {
 
   describe("sidebar rendering", () => {
     it("should render the sidebar with navigation tabs", async () => {
-      setup({ remoteSyncBranch: "main" });
+      setup();
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
@@ -28,21 +28,17 @@ describe("DataStudioLayout", () => {
     });
 
     it("should render the library tabs", async () => {
-      setup({ remoteSyncBranch: "main" });
+      setup();
 
       const nav = await screen.findByTestId("data-studio-nav");
       for (const label of [
         "Semantic layer",
-        "Dashboards",
         "SQL snippets",
         "Data actions",
         "Glossary",
       ]) {
         expect(within(nav).getByText(label)).toBeInTheDocument();
       }
-      expect(
-        within(nav).getByRole("link", { name: /Dashboards/ }),
-      ).toHaveAttribute("href", "/data-studio/dashboards");
       expect(
         within(nav).getByRole("link", { name: /SQL snippets/ }),
       ).toHaveAttribute("href", "/data-studio/snippets");
@@ -52,7 +48,7 @@ describe("DataStudioLayout", () => {
     });
 
     it("should render content area", async () => {
-      setup({ remoteSyncBranch: null });
+      setup();
 
       await waitFor(() => {
         expect(screen.getByTestId("data-studio-nav")).toBeInTheDocument();
@@ -124,6 +120,28 @@ describe("DataStudioLayout", () => {
       expect(screen.getByLabelText("Data transformation")).toBeInTheDocument();
     });
   });
+  describe("upsell gems", () => {
+    it("marks Remote sync as gated but not Data transformation in OSS", async () => {
+      setup();
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      const remoteSyncTab = within(nav).getByRole("link", {
+        name: /Git integration/,
+      });
+      expect(
+        within(remoteSyncTab).getByTestId("upsell-gem"),
+      ).toBeInTheDocument();
+
+      const transformsTab = within(nav).getByRole("link", {
+        name: /Data transformation/,
+      });
+      expect(transformsTab).toHaveAttribute("href", Urls.transformList());
+      expect(
+        within(transformsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("settings tab", () => {
     it("shows Settings for admins after transform setup is complete", async () => {
       setup({ isAdmin: true, transformsSetupComplete: true });
@@ -149,6 +167,27 @@ describe("DataStudioLayout", () => {
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
       expect(screen.queryByLabelText("Settings")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("data apps tab", () => {
+    it("shows Data apps as an upsell for admins", async () => {
+      setup();
+
+      const dataAppsTab = await screen.findByRole("link", {
+        name: "Data apps",
+      });
+      expect(dataAppsTab).toHaveAttribute("href", Urls.dataStudioDataApps());
+      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+    });
+
+    it("hides Data apps from non-admins", async () => {
+      setup({ isAdmin: false });
+
+      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Data apps" }),
+      ).not.toBeInTheDocument();
     });
   });
 });

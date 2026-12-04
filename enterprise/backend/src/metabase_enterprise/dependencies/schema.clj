@@ -47,6 +47,23 @@
    [:entity_id ms/PositiveInt]
    [:stale     [:maybe ms/IntGreaterThanOrEqualToZero]]])
 
+(mr/def ::job-opts
+  "Options of a dependency job batch: `threads` is how many entities it computes at the same time, 1 when absent;
+  `reported-only?` takes only entities that are neither archived nor internal content, `depended-on-only?` only
+  cards that an entity the analysis checks depends on, directly or through what it expands inline, and
+  `synced-only?` only entities remote sync syncs."
+  [:map {:closed true}
+   [:threads           {:optional true} ms/PositiveInt]
+   [:reported-only?    {:optional true} :boolean]
+   [:depended-on-only? {:optional true} :boolean]
+   [:synced-only?      {:optional true} :boolean]])
+
+(mr/def ::findings-opts
+  "Options of a drain and of the findings it makes current: `synced-only?` narrows them to the entities remote sync
+  syncs."
+  [:map {:closed true}
+   [:synced-only? {:optional true} :boolean]])
+
 (mr/def ::type->ids
   "Entities as `{entity-type ids}`."
   [:map-of :metabase-enterprise.dependencies.dependency-types/dependency-types [:set ms/PositiveInt]])
@@ -66,7 +83,9 @@
    [:dashboard {:optional true} [:set ::lib.schema.id/dashboard]]
    [:document  {:optional true} [:set ::documents.schema/document.id]]
    [:sandbox   {:optional true} [:set ::lib.schema.id/sandbox]]
-   [:segment   {:optional true} [:set ::lib.schema.id/segment]]])
+   [:segment   {:optional true} [:set ::lib.schema.id/segment]]
+   [:measure   {:optional true} [:set ::lib.schema.id/measure]]
+   [:action    {:optional true} [:set ::lib.schema.id/action]]])
 
 (mr/def ::analysis-finding-error
   "A AnalysisFindingError as selected from the app DB: every column of `:analysis_finding_error`."

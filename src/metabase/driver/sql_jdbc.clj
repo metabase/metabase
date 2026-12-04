@@ -2,7 +2,6 @@
   "Shared code for drivers for SQL databases using their respective JDBC drivers under the hood."
   (:refer-clojure :exclude [mapv not-empty select-keys])
   (:require
-   [clojure.core.memoize :as memoize]
    [clojure.java.jdbc :as jdbc]
    [honey.sql :as sql]
    [medley.core :as m]
@@ -21,6 +20,7 @@
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [mapv not-empty select-keys]]
@@ -57,14 +57,24 @@
 ;; JDBC connection properties that are not needed to connect to a warehouse and are rejected for every SQL-JDBC driver.
 ;; Matched as substrings, so a token here also catches its longer spellings (`socketFactory` covers
 ;; `socketFactoryClass`, `socketfactoryname`, `sslsocketfactoryname`; `hostnameverifier` covers `sslhostnameverifier`).
-;;
-;; These are all properties whose value a JDBC driver loads and instantiates as a Java class -- a no-arg constructor
-;; and/or static initializer runs inside the Metabase process -- which is arbitrary-class-instantiation leading to code
-;; execution when a gadget is on the classpath. None is needed to reach a data warehouse.
 (defmethod driver/disallowed-connection-parameters :sql-jdbc
   [_driver]
-  ["socketFactory" "sslfactory" "hostnameverifier" "sslpasswordcallback" "xmlFactoryFactory" "loggerFile"
-   "queryInterceptors" "dnsResolver"])
+  [;; Instantiates an arbitrary class
+   "socketFactory"
+   ;; Instantiates an arbitrary class
+   "sslfactory"
+   ;; Instantiates an arbitrary class
+   "hostnameverifier"
+   ;; Instantiates an arbitrary class
+   "sslpasswordcallback"
+   ;; Instantiates an arbitrary class
+   "xmlFactoryFactory"
+   ;; Writes the driver log to a chosen local file (older pgjdbc; current versions ignore it)
+   "loggerFile"
+   ;; Instantiates an arbitrary class
+   "queryInterceptors"
+   ;; Instantiates an arbitrary class
+   "dnsResolver"])
 
 (defmethod driver/validate-db-details! :sql-jdbc
   [driver details]
@@ -74,10 +84,6 @@
   [driver details]
   (driver/validate-db-details! driver details)
   (sql-jdbc.conn/can-connect? driver details))
-
-(defmethod driver/validate-impersonated-query :sql-jdbc
-  [driver query]
-  (driver.sql/validate-impersonated-query* driver query))
 
 (defmethod driver/table-rows-seq :sql-jdbc
   [driver database table]
@@ -95,8 +101,13 @@
   [driver _feature _db]
   (boolean (seq (sql-jdbc.execute/set-timezone-sql driver))))
 
-(defmethod driver/database-supports? [:sql-jdbc :jdbc/statements] [_driver _feature _db] true)
-(defmethod driver/database-supports? [:sql-jdbc :jdbc/set-query-timeout] [_driver _feature _db] true)
+(doseq [feature [:jdbc/statements
+                 :jdbc/set-query-timeout
+                 :jdbc/set-max-rows
+                 :mbql-5-native-query-execution]]
+  (defmethod driver/database-supports? [:sql-jdbc feature]
+    [_driver _feature _db]
+    true))
 
 (defmethod driver/db-default-timezone :sql-jdbc
   [driver database]
@@ -113,8 +124,7 @@
 
 (defmethod driver/notify-database-updated :sql-jdbc
   [_ database]
-  (sql-jdbc.conn/invalidate-pool-for-db! database)
-  (memoize/memo-clear! driver-api/secret-value-as-file!))
+  (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database)))
 
 (defmethod driver/dbms-version :sql-jdbc
   [driver database]
@@ -186,7 +196,7 @@
 (defmethod driver/create-table! :sql-jdbc
   [driver database-id table-name column-definitions & {:keys [primary-key]}]
   (let [sql (create-table!-sql driver table-name column-definitions :primary-key primary-key)]
-    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec database-id)]
+    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database database-id))]
       (jdbc/execute! conn sql))))
 
 (defn- drop-table-sql [driver table-name]
@@ -197,7 +207,7 @@
 (defmethod driver/drop-table! :sql-jdbc
   [driver db-id table-name]
   (let [sql (drop-table-sql driver table-name)]
-    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec db-id)]
+    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
       (jdbc/execute! conn sql))))
 
 (defmulti create-index-sql
@@ -225,7 +235,7 @@
 (defmethod driver/create-index! :sql-jdbc
   [driver database-id schema table-name index-name column-names & {:as opts}]
   (let [sql (create-index-sql driver schema table-name index-name column-names opts)]
-    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec database-id)]
+    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database database-id))]
       (jdbc/execute! conn sql))
     nil))
 
@@ -244,7 +254,7 @@
 (defmethod driver/drop-index! :sql-jdbc
   [driver database-id schema table-name index-name & _]
   (let [sql (drop-index-sql driver schema table-name index-name)]
-    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec database-id)]
+    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database database-id))]
       (jdbc/execute! conn sql))
     nil))
 
@@ -254,7 +264,7 @@
         sql        (sql/format {:truncate table-name}
                                :quoted true
                                :dialect (sql.qp/quote-style driver))]
-    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec db-id)]
+    (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
       (jdbc/execute! conn sql))))
 
 (defn- lift-boolean [v] (if (boolean? v) [:lift v] v))
@@ -290,7 +300,7 @@
 
 (defmethod driver/insert-into! :sql-jdbc
   [driver db-id table-name column-names values]
-  (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec db-id)]
+  (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
     (doseq [sql (insert-into!-sqls driver table-name column-names values false)]
       (jdbc/execute! conn sql))))
 
@@ -314,14 +324,14 @@
                                                                    column-definitions)}
                                                 :quoted true
                                                 :dialect (sql.qp/quote-style driver)))]
-      (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec db-id)]
+      (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
         (jdbc/execute! conn sql)))))
 
 ;; kept for get-method driver compatibility
 #_{:clj-kondo/ignore [:deprecated-var]}
 (defmethod driver/alter-columns! :sql-jdbc
   [driver db-id table-name column-definitions]
-  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-columns-sql driver table-name column-definitions)))
+  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-table-columns-sql driver table-name column-definitions)))
 
 ;; back-compat: honors driver overrides of the old alter-columns! method until drivers migrate
 #_{:clj-kondo/ignore [:deprecated-var]}
@@ -365,10 +375,8 @@
   :hierarchy #'driver/hierarchy)
 
 (defmethod set-role-statement :default
-  [driver _connection role]
-  ;; fall back to implementations of the deprecated `:sql` driver method
-  #_{:clj-kondo/ignore [:deprecated-var]}
-  (driver.sql/set-role-statement driver role))
+  [_driver _connection _role]
+  nil)
 
 (defmethod driver/set-role! :sql-jdbc
   [driver ^Connection conn role]
@@ -448,3 +456,9 @@
      (->> (.getMetaData conn)
           sql-jdbc.describe-database/all-schemas
           (m/find-first #(= % schema))))))
+
+(defmethod driver/workspace-isolation-details :sql-jdbc
+  [_driver _database workspace]
+  {:schema           (driver.u/workspace-isolation-namespace-name workspace)
+   :database_details {:user     (driver.u/workspace-isolation-user-name workspace)
+                      :password (driver.u/random-workspace-password)}})

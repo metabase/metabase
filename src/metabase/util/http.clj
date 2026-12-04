@@ -243,15 +243,21 @@
         (not-empty (str/trim s))))))
 
 (defn percent-decoded
-  "`s` percent-decoded, or nil when that changes nothing or `s` is not valid percent-encoding. Some clients decode a
-  URL parameter before using it and some read it as written; a caller reads `s` both ways by taking this alongside
-  `s` itself, and the nil keeps it from reading the same string twice."
+  "`s` decoded as a form value (percent escapes decoded and `+` read as a space), or nil when that changes nothing or
+  `s` is not valid percent-encoding. Some clients decode a URL parameter before using it and some read it as written;
+  a caller reads `s` both ways by taking this alongside `s` itself, and the nil keeps it from reading the same string
+  twice."
   [^String s]
   (try
     (let [decoded (URLDecoder/decode s StandardCharsets/UTF_8)]
       (when (not= decoded s)
         decoded))
     (catch IllegalArgumentException _ nil)))
+
+(defn host-name
+  "The lower-case host name in `s`, as [[->hostname]] reads it, for comparing host names."
+  [s]
+  (some-> (->hostname s) lower-case-en))
 
 (defn ip-literal?
   "Whether `host` is an IP address written out rather than a name that would have to be resolved. Deciding this takes

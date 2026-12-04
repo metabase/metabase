@@ -8,17 +8,19 @@
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
    [metabase.embedding-rest.api.embed-test :as embed-test]
    [metabase.events.core :as events]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.models.interface :as mi]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.public-sharing-rest.api-test :as public-test]
    [metabase.query-processor.middleware.process-userland-query :as process-userland-query]
    [metabase.query-processor.util :as qp.util]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
+   [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.view-log.db :as view-log.db]
    [metabase.view-log.events.view-log :as events.view-log]
+   [metabase.view-log.models.view-log :as view-log]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -148,7 +150,7 @@
         (#'events.view-log/update-dashboard-last-viewed-at!* [{:id dashboard-id-1 :timestamp one-hour-ago}
                                                               {:id dashboard-id-1 :timestamp two-hours-ago}])
         (is (= one-hour-ago
-               (-> (t2/select-one-fn :last_viewed_at :model/Dashboard dashboard-id-1)
+               (-> (t2/select-one-fn :last_viewed_at :model/Dashboard :id dashboard-id-1)
                    t/offset-date-time
                    (.withNano 0))))))
     (testing "if the existing last_viewed_at is greater than the updating values, do not override it"
@@ -156,14 +158,15 @@
         [:model/Dashboard {dashboard-id-2 :id} {:last_viewed_at now}]
         (#'events.view-log/update-dashboard-last-viewed-at!* [{:id dashboard-id-2 :timestamp one-hour-ago}])
         (is (= now
-               (-> (t2/select-one-fn :last_viewed_at :model/Dashboard dashboard-id-2)
+               (-> (t2/select-one-fn :last_viewed_at :model/Dashboard :id dashboard-id-2)
                    t/offset-date-time
                    (.withNano 0))))))))
 
 (deftest table-read-ee-test
   (mt/with-premium-features #{:audit-app}
-    (mt/with-temp [:model/User user {}]
-      (let [table (t2/select-one :model/Table :id (mt/id :users))]
+    (mt/with-model-cleanup [:model/User]
+      (let [[user] (user/create-users! [{:email (mt/random-email)}])
+            table  (t2/select-one :model/Table :id (mt/id :users))]
         (testing "A basic table read event is recorded in EE"
           (events/publish-event! :event/table-read {:object table :user-id (u/id user)})
           (is (partial=
@@ -183,6 +186,37 @@
               (data-perms/set-table-permission! (perms-group/all-users) (mt/id :users) :perms/create-queries :no)
               (events/publish-event! :event/table-read {:object table :user-id (u/id user)})
               (is (= false (:has_access (latest-view (u/id user) (u/id table))))))))))))
+
+(deftest table-read-external-remap-access-test
+  (testing "has_access of a table read is false when the Table joins an unqueryable Table for an external remap"
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-model-cleanup [:model/User]
+        (let [[user] (user/create-users! [{:email (mt/random-email)}])
+              table  (t2/select-one :model/Table :id (mt/id :checkins))]
+          (mt/with-temp [:model/Dimension _ {:field_id                (mt/id :checkins :venue_id)
+                                             :name                    "Venue"
+                                             :type                    :external
+                                             :human_readable_field_id (mt/id :venues :name)}]
+            (mt/with-full-data-perms-for-all-users!
+              (mt/with-current-user (u/id user)
+                (events/publish-event! :event/table-read {:object table :user-id (u/id user)})
+                (is (true? (:has_access (latest-view (u/id user) (u/id table))))))
+              (mt/with-current-user (u/id user)
+                (data-perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/create-queries :no)
+                (events/publish-event! :event/table-read {:object table :user-id (u/id user)})
+                (is (false? (:has_access (latest-view (u/id user) (u/id table)))))))))))))
+
+(deftest table-read-access-failure-test
+  (testing "a table read whose access cannot be worked out is recorded without access"
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-model-cleanup [:model/User]
+        (let [[user] (user/create-users! [{:email (mt/random-email)}])
+              table  (t2/select-one :model/Table :id (mt/id :venues))]
+          (mt/with-full-data-perms-for-all-users!
+            (mt/with-current-user (u/id user)
+              (mt/with-dynamic-fn-redefs [mi/can-query? (fn [_] (throw (ex-info "boom" {})))]
+                (events/publish-event! :event/table-read {:object table :user-id (u/id user)}))
+              (is (false? (:has_access (latest-view (u/id user) (u/id table))))))))))))
 
 (deftest dashboard-read-ee-test
   (mt/with-premium-features #{:audit-app}
@@ -212,9 +246,9 @@
           (is (= 0 (:view_count card))
               "view_count should be 0 before the event is published")
           (events/publish-event! :event/card-read {:object-id (:id card) :user-id (u/the-id user) :context :question})
-          (is (= 1 (t2/select-one-fn :view_count :model/Card (:id card))))
+          (is (= 1 (t2/select-one-fn :view_count :model/Card :id (:id card))))
           (events/publish-event! :event/card-read {:object-id (:id card) :user-id (u/the-id user) :context :question})
-          (is (= 2 (t2/select-one-fn :view_count :model/Card (:id card)))))))))
+          (is (= 2 (t2/select-one-fn :view_count :model/Card :id (:id card)))))))))
 
 (deftest card-query-model-view-count-test
   (mt/test-helpers-set-global-values!
@@ -225,9 +259,9 @@
           (is (= 0 (:view_count model))
               "view_count should be 0 before the event is published")
           (events/publish-event! :event/card-query {:card-id (u/id model) :user-id (u/id user) :context :ad-hoc})
-          (is (= 1 (t2/select-one-fn :view_count :model/Card (u/id model))))
+          (is (= 1 (t2/select-one-fn :view_count :model/Card :id (u/id model))))
           (events/publish-event! :event/card-query {:card-id (u/id model) :user-id (u/id user) :context :ad-hoc})
-          (is (= 2 (t2/select-one-fn :view_count :model/Card (u/id model)))))))))
+          (is (= 2 (t2/select-one-fn :view_count :model/Card :id (u/id model)))))))))
 
 (deftest dashboard-read-view-count-test
   (mt/test-helpers-set-global-values!
@@ -241,11 +275,11 @@
             (is (= 0 (:view_count dashboard) (:view_count card))
                 "view_count should be 0 before the event is published")
             (events/publish-event! :event/dashboard-read {:object-id (:id dashboard) :user-id (u/the-id user)})
-            (is (= 1 (t2/select-one-fn :view_count :model/Dashboard (:id dashboard))))
-            (is (= 0 (t2/select-one-fn :view_count :model/Card (:id card)))
+            (is (= 1 (t2/select-one-fn :view_count :model/Dashboard :id (:id dashboard))))
+            (is (= 0 (t2/select-one-fn :view_count :model/Card :id (:id card)))
                 "view_count for cards on the dashboard should not be incremented")
             (events/publish-event! :event/dashboard-read {:object-id (:id dashboard) :user-id (u/the-id user)})
-            (is (= 2 (t2/select-one-fn :view_count :model/Dashboard (:id dashboard))))))))))
+            (is (= 2 (t2/select-one-fn :view_count :model/Dashboard :id (:id dashboard))))))))))
 
 (deftest table-read-view-count-test
   (mt/test-helpers-set-global-values!
@@ -256,10 +290,10 @@
           (is (= 0 (:view_count table))
               "view_count should be 0 before the event is published")
           (events/publish-event! :event/table-read {:object table :user-id (u/the-id user)})
-          (is (= 1 (t2/select-one-fn :view_count :model/Table (:id table)))
+          (is (= 1 (t2/select-one-fn :view_count :model/Table :id (:id table)))
               "view_count should be incremented")
           (events/publish-event! :event/table-read {:object table :user-id (u/the-id user)})
-          (is (= 2 (t2/select-one-fn :view_count :model/Table (:id table)))
+          (is (= 2 (t2/select-one-fn :view_count :model/Table :id (:id table)))
               "view_count should be incremented"))))))
 
 (deftest oversized-row-does-not-destroy-batch-test
@@ -291,7 +325,7 @@
   (testing "when the batch fails for a reason other than a rejected row (e.g. the app DB is down), do not retry each
             row: every retry would fail too, and could wait for a connection"
     (let [calls (atom 0)]
-      (mt/with-dynamic-fn-redefs [view-log.db/insert-view-logs!
+      (mt/with-dynamic-fn-redefs [view-log/create-view-logs!
                                   (fn [_views]
                                     (swap! calls inc)
                                     (throw (java.sql.SQLTransientConnectionException. "pool checkout timed out")))]
@@ -315,12 +349,12 @@
         (is (= 2 ;; one for update card, one for table
                @call-count)
             "and groups db calls by frequency")
-        (is (= 1 (t2/select-one-fn :view_count :model/Table table-id))
+        (is (= 1 (t2/select-one-fn :view_count :model/Table :id table-id))
             "view_count for table-id should be 1")
-        (is (= 2 (t2/select-one-fn :view_count :model/Card card-1-id))
+        (is (= 2 (t2/select-one-fn :view_count :model/Card :id card-1-id))
             "view_count for card-1 should be 2")
         (is (= 4 ;; 2 old + 2 new
-               (t2/select-one-fn :view_count :model/Card card-2-id))
+               (t2/select-one-fn :view_count :model/Card :id card-2-id))
             "view_count for card-2 should be 2")))))
 
 ;;; ---------------------------------------- API tests begin -----------------------------------------
@@ -670,12 +704,12 @@
 (defn- latest-v-view-log
   "Returns the most recent row from the v_view_log view for a given entity_id."
   [entity-id]
-  (first (t2/query ["SELECT * FROM v_view_log WHERE entity_id = ? ORDER BY id DESC LIMIT 1" entity-id])))
+  (first (t2/query {:select [:*] :from [:v_view_log] :where [:= :entity_id entity-id] :order-by [[:id :desc]] :limit [:inline 1]})))
 
 (defn- latest-v-query-log
   "Returns the most recent row from the v_query_log view for a given card_id."
   [card-id]
-  (first (t2/query ["SELECT * FROM v_query_log WHERE card_id = ? ORDER BY entity_id DESC LIMIT 1" card-id])))
+  (first (t2/query {:select [:*] :from [:v_query_log] :where [:= :card_id card-id] :order-by [[:entity_id :desc]] :limit [:inline 1]})))
 
 (deftest end-to-end-analytics-views-pii-true-test
   (mt/with-premium-features #{:audit-app}

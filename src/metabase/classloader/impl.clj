@@ -21,7 +21,10 @@
    [dynapath.util :as dynapath])
   (:import
    (clojure.lang DynamicClassLoader RT)
-   (java.net URL)))
+   (java.io File)
+   (java.net URL)
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)))
 
 (set! *warn-on-reflection* true)
 
@@ -138,6 +141,8 @@
                          :system-classpath (sort (str/split (System/getProperty "java.class.path") #"[:;]"))}
                         e))))))
 
+(defonce ^:private fully-loaded (atom #{}))
+
 (defn require
   "Just like vanilla `require`, but ensures we're using our shared classloader to do it. Always use this over vanilla
   `require` -- otherwise namespaces might get loaded by the wrong ClassLoader, resulting in weird, hard-to-debug
@@ -145,13 +150,15 @@
 
   Added benefit -- this is also thread-safe, unlike vanilla require."
   ([x]
-   ;; Check whether the lib is already loaded (we only do this in simple cases where with just one arg -- this is
-   ;; most of the calls anyway). If the lib is already loaded we can skip acquiring the lock and expensive stuff like
-   ;; bindings and the try-catch
-   (let [already-loaded? (and (symbol? x)
-                              ((loaded-libs) x))]
-     (when-not already-loaded?
-       (require* x))))
+   ;; Check whether this function already finished loading the lib (we only do this in simple cases where with just
+   ;; one arg -- this is most of the calls anyway). If so we can skip acquiring the lock and expensive stuff like
+   ;; bindings and the try-catch. `loaded-libs` can't answer this: a namespace joins it as soon as its `ns` form runs,
+   ;; while another thread may still be loading the rest of the file.
+   (when-not (and (symbol? x) (@fully-loaded x))
+     (require* x)
+     (when (and (symbol? x) (not *compile-files*))
+       (swap! fully-loaded conj x))
+     nil))
   ([x & more]
    (apply require* x more)))
 
@@ -167,3 +174,21 @@
     (assert (dynapath/add-classpath-url (the-top-level-classloader) url))
     ;; don't i18n this or we will have circular refs
     (log/infof "Added URL %s to classpath" url)))
+
+(defn compile-to-temp-dir!
+  "Compile the namespace `ns-sym` into a new temp directory whose name starts with `prefix`, add that directory to the
+  classpath, delete it when the JVM exits, and return it as a `File`.
+  This makes a `gen-class` loadable by name through [[the-classloader]], which a plain `require` does not.
+  When an `__init.class` for `ns-sym` newer than its source is already on the classpath (for example after an earlier
+  call in this JVM), `compile` loads it and writes nothing into the new directory."
+  [prefix ns-sym]
+  ;; A new directory each time: in a shared one, an `__init.class` newer than the source, left by another checkout,
+  ;; makes `compile` load it instead of compiling, so a gen-class file that has gone (OS temp cleaners remove files not
+  ;; read for days) is never written again.
+  (let [dir (.toFile (Files/createTempDirectory prefix (make-array FileAttribute 0)))]
+    ;; Files go before the directories that hold them.
+    (.addShutdownHook (Runtime/getRuntime) (Thread. ^Runnable #(doseq [^File f (reverse (file-seq dir))] (.delete f))))
+    (add-url-to-classpath! (-> dir .toURI .toURL))
+    (binding [*compile-path* (str dir)]
+      (compile ns-sym))
+    dir))

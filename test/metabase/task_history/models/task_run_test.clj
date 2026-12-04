@@ -3,6 +3,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.channel.core :as channel]
+   [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
@@ -11,7 +12,9 @@
    [metabase.sync.util :as sync-util]
    [metabase.task-history.core :as task-history]
    [metabase.task-history.models.task-run :as task-run]
+   [metabase.task-history.schema :as task-history.schema]
    [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -123,7 +126,8 @@
 (deftest with-task-run-prevents-nesting-test
   (mt/with-model-cleanup [:model/TaskRun]
     (testing "nested with-task-run does not create a new run"
-      (let [outer-run-id (atom nil)
+      (let [runs-before  (t2/count :model/TaskRun)
+            outer-run-id (atom nil)
             inner-run-id (atom nil)]
         (task-history/with-task-run {:run_type    :sync
                                      :entity_type :database
@@ -134,14 +138,15 @@
                                        :entity_id   2}
             (reset! inner-run-id (task-history/current-run-id))))
         (is (= @outer-run-id @inner-run-id) "inner run uses same run-id")
-        (is (= 1 (t2/count :model/TaskRun)) "only one run created")))))
+        (is (= (inc runs-before) (t2/count :model/TaskRun)) "only one run created")))))
 
 (deftest with-task-run-nil-info-test
   (mt/with-model-cleanup [:model/TaskRun]
     (testing "with-task-run with nil run-info just executes body"
-      (task-history/with-task-run nil
-        (is (nil? (task-history/current-run-id)) "run-id remains nil"))
-      (is (zero? (t2/count :model/TaskRun)) "no run created"))))
+      (let [runs-before (t2/count :model/TaskRun)]
+        (task-history/with-task-run nil
+          (is (nil? (task-history/current-run-id)) "run-id remains nil"))
+        (is (= runs-before (t2/count :model/TaskRun)) "no run created")))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          complete-task-run! tests                                              |
@@ -266,7 +271,7 @@
 (deftest sync-creates-task-run-test
   (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
     (testing "sync-operation creates a task run with type :sync"
-      (let [mock-db    (mi/instance :model/Database {:name "test" :id 999 :engine :h2})
+      (let [mock-db    {:lib/type :metadata/database :name "test" :id 999 :engine :h2}
             step-name  (mt/random-name)
             sync-steps [(sync-util/create-sync-step step-name (fn [_] {:total-tables 1}))]]
         (sync-util/sync-operation :sync-metadata mock-db "Test sync"
@@ -281,7 +286,7 @@
 (deftest analyze-creates-fingerprint-run-test
   (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
     (testing "analyze operation creates a task run with type :fingerprint"
-      (let [mock-db    (mi/instance :model/Database {:name "test" :id 998 :engine :h2})
+      (let [mock-db    {:lib/type :metadata/database :name "test" :id 998 :engine :h2}
             step-name  (mt/random-name)
             sync-steps [(sync-util/create-sync-step step-name (fn [_] {:total-tables 1}))]]
         (sync-util/sync-operation :analyze mock-db "Test analyze"
@@ -294,7 +299,7 @@
 (deftest nested-sync-operations-share-run-test
   (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
     (testing "nested sync operations don't create multiple task runs"
-      (let [mock-db     (mi/instance :model/Database {:name "test" :id 997 :engine :h2})
+      (let [mock-db     {:lib/type :metadata/database :name "test" :id 997 :engine :h2}
             outer-step  (mt/random-name)
             inner-step  (mt/random-name)
             outer-steps [(sync-util/create-sync-step outer-step
@@ -343,7 +348,7 @@
                                                          :pulse_channel_id pc-id}]
             (notification.tu/with-javascript-visualization-stub
               (pulse.tu/with-captured-channel-send-messages!
-                (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id))))
+                (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))
             (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
               (is (some? run) "task run was created")
               (is (= :subscription (:run_type run)))
@@ -371,7 +376,7 @@
                                                           (throw (ex-info "second channel failed" {}))))
                           channel/send!               (constantly nil)]
               (is (thrown? clojure.lang.ExceptionInfo
-                           (pulse.send/send-pulse! (t2/select-one :model/Pulse pulse-id))))))
+                           (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))))
           (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
             (is (= {:success 1 :failed 1}
                    (frequencies (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "notification-send"))))
@@ -430,3 +435,24 @@
       (is (nil? (notification.send/notification->task-run-info
                  {:payload_type :notification/testing
                   :payload      {}}))))))
+
+(deftest status-must-be-known-test
+  (testing "the schema refuses an unknown status and takes a known one, as a keyword or a string"
+    (is (not (mr/validate ::task-history.schema/task-run.update {:status :bogus})))
+    (is (mr/validate ::task-history.schema/task-run.update {:status :abandoned}))
+    (is (= {:status :abandoned} (lib/normalize ::task-history.schema/task-run.update {:status "abandoned"})))))
+
+(deftest permission-hydration-statements-do-not-grow-with-rows-test
+  (mt/with-premium-features #{:advanced-permissions}
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [hydrate (fn [n]
+                      (t2/with-call-count [call-count]
+                        (let [rows (doall (t2/hydrate (mapv #(t2/instance :model/TaskRun {:id %}) (range 1 (inc n)))
+                                                      :can_read :can_write))]
+                          {:statements (call-count)
+                           :values     (mapv (juxt mi/can-read? :can_write) rows)})))]
+        (hydrate 1)
+        (is (= (:statements (hydrate 2)) (:statements (hydrate 6))))
+        (testing "each row gets the answer the per-row check gave"
+          (let [answer (boolean (#'task-run/can-access?))]
+            (is (= (repeat 6 [answer answer]) (:values (hydrate 6))))))))))

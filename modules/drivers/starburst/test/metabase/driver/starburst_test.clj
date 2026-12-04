@@ -13,6 +13,7 @@
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.starburst :as starburst]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezones-test :as timezones-test]
@@ -39,7 +40,8 @@
 (deftest file-path-parameters-must-be-readable-test
   (testing "a user-supplied file-path connection parameter has to be in the readable paths"
     (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
-      (let [spec #(driver.u/validate-connection-file-paths! :starburst (merge {:host "h" :port 8080 :catalog "c" :user "u"} %))]
+      (let [spec #(driver.u/validate-connection-file-paths!
+                   :starburst (merge {:host "h" :port 8080 :catalog "c" :user "u"} %))]
         (testing "a path outside the allowed directories is refused"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
                                 (spec {:SSLKeyStorePath "/etc/secret.pem"})))
@@ -97,7 +99,7 @@
                       {:name "venues" :schema "default"}
                       {:name "checkins" :schema "default"}
                       {:name "users" :schema "default"}}}
-           (-> (driver/describe-database :starburst (mt/db))
+           (-> (driver/describe-database :starburst (lib.metadata/database (mt/metadata-provider)))
                (update :tables #(into #{} (filter (comp #{"categories"
                                                           "venues"
                                                           "checkins"
@@ -134,7 +136,7 @@
                        :database-type "integer"
                        :base-type     :type/Integer
                        :database-position 0}}}
-           (driver/describe-table :starburst (mt/db) (t2/select-one :model/Table :id (mt/id :venues)))))))
+           (driver/describe-table :starburst (lib.metadata/database (mt/metadata-provider)) (t2/select-one :model/Table :id (mt/id :venues)))))))
 
 (deftest table-rows-sample-test
   (mt/test-driver :starburst
@@ -172,7 +174,7 @@
   (mt/test-driver :starburst
     (testing "If global timezone is 'SYSTEM', should use system timezone"
       (is (= "UTC"
-             (driver/db-default-timezone driver/*driver* (mt/db)))))))
+             (driver/db-default-timezone driver/*driver* (lib.metadata/database (mt/metadata-provider))))))))
 
 (deftest template-tag-timezone-test
   (mt/test-driver :starburst
@@ -249,7 +251,7 @@
         (t2.with-temp/with-temp [:model/Database db {:engine :starburst, :name "Temp starburst JDBC Schema DB", :details with-schema}]
           (mt/with-db db
             ;; same as test_data, but with schema, so should NOT pick up venues, users, etc.
-            (sync/sync-database! db)
+            (sync/sync-database! (:id db))
             (is (= [{:name t, :schema s, :db_id (mt/id)}]
                    (map #(select-keys % [:name :schema :db_id]) (t2/select :model/Table :db_id (mt/id)))))))
         (execute-ddl! [(format "DROP TABLE %s.%s" s t)
@@ -413,7 +415,7 @@
     (testing "have-select-privilege? returns true if table exists"
       (sql-jdbc.execute/do-with-connection-with-options
        driver/*driver*
-       (mt/db)
+       (mt/id)
        nil
        (fn [^Connection conn]
          (is (true?
@@ -421,8 +423,18 @@
     (testing "have-select-privilege? returns false if table does not exist"
       (sql-jdbc.execute/do-with-connection-with-options
        driver/*driver*
-       (mt/db)
+       (mt/id)
        nil
        (fn [^Connection conn]
          (is (false?
               (sql-jdbc.sync.interface/have-select-privilege? driver/*driver* conn "default" "fake_table"))))))))
+
+(deftest ^:parallel url-building-details-reject-separators-test
+  (doseq [details [{:host "localhost" :port 8080 :catalog "c" :schema "a?b"}
+                   {:host "localhost" :port 8080 :catalog "c" :schema "a%26b"}]]
+    (testing (pr-str details)
+      (is (=? {:status-code 400}
+              (try (driver.u/validate-connection-parameters! :starburst details)
+                   nil
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))))

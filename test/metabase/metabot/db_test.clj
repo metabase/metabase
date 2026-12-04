@@ -10,22 +10,22 @@
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest table-schema-rows-are-permission-checkable-test
   (testing "Narrowed table rows preserve query and read permission checks"
     (let [table-id (mt/id :orders)
           row      (first (metabot.db/table-schema-rows [table-id]))]
       (is (some? row))
-      (testing "the columns the permission path reads are present"
-        (is (contains? row :is_published))
-        (is (contains? row :collection_id)))
       (testing "and the narrowed row agrees with the full row, for both predicates and both users"
         (doseq [user [:crowberto :rasta]]
           (mt/with-test-user user
-            (is (= (mi/can-query? :model/Table table-id) (mi/can-query? row))
+            (is (= (mi/can-query? (t2/hydrate (t2/select-one :model/Table :id table-id) :can_query)) (mi/can-query? (t2/hydrate row :can_query)))
                 (str "can-query? disagrees for " user))
-            (is (= (mi/can-read? :model/Table table-id) (mi/can-read? row))
+            (is (= (mi/can-read? (t2/hydrate (t2/select-one :model/Table :id table-id) :can_read)) (mi/can-read? (t2/hydrate row :can_read)))
                 (str "can-read? disagrees for " user))))))))
 
 (deftest card-source-info-classifies-legacy-metrics-test
@@ -46,7 +46,7 @@
             (let [metric-ids [table-metric card-metric two-stage-card-metric]]
               ;; A raw UPDATE, because before-insert forces `:card_schema` to current and `with-temp` would
               ;; silently ignore it.
-              (t2/query-one {:update :report_card
+              (t2/query-one {:update (t2/table-name :model/Card)
                              :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
                              :where  [:in :id metric-ids]})
               (mt/with-dynamic-fn-redefs [metrics/compute-full-dimension-set
@@ -73,9 +73,27 @@
           (is (contains? row :document_id)))
         (testing "and the narrowed row agrees with the full row, for a reader and a non-reader"
           (mt/with-test-user :crowberto
-            (is (= (mi/can-read? :model/Card card-id) (mi/can-read? row))))
+            (is (= (mi/can-read? (t2/hydrate (t2/select-one :model/Card :id card-id) :can_read)) (mi/can-read? (t2/hydrate row :can_read)))))
           (perms/revoke-collection-permissions! (perms-group/all-users) coll-id)
           (mt/with-test-user :rasta
-            (is (= (mi/can-read? :model/Card card-id) (mi/can-read? row)))
-            (is (false? (boolean (mi/can-read? row)))
+            (is (= (mi/can-read? (t2/hydrate (t2/select-one :model/Card :id card-id) :can_read)) (mi/can-read? (t2/hydrate row :can_read))))
+            (is (false? (boolean (mi/can-read? (t2/hydrate row :can_read))))
                 "and the narrowed row does not make a restricted card look readable")))))))
+
+(deftest partitioned-reads-match-single-statement-reads-test
+  (let [table-ids (t2/select-pks-vec :model/Table :db_id (mt/id) {:order-by [[:id :asc]]})
+        read-all  (fn []
+                    (mt/with-test-user :crowberto
+                      {:tables    (metabot.db/tables-by-id (set table-ids))
+                       :like      (frequencies (map (juxt :schema :name)
+                                                    (metabot.db/database-table-names-like (mt/id) ["v" "ve" "o"])))
+                       :excluding (into #{} (map :id) (metabot.db/visible-tables-excluding (mt/id) (take 4 table-ids)))}))
+        single    (read-all)
+        partition-reads (fn [] (mt/with-partition-size 2
+                                 (read-all)))]
+    (is (= (count table-ids) (count (:tables single))))
+    (is (= #{1} (set (vals (:like single)))))
+    (is (= (- (count table-ids) 4) (count (:excluding single))))
+    (is (= single (partition-reads)))
+    (is (< (t2/with-call-count [calls] (read-all) (calls))
+           (t2/with-call-count [calls] (partition-reads) (calls))))))

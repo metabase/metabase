@@ -8,6 +8,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [metabase.lib-be.db :as lib-be.db]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.message :as message]
@@ -20,7 +21,8 @@
    [metabase.query-processor.pivot.test-util :as qp.pivot.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -101,6 +103,20 @@
             (is (nil? (:query_handle payload)))
             (is (nil? (:next_cursor payload)))))))))
 
+(deftest ^:parallel run-card-with-dynamic-goal-test
+  (testing "a card whose chart reads a dynamic goal runs and returns only its own rows (GDGT-3505)"
+    (mt/with-temp [:model/Card {goal-id :id} (plain-card "rsq goal source")
+                   :model/Card {card-id :id} (assoc (plain-card "rsq goal chart")
+                                                    :display                :progress
+                                                    :visualization_settings {:progress.goal {:id     goal-id
+                                                                                             :type   "card"
+                                                                                             :column "ID"}})]
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [payload (tool-result (call-run-saved-question {:id card-id :row_limit 5}))]
+          (is (= 5 (:returned payload)))
+          (is (= ["ID" "CATEGORY"] (map :name (:cols payload))))
+          (is (not (contains? payload :referenced_entities))))))))
+
 (deftest ^:parallel run-complete-result-not-truncated-test
   (testing "a result that fits under row_limit reports truncated: false and carries no steering line"
     (mt/with-temp [:model/Card {card-id :id} (plain-card "rsq complete")]
@@ -161,7 +177,7 @@
                                                                :display-name "Category"
                                                                :type         :dimension
                                                                :widget-type  :string/=
-                                                               :dimension    [:field (mt/id :products :category) nil]}}})}]
+                                                               :field-id     (mt/id :products :category)}}})}]
       (mt/with-current-user (mt/user->id :rasta)
         (let [clean   (tool-result (call-run-saved-question
                                     {:id card-id :parameters [{:id "cat_ff" :value ["Widget" "Gadget"]}]}))
@@ -413,3 +429,14 @@
       (doseq [bad ["0" "-1" "016211" "1.0" "not-an-id"]]
         (is (str/includes? (tool-error (call-run-saved-question {:id bad})) "entity_id")
             (str "expected " (pr-str bad) " to be rejected"))))))
+
+(deftest ^:parallel app-db-failure-in-query-run-is-internal-test
+  (testing "A run that fails in an app DB lookup is an internal error, without the app DB's SQL"
+    (let [mp    (mt/metadata-provider)
+          query (lib/query mp (lib.metadata/table mp (mt/id :products)))]
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+        (mt/with-current-user (mt/user->id :rasta)
+          (mt/with-dynamic-fn-redefs [lib-be.db/columns (fn [& _]
+                                                          (t2/with-transaction [_conn]
+                                                            (t2/query {:select [:no_such_column] :from [(t2/table-name :model/Field)]})))]
+            (is (= "Internal error" (tool-error (call-run-saved-question {:id card-id}))))))))))

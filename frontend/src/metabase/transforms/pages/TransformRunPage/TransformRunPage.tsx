@@ -6,7 +6,6 @@ import { useTransformWithPolling } from "metabase/transforms/hooks/use-transform
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
-import { TransformDisconnectedDatabaseBanner } from "../../components/TransformDisconnectedDatabaseBanner";
 import { TransformHeader } from "../../components/TransformHeader";
 
 import { RunSection } from "./RunSection";
@@ -23,7 +22,7 @@ export const TransformRunPage = () => {
     isLoading: isLoadingTransform,
     error: transformError,
   } = useTransformWithPolling(transformId);
-  const { readOnly, permissionsReadOnly, isLoadingDatabases, databasesError } =
+  const { readOnly, isLoadingDatabases, databasesError } =
     useTransformPermissions({ transform });
   const isLoading = isLoadingTransform || isLoadingDatabases;
   const error = transformError || databasesError;
@@ -39,12 +38,7 @@ export const TransformRunPage = () => {
   return (
     <PageContainer data-testid="transforms-run-content">
       <TransformHeader transform={transform} readOnly={readOnly} />
-      <TransformDisconnectedDatabaseBanner transform={transform} />
-      <RunSection
-        transform={transform}
-        readOnly={readOnly}
-        permissionsReadOnly={permissionsReadOnly}
-      />
+      <RunSection transform={transform} readOnly={readOnly} />
     </PageContainer>
   );
 };

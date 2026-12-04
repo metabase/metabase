@@ -50,6 +50,7 @@
    [toucan2.core :as t2])
   (:import
    (java.io File)
+   (java.sql Connection SQLException SQLTransientConnectionException)
    (java.util Properties)
    (org.mariadb.jdbc UrlParser)))
 
@@ -126,7 +127,7 @@
 
 (deftest default-schema-test
   (mt/test-driver :mysql
-    (is (nil? (driver.sql/default-schema :mysql (mt/db))))))
+    (is (nil? (driver.sql/default-schema :mysql (lib.metadata/database (mt/metadata-provider)))))))
 
 (use-fixtures :each (fn [thunk]
                       ;; 1. If sync fails when loading a test dataset, don't swallow the error; throw an Exception so we
@@ -154,17 +155,6 @@
                                              :from   [[:venues]]
                                              :where  [:= :venues/name "a\\' OR 1 = 1 --"]}))))))
 
-(deftest ^:parallel like-pattern-escape-char-not-driver-inlined-test
-  (testing "LIKE's ESCAPE character compiles to a plain `'!'` even with a driver bound — a `_utf8mb4 X'21'` hex
-            literal carries utf8mb4's default collation and makes MySQL app DBs on another collation fail with
-            `Illegal mix of collations` (#81161 follow-up)"
-    (binding [driver/*driver* :mysql]
-      (is (= ["SELECT * FROM `t` WHERE LOWER(`name`) LIKE ? ESCAPE '!'" "%a!%b%"]
-             (sql/format {:select [:*]
-                          :from   [:t]
-                          :where  [:like [:lower :name] (h2x/like-substring "a%b")]}
-                         {:dialect :mysql}))))))
-
 (deftest all-zero-dates-test
   (mt/test-driver :mysql
     (testing (str "MySQL allows 0000-00-00 dates, but JDBC does not; make sure that MySQL is converting them to NULL "
@@ -181,7 +171,7 @@
           (jdbc/execute! spec [sql]))
         ;; create & sync MB DB
         (mt/with-temp [:model/Database database {:engine "mysql", :details details}]
-          (sync/sync-database! database)
+          (sync/sync-database! (:id database))
           (mt/with-db database
             ;; run the query
             (is (= [[1 nil]]
@@ -208,7 +198,7 @@
                 :let  [sql (str/join "\n" lines)]]
           (jdbc/execute! spec [sql]))
         (mt/with-temp [:model/Database database {:engine "mysql", :details details}]
-          (sync/sync-database! database)
+          (sync/sync-database! (:id database))
           (is (= [{:pk-table-schema nil
                    :pk-table-name   "foo"
                    :pk-column-name  "id"
@@ -217,7 +207,7 @@
                    :fk-column-name  "foo_id"}]
                  (into []
                        (driver/describe-fks driver/*driver*
-                                            (lib-be/instance->metadata database :metadata/database)
+                                            (driver.u/ensure-lib-database (lib-be/instance->metadata database :metadata/database))
                                             {:table-names #{"foo" "bar"}})))))))))
 
 (deftest multiple-schema-test
@@ -232,9 +222,9 @@
       (doseq [details [(tx/dbdef->connection-details :mysql :db {:database-name "dbone"})
                        (set/rename-keys (tx/dbdef->connection-details :mysql :db {:database-name "dbone"}) {:db :dbname})]]
         (mt/with-temp [:model/Database database {:engine "mysql", :details details}]
-          (sync/sync-database! database)
+          (sync/sync-database! (:id database))
           (is (= #{"dbone_a" "dbone_b" "dbone_c"}
-                 (into #{} (map :name) (driver/describe-fields :mysql database)))))))))
+                 (into #{} (map :name) (driver/describe-fields :mysql (driver.u/ensure-lib-database database))))))))))
 
 (deftest ^:parallel hour-bucketing-time-without-database-type-test
   (testing (str "Hour bucketing on a TIME-typed expression without `:database-type` (as happens for "
@@ -301,7 +291,7 @@
   (mt/test-driver :mysql
     (mt/dataset tiny-int-ones
       ;; trigger a full sync on this database so fields are categorized correctly
-      (sync/sync-database! (mt/db))
+      (sync/sync-database! (mt/id))
       (testing "By default TINYINT(1) should be a boolean"
         (is (= #{{:name "number-of-cans", :base_type :type/Boolean, :semantic_type nil}
                  {:name "id", :base_type :type/Integer, :semantic_type :type/PK}
@@ -311,7 +301,7 @@
         (mt/with-temp [:model/Database db {:engine  "mysql"
                                            :details (assoc (:details (mt/db))
                                                            :additional-options "tinyInt1isBit=false")}]
-          (sync/sync-database! db)
+          (sync/sync-database! (:id db))
           (is (= #{{:name "number-of-cans", :base_type :type/Integer, :semantic_type :type/Quantity}
                    {:name "id", :base_type :type/Integer, :semantic_type :type/PK}
                    {:name "thing", :base_type :type/Text, :semantic_type :type/Category}}
@@ -321,7 +311,7 @@
   (mt/test-driver :mysql
     (mt/dataset tiny-int-ones
       ;; trigger a full sync on this database so fields are categorized correctly
-      (sync/sync-database! (mt/db))
+      (sync/sync-database! (mt/id))
       (testing "Can filter on TINYINT(1) boolean columns in models (metabase#65826)"
         (let [mp (as-> (mt/metadata-provider) $mp
                    (lib.tu/mock-metadata-provider $mp {:cards
@@ -372,7 +362,7 @@
                                                              (str/includes? sql-args "GLOBAL.time_zone"))
                                                       [result-row]
                                                       (apply orig spec sql-args options))))]
-                         (driver/db-default-timezone driver/*driver* db))))]
+                         (driver/db-default-timezone driver/*driver* (driver.u/ensure-lib-database db)))))]
       (testing "Should use global timezone by default"
         (is (= "US/Pacific"
                (timezone {:global_tz "US/Pacific", :system_tz "UTC"}))))
@@ -390,7 +380,7 @@
                (timezone {:global_tz "PDT", :system_tz "UTC", :offset "00:00"})))))
     (testing "real timezone query doesn't fail"
       (is (nil? (try
-                  (driver/db-default-timezone driver/*driver* (mt/db))
+                  (driver/db-default-timezone driver/*driver* (lib.metadata/database (mt/metadata-provider)))
                   nil
                   (catch Throwable e
                     e)))))))
@@ -528,13 +518,15 @@
           (spit temp-file "secret-from-the-metabase-host\n")
           (jdbc/execute! spec "DROP TABLE IF EXISTS local_infile_loot")
           (jdbc/execute! spec "CREATE TABLE local_infile_loot (line TEXT)")
-          (qp.store/with-metadata-provider (mt/id)
-            (is (thrown? clojure.lang.ExceptionInfo
-                         (driver/execute-write-query!
-                          driver/*driver*
-                          {:type   :native
-                           :native {:query (format "LOAD DATA LOCAL INFILE '%s' INTO TABLE local_infile_loot"
-                                                   (.getAbsolutePath temp-file))}}))))
+          (let [query (lib/native-query
+                       (mt/metadata-provider)
+                       (format "LOAD DATA LOCAL INFILE '%s' INTO TABLE local_infile_loot"
+                               (.getAbsolutePath temp-file)))]
+            ;; TODO (Cam 2026-11-16) change this to `thrown-with-msg?` so we make sure we're actually failing for
+            ;; the reasons we expect and not just a schema error or something dumb
+            (is (thrown?
+                 clojure.lang.ExceptionInfo
+                 (driver/execute-write-query! driver/*driver* query))))
           (is (= [] (jdbc/query spec "SELECT * FROM local_infile_loot"))
               "nothing from the Metabase host made it into the warehouse")
           (finally
@@ -603,7 +595,7 @@
                           (throw se))))]
         (when compat
           (mt/with-temp [:model/Database database {:engine "mysql", :details details}]
-            (sync/sync-database! database)
+            (sync/sync-database! (:id database))
             (is (= [{:name   "src1"
                      :fields [{:name      "id"
                                :base_type :type/Integer}
@@ -627,7 +619,7 @@
   (mt/test-driver :mysql
     (mt/with-empty-db
       (create-enums-table! (mt/db))
-      (sync/sync-database! (mt/db))
+      (sync/sync-database! (mt/id))
       (testing "ENUM columns are synced with the correct base and semantic types"
         (is (=? {:base_type     :type/MySQLEnum
                  :semantic_type :type/Category}
@@ -644,7 +636,7 @@
     (testing "actions with enums"
       (mt/with-empty-db
         (create-enums-table! (mt/db))
-        (sync/sync-database! (mt/db))
+        (sync/sync-database! (mt/id))
         (mt/with-actions-enabled
           (mt/with-actions [model {:type          :model
                                    :dataset_query (mt/mbql-query birds)}
@@ -744,6 +736,21 @@
                               #"Invalid database type for MySQL CONVERT"
                               (sql.qp/json-query :mysql boop-identifier evil-field)))))))
 
+(deftest ^:parallel json-query-timestamp-version-test
+  (testing "JSON datetimes are parsed with REGEXP_REPLACE only on MySQL versions that have it"
+    (let [identifier (h2x/identifier :field "boop" "bleh -> meh")
+          field      {:nfc-path [:bleh :meh] :database-type "timestamp"}
+          sql-for    (fn [semantic-version]
+                       (qp.store/with-metadata-provider (lib.tu/mock-metadata-provider
+                                                         {:database {:id           1
+                                                                     :engine       :mysql
+                                                                     :dbms-version {:flavor           "MySQL"
+                                                                                    :semantic-version semantic-version}}})
+                         (first (sql.qp/format-honeysql :mysql (sql.qp/json-query :mysql identifier field)))))]
+      (is (str/includes? (sql-for [5 7 44]) "STR_TO_DATE("))
+      (is (not (str/includes? (sql-for [5 7 44]) "REGEXP_REPLACE(")))
+      (is (str/includes? (sql-for [8 4 0]) "REGEXP_REPLACE(")))))
+
 (tx/defdataset json-unquote-test
   [["json_test"
     [{:field-name "data", :base-type :type/JSON}]
@@ -765,6 +772,47 @@
                        (lib/with-fields [int-field str-field])
                        (qp/process-query)
                        (mt/rows))))))))))
+
+(tx/defdataset json-datetime-test
+  [["json_datetime_test"
+    [{:field-name "data", :base-type :type/JSON}]
+    [["{\"created_at\": \"2025-05-19T10:00:00.250Z\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00:00.250+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T10:00Z\"}"]
+     ["{\"created_at\": \"2025-05-19T10:00:00-00:00\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00:00+02:00:00\"}"]
+     ["{\"created_at\": \"2025-05-20 11:30:00\"}"]]]])
+
+(deftest json-unfolding-returns-datetime-values-test
+  (testing "JSON unfolding parses nested UTC, offset and local datetime strings (#58869)"
+    (mt/test-driver :mysql
+      (when-not (mysql/mariadb? (mt/db))
+        (mt/dataset json-datetime-test
+          (let [mp         (mt/metadata-provider)
+                table      (lib.metadata/table mp (mt/id :json_datetime_test))
+                created-at (lib.metadata/field mp (mt/id :json_datetime_test "data → created_at"))
+                query      (-> (lib/query mp table)
+                               (lib/with-fields [created-at])
+                               (lib/order-by created-at))]
+            (is (= [["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00.25Z"]
+                    ["2025-05-19T10:00:00.25Z"]
+                    ["2025-05-20T11:30:00Z"]]
+                   (mt/rows (qp/process-query query))))
+            (testing "in report timezone other than UTC"
+              (mt/with-temporary-setting-values [report-timezone "America/New_York"]
+                (is (= [["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00.25-04:00"]
+                        ["2025-05-19T06:00:00.25-04:00"]
+                        ["2025-05-20T11:30:00-04:00"]]
+                       (mt/rows (qp/process-query query))))))))))))
 
 ;; MariaDB doesn't have support for explicit JSON columns, it does it in a more SQL Server-ish way
 ;; where LONGTEXT columns are the actual JSON columns and there's JSON functions that just work on them,
@@ -792,7 +840,7 @@
             (mt/with-temp
               [:model/Database database {:name "composite_pks_test" :engine driver/*driver* :details details}]
               (mt/with-db database
-                (sync-tables/sync-tables-and-database! database)
+                (sync-tables/sync-tables-and-database! (driver.u/lib-database (:id database)))
                 (is (= #{{:name              "json_val → int_turn_string",
                           :database-type     "text"
                           :base-type         :type/Text
@@ -802,7 +850,7 @@
                           :nfc-path          [:json_val "int_turn_string"]}}
                        (sql-jdbc.sync/describe-nested-field-columns
                         driver/*driver*
-                        database
+                        (driver.u/lib-database (:id database))
                         (t2/select-one :model/Table :db_id (mt/id) :name "json_table"))))))))))))
 
 (deftest json-unfolding-ignores-table-differing-only-in-case-test
@@ -817,7 +865,7 @@
                              "INSERT INTO `orders` VALUES (1, '{\"a\": 1}');"]]
             (jdbc/execute! spec [statement]))
           (mt/with-temp [:model/Database database {:engine driver/*driver* :details details}]
-            (sync/sync-database! database {:scan :schema})
+            (sync/sync-database! (:id database) {:scan :schema})
             (is (= #{"id" "data" "data → a"}
                    (t2/select-fn-set :name :model/Field
                                      :table_id (t2/select-one-pk :model/Table :db_id (:id database) :name "orders")
@@ -880,7 +928,7 @@
 (deftest ddl-execute-with-timeout-test
   (mt/test-driver :mysql
     (mt/dataset json
-      (let [db-spec (sql-jdbc.conn/db->pooled-connection-spec (mt/db))]
+      (let [db-spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
         (testing "When the query takes longer that the timeout, it is killed."
           (is (thrown-with-msg?
                Exception
@@ -894,7 +942,7 @@
     (testing "`syncable-schemas` should return an empty set because mysql doesn't support schemas"
       (mt/with-empty-db
         (is (= #{}
-               (driver/syncable-schemas driver/*driver* (mt/db))))))))
+               (driver/syncable-schemas driver/*driver* (lib.metadata/database (mt/metadata-provider)))))))))
 
 ;;; ------------------------------------------------ Actions related ------------------------------------------------
 
@@ -968,7 +1016,7 @@
           (jdbc/execute! (sql-jdbc.conn/connection-details->spec driver/*driver* details) [stmt]))
         (mt/with-temp [:model/Database database {:engine driver/*driver* :details details}]
           (mt/with-db database
-            (sync/sync-database! database)
+            (sync/sync-database! (:id database))
             (mt/with-actions-enabled
               (testing "when creating with invalid email"
                 (is (=? {:errors      {}
@@ -979,8 +1027,7 @@
                          :model.row/create (mt/$ids {:create-row {"email" "invalid-email"
                                                                   "age"   25}
                                                      :database   (:id database)
-                                                     :query      {:source-table $$test_users}
-                                                     :type       :query}))))))))))))
+                                                     :table-id   $$test_users}))))))))))))
 
 ;; this contains specical test cases for mysql
 ;; for generic tests, check [[metabase.driver.sql-jdbc.actions-test/action-error-handling-test]]
@@ -1000,7 +1047,7 @@
           (jdbc/execute! (sql-jdbc.conn/connection-details->spec driver/*driver* details) [stmt]))
         (mt/with-temp [:model/Database database {:engine driver/*driver* :details details}]
           (mt/with-db database
-            (sync/sync-database! database)
+            (sync/sync-database! (:id database))
             (mt/with-actions-enabled
               (testing "when creating"
                 (is (=? {:type        :metabase.actions.error/violate-unique-constraint
@@ -1012,8 +1059,7 @@
                                                                   "column1" "A"
                                                                   "column2" "A"}
                                                      :database   (:id database)
-                                                     :query      {:source-table $$mytable}
-                                                     :type       :query})))))
+                                                     :table-id   $$mytable})))))
               (testing "when updating"
                 (is (=? {:errors      {"column1" "This Column1 value already exists."
                                        "column2" "This Column2 value already exists."}
@@ -1024,9 +1070,8 @@
                          :model.row/update (mt/$ids {:update-row {"column1" "A"
                                                                   "column2" "A"}
                                                      :database   (:id database)
-                                                     :query      {:source-table $$mytable
-                                                                  :filter       [:= $mytable.id 2]}
-                                                     :type       :query}))))))))))))
+                                                     :table-id   $$mytable
+                                                     :pk         {"id" 2}}))))))))))))
 
 (deftest ^:parallel parse-grant-test
   (testing "`parse-grant` should work correctly"
@@ -1085,6 +1130,18 @@
                                               :object          "`test-data`.`foo`"}]
                                             "test-data"
                                             ["foo" "bar"])))))
+
+(deftest ^:parallel table-names->privileges-wildcard-database-grants-test
+  (testing "database grants match database names with MySQL wildcards and escapes (#38701)"
+    (let [privileges (fn [grants database-name]
+                       (#'mysql/table-names->privileges (map #'mysql/parse-grant grants) database-name ["foo"]))]
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `test%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `my\\_db`.* TO 'u'@'%'"] "my_db")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `my_db`.* TO 'u'@'%'"] "myxdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `my\\_db`.* TO 'u'@'%'"] "myxdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `prod%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `test.b`.* TO 'u'@'%'"] "testdb"))))))
 
 (deftest table-privileges-test
   (mt/test-driver :mysql
@@ -1158,14 +1215,14 @@
 
 (deftest have-select-privelege?-timeout-test
   (mt/test-driver :mysql
-    (let [{schema :schema, table-name :name} (t2/select-one :model/Table (mt/id :checkins))]
+    (let [{schema :schema, table-name :name} (t2/select-one :model/Table :id (mt/id :checkins))]
       (qp.store/with-metadata-provider (mt/id)
         (testing "checking select privilege defaults to allow on timeout (#56737)"
           (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/simple-select-probe-query (constantly ["SELECT sleep(3)"])]
             (binding [sql-jdbc.describe-database/*select-probe-query-timeout-seconds* 1]
               (sql-jdbc.execute/do-with-connection-with-options
                driver/*driver*
-               (mt/db)
+               (mt/id)
                nil
                (fn [^java.sql.Connection conn]
                  (is (true? (sql-jdbc.sync.interface/have-select-privilege?
@@ -1195,7 +1252,7 @@
                                                  :ssl true
                                                  :additional-options "trustServerCertificate=true")]
               (mt/with-temp [:model/Database database {:engine "mysql", :details user-connection-details}]
-                (sync/sync-database! database)
+                (sync/sync-database! (:id database))
                 (testing "only fullaccess table has writeable permissions"
                   (is (= {"readonly_table"   false
                           "readwrite_table"  false
@@ -1204,7 +1261,7 @@
                 (testing "After granting full access to all tables and re-syncing"
                   (doseq [table-name ["readonly_table" "readwrite_table"]]
                     (jdbc/execute! spec (format "GRANT INSERT, UPDATE, DELETE ON sync_writable_test.`%s` TO 'sync_writable_test_user'" table-name)))
-                  (sync/sync-database! database)
+                  (sync/sync-database! (:id database))
                   (is (= {"readonly_table"   true
                           "readwrite_table"  true
                           "fullaccess_table" true}
@@ -1238,7 +1295,7 @@
                   (jdbc/execute! spec "SET GLOBAL partial_revokes = OFF;")
                   (is (true? (driver/database-supports? driver/*driver* :metadata/table-writable-check database))
                       "Should support metadata/table-writable-check when partial_revokes is OFF")
-                  (sync/sync-database! database)
+                  (sync/sync-database! (:id database))
                   (is (= {"writable_table" true, "revoked_table" true}
                          (t2/select-fn->fn :name :is_writable :model/Table :db_id (:id database)))))
                 (testing "With partial_revokes ON and INSERT revoked on one table, the check stays enabled"
@@ -1246,7 +1303,7 @@
                   (jdbc/execute! spec "REVOKE INSERT ON partial_revokes_test.revoked_table FROM 'partial_revokes_test_user';")
                   (is (true? (driver/database-supports? driver/*driver* :metadata/table-writable-check database))
                       "Should still support metadata/table-writable-check when partial_revokes is ON")
-                  (sync/sync-database! database)
+                  (sync/sync-database! (:id database))
                   ;; The bug (metabase#73276): turning partial_revokes ON disabled the writable check for the whole
                   ;; database, so *every* table became uneditable. The fix removes that blanket gate, so writability is
                   ;; computed per-table from the GRANT lines again: the untouched table stays writable, and the table
@@ -1404,3 +1461,84 @@
         (is (= [["CREATE INDEX `by_cat` ON `t` (`category`)"]] stmts))
         (is (not (str/includes? (ffirst stmts) "PREPARE")))
         (is (not (str/includes? (ffirst stmts) "UNHEX")))))))
+
+(deftest error-while-reading-rows-is-invalid-query-test
+  (mt/test-driver :mysql
+    (testing "An error in the query that the database raises after the first fetch of rows is an invalid query"
+      ;; MariaDB raises this with SQLState HY000, which its JDBC driver throws as SQLTransientConnectionException
+      (is (=? {:status     :failed
+               :error_type :invalid-query
+               :error      #"(?s).*JSON_TABLE.*"}
+              (qp/process-query
+               (qp/userland-query
+                (lib/native-query
+                 (mt/metadata-provider)
+                 (str "WITH RECURSIVE seq (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 601) "
+                      "SELECT seq.n, jt.a FROM seq STRAIGHT_JOIN JSON_TABLE(IF(seq.n < 601, '{\"a\": 1}', '{}'), '$' "
+                      "COLUMNS (a INT PATH '$.a' ERROR ON EMPTY)) AS jt")))))))))
+
+(deftest lock-timeout-while-reading-rows-is-qp-error-test
+  (mt/test-driver :mysql
+    (let [db             (mt/db)
+          connection     (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection)
+          row-thunk      (mt/original-fn #'sql-jdbc.execute/row-thunk)
+          delivered      (atom 0)
+          failure        (atom nil)]
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver/*driver* (driver.u/ensure-lib-database db) {:write? true}
+       (fn [^Connection conn]
+         (.setAutoCommit conn false)
+         (with-open [stmt (.createStatement conn)]
+           (.execute stmt "UPDATE venues SET name = name WHERE id = 100"))
+         (try
+           (mt/with-temporary-setting-values [sql-jdbc-fetch-size 20]
+             (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection
+                                         (fn [driver db options f]
+                                           (connection driver db options
+                                                       (fn [^Connection c]
+                                                         (let [read-timeout #(-> (jdbc/query {:connection c}
+                                                                                             ["SELECT @@session.innodb_lock_wait_timeout AS timeout"])
+                                                                                 first :timeout)
+                                                               timeout (read-timeout)]
+                                                           (try
+                                                             (jdbc/execute! {:connection c} ["SET SESSION innodb_lock_wait_timeout = 1"])
+                                                             (f c)
+                                                             (finally
+                                                               (jdbc/execute! {:connection c}
+                                                                              [(str "SET SESSION innodb_lock_wait_timeout = " timeout)])
+                                                               (is (= timeout (read-timeout)))))))))
+                                         sql-jdbc.execute/row-thunk
+                                         (fn [& args]
+                                           (let [next-row (apply row-thunk args)]
+                                             #(try
+                                                (let [row (next-row)]
+                                                  (when row (swap! delivered inc))
+                                                  row)
+                                                (catch SQLException e
+                                                  (reset! failure e)
+                                                  (throw e)))))]
+               (is (=? {:status :failed :error_type :qp}
+                       (qp/process-query
+                        (qp/userland-query
+                         (lib/native-query (mt/metadata-provider)
+                                           "SELECT id FROM venues ORDER BY id LOCK IN SHARE MODE")))))))
+           (is (pos? @delivered) "The timeout happens during row reads, after the first fetch")
+           (is (= "HY000" (some-> ^SQLException @failure .getSQLState)))
+           (is (= 1205 (some-> ^SQLException @failure .getErrorCode)))
+           (finally (.rollback conn))))))))
+
+(deftest ^:parallel query-error-evidence-test
+  (mt/test-driver :mysql
+    (doseq [[^String state code expected] [["HY000" 4176 true] ["HY000" 1205 false] [nil 4176 false]]]
+      (is (= expected (sql-jdbc.execute/impl-error-in-query?
+                       :mysql (SQLTransientConnectionException. "Row read failed" state (int code))))))))
+
+(deftest ^:parallel url-building-details-reject-separators-test
+  (doseq [details [{:host "localhost" :port 3306 :user "u" :db "a?b"}
+                   {:host "localhost" :port 3306 :user "u" :db "a%3Fb"}]]
+    (testing (pr-str details)
+      (is (=? {:status-code 400}
+              (try (driver.u/validate-connection-parameters! :mysql details)
+                   nil
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))))

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { msgid, ngettext, t } from "ttag";
 import _ from "underscore";
 
@@ -17,6 +17,7 @@ import { PLUGIN_TENANTS } from "metabase/plugins";
 import {
   ActionIcon,
   Anchor,
+  Box,
   Flex,
   Icon,
   Menu,
@@ -36,8 +37,11 @@ import S from "./ConversationDetailPage.module.css";
 
 export function ConversationHeader({
   conversation,
+  actions,
 }: {
   conversation: ConversationDetail;
+  /** Controls shown at the right of the title row. */
+  actions?: ReactNode;
 }) {
   const { data: forkedFromConversation } =
     useGetMetabotAnalyticsConversationQuery(
@@ -100,14 +104,14 @@ export function ConversationHeader({
           </Flex>
           <Flex gap="xl" align="center" wrap="wrap">
             <Flex gap="xxs" align="center">
-              <Icon name="calendar" size={16} c="text-disabled" />
+              <Icon name="calendar" size={16} c="text-secondary" />
               <Text size="md" c="text-secondary">
                 <DateTime value={conversation.created_at} unit="day" />
               </Text>
             </Flex>
             {firstProfile && (
               <Flex gap="xxs" align="center">
-                <Icon name="metabot" size={16} c="text-disabled" />
+                <Icon name="metabot" size={16} c="text-secondary" />
                 <Text size="md" c="text-secondary">
                   {renderMetabotProfileLabel(firstProfile)}
                 </Text>
@@ -116,13 +120,13 @@ export function ConversationHeader({
             {(userGroupsInfo.userGroups.length > 0 ||
               userGroupsInfo.isAdmin) && (
               <Flex gap="xxs" align="center">
-                <Icon name="group" size={16} c="text-disabled" />
+                <Icon name="group" size={16} c="text-secondary" />
                 <UserGroupsMenu {...userGroupsInfo} />
               </Flex>
             )}
             {tenant && (
               <Flex gap="xxs" align="center">
-                <Icon name="company" size={16} c="text-disabled" />
+                <Icon name="company" size={16} c="text-secondary" />
                 <Anchor
                   component={ForwardRefLink}
                   to={EnterpriseUrls.editTenant(tenant.id)}
@@ -136,7 +140,7 @@ export function ConversationHeader({
             )}
             {conversation.forked_from_conversation_id && (
               <Flex gap="xxs" align="center">
-                <Icon name="git_branch" size={16} c="text-disabled" />
+                <Icon name="git_branch" size={16} c="text-secondary" />
                 <Anchor
                   component={ForwardRefLink}
                   to={Urls.monitorAiAuditingConversationDetail(
@@ -152,6 +156,7 @@ export function ConversationHeader({
             )}
           </Flex>
         </Stack>
+        {actions && <Box flex="none">{actions}</Box>}
       </Flex>
     </>
   );
@@ -223,7 +228,7 @@ function UserGroupsMenu({
         >
           <Flex component="span" align="center" gap={4}>
             <span>{summaryText}</span>
-            <Icon name="chevrondown" size={10} c="text-disabled" />
+            <Icon name="chevrondown" size={10} c="text-secondary" />
           </Flex>
         </Anchor>
       </Menu.Target>

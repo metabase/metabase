@@ -12,7 +12,6 @@
    [:is-data-analyst?   {:optional true} :boolean]
    [:user-locale        {:optional true} [:maybe string?]]
    [:is-group-manager?  {:optional true} :boolean]
-   [:permissions-set    {:optional true} [:set :string]]
    [:settings           {:optional true} [:maybe [:or ms/UserSettings :string]]]
    [:token-scopes       {:optional true} [:maybe [:set [:or :keyword :string]]]]
    [:token-scopes-checked {:optional true} :boolean]
@@ -104,12 +103,20 @@
    [:token-exchange?         {:optional true} :boolean]
    [:metabase.server.middleware.offset-paging/limit  {:optional true} [:maybe :int]]
    [:metabase.server.middleware.offset-paging/offset {:optional true} [:maybe :int]]
+   [:metabase.server.middleware.isolated-origin/isolated-origin? {:optional true} :boolean]
    [:accept                  {:optional true} [:maybe :string]]
    [:redirect-strategy       {:optional true} [:maybe :keyword]]
    [:method                  {:optional true} [:maybe :keyword]]
    [:compojure/route         {:optional true} [:maybe [:tuple :keyword :string]]]
    [:remember                {:optional true} [:maybe :string]]
    [:slack/validated?        {:optional true} :boolean]
+   ;; The Metabot reply that the query of this request draws a chart for, checked by
+   ;; `metabase.metabot.query-run-link/+query-run-link`.
+   [:metabot/query-run-link  {:optional true} [:maybe
+                                               [:map {:closed true}
+                                                [:metabot-conversation-id :string]
+                                                [:metabot-message-id      {:optional true} :int]
+                                                [:metabot-rerun?          :boolean]]]]
    [:token-scopes            {:optional true} [:maybe [:set [:or :keyword :string]]]]
    [:token-scopes-checked    {:optional true} :boolean]
    [:authenticated-via-oauth? {:optional true} :boolean]

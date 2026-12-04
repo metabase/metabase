@@ -41,7 +41,7 @@
                 ((requiring-resolve 'metabase.premium-features.token-check/-token-status))))
 
 (defsetting locked-meters
-  (deferred-tru "Locally-mirrored is-locked state per meter, refreshed on each successful token-check.")
+  "Locally-mirrored is-locked state per meter, refreshed on each successful token-check."
   :encryption :no
   :type       :json
   :visibility :internal
@@ -331,7 +331,7 @@
   :library)
 
 (defsetting security-center-disabled
-  (deferred-tru "Globally disable Security Center as a customer-controlled escape hatch.")
+  "Globally disable Security Center as a customer-controlled escape hatch."
   :type             :boolean
   :feature          :admin-security-center
   :default          false
@@ -382,8 +382,12 @@
   :data-complexity-score)
 
 (define-premium-feature enable-writable-connection?
-  "Should we allow admins to configure separate write connection credentials?"
-  :writable-connection)
+  "Should we allow admins to configure separate write connection credentials? Pro and Enterprise plans grant
+  `:writable-connection-basic`; the Advanced Transforms add-on grants `:writable-connection`, which also meters transforms."
+  :writable-connection
+  :getter #(and config/ee-available?
+                (or (has-feature? :writable-connection)
+                    (has-feature? :writable-connection-basic))))
 
 (define-premium-feature ^{:added "0.61.0"} enable-ai-controls?
   "Should we enable AI controls (metabot permissions, scope management)?"
@@ -392,6 +396,15 @@
 (define-premium-feature ^{:added "0.62.0"} enable-schema-viewer?
   "Should we allow users to view database schemas as ER diagrams?"
   :schema-viewer)
+
+(define-premium-feature enable-workspaces?
+  "Should we allow users to manage workspaces?"
+  :workspaces)
+
+(define-premium-feature enable-change-log?
+  "Should we log which rows each write changes (the change log)?"
+  :change-log
+  :visibility :internal)
 
 (defn- -token-features []
   {:admin_security_center          (security-center-enabled?)
@@ -453,6 +466,7 @@
    :transforms-python              (enable-python-transforms?)
    :transforms-testing             (enable-transform-testing?)
    :upload_management              (enable-upload-management?)
+   :workspaces                     (enable-workspaces?)
    :whitelabel                     (enable-whitelabeling?)
    :writable_connection            (enable-writable-connection?)
    :ai_controls                    (enable-ai-controls?)})

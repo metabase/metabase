@@ -45,13 +45,20 @@
   [_driver]
   {"keystorepath"        :read
    "truststorepath"      :read
-   "oauthtruststorepath" :read
-   "LogPath"             :write})
+   "oauthtruststorepath" :read})
 
 (defmethod driver/non-file-path-parameters :vertica
   [_driver]
   ["directbatchinsert" "jaasconfigname" "kerberoshostname" "kerberosservicename" "keystorepassword" "logintimeout"
    "loglevel" "lognamespace" "metadatacachelifetime" "oauthtruststorepassword" "truststorepassword"])
+
+(defmethod driver/disallowed-connection-parameters :vertica
+  [driver]
+  (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
+        [;; Names OAuth token and discovery URLs inside a JSON value, where they cannot be checked as hosts
+         "OAuthJsonConfig"
+         ;; Writes the driver log to a chosen local directory
+         "LogPath"]))
 
 (doseq [[feature supported?] {:convert-timezone                 true
                               :database-routing                 false
@@ -64,6 +71,7 @@
                               :now                              true
                               :percentile-aggregations          false
                               :regex/lookaheads-and-lookbehinds false
+                              :stage-ctes                       true
                               :test/jvm-timezone-setting        false
                               :uuid-type                        true}]
   (defmethod driver/database-supports? [:vertica feature] [_driver _feature _db] supported?))

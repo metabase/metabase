@@ -5,14 +5,15 @@
    [clojure.test :refer :all]
    [compojure.response]
    [metabase.api.common :as mb.api]
+   [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.llm.settings :as llm.settings]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.ai :as metabot.ai]
    [metabase.metabot.api :as api]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.context :as metabot.context]
@@ -34,6 +35,7 @@
    [metabase.test.server.handler :as test.server.handler]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -142,6 +144,13 @@
                                                :contextWindowTokens 1000}}
                             (u/seek #(= "finish" (:type %)) events))
                         "finish event carries accumulated and final-call context usage"))
+                  (testing "the finish event carries the server's elapsed time, and the stored reply gives the same number"
+                    (let [elapsed (get-in (u/seek #(= "finish" (:type %)) events) [:messageMetadata :elapsedMs])
+                          reply   (u/seek #(= :assistant (:role %)) messages)]
+                      (is (nat-int? elapsed))
+                      (is (= elapsed (metabot.persistence/elapsed-ms (:created_at reply) (:finished_at reply))))
+                      (is (= elapsed (:elapsedMs (u/seek #(= "agent" (:role %))
+                                                         (metabot.persistence/messages->client-messages messages)))))))
                   (is (=? {:user_id (mt/user->id :rasta)}
                           conv))
                   ;; Native agent stores parts in the v2 at-rest format
@@ -151,7 +160,11 @@
                             :data_version 2}
                            {:total_tokens  pos-int?
                             :role          :assistant
-                            :data          [{:type "step-start"}
+                            ;; the <context> block sent before the user's message comes first, so the
+                            ;; next turn can send that message again with the same bytes
+                            :data          [{:type "data-context"
+                                             :data {:block #"(?s)<context>.*</context>\n" :full true}}
+                                            {:type "step-start"}
                                             {:type "text" :text "Hello from native agent!" :state "done"}]
                             :data_version  2
                             ;; the provider truncated this turn, so the row records why it stopped
@@ -415,12 +428,12 @@
 
 (deftest conversation-title-generation-persists-title-test
   (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}]
-    (let [generate-title! #(#'conversation-title/generate! conversation-id "default" "Show orders by month")
+    (let [generate-title! #(#'conversation-title/generate! conversation-id {:audience :internal} "Show orders by month")
           stored-title    #(t2/select-one-fn :title :model/MetabotConversation :id conversation-id)]
-      (mt/with-dynamic-fn-redefs [metabot.self/call-llm-structured (constantly {:title "\"Orders by Month!\""})]
+      (mt/with-dynamic-fn-redefs [metabot.ai/call-llm! (constantly {:title "\"Orders by Month!\""})]
         (is (= "Orders by Month" (generate-title!)))
         (is (= "Orders by Month" (stored-title))))
-      (mt/with-dynamic-fn-redefs [metabot.self/call-llm-structured (constantly {:title "Different title"})]
+      (mt/with-dynamic-fn-redefs [metabot.ai/call-llm! (constantly {:title "Different title"})]
         (is (nil? (generate-title!)))
         (is (= "Orders by Month" (stored-title)))))))
 
@@ -428,10 +441,10 @@
   (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)
                                                                    :title   "Existing Title"}]
     (mt/with-dynamic-fn-redefs
-      [metabot.self/call-llm-structured (fn [& _]
-                                          (throw (ex-info "should not generate" {})))]
+      [metabot.ai/call-llm! (fn [& _]
+                              (throw (ex-info "should not generate" {})))]
       (is (= {:status :ready :title "Existing Title"}
-             (conversation-title/ensure-title! conversation-id "default" "Show orders by month")))
+             (conversation-title/ensure-title! conversation-id {:audience :internal} "Show orders by month")))
       (is (= {:status "ready" :title "Existing Title"}
              (conversation-title/title-status conversation-id))))))
 
@@ -440,12 +453,12 @@
     (let [gate       (promise)
           call-count (atom 0)]
       (mt/with-dynamic-fn-redefs
-        [metabot.self/call-llm-structured (fn [& _]
-                                            (swap! call-count inc)
-                                            @gate
-                                            {:title "Recovered Title"})]
-        (let [future-1 (conversation-title/submit! conversation-id "default" "Show orders by month")
-              future-2 (conversation-title/submit! conversation-id "default" "Use a different prompt")]
+        [metabot.ai/call-llm! (fn [& _]
+                                (swap! call-count inc)
+                                @gate
+                                {:title "Recovered Title"})]
+        (let [future-1 (conversation-title/submit! conversation-id {:audience :internal} "Show orders by month")
+              future-2 (conversation-title/submit! conversation-id {:audience :internal} "Use a different prompt")]
           (is (some? future-1))
           (is (identical? future-1 future-2))
           (is (= {:status "pending" :title nil}
@@ -762,6 +775,10 @@
                   (is (re-find #"(?i)agent setup exploded" response))
                   (is (str/includes? response "\"finishReason\":\"error\"")
                       "the errored stream is closed with a finish event")
+                  (is (re-find #"\"messageMetadata\":\{\"elapsedMs\":\d+\}" response)
+                      "that finish event carries the server's elapsed time")
+                  (is (some? (:finished-at @stored-kwargs))
+                      "the time it counts to goes into the row")
                   (is (str/includes? response "data: [DONE]")
                       "the stream terminates with [DONE]"))))))))))
 
@@ -798,6 +815,15 @@
                          :source_id   1
                          :source_type "table"
                          :positive    true}))))))
+
+(deftest ^:parallel source-feedback-refuses-unsupported-source-type-test
+  (testing "POST /metabot/source-feedback refuses a source type other than a table, card or model"
+    (is (=? {:errors {:source_type some?}}
+            (mt/user-http-request :rasta :post 400 "metabot/source-feedback"
+                                  {:message_id  (str (random-uuid))
+                                   :source_id   42
+                                   :source_type "dashboard"
+                                   :positive    true})))))
 
 (deftest source-feedback-returns-no-content-test
   (testing "POST /metabot/source-feedback returns 204 after persisting feedback"
@@ -1107,6 +1133,48 @@
             (is (= (streamed-message-id third-response)
                    (metabot.persistence/leaf-external-id conversation-id)))))))))
 
+(deftest agent-streaming-replaces-trailing-aborted-turn-test
+  (testing "resubmit whose parent points before an aborted turn replaces the aborted pair"
+    (with-mock-streaming-provider!
+      (fn []
+        (let [conversation-id (str (random-uuid))
+              first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                    (agent-request conversation-id "first"))
+              parent-1        (streamed-message-id first-response)]
+          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                (agent-request conversation-id "second (aborted)"
+                                               :parent_message_id parent-1))
+          (t2/update! :model/MetabotMessage
+                      :id (:id (last (filter #(= :assistant (:role %)) (conversation-rows conversation-id))))
+                      {:finished false})
+          (let [third-response (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                     (agent-request conversation-id "third"
+                                                                    :parent_message_id parent-1))
+                rows           (conversation-rows conversation-id)]
+            (is (= [:user :assistant] (map :role (filter :deleted_at rows))))
+            (is (= [:user :assistant :user :assistant] (map :role (remove :deleted_at rows))))
+            (is (= (streamed-message-id third-response)
+                   (metabot.persistence/leaf-external-id conversation-id)))))))))
+
+(deftest agent-streaming-keeps-in-flight-turn-test
+  (testing "resubmit whose parent points before still-streaming turn is rejected"
+    (with-mock-streaming-provider!
+      (fn []
+        (let [conversation-id (str (random-uuid))
+              first-response  (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                    (agent-request conversation-id "first"))
+              parent-1        (streamed-message-id first-response)]
+          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                (agent-request conversation-id "second (in flight)"
+                                               :parent_message_id parent-1))
+          (is (= 1 (t2/update! :model/MetabotMessage
+                               :id (:id (last (filter #(= :assistant (:role %)) (conversation-rows conversation-id))))
+                               {:finished nil})))
+          (mt/user-http-request :rasta :post 409 "metabot/agent-streaming"
+                                (agent-request conversation-id "third"
+                                               :parent_message_id parent-1))
+          (is (empty? (filter :deleted_at (conversation-rows conversation-id)))))))))
+
 (deftest agent-streaming-retry-test
   (testing "retry_message_id regenerates the response without inserting a new user row"
     (with-mock-streaming-provider!
@@ -1212,12 +1280,14 @@
             (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
                                   (agent-request conversation-id "follow-up-prompt"
                                                  :parent_message_id parent-id))
-            (let [msgs (input-messages (last @requests))]
+            (let [[sent-prompt] (input-messages (first @requests))
+                  msgs          (input-messages (last @requests))]
               (is (= 2 (count @requests)))
-              (is (= [[:user "prior-user-prompt"]
+              (is (=? [:user #"(?s)<context>.*</context>\nprior-user-prompt"] sent-prompt))
+              (is (= [sent-prompt
                       [:assistant "prior-assistant-reply"]]
                      (take 2 msgs))
-                  "prior turn replayed with the right roles, order, and content")
+                  "prior turn replayed with the right roles, order, and content, the prompt as it was sent")
               (is (= 3 (count msgs))
                   "exactly prior user + prior assistant + new prompt — no duplicated turns")
               (is (= :user (first (nth msgs 2))))
@@ -1242,7 +1312,7 @@
                                                    :parent_message_id parent-id))
               (is (= [[conversation-id "first prompt"]
                       [conversation-id "first prompt"]]
-                     (mapv (fn [[conversation-id _profile-id message]]
+                     (mapv (fn [[conversation-id _audience message]]
                              [conversation-id message])
                            @title-requests))))))))))
 
@@ -1344,33 +1414,6 @@
            (metabot.persistence/extract-usage
             [{:type :usage :usage {:promptTokens 50 :completionTokens 10}}])))))
 
-(deftest combine-text-parts-xf-test
-  (testing "passes through non-text parts"
-    (is (= [{:type :tool, :id 1} {:type :tool, :id 2}]
-           (into [] (metabot.persistence/combine-text-parts-xf)
-                 [{:type :tool, :id 1} {:type :tool, :id 2}]))))
-  (testing "combines consecutive text parts"
-    (is (= [{:type :text, :text "hello world"}]
-           (into [] (metabot.persistence/combine-text-parts-xf)
-                 [{:type :text, :text "hello "}
-                  {:type :text, :text "world"}]))))
-  (testing "combines multiple runs"
-    (is (= [{:type :text, :text "ab"}
-            {:type :tool, :id 1}
-            {:type :text, :text "cd"}]
-           (into [] (metabot.persistence/combine-text-parts-xf)
-                 [{:type :text, :text "a"}
-                  {:type :text, :text "b"}
-                  {:type :tool, :id 1}
-                  {:type :text, :text "c"}
-                  {:type :text, :text "d"}]))))
-  (testing "handles empty input"
-    (is (= [] (into [] (metabot.persistence/combine-text-parts-xf) []))))
-  (testing "handles single text part"
-    (is (= [{:type :text, :text "solo"}]
-           (into [] (metabot.persistence/combine-text-parts-xf)
-                 [{:type :text, :text "solo"}])))))
-
 (defn- start-and-finalize-with-provider!
   "Helper: run start-turn! + finalize-assistant-turn! under `provider`, return the
   finalized assistant row."
@@ -1391,7 +1434,7 @@
               {:type :usage :model "claude-sonnet-4-6" :usage {:promptTokens 100 :completionTokens 50}}
               {:type :data :data-type "state" :data {:step 1}}
               {:type :finish}])
-            (t2/select-one :model/MetabotMessage assistant-msg-id)))
+            (t2/select-one :model/MetabotMessage :id assistant-msg-id)))
         (finally
           (t2/delete! :model/MetabotMessage :conversation_id conv-id)
           (t2/delete! :model/MetabotConversation :id conv-id))))))
@@ -1433,7 +1476,7 @@
                 {:type :usage :model "claude-sonnet-4-6" :usage {:promptTokens 1 :completionTokens 1}}
                 {:type :finish}]
                :turn-state {:todos [{:id "1"}]})
-              (let [msg        (t2/select-one :model/MetabotMessage assistant-msg-id)
+              (let [msg        (t2/select-one :model/MetabotMessage :id assistant-msg-id)
                     part-types (into #{} (map :type) (:data msg))
                     data-types (into #{}
                                      (keep #(when (str/starts-with? % "data-") (subs % 5)))
@@ -1561,6 +1604,24 @@
     (let [result (first (upgrade-viewing-queries [{:type "question" :query (legacy-query)}]))]
       (is (nil? (:chart_configs result))))))
 
+(deftest ^:parallel upgrade-viewing-queries-keeps-lib-uuids-test
+  (testing "an MBQL 5 query keeps its :lib/uuids through the request decoder, so a ref to its aggregation still resolves (BOT-2410)"
+    (let [q        (let [q (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                               (lib/aggregate (lib/count)))]
+                     (lib/order-by q (lib/aggregation-ref q 0) :desc))
+          agg-uuid (-> q :stages first :aggregation first second :lib/uuid)
+          ;; the query as the frontend sends it: serialized, after a JSON round trip
+          sent     (-> q lib/prepare-for-serialization json/encode json/decode+kw)
+          body     (api.macros/decode-and-validate-params
+                    :body
+                    [:map [:context ::metabot.context/context]]
+                    {:context {:user_is_viewing [{:type "adhoc" :query sent}]}})
+          [item]   (#'api/upgrade-viewing-queries (get-in body [:context :user_is_viewing]))
+          stage    (-> item :query :stages first)]
+      (is (= agg-uuid (-> stage :aggregation first second :lib/uuid)))
+      (is (= agg-uuid (-> stage :order-by first (nth 2) (nth 2))))
+      (is (mr/validate :metabase.lib.schema/query (:query item))))))
+
 (deftest upgrade-viewing-queries-mixed-items-test
   (let [lq (legacy-query)
         items [{:type "adhoc" :query lq}
@@ -1589,7 +1650,8 @@
   (testing "Native queries are properly adjusted"
     (let [mp (mt/metadata-provider)
           native (lib/native-query mp "select * from orders")
-          legacy (lib.convert/->legacy-MBQL native)
+          ;; legacy MBQL, written by hand: this test is about upgrading it
+          legacy {:database (mt/id), :type :native, :native {:query "select * from orders"}}
           items  [{:type "adhoc" :query legacy}
                   {:type "dashboard"}
                   {:type "model" :query legacy :chart_configs [{:query legacy}]}]

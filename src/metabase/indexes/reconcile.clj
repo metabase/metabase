@@ -4,7 +4,9 @@
   `driver/fetch-table-indexes` to confirm it landed."
   (:require
    [metabase.driver :as driver]
+   [metabase.driver.util :as driver.u]
    [metabase.indexes.schema :as indexes.schema]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -136,12 +138,15 @@
     (into (vec present) absent)))
 
 (mu/defn fetch-warehouse-indexes :- [:sequential :map]
-  "Physical indexes on `table-name` (`schema`) in `database` via `driver/fetch-table-indexes`. Throws when the
-  warehouse can't be read, so an empty result always means no indexes."
-  [database   :- :metabase.warehouses.schema/database
+  "Physical indexes on `table-name` (`schema`) in `database` via `driver/fetch-table-indexes`, or none when the driver
+  lacks `:index/fetch`. Throws when the warehouse can't be read."
+  [database   :- ::lib.schema.metadata/database
    schema     :- [:maybe :string]
    table-name :- :string]
-  (vec (driver/fetch-table-indexes (:engine database) database schema table-name)))
+  (let [driver (:engine database)]
+    (if (driver.u/supports? driver :index/fetch database)
+      (vec (driver/fetch-table-indexes driver database schema table-name))
+      [])))
 
 (def ^:private max-error-message-length
   "Display cap for a driver's error message; the column itself is unbounded."
