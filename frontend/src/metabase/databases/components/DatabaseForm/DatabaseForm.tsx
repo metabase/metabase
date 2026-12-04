@@ -35,6 +35,7 @@ type ContinueWithoutDataComponent = (props: {
 
 interface DatabaseFormProps {
   initialValues?: Partial<DatabaseData>;
+  isNew?: boolean;
   autofocusFieldName?: string;
   onSubmit?: (values: DatabaseData) => void;
   onEngineChange?: (engineKey: string | undefined) => void;
@@ -52,6 +53,7 @@ interface DatabaseFormProps {
 
 export const DatabaseForm = ({
   initialValues: initialData,
+  isNew = initialData?.id == null,
   autofocusFieldName,
   onSubmit,
   onCancel,
@@ -129,6 +131,7 @@ export const DatabaseForm = ({
           />
           <DatabaseFormFooter
             ContinueWithoutDataSlot={ContinueWithoutDataSlot}
+            isNew={isNew}
             isAdvanced={isAdvanced}
             location={location}
             onCancel={onCancel}

@@ -21,7 +21,7 @@
    (org.apache.sshd.common.config.keys FilePasswordProvider FilePasswordProvider$Decoder FilePasswordProvider$ResourceDecodeResult)
    (org.apache.sshd.common.future CancelOption)
    (org.apache.sshd.common.kex KexProposalOption KeyExchangeFactory)
-   (org.apache.sshd.common.session SessionHeartbeatController$HeartbeatType SessionHolder)
+   (org.apache.sshd.common.session SessionDisconnectHandler SessionHeartbeatController$HeartbeatType SessionHolder)
    (org.apache.sshd.common.util GenericUtils)
    (org.apache.sshd.common.util.io.resource AbstractIoResource)
    (org.apache.sshd.common.util.net SshdSocketAddress)
@@ -123,21 +123,45 @@
                 (.getNegotiatedKexParameter session KexProposalOption/S2CENC))
     [session tracker]))
 
+(defn- track-negotiation-mismatch! [^SshClient client]
+  (let [mismatch (atom nil)]
+    (.setSessionDisconnectHandler
+     client
+     (reify SessionDisconnectHandler
+       (handleKexDisconnectReason [_ _session _client-offer _server-offer _agreed option]
+         ;; MINA calls this when the client finds no shared algorithm. Only languages are optional.
+         (reset! mismatch option)
+         (contains? KexProposalOption/LANGUAGE_PROPOSALS option))))
+    mismatch))
+
+(defn- negotiation-error-message [option]
+  (cond
+    (= option KexProposalOption/ALGORITHMS)
+    (tru "No shared SSH key exchange. Enable ML-KEM-768 or ML-KEM-1024 on the SSH server.")
+
+    (contains? KexProposalOption/CIPHER_PROPOSALS option)
+    (tru "No shared SSH cipher. Enable AES-256-GCM on the SSH server.")
+
+    :else
+    (tru "SSH negotiation failed. Check the SSH server logs for details.")))
+
 (defn- start-ssh-tunnel!
   "Open a tunnel, verifying the server key when known_hosts is supplied. Close it with [[close-tunnel!]]."
   [{:keys [tunnel-known-hosts tunnel-require-mlkem-aes256] :as details}]
   (let [dedicated-client (when (or tunnel-known-hosts tunnel-require-mlkem-aes256)
-                           (start-client tunnel-known-hosts tunnel-require-mlkem-aes256))]
+                           (start-client tunnel-known-hosts tunnel-require-mlkem-aes256))
+        mismatch         (when tunnel-require-mlkem-aes256
+                           (track-negotiation-mismatch! dedicated-client))]
     (try
       (conj (open-tunnel (or dedicated-client default-client) details) dedicated-client)
       (catch Throwable e
         (when dedicated-client
           (.stop dedicated-client))
-        (if (and tunnel-require-mlkem-aes256
+        (if (and mismatch
                  (instance? SshException e)
                  (= SshConstants/SSH2_DISCONNECT_KEY_EXCHANGE_FAILED (.getDisconnectCode ^SshException e)))
-          (throw (ex-info (tru "This SSH tunnel requires AES-256-GCM with ML-KEM-768 or ML-KEM-1024. {0}" (ex-message e))
-                          {} e))
+          ;; Drivers can show every message in the cause chain. The peer controls the disconnect description.
+          (throw (ex-info (negotiation-error-message @mismatch) {}))
           (throw e))))))
 
 (defn use-ssh-tunnel?

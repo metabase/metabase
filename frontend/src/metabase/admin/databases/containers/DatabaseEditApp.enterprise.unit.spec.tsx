@@ -253,6 +253,19 @@ describe("DatabaseEditApp > writable connection (EE)", () => {
     );
     expect(screen.getByLabelText("Password")).toHaveValue("");
     await fillInCredentials(DEFAULT_USER);
+    fetchMock.post("path:/api/database/validate", { valid: true });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test connection" }),
+    );
+    expect(
+      await screen.findByLabelText("Connection successful"),
+    ).toBeInTheDocument();
+    const requests = await findRequests("POST");
+    expect(
+      requests.find(({ url }) => url.endsWith("/api/database/validate"))?.body,
+    ).toMatchObject({
+      details: { id: DATABASE_ID, details: { "write-data-connection": true } },
+    });
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(async () =>

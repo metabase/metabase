@@ -726,12 +726,10 @@
              lib-db      (driver.u/ensure-lib-database database)]
          (when (check-connection! database driver engine-str details-map "default")
            (refresh-provider-name! database))
-         (when (driver.conn/database-write-data-details lib-db)
-           (let [write-details (merge details (driver.conn/details-for-exact-type lib-db :write-data))]
-             (check-connection! database driver engine-str (assoc write-details :engine engine-str) "write-data")))
-         (when (driver.conn/database-admin-details lib-db)
-           (let [admin-details (merge details (driver.conn/details-for-exact-type lib-db :admin))]
-             (check-connection! database driver engine-str (assoc admin-details :engine engine-str) "admin"))))))))
+         (when-let [write-details (driver.conn/configured-connection-details lib-db :write-data)]
+           (check-connection! database driver engine-str (assoc write-details :engine engine-str) "write-data"))
+         (when-let [admin-details (driver.conn/configured-connection-details lib-db :admin)]
+           (check-connection! database driver engine-str (assoc admin-details :engine engine-str) "admin")))))))
 
 (defn- health-check-candidates
   "The databases to health check at startup: one representative per unique engine — the lowest-id regular database of

@@ -2,7 +2,9 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.connection.ssh-tunnel :as ssh]
+   [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
@@ -11,6 +13,7 @@
    (java.security KeyPair PublicKey)
    (org.apache.sshd.client.session ClientSession)
    (org.apache.sshd.common.cipher BuiltinCiphers)
+   (org.apache.sshd.common.compression BuiltinCompressions)
    (org.apache.sshd.common.config.keys PublicKeyEntry)
    (org.apache.sshd.common.kex BuiltinDHFactories KexProposalOption)
    (org.apache.sshd.common.keyprovider KeyPairProvider)
@@ -38,7 +41,7 @@
 
 (defn- start-ssh-mock-server-with-password!
   "start a ssh mock server with password auth challenge"
-  [port]
+  ^SshServer [port]
   (try
     (let [password-auth    (reify org.apache.sshd.server.auth.password.PasswordAuthenticator
                              (authenticate [_ username password _session]
@@ -285,23 +288,52 @@
           (is (= [(.getName kex) "aes256-gcm@openssh.com" "aes256-gcm@openssh.com"]
                  (negotiated-algorithms strict)))))
       (testing "Servers offering other algorithms can connect only when the checkbox is off"
-        (doseq [[^BuiltinDHFactories kex ^BuiltinCiphers cipher]
-                [[BuiltinDHFactories/curve25519        BuiltinCiphers/aes256gcm]
-                 [BuiltinDHFactories/sntrup761x25519   BuiltinCiphers/aes256gcm]
-                 [BuiltinDHFactories/mlkem768x25519    BuiltinCiphers/aes128gcm]
-                 [BuiltinDHFactories/mlkem1024nistp384 BuiltinCiphers/aes256ctr]]]
+        (doseq [[^BuiltinDHFactories kex ^BuiltinCiphers cipher error]
+                [[BuiltinDHFactories/curve25519        BuiltinCiphers/aes256gcm #"No shared SSH key exchange"]
+                 [BuiltinDHFactories/sntrup761x25519   BuiltinCiphers/aes256gcm #"No shared SSH key exchange"]
+                 [BuiltinDHFactories/mlkem768x25519    BuiltinCiphers/aes128gcm #"No shared SSH cipher"]
+                 [BuiltinDHFactories/mlkem1024nistp384 BuiltinCiphers/aes256ctr #"No shared SSH cipher"]]]
           (offer [kex] [cipher])
           (let [before @auth-calls]
-            (is (thrown-with-msg? Exception #"This SSH tunnel requires AES-256-GCM with ML-KEM-768 or ML-KEM-1024"
-                                  (negotiated-algorithms strict)))
-            (is (= before @auth-calls) "The client must disconnect before sending credentials"))
-          (is (= [(.getName kex) (.getName cipher) (.getName cipher)] (negotiated-algorithms details)))))
+            (is (thrown-with-msg? Exception error (negotiated-algorithms strict)))
+            (is (= before @auth-calls) "The client must disconnect before sending credentials")
+            (is (= [(.getName kex) (.getName cipher) (.getName cipher)] (negotiated-algorithms details)))
+            (is (< before @auth-calls)))))
+      (testing "A compression mismatch with matching key exchange and cipher gets a general error"
+        (offer [BuiltinDHFactories/mlkem768x25519] [BuiltinCiphers/aes256gcm])
+        (let [compression (.getCompressionFactories server)]
+          (try
+            (.setCompressionFactories server [BuiltinCompressions/zlib])
+            (is (= ["SSH negotiation failed. Check the SSH server logs for details."]
+                   (try (negotiated-algorithms strict)
+                        (catch Exception e (u/all-ex-messages e)))))
+            (finally
+              (.setCompressionFactories server compression)))))
       (testing "The checkbox preserves known_hosts verification"
         (offer [BuiltinDHFactories/mlkem768x25519] [BuiltinCiphers/aes256gcm])
         (is (= "mlkem768x25519-sha256" (first (negotiated-algorithms (assoc strict :tunnel-known-hosts known-host)))))
         (let [wrong-host-key (format "[127.0.0.1]:%d %s" port (slurp ssh-publickey))]
           (is (thrown-with-msg? Exception #"(?i)(server key|key.*verif)"
                                 (negotiated-algorithms (assoc strict :tunnel-known-hosts wrong-host-key)))))))))
+
+(deftest secondary-ssh-tunnels-honor-primary-requirement-test
+  (mt/when-ee-evailable
+   (mt/with-premium-features #{:writable-connection :workspaces}
+     (with-open [server (start-ssh-mock-server-with-password! 0)]
+       (.setKeyExchangeFactories server [(.apply ServerBuilder/DH2KEX BuiltinDHFactories/curve25519)])
+       (let [details   {:tunnel-enabled true :tunnel-host "127.0.0.1" :tunnel-port (.getPort server)
+                        :tunnel-user ssh-username :tunnel-pass ssh-password :host "127.0.0.1" :port 1234}
+             unchecked {:tunnel-require-mlkem-aes256 false}
+             database  {:lib/type :metadata/database :id 1
+                        :details (assoc details :tunnel-require-mlkem-aes256 true)
+                        :write-data-details unchecked :admin-details unchecked}]
+         (is (= "curve25519-sha256" (first (negotiated-algorithms details))))
+         (doseq [with-connection [driver.conn/do-with-write-connection
+                                  driver.conn/do-with-transform-connection
+                                  driver.conn/do-with-admin-connection]]
+           (with-connection
+             #(is (thrown-with-msg? Exception #"No shared SSH key exchange"
+                                    (negotiated-algorithms (driver.conn/effective-details database)))))))))))
 
 (deftest connects-with-correct-known-hosts
   (testing "SSH tunnel connects when known_hosts matches the server's host key"

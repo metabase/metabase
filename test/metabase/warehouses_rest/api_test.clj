@@ -13,6 +13,7 @@
    [metabase.documents.test-util :as documents.test-util]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
+   [metabase.driver.sql-jdbc.connection.ssh-tunnel :as ssh]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -61,6 +62,7 @@
   (:import
    (java.sql Connection)
    (java.util.concurrent CountDownLatch Executors)
+   (org.apache.sshd.common SshConstants SshException)
    (org.quartz JobDetail TriggerKey)))
 
 (set! *warn-on-reflection* true)
@@ -2086,6 +2088,34 @@
              (api-validate-database! {:user :rasta, :expected-status-code 403}
                                      {:details {:engine :h2, :details (:details (mt/db))}}))))))
 
+(deftest validate-strict-ssh-disconnect-test
+  (mt/with-dynamic-fn-redefs [ssh/open-tunnel
+                              (fn [_ _] (throw (SshException. SshConstants/SSH2_DISCONNECT_KEY_EXCHANGE_FAILED
+                                                              "Peer-provided diagnostic")))]
+    (is (= {:valid false :message "SSH negotiation failed. Check the SSH server logs for details."}
+           (api-validate-database!
+            {:details {:engine  :postgres
+                       :details {:host "localhost" :port 5432 :ssl true :tunnel-enabled true
+                                 :tunnel-host "localhost" :tunnel-require-mlkem-aes256 true}}})))))
+
+(deftest validate-secondary-ssh-policy-test
+  (mt/with-temp [:model/Database {id :id} {:engine  :postgres
+                                           :details {:dbname "primary-db" :tunnel-enabled true :tunnel-require-mlkem-aes256 true}}]
+    (with-redefs [driver/can-connect? (constantly true)]
+      (doseq [marker [:write-data-connection :admin-connection]]
+        (let [draft {:engine :postgres :details {marker true :tunnel-require-mlkem-aes256 false}}]
+          (is (=? {:valid true :tunnel-require-mlkem-aes256 true}
+                  (api-validate-database! {:details (assoc draft :id id)})))
+          (let [result (api-validate-database! {:details (assoc draft :id id :engine :h2)})]
+            (is (=? {:valid true :tunnel-require-mlkem-aes256 true} result))
+            (is (not (contains? result :dbname)) "Driver-specific details stay with the original engine"))
+          (is (= "Pass the database ID to test a write or admin connection."
+                 (api-validate-database! {:expected-status-code 400} {:details draft})))))
+      (testing "A primary connection edit can still test turning the setting off"
+        (is (=? {:valid true :tunnel-require-mlkem-aes256 false}
+                (api-validate-database! {:details {:engine :postgres :id id
+                                                   :details {:tunnel-require-mlkem-aes256 false}}})))))))
+
 (deftest validate-database-test-1b
   (testing "POST /api/database/validate"
     (testing "Underlying `test-connection-details` function should work"
@@ -2836,13 +2866,16 @@
                  (mt/user-http-request :crowberto :get 200 (str "database/" id "/healthcheck")))))))
     (when config/ee-available?
       (testing "connection-type passed and configured"
-        (mt/with-premium-features #{:writable-connection}
-          (mt/with-temp [:model/Database {id :id} {:details {:host "primary"}
-                                                   :write_data_details {:host "write"}}]
+        (mt/with-premium-features #{:writable-connection :workspaces}
+          (mt/with-temp [:model/Database {id :id} {:details            {:host "primary" :tunnel-require-mlkem-aes256 true}
+                                                   :write_data_details {:host "write" :tunnel-require-mlkem-aes256 false}
+                                                   :admin_details      {:host "admin" :tunnel-require-mlkem-aes256 false}}]
             (with-redefs [driver/available? (constantly true)
-                          driver/can-connect? (constantly true)]
-              (is (= {:status "ok"}
-                     (mt/user-http-request :crowberto :get 200 (str "database/" id "/healthcheck?connection-type=write-data")))))))))
+                          driver/can-connect? (fn [_ details] (:tunnel-require-mlkem-aes256 details))]
+              (doseq [connection-type ["write-data" "transform" "admin"]]
+                (is (= {:status "ok"}
+                       (mt/user-http-request :crowberto :get 200
+                                             (str "database/" id "/healthcheck?connection-type=" connection-type))))))))))
     (testing "connection-type passed but not configured returns 400"
       (mt/with-temp [:model/Database {id :id} {:details {:host "primary"}}]
         (mt/with-dynamic-fn-redefs [driver/available? (constantly true)]
@@ -3122,13 +3155,14 @@
     (testing "PUT /api/database/:id returns 400 when write connection test fails"
       (mt/with-premium-features #{:writable-connection}
         (mt/with-temp [:model/Database {db-id :id} {:engine  :h2
-                                                    :details {:host "localhost"}}]
+                                                    :details {:host "localhost" :tunnel-require-mlkem-aes256 true}}]
           (with-redefs [driver/can-connect? (fn [_engine details]
-                                              (if (:write-data-connection details)
+                                              (if (and (:write-data-connection details) (:tunnel-require-mlkem-aes256 details))
                                                 (throw (Exception. "Write connection failed"))
                                                 true))]
             (let [response (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
                                                  {:write_data_details {:host "totally-bogus-host"
+                                                                       :tunnel-require-mlkem-aes256 false
                                                                        :write-data-connection true}})]
               (is (= "Write connection failed" (:message response))))))))))
 
@@ -3308,13 +3342,14 @@
     (testing "PUT /api/database/:id returns 400 when admin connection test fails"
       (mt/with-premium-features #{:workspaces}
         (mt/with-temp [:model/Database {db-id :id} {:engine  :h2
-                                                    :details {:host "localhost"}}]
+                                                    :details {:host "localhost" :tunnel-require-mlkem-aes256 true}}]
           (with-redefs [driver/can-connect? (fn [_engine details]
-                                              (if (:admin-connection details)
+                                              (if (and (:admin-connection details) (:tunnel-require-mlkem-aes256 details))
                                                 (throw (Exception. "Admin connection failed"))
                                                 true))]
             (let [response (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
                                                  {:admin_details {:host "totally-bogus-host"
+                                                                  :tunnel-require-mlkem-aes256 false
                                                                   :admin-connection true}})]
               (is (= "Admin connection failed" (:message response))))))))))
 

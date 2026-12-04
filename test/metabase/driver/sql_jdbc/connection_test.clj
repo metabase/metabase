@@ -464,6 +464,28 @@
     (is (not= (#'sql-jdbc.conn/jdbc-spec-hash tunnel) (#'sql-jdbc.conn/jdbc-spec-hash strict))
         "A strict connection must get a new tunnel")))
 
+(deftest ssh-encryption-on-secondary-connections-test
+  (mt/when-ee-evailable
+   (mt/with-premium-features #{:writable-connection :workspaces}
+     (let [database (-> (driver.u/ensure-lib-database (mt/db))
+                        (assoc-in [:details :tunnel-enabled] true))
+           setting  :tunnel-require-mlkem-aes256]
+       (doseq [[with-connection overlay] [[driver.conn/do-with-write-connection     :write-data-details]
+                                          [driver.conn/do-with-transform-connection :write-data-details]
+                                          [driver.conn/do-with-admin-connection     :admin-details]]]
+         (with-connection
+           (fn []
+             (let [unchecked (assoc-in database [overlay setting] false)
+                   primary   (assoc-in unchecked [:details setting] true)
+                   secondary (assoc-in unchecked [overlay setting] true)]
+               (is (not= (#'sql-jdbc.conn/jdbc-spec-hash unchecked) (#'sql-jdbc.conn/jdbc-spec-hash primary))
+                   "Checking the primary setting invalidates a pool opened with the secondary setting unchecked")
+               (doseq [db [primary secondary]]
+                 (is (true? (setting (driver.conn/effective-details db))))
+                 (driver.conn/with-swapped-connection-details (:id db) {setting false}
+                   (is (true? (setting (driver.conn/effective-details db)))
+                       "Workspace credentials cannot turn off a required SSH setting")))))))))))
+
 (deftest ^:synchronized failed-pool-setup-closes-new-ssh-tunnel-test
   (let [database (driver.u/ensure-lib-database (mt/db))
         session  (Object.)
