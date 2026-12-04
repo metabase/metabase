@@ -1,10 +1,12 @@
-import fetchMock, { type UserRouteConfig } from "fetch-mock";
+import fetchMock, { type CallLog, type UserRouteConfig } from "fetch-mock";
 
 import type {
   CardQueryMetadata,
   Dataset,
+  FieldId,
   FieldValue,
   NativeDatasetResponse,
+  ParameterId,
   ParameterValues,
 } from "metabase-types/api";
 import type { MockDatasetOpts } from "metabase-types/api/mocks";
@@ -54,6 +56,65 @@ export function setupParameterSearchValuesEndpoint(
     url: `path:/api/dataset/parameter/search/${encodeURIComponent(query)}`,
     response,
     name: `dataset-parameter-search-${query}`,
+  });
+}
+
+/**
+ * Answers the ad-hoc parameter values, search and remapping requests the way
+ * the backend reads the values of `fieldId`. A request for another field, or
+ * for a parameter that is not in `parameterIds`, gets no values, and its
+ * remapping returns the value alone.
+ */
+export function setupFieldParameterValuesEndpoints({
+  fieldId,
+  parameterIds,
+  values,
+}: {
+  fieldId: FieldId;
+  parameterIds: ParameterId[];
+  values: FieldValue[];
+}) {
+  const isRequestForField = (body: unknown) => {
+    if (!isObject(body)) {
+      return false;
+    }
+    const parameterId = isObject(body.parameter)
+      ? body.parameter.id
+      : undefined;
+    return (
+      parameterIds.some((id) => id === parameterId) &&
+      Array.isArray(body.field_ids) &&
+      body.field_ids.length === 1 &&
+      body.field_ids[0] === fieldId
+    );
+  };
+  const parseBody = (call: CallLog): unknown =>
+    JSON.parse(String(call.options.body));
+
+  fetchMock.post("path:/api/dataset/parameter/values", (call) => ({
+    values: isRequestForField(parseBody(call)) ? values : [],
+    has_more_values: false,
+  }));
+  fetchMock.post("express:/api/dataset/parameter/search/:query", (call) => {
+    const query = decodeURIComponent(
+      call.expressParams?.query ?? "",
+    ).toLowerCase();
+    return {
+      values: isRequestForField(parseBody(call))
+        ? values.filter((row) =>
+            row.some((value) => String(value).toLowerCase().includes(query)),
+          )
+        : [],
+      has_more_values: false,
+    };
+  });
+  fetchMock.post("path:/api/dataset/parameter/remapping", (call) => {
+    const body = parseBody(call);
+    const value = isObject(body) ? body.value : undefined;
+    const remapping = isRequestForField(body)
+      ? values.find(([rowValue]) => String(rowValue) === String(value))
+      : undefined;
+    return remapping ?? [value];
   });
 }
 

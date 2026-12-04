@@ -12,6 +12,7 @@ import type {
   ParameterValues,
 } from "metabase-types/api";
 import { createMockDashboard } from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
 
 export function setupDashboardEndpoints(
   dashboard: Dashboard,
@@ -22,6 +23,36 @@ export function setupDashboardEndpoints(
     const lastCall = fetchMock.callHistory.lastCall(call.url);
     return createMockDashboard(await lastCall?.request?.json());
   });
+}
+
+/**
+ * Serves the dashboard from a store that only the PUT handler changes, the way
+ * the backend stores an update: PUT merges the request body into the
+ * dashboard. The stored dashcards stay as they are, because the request does
+ * not hydrate their cards.
+ *
+ * Register it before `setupDashboardEndpoints`: fetch-mock answers with the
+ * first route that matches.
+ */
+export function setupDashboardStoreEndpoints(dashboard: Dashboard) {
+  let storedDashboard = dashboard;
+  fetchMock.get(`path:/api/dashboard/${dashboard.id}`, () => storedDashboard, {
+    name: `dashboard-store-${dashboard.id}-get`,
+  });
+  fetchMock.put(
+    `path:/api/dashboard/${dashboard.id}`,
+    (call) => {
+      const body: unknown = JSON.parse(String(call.options.body));
+      storedDashboard = Object.assign(
+        {},
+        storedDashboard,
+        isObject(body) ? body : {},
+        { dashcards: storedDashboard.dashcards },
+      );
+      return storedDashboard;
+    },
+    { name: `dashboard-store-${dashboard.id}-put` },
+  );
 }
 
 export function setupAutoDashboardEndpoints(
@@ -118,7 +149,7 @@ export function setupDashboardParameterValuesEndpoint({
 }
 
 /**
- * Like the real API, returns the values that contain the search query, ignoring case.
+ * Like the real API, returns the values whose value or display value contains the search query, ignoring case.
  * Without `parameterId`, answers for every parameter of the dashboard.
  */
 export function setupDashboardParameterSearchEndpoint({
@@ -140,8 +171,8 @@ export function setupDashboardParameterSearchEndpoint({
       ).toLowerCase();
       return {
         ...parameterValues,
-        values: parameterValues.values.filter(([value]) =>
-          String(value).toLowerCase().includes(query),
+        values: parameterValues.values.filter((row) =>
+          row.some((value) => String(value).toLowerCase().includes(query)),
         ),
       };
     },
