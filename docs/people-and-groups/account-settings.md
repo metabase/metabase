@@ -65,6 +65,21 @@ In your account settings, on the **Authentication** tab, click **Disable**. Your
 
 If your admin requires 2FA, you can't disable it.
 
+## Slack account
+
+If you've connected your Slack account to chat with [Metabot in Slack](../ai/metabot-slack.md), you'll see an **Authentication** tab in your account settings. The tab shows whether your Slack account is connected to Metabase.
+
+If the **Authentication** tab says your Slack connection is no longer active, an admin has removed the [Slack app credentials for Metabot](../configuring-metabase/slack.md#set-up-metabot-in-slack) or changed the signing secret.
+
+To connect again, message Metabot in Slack and click **Connect to Metabase**.
+
+### Disconnect your Slack account
+
+1. Click the **grid** icon in the upper right.
+2. Click your profile.
+3. On the **Authentication** tab, click **Disconnect**.
+4. Click **Disconnect** again to confirm. Metabase removes the link between your Slack account and your Metabase account.
+
 ## Account login history
 
 The login history lists each login, along with some location information (if available), and some client information (like Browser (Firefox/Windows)). If you see any suspicious login attempts, change your password and notify your administrator.
