@@ -6342,6 +6342,36 @@
               (is (= 1 (t2/count :model/Card :name secret-name)))
               (is (not (t2/exists? :model/Dashboard :name dashboard-name))))))))))
 
+(deftest save-transient-dashboard-refuses-new-cards-before-the-dashboard-is-created-test
+  (search.tu/with-index-disabled
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-temp [:model/Collection {coll-id :id}        {}
+                     :model/Collection {archived-id :id}    {}
+                     :model/Collection {secret-coll-id :id} {}
+                     :model/Card       {secret-id :id}      {:collection_id secret-coll-id
+                                                             :dataset_query (mt/mbql-query venues
+                                                                              {:aggregation [[:count]]})}]
+        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) archived-id)
+        (perms/revoke-collection-permissions! (perms-group/all-users) secret-coll-id)
+        (t2/update! :model/Collection :id archived-id {:archived true})
+        (mt/with-model-cleanup [:model/Card :model/Dashboard :model/AuditLog]
+          (let [failures (fn []
+                           (t2/count :model/AuditLog :topic :create-permission-failure :user_id (mt/user->id :rasta)))
+                body     (fn [dashboard-name]
+                           (transient-dashboard-with-unknown-card-id
+                            dashboard-name Integer/MAX_VALUE {:graph.goal_value (count-card-goal secret-id)} false))]
+            (doseq [path (transient-save-paths coll-id)]
+              (testing (str path " records the refused create in the audit log")
+                (let [before (failures)]
+                  (mt/user-http-request :rasta :post 403 path (body (str path " audited refusal")))
+                  (is (= (inc before) (failures))))))
+            (testing "a new card the user cannot create is refused before the archived Collection is checked"
+              (mt/user-http-request :rasta :post 403 (str "dashboard/save/collection/" archived-id)
+                                    (body "archived collection refusal"))
+              (is (not (t2/exists? :model/Card :name [:like "archived collection refusal%"])))
+              (is (not (t2/exists? :model/Dashboard :name "archived collection refusal"))))))))))
+
 ;;; +--------------------------------------------------------------------------------------------------+
 ;;; |       result_metadata persistence with parameters (QUE2-502)                                     |
 ;;; |       See also: metabase.queries-rest.api.card-test (card endpoint tests for native cards)       |
