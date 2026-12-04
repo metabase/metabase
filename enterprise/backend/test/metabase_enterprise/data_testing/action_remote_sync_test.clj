@@ -7,6 +7,8 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.events.core :as events]
+   [metabase.models.interface :as mi]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -80,3 +82,109 @@
                                                         :collection {:id (:id synced) :name "Synced"}}}}}
                         (some #(when (= "actiontest" (:model %)) %)
                               (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))))))))))))
+
+(deftest pull-action-tests-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/ActionTest]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}]
+          (mt/with-actions [_                   {:type          :model
+                                                 :dataset_query (data-testing.test-util/table-query :categories)
+                                                 :collection_id (:id synced)}
+                            {:keys [action-id]} {:name "Refund"}]
+            (mt/with-temp [:model/ActionTest t {:action_id action-id :name "Refunds one order" :parameters {"id" 1}}]
+              (let [{v1 :version} (remote-sync.tu/push! url nil)
+                    t-path        (remote-sync.tu/entity-path! url "main" t)
+                    _             (is (some? t-path) "the push wrote the test's file")
+                    t-yaml        (some->> t-path (remote-sync.tu/read-file! url "main"))
+                    changed-yaml  (-> (str t-yaml)
+                                      (str/replace "name: Refunds one order" "name: Remote name")
+                                      (str/replace "id: 1" "id: 2"))
+                    pulled-test   #(t2/select-one :model/ActionTest :entity_id (:entity_id t))
+                    revisions     #(t2/count :model/Revision :model "ActionTest")
+                    before        (revisions)
+                    published     (atom [])
+                    publish       events/publish-event!]
+                (testing "premise: the changed file differs from the pushed one in the name and in a parameter value"
+                  (is (str/includes? changed-yaml "name: Remote name"))
+                  (is (str/includes? changed-yaml "id: 2")))
+                (with-redefs [events/publish-event! (fn [topic event]
+                                                      (swap! published conj [topic (:user-id event)])
+                                                      (publish topic event))]
+                  (testing "a pull that changes a test's file updates the test, its parameter values too"
+                    (remote-sync.tu/commit! url "main" {t-path changed-yaml})
+                    (let [{v2 :version :as result} (remote-sync.tu/pull! url v1)]
+                      (is (=? {:status :success :outcome {:kind "pulled" :count 1}} result))
+                      (is (=? {:id (:id t) :name "Remote name" :parameters {"id" 2} :action_id action-id}
+                              (pulled-test)))
+                      (testing "a pull that removes a test's file deletes the test and keeps its action"
+                        (remote-sync.tu/commit! url "main" {t-path nil})
+                        (let [{v3 :version :as result} (remote-sync.tu/pull! url v2)]
+                          (is (=? {:status :success :outcome {:kind "pulled" :count 1}} result))
+                          (is (nil? (pulled-test)))
+                          (is (t2/exists? :model/Action :id action-id))
+                          (testing "a pull that adds a test's file inserts the test"
+                            (remote-sync.tu/commit! url "main" {t-path t-yaml})
+                            (is (=? {:status :success :outcome {:kind "pulled" :count 1}}
+                                    (remote-sync.tu/pull! url v3)))
+                            (is (=? {:name "Refunds one order" :parameters {"id" 1} :action_id action-id}
+                                    (pulled-test)))))))))
+                (testing "no pull records an action test revision, and its action test events name no user"
+                  (is (= #{[:event/action-test-update nil]
+                           [:event/action-test-delete nil]
+                           [:event/action-test-create nil]}
+                         (into #{}
+                               (filter (comp #{:event/action-test-create
+                                               :event/action-test-update
+                                               :event/action-test-delete}
+                                             first))
+                               @published)))
+                  (is (= before (revisions))))))))))))
+
+(deftest read-only-action-test-writes-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-model-cleanup [:model/ActionTest]
+      (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Collection unsynced {:name "Unsynced" :location "/"}]
+        (mt/with-actions [_                          {:type          :model
+                                                      :dataset_query (data-testing.test-util/table-query :categories)
+                                                      :collection_id (:id synced)}
+                          {synced-action :action-id} {}]
+          (mt/with-actions [_                         {:type          :model
+                                                       :dataset_query (data-testing.test-util/table-query :categories)
+                                                       :collection_id (:id unsynced)}
+                            {other-action :action-id} {}]
+            (mt/with-temp [:model/ActionTest t       {:action_id synced-action :name "Synced test"}
+                           :model/ActionTest t-other {:action_id other-action :name "Unsynced test"}]
+              (let [can-write?  #(mt/with-test-user :crowberto
+                                   (mi/can-write? (t2/hydrate (t2/select-one :model/ActionTest :id (:id t))
+                                                              :can_write)))
+                    can-create? #(mt/with-test-user :crowberto
+                                   (mi/can-create? :model/ActionTest {:action_id synced-action :name "New test"}))]
+                (remote-sync.tu/with-remote-sync ["file:///nonexistent/remote-sync-action-test" :read-only]
+                  (testing (str "on a read-only instance, the write check of a synced action refuses a superuser's"
+                                " create, update and delete of its test")
+                    (is (false? (can-write?)))
+                    (is (false? (can-create?)))
+                    (mt/user-http-request :crowberto :post 403 "ee/action-test"
+                                          {:action_id    synced-action
+                                           :name         "New test"
+                                           :parameters   {"id" 1}
+                                           :inputs       [(data-testing.test-util/categories-input)]
+                                           :expectations [(data-testing.test-util/categories-named "Toy" "Food")]})
+                    (mt/user-http-request :crowberto :put 403 (str "ee/action-test/" (:id t)) {:name "Renamed"})
+                    (mt/user-http-request :crowberto :delete 403 (str "ee/action-test/" (:id t)))
+                    (is (= ["Synced test"] (t2/select-fn-vec :name :model/ActionTest :action_id synced-action))))
+                  (testing (str "on a read-only instance, the write check of an unsynced action lets a superuser update"
+                                " its test")
+                    (is (=? {:name "Renamed"}
+                            (mt/user-http-request :crowberto :put 200 (str "ee/action-test/" (:id t-other))
+                                                  {:name "Renamed"})))))
+                (remote-sync.tu/with-remote-sync ["file:///nonexistent/remote-sync-action-test" :read-write]
+                  (testing (str "on a read-write instance, the write check of a synced action lets a superuser update"
+                                " its test")
+                    (is (true? (can-write?)))
+                    (is (true? (can-create?)))
+                    (is (=? {:name "Renamed"}
+                            (mt/user-http-request :crowberto :put 200 (str "ee/action-test/" (:id t))
+                                                  {:name "Renamed"})))))))))))))
