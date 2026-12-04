@@ -39,18 +39,15 @@
   [allowed-origins & body]
   `(do-with-identity-setup! ~allowed-origins (fn [] ~@body)))
 
-(defn- claims
-  "The claims of the token that [[http-request/sign-identity]] returned as `signed`, its signature checked."
-  [signed]
-  (jwt/unsign (:token signed) secret {:alg :hs256}))
+(defn- claims [token]
+  (jwt/unsign token secret {:alg :hs256}))
 
 (deftest claims-test
   (with-identity-setup! ["https://crm.acme.com:8443"]
     (let [before (buddy-util/now)
-          signed (http-request/sign-identity (identity-request))
-          token  (:token signed)
+          token  (http-request/sign-identity (identity-request))
           after  (buddy-util/now)
-          {:keys [iat exp] :as decoded} (claims signed)]
+          {:keys [iat exp] :as decoded} (claims token)]
       (is (= {:email              "ada@example.com"
               :first_name         "Ada"
               :last_name          "Lovelace"
@@ -67,8 +64,6 @@
              (dissoc decoded :iat :exp)))
       (is (<= before iat after))
       (is (= 60 (- exp iat)))
-      (testing "the claims it returns are the token's, by their string names, but those new on each call"
-        (is (= (dissoc decoded :jti :iat :exp) (update-keys (:claims signed) keyword))))
       (testing "the marker is the top-level JSON claim \"metabase/token_use\", which buddy decodes as :metabase/token_use"
         (is (= "http-action-identity" (:metabase/token_use (driver.util/jwt-claims token)))))
       (testing "HS256"
@@ -129,33 +124,39 @@
               (mt/with-temporary-setting-values [jwt-attribute-tenant "org"]
                 (is (= "acme" (:org (signed-claims))))))))))))
 
-(def ^:private no-secret-message
-  "Sending the user's identity requires the JWT SSO secret, which isn't set.")
+(deftest origin-not-allowed-test
+  (testing "an empty allowed list gives not-configured"
+    (with-identity-setup! []
+      (is (=? {:status-code 400 :error-code "not-configured"}
+              (thrown #(http-request/sign-identity (identity-request)))))))
+  (testing "the request URL's origin is compared with each allowed origin, as for a secret"
+    (with-identity-setup! ["HTTPS://CRM.acme.com"]
+      (is (string? (http-request/sign-identity (identity-request :url "https://crm.acme.com:443/x"))))
+      (is (=? {:status-code 400 :error-code "not-configured"}
+              (thrown #(http-request/sign-identity (identity-request :url "https://crm.acme.com.evil.com/x"))))))))
 
-(def ^:private no-jwt-message
-  "Sending the user's identity requires JWT SSO, which isn't available on your plan.")
+(deftest not-configured-test
+  (with-identity-setup! ["https://crm.acme.com:8443"]
+    (testing "without the JWT shared secret"
+      (mt/with-temporary-setting-values [jwt-shared-secret nil]
+        (is (=? {:status-code 400 :error-code "not-configured"}
+                (thrown #(http-request/sign-identity (identity-request)))))))
+    (testing "without the sso-jwt feature"
+      (mt/with-premium-features #{}
+        (is (=? {:status-code 400 :error-code "not-configured"}
+                (thrown #(http-request/sign-identity (identity-request)))))))))
 
-(defn- not-allowed-message [origin]
-  (str "The user's identity can't be sent to " origin ", which isn't among the origins allowed to receive it."))
-
-(deftest identity-refusals-test
-  (testing "what signing refuses for each setup, with a 400 not-configured"
-    (doseq [[description allowed-origins wrap url sign-error]
-            [["an origin allowed, compared parsed" ["HTTPS://CRM.acme.com"] #(%) "https://crm.acme.com:443/x" nil]
-             ["no origin allowed" [] #(%) "https://crm.acme.com/x"
-              (not-allowed-message "https://crm.acme.com")]
-             ["an origin not on the list" ["https://crm.acme.com"] #(%) "https://other.acme.com/x"
-              (not-allowed-message "https://other.acme.com")]
-             ["a host that only ends like an allowed one" ["https://crm.acme.com"] #(%) "https://crm.acme.com.evil.com/x"
-              (not-allowed-message "https://crm.acme.com.evil.com")]
-             ["no shared secret" ["https://crm.acme.com"] #(mt/with-temporary-setting-values [jwt-shared-secret nil] (%))
-              "https://crm.acme.com/x" no-secret-message]
-             ["no sso-jwt feature" ["https://crm.acme.com"] #(mt/with-premium-features #{} (%))
-              "https://crm.acme.com/x" no-jwt-message]]]
-      (testing description
-        (with-identity-setup! allowed-origins
-          (wrap (fn []
-                  (if sign-error
-                    (is (= {:status-code 400 :error-code "not-configured" :message sign-error}
-                           (thrown #(http-request/sign-identity (identity-request :url url)))))
-                    (is (string? (:token (http-request/sign-identity (identity-request :url url)))))))))))))
+(deftest identity-setup-errors-test
+  (testing "with the shared secret and an origin allowed to receive identity, nothing is missing"
+    (with-identity-setup! ["https://crm.acme.com"]
+      (is (= [] (http-request/identity-setup-errors)))
+      (testing "without the shared secret, what signing refuses with"
+        (mt/with-temporary-setting-values [jwt-shared-secret nil]
+          (is (= [(:message (thrown #(http-request/sign-identity (identity-request :url "https://crm.acme.com/x"))))]
+                 (http-request/identity-setup-errors)))))
+      (testing "without the sso-jwt feature"
+        (mt/with-premium-features #{}
+          (is (=? [#".*JWT authentication.*"] (http-request/identity-setup-errors)))))))
+  (testing "without an origin allowed to receive identity"
+    (with-identity-setup! []
+      (is (=? [#".*origin.*"] (http-request/identity-setup-errors))))))

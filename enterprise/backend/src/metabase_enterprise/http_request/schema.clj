@@ -27,6 +27,38 @@
   "The origins a secret may be sent to, at least one."
   [:sequential {:min 1} ::origin])
 
+(mr/def ::root-url
+  "The root of an API, which a template appends `/<path>` to: an [[::origin]] and an optional path, with no empty
+  segment, no trailing `/`, and no query or fragment."
+  [:re {:error/message "must be scheme://host[:port][/path], with scheme http or https, no trailing slash and no query"}
+   #"(?i)\Ahttps?://[^/\s:?#@]+(?::\d{1,5})?(?:/[^/\s?#]+)*\z"])
+
+(mr/def ::secret.update
+  "An HttpRequestSecret by its `id` with the columns to change, each optional."
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:name          {:optional true} ::name]
+   [:value         {:optional true} ms/NonBlankString]
+   [:allowed_hosts {:optional true} ::allowed-hosts]
+   [:creator_id    {:optional true} [:maybe ::lib.schema.id/user]]
+   [:created_at    {:optional true} ms/TemporalInstant]
+   [:updated_at    {:optional true} ms/TemporalInstant]])
+
+(mr/def ::secret.create
+  "What creating an HttpRequestSecret takes: the columns of an update without the `id` and the timestamps, and its name,
+  value and allowed hosts."
+  [:merge
+   (reduce mut/dissoc ::secret.update [:id :created_at :updated_at])
+   [:map {:closed true}
+    [:name          ::name]
+    [:value         ms/NonBlankString]
+    [:allowed_hosts ::allowed-hosts]]])
+
+(mr/def ::secret
+  "An HttpRequestSecret as selected from the app DB: every column but the value, which only
+  [[metabase-enterprise.http-request.core/secret-values]] reads."
+  (mut/dissoc ::secret.update :value))
+
 (mr/def ::env.update
   "An HttpRequestEnv by its `id` with the columns to change, each optional."
   [:map {:closed true}
@@ -37,32 +69,14 @@
    [:created_at {:optional true} ms/TemporalInstant]
    [:updated_at {:optional true} ms/TemporalInstant]])
 
-(mr/def ::secret.update
-  ;; the description in the properties, which the merge keeps, rather than a docstring, which would leave the env's
-  (mut/merge ::env.update
-             [:map {:closed      true
-                    :description "An HttpRequestSecret by its `id` with the columns to change, each optional."}
-              [:value         {:optional true} ms/NonBlankString]
-              [:allowed_hosts {:optional true} ::allowed-hosts]]))
-
-(defn- create-schema
-  "What creating a row takes: the columns of `update-schema` but the `id` and the timestamps, those named `required`
-  no longer optional."
-  [update-schema required]
-  (mut/required-keys (reduce mut/dissoc update-schema [:id :created_at :updated_at]) required))
-
-(mr/def ::secret.create
-  "What creating an HttpRequestSecret takes: its name, value and allowed hosts, and maybe its creator."
-  (create-schema ::secret.update [:name :value :allowed_hosts]))
-
 (mr/def ::env.create
-  "What creating an HttpRequestEnv takes: its name and value, and maybe its creator."
-  (create-schema ::env.update [:name :value]))
-
-(mr/def ::secret
-  "An HttpRequestSecret as selected from the app DB: every column but the value, which only
-  [[metabase-enterprise.http-request.core/secret-values]] reads."
-  (mut/dissoc ::secret.update :value))
+  "What creating an HttpRequestEnv takes: the columns of an update without the `id` and the timestamps, and its name and
+  value."
+  [:merge
+   (reduce mut/dissoc ::env.update [:id :created_at :updated_at])
+   [:map {:closed true}
+    [:name  ::name]
+    [:value :string]]])
 
 (mr/def ::env
   "An HttpRequestEnv as selected from the app DB: every column of `:http_request_env`."
@@ -128,7 +142,7 @@
   [:map {:closed true}
    [:success_status {:optional true} [:sequential {:min 1} [:int {:min 100 :max 599}]]]
    [:error_message  {:optional true} ::path/path]
-   [:result        {:optional true} [:map-of ::template-key ::result-field]]])
+   [:result         {:optional true} [:map-of ::template-key ::result-field]]])
 
 (mr/def ::identity-request
   "What [[metabase-enterprise.http-request.core/sign-identity]] signs: the user, and the request their identity goes with."
