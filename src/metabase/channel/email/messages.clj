@@ -189,28 +189,48 @@
                                               :joinedDate        (t/format "EEEE, MMMM d" (t/zoned-date-time)) ; e.g. "Wednesday, July 13".
                                               :joinedUserEditUrl (str (system/site-url) "/admin/people")})})))
 
+(defn- password-reset-email-body
+  [{:keys [sso-source password-reset-url is-active? admin-initiated?]}]
+  (let [google-sso? (= :google sso-source)]
+    (channel.template/render
+     "password_reset"
+     (merge (common-context)
+            {:emailType        "password_reset"
+             :google           google-sso?
+             :nonGoogleSSO     (and (not google-sso?) (some? sso-source))
+             :passwordResetUrl password-reset-url
+             :logoHeader       true
+             :isActive         is-active?
+             :adminInitiated   (boolean admin-initiated?)
+             :adminEmail       (system/admin-email)
+             :adminEmailSet    (boolean (system/admin-email))}))))
+
 (defn send-password-reset-email!
   "Format and send an email informing the user how to reset their password."
   [email sso-source password-reset-url is-active?]
   {:pre [(u/email? email)
          ((some-fn string? nil?) password-reset-url)]}
-  (let [google-sso? (= :google sso-source)
-        message-body (channel.template/render
-                      "password_reset"
-                      (merge (common-context)
-                             {:emailType        "password_reset"
-                              :google           google-sso?
-                              :nonGoogleSSO     (and (not google-sso?) (some? sso-source))
-                              :passwordResetUrl password-reset-url
-                              :logoHeader       true
-                              :isActive         is-active?
-                              :adminEmail       (system/admin-email)
-                              :adminEmailSet    (boolean (system/admin-email))}))]
-    (send-email-with-logo!
-     {:subject      (trs "[{0}] Password Reset Request" (app-name-trs))
-      :recipients   [email]
-      :message-type :html
-      :message      message-body})))
+  (send-email-with-logo!
+   {:subject      (trs "[{0}] Password Reset Request" (app-name-trs))
+    :recipients   [email]
+    :message-type :html
+    :message      (password-reset-email-body {:sso-source         sso-source
+                                              :password-reset-url password-reset-url
+                                              :is-active?         is-active?})}))
+
+(defn send-admin-initiated-password-reset-email!
+  "Format and send an email telling an active user that an administrator asked them to set a new password. Unlike
+  [[send-password-reset-email!]], it doesn't tell the user they can ignore the email, since they didn't request it."
+  [email password-reset-url]
+  {:pre [(u/email? email)
+         (string? password-reset-url)]}
+  (send-email-with-logo!
+   {:subject      (trs "[{0}] Set a new password" (app-name-trs))
+    :recipients   [email]
+    :message-type :html
+    :message      (password-reset-email-body {:password-reset-url password-reset-url
+                                              :is-active?         true
+                                              :admin-initiated?   true})}))
 
 (mu/defn send-login-from-new-device-email!
   "Format and send an email informing the user that this is the first time we've seen a login from this device. Expects
