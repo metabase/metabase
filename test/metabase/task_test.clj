@@ -886,9 +886,10 @@
 (defn- do-with-one-stored-job
   "Call `f` with [[task.impl/scheduler]] bound to a scheduler that lists one job, `metabase.task-test.job`."
   [f]
-  (mc/binding (task.impl/scheduler-handle) (reify Scheduler
-                                             (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))
-              f))
+  (let [scheduler (reify Scheduler
+                    (getJobKeys [_ _] #{(JobKey. "metabase.task-test.job")}))]
+    (mc/with-bindings {(task.impl/scheduler-handle) scheduler}
+      (f))))
 
 (deftest delete-unreadable-jobs-survives-errors-from-reading-job-data-test
   (testing "a job whose job data exhausts the stack is deleted; one with a class that cannot link is left"
@@ -927,16 +928,15 @@
                    (standby [_]))
           calls  (atom [])
           record (fn [step] (fn [& _] (swap! calls conj step)))]
-      (mc/binding (task.impl/scheduler-handle) nil
-                  (fn []
-                    (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
-                                                task.impl/set-jdbc-backend-properties! (constantly nil)
-                                                task.impl/delete-unreadable-jobs!      (record :delete-jobs)
-                                                task.impl/check-triggers-at-startup!   (record :check-triggers)
-                                                task.impl/init-tasks!                  (constantly nil)
-                                                job-factory/add-to-scheduler           (constantly nil)]
-                      (task/init-scheduler!)
-                      (is (= [:delete-jobs :check-triggers] @calls))))))))
+      (mc/with-bindings {(task.impl/scheduler-handle) nil}
+        (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
+                                    task.impl/set-jdbc-backend-properties! (constantly nil)
+                                    task.impl/delete-unreadable-jobs!      (record :delete-jobs)
+                                    task.impl/check-triggers-at-startup!   (record :check-triggers)
+                                    task.impl/init-tasks!                  (constantly nil)
+                                    job-factory/add-to-scheduler           (constantly nil)]
+          (task/init-scheduler!)
+          (is (= [:delete-jobs :check-triggers] @calls)))))))
 
 (deftest ^:parallel read-trigger-job-data-test
   (testing "refusals and malformed bytes are unreadable everywhere; classpath failures may read elsewhere"
