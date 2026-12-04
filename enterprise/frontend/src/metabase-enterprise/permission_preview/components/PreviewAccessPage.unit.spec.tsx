@@ -1058,17 +1058,35 @@ describe("PreviewAccessPage", () => {
         "path:/api/user/5",
         "Sandy Sales",
       ],
+      ["a deactivated user", "user=6", "path:/api/user/6", "Sandy Sales"],
       [
         "a group that doesn't exist",
         "group=99",
         "path:/api/permissions/group",
         "Sales",
       ],
+      [
+        "the Administrators group",
+        "group=2",
+        "path:/api/permissions/group",
+        "Sales",
+      ],
+      ["a tenant group", "group=3", "path:/api/permissions/group", "Sales"],
     ])(
       "asks for a pick, and starts nothing, when it names %s",
       async (_case, search, lookupUrl, listedName) => {
         fetchMock.get("path:/api/user/99", 404);
         setupUserEndpoints(createMockUser({ id: 5, is_superuser: true }));
+        setupUserEndpoints(createMockUser({ id: 6, is_active: false }));
+        setupGroupsEndpoint([
+          ...GROUPS,
+          createMockGroup({
+            id: 2,
+            name: "Administrators",
+            magic_group_type: "admin",
+          }),
+          createMockGroup({ id: 3, name: "Acme staff", is_tenant_group: true }),
+        ]);
         setup({ initialRoute: `${PAGE_PATH}?${search}` });
 
         await waitFor(() =>
