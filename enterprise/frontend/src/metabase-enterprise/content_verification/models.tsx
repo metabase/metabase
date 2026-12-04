@@ -1,3 +1,4 @@
+import { createSelector } from "@reduxjs/toolkit";
 import { useCallback } from "react";
 import { t } from "ttag";
 
@@ -12,11 +13,11 @@ import { VerifiedToggle } from "./VerifiedFilter/VerifiedToggle";
 
 const USER_SETTING_KEY = "browse-filter-only-verified-models";
 
-export function getDefaultModelFilters(state: State): ModelFilterSettings {
-  return {
-    verified: getSetting(state, USER_SETTING_KEY) ?? false,
-  };
-}
+export const getDefaultModelFilters: (state: State) => ModelFilterSettings =
+  createSelector(
+    (state: State) => getSetting(state, USER_SETTING_KEY),
+    (verified): ModelFilterSettings => ({ verified: verified ?? false }),
+  );
 
 /**
  * This was originally designed to support multiple filters but it currently

@@ -13,6 +13,9 @@ export type MetricFilterSettings = {
   verified: boolean;
 };
 
+const defaultModelFilterSettings: ModelFilterSettings = { verified: false };
+const defaultMetricFilterSettings: MetricFilterSettings = { verified: false };
+
 const getDefaultPluginContentVerification = () => ({
   contentVerificationEnabled: false,
   sortCollectionsByVerification: (
@@ -21,13 +24,11 @@ const getDefaultPluginContentVerification = () => ({
   ) => 0,
 
   ModelFilterControls: (_props: ModelFilterControlsProps) => null,
-  getDefaultModelFilters: (_state: State): ModelFilterSettings => ({
-    verified: false,
-  }),
+  getDefaultModelFilters: (_state: State): ModelFilterSettings =>
+    defaultModelFilterSettings,
 
-  getDefaultMetricFilters: (_state: State): MetricFilterSettings => ({
-    verified: false,
-  }),
+  getDefaultMetricFilters: (_state: State): MetricFilterSettings =>
+    defaultMetricFilterSettings,
   MetricFilterControls: (_props: MetricFilterControlsProps) => null,
 });
 
