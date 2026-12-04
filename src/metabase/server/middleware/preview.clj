@@ -39,17 +39,23 @@
   [path]
   (str/replace path #"/+$" ""))
 
+(defn- api-request?
+  [{:keys [uri]}]
+  (boolean (re-find #"^/api(/|$)" (or uri ""))))
+
 (defn- reading-request?
-  [{:keys [request-method uri]}]
-  (or (contains? reading-methods request-method)
-      (and (= :post request-method)
-           (let [request {:uri (strip-trailing-slash (or uri ""))}]
-             (boolean (some #(clout/route-matches % request) reading-post-matchers))))))
+  [{:keys [request-method uri] :as request}]
+  (and (api-request? request)
+       (or (contains? reading-methods request-method)
+           (and (= :post request-method)
+                (let [request {:uri (strip-trailing-slash (or uri ""))}]
+                  (boolean (some #(clout/route-matches % request) reading-post-matchers)))))))
 
 (defn refuse-unless-reading
   "Middleware that refuses a request of a live preview (one with `:previewing-admin-id`) that isn't a read with a 403
-  `preview-read-only`: only GET, HEAD, OPTIONS and the POSTs of [[reading-post-routes]] pass. Other requests pass
-  untouched."
+  `preview-read-only`: only GET, HEAD, OPTIONS and the POSTs of [[reading-post-routes]] pass, and only under `/api`,
+  since the preview frame sends its token to the API alone and a GET elsewhere (such as the `/auth/sso` callbacks) can
+  write as the previewed person. Other requests pass untouched."
   [handler]
   (fn [{:keys [previewing-admin-id] :as request} respond raise]
     (if (and previewing-admin-id (not (reading-request? request)))
