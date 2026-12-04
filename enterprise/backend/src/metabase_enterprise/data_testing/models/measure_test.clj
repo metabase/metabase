@@ -24,8 +24,6 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (methodical/defmethod t2/table-name :model/MeasureTest [_model] :measure_test)
 
 (doto :model/MeasureTest
@@ -74,8 +72,7 @@
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/MeasureTest :can_query]
-  "Add whether the current user may run each measure test: they read it and may run its measure, as its `:can_query`
-  says, loading the measures at once."
+  "Add whether the current user may run each measure test: they read it, and the measure's `:can_query` is true."
   [_model k measure-tests]
   (vec (data-testing.models/assoc-can-query
         measure-tests k :measure_id
@@ -103,16 +100,16 @@
     (data-testing.subject.measure/check-testable)))
 
 (mu/defn validate-test :- :nil
-  "Throws the typed refusal of a test of the Measure `measure-id` with the inputs, expectations and `now` of
-  `definition` that could not run."
+  "Returns nil when a test of the Measure `measure-id` with the inputs, expectations and `now` of `definition` could
+  run, and otherwise throws the typed refusal that a run would throw."
   [measure-id :- ::lib.schema.id/measure
    definition :- ::data-testing.runner/definition]
   (data-testing.runner/validate-test :measure (testable-measure measure-id) definition))
 
 (mu/defn check-edit :- :nil
   "Throws the typed refusal of an edit that sets the keys `edited-keys` of a measure test and leaves it as `edited`. An
-  edit that sets the measure or what a run reads is refused as a new test like `edited` would be. Any other edit is
-  refused when the measure is archived."
+  edit that sets the measure, inputs, expectations or `now` is refused when a new test like `edited` would be. Any
+  other edit is refused when the measure is archived."
   [edited      :- [:map [:measure_id ::lib.schema.id/measure]]
    edited-keys :- [:sequential :keyword]]
   (if (data-testing.models/validates-edit? :measure_id edited-keys)
@@ -148,7 +145,8 @@
    (data-testing.models/update-saved-tests! :model/MeasureTest rows opts)))
 
 (mu/defn delete-measure-tests! :- :nil
-  "Delete the MeasureTests with `ids`."
+  "Delete the MeasureTests with `ids`, removing them from their suites and clearing the test id of their runs,
+  publishing one delete event for all."
   [ids :- [:sequential ms/PositiveInt]]
   (data-testing.models/delete-saved-tests! :measure :model/MeasureTest ids))
 
@@ -184,7 +182,7 @@
 (defmethod serialization/spec :model/MeasureTest [_]
   {:schema              ::data-testing.schema/external-measure-test
    :insert!             create-measure-tests!
-   :update!             #(update-measure-tests! % {:writer :import})
+   :update!             #(do (update-measure-tests! % {:writer :import}) %)
    :delete!             delete-measure-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:measure_id (serialization/fk-transform :model/Measure)

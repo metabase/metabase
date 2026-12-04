@@ -2063,7 +2063,7 @@
 ;;; ------------------------------------------------ Measure tests ------------------------------------------------
 
 (def ^:private measure-test-expectations
-  [{:type :empty :name "no adults" :sql "SELECT * FROM {{output}} WHERE AGE >= 18"}])
+  [{:type :empty :name "counts no adults" :sql "SELECT * FROM {{output}} WHERE result <> 1"}])
 
 (def ^:private measure-test-now
   (t/offset-date-time "2026-10-13T09:00:00+09:00"))

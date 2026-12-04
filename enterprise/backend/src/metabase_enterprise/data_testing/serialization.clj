@@ -119,8 +119,8 @@
   (subject-storage-paths entities :model/Measure :measure_id
                          [:definition :table_id]
                          {:table [:model/Table (fn [{:keys [definition] table-id :table_id}]
-                                                 ;; `table_id` follows the definition, except in a row written
-                                                 ;; around the Measure model.
+                                                 ;; The Measure model sets `table_id` from the definition; a row
+                                                 ;; written to the table directly can disagree.
                                                  (or (some-> (not-empty definition) lib/primary-source-table-id)
                                                      table-id))]}
                          (fn [stub {:keys [table]}]

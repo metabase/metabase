@@ -955,6 +955,47 @@
           (data-testing.models.measure-test/update-measure-tests! [{:id measure-test-id :name "Renamed"}])
           (check-revert-requires-the-feature :model/MeasureTest "measure-test" measure-test-id #{} #{:transforms-testing}))))))
 
+(deftest measure-test-revert-checks-the-reverted-state-test
+  (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (testing "Reverting a measure test to a revision about a measure the user may not edit is refused"
+      (perms.tu/with-no-data-perms-for-all-users!
+        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                      :perms/create-queries :query-builder-and-native}
+          (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :venues) :perms/view-data :blocked
+            (mt/with-temp [:model/Measure {hidden :id}  (data-testing.test-util/measure-on (mt/id :venues) "Venues")
+                           :model/Measure {visible :id} (data-testing.test-util/measure-on (mt/id :people) "People")]
+              (mt/with-model-cleanup [:model/MeasureTest]
+                (let [{measure-test-id :id}
+                      (mt/with-current-user (mt/user->id :crowberto)
+                        (first (data-testing.models.measure-test/create-measure-tests!
+                                [{:measure_id   hidden
+                                  :name         "Test"
+                                  :inputs       [{:table   {:schema "PUBLIC" :name "VENUES"}
+                                                  :format  :rows
+                                                  :columns [{:name "ID" :cast_type "INTEGER"}]
+                                                  :rows    [{"ID" 1}]}]
+                                  :expectations [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE result < 0"}]
+                                  :creator_id   (mt/user->id :crowberto)}])))
+                      _        (mt/with-current-user (mt/user->id :crowberto)
+                                 (data-testing.models.measure-test/update-measure-tests!
+                                  [{:id measure-test-id :measure_id visible}]))
+                      creation (last (revisions/revisions :model/MeasureTest measure-test-id))
+                      revert   {:entity "measure-test" :id measure-test-id :revision_id (:id creation)}]
+                  (mt/with-data-analyst-role! (mt/user->id :lucky)
+                    (testing "premise: lucky may edit the test as it is now, and not the measure of the revision"
+                      (mt/with-current-user (mt/user->id :lucky)
+                        (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/MeasureTest :id measure-test-id)
+                                                                       :can_write)))))
+                        (is (false? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/Measure :id hidden)
+                                                                        :can_write)))))))
+                    (is (= "You don't have permissions to do that."
+                           (mt/user-http-request :lucky :post 403 "revision/revert" revert)))
+                    (testing "the test still covers the measure lucky may edit"
+                      (is (= visible (t2/select-one-fn :measure_id :model/MeasureTest :id measure-test-id)))))
+                  (testing "control: an admin reverts the test onto the first measure"
+                    (mt/user-http-request :crowberto :post 200 "revision/revert" revert)
+                    (is (= hidden (t2/select-one-fn :measure_id :model/MeasureTest :id measure-test-id)))))))))))))
+
 (deftest measure-test-revision-history-after-the-old-measure-is-deleted-test
   (mt/with-premium-features #{:transforms-testing}
     (testing "After a measure test moves to another measure and the old one is deleted, the history loads and hides the revision about the deleted measure from a non-admin"

@@ -276,6 +276,27 @@
             (finally
               (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id))))))))
 
+(deftest a-run-needs-permission-to-run-the-measure-test
+  (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :advanced-permissions)
+    (perms.tu/with-no-data-perms-for-all-users!
+      (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
+                     :model/MeasureTest {test-id :id}    (assoc (body measure-id) :created_at #t "2025-01-01T00:00:00Z")]
+        (let [path (str "ee/measure-test/" test-id)]
+          (try
+            (mt/with-data-analyst-role! (mt/user->id :lucky)
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                            :perms/create-queries :no}
+                (testing "a data analyst who reads the test but may not run the measure's definition may not run the test"
+                  (is (= test-id (:id (mt/user-http-request :lucky :get 200 path))))
+                  (mt/user-http-request :lucky :post 403 (str path "/run"))
+                  (is (not (t2/exists? :model/DataTestRun :test_type "measure" :test_id test-id)))))
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                            :perms/create-queries :query-builder-and-native}
+                (testing "control: with permission to run the measure, the analyst runs the test"
+                  (is (=? {:status "passed"} (mt/user-http-request :lucky :post 200 (str path "/run")))))))
+            (finally
+              (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id))))))))
+
 (deftest tests-of-an-archived-measure-test
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
@@ -328,6 +349,20 @@
             (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id)
             (when (seq @run-ids)
               (t2/delete! :model/DataTestRun :id [:in @run-ids]))))))))
+
+(deftest an-edit-of-a-test-of-an-archived-measure-with-no-definition-is-refused-for-no-query-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Measure     {empty-id :id}  (assoc (data-testing.test-util/from-google-measure) :archived true)
+                   :model/MeasureTest {empty-test :id} {:measure_id empty-id}
+                   :model/Measure     {intact-id :id} (assoc (data-testing.test-util/from-google-measure) :archived true)
+                   :model/MeasureTest {intact-test :id} {:measure_id intact-id}]
+      (data-testing.test-util/empty-measure-definition! empty-id)
+      (testing "a rename of a test of an archived measure with no definition is refused for having no query"
+        (is (=? {:error-code "measure-test.uncompilable-subject"}
+                (mt/user-http-request :crowberto :put 422 (str "ee/measure-test/" empty-test) {:name "Renamed"}))))
+      (testing "control: a rename of a test of an archived measure with a definition is refused as archived"
+        (is (=? {:error-code "measure-test.archived-subject"}
+                (mt/user-http-request :crowberto :put 422 (str "ee/measure-test/" intact-test) {:name "Renamed"})))))))
 
 (deftest a-revert-to-a-state-that-an-edit-would-refuse-is-refused-measure-test
   (mt/with-premium-features #{:transforms-testing}

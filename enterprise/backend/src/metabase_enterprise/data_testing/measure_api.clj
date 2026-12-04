@@ -16,8 +16,6 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (mu/defn- refusing :- [:maybe ::data-testing.schema/run-result]
   "Call `thunk`, rethrowing a typed refusal as [[data-testing.errors/refusing]] does, under the `measure-test` prefix."
   [thunk :- ifn?]
@@ -67,10 +65,10 @@
   query reads.
 
   An input that gives rows must declare every column that the measure's query reads from the input's table. A test
-  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns that
-  the SQL parser places on one table. It skips the tables that Metabase hides, and the columns marked sensitive or
-  retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a
-  declared name that differs from the table's only in case does not match it.
+  whose input lacks such a column is refused, naming the table and the columns. The check covers only the columns
+  that the SQL parser can assign to a single table, and skips the tables that Metabase hides and the columns marked
+  sensitive or retired. A test that passes the check can still fail when it runs. On a database that keeps the case
+  of column names, a declared name that differs from the table's name for the column only in case does not match it.
 
   A test of an archived measure is refused.
 
@@ -84,7 +82,8 @@
   (first (data-testing.models.measure-test/create-measure-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/measure-test
-  "Update a measure test. The update is refused when it leaves the test on an archived measure."
+  "Update a measure test. An update that changes the measure, inputs, expectations or `now` is refused as a new test
+  with those values would be. Any other update is refused when it leaves the test on an archived measure."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -106,8 +105,7 @@
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query
-  access to the measure's database. These are checked before any refusal of the test; only an admin has them for a
-  measure whose definition is empty.
+  access to the measure's database. These are checked before any refusal of the test.
 
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.

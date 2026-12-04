@@ -29,7 +29,7 @@
     :rows    [{"ID" 1}]}])
 
 (def ^:private expectations
-  [{:type "empty" :name "no orphan rows" :sql "SELECT * FROM {{output}} WHERE ID IS NULL"}])
+  [{:type "empty" :name "never negative" :sql "SELECT * FROM {{output}} WHERE result < 0"}])
 
 (deftest json-columns-round-trip-test
   (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
@@ -43,7 +43,7 @@
                  :columns [{:name "ID" :cast_type "INTEGER"}]
                  :rows    [{"ID" 1}]}]
                (:inputs measure-test)))
-        (is (= [{:type :empty :name "no orphan rows" :sql "SELECT * FROM {{output}} WHERE ID IS NULL"}]
+        (is (= [{:type :empty :name "never negative" :sql "SELECT * FROM {{output}} WHERE result < 0"}]
                (:expectations measure-test))))
       (testing "an entity id and timestamps are set on insert"
         (is (=? {:entity_id string? :created_at some? :updated_at some?} measure-test))))))
@@ -162,7 +162,7 @@
               (testing "a measure that does not exist cannot be the test's new measure"
                 (is (false? (boolean (mi/can-update? (t2/hydrate measure-test :can_write) {:measure_id Integer/MAX_VALUE}))))))))))))
 
-(deftest moving-a-measure-test-needs-new-measure-runnable-test
+(deftest moving-a-measure-test-needs-native-access-only-for-input-changes-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
@@ -239,16 +239,16 @@
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder-and-native}
-        (mt/with-temp [:model/Measure {s1 :id} (data-testing.test-util/from-google-measure)
-                       :model/Measure {s2 :id} (data-testing.test-util/from-google-measure)
-                       :model/Measure {s3 :id} (data-testing.test-util/from-google-measure)
-                       :model/Measure {s4 :id} (data-testing.test-util/from-google-measure)
-                       :model/Measure {s5 :id} (data-testing.test-util/from-google-measure)
-                       :model/Measure {s6 :id} (data-testing.test-util/from-google-measure)]
-          (measure/delete-measures! [s2 s4 s6])
+        (mt/with-temp [:model/Measure {m1 :id} (data-testing.test-util/from-google-measure)
+                       :model/Measure {m2 :id} (data-testing.test-util/from-google-measure)
+                       :model/Measure {m3 :id} (data-testing.test-util/from-google-measure)
+                       :model/Measure {m4 :id} (data-testing.test-util/from-google-measure)
+                       :model/Measure {m5 :id} (data-testing.test-util/from-google-measure)
+                       :model/Measure {m6 :id} (data-testing.test-util/from-google-measure)]
+          (measure/delete-measures! [m2 m4 m6])
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (mt/with-current-user (mt/user->id :lucky)
-              (let [measure-ids [s1 s2 s3 s4 s5 s6]
+              (let [measure-ids [m1 m2 m3 m4 m5 m6]
                     tests       (mapv #(t2/instance :model/MeasureTest {:id %1 :measure_id %2}) (range 6) measure-ids)
                     hydrate     (fn [n]
                                   (t2/with-call-count [call-count]
@@ -285,7 +285,7 @@
            (do-with-measures-on (rest db-ids) (conj measure-ids measure-id) f))))
      (f measure-ids))))
 
-(deftest can-write-statements-do-not-grow-with-databases-test
+(deftest can-write-and-can-query-statements-do-not-grow-with-databases-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-temp [:model/Database {d1 :id} {:engine :h2 :details {:db "mem:measure-db-1"}}

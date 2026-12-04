@@ -219,14 +219,15 @@
   nil)
 
 (defn- delete-tests-and-publish!
-  "Delete the tests of the Measures `rows`, with the data testing feature, then publish their delete event."
+  "Delete the tests of the Measures `rows`, where the enterprise code is present, then publish the Measures' delete
+  event."
   [rows]
   (delete-measure-tests-for-measures! (mapv :id rows))
   (events/publish-event! :event/measure-delete (events/delete-event rows)))
 
 (mu/defn delete-measures! :- :nil
-  "Delete the Measures with `ids` and, with the data testing feature, their tests, in one transaction, publishing their
-  delete event right before the first statement."
+  "Delete the Measures with `ids` and, where the enterprise code is present, their tests, in one transaction. The
+  tests are deleted, and the Measures' delete event published, before the Measures are."
   [ids :- [:sequential ::lib.schema.id/measure]]
   (app-db/delete-batched! :model/Measure ids
                           {:before-delete delete-tests-and-publish!}))
