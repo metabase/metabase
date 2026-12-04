@@ -8,8 +8,8 @@
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu
     :refer [app-headers as-app do-with-listed-action! preview-headers]]
-   [metabase.actions-rest.test-util :as actions-rest.tu :refer [thrown]]
-   [metabase.actions.http :as actions.http]
+   [metabase-enterprise.http-actions.core :as http-actions]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu :refer [thrown]]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.data-apps.core :as data-apps]
    [metabase.events.test-util :as events.tu]
@@ -230,7 +230,7 @@
             (execute-with-key api-key headers 200 (:entity_id action))
             (let [sent (map #(get-in % [:headers "x-idempotency-key"]) @requests)]
               (is (= 2 (count (distinct sent))))
-              (is (not-any? #{(actions.http/request-id key-user-id client)} sent)))))
+              (is (not-any? #{(http-actions/request-id key-user-id client)} sent)))))
         (testing "without the dev-preview header, the key runs only what the app it names lists"
           (is (= approved-result (execute-with-key api-key (app-headers (:slug crm)) 200 (:entity_id action))))
           (is (=? {:error-code "not-allowed" :message #".*isn't among the app's allowed actions.*"}

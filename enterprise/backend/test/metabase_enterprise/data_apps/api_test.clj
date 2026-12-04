@@ -9,7 +9,7 @@
    [metabase-enterprise.data-apps.generate.schema.table :as schemas.table]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
-   [metabase.actions-rest.test-util :as actions-rest.tu]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
