@@ -80,10 +80,17 @@
   nil)
 
 (defn- replace-python-logs!
-  "Called when events output is received to copy those events into the message-log."
+  "Called when events output is received to copy those events into the message-log. These events are final."
   [message-log events]
-  (swap! message-log assoc :python events)
+  (swap! message-log assoc :python events ::python-final? true)
   nil)
+
+(defn update-polled-python-logs!
+  "Copies `events` polled during the run into the message-log, unless the final events are already in.
+  Returns true when applied."
+  [message-log events]
+  (let [[old _] (swap-vals! message-log #(cond-> % (not (::python-final? %)) (assoc :python events)))]
+    (not (::python-final? old))))
 
 (defn message-log->string
   "Presents the content of the log as a string."
