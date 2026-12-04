@@ -16,7 +16,7 @@ import {
   getSpecialGroupType,
   isDefaultGroup,
 } from "metabase/common/utils/groups";
-import { PLUGIN_COLLECTIONS, PLUGIN_TENANTS } from "metabase/plugins";
+import { PLUGIN_TENANTS } from "metabase/plugins";
 import type {
   CollectionTreeItem,
   ExpandedCollection,
@@ -293,7 +293,7 @@ const getCollectionDisabledTooltip = (
   isIACollection: boolean,
 ): string | null => {
   if (groupType === "admin" && isIACollection) {
-    return PLUGIN_COLLECTIONS.getInstanceAnalyticsAdminReadonlyMessage();
+    return t`This instance analytics collection is read-only for admin users`;
   }
   if (groupType === "analyst" && isLibrary) {
     return Messages.UNABLE_TO_CHANGE_DATA_ANALYST_LIBRARY_PERMISSIONS;

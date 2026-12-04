@@ -48,6 +48,10 @@ export const getSetting = <T extends EnterpriseSettingKey>(
   return setting;
 };
 
+export type RemoteSyncOpts = {
+  isRemoteSyncEnabled: boolean;
+};
+
 export const getIsRemoteSyncEnabled = (state: State): boolean =>
   getSetting(state, "remote-sync-enabled") === true;
 

@@ -4,7 +4,10 @@ import { t } from "ttag";
 import { useListCollectionsQuery } from "metabase/api";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import getExpandedCollectionsById from "metabase/common/collections/getExpandedCollectionsById";
-import { isPublicCollection } from "metabase/common/collections/utils";
+import {
+  isPublicCollection,
+  isRegularCollection,
+} from "metabase/common/collections/utils";
 import { Breadcrumbs } from "metabase/common/components/Breadcrumbs";
 import { SelectList } from "metabase/common/components/SelectList";
 import type { BaseSelectListItemProps } from "metabase/common/components/SelectList/BaseSelectListItem";
@@ -19,7 +22,6 @@ import { useDashboardContext } from "metabase/dashboard/context";
 import { getDashboard } from "metabase/dashboard/selectors";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Button, Flex, Icon, Input, TextInput } from "metabase/ui";
@@ -153,10 +155,9 @@ export function QuestionPicker({ onSelect }: QuestionPickerProps) {
             <SelectList>
               {collections.map((collection) => {
                 const icon = getIcon({ ...collection, model: "collection" });
-                const iconColor = PLUGIN_COLLECTIONS.isRegularCollection(
-                  collection,
-                  { isRemoteSyncEnabled },
-                )
+                const iconColor = isRegularCollection(collection, {
+                  isRemoteSyncEnabled,
+                })
                   ? "text-secondary"
                   : icon.color;
                 return (

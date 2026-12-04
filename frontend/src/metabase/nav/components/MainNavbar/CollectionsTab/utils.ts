@@ -8,7 +8,7 @@ import {
 import type { NavbarCollection } from "metabase/nav/types";
 import type { CollectionId } from "metabase-types/api";
 
-import { isOfficialCollection } from "../utils";
+import { isOfficialTabCollection } from "../utils";
 
 type GetTabCollectionsOpts = {
   rootCollection: NavbarCollection | undefined;
@@ -31,7 +31,7 @@ export function getTabCollections({
     (collection) =>
       !isExamplesCollection(collection) &&
       !isLibraryCollection(collection) &&
-      !(isRemoteSyncEnabled && isOfficialCollection(collection)),
+      !(isRemoteSyncEnabled && isOfficialTabCollection(collection)),
   );
   const collections = [
     ...(rootCollection ? [rootCollection] : []),

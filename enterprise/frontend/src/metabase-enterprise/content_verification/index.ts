@@ -1,26 +1,34 @@
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
-import type { State } from "metabase/redux/store";
-import { PLUGIN_SEARCH_FILTERS } from "metabase/search/plugins";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
-import { getVerifiedFilter } from "./VerifiedFilter";
-import { MetricFilterControls, getDefaultMetricFilters } from "./metrics";
-import { ModelFilterControls, getDefaultModelFilters } from "./models";
+import { EntityModerationIcon } from "./components/EntityModerationIcon";
+import { MetabotVerifiedContentConfigurationPane } from "./components/MetabotVerifiedContentConfigurationPane";
+import { MetricFilterControls } from "./components/MetricFilterControls";
+import { ModelFilterControls } from "./components/ModelFilterControls";
+import {
+  ModerationReviewTextForDashboard,
+  ModerationReviewTextForQuestion,
+} from "./components/ModerationReviewText";
+import { ModerationStatusIcon } from "./components/ModerationStatusIcon";
+import { useCardMenuItems, useDashboardMenuItems } from "./hooks";
 
 /**
  * Initialize content verification plugin features that depend on hasPremiumFeature.
  */
 export function initializePlugin() {
   if (hasPremiumFeature("content_verification")) {
-    Object.assign(PLUGIN_SEARCH_FILTERS, { getVerifiedFilter });
-    Object.assign(PLUGIN_CONTENT_VERIFICATION, {
-      getIsContentVerificationEnabled: (state: State) =>
-        !getIsRemoteSyncEnabled(state),
-      ModelFilterControls,
-      getDefaultModelFilters,
-      getDefaultMetricFilters,
-      MetricFilterControls,
-    });
+    PLUGIN_CONTENT_VERIFICATION.isEnabled = true;
+    PLUGIN_CONTENT_VERIFICATION.EntityModerationIcon = EntityModerationIcon;
+    PLUGIN_CONTENT_VERIFICATION.ModerationReviewTextForQuestion =
+      ModerationReviewTextForQuestion;
+    PLUGIN_CONTENT_VERIFICATION.ModerationReviewTextForDashboard =
+      ModerationReviewTextForDashboard;
+    PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon = ModerationStatusIcon;
+    PLUGIN_CONTENT_VERIFICATION.MetabotVerifiedContentConfigurationPane =
+      MetabotVerifiedContentConfigurationPane;
+    PLUGIN_CONTENT_VERIFICATION.ModelFilterControls = ModelFilterControls;
+    PLUGIN_CONTENT_VERIFICATION.MetricFilterControls = MetricFilterControls;
+    PLUGIN_CONTENT_VERIFICATION.useCardMenuItems = useCardMenuItems;
+    PLUGIN_CONTENT_VERIFICATION.useDashboardMenuItems = useDashboardMenuItems;
   }
 }

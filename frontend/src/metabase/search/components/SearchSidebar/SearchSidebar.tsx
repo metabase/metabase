@@ -3,6 +3,7 @@ import { useState } from "react";
 import _ from "underscore";
 
 import { useShowOtherUsersCollections } from "metabase/common/hooks/use-show-other-users-collections";
+import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import { SearchFilterKeys } from "metabase/common/search/constants";
 import type {
   FilterTypeKeys,
@@ -21,8 +22,7 @@ import { NativeQueryFilter } from "metabase/search/components/filters/NativeQuer
 import { PersonalCollectionsFilter } from "metabase/search/components/filters/PersonalCollectionsFilter";
 import { SearchTrashedItemsFilter } from "metabase/search/components/filters/SearchTrashedItemsFilter";
 import { TypeFilter } from "metabase/search/components/filters/TypeFilter";
-import { PLUGIN_SEARCH_FILTERS } from "metabase/search/plugins";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { VerifiedFilter } from "metabase/search/components/filters/VerifiedFilter";
 import { Stack } from "metabase/ui";
 
 type SearchSidebarProps = {
@@ -35,7 +35,9 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
     null,
   );
 
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isContentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
 
   const filterMap: Record<FilterTypeKeys, SearchFilterComponent | null> = {
     [SearchFilterKeys.Type]: TypeFilter,
@@ -43,9 +45,9 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
     [SearchFilterKeys.CreatedAt]: CreatedAtFilter,
     [SearchFilterKeys.LastEditedBy]: LastEditedByFilter,
     [SearchFilterKeys.LastEditedAt]: LastEditedAtFilter,
-    [SearchFilterKeys.Verified]: PLUGIN_SEARCH_FILTERS.getVerifiedFilter({
-      isRemoteSyncEnabled,
-    }),
+    [SearchFilterKeys.Verified]: isContentVerificationEnabled
+      ? VerifiedFilter
+      : null,
     [SearchFilterKeys.NativeQuery]: NativeQueryFilter,
     [SearchFilterKeys.SearchTrashedItems]: SearchTrashedItemsFilter,
     [SearchFilterKeys.PersonalCollections]: PersonalCollectionsFilter,

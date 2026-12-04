@@ -1,8 +1,8 @@
 import { useGetCollectionQuery } from "metabase/api";
+import { isRegularCollection } from "metabase/common/collections/utils";
 import { Breadcrumb } from "metabase/common/components/Breadcrumb";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { modelToUrl } from "metabase/urls/modelToUrl";
@@ -40,7 +40,7 @@ const CollectionBadgeInner = ({
     return null;
   }
 
-  const isRegular = PLUGIN_COLLECTIONS.isRegularCollection(collection, {
+  const isRegular = isRegularCollection(collection, {
     isRemoteSyncEnabled,
   });
   const icon = {

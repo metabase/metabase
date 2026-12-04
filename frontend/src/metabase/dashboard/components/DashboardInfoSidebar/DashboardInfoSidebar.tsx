@@ -26,7 +26,7 @@ import {
   type DashboardContextReturned,
   useDashboardContext,
 } from "metabase/dashboard/context";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Stack, Text } from "metabase/ui";
@@ -144,7 +144,7 @@ export function DashboardInfoSidebarInner({
                     {descriptionError}
                   </Text>
                 )}
-                <PLUGIN_MODERATION.ModerationReviewTextForDashboard
+                <PLUGIN_CONTENT_VERIFICATION.ModerationReviewTextForDashboard
                   dashboard={dashboard}
                 />
               </Stack>

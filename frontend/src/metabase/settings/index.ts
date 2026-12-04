@@ -21,6 +21,7 @@ export {
   getSettings,
   getSettingsLoading,
   getTokenFeature,
+  type RemoteSyncOpts,
 } from "./selectors";
 export { useAdminSetting, useAdminSettings } from "./use-admin-setting";
 export { useEolDate } from "./use-eol-date";

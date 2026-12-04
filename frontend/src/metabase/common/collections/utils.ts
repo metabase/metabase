@@ -7,10 +7,12 @@ import {
 import { getUserPersonalCollectionId } from "metabase/current-user";
 import {
   PLUGIN_AUDIT,
-  PLUGIN_COLLECTIONS,
   PLUGIN_LIBRARY,
+  PLUGIN_OFFICIAL_COLLECTIONS,
+  PLUGIN_REMOTE_SYNC,
 } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
+import type { RemoteSyncOpts } from "metabase/settings";
 import type { IconProps } from "metabase/ui";
 import { color } from "metabase/ui/colors";
 import type { ColorName } from "metabase/ui/colors/types";
@@ -30,7 +32,18 @@ import {
   isBaseEntityID,
 } from "metabase-types/api";
 
-import { PERSONAL_COLLECTIONS, ROOT_COLLECTION } from "./constants";
+import {
+  CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID,
+  INSTANCE_ANALYTICS_COLLECTION,
+  OFFICIAL_COLLECTION,
+  PERSONAL_COLLECTIONS,
+  REGULAR_COLLECTION,
+  ROOT_COLLECTION,
+} from "./constants";
+import type {
+  CollectionAuthorityLevelConfig,
+  CollectionInstanceAnaltyicsConfig,
+} from "./types";
 
 export type EntityType = CollectionItemModel;
 
@@ -117,18 +130,70 @@ export function isEditableCollection(
 }
 
 export function isInstanceAnalyticsCollection(
-  collection?: Pick<Collection, "type"> | null,
+  collection?: { type?: CollectionItem["type"] } | null,
 ): boolean {
-  return PLUGIN_AUDIT.isEnabled && collection?.type === "instance-analytics";
+  return (
+    PLUGIN_AUDIT.isEnabled &&
+    collection?.type === INSTANCE_ANALYTICS_COLLECTION.type
+  );
 }
 
 export function isInstanceAnalyticsCustomCollection(
   collection: Collection,
 ): boolean {
   return (
-    PLUGIN_COLLECTIONS.CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID ===
-    collection.entity_id
+    PLUGIN_AUDIT.isEnabled &&
+    collection.entity_id === CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID
   );
+}
+
+export function filterOutItemsFromInstanceAnalytics<
+  Item extends { collection: CollectionEssentials },
+>(items: Item[]): Item[] {
+  return items.filter(({ collection }) => {
+    const path = [collection, ...(collection.effective_ancestors ?? [])];
+    return !path.some(isInstanceAnalyticsCollection);
+  });
+}
+
+export function isOfficialCollection(
+  { authority_level }: { authority_level?: string | null },
+  { isRemoteSyncEnabled }: RemoteSyncOpts,
+): boolean {
+  return (
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
+    !isRemoteSyncEnabled &&
+    authority_level === OFFICIAL_COLLECTION.type
+  );
+}
+
+export function isRegularCollection(
+  collection: {
+    authority_level?: string | null;
+    type?: CollectionItem["type"];
+  },
+  opts: RemoteSyncOpts,
+): boolean {
+  return (
+    !isOfficialCollection(collection, opts) &&
+    !isInstanceAnalyticsCollection(collection)
+  );
+}
+
+export function getCollectionTypeConfig(
+  collection: {
+    authority_level?: string | null;
+    type?: CollectionItem["type"];
+  },
+  opts: RemoteSyncOpts,
+): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
+  if (isInstanceAnalyticsCollection(collection)) {
+    return INSTANCE_ANALYTICS_COLLECTION;
+  }
+  if (isOfficialCollection(collection, opts)) {
+    return OFFICIAL_COLLECTION;
+  }
+  return REGULAR_COLLECTION;
 }
 
 export function isDataAppCollection(
@@ -146,7 +211,7 @@ export function isTransformsCollection(
 export function isSyncedCollection(
   collection: Pick<Collection, "is_remote_synced">,
 ): boolean {
-  return PLUGIN_COLLECTIONS.isSyncedCollection(collection);
+  return PLUGIN_REMOTE_SYNC.isEnabled && collection.is_remote_synced === true;
 }
 
 export function isLibraryCollection(
@@ -486,16 +551,12 @@ export function getCollectionIcon(
     }
   }
 
-  const type = PLUGIN_COLLECTIONS.getCollectionType(collection, {
-    isRemoteSyncEnabled,
-  });
-  return type
-    ? {
-        name: type.icon,
-        color: type.color ? color(type.color) : undefined,
-        tooltip: type.tooltips?.[tooltip],
-      }
-    : { name: "folder" };
+  const type = getCollectionTypeConfig(collection, { isRemoteSyncEnabled });
+  return {
+    name: type.icon,
+    color: type.color ? color(type.color) : undefined,
+    tooltip: type.tooltips?.[tooltip],
+  };
 }
 
 export function getCollectionType(

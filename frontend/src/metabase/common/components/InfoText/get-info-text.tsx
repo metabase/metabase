@@ -1,12 +1,13 @@
 import type { JSX } from "react";
 import { t } from "ttag";
 
-import { getCollection } from "metabase/common/collections/utils";
+import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
 import {
-  PLUGIN_COLLECTIONS,
-  PLUGIN_COLLECTION_COMPONENTS,
-  type RemoteSyncOpts,
-} from "metabase/plugins";
+  getCollection,
+  isOfficialCollection,
+} from "metabase/common/collections/utils";
+import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
+import type { RemoteSyncOpts } from "metabase/settings";
 import { Box, Icon } from "metabase/ui";
 import {
   collection as collectionUrl,
@@ -72,19 +73,17 @@ const getCollectionInfoText = (
   result: SearchResult,
   opts: RemoteSyncOpts,
 ): InfoTextData => {
-  const collection = getCollection(result) ?? {};
+  const collection = getCollection(result);
+  const authority_level =
+    "authority_level" in collection ? collection.authority_level : null;
 
-  if (
-    PLUGIN_COLLECTIONS.isRegularCollection(collection, opts) ||
-    !("authority_level" in collection && collection.authority_level)
-  ) {
+  if (!isOfficialCollection({ authority_level }, opts)) {
     return {
       label: t`Collection`,
     };
   }
-  const type = PLUGIN_COLLECTIONS.getCollectionType(collection, opts);
   return {
-    label: `${type.name} ${t`Collection`}`,
+    label: `${OFFICIAL_COLLECTION.name} ${t`Collection`}`,
   };
 };
 
@@ -97,7 +96,7 @@ const getCollectionResult = (result: SearchResult): InfoTextData => {
         icon:
           "authority_level" in collection && collection.authority_level ? (
             <Box ml="-1.5px" display="inherit" pos="relative" top="-0.5px">
-              <PLUGIN_COLLECTION_COMPONENTS.CollectionAuthorityLevelIcon
+              <PLUGIN_OFFICIAL_COLLECTIONS.CollectionAuthorityLevelIcon
                 size={12}
                 collection={collection}
               />

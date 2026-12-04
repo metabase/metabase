@@ -6,14 +6,14 @@ import { Text } from "metabase/ui";
 
 import { CollectionTree } from "../CollectionTree";
 import { ROOT_COLLECTIONS_REQUEST } from "../constants";
-import { isOfficialCollection } from "../utils";
+import { isOfficialTabCollection } from "../utils";
 
 export function OfficialCollectionsTab() {
   const { data: rootCollections } = useListCollectionItemsQuery(
     ROOT_COLLECTIONS_REQUEST,
   );
   const collections = useMemo(
-    () => rootCollections?.data.filter(isOfficialCollection),
+    () => rootCollections?.data.filter(isOfficialTabCollection),
     [rootCollections],
   );
 

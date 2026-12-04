@@ -1,10 +1,9 @@
 import { t } from "ttag";
 
-import {
-  PLUGIN_MODERATION,
-  type RevisionOrModerationEvent,
-} from "metabase/plugins";
+import { getModerationTimelineEvents } from "metabase/common/moderation/utils";
 import type { ModerationReview, Revision, User } from "metabase-types/api";
+
+import type { RevisionOrModerationEvent } from "./types";
 
 export function getTimelineEvents({
   revisions = [],
@@ -47,11 +46,9 @@ export function getActivityTimelineEvents({
 }): RevisionOrModerationEvent[] {
   return [
     ...getTimelineEvents({ revisions, currentUser }),
-    ...PLUGIN_MODERATION.getModerationTimelineEvents(
-      moderationReviews,
-      currentUser,
-      { isRemoteSyncEnabled },
-    ),
+    ...getModerationTimelineEvents(moderationReviews, currentUser, {
+      isRemoteSyncEnabled,
+    }),
   ].sort(
     (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
   );

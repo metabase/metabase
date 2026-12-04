@@ -112,7 +112,7 @@ export function getSelectedItems({
   return { nonEntity: { url: pathname, type: "non-entity" } };
 }
 
-export function isOfficialCollection(collection: NavbarCollection): boolean {
+export function isOfficialTabCollection(collection: NavbarCollection): boolean {
   return isSyncedCollection(collection) && !isLibraryCollection(collection);
 }
 
