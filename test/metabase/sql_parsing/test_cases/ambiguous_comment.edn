@@ -133,6 +133,25 @@
               "SELECT id /** a **/ FROM orders"]
    :form     nil}
 
+  ;; "duckdb" is the dialect of the MotherDuck driver.
+  {:name             "on DuckDB, a comment inside a comment, which can hide a table name"
+   :dialects         ["duckdb"]
+   :sqls             ["SELECT id /* a /* b */ c */ FROM orders"
+                      ;; sqlglot reads `orders` as the table here, and `FROM people` as part of the comment.
+                      "SELECT id /*/*/ , ' */ */ FROM people -- ' FROM orders"]
+   :form             "nested-comment"
+   :statement-check? false}
+
+  {:name     "on DuckDB, a comment that holds none is no such form"
+   :dialects ["duckdb"]
+   :sql      "SELECT id FROM orders /* , people */"
+   :form     nil}
+
+  {:name     "on DuckDB, `/*` inside a string literal is no such form"
+   :dialects ["duckdb"]
+   :sql      "SELECT '/* /* */ */' AS c FROM orders"
+   :form     nil}
+
   {:name     "a bracketed name hides `/*` on SQL Server"
    :dialects ["tsql"]
    :sql      "SELECT id AS [/* /*] FROM orders"
