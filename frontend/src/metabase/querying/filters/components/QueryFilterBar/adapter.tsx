@@ -155,6 +155,7 @@ export const createQueryAdapter = (
       formatValues: ({ values }) => values.map(String).join(", "),
       renderExternalEditor: (props) =>
         renderExternalEditor(query, stageIndex, props),
+      renderValuePicker: () => null, // TODO: unimplemented
     }),
   };
 };

@@ -94,8 +94,8 @@ export type FilterBarStageAdapter<F> = {
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
-  renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
-  renderValuePicker?: (props: ValuePickerProps) => ReactNode;
+  renderExternalEditor: (props: ExternalEditorProps<F>) => ReactNode;
+  renderValuePicker: (props: ValuePickerProps) => ReactNode;
 };
 
 export type FilterBarAdapter<F> = {

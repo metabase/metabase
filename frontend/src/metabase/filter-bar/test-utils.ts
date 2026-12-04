@@ -40,6 +40,8 @@ const TEST_STAGE_ADAPTER: FilterBarStageAdapter<string> = {
   toFilter: () => null,
   toPill: createTestPill,
   formatValues: () => "",
+  renderExternalEditor: () => null,
+  renderValuePicker: () => null,
 };
 
 export const TEST_ADAPTER: FilterBarAdapter<string> = {
@@ -258,6 +260,8 @@ export const MOCK_ADAPTER: FilterBarAdapter<MockFilter> = {
     }),
     toPill: toMockPill,
     formatValues: formatMockValues,
+    renderExternalEditor: () => null,
+    renderValuePicker: () => null,
   }),
 };
 

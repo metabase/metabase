@@ -21,7 +21,7 @@ export const useValuePicker = <F>(adapter: FilterBarAdapter<F>) => {
 
   const render = (editor: Editor, context: ExtensionContext<F>) =>
     info &&
-    adapter.stage(info.targetStage).renderValuePicker?.({
+    adapter.stage(info.targetStage).renderValuePicker({
       parts: info.parts,
       query: info.query,
       inputIndex: info.inputIndex,
