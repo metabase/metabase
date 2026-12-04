@@ -214,10 +214,10 @@
         (contains? writable exploration-id)))))
 
 (defn- writable-for?
-  "Whether the current user writes `document` as far as `changes` need, where `summary-owner-writable` answers an
+  "Whether the current user writes `document` as far as `changes` need, where `owner-writable-fn` answers an
   archive or restore of a Summary, whose content its Exploration's data decides, at its Exploration."
-  [document changes summary-owner-writable]
-  (let [owner-writable (when (mi/changes-only-archived? document changes) (summary-owner-writable document))]
+  [document changes owner-writable-fn]
+  (let [owner-writable (when (mi/changes-only-archived? document changes) (owner-writable-fn document))]
     (if (some? owner-writable)
       owner-writable
       (mi/can-write? document))))
