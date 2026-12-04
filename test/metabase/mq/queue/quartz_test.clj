@@ -19,7 +19,8 @@
    [metabase.task.core :as task]
    [metabase.task.impl :as task.impl]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures])
+   [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u])
   (:import
    (java.time Instant)
    (java.util Date Properties)
@@ -52,10 +53,10 @@
   "Polls `pred` until it returns truthy or `timeout-ms` elapses; returns the final value."
   ([pred] (wait-for! pred 5000))
   ([pred timeout-ms]
-   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+   (let [deadline (u/deadline-in timeout-ms)]
      (loop []
        (or (pred)
-           (when (< (System/currentTimeMillis) deadline)
+           (when-not (u/deadline-passed? deadline)
              (Thread/sleep 10)
              (recur)))))))
 

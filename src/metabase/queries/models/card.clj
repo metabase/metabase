@@ -1760,12 +1760,13 @@
     (mdb/do-after-commit
      #(future
         (try
-          (let [deadline (+ (System/currentTimeMillis) metadata-async-timeout-ms)
+          (let [timer    (u/start-timer)
                 ready    (into []
                                (keep (fn [{metadata-future :future, card :card}]
                                        (let [id       (u/the-id card)
                                              metadata (deref metadata-future
-                                                             (max 0 (- deadline (System/currentTimeMillis)))
+                                                             (max 0 (- metadata-async-timeout-ms
+                                                                       (long (u/since-ms timer))))
                                                              ::timed-out)]
                                          (cond
                                            (= metadata ::timed-out)
