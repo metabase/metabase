@@ -140,18 +140,18 @@
                                      :entity_local_id [:in %])
                          local-ids))
 
-(defn do-in-transaction
+(mu/defn do-in-transaction
   "Calls `thunk` in a transaction of the app DB, or in a savepoint of the one already open, in a batch of events that
   delivers them before the outermost one commits."
-  [thunk]
+  [thunk :- ifn?]
   (t2/with-transaction [_]
     (t2/with-transaction [_conn]
       (thunk))))
 
-(defn do-in-repeatable-read-transaction
+(mu/defn do-in-repeatable-read-transaction
   "Calls `thunk` in a REPEATABLE READ transaction of the app DB, or in the transaction already open, whose isolation
   can't change without committing."
-  [thunk]
+  [thunk :- ifn?]
   (t2/with-connection [^java.sql.Connection conn]
     (if-not (.getAutoCommit conn)
       (thunk)

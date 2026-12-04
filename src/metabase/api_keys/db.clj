@@ -85,17 +85,17 @@
   [cutoff :- (ms/InstanceOfClass java.time.OffsetDateTime)]
   (vec (t2/select-pks-vec :model/ApiKeyUsageLog {:where [:< :occurred_at cutoff]})))
 
-(defn lock-available-key-ids
+(mu/defn lock-available-key-ids
   "The subset of `ids` not currently locked by another writer, locked for update (`SKIP LOCKED` outside
   H2, whose single-connection test usage neither needs nor supports it). Public so tests can simulate a
   busy row by redefining it, without real cross-connection lock contention."
-  [ids]
+  [ids :- [:maybe [:sequential ms/PositiveInt]]]
   (map :id (t2/query (cond-> {:select [:id]
                               :from   [(t2/table-name :model/ApiKey)]
                               :where  [:in :id ids]}
                        (not= :h2 (mdb/db-type)) (assoc :for [:update :skip-locked])))))
 
-(defn update-api-keys-last-used-at!
+(mu/defn update-api-keys-last-used-at!
   "Move `last_used_at` of each ApiKey in `id->timestamp` forward to its timestamp, without touching
   `updated_at`. Returns the subset of `id->timestamp` that was skipped because another writer held the
   row — the caller should retry those on its next pass rather than wait for them here. A deleted key's
@@ -112,7 +112,7 @@
   Mirrors [[metabase.query-processor.db/update-cards-last-used-at!]]'s bulk `CASE`/`GREATEST` pattern
   for the same reason: many keys land in one batch, and this is one UPDATE for all of them rather than
   one per key."
-  [id->timestamp]
+  [id->timestamp :- [:map-of ms/PositiveInt ::api-keys.schema/timestamp]]
   (t2/with-transaction [_conn]
     (let [available-ids (lock-available-key-ids (keys id->timestamp))]
       (when (seq available-ids)
