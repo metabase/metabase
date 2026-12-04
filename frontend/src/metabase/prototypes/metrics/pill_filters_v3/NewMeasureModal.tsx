@@ -7,6 +7,7 @@ import {
   useListDatabasesQuery,
   useListTablesQuery,
 } from "metabase/api";
+import { useIsV5 } from "metabase/common/metrics/definition-prototype";
 import { useMetadataProvider } from "metabase/metadata-store";
 import {
   Button,
@@ -38,7 +39,10 @@ export function NewMeasureModal({
   onClose: () => void;
   onCreated: (measureId: string) => void;
 }) {
-  const [name, setName] = useState(initialName);
+  const isV5 = useIsV5();
+  const [typedName, setName] = useState(initialName);
+  /** V5: until it's typed in, the name follows the aggregation. */
+  const [isNameTyped, setIsNameTyped] = useState(!isV5 || initialName !== "");
   const [operatorName, setOperatorName] = useState<string | null>(null);
   const [columnName, setColumnName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -98,6 +102,11 @@ export function NewMeasureModal({
         )
       : null;
   const hasAggregation = currentQuery != null;
+  const autoName = currentQuery
+    ? Lib.displayInfo(currentQuery, -1, Lib.aggregations(currentQuery, -1)[0])
+        .displayName
+    : "";
+  const name = isNameTyped ? typedName : autoName;
   const canSave = name.trim() !== "" && hasAggregation;
 
   const handleSave = async () => {
@@ -116,6 +125,21 @@ export function NewMeasureModal({
     onCreated(`measure:${result.data.id}`);
   };
 
+  const nameInput = (
+    <TextInput
+      label="Name"
+      size="md"
+      classNames={{ input: M.field }}
+      placeholder="Like Revenue"
+      value={name}
+      onChange={(event) => {
+        setIsNameTyped(true);
+        setName(event.currentTarget.value);
+      }}
+      data-autofocus={!isV5 || undefined}
+    />
+  );
+
   return (
     <Modal
       opened
@@ -127,15 +151,7 @@ export function NewMeasureModal({
       density="relaxed"
     >
       <Stack gap="xl">
-        <TextInput
-          label="Name"
-          size="md"
-          classNames={{ input: M.field }}
-          placeholder="Like Revenue"
-          value={name}
-          onChange={(event) => setName(event.currentTarget.value)}
-          data-autofocus
-        />
+        {!isV5 && nameInput}
         <Group gap="md" grow align="flex-start">
           <Select
             label="Aggregation"
@@ -149,6 +165,7 @@ export function NewMeasureModal({
               label: info.displayName,
             }))}
             value={operatorName}
+            data-autofocus={isV5 || undefined}
             onChange={(value) => {
               setOperatorName(value);
               setColumnName(null);
@@ -170,6 +187,7 @@ export function NewMeasureModal({
             />
           )}
         </Group>
+        {isV5 && nameInput}
         {error && (
           <Text size="sm" c="feedback-negative">
             {error}

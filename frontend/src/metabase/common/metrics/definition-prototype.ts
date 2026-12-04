@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 /**
  * Which metric definition editor Data Studio shows, picked in the floating
@@ -6,10 +6,19 @@ import { useSyncExternalStore } from "react";
  * pages can both read it.
  */
 export const DEFINITION_VARIANTS = [
-  { value: "filters-in-pill", label: "V4" },
-  { value: "extended-mapping", label: "Columns stitching" },
-  { value: "current", label: "Current" },
+  { value: "v5", label: "V5", iteration: 5 },
+  { value: "filters-in-pill", label: "V4", iteration: 4 },
+  { value: "extended-mapping", label: "Columns stitching", iteration: 4 },
+  { value: "current", label: "Current", iteration: 4 },
 ] as const;
+
+/** The iterations the floating bar groups its prototypes by. */
+export const ITERATIONS = [4, 5] as const;
+
+/** On in the V5 prototype: its tweaks to V4's measure and segment flows. */
+export const V5Context = createContext(false);
+
+export const useIsV5 = () => useContext(V5Context);
 
 export type DefinitionVariant = (typeof DEFINITION_VARIANTS)[number]["value"];
 
@@ -46,8 +55,9 @@ export function useDefinitionVariant(): DefinitionVariant {
 
 /** The New metric page's own choice, between the current page and V4. */
 export const NEW_METRIC_VARIANTS = [
-  { value: "filters-in-pill", label: "V4" },
-  { value: "current", label: "Current" },
+  { value: "v5", label: "V5", iteration: 5 },
+  { value: "filters-in-pill", label: "V4", iteration: 4 },
+  { value: "current", label: "Current", iteration: 4 },
 ] as const;
 
 export type NewMetricVariant = (typeof NEW_METRIC_VARIANTS)[number]["value"];
@@ -76,9 +86,9 @@ export function useNewMetricVariant(): NewMetricVariant {
  * Dimensions tab's bar. "none" shows whatever the definition variant shows.
  */
 export const DIMENSION_VARIANTS = [
-  { value: "v3-side-by-side", label: "V3 side by side" },
-  { value: "v4-side-by-side", label: "V4 side by side" },
-  { value: "v4-alien-spaceship", label: "V4 alien spaceship" },
+  { value: "v3-side-by-side", label: "V3 side by side", iteration: 4 },
+  { value: "v4-side-by-side", label: "V4 side by side", iteration: 4 },
+  { value: "v4-alien-spaceship", label: "V4 alien spaceship", iteration: 4 },
 ] as const;
 
 export type DimensionVariant =

@@ -540,3 +540,37 @@
 .staticBreakout :global(button[aria-label="Column label options"]) {
   display: none;
 }
+
+/* Prototype: a request to the AI, like the filter bar's "AI Pill". */
+.aiDraft {
+  gap: 0.25rem;
+  min-height: 1.625rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 1rem;
+  background: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-xs_outline);
+}
+
+.aiDraft .input {
+  font-weight: bold;
+}
+
+.aiDraftLoading .input,
+.aiDraftLoading .input:disabled {
+  background: none;
+  color: var(--mb-color-text-disabled);
+}
+
+.aiIcon {
+  flex-shrink: 0;
+  color: var(--mb-color-brand);
+}
+
+.aiTooltipTarget {
+  width: 0;
+  align-self: stretch;
+}
+
+.untitledDivider {
+  padding-top: var(--mantine-spacing-xs);
+}

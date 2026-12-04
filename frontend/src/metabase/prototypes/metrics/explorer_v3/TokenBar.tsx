@@ -9,11 +9,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { useLatest } from "react-use";
 
-import { Icon, Popover, Tooltip } from "metabase/ui";
+import { Icon, Loader, Popover, Tooltip } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
 import S from "./Explorer.module.css";
+import { AI_PREFIX, ASK_AI_ID, FAKE_AI_DELAY_MS } from "./fakeAi";
 
 export const DROPDOWN_WIDTH = 360;
 
@@ -59,6 +61,8 @@ export type BarItem = {
   /** A bold header above this option and the next ones in the same section. */
   section?: string;
   sectionIcon?: IconName;
+  /** The section is set apart by its divider only, with no heading. */
+  isSectionUntitled?: boolean;
   /** Shown but not pickable here, like `)` with no open group. */
   disabled?: boolean;
   /** Behind an info icon that shows on hover, like how a measure is calculated. */
@@ -120,6 +124,15 @@ type TokenBarProps<T extends { key: string }> = {
   onDeletePart?: (index: number, part: string) => number;
   /** A heading at the top of the dropdown, like "Filter by". */
   title?: string;
+  /**
+   * Prototype: requests to a fake AI, after a hidden "?" or from Ask AI.
+   * `onAsk` applies the answer; returns the caret afterwards.
+   */
+  ai?: {
+    placeholder: string;
+    loadingText: string;
+    onAsk: (prompt: string, caret: number) => number;
+  };
 };
 
 /**
@@ -148,9 +161,19 @@ export function TokenBar<T extends { key: string }>({
   onOpenPart,
   onDeletePart,
   title,
+  ai,
 }: TokenBarProps<T>) {
   const [caret, setCaret] = useState(tokens.length);
   const [query, setQuery] = useState("");
+  const [isAsking, setIsAsking] = useState(false);
+  const latestAi = useLatest(ai);
+  const isAiMode =
+    ai != null &&
+    inputHostKey == null &&
+    query.trimStart().startsWith(AI_PREFIX);
+  const inputText = isAiMode
+    ? query.trimStart().slice(AI_PREFIX.length)
+    : query;
   const [selected, setSelected] = useState<number | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const [partSel, setPartSel] = useState<{
@@ -171,7 +194,8 @@ export function TokenBar<T extends { key: string }>({
   const shift = useAnchorShift(barRef, () =>
     inputHostKey != null ? hostSlotRef.current : draftRef.current,
   );
-  const items = getItems(query, clampedCaret);
+  const items =
+    isAiMode || isAsking ? [] : withAskAi(getItems(query, clampedCaret));
   const list = useSuggestionList(items, query);
   const hasSelection = selected != null || partSel != null;
   const isDropdownOpen = isFocused && !hasSelection && items.length > 0;
@@ -195,7 +219,47 @@ export function TokenBar<T extends { key: string }>({
     inputRef.current?.focus();
   };
 
+  const ask = (prompt: string) => {
+    if (prompt.trim() === "") {
+      return;
+    }
+    setIsAsking(true);
+    setTimeout(() => {
+      const next = latestAi.current?.onAsk(prompt.trim(), clampedCaret);
+      setIsAsking(false);
+      setQuery("");
+      placeCaretAfterInsert(next ?? clampedCaret);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }, FAKE_AI_DELAY_MS);
+  };
+
+  function withAskAi(options: BarItem[]) {
+    const text = query.trim();
+    if (ai == null || inputHostKey != null) {
+      return options;
+    }
+    const askItem: BarItem = {
+      id: ASK_AI_ID,
+      label: text ? `Ask AI “${text}”` : "Ask AI",
+      icon: "sparkles",
+      section: "AI",
+      isSectionUntitled: true,
+      isAction: true,
+    };
+    // A sentence is likely a request, so the AI comes first.
+    return text.includes(" ") ? [askItem, ...options] : [...options, askItem];
+  }
+
   const pick = (item: BarItem) => {
+    if (item.id === ASK_AI_ID) {
+      // With nothing typed, it opens an empty request to describe.
+      if (query.trim() === "") {
+        setQuery(AI_PREFIX);
+      } else {
+        ask(query);
+      }
+      return;
+    }
     if (item.id.startsWith(DRAFT_PREFIX)) {
       setQuery(item.id.slice(DRAFT_PREFIX.length));
       return;
@@ -205,8 +269,26 @@ export function TokenBar<T extends { key: string }>({
     placeCaretAfterInsert(next);
   };
 
+  const handleAiKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      ask(inputText);
+    } else if (
+      event.key === "Escape" ||
+      (event.key === "Backspace" && inputText.length === 0)
+    ) {
+      event.preventDefault();
+      setQuery("");
+    }
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const isEmpty = query.length === 0;
+
+    if (isAiMode) {
+      handleAiKeyDown(event);
+      return;
+    }
 
     if (partSel != null && isEmpty) {
       const parts = partsOf(partSel.index);
@@ -402,6 +484,8 @@ export function TokenBar<T extends { key: string }>({
           <span
             ref={draftRef}
             className={cx(S.slot, {
+              [S.aiDraft]: isAiMode || isAsking,
+              [S.aiDraftLoading]: isAsking,
               [S.draftSeg]: isHosted,
               [S.gap]: isEmptyCaret,
               [S.caretSlot]: isEmptyCaret,
@@ -415,15 +499,44 @@ export function TokenBar<T extends { key: string }>({
             }}
           >
             {isHosted && hostPrefix}
+            {isAsking ? (
+              <Loader size={12} className={S.aiIcon} />
+            ) : (
+              isAiMode && (
+                <Icon name="sparkles" size={14} className={S.aiIcon} />
+              )
+            )}
+            <Tooltip
+              label={
+                isAsking ? ai?.loadingText : "Describe it, then press Enter"
+              }
+              opened={isAsking || (isFocused && isAiMode)}
+              position="top-start"
+            >
+              <span className={S.aiTooltipTarget} />
+            </Tooltip>
             <input
               ref={inputRef}
               className={cx(S.input, { [S.inputCaretHidden]: hasSelection })}
-              value={query}
-              placeholder={showPlaceholder ? placeholder : ""}
-              size={showPlaceholder && !query ? placeholder.length : 1}
-              style={{ width: query ? `${query.length + 1}ch` : undefined }}
+              value={inputText}
+              disabled={isAsking}
+              placeholder={
+                isAiMode ? ai?.placeholder : showPlaceholder ? placeholder : ""
+              }
+              size={getInputSize(
+                isAiMode ? (ai?.placeholder ?? "") : placeholder,
+                showPlaceholder || isAiMode,
+                inputText,
+              )}
+              style={{
+                width: inputText ? `${inputText.length + 1}ch` : undefined,
+              }}
               onChange={(event) => {
-                setQuery(event.target.value);
+                setQuery(
+                  isAiMode
+                    ? AI_PREFIX + event.target.value
+                    : event.target.value,
+                );
                 setSelected(null);
                 setPartSel(null);
               }}
@@ -456,6 +569,14 @@ export function TokenBar<T extends { key: string }>({
       </Popover.Dropdown>
     </Popover>
   );
+}
+
+function getInputSize(
+  placeholder: string,
+  hasPlaceholder: boolean,
+  text: string,
+) {
+  return hasPlaceholder && !text ? placeholder.length : 1;
 }
 
 function Gap({ order, onClick }: { order: number; onClick: () => void }) {
@@ -550,18 +671,26 @@ export function SuggestionList({
       {heading}
       {items.map((item, index) => (
         <Fragment key={item.id}>
-          {item.section && item.section !== items[index - 1]?.section && (
-            <div
-              className={cx(S.sectionHeader, {
-                [S.sectionDivider]: index > 0,
-              })}
-            >
-              {item.sectionIcon && (
-                <Icon className={S.sectionIcon} name={item.sectionIcon} />
-              )}
-              <span>{item.section}</span>
-            </div>
-          )}
+          {item.section &&
+            item.section !== items[index - 1]?.section &&
+            item.isSectionUntitled &&
+            index > 0 && (
+              <div className={cx(S.sectionDivider, S.untitledDivider)} />
+            )}
+          {item.section &&
+            item.section !== items[index - 1]?.section &&
+            !item.isSectionUntitled && (
+              <div
+                className={cx(S.sectionHeader, {
+                  [S.sectionDivider]: index > 0,
+                })}
+              >
+                {item.sectionIcon && (
+                  <Icon className={S.sectionIcon} name={item.sectionIcon} />
+                )}
+                <span>{item.section}</span>
+              </div>
+            )}
           <button
             className={cx(S.option, {
               [S.optionActive]: index === highlight,

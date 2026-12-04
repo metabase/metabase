@@ -5,6 +5,7 @@ import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/Da
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import {
   NEW_METRIC_VARIANTS,
+  V5Context,
   setNewMetricVariant,
   useNewMetricVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -22,7 +23,10 @@ const EXAMPLE_SCOPE = "new";
 export function DataStudioNewMetricPage() {
   const variant = useNewMetricVariant();
   const navigate = useNavigate();
-  const [exampleId] = useChosenExample("filters-in-pill", EXAMPLE_SCOPE);
+  const [exampleId] = useChosenExample(
+    variant === "v5" ? "v5" : "filters-in-pill",
+    EXAMPLE_SCOPE,
+  );
 
   const breadcrumbs = (
     <DataStudioBreadcrumbs>
@@ -41,28 +45,31 @@ export function DataStudioNewMetricPage() {
           renderBreadcrumbs={() => breadcrumbs}
         />
       ) : (
-        <FiltersInPillNewMetric
-          key={exampleId ?? ""}
-          exampleId={exampleId}
-          sessionKey={`new-metric:${exampleId ?? ""}`}
-          onCancel={() => navigate(-1)}
-          renderHeader={(actions, nameInput) => (
-            <PaneHeader
-              showAppSwitcher
-              icon="metric"
-              title={nameInput}
-              breadcrumbs={breadcrumbs}
-              actions={actions}
-            />
-          )}
-        />
+        <V5Context.Provider value={variant === "v5"}>
+          <FiltersInPillNewMetric
+            key={`${variant}:${exampleId ?? ""}`}
+            exampleId={exampleId}
+            sessionKey={`new-metric:${variant}:${exampleId ?? ""}`}
+            onCancel={() => navigate(-1)}
+            renderHeader={(actions, nameInput) => (
+              <PaneHeader
+                showAppSwitcher
+                icon="metric"
+                title={nameInput}
+                breadcrumbs={breadcrumbs}
+                actions={actions}
+              />
+            )}
+          />
+        </V5Context.Provider>
       )}
       <DefinitionVariantBar
         options={NEW_METRIC_VARIANTS}
         value={variant}
         onChange={(value) =>
           setNewMetricVariant(
-            value === "current" ? "current" : "filters-in-pill",
+            NEW_METRIC_VARIANTS.find((option) => option.value === value)
+              ?.value ?? "filters-in-pill",
           )
         }
         exampleScope={EXAMPLE_SCOPE}

@@ -18,6 +18,7 @@ export type PrototypeVariant =
 export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   "extended-mapping": EXTENDED_MAPPING_EXAMPLES,
   "filters-in-pill": V3_EXAMPLES,
+  v5: V3_EXAMPLES,
   current: [],
   "v3-side-by-side": SIDE_BY_SIDE_EXAMPLES,
   "v4-side-by-side": SIDE_BY_SIDE_EXAMPLES,

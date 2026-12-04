@@ -1,6 +1,7 @@
 import cx from "classnames";
 import { useState } from "react";
 
+import { useIsV5 } from "metabase/common/metrics/definition-prototype";
 import {
   ActionIcon,
   Box,
@@ -49,8 +50,12 @@ export function AddFilterPopover(props: AddFilterPopoverProps) {
   const [opened, setOpened] = useState(false);
   const [termKey, setTermKey] = useState<string | null>(null);
   const terms = formula.filter((token): token is Term => token.kind === "term");
-  const term = terms.find((t) => t.key === termKey);
   const isHandOff = "onPickTerm" in props;
+  const isV5 = useIsV5();
+  /** V5: with one pill there's nothing to pick, so go straight to its segments. */
+  const onlyTerm =
+    isV5 && !isHandOff && terms.length === 1 ? terms[0] : undefined;
+  const term = terms.find((t) => t.key === termKey) ?? onlyTerm;
 
   const close = () => {
     setOpened(false);
@@ -88,7 +93,7 @@ export function AddFilterPopover(props: AddFilterPopoverProps) {
       </Popover.Target>
       <Popover.Dropdown p={0}>
         <Group className={S.header} gap="xs" px="md" py="sm">
-          {term && (
+          {term && !onlyTerm && (
             <ActionIcon
               size="sm"
               variant="subtle"
@@ -99,7 +104,11 @@ export function AddFilterPopover(props: AddFilterPopoverProps) {
             </ActionIcon>
           )}
           <Text fw="bold" truncate>
-            {term ? `Filter ${measureName(term.measureId)}` : "Add filter"}
+            {onlyTerm
+              ? "Filter by segment"
+              : term
+                ? `Filter ${measureName(term.measureId)}`
+                : "Add filter"}
           </Text>
         </Group>
         {term == null ? (
@@ -132,7 +141,7 @@ export function AddFilterPopover(props: AddFilterPopoverProps) {
                       icon={isNew ? "add" : "segment"}
                       label={item.label}
                       hint={isNew ? undefined : item.description}
-                      isAction={isNew}
+                      isAction={isNew && !isV5}
                       onClick={() => {
                         props.onPick(term.key, item);
                         close();

@@ -1,10 +1,16 @@
 import cx from "classnames";
 import { useEffect, useRef, useState } from "react";
 
+import { useIsV5 } from "metabase/common/metrics/definition-prototype";
 import { Box, Group, Icon, Menu, Stack, Text } from "metabase/ui";
 
 import S from "../explorer_v3/Explorer.module.css";
 import { type BarItem, InlineSuggest, TokenBar } from "../explorer_v3/TokenBar";
+import {
+  bestMatch,
+  promptWords,
+  splitByOperators,
+} from "../explorer_v3/fakeAi";
 import {
   type FormulaProblem,
   type FormulaToken,
@@ -112,6 +118,7 @@ export function DefinitionEditor({
   const setFormula = (next: FormulaToken[]) =>
     onChange({ ...draft, formula: next });
 
+  const isV5 = useIsV5();
   const formulaInput = useRef<HTMLInputElement>(null);
   const [filterHost, setFilterHost] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -280,6 +287,42 @@ export function DefinitionEditor({
       kind: "term",
       measureId: item.id,
       filters: [],
+    });
+    setFormula(result.tokens);
+    return result.caret;
+  };
+
+  /**
+   * Prototype: fake AI. Each part between operator words, like "Revenue
+   * minus Cost", becomes the measure that matches it best, with a matching
+   * segment if there is one.
+   */
+  const askAi = (prompt: string, caret: number): number => {
+    const { parts, ops } = splitByOperators(prompt);
+    const measures = measureItems.filter((item) => !item.isAction);
+    let result = { tokens: formula, caret };
+    parts.forEach((part, index) => {
+      const words = promptWords(part);
+      const measure =
+        bestMatch(measures, words) ?? (index === 0 ? measures[0] : undefined);
+      if (measure == null) {
+        return;
+      }
+      const segment = bestMatch(
+        segmentsForTerm(measure.id, "", []).filter(
+          (item) => !item.id.startsWith(NEW_SEGMENT_PREFIX),
+        ),
+        words.filter((word) => !matchesWord(measure, word)),
+      );
+      if (index > 0 && result.caret > caret) {
+        result = insertOp(result.tokens, result.caret, ops[index - 1]);
+      }
+      result = insertOperand(result.tokens, result.caret, {
+        key: newKey(),
+        kind: "term",
+        measureId: measure.id,
+        filters: segment ? [segment.id] : [],
+      });
     });
     setFormula(result.tokens);
     return result.caret;
@@ -488,6 +531,15 @@ export function DefinitionEditor({
       isConnector={(token) => token.kind !== "term"}
       getItems={getFormulaItems}
       onPick={pickFormulaItem}
+      ai={
+        isV5
+          ? {
+              placeholder: "Describe the metric",
+              loadingText: "Creating the definition with AI…",
+              onAsk: askAi,
+            }
+          : undefined
+      }
       onKeyChar={handleFormulaChar}
       onDelete={(index) => {
         removeToken(formula[index].key);
@@ -552,3 +604,6 @@ export function DefinitionEditor({
     </Stack>
   );
 }
+
+const matchesWord = (item: BarItem, word: string) =>
+  item.label.toLowerCase().includes(word);

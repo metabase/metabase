@@ -4,6 +4,7 @@ import {
   DEFINITION_VARIANTS,
   DIMENSION_VARIANTS,
   type DefinitionVariant,
+  ITERATIONS,
   setDefinitionVariant,
   setDimensionVariant,
   useDefinitionVariant,
@@ -41,7 +42,11 @@ export function DefinitionVariantBar({
 }: {
   /** Also offer the Dimensions-tab-only prototypes. */
   withDimensionVariants?: boolean;
-  options?: ReadonlyArray<{ value: DefinitionVariant; label: string }>;
+  options?: ReadonlyArray<{
+    value: DefinitionVariant;
+    label: string;
+    iteration: number;
+  }>;
   /** Defaults to the metric tabs' shared choice. */
   value?: DefinitionVariant;
   onChange?: (variant: DefinitionVariant) => void;
@@ -61,6 +66,7 @@ export function DefinitionVariantBar({
   const allOptions: ReadonlyArray<{
     value: PrototypeVariant;
     label: string;
+    iteration: number;
     onSelect: () => void;
   }> = [
     ...options.map((option) => ({
@@ -77,6 +83,11 @@ export function DefinitionVariantBar({
   ];
   const { cardId } = useParams<MetricPageParams>();
   const scope = exampleScope ?? cardId;
+  const iteration =
+    allOptions.find((option) => option.value === variant)?.iteration ?? 4;
+  const shownOptions = allOptions.filter(
+    (option) => option.iteration === iteration,
+  );
 
   return (
     <Group className={S.controls} gap="xs" wrap="nowrap">
@@ -88,8 +99,38 @@ export function DefinitionVariantBar({
           emptyLabel={emptyLabel}
         />
       )}
+      <Menu position="top" shadow="md">
+        <Menu.Target>
+          <UnstyledButton className={S.bar} px="md" py={9}>
+            <Group gap="xs" wrap="nowrap">
+              <Text size="sm" fw={700}>
+                Iteration {iteration}
+              </Text>
+              <FixedSizeIcon name="chevronup" c="text-secondary" />
+            </Group>
+          </UnstyledButton>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {ITERATIONS.map((value) => (
+            <Menu.Item
+              key={value}
+              rightSection={
+                value === iteration && <FixedSizeIcon name="check" />
+              }
+              onClick={() =>
+                value !== iteration &&
+                allOptions
+                  .find((option) => option.iteration === value)
+                  ?.onSelect()
+              }
+            >
+              Iteration {value}
+            </Menu.Item>
+          ))}
+        </Menu.Dropdown>
+      </Menu>
       <Group className={S.bar} gap={2} p={3} wrap="nowrap">
-        {allOptions.map(({ value, label, onSelect }) => (
+        {shownOptions.map(({ value, label, onSelect }) => (
           <UnstyledButton
             key={value}
             className={cx(S.option, { [S.selected]: value === variant })}
