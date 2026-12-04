@@ -126,6 +126,16 @@
             node))
         (:children ns-form-node)))
 
+(defn- lint-import-shapes
+  "Report vector `:import` forms."
+  [ns-form-node]
+  (when-let [import-node (ns-form-node->import-node ns-form-node)]
+    (doseq [node (rest (:children import-node))
+            :when (hooks/vector-node? node)]
+      (hooks/reg-finding! (assoc (meta node)
+                                 :message "Use a list, not a vector, for :import package forms [:metabase/import-shape-checker]"
+                                 :type    :metabase/import-shape-checker)))))
+
 (defn- jsqlparser-import?
   "Check if a symbol or string represents a jsqlparser import."
   [s]
@@ -174,6 +184,7 @@
     (lint-modules (modules/config x))
     lint-namespace-name
     lint-test-parallel-metadata
+    lint-import-shapes
     lint-jsqlparser-imports
     lint-basic-thread-factory-imports)
   x)
