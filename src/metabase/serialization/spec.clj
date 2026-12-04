@@ -122,6 +122,110 @@
   (or (spec model)
       (throw (ex-info (str "No serialization spec defined for model " model) {:model model}))))
 
+(defn schema
+  "The `:schema` of the spec of `model`, throwing when it has none."
+  [model]
+  (or (:schema (spec-of model))
+      (throw (ex-info (format "No :schema in the serialization spec of %s" model) {:model model}))))
+
+(defn copy-columns
+  "The `:copy` columns of the spec of `model`."
+  [model]
+  (:copy (spec-of model)))
+
+(defn skip-columns
+  "The `:skip` columns of the spec of `model`."
+  [model]
+  (:skip (spec-of model)))
+
+(defn transforms
+  "The `:transform` of the spec of `model`, the map from a column to its transform."
+  [model]
+  (:transform (spec-of model)))
+
+(defn defaults
+  "The `:defaults` of the spec of `model`, the map from a boolean column to its default."
+  [model]
+  (:defaults (spec-of model)))
+
+(defn- call
+  "What the fn under `k` in the spec of `model` returns for `args`, or `default` returns for them when the spec has none."
+  [model k default & args]
+  (apply (or (get (spec model) k) default) args))
+
+(defn storage-paths
+  "The storage path of each of `entities` of `model` by the `:storage-paths` of its spec, or by `default`, a fn of the
+  same arguments."
+  [model entities ctx default]
+  (call model :storage-paths default entities ctx))
+
+(defn resource-paths
+  "The paths of the files stored next to the file of `entity`, an entity of `model`, by the `:resource-paths` of its
+  spec, none by default."
+  [model entity]
+  (call model :resource-paths (constantly nil) entity))
+
+(defn export-dependencies
+  "The set of `[model id]` each of `rows` of `model` depends on, by the `:export-dependencies` of its spec, none by
+  default."
+  [model rows]
+  (call model :export-dependencies #(mapv (constantly #{}) %) rows))
+
+(defn import-dependencies
+  "The set of `[model ref]` each of `entities` of `model` depends on, by the `:import-dependencies` of its spec, none
+  by default."
+  [model entities]
+  (call model :import-dependencies #(mapv (constantly #{}) %) entities))
+
+(defn loaded-entities
+  "The `entities` of `model` an import loads, by the `:loaded-entities` of its spec, all of them by default."
+  [model entities]
+  (call model :loaded-entities identity entities))
+
+(defn before-load
+  "The load `items` of `model` to load, by the `:before-load` of its spec, the items as they are by default."
+  [model items]
+  (call model :before-load identity items))
+
+(defn after-load
+  "Runs the side effects of loading `items` of `model` by the `:after-load` of its spec, none by default."
+  [model items]
+  (call model :after-load (constantly nil) items)
+  nil)
+
+(defn entity-ref
+  "The ref of `entity`, an entity of `model`, by the `:entity-ref` of its spec, or by `default`, a fn of the entity."
+  [model entity default]
+  (call model :entity-ref default entity))
+
+(defn rows-by-refs
+  "The map from each of `refs` to the row of `model` with that ref, with only `columns` unless nil, by the
+  `:rows-by-refs` of its spec, or by `default`, a fn of the same arguments."
+  [model refs columns default]
+  (call model :rows-by-refs default refs columns))
+
+(defn rows-by-parent-pks
+  "The rows of `model`, with `columns`, whose parent has its primary key in `parent-pks`, by the `:rows-by-parent-pks`
+  of its spec, or by `default`, a fn of the same arguments."
+  [model parent-pks columns default]
+  (call model :rows-by-parent-pks default parent-pks columns))
+
+(defn insert!
+  "Insert `rows` of `model` with the `:insert!` of its spec, returning what that returns."
+  [model rows]
+  ((:insert! (spec-of model)) (vec rows)))
+
+(defn update!
+  "Update rows of `model` with `rows` with the `:update!` of its spec, returning what that returns."
+  [model rows]
+  ((:update! (spec-of model)) (vec rows)))
+
+(defn delete!
+  "Delete the rows of `model` whose primary key is in `pks` with the `:delete!` of its spec, returning what that
+  returns."
+  [model pks]
+  ((:delete! (spec-of model)) (vec pks)))
+
 (defn identity-columns
   "The `:identity` columns of the spec of `model`, `[:entity_id]` by default."
   [model]
@@ -149,7 +253,6 @@
 (defn columns
   "The columns an export of `model` selects: its primary key and the columns its spec copies or exports."
   [model]
-  (let [spec (spec-of model)]
-    (into [] (distinct) (concat [(primary-key model)]
-                                (:copy spec)
-                                (keep (fn [[k t]] (when (:export t) k)) (:transform spec))))))
+  (into [] (distinct) (concat [(primary-key model)]
+                              (copy-columns model)
+                              (keep (fn [[k t]] (when (:export t) k)) (transforms model)))))

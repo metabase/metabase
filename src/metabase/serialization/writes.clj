@@ -21,7 +21,7 @@
   "Inserts `rows` of `model` with the `:insert!` of its spec and returns the inserted instances, in any order, without
   the rows the model leaves out."
   [model rows]
-  (vec ((:insert! (serialization.spec/spec-of model)) (vec rows))))
+  (vec (serialization.spec/insert! model rows)))
 
 (defmulti insert-stub-users!
   "Inserts `rows`, the inactive Users an import creates for the emails it does not know, and returns the instances.
@@ -57,11 +57,11 @@
   "Updates rows of `model` with `rows`, each the primary key of a row and the columns to change, with the `:update!` of
   its spec, and returns the rows that were updated, in any order, without those the model leaves out."
   [model rows]
-  (vec ((:update! (serialization.spec/spec-of model)) (vec rows))))
+  (vec (serialization.spec/update! model rows)))
 
 (defn delete!
   "Deletes the rows of `model` whose primary key is in `pks` with the `:delete!` of its spec."
   [model pks]
   (when (seq pks)
-    ((:delete! (serialization.spec/spec-of model)) (vec pks)))
+    (serialization.spec/delete! model pks))
   nil)
