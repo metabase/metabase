@@ -1510,6 +1510,8 @@
                                                          (lib/order-by (field :id))))}}
                       :attributes {}}
       (let [mp          (mt/metadata-provider)
+            ;; an id no stored Card has: a mock model with the id of the sandbox's own Card would not be sandboxed
+            card-id     (inc (t2/select-one-fn :max-id [:model/Card [[:max :id] :max-id]]))
             model-query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                             (lib/order-by (lib.metadata/field mp (mt/id :venues :id)))
                             (lib/limit 3))
@@ -1525,13 +1527,13 @@
         (doseq [[metadata-name metadata] {:forged forged-cols, :real real-cols}]
           (let [mp       (lib.tu/mock-metadata-provider
                           mp
-                          {:cards [{:id              1
+                          {:cards [{:id              card-id
                                     :type            :model
                                     :dataset-query   model-query
                                     :result-metadata metadata}]})
                 ref      (fn [col-name base-type]
                            [:field {:lib/uuid (str (random-uuid)) :base-type base-type} col-name])
-                base     (lib/query mp (lib.metadata/card mp 1))
+                base     (lib/query mp (lib.metadata/card mp card-id))
                 visible  (assoc-in base [:stages 0 :fields]
                                    [(ref "ID" :type/Integer) (ref "NAME" :type/Text) (ref "LONGITUDE" :type/Float)])
                 hidden   (assoc-in base [:stages 0 :fields]
