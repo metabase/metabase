@@ -407,10 +407,10 @@
      (mt/user-http-request-full-response user :post status (execute-path action) {:parameters params}))))
 
 (deftest throttle-tiers-test
-  (doseq [[tier handle threshold] [["per call: every call counts, one with invalid parameters too"
-                                    (http-actions.api/http-action-throttle-handle) 3]
-                                   ["upstream budget: only a call that reaches the upstream counts"
-                                    (http-actions.impl/upstream-budget-handle) 2]]]
+  (doseq [[tier handle threshold refused] [["per call: every call counts, one with invalid parameters too"
+                                            (http-actions.api/http-action-throttle-handle) 3 :other]
+                                           ["upstream budget: only a call that reaches the upstream counts"
+                                            (http-actions.impl/upstream-budget-handle) 2 :action]]]
     (testing tier
       (do-with-http-action!
        (request-discount) approved
@@ -422,9 +422,10 @@
                  (call! :rasta 400 action {"deal_id" "five"})
                  (call! :rasta 200 action)
                  (call! :rasta 200 other))
-               (testing "the next is a 429 with Retry-After, which sends nothing and records nothing"
+               (testing (str "the next, on " (name refused) ", is a 429 with Retry-After, which sends nothing and "
+                             "records nothing")
                  (let [since                  (mt/latest-query-execution-id)
-                       {:keys [body headers]} (call! :rasta 429 other)]
+                       {:keys [body headers]} (call! :rasta 429 ({:action action :other other} refused))]
                    (is (=? {:error-code "too-many-requests" :message string?} body))
                    (is (not (contains? body :upstream-status)))
                    (is (re-matches #"\d+" (get headers "Retry-After")))
@@ -452,8 +453,7 @@
    (request-discount) approved
    (fn [action requests]
      (with-upstream-budget 1
-       (mc/binding (http-actions.api/http-action-throttle-handle)
-         (user-throttle 1)
+       (mc/with-bindings* {(http-actions.api/http-action-throttle-handle) (user-throttle 1)}
          (fn []
            (dotimes [_ 3]
              (is (= approved-result
@@ -469,8 +469,7 @@
       (is (thrown-with-msg? ExceptionInfo #"Too many attempts" (u.throttle/check-per-key tier 1)))
       (u.throttle/check-per-key tier 2)))
   (testing "upstream budget: 60 calls a minute per user"
-    (mc/binding (http-actions.impl/upstream-budget-handle)
-      (http-actions.impl/new-upstream-budget)
+    (mc/with-bindings* {(http-actions.impl/upstream-budget-handle) (http-actions.impl/new-upstream-budget)}
       (fn []
         (mt/with-test-user :rasta
           (dotimes [_ 60]
