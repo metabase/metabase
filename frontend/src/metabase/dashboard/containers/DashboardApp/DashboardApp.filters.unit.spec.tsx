@@ -273,9 +273,7 @@ function setupPersistedDashboardEndpoints(
         ? { ...storedDashboard, last_used_param_values: { ...lastUsedValues } }
         : storedDashboard,
     updateDashboard: (storedDashboard, body) => {
-      const savedDashcards: unknown = new Map(Object.entries(body)).get(
-        "dashcards",
-      );
+      const savedDashcards = body.dashcards;
       const savedDashcardList: unknown[] = Array.isArray(savedDashcards)
         ? savedDashcards
         : [];

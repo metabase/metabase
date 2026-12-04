@@ -1,4 +1,4 @@
-import fetchMock, { type CallLog, type UserRouteConfig } from "fetch-mock";
+import fetchMock, { type UserRouteConfig } from "fetch-mock";
 
 import type {
   CardQueryMetadata,
@@ -14,6 +14,7 @@ import { createMockDataset } from "metabase-types/api/mocks";
 import { isObject } from "metabase-types/guards";
 
 import type { MockResponse } from "./types";
+import { parseRequestBody } from "./util";
 
 export function setupAdhocQueryEndpoint(
   response: MockResponse<Dataset | Response>,
@@ -88,11 +89,8 @@ export function setupFieldParameterValuesEndpoints({
       body.field_ids[0] === fieldId
     );
   };
-  const parseBody = (call: CallLog): unknown =>
-    JSON.parse(String(call.options.body));
-
   fetchMock.post("path:/api/dataset/parameter/values", (call) => ({
-    values: isRequestForField(parseBody(call)) ? values : [],
+    values: isRequestForField(parseRequestBody(call)) ? values : [],
     has_more_values: false,
   }));
   fetchMock.post("express:/api/dataset/parameter/search/:query", (call) => {
@@ -100,7 +98,7 @@ export function setupFieldParameterValuesEndpoints({
       call.expressParams?.query ?? "",
     ).toLowerCase();
     return {
-      values: isRequestForField(parseBody(call))
+      values: isRequestForField(parseRequestBody(call))
         ? values.filter((row) =>
             row.some((value) => String(value).toLowerCase().includes(query)),
           )
@@ -109,7 +107,7 @@ export function setupFieldParameterValuesEndpoints({
     };
   });
   fetchMock.post("path:/api/dataset/parameter/remapping", (call) => {
-    const body = parseBody(call);
+    const body = parseRequestBody(call);
     const value = isObject(body) ? body.value : undefined;
     const remapping = isRequestForField(body)
       ? values.find(([rowValue]) => String(rowValue) === String(value))
@@ -164,7 +162,7 @@ export function setupNativeDatasetEndpoint(
  */
 export function setupParameterRemappingEndpoint(remappings: FieldValue[]) {
   fetchMock.post("path:/api/dataset/parameter/remapping", (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
+    const body = parseRequestBody(call);
     const value = isObject(body) ? body.value : undefined;
     return (
       remappings.find(([remappedValue]) => remappedValue === value) ?? [value]

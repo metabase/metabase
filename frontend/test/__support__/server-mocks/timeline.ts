@@ -6,9 +6,8 @@ import type {
   TimelineEventId,
 } from "metabase-types/api";
 import { createMockTimelineEvent } from "metabase-types/api/mocks";
-import { isObject } from "metabase-types/guards";
 
-import { getRouteRequestBodies, parseRequestBody } from "./util";
+import { getRouteRequestBodies, parseObjectRequestBody } from "./util";
 
 type TimelineResponse = Timeline[] | (() => Promise<Timeline[]>);
 
@@ -49,10 +48,10 @@ export function setupTimelineStoreEndpoints({
   fetchMock.post(
     "path:/api/timeline-event",
     (call) => {
-      const body = parseRequestBody(call);
-      const fields: object = isObject(body) ? body : {};
       const created = createMockTimelineEvent(
-        Object.assign({}, fields, { id: createdEventId }),
+        Object.assign({}, parseObjectRequestBody(call), {
+          id: createdEventId,
+        }),
       );
       storedTimelines = storedTimelines.map((timeline) =>
         timeline.id === created.timeline_id

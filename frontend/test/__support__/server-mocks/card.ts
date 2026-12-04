@@ -1,4 +1,4 @@
-import fetchMock, { type CallLog } from "fetch-mock";
+import fetchMock from "fetch-mock";
 
 import type {
   Card,
@@ -17,6 +17,11 @@ import { createMockCard } from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
 import type { MockResponse } from "./types";
+import {
+  getRouteRequests,
+  parseObjectRequestBody,
+  parseRequestBody,
+} from "./util";
 
 export function setupCardEndpoints(card: Card) {
   fetchMock.get(`path:/api/card/${card.id}`, card, {
@@ -128,8 +133,8 @@ export function setupRestoreTrashedCardEndpoints(
 ) {
   cardIds.forEach((cardId) => {
     fetchMock.put(`path:/api/card/${cardId}`, (call) => {
-      const body = parseObjectBody(call);
-      if (!("archived" in body) || body.archived !== false) {
+      const body = parseObjectRequestBody(call);
+      if (body.archived !== false) {
         return 400;
       }
       removeTrashedItem(trashedItems, cardId);
@@ -215,13 +220,16 @@ type CardStoreOpts = {
    * Builds the created card from the request body, or returns `undefined` to
    * reject the request with a 400.
    */
-  buildCreatedCard?: (body: object) => Card | undefined;
+  buildCreatedCard?: (body: Record<string, unknown>) => Card | undefined;
   /**
    * Builds the updated card from the stored card and the PUT body, or returns
    * `undefined` to reject the request with a 400. By default, the body is
    * merged into the stored card.
    */
-  updateCard?: (storedCard: Card, body: object) => Card | undefined;
+  updateCard?: (
+    storedCard: Card,
+    body: Record<string, unknown>,
+  ) => Card | undefined;
 };
 
 /**
@@ -261,7 +269,10 @@ export function setupCardStoreEndpoints({
         if (storedCard == null) {
           return notFound;
         }
-        const updatedCard = updateCard(storedCard, parseObjectBody(call));
+        const updatedCard = updateCard(
+          storedCard,
+          parseObjectRequestBody(call),
+        );
         if (updatedCard == null) {
           return { status: 400, body: {} };
         }
@@ -276,7 +287,7 @@ export function setupCardStoreEndpoints({
     fetchMock.post(
       "path:/api/card",
       (call) => {
-        const createdCard = buildCreatedCard(parseObjectBody(call));
+        const createdCard = buildCreatedCard(parseObjectRequestBody(call));
         if (createdCard == null) {
           return { status: 400, body: {} };
         }
@@ -299,17 +310,12 @@ export function setupCardStoreEndpoints({
         .filter((call) => updateRouteNames.has(call.route?.config.name ?? ""))
         .map((call) => ({
           url: new URL(call.url).pathname,
-          body: parseObjectBody(call),
+          body: parseObjectRequestBody(call),
         })),
     /** The POST bodies, in the order they arrived. */
     getCreateRequests: () =>
-      fetchMock.callHistory.calls(createRouteName).map(parseObjectBody),
+      fetchMock.callHistory.calls(createRouteName).map(parseObjectRequestBody),
   };
-}
-
-function parseObjectBody(call: CallLog): object {
-  const body: unknown = JSON.parse(String(call.options.body));
-  return typeof body === "object" && body != null ? body : {};
 }
 
 export function setupUnauthorizedCardEndpoints(card: Card) {
@@ -388,11 +394,8 @@ export function setupCardQueryEndpoints(
   fetchMock.post(`path:/api/card/${card.id}/query`, async (call) => {
     const resolvedDataset =
       typeof dataset === "function" ? await dataset(call) : await dataset;
-    const body: unknown = JSON.parse(String(call.options.body ?? "{}"));
-    const parameters =
-      typeof body === "object" && body != null && "parameters" in body
-        ? body.parameters
-        : [];
+    const body = parseObjectRequestBody(call);
+    const parameters = "parameters" in body ? body.parameters : [];
     return {
       ...resolvedDataset,
       json_query: { ...resolvedDataset.json_query, parameters },
@@ -418,23 +421,15 @@ export function setupCardQueriesEndpoint(
     (call) =>
       getResponse({
         cardId: Number(call.expressParams?.cardId),
-        body: parseOptionalBody(call),
+        body: parseRequestBody(call),
       }),
     { name: routeName },
   );
 
   return {
     /** The card queries, in the order they arrived. */
-    getRequests: () =>
-      fetchMock.callHistory.calls(routeName).map((call) => ({
-        pathname: new URL(call.url).pathname,
-        body: parseOptionalBody(call),
-      })),
+    getRequests: () => getRouteRequests(routeName),
   };
-}
-
-function parseOptionalBody(call: CallLog): unknown {
-  return JSON.parse(String(call.options.body ?? "{}"));
 }
 
 export function setupCardPivotQueryEndpoint(

@@ -1,5 +1,7 @@
 import fetchMock, { type CallLog } from "fetch-mock";
 
+import { isObject } from "metabase-types/guards";
+
 export function setupPasswordCheckEndpoint() {
   fetchMock.post("path:/api/session/password-check", 204);
 }
@@ -21,9 +23,21 @@ export function countRequests(
     ).length;
 }
 
-/** The JSON body of a request that fetch-mock answered. */
+/**
+ * The JSON body of a request that fetch-mock answered. A request with no body
+ * gives an empty object.
+ */
 export function parseRequestBody(call: CallLog): unknown {
-  return JSON.parse(String(call.options.body));
+  return JSON.parse(String(call.options.body ?? "{}"));
+}
+
+/**
+ * The JSON body of a request that fetch-mock answered, when it is an object.
+ * Any other body gives an empty object.
+ */
+export function parseObjectRequestBody(call: CallLog): Record<string, unknown> {
+  const body = parseRequestBody(call);
+  return isObject(body) ? body : {};
 }
 
 /**
@@ -32,6 +46,19 @@ export function parseRequestBody(call: CallLog): unknown {
  */
 export function getRouteRequestBodies(routeName: string): unknown[] {
   return fetchMock.callHistory.calls(routeName).map(parseRequestBody);
+}
+
+/**
+ * The path and the JSON body of each request that the route named
+ * `routeName` answered, in the order they arrived.
+ */
+export function getRouteRequests(
+  routeName: string,
+): { pathname: string; body: unknown }[] {
+  return fetchMock.callHistory.calls(routeName).map((call) => ({
+    pathname: new URL(call.url).pathname,
+    body: parseRequestBody(call),
+  }));
 }
 
 type ResponseInfo = {

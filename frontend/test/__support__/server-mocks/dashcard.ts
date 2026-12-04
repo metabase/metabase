@@ -1,4 +1,4 @@
-import fetchMock, { type CallLog } from "fetch-mock";
+import fetchMock from "fetch-mock";
 
 import type { StoreDashcard } from "metabase/redux/store";
 import type {
@@ -9,6 +9,7 @@ import type {
 } from "metabase-types/api";
 
 import type { MockResponse } from "./types";
+import { getRouteRequests, parseRequestBody } from "./util";
 
 export function setupDashcardQueryEndpoints(
   dashboardId: DashboardId,
@@ -45,23 +46,15 @@ export function setupDashcardQueriesEndpoint(
       getResponse({
         dashcardId: Number(call.expressParams?.dashcardId),
         cardId: Number(call.expressParams?.cardId),
-        body: parseOptionalBody(call),
+        body: parseRequestBody(call),
       }),
     { name: routeName },
   );
 
   return {
     /** The dashcard queries, in the order they arrived. */
-    getRequests: () =>
-      fetchMock.callHistory.calls(routeName).map((call) => ({
-        pathname: new URL(call.url).pathname,
-        body: parseOptionalBody(call),
-      })),
+    getRequests: () => getRouteRequests(routeName),
   };
-}
-
-function parseOptionalBody(call: CallLog): unknown {
-  return JSON.parse(String(call.options.body ?? "{}"));
 }
 
 export function setupDashcardQueryErrorEndpoint(

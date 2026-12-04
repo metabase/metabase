@@ -367,9 +367,8 @@ function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
   };
   return setupDashboardStoreEndpoints(dashboard, {
     updateDashboard: (storedDashboard, body) => {
-      const fields = new Map(Object.entries(body));
-      const savedDashcards: unknown = fields.get("dashcards");
-      const savedParameters: unknown = fields.get("parameters");
+      const savedDashcards = body.dashcards;
+      const savedParameters = body.parameters;
       const dashcards = Array.isArray(savedDashcards)
         ? savedDashcards.map(toStoredDashcard)
         : storedDashboard.dashcards;

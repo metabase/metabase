@@ -87,9 +87,7 @@ function setupInstance() {
       }),
     ],
     updateCard: (storedCard, body) => {
-      const collectionId: unknown = new Map(Object.entries(body)).get(
-        "collection_id",
-      );
+      const collectionId = body.collection_id;
       return typeof collectionId === "number" || collectionId === null
         ? { ...storedCard, collection_id: collectionId }
         : undefined;

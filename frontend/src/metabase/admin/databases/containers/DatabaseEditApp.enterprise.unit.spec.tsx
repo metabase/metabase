@@ -175,12 +175,14 @@ function getHealth(
 // Like the backend, a PUT stores valid write connection details. It rejects
 // details without the write connection marker or with a user that cannot
 // connect.
-function updateWriteDataDetails(storedDatabase: Database, body: object) {
-  const fields = new Map(Object.entries(body));
-  if (!fields.has("write_data_details")) {
+function updateWriteDataDetails(
+  storedDatabase: Database,
+  body: Record<string, unknown>,
+) {
+  if (!("write_data_details" in body)) {
     return { status: 400, message: "Unexpected request" };
   }
-  const value: unknown = fields.get("write_data_details");
+  const value = body.write_data_details;
   const details = isObject(value) ? value : null;
   if (details != null && details["write-data-connection"] !== true) {
     return { status: 400, message: "write-data-connection must be set" };

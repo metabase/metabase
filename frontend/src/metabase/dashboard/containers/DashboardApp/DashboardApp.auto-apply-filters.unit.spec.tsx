@@ -184,17 +184,19 @@ function setupDashcardQueryEndpoint(parameterId: string) {
 function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
   setupDashboardStoreEndpoints(dashboard, {
     updateDashboard: (storedDashboard, body) => {
-      // The app builds the body from its own Dashboard state, so it has the
-      // shape of a dashboard update
-      const update = body as Partial<Dashboard>;
-      return {
-        ...storedDashboard,
-        ...update,
+      const savedDashcards: unknown[] | undefined = Array.isArray(
+        body.dashcards,
+      )
+        ? body.dashcards
+        : undefined;
+      return Object.assign({}, storedDashboard, body, {
         dashcards:
-          update.dashcards?.map((dashcard) =>
-            createDashcard(dashcard.parameter_mappings ?? []),
-          ) ?? storedDashboard.dashcards,
-      };
+          savedDashcards
+            ?.filter(isObject)
+            .map((dashcard) =>
+              Object.assign({}, createDashcard([]), dashcard),
+            ) ?? storedDashboard.dashcards,
+      });
     },
   });
 }

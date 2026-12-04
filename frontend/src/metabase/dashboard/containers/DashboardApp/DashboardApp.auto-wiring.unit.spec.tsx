@@ -211,9 +211,7 @@ function createDashcard({
 function setupDashboardSaveEndpoints(dashboard: Dashboard) {
   setupGetDashboardEndpoint(dashboard.id, dashboard);
   setupUpdateDashboardEndpoint(dashboard.id, (body) => {
-    const savedDashcards: unknown = new Map(Object.entries(body)).get(
-      "dashcards",
-    );
+    const savedDashcards = body.dashcards;
     if (!Array.isArray(savedDashcards)) {
       throw new Error("Expected a dashboard update with dashcards");
     }

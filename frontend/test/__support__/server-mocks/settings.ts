@@ -10,9 +10,9 @@ import type {
   EnterpriseSettings,
   SettingDefinition,
 } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
 
 import { setupPropertiesEndpoints } from "./session";
+import { parseObjectRequestBody } from "./util";
 
 export function setupSettingsEndpoints(settings: SettingDefinition[]) {
   fetchMock.get("path:/api/setting", settings, { name: "settings-list" });
@@ -77,17 +77,37 @@ export function setupStatefulSettingsEndpoints(
     { name: "update-setting", delay: updateDelay },
   );
 
+  registerUpdateSettingsRoute(store, { delay: updateDelay });
+
+  return store;
+}
+
+/**
+ * Registers the `update-settings` route again. The first `successfulWrites`
+ * writes add the request body to the store, and each write after them gets a
+ * 500.
+ */
+function registerUpdateSettingsRoute(
+  store: Record<string, unknown>,
+  {
+    delay,
+    successfulWrites = Infinity,
+  }: { delay?: number; successfulWrites?: number },
+) {
+  let writeCount = 0;
   fetchMock.removeRoute("update-settings");
   fetchMock.put(
     "path:/api/setting",
-    ({ options }) => {
-      Object.assign(store, JSON.parse(String(options.body)));
+    (call) => {
+      writeCount += 1;
+      if (writeCount > successfulWrites) {
+        return { status: 500 };
+      }
+      Object.assign(store, parseObjectRequestBody(call));
       return { status: 204 };
     },
-    { name: "update-settings", delay: updateDelay },
+    { name: "update-settings", delay },
   );
-
-  return store;
 }
 
 /**
@@ -119,23 +139,7 @@ export function setupFailingUpdateSettingsEndpoint(
   store: Record<string, unknown>,
   { successfulWrites }: { successfulWrites: number },
 ) {
-  let writeCount = 0;
-  fetchMock.removeRoute("update-settings");
-  fetchMock.put(
-    "path:/api/setting",
-    ({ options }) => {
-      writeCount += 1;
-      if (writeCount > successfulWrites) {
-        return { status: 500 };
-      }
-      const body: unknown = JSON.parse(String(options.body));
-      if (isObject(body)) {
-        Object.assign(store, body);
-      }
-      return { status: 204 };
-    },
-    { name: "update-settings" },
-  );
+  registerUpdateSettingsRoute(store, { successfulWrites });
 }
 
 export function setupUpdateSettingsEndpoint(

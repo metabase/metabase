@@ -18,12 +18,7 @@ import {
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type {
-  Card,
-  Dashboard,
-  ParameterTarget,
-  QuestionDashboardCard,
-} from "metabase-types/api";
+import type { Card, Dashboard, ParameterTarget } from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboard,
@@ -145,25 +140,22 @@ describe("DashboardApp > parameters", () => {
       const lastUsedParameterValues: Dashboard["last_used_param_values"] = {};
 
       setupUpdateDashboardEndpoint(DASHBOARD_ID, (body) => {
-        const savedDashcards: unknown = new Map(Object.entries(body)).get(
-          "dashcards",
-        );
-        const dashcards: unknown[] = Array.isArray(savedDashcards)
-          ? savedDashcards
+        const dashcards: unknown[] = Array.isArray(body.dashcards)
+          ? body.dashcards
           : [];
-        return createMockDashboard({
-          // The frontend sends the dashboard in the API shape
-          ...(body as Partial<Dashboard>),
-          id: DASHBOARD_ID,
-          dashcards: dashcards.filter(isObject).map((dashcard) =>
-            createQuestionDashcard({
-              // The frontend sends the dashcards in the API shape
-              ...(dashcard as Partial<QuestionDashboardCard>),
-              id: QUESTION_DASHCARD_ID,
-            }),
-          ),
-          last_used_param_values: lastUsedParameterValues,
-        });
+        return createMockDashboard(
+          Object.assign({}, body, {
+            id: DASHBOARD_ID,
+            dashcards: dashcards
+              .filter(isObject)
+              .map((dashcard) =>
+                createQuestionDashcard(
+                  Object.assign({}, dashcard, { id: QUESTION_DASHCARD_ID }),
+                ),
+              ),
+            last_used_param_values: lastUsedParameterValues,
+          }),
+        );
       });
 
       setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ body }) => {

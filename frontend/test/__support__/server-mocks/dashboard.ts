@@ -18,7 +18,7 @@ import { createMockDashboard } from "metabase-types/api/mocks";
 import { isObject } from "metabase-types/guards";
 
 import type { MockResponse } from "./types";
-import { getRouteRequestBodies, parseRequestBody } from "./util";
+import { getRouteRequestBodies, parseObjectRequestBody } from "./util";
 
 export function setupDashboardEndpoints(
   dashboard: Dashboard,
@@ -48,12 +48,11 @@ export function setupGetDashboardEndpoint(
  */
 export function setupUpdateDashboardEndpoint(
   dashboardId: DashboardId,
-  buildDashboard: (body: object) => Dashboard,
+  buildDashboard: (body: Record<string, unknown>) => Dashboard,
 ) {
-  fetchMock.put(`path:/api/dashboard/${dashboardId}`, (call) => {
-    const body = parseRequestBody(call);
-    return buildDashboard(isObject(body) ? body : {});
-  });
+  fetchMock.put(`path:/api/dashboard/${dashboardId}`, (call) =>
+    buildDashboard(parseObjectRequestBody(call)),
+  );
 }
 
 type DashboardStoreOpts = {
@@ -67,7 +66,10 @@ type DashboardStoreOpts = {
    * Builds the dashboard that PUT stores from the stored dashboard and the
    * request body. It replaces the default merge.
    */
-  updateDashboard?: (storedDashboard: Dashboard, body: object) => Dashboard;
+  updateDashboard?: (
+    storedDashboard: Dashboard,
+    body: Record<string, unknown>,
+  ) => Dashboard;
   /**
    * Builds the dashboard that GET and PUT answer with from the stored
    * dashboard, such as one with values that other requests change. By
@@ -117,8 +119,7 @@ export function setupDashboardStoreEndpoints(
   fetchMock.put(
     `path:/api/dashboard/${dashboard.id}`,
     (call) => {
-      const body = parseRequestBody(call);
-      const fields = isObject(body) ? body : {};
+      const fields = parseObjectRequestBody(call);
       storedDashboard =
         updateDashboard != null
           ? updateDashboard(storedDashboard, fields)

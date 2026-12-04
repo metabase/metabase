@@ -15,6 +15,7 @@ import {
   createMockCollectionItem,
   createMockPublishTablesResponse,
 } from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
 
 import {
   setupCollectionItemsEndpoint,
@@ -297,7 +298,7 @@ function getTableEditBody(call: CallLog): TableEditBody {
 }
 
 function isTableEditBody(body: unknown): body is TableEditBody {
-  if (typeof body !== "object" || body == null) {
+  if (!isObject(body)) {
     return false;
   }
   const selectors = [

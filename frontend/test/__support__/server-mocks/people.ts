@@ -9,6 +9,9 @@ import type {
   User,
 } from "metabase-types/api";
 import { createMockUser } from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
+
+import { parseRequestBody } from "./util";
 
 type PeopleStoreOpts = {
   users: User[];
@@ -118,7 +121,7 @@ export function setupPeopleStoreEndpoints({
   });
 
   fetchMock.post("path:/api/user", (call) => {
-    const body = parseBody(call);
+    const body = parseRequestBody(call);
     const email = getString(body, "email") ?? "";
     const isEmailInUse = users.some(
       (user) => user.email.toLowerCase() === email.toLowerCase(),
@@ -163,7 +166,7 @@ export function setupPeopleStoreEndpoints({
   });
 
   fetchMock.put("express:/api/user/:id", (call) => {
-    const body = parseBody(call);
+    const body = parseRequestBody(call);
     const firstName = getString(body, "first_name");
     if (firstName != null && firstName.trim() === "") {
       return {
@@ -224,7 +227,7 @@ export function setupPeopleStoreEndpoints({
   });
 
   fetchMock.post("path:/api/permissions/group", (call) => {
-    const name = getString(parseBody(call), "name") ?? "";
+    const name = getString(parseRequestBody(call), "name") ?? "";
     const error = getGroupNameError(name);
     if (error) {
       return error;
@@ -239,7 +242,7 @@ export function setupPeopleStoreEndpoints({
   });
 
   fetchMock.put("express:/api/permissions/group/:id", (call) => {
-    const name = getString(parseBody(call), "name");
+    const name = getString(parseRequestBody(call), "name");
     const error = getGroupNameError(name);
     if (error) {
       return error;
@@ -269,7 +272,7 @@ export function setupPeopleStoreEndpoints({
   );
 
   fetchMock.post("path:/api/permissions/membership", (call) => {
-    const body = parseBody(call);
+    const body = parseRequestBody(call);
     const userId = getNumber(body, "user_id");
     const groupId = getNumber(body, "group_id");
     if (userId == null || groupId == null) {
@@ -310,26 +313,18 @@ function getFullName({
   return [first_name, last_name].filter(Boolean).join(" ");
 }
 
-function parseBody(call: CallLog): unknown {
-  return JSON.parse(String(call.options.body ?? "{}"));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
 function getString(value: unknown, key: string) {
-  const field = isRecord(value) ? value[key] : undefined;
+  const field = isObject(value) ? value[key] : undefined;
   return typeof field === "string" ? field : undefined;
 }
 
 function getNumber(value: unknown, key: string) {
-  const field = isRecord(value) ? value[key] : undefined;
+  const field = isObject(value) ? value[key] : undefined;
   return typeof field === "number" ? field : undefined;
 }
 
 function getGroupIds(value: unknown) {
-  const field = isRecord(value) ? value.user_group_memberships : undefined;
+  const field = isObject(value) ? value.user_group_memberships : undefined;
   return Array.isArray(field)
     ? field.map((membership) => getNumber(membership, "id"))
     : [];
@@ -340,8 +335,8 @@ function getId(call: CallLog) {
 }
 
 function getLoginAttributes(value: unknown) {
-  const field = isRecord(value) ? value.login_attributes : undefined;
-  return isRecord(field)
+  const field = isObject(value) ? value.login_attributes : undefined;
+  return isObject(field)
     ? Object.fromEntries(
         Object.entries(field).filter(
           (entry): entry is [string, string] => typeof entry[1] === "string",

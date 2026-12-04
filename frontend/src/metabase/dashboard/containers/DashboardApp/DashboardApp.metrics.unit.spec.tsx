@@ -259,12 +259,15 @@ function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
   };
   const dashboardStore = setupDashboardStoreEndpoints(dashboard, {
     updateDashboard: (storedDashboard, body) => {
-      const savedDashcards = new Map(Object.entries(body)).get("dashcards");
+      const savedDashcards: unknown[] | undefined = Array.isArray(
+        body.dashcards,
+      )
+        ? body.dashcards
+        : undefined;
       return {
         ...storedDashboard,
-        dashcards: Array.isArray(savedDashcards)
-          ? savedDashcards.map(toStoredDashcard)
-          : storedDashboard.dashcards,
+        dashcards:
+          savedDashcards?.map(toStoredDashcard) ?? storedDashboard.dashcards,
       };
     },
   });

@@ -14,10 +14,10 @@ import type {
   GetDatabaseSettingsAvailableResponse,
   SchemaName,
 } from "metabase-types/api";
-import { isObject } from "metabase-types/guards";
 
 import { PERMISSION_ERROR } from "./constants";
 import { setupTableEndpoints } from "./table";
+import { parseObjectRequestBody } from "./util";
 
 export function setupGetDatabaseEndpoint(
   db: Database,
@@ -103,15 +103,14 @@ export function setupDatabaseStoreEndpoints(
   }: {
     updateDatabase: (
       storedDatabase: Database,
-      body: object,
+      body: Record<string, unknown>,
     ) => Database | DatabaseRequestError;
   },
 ) {
   let storedDatabase = database;
   fetchMock.get(`path:/api/database/${database.id}`, () => storedDatabase);
   fetchMock.put(`path:/api/database/${database.id}`, (call) => {
-    const body: unknown = JSON.parse(String(call.options.body));
-    const result = updateDatabase(storedDatabase, isObject(body) ? body : {});
+    const result = updateDatabase(storedDatabase, parseObjectRequestBody(call));
     if (isRequestError(result)) {
       return { status: result.status, body: { message: result.message } };
     }

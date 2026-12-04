@@ -233,7 +233,7 @@ describe("QueryBuilder > last edit info", () => {
     setupCardStoreEndpoints({
       cards: [card],
       updateCard: (storedCard, body) => {
-        const name = new Map(Object.entries(body)).get("name");
+        const name = body.name;
         return typeof name === "string"
           ? {
               ...storedCard,
@@ -294,7 +294,7 @@ describe("QueryBuilder > description", () => {
     setupCardStoreEndpoints({
       cards: [card],
       updateCard: (storedCard, body) => {
-        const description = new Map(Object.entries(body)).get("description");
+        const description = body.description;
         return typeof description === "string"
           ? { ...storedCard, description }
           : undefined;

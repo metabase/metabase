@@ -16,7 +16,11 @@ import {
   createMockFieldValues,
 } from "metabase-types/api/mocks";
 
-import { getRouteRequestBodies, parseRequestBody } from "./util";
+import {
+  getRouteRequestBodies,
+  parseObjectRequestBody,
+  parseRequestBody,
+} from "./util";
 
 type DataModelStoreOpts = {
   /** The database, with its tables and their fields in database order. */
@@ -90,10 +94,10 @@ export function setupDataModelStoreEndpoints({
     }
     return field;
   };
-  const updateTable = (tableId: TableId, body: object) => {
+  const updateTable = (tableId: TableId, body: Record<string, unknown>) => {
     const index = tables.findIndex((table) => table.id === tableId);
     tables[index] = { ...tables[index], ...body };
-    const fieldOrder = "field_order" in body ? body.field_order : undefined;
+    const fieldOrder = body.field_order;
     if (isTableFieldOrder(fieldOrder)) {
       getFieldsInOrder(getTableFields(tableId), fieldOrder).forEach(
         (field, position) =>
@@ -171,7 +175,7 @@ export function setupDataModelStoreEndpoints({
     });
     fetchMock.put(
       `path:/api/table/${table.id}`,
-      (call) => updateTable(table.id, getObjectBody(parseRequestBody(call))),
+      (call) => updateTable(table.id, parseObjectRequestBody(call)),
       { name: routeName(`table-${table.id}-put`) },
     );
   });
@@ -185,7 +189,7 @@ export function setupDataModelStoreEndpoints({
       (call) => {
         const field = {
           ...getField(fieldId),
-          ...getObjectBody(parseRequestBody(call)),
+          ...parseObjectRequestBody(call),
         };
         fields.set(fieldId, field);
         return field;
@@ -307,10 +311,6 @@ export function getDataModelDatasetRequests(): DataModelDatasetRequest[] {
 
 function getFieldId(field: Field): FieldId {
   return Number(field.id);
-}
-
-function getObjectBody(body: unknown): object {
-  return typeof body === "object" && body != null ? body : {};
 }
 
 function hasCustomMapping(field: Field) {

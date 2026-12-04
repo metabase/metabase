@@ -216,11 +216,10 @@ function setupCardStore(initialCard: Card, collections: Collection[]) {
     cards: [initialCard],
     createdCardId: NEW_CARD_ID,
     buildCreatedCard: (body) => {
-      const fields = new Map(Object.entries(body));
-      if (fields.get("type") !== "metric") {
+      if (body.type !== "metric") {
         return undefined;
       }
-      const collectionId = fields.get("collection_id");
+      const collectionId = body.collection_id;
       return createMockCard(
         Object.assign({}, body, {
           id: NEW_CARD_ID,

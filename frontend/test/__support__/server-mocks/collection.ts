@@ -15,10 +15,10 @@ import {
   createMockCollection,
   createMockDashboard,
 } from "metabase-types/api/mocks";
-import { isObject } from "metabase-types/guards";
 
 import { PERMISSION_ERROR } from "./constants";
 import type { MockResponse } from "./types";
+import { parseObjectRequestBody } from "./util";
 
 const mockTrashCollection = createMockCollection({
   id: 20000000,
@@ -620,7 +620,7 @@ export function setupStaleItemsStoreEndpoints(
   }: {
     id: number;
     models: CollectionItem["model"][];
-    body: unknown;
+    body: Record<string, unknown>;
   }) => {
     const item = items.find(
       (item) => item.id === id && models.includes(item.model),
@@ -628,25 +628,25 @@ export function setupStaleItemsStoreEndpoints(
     if (item == null) {
       return undefined;
     }
-    item.archived = isObject(body) && body.archived === true;
+    item.archived = body.archived === true;
     return item.archived;
   };
 
-  fetchMock.put("express:/api/card/:id", ({ expressParams, options }) => {
-    const id = Number(expressParams?.id);
+  fetchMock.put("express:/api/card/:id", (call) => {
+    const id = Number(call.expressParams?.id);
     const archived = archiveItem({
       id,
       models: ["card", "dataset", "metric"],
-      body: JSON.parse(String(options.body)),
+      body: parseObjectRequestBody(call),
     });
     return archived == null ? 404 : createMockCard({ id, archived });
   });
-  fetchMock.put("express:/api/dashboard/:id", ({ expressParams, options }) => {
-    const id = Number(expressParams?.id);
+  fetchMock.put("express:/api/dashboard/:id", (call) => {
+    const id = Number(call.expressParams?.id);
     const archived = archiveItem({
       id,
       models: ["dashboard"],
-      body: JSON.parse(String(options.body)),
+      body: parseObjectRequestBody(call),
     });
     return archived == null ? 404 : createMockDashboard({ id, archived });
   });

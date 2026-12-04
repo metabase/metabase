@@ -4,7 +4,7 @@ import type { ForeignKey, Table, TableId } from "metabase-types/api";
 
 import { setupFieldEndpoints } from "./field";
 import type { MockResponse } from "./types";
-import { getRouteRequestBodies, parseRequestBody } from "./util";
+import { getRouteRequestBodies, parseObjectRequestBody } from "./util";
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -111,10 +111,7 @@ export function setupTableStoreEndpoints(tables: Table[]) {
       `path:/api/table/${table.id}`,
       (call) => {
         const storedTable = getStoredTable(table.id);
-        const body = parseRequestBody(call);
-        if (typeof body === "object" && body != null) {
-          Object.assign(storedTable, body);
-        }
+        Object.assign(storedTable, parseObjectRequestBody(call));
         return structuredClone(storedTable);
       },
       { name: getUpdateRouteName(table.id) },
