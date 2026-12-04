@@ -9,6 +9,7 @@
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
+   [metabase.data-apps.schema :as data-apps.schema]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -39,6 +40,24 @@
       (testing "the hash is never written directly"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bundle hash is computed from its bundle"
                               (t2/update! :model/DataApp :id id {:bundle_hash "stale"})))))))
+
+(deftest bundle-larger-than-cap-is-refused-test
+  (let [at-cap   (byte-array data-apps.schema/max-bundle-bytes)
+        over-cap (byte-array (inc data-apps.schema/max-bundle-bytes))]
+    (testing "an insert with a bundle over the cap is refused"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bundle must be less than 10 MiB"
+                            (t2/insert! :model/DataApp {:slug "too-big" :name "Too big" :bundle_path "index.js"
+                                                        :bundle over-cap})))
+      (is (not (t2/exists? :model/DataApp :slug "too-big"))))
+    (mt/with-temp [:model/DataApp {id :id} {:bundle at-cap}]
+      (testing "a bundle at the cap is stored"
+        (is (= data-apps.schema/max-bundle-bytes
+               (alength ^bytes (t2/select-one-fn :bundle :model/DataApp :id id)))))
+      (testing "an update with a bundle over the cap is refused and keeps the stored bundle"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"bundle must be less than 10 MiB"
+                              (t2/update! :model/DataApp :id id {:bundle over-cap})))
+        (is (= data-apps.schema/max-bundle-bytes
+               (alength ^bytes (t2/select-one-fn :bundle :model/DataApp :id id))))))))
 
 (deftest create-makes-resource-collection-test
   (testing "an app created without a collection gets a top-level collection of data apps of its own"
