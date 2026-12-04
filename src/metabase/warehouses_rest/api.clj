@@ -777,9 +777,14 @@
 
 (defn- test-existing-database-details
   "Like [[warehouses/test-connection-details]], but for `details` that are an edit of the existing `database`."
-  [database engine details]
+  [database engine details details-key]
   (let [engine-changed? (not= (keyword engine) (:engine database))
-        details         (upsert-sensitive-fields database details :details engine-changed?)]
+        primary         (driver.conn/default-details database)
+        details         (upsert-sensitive-fields database details details-key engine-changed?)
+        details         (cond->> details
+                          (not= details-key :details)
+                          (driver.conn/merge-connection-details
+                           (if engine-changed? (select-keys primary [:tunnel-require-mlkem-aes256]) primary)))]
     ;; testing an existing Database's own engine is fine; we only want to prevent creating new H2/SQLite Databases
     (binding [driver.settings/*allow-testing-h2-connections*     (or (not engine-changed?)
                                                                      driver.settings/*allow-testing-h2-connections*)
@@ -796,7 +801,7 @@
 
   Pass the `id` of an existing Database to test edited details against it: sensitive values the client left redacted
   are resolved from the stored Database, and its own engine may be tested even when creating new Databases of that
-  engine is disallowed."
+  engine is disallowed. Write and admin connection tests need the database ID to apply its SSH settings."
   ;; TODO - why do we pass the DB in under the key `details`?
   [_route-params
    _query-params
@@ -806,12 +811,17 @@
                                                          [:details ::warehouses.schema/database.connection-details]
                                                          [:id {:optional true} [:maybe ms/PositiveInt]]]]]]
   (api/check-superuser)
-  (let [database         (when id (api/write-check (warehouses-rest.db/database id)))
-        details-or-error (if database
-                           (test-existing-database-details database engine details)
-                           (warehouses/test-connection-details engine details))]
-    ;; details that come back without a `:valid` key at all are... valid!
-    (update details-or-error :valid (comp not false?))))
+  (let [details-key (cond
+                      (:write-data-connection details) :write_data_details
+                      (:admin-connection details)      :admin_details
+                      :else                            :details)]
+    (api/check-400 (or id (= :details details-key)) (tru "Pass the database ID to test a write or admin connection."))
+    (let [details-or-error (if id
+                             (test-existing-database-details (api/write-check (warehouses-rest.db/database id))
+                                                             engine details details-key)
+                             (warehouses/test-connection-details engine details))]
+      ;; details that come back without a `:valid` key at all are... valid!
+      (update details-or-error :valid (comp not false?)))))
 
 ;;; --------------------------------------- POST /api/database/sample_database ----------------------------------------
 
@@ -953,16 +963,14 @@
                                           (let [would-be-database (cond-> existing-database
                                                                     details-with-secrets            (assoc :details details-with-secrets)
                                                                     write-data-details-with-secrets (assoc :write_data_details write-data-details-with-secrets))]
-                                            (warehouses/test-database-connection (or engine (:engine would-be-database))
-                                                                                 (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                                        (driver.conn/details-for-exact-type would-be-database :write-data)))))
+                                            (when-let [details (driver.conn/configured-connection-details would-be-database :write-data)]
+                                              (warehouses/test-database-connection (or engine (:engine would-be-database)) details))))
         admin-conn-error                (when (or admin-details-changed? engine-changed?)
                                           (let [would-be-database (cond-> existing-database
                                                                     details-with-secrets       (assoc :details details-with-secrets)
                                                                     admin-details-with-secrets (assoc :admin_details admin-details-with-secrets))]
-                                            (warehouses/test-database-connection (or engine (:engine would-be-database))
-                                                                                 (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                                        (driver.conn/details-for-exact-type would-be-database :admin)))))
+                                            (when-let [details (driver.conn/configured-connection-details would-be-database :admin)]
+                                              (warehouses/test-database-connection (or engine (:engine would-be-database)) details))))
         full-sync?                      (some-> is_full_sync boolean)
         on-demand?                      (boolean is_on_demand)]
     (if-let [conn-error (or main-conn-error write-conn-error admin-conn-error)]
@@ -1273,7 +1281,7 @@
   (api/check-superuser)
   (let [{:as database :keys [engine]} (api/check-404 (warehouses-rest.db/database id))
         connection-type               (or connection-type :default)
-        connection-details            (driver.conn/details-for-exact-type database connection-type)]
+        connection-details            (driver.conn/configured-connection-details database connection-type)]
     (api/check-400 connection-details (tru "No {0} connection configured for this database" (name connection-type)))
     (if (:is_stub database)
       {:status  "error"

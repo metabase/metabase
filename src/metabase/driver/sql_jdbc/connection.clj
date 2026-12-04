@@ -64,6 +64,11 @@
   "Keys that describe how to reach the JDBC driver rather than what to say to it."
   [:connection-uri :subname :subprotocol :classname :datasource :datasource-class])
 
+(defn- jdbc-spec
+  "Build the vendor's connection spec without the SSH tunnel encryption setting."
+  [driver details]
+  (connection-details->spec driver (dissoc details :tunnel-require-mlkem-aes256)))
+
 (defn- spec-to-inspect
   "The connection spec `details` would produce, or nil when they do not make one. Used to read where a connection would
   go, never to open it.
@@ -73,7 +78,7 @@
   spot."
   [driver details]
   (try
-    (connection-details->spec driver details)
+    (jdbc-spec driver details)
     (catch Throwable e
       (log/debug e "Could not build a connection spec to check where it would connect")
       nil)))
@@ -466,27 +471,25 @@
         _                   (driver.u/validate-connection-parameters! driver details)
         details-with-tunnel (driver/incorporate-ssh-tunnel-details ;; If the tunnel is disabled this returned unchanged
                              driver
-                             (update details :port #(or % (default-ssh-tunnel-target-port driver))))
-        details-with-auth   (driver.u/fetch-and-incorporate-auth-provider-details
-                             driver
-                             id
-                             details-with-tunnel)
-        ;; the auth provider's response is merged into the details, so it can set parameters too
-        _                   (driver.u/validate-connection-parameters! driver details-with-auth)
-        spec                (connection-details->spec driver details-with-auth)
-        properties          (assoc (data-warehouse-connection-pool-properties driver database)
-                                   "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer))
-        pool-spec           (connection-pool-spec spec properties)]
-    (merge
-     pool-spec
-     ;; also capture entries related to ssh tunneling for later use
-     (select-internal-keys-for-spec details-with-auth)
-     (select-internal-keys-for-spec spec)
-     ;; remember when the password/token expires — either baked into the details by an auth-provider,
-     ;; or into the spec by a driver that derives it from the credential itself (e.g. Snowflake WIF's
-     ;; JWT exp claim).
-     (select-keys details-with-auth [:password-expiry-timestamp])
-     (select-keys spec              [:password-expiry-timestamp]))))
+                             (update details :port #(or % (default-ssh-tunnel-target-port driver))))]
+    (try
+      (let [details-with-auth (driver.u/fetch-and-incorporate-auth-provider-details driver id details-with-tunnel)
+            ;; the auth provider's response is merged into the details, so it can set parameters too
+            _                 (driver.u/validate-connection-parameters! driver details-with-auth)
+            spec              (jdbc-spec driver details-with-auth)
+            properties        (assoc (data-warehouse-connection-pool-properties driver database)
+                                     "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer))]
+        (merge
+         (connection-pool-spec spec properties)
+         (select-internal-keys-for-spec details-with-auth)
+         (select-internal-keys-for-spec spec)
+         ;; A password/token expiry can be baked into the details by an auth provider or into the spec by a driver.
+         (select-keys details-with-auth [:password-expiry-timestamp])
+         (select-keys spec              [:password-expiry-timestamp])))
+      (catch Throwable e
+        (when-not (identical? (:tunnel-session details) (:tunnel-session details-with-tunnel))
+          (ssh/close-tunnel! details-with-tunnel))
+        (throw e)))))
 
 (defn- destroy-pool! [database-id pool-spec]
   ;; INFO (not DEBUG) so pool destruction is visible in CI test-log artifacts: destroying a pool closes its
@@ -509,7 +512,11 @@
   determining if details changed and therefore the existing connection pool needs to be invalidated.
   Uses [[driver.conn/effective-details]] to select the appropriate details for the current connection context."
   [{driver :engine, :as database} :- ::lib.schema.metadata/database]
-  (hash (connection-details->spec driver (driver.conn/effective-details database))))
+  (let [details (driver.conn/effective-details database)]
+    ;; The tunnel is established outside JDBC. Include its requirement even when the driver's spec is identical.
+    (hash (cond-> (jdbc-spec driver details)
+            (and (:tunnel-enabled details) (:tunnel-require-mlkem-aes256 details))
+            (assoc ::require-ssh-mlkem-aes256 true)))))
 
 (defn- set-canonical-pool!
   "Atomically update the canonical connection pool for a database and connection type.
@@ -834,7 +841,7 @@
                                details-with-tunnel)
             ;; the auth provider's response is merged into the details, so it can set parameters too
             _                 (driver.u/validate-connection-parameters! driver details-with-auth)
-            spec              (connection-details->spec driver details-with-auth)]
+            spec              (jdbc-spec driver details-with-auth)]
         (f spec)))))
 
 (defn do-with-connection-spec-for-testing-connection

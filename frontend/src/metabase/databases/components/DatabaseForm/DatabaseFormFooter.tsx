@@ -19,6 +19,7 @@ import { DatabaseTestConnectionButton } from "./DatabaseTestConnectionButton";
 import { useHasConnectionError, useIsFormDirty } from "./utils";
 
 interface DatabaseFormFooterProps {
+  isNew: boolean;
   isAdvanced: boolean;
   onCancel?: () => void;
   showSampleDatabase?: boolean;
@@ -27,6 +28,7 @@ interface DatabaseFormFooterProps {
 }
 
 export const DatabaseFormFooter = ({
+  isNew,
   isAdvanced,
   onCancel,
   showSampleDatabase,
@@ -34,7 +36,6 @@ export const DatabaseFormFooter = ({
   location,
 }: DatabaseFormFooterProps) => {
   const { values } = useFormikContext<DatabaseData>();
-  const isNew = values.id == null;
   const isFullPage = location === "full-page";
   const hasConnectionError = useHasConnectionError();
   const isDirty = useIsFormDirty();

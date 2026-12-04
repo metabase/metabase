@@ -125,6 +125,12 @@
     :type         :secret
     :secret-kind  :binary-blob
     :placeholder  (deferred-tru "Paste known_hosts content or upload file")
+    :visible-if   {"tunnel-enabled" true}}
+   {:name         "tunnel-require-mlkem-aes256"
+    :display-name (deferred-tru "Require ML-KEM and AES-256-GCM")
+    :description  (deferred-tru "The SSH server must support ML-KEM-768 or ML-KEM-1024 for key exchange and AES-256-GCM for encryption.")
+    :type         :boolean
+    :default      false
     :visible-if   {"tunnel-enabled" true}}])
 
 (def destination-database-option
