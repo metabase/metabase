@@ -27,6 +27,14 @@
     :bigquery-cloud-sdk ["INT64" "STRING"]
     ["INTEGER" "VARCHAR(50)"]))
 
+(defn count-cast-type
+  "The `cast_type` of an expected `COUNT` value. ClickHouse counts as `UInt64`, which shares no type with a signed
+  integer, so comparing the count to one fails."
+  []
+  (if (= :clickhouse driver/*driver*)
+    "UInt64"
+    (first (cast-types))))
+
 (defn table-ref
   "The `{:schema :name}` of the test-data table `table-key` of the current driver, as compiled SQL references it."
   [table-key]

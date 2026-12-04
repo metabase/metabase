@@ -80,13 +80,16 @@
 
 (defn- outcome!
   "Run the saved test `test-id`, a `test-model` row, of `subject`, a `subject-type`, as crowberto. Returns the status of
-  its one expectation (`:error` when that expectation could not run), or the error type of the run's refusal."
+  its one expectation, or the error type of the run's refusal. An expectation that could not run gives
+  `[:error message]`, so a failure says why."
   [subject-type subject test-model test-id]
   (try
     (let [[expectation & more] (:expectations (data-testing.test-util/run-as-admin! subject-type subject
                                                                                     (t2/select-one test-model :id test-id)))]
       (assert (empty? more))
-      (:status expectation))
+      (if (= :error (:status expectation))
+        [:error (get-in expectation [:error :message])]
+        (:status expectation)))
     (catch ExceptionInfo e
       (:error-type (ex-data e)))))
 
@@ -160,14 +163,13 @@
 (deftest measure-reads-the-pinned-clock-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (let [mp         (mt/metadata-provider)
-          [int-type] (data-testing.test-util/cast-types)
+          ;; A measure takes no filter of its own, so the condition is part of the aggregation.
           definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                         (lib/filter (lib/time-interval (created-at) -30 :day))
-                         (lib/aggregate (lib/count)))
+                         (lib/aggregate (lib/count-where (lib/time-interval (created-at) -30 :day))))
           ;; Two orders in the pinned month, one in the real one: the pinned count is 2, the real count 1.
           inputs     [(orders-input {1 (pinned+ -10 :days) 2 (pinned+ -20 :days) 3 (real+ -10 :days)})]
           counts-two [{:type :equals :name "selects" :format :rows
-                       :columns [{:name "result" :cast_type int-type}]
+                       :columns [{:name "result" :cast_type (data-testing.test-util/count-cast-type)}]
                        :rows    [{"result" 2}]}]]
       (testing "a measure that counts the orders of the last 30 days counts those of the pinned month"
         (is (= {:pinned :passed :unpinned :failed}
