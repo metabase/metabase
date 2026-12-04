@@ -21,7 +21,7 @@
   It will return:
   - `decision`: The overall permission decision (\"allow\", \"denied\", \"limited\", or \"undecided\" when it can't be
     told whether the query runs)
-  - `model-type`: The type of model being checked (e.g., \"question\")
+  - `model-type`: The type of model being checked (\"card\", \"dashboard\" or \"collection\")
   - `model-id`: The ID of the model being checked
   - `segment`: A set of segmentation types applied (e.g., \"sandboxed\", \"impersonated\", \"routed\")
   - `message`: A sequence of strings explaining the decision
@@ -38,7 +38,7 @@
     ```json
     {
       \"decision\": \"allow\",
-      \"model-type\": \"question\",
+      \"model-type\": \"card\",
       \"model-id\": \"456\",
       \"segment\": [],
       \"message\": [\"User has permission to read this card\"],
@@ -50,7 +50,7 @@
     ```json
     {
       \"decision\": \"denied\",
-      \"model-type\": \"question\",
+      \"model-type\": \"card\",
       \"model-id\": \"456\",
       \"segment\": [],
       \"message\": [\"User does not have permission to query this card\"],
@@ -62,7 +62,7 @@
     ```json
     {
       \"decision\": \"limited\",
-      \"model-type\": \"question\",
+      \"model-type\": \"card\",
       \"model-id\": \"456\",
       \"segment\": [],
       \"message\": [\"User has permission to download some data from this card\"],
