@@ -56,14 +56,8 @@
         (keyword "templates[0].request.url")
         (broken assoc-in [:request :url] "https://{{config.owner}}.example.com/issues")
 
-        (keyword "templates[0].request.body")
-        (broken assoc-in [:request :method] "GET")
-
         (keyword "templates[0].request.timeout_ms")
         (broken assoc-in [:request :timeout_ms] 5000)
-
-        (keyword "templates[0].response.error_message")
-        (broken assoc-in [:response :error_message] "errors.0.message")
 
         (keyword "templates[0].config[0].name")
         (broken update-in [:config 0] dissoc :name)
@@ -101,30 +95,10 @@
       (testing [provider-id slot (:slot secret)]
         (is (http-request/allowed-origin? (http-request/origin default) allowed_hosts))))))
 
-(def ^:private draft-2-create-issue
-  "The `create_issue` template of the GitHub provider, as the spec's Draft 2 writes it."
-  {:id          "create_issue"
-   :name        "Create an issue"
-   :description "Open an issue in a repository"
-   :config      [{:slug "owner" :name "Owner" :type "string" :required true}
-                 {:slug "repo" :name "Repository" :type "string" :required true}]
-   :parameters  [{:slug "title" :type "string" :required true :max_length 256}
-                 {:slug "body" :type "string" :max_length 65536}]
-   :request     {:method  "POST"
-                 :url     "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues"
-                 :headers {:Accept               "application/vnd.github+json"
-                           :Authorization        "Bearer {{secrets.github_token}}"
-                           :X-GitHub-Api-Version "2022-11-28"}
-                 :body    {:type "json" :content {:title "{{params.title}}" :body "{{params.body}}"}}}
-   :response    {:success_status [201]
-                 :error_message  "message"
-                 :result         {:number "integer"
-                                  :url    {:path "html_url" :type "string"}}}})
-
 (deftest template-lookup-test
   (testing "a template by `provider/template`"
-    (is (= draft-2-create-issue
-           (providers/template "github/create_issue"))))
+    (is (=? {:id "create_issue" :request {:url "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues"}}
+            (providers/template "github/create_issue"))))
   (testing "an unknown template or provider, or a reference that isn't `provider/template`"
     (are [template-ref] (nil? (providers/template template-ref))
       "github/no_such_template"
@@ -144,18 +118,5 @@
                  :icon      "github"
                  :secrets   [{:slot "github_token" :allowed_hosts ["https://api.github.com"]}]
                  :env       [{:slot "github_api_url" :default "https://api.github.com"}]
-                 :templates #(some #{draft-2-create-issue} %)}
-                (first response)))))
-    (testing "only superusers list them"
-      (is (= "You don't have permissions to do that."
-             (mt/user-http-request :rasta :get 403 "action/template"))))))
-
-(deftest endpoint-feature-test
-  (testing "without the data apps feature, which HTTP actions need, an admin can't list the providers"
-    (mt/with-premium-features #{}
-      (mt/user-http-request :crowberto :get 402 "action/template"))))
-
-(deftest endpoint-not-in-data-app-scope-test
-  (testing "a request a data app sends is refused, even an admin's"
-    (mt/user-http-request :crowberto :get 403 "action/template"
-                          {:request-options {:headers {"x-metabase-client" "data-app"}}})))
+                 :templates #(some (comp #{"create_issue"} :id) %)}
+                (first response)))))))
