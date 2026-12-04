@@ -425,10 +425,16 @@ function setupSections({
   });
   setupEnterprisePlugins();
 
-  return renderWithProviders(<Route path="/" element={<LibraryPage />} />, {
-    withRouter: true,
-    storeInitialState: state,
-  });
+  return renderWithProviders(
+    <>
+      <Route path="/" element={<LibraryPage />} />
+      <Route path="/data-studio/library/tables/:tableId" element={null} />
+    </>,
+    {
+      withRouter: true,
+      storeInitialState: state,
+    },
+  );
 }
 
 async function findEmptyStateRow(text: string) {
