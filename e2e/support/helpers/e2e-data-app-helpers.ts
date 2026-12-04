@@ -39,11 +39,13 @@ export function createEmbeddedDataApp(): Cypress.Chainable<EmbeddedDataApp> {
 /**
  * Builds the apps of `e2e/support/assets/data-apps` and copies that repository,
  * with the Library and the tables it publishes, into the sync repository.
+ * `repository`, the absolute path of another fixture repository, copies that
+ * one instead.
  */
-export const copyDataAppsFixture = () =>
+export const copyDataAppsFixture = (repository?: string) =>
   cy.task(
     "copyDataAppsFixture",
-    { destination: LOCAL_GIT_PATH },
+    { destination: LOCAL_GIT_PATH, repository },
     { timeout: 300000 },
   );
 
