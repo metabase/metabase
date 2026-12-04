@@ -58,13 +58,20 @@ summary: Breaking changes to the Metabase API, listed by release.
     everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
     is answered as an error of the endpoint. A data app can't call it: it answers `403`.
   - The new `GET /api/ee/http-action/template` lists, for superusers only, the providers of the templates that an
-    action of type `http_action_provider` names as `provider/template`, such as `github/create_issue`. Each provider has `id`,
+    action of type `http_action_provider` names as `provider/template`, such as `slack/post_message`. Each provider
+    has `id`,
     `name`, `icon`, `secrets`, its secret slots `{slot, name, description, allowed_hosts}`, `env`, its env slots
     `{slot, name, description, default?}`, whose `default` is the API root used when the instance hasn't set the
     value, and `templates`. Each template has `id`, `name`, `description`, `config` and `parameters`, typed parameters
     as in an `http_action`, `request` and `response`, as in an `http_action` but with the request's `timeout_ms` and
     `sign_identity` on the template itself, where they are optional. A data app can't call it: it answers `403`.
     Without the data apps feature it answers `402`, for a non-superuser too.
+  - The new `POST /api/ee/http-action/resolve` takes `action: {type, http_action_provider}`, a saved template
+    action's map or a draft, and answers, for superusers only, `http_action`, the definition the template resolves to,
+    which an action of type `http_action` may have as it is, and `env_defaults`, the defaults of the provider's env
+    slots that it relies on, by env name after the action's bindings. A draft that a save would refuse, including an
+    unknown template, is a `400` with `errors` by the key of their path. A data app can't call it: it answers
+    `403`. Without the data apps feature it answers `402`, for a non-superuser too.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it. The dashcards of `GET /api/dashboard/:id` have no `action` for one.
   - The new `/api/ee/http-request/secret` and `/api/ee/http-request/env` endpoints manage, for superusers only, the

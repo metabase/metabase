@@ -543,6 +543,17 @@
   [action]
   (:definition (resolve! action)))
 
+(defn resolve-draft
+  "What `draft`, an HTTP action that isn't saved or a saved one's map, resolves to, for the editor's resolved request and
+  its detaching: `{:http_action definition :env_defaults {env-name default}}`. `:http_action` is the definition an
+  `http_action` may have, and `:env_defaults` the defaults of the provider's env slots that it relies on, by the env
+  name after the action's bindings, which an `http_action` has no slots for. Reads no secret or env value.
+  Throws what [[validate!]] throws for `draft`, but for its name, which a draft needn't have."
+  [draft]
+  (check-draft draft)
+  (let [{:keys [definition env-defaults]} (resolve! draft)]
+    {:http_action definition :env_defaults env-defaults}))
+
 (defn- parameter-error
   "What is wrong with `value`, nil meaning none, as the value of `parameter`, or nil. `path-slugs` are the slugs of the
   parameters in the URL's path."

@@ -21,10 +21,11 @@ import { getHttpActionParameterItems, isRequestBodyValid } from "./utils";
 export function getMissingRequiredMessage(
   draft: HttpActionEditorDraft,
 ): string | undefined {
-  if (draft.name.trim() === "") {
-    return t`The action needs a name.`;
-  }
-  return getMissingUrlMessage(draft);
+  return getMissingNameMessage(draft.name) ?? getMissingUrlMessage(draft);
+}
+
+export function getMissingNameMessage(name: string): string | undefined {
+  return name.trim() === "" ? t`The action needs a name.` : undefined;
 }
 
 export function getMissingUrlMessage(
@@ -49,7 +50,7 @@ export function getHttpActionClientErrors(
   );
   const isForm = request.bodyType === "form";
   return {
-    ...getNameErrors(draft.name),
+    ...getHttpActionNameErrors(draft.name),
     ...(isRequestBodyValid(request)
       ? {}
       : { "http_action.request.body": t`The body isn't valid JSON.` }),
@@ -88,7 +89,7 @@ export function getHttpActionClientErrors(
   };
 }
 
-function getNameErrors(name: string): HttpActionErrors {
+export function getHttpActionNameErrors(name: string): HttpActionErrors {
   return name.trim() === "" || isIdentifier(name)
     ? {}
     : {

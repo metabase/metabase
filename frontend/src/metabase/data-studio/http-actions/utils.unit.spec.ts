@@ -1,8 +1,12 @@
+import { createMockActionProvider } from "metabase-types/api/mocks";
+
 import {
   getPlaceholderNames,
   getPlaceholderOptions,
   getPlaceholderSuggestions,
+  getProviderIconName,
   getUrlTemplateHost,
+  getUrlWithoutScheme,
 } from "./utils";
 
 describe("getUrlTemplateHost", () => {
@@ -17,6 +21,30 @@ describe("getUrlTemplateHost", () => {
     ["{{env.crm_url}}", "{{env.crm_url}}"],
   ])("finds the host of %s", (url, host) => {
     expect(getUrlTemplateHost(url)).toBe(host);
+  });
+});
+
+describe("getUrlWithoutScheme", () => {
+  it.each([
+    ["https://slack.com/api", "slack.com/api"],
+    ["http://localhost:4600/slack", "localhost:4600/slack"],
+    ["{{env.crm_url}}/deals", "{{env.crm_url}}/deals"],
+  ])("drops the scheme of %s", (url, withoutScheme) => {
+    expect(getUrlWithoutScheme(url)).toBe(withoutScheme);
+  });
+});
+
+describe("getProviderIconName", () => {
+  it("uses the provider's icon when the icon set has it", () => {
+    expect(
+      getProviderIconName(createMockActionProvider({ icon: "slack" })),
+    ).toBe("slack");
+  });
+
+  it("falls back to a generic icon for one the icon set doesn't have", () => {
+    expect(
+      getProviderIconName(createMockActionProvider({ icon: "tracker" })),
+    ).toBe("globe");
   });
 });
 

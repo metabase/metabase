@@ -1,6 +1,10 @@
 import _ from "underscore";
 
-import type { ActionProvider } from "metabase-types/api";
+import { isValidIconName } from "metabase/ui";
+import type { ActionProvider, IconName } from "metabase-types/api";
+
+// matches the backend's limit on an HTTP action name
+export const HTTP_ACTION_NAME_MAX_LENGTH = 254;
 
 // the widths of inputs that hold a short value, the same on every tab of an action's page
 export const SHORT_INPUT_WIDTH = "24rem";
@@ -15,9 +19,23 @@ const URL_HOST_END = /[/?#]|\[\[/;
  * comes from an env value shows as `{{env.name}}`.
  */
 export function getUrlTemplateHost(url: string): string {
-  const withoutScheme = url.replace(URL_SCHEME, "");
+  const withoutScheme = getUrlWithoutScheme(url);
   const hostEnd = withoutScheme.search(URL_HOST_END);
   return hostEnd === -1 ? withoutScheme : withoutScheme.slice(0, hostEnd);
+}
+
+/** `url` without its scheme: `slack.com/api` for `https://slack.com/api`. */
+export function getUrlWithoutScheme(url: string): string {
+  return url.replace(URL_SCHEME, "");
+}
+
+// the icon set may not have a provider's icon
+const PROVIDER_FALLBACK_ICON: IconName = "globe";
+
+export function getProviderIconName(provider: ActionProvider): IconName {
+  return isValidIconName(provider.icon)
+    ? provider.icon
+    : PROVIDER_FALLBACK_ICON;
 }
 
 /**

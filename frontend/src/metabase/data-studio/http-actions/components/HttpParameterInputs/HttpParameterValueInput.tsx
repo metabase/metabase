@@ -1,0 +1,124 @@
+import { match } from "ts-pattern";
+
+import { Select, TextInput } from "metabase/ui";
+
+import { NUMBER_INPUT_WIDTH, SHORT_INPUT_WIDTH } from "../../utils";
+import { PlaceholderInput } from "../HttpRequestEditor";
+import { OptionalNumberInput } from "../OptionalNumberInput";
+
+import {
+  type HttpParameterType,
+  type HttpParameterValue,
+  getBooleanOptions,
+  getDateFormatHint,
+  getTextOrUndefined,
+  parseBooleanOption,
+} from "./utils";
+
+type HttpParameterValueInputProps = {
+  type: HttpParameterType;
+  /** The values an enum can have. */
+  values?: string[];
+  value: HttpParameterValue | undefined;
+  label: string;
+  description?: string;
+  /** What an empty input means. */
+  placeholder?: string;
+  required?: boolean;
+  error: string | undefined;
+  disabled: boolean;
+  /** The placeholders a string value completes to, such as `env.name`; without them it's plain text. */
+  placeholderOptions?: readonly string[];
+  /** Whether it sits in a row with other inputs, so it takes its width instead of only being capped by it. */
+  isInline?: boolean;
+  /** Called with undefined when the input is cleared. */
+  onChange: (value: HttpParameterValue | undefined) => void;
+};
+
+/** An input of a value of a parameter's type, such as its default, or a template's config value. */
+export function HttpParameterValueInput({
+  type,
+  values = [],
+  value,
+  description,
+  placeholderOptions,
+  isInline = false,
+  onChange,
+  ...fieldProps
+}: HttpParameterValueInputProps) {
+  const text = getText(value);
+  const getWidthProps = (width: string) =>
+    isInline ? { w: width } : { maw: width };
+
+  return match(type)
+    .with("integer", "number", (numericType) => (
+      <OptionalNumberInput
+        {...fieldProps}
+        {...getWidthProps(NUMBER_INPUT_WIDTH)}
+        description={description}
+        value={typeof value === "number" ? value : undefined}
+        allowDecimal={numericType === "number"}
+        onChange={onChange}
+      />
+    ))
+    .with("boolean", () => (
+      <Select
+        {...fieldProps}
+        {...getWidthProps(SHORT_INPUT_WIDTH)}
+        description={description}
+        data={getBooleanOptions()}
+        value={typeof value === "boolean" ? String(value) : null}
+        clearable
+        onChange={(option: string | null) =>
+          onChange(parseBooleanOption(option))
+        }
+      />
+    ))
+    .with("enum", () => (
+      <Select
+        {...fieldProps}
+        {...getWidthProps(SHORT_INPUT_WIDTH)}
+        description={description}
+        data={values}
+        value={typeof value === "string" ? value : null}
+        clearable
+        onChange={(option: string | null) => onChange(option ?? undefined)}
+      />
+    ))
+    .with("string", () =>
+      placeholderOptions !== undefined ? (
+        <PlaceholderInput
+          {...fieldProps}
+          {...getWidthProps(SHORT_INPUT_WIDTH)}
+          description={description}
+          value={text}
+          placeholderOptions={placeholderOptions}
+          onChange={(nextText) => onChange(getTextOrUndefined(nextText))}
+        />
+      ) : (
+        <TextInput
+          {...fieldProps}
+          {...getWidthProps(SHORT_INPUT_WIDTH)}
+          description={description}
+          value={text}
+          onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
+        />
+      ),
+    )
+    .with("date", "datetime", (dateType) => (
+      <TextInput
+        {...fieldProps}
+        {...getWidthProps(SHORT_INPUT_WIDTH)}
+        description={[description, getDateFormatHint(dateType)]
+          .filter((part) => part !== undefined)
+          .join(" ")}
+        value={text}
+        onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
+      />
+    ))
+    .exhaustive();
+}
+
+function getText(value: HttpParameterValue | undefined): string {
+  return value === undefined ? "" : String(value);
+}

@@ -33,6 +33,8 @@ import {
 type HttpActionHeaderProps = {
   /** Undefined for a new action. */
   actionId: WritebackActionId | undefined;
+  /** The template of a new action from one, `provider/template`. */
+  templateRef?: string;
   breadcrumb: string;
   title: ReactNode;
   tabs: readonly HttpActionPageTab[];
@@ -45,6 +47,7 @@ type HttpActionHeaderProps = {
 
 export function HttpActionHeader({
   actionId,
+  templateRef,
   breadcrumb,
   title,
   tabs,
@@ -56,7 +59,7 @@ export function HttpActionHeader({
   const pillTabs = tabs.map(
     (tab): PillTab => ({
       label: getHttpActionPageTabLabel(tab),
-      to: getHttpActionPageTabUrl(actionId, tab),
+      to: getHttpActionPageTabUrl(actionId, tab, templateRef),
       icon: hasHttpActionPageTabErrors(tab, errors) ? "warning" : undefined,
       count:
         tab === "used-by" && appCount !== undefined

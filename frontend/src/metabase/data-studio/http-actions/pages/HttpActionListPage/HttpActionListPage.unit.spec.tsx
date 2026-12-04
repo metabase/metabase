@@ -42,7 +42,7 @@ const FILE_BUG_REPORT = createMockHttpProviderAction({
   name: "fileBugReport",
   status: {
     status: "needs-setup",
-    reasons: ["The secret github_token isn't set."],
+    reasons: ["The secret slack_bot_token isn't set."],
   },
 });
 
@@ -142,11 +142,9 @@ describe("HttpActionListPage", () => {
 
     const templateRow = await findRow("fileBugReport");
     expect(
-      within(templateRow).getByText("GitHub: Create an issue"),
+      within(templateRow).getByText("Slack: Post a message"),
     ).toBeInTheDocument();
-    expect(
-      within(templateRow).getByText("Create an issue"),
-    ).toBeInTheDocument();
+    expect(within(templateRow).getByText("Post a message")).toBeInTheDocument();
     expect(within(templateRow).getByText("1 app")).toBeInTheDocument();
 
     const envRow = await findRow("lookupDeal");
@@ -161,7 +159,7 @@ describe("HttpActionListPage", () => {
     await userEvent.hover(within(row).getByText("Needs setup"));
 
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "The secret github_token isn't set.",
+      "The secret slack_bot_token isn't set.",
     );
   });
 
@@ -193,9 +191,15 @@ describe("HttpActionListPage", () => {
     expect(
       screen.getByRole("menuitem", { name: /HTTP request/ }),
     ).toHaveAttribute("href", "/data-studio/http-actions/new");
-    expect(
+
+    await userEvent.click(
       screen.getByRole("menuitem", { name: /From a template…/ }),
-    ).toHaveAttribute("href", "/data-studio/http-actions/new/template");
+    );
+    expect(
+      await screen.findByRole("dialog", {
+        name: "New HTTP action from a template",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("links to the archived actions from the section menu", async () => {
