@@ -228,30 +228,41 @@
     (is (empty? (foreign-write-findings '(t2/insert! :model/Card card) 'metabase.dashboards.foo-test "test/metabase/dashboards/foo_test.clj")))
     (is (empty? (foreign-write-findings '(t2/insert! :model/Card card) 'metabase.app-db.custom-migrations)))))
 
-(defn- public-defn-findings [form ns-sym & [filename]]
+(defn- public-defn-findings
+  "Findings for `source`, a `defn` form as a string so reader metadata such as `^:private` survives."
+  [source ns-sym & [filename]]
   (binding [clj-kondo.impl.utils/*ctx* {:config     {:linters {:metabase/db-public-fn-uses-mu-defn {:level :warning}}}
                                         :ignores    (atom nil)
                                         :findings   (atom [])
                                         :namespaces (atom {})}]
-    (toucan.db-ns/lint-public-defn {:node     (hooks/parse-string (pr-str form))
+    (toucan.db-ns/lint-public-defn {:node     (hooks/parse-string source)
                                     :ns       ns-sym
                                     :filename (or filename "src/metabase/foo/db.clj")
-                                    :config   {:metabase/modules nil}})
+                                    :config   {:metabase/modules nil
+                                               :hooks            {:analyze-call {'toucan2.core/select-one
+                                                                                 'hooks.metabase.toucan.db-ns/lint-query-call}}}})
     @(:findings clj-kondo.impl.utils/*ctx*)))
 
 (deftest ^:parallel db-public-fn-uses-mu-defn-test
-  (testing "a public defn in a module db namespace is flagged"
+  (testing "a public defn in a module db namespace that calls a query function is flagged"
     (is (=? [{:type :metabase/db-public-fn-uses-mu-defn}]
-            (public-defn-findings '(defn card [id] id) 'metabase.queries.db)))
+            (public-defn-findings "(defn card [id] (toucan2.core/select-one :model/Card :id id))" 'metabase.queries.db)))
     (is (=? [{:type :metabase/db-public-fn-uses-mu-defn}]
-            (public-defn-findings '(clojure.core/defn card [id] id) 'metabase-enterprise.sandbox.db)))
+            (public-defn-findings "(clojure.core/defn card [id] (when id (toucan2.core/select-one :model/Card :id id)))"
+                                  'metabase-enterprise.sandbox.db)))
     (is (=? [{:type :metabase/db-public-fn-uses-mu-defn}]
-            (public-defn-findings '(defn table [id] id) 'metabase.driver.bigquery-cloud-sdk.db))))
-  (testing "defn- and macros linted as defn are not flagged"
-    (is (empty? (public-defn-findings '(defn- card [id] id) 'metabase.queries.db)))
-    (is (empty? (public-defn-findings '(deftool card [id] id) 'metabase.queries.db))))
+            (public-defn-findings "(defn table [id] (toucan2.core/select-one :model/Table :id id))"
+                                  'metabase.driver.bigquery-cloud-sdk.db))))
+  (testing "a public defn that calls no query function is not flagged"
+    (is (empty? (public-defn-findings "(defn card-id [id] (when (integer? id) id))" 'metabase.queries.db))))
+  (testing "private functions and macros linted as defn are not flagged"
+    (is (empty? (public-defn-findings "(defn- card [id] (toucan2.core/select-one :model/Card :id id))" 'metabase.queries.db)))
+    (is (empty? (public-defn-findings "(defn ^:private card [id] (toucan2.core/select-one :model/Card :id id))"
+                                      'metabase.queries.db)))
+    (is (empty? (public-defn-findings "(deftool card [id] (toucan2.core/select-one :model/Card :id id))" 'metabase.queries.db))))
   (testing "namespaces that are not a module's db namespace are not checked"
-    (is (empty? (public-defn-findings '(defn card [id] id) 'metabase.queries.models.card)))
-    (is (empty? (public-defn-findings '(defn card [id] id) 'metabase.queries.models.db))))
+    (is (empty? (public-defn-findings "(defn card [id] (toucan2.core/select-one :model/Card :id id))"
+                                      'metabase.queries.models.card))))
   (testing "files in a test source tree are exempt"
-    (is (empty? (public-defn-findings '(defn card [id] id) 'metabase.queries.db "test/metabase/queries/db.clj")))))
+    (is (empty? (public-defn-findings "(defn card [id] (toucan2.core/select-one :model/Card :id id))" 'metabase.queries.db
+                                      "test/metabase/queries/db.clj")))))

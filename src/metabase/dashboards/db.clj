@@ -400,9 +400,6 @@
 
 ;;; ----------------------------------------------- Link cards ----------------------------------------------------
 
-;; A validator, not a query: it must refuse any value a client sends, so no argument schema can describe its input.
-;; The link-card queries below and the DashboardCard write hook both call it.
-#_{:clj-kondo/ignore [:metabase/db-public-fn-uses-mu-defn]}
 (defn ensure-integer-link-card-id
   "Return `id`, a value the client sent as the id of a link card's entity, if it is an integer, else throw a 400."
   [id]

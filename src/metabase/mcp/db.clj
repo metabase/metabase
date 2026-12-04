@@ -39,7 +39,7 @@
   Takes an assembled clause rather than the values behind it: the clause encodes which users the caller is
   allowed to resolve at all, which is a permission decision and belongs with the permission check."
   ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-  ;; Tighten it before prod argument checks are relied on to block injection.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
   [where :- [:fn vector?]]
   (t2/select :model/User {:where where}))
 
@@ -82,7 +82,7 @@
   belongs with the permission check."
   [database-id     :- :int
    ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-   ;; Tighten it before prod argument checks are relied on to block injection.
+   ;; Tighten it before argument checks are turned on in prod to block injection.
    browsable-where :- [:fn vector?]]
   (t2/select-one :model/Database :id database-id {:where browsable-where}))
 
@@ -91,7 +91,7 @@
   columns keeps the `details`/`settings` blobs from being decrypted on every row."
   [columns         :- [:sequential :keyword]
    ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-   ;; Tighten it before prod argument checks are relied on to block injection.
+   ;; Tighten it before argument checks are turned on in prod to block injection.
    browsable-where :- [:fn vector?]]
   (t2/select (into [:model/Database] columns)
              {:where    browsable-where
@@ -102,7 +102,7 @@
   expected non-empty — an empty `:in` is a SQL error rather than an empty result, so callers guard it."
   [database-ids    :- [:or [:set ::lib.schema.id/database] [:sequential ::lib.schema.id/database]]
    ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-   ;; Tighten it before prod argument checks are relied on to block injection.
+   ;; Tighten it before argument checks are turned on in prod to block injection.
    browsable-where :- [:fn vector?]]
   (mdb/select-batched-set #(t2/select-pks-set :model/Database {:where [:and [:in :id %] browsable-where]})
                           database-ids))
@@ -270,7 +270,7 @@
 (mu/defn group-permission-exists? :- :boolean
   "Whether some McpGroupPermission matches `where`, a HoneySQL condition such as `[:in :group_id ids]`."
   ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-  ;; Tighten it before prod argument checks are relied on to block injection.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
   [where :- [:fn vector?]]
   (t2/exists? :model/McpGroupPermission {:where where}))
 
@@ -328,8 +328,8 @@
   `int?` rather than `Long` on purpose: `core_user.id` comes back from JDBC as an `Integer`, so a
   Long-only check would pass its tests and refuse every real call."
   [user-ids :- [:or [:set int?] [:sequential int?]]]
-  ;; The schema refuses the same values, but in prod a failed schema check only logs a warning, so this guard is
-  ;; what keeps them out of the SQL there.
+  ;; The schema refuses the same values, but `mu/defn` checks nothing in prod (see `mu.fn/instrument-ns?`), so this
+  ;; guard is what keeps them out of the SQL there.
   (when-not (coll? user-ids)
     (throw (ex-info "MCP: user ids must be a collection of integers" {:user-ids user-ids})))
   (when-let [invalid (seq (remove int? user-ids))]

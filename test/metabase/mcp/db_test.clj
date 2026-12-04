@@ -26,7 +26,7 @@
         [[:raw "1) OR 1=1 --"]]
         [1 2 "3"]
         nil))
-    ;; In prod a failed schema check only logs a warning, so the guard is what refuses these there.
+    ;; `mu/defn` checks nothing in prod, so the guard is what refuses these there.
     (binding [mu.fn/*enforce* false]
       (testing "a collection carrying anything but integers"
         (are [ids] (thrown-with-msg? clojure.lang.ExceptionInfo

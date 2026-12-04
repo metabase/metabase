@@ -272,7 +272,7 @@
 (mu/defn collections-matching
   "The Collections matching the Honey SQL `query` map, which the caller builds."
   ;; TODO (loose schema): any map passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-  ;; Tighten it before prod argument checks are relied on to block injection.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
   [query :- [:maybe [:fn {:description "a Honey SQL statement"} map?]]]
   (t2/select :model/Collection (h2x/assert-map-or-nil! query)))
 
@@ -614,7 +614,7 @@
   per-model item queries for a Collection's paginated child listing. Follows the same exception as
   `metabase.search.db` for spec-driven Honey SQL that can't be reduced to plain-data parameters."
   ;; TODO (loose schema): any map passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-  ;; Tighten it before prod argument checks are relied on to block injection.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
   [query :- [:fn {:description "a Honey SQL statement"} map?]]
   (app-db/query query))
 
@@ -623,7 +623,7 @@
   probe which item models have at least one visible child in a Collection. Follows the same exception as
   `metabase.search.db` for spec-driven Honey SQL that can't be reduced to plain-data parameters."
   ;; TODO (loose schema): any map passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-  ;; Tighten it before prod argument checks are relied on to block injection.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
   [query :- [:fn {:description "a Honey SQL statement"} map?]]
   (app-db/query query))
 
