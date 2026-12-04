@@ -50,11 +50,6 @@
                                           (t2/select-one :model/Measure :id measure-id)
                                           (t2/select-one :model/MeasureTest :id test-id))))
 
-(defn- outcomes
-  "Each expectation of the run `result` by name: its status."
-  [result]
-  (into {} (map (juxt :name :status)) (:expectations result)))
-
 (deftest measure-expectations-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (let [[int-type] (data-testing.test-util/cast-types)
@@ -74,23 +69,23 @@
                 "equals fails"     :failed
                 "never negative"   :passed
                 "empty fails"      :failed}
-               (outcomes result)))
+               (data-testing.test-util/outcomes result)))
         (is (= :failed (:status result)))))))
 
 (deftest measure-filter-and-aggregation-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (testing "a measure's filter applies to the input rows"
       (is (= {"one large order" :passed}
-             (outcomes (run-measure-test! (measure (lib/count) (lib/> (orders-field :total) 50))
-                                          [(orders-rows two-orders)]
-                                          [{:type :equals :name "one large order" :format :sql
-                                            :sql  "SELECT 1 AS result"}])))))
+             (data-testing.test-util/outcomes (run-measure-test! (measure (lib/count) (lib/> (orders-field :total) 50))
+                                                                 [(orders-rows two-orders)]
+                                                                 [{:type :equals :name "one large order" :format :sql
+                                                                   :sql  "SELECT 1 AS result"}])))))
     (testing "a measure that is a custom expression still names its column result"
       (is (= {"twice the sum" :passed}
-             (outcomes (run-measure-test! (measure (lib/* (lib/sum (orders-field :total)) 2))
-                                          [(orders-rows two-orders)]
-                                          [{:type :equals :name "twice the sum" :format :sql
-                                            :sql  "SELECT 220 AS result"}])))))
+             (data-testing.test-util/outcomes (run-measure-test! (measure (lib/* (lib/sum (orders-field :total)) 2))
+                                                                 [(orders-rows two-orders)]
+                                                                 [{:type :equals :name "twice the sum" :format :sql
+                                                                   :sql  "SELECT 220 AS result"}])))))
     (testing "an expectation naming the column as the query would, sum, is an error that names the output's column"
       (let [[{:keys [status error]}] (:expectations (run-measure-test! (measure (lib/sum (orders-field :total)))
                                                                        [(orders-rows two-orders)]

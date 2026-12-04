@@ -5,6 +5,7 @@
    [medley.core :as m]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
+   [metabase-enterprise.remote-sync.content :as remote-sync.content]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.lib.core :as lib]
@@ -203,12 +204,6 @@
      :definition (lib/filter (lib/query mp (lib.metadata/table mp table-id))
                              (lib/= 1 1))}))
 
-(defn empty-segment-definition!
-  "Stores an empty definition on the segment `segment-id`, which the model refuses to save but older segments still
-  have."
-  [segment-id]
-  (t2/query-one {:update (t2/table-name :model/Segment) :set {:definition "{}"} :where [:= :id segment-id]}))
-
 (defn from-google-measure
   "Measure attributes for a measure on the people table: the count of the people whose source is Google."
   []
@@ -235,11 +230,45 @@
      :definition (-> (lib/query mp (lib.metadata/table mp table-id))
                      (lib/aggregate (lib/count)))}))
 
-(defn empty-measure-definition!
-  "Stores an empty definition on the measure `measure-id`, which the model refuses to save but older measures still
-  have."
-  [measure-id]
-  (t2/query-one {:update (t2/table-name :model/Measure) :set {:definition "{}"} :where [:= :id measure-id]}))
+(defn empty-definition!
+  "Stores an empty definition on the row `id` of `model`, a Segment or a Measure, which the model refuses to save but
+  older rows still have."
+  [model id]
+  (t2/query-one {:update (t2/table-name model) :set {:definition "{}"} :where [:= :id id]}))
+
+(defn allowed
+  "A map of each permission that a test of the saved-test model permissions checks to false, except the
+  permissions `ks`, which are true."
+  [& ks]
+  (merge {:read false :read-pk false :run false :create false :update false :write false :write-pk false}
+         (zipmap ks (repeat true))))
+
+(defn outcomes
+  "Each expectation of the run `result` by name: its status."
+  [result]
+  (into {} (map (juxt :name :status)) (:expectations result)))
+
+(defn synced-test-ids
+  "The ids of the saved tests of `model` whose documents a push would commit."
+  [model]
+  (into #{}
+        (keep (fn [{[row-model id] :row}] (when (= model row-model) id)))
+        (vals (remote-sync.content/local-documents))))
+
+(defn do-with-synced-and-unsynced-tables
+  "Call `f` with a map of `:synced`, a table published in a synced collection, `:unsynced`, one that is not, and
+  `:synced-field` and `:unsynced-field`, a field of each."
+  [f]
+  (mt/with-temp [:model/Collection        coll           {:name "Synced" :is_remote_synced true :location "/"}
+                 :model/Table             synced         {:db_id         (mt/id)
+                                                          :name          "synced_table"}
+                 :model/Field             synced-field   {:table_id (:id synced) :name "id" :base_type :type/Integer}
+                 :model/TableUserSettings _              {:table_id      (:id synced)
+                                                          :is_published  true
+                                                          :collection_id (:id coll)}
+                 :model/Table             unsynced       {:db_id (mt/id) :name "unsynced_table"}
+                 :model/Field             unsynced-field {:table_id (:id unsynced) :name "id" :base_type :type/Integer}]
+    (f {:synced synced :synced-field synced-field :unsynced unsynced :unsynced-field unsynced-field})))
 
 (defmacro with-transforms-enabled
   "Body with `features` licensed and the transforms setting on."

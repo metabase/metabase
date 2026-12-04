@@ -572,7 +572,7 @@
         (t2/query-one {:update (t2/table-name :model/Card)
                        :set    {:dataset_query "{}"}
                        :where  [:= :id (:id empty-model)]})
-        (data-testing.tu/empty-segment-definition! (:id empty-segment))
+        (data-testing.tu/empty-definition! :model/Segment (:id empty-segment))
         (let [warned (warned-entity-ids (lint-report))]
           (doseq [entity [tested-transform tested-model tested-segment python-transform question archived-model
                           internal-model archived-segment inactive-segment empty-model empty-segment]]

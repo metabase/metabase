@@ -129,7 +129,7 @@
                    :model/MeasureTest {test-id :id}    {:measure_id   measure-id
                                                         :inputs       data-testing.test-util/google-measure-inputs
                                                         :expectations data-testing.test-util/google-measure-expectations}]
-      (data-testing.test-util/empty-measure-definition! measure-id)
+      (data-testing.test-util/empty-definition! :model/Measure measure-id)
       (let [tests  #(t2/select :model/MeasureTest :measure_id measure-id)
             runs   #(t2/count :model/DataTestRun :test_type "measure" :test_id test-id)
             before (tests)]
@@ -403,7 +403,7 @@
                      :model/MeasureTest {empty-test :id} {:measure_id empty-id}
                      :model/Measure     {intact-id :id} (assoc (data-testing.test-util/from-google-measure) :archived true)
                      :model/MeasureTest {intact-test :id} {:measure_id intact-id}]
-        (data-testing.test-util/empty-measure-definition! empty-id)
+        (data-testing.test-util/empty-definition! :model/Measure empty-id)
         (testing "a rename of a test of an archived measure with no definition is refused for having no query"
           (is (=? {:error-code "measure-test.uncompilable-subject"}
                   (mt/user-http-request :crowberto :put 422 (str "ee/measure-test/" empty-test) {:name "Renamed"}))))
