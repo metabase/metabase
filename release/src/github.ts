@@ -198,10 +198,11 @@ export function checksPassed(checks: GithubCheck[]) {
 }
 
 /**
- * True if `Run tests` was throttled (skipped) or never ran on `ref`.
- * Returns false once a manual rerun (`run_attempt >= 2`) or a normal non-cancelled
- * `Run tests` run exists, so release managers retain their manual override path
- * for commits where CI ran with an unrelated flake.
+ * True if `ref` carries a `CI Throttled` (skipped) check run and has no
+ * completed non-cancelled/non-skipped `Run tests` run.
+ *
+ * Only blocks when `CI Throttled` is actually present so tagging older commits
+ * whose workflow runs have expired past GitHub's retention window is unaffected.
  */
 export async function isCommitThrottled({
   github,
@@ -212,30 +213,25 @@ export async function isCommitThrottled({
   throttled: boolean;
   reason: string;
 }> {
-  const [checks, runsResponse] = await Promise.all([
-    getChecksForRef({ github, owner, repo, ref }),
-    github.rest.actions.listWorkflowRunsForRepo({
-      owner,
-      repo,
-      head_sha: ref,
-      per_page: 100,
-    }),
-  ]);
-
-  const runTestsRuns = (runsResponse.data.workflow_runs ?? []).filter(
-    (run: { name?: string | null }) => run.name === "Run tests",
-  );
-
-  if (runTestsRuns.length === 0) {
-    return {
-      throttled: true,
-      reason: `No 'Run tests' workflow run found for commit ${ref.slice(0, 7)}.`,
-    };
-  }
-
+  const checks = await getChecksForRef({ github, owner, repo, ref });
   const hasThrottledCheck = checks.some(
     (check: GithubCheck) =>
       check.name === CI_THROTTLED_CHECK_NAME && check.conclusion === "skipped",
+  );
+
+  if (!hasThrottledCheck) {
+    return { throttled: false, reason: "not-throttled" };
+  }
+
+  const runsResponse = await github.rest.actions.listWorkflowRunsForRepo({
+    owner,
+    repo,
+    head_sha: ref,
+    per_page: 100,
+  });
+
+  const runTestsRuns = (runsResponse.data.workflow_runs ?? []).filter(
+    (run: { name?: string | null }) => run.name === "Run tests",
   );
 
   const hasRealRun = runTestsRuns.some(
@@ -245,7 +241,7 @@ export async function isCommitThrottled({
       run.conclusion !== "skipped",
   );
 
-  if (hasThrottledCheck && !hasRealRun) {
+  if (!hasRealRun) {
     return {
       throttled: true,
       reason: `CI was throttled (skipped) on commit ${ref.slice(0, 7)}. Re-run 'Run tests' before releasing.`,

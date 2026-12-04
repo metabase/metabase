@@ -168,8 +168,22 @@ describe("isCommitThrottled", () => {
     expect(result.throttled).toBe(true);
   });
 
-  it("returns throttled=true when no Run tests workflow run exists for the commit", async () => {
+  it("returns throttled=false when no Run tests workflow run exists and no CI Throttled check is present (e.g. expired runs)", async () => {
     const github = build({ checks: [], runs: [] });
+    const result = await isCommitThrottled({
+      github: github as any,
+      owner: "metabase",
+      repo: "metabase",
+      ref: NEWER_1,
+    });
+    expect(result.throttled).toBe(false);
+  });
+
+  it("returns throttled=true when CI Throttled check is present and no Run tests run exists", async () => {
+    const github = build({
+      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
+      runs: [],
+    });
     const result = await isCommitThrottled({
       github: github as any,
       owner: "metabase",

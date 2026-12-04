@@ -11,7 +11,7 @@ on:
 permissions:
   id-token: write
   contents: read
-  actions: write
+  actions: read
   checks: write
   pull-requests: write
   security-events: write
@@ -20,6 +20,11 @@ jobs:
   # Force-cancel is the only decision left here. The jobs below read `matched`;
   # each suite that owns its gating calls the gate itself with the filters it cares about.
   gate:
+    permissions:
+      contents: read
+      actions: write
+      checks: write
+      pull-requests: read
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: build_embedding_sdk_package build_uberjar e2e_all

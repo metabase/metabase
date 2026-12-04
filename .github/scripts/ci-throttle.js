@@ -5,6 +5,7 @@
 // without installing packages.
 
 const CI_THROTTLED_CHECK_NAME = "CI Throttled";
+const DEFAULT_THROTTLE_N = 3;
 
 // Only master is eligible for throttling for now; release branches must run
 // CI on every commit.
@@ -13,8 +14,12 @@ function isEligibleBranch(branch) {
 }
 
 function parseThrottleN(rawConfig, branch) {
-  if (!isEligibleBranch(branch)) return null;
-  if (typeof rawConfig !== "string" || !rawConfig.trim()) return null;
+  if (!isEligibleBranch(branch)) {
+    return null;
+  }
+  if (typeof rawConfig !== "string" || !rawConfig.trim()) {
+    return null;
+  }
 
   let parsed;
   try {
@@ -23,8 +28,23 @@ function parseThrottleN(rawConfig, branch) {
     return null;
   }
 
+  // Shorthand: `true` enables master throttling with the default N (3).
+  if (parsed === true) {
+    return DEFAULT_THROTTLE_N;
+  }
+
+  // Shorthand: a plain integer >= 2 applies directly to master.
+  if (typeof parsed === "number") {
+    return Number.isSafeInteger(parsed) && parsed >= 2 ? parsed : null;
+  }
+
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return null;
+  }
+
+  // Shorthand: empty object `{}` enables master throttling with the default N (3).
+  if (Object.keys(parsed).length === 0) {
+    return DEFAULT_THROTTLE_N;
   }
 
   const value = parsed[branch];
@@ -35,14 +55,20 @@ function parseThrottleN(rawConfig, branch) {
   return value;
 }
 
-// Compute this push run's 1-based rank among all push runs of `Run tests` on
-// the branch. Subtracting runs with a strictly higher `run_number` handles
-// concurrent bursts where multiple pushes land before any gate finishes.
-function computePushRank(totalCount, runs, currentRunNumber) {
-  const newerCount = (runs || []).filter(
-    (r) => typeof r.run_number === "number" && r.run_number > currentRunNumber,
-  ).length;
-  return Math.max(1, totalCount - newerCount);
+// True when pushing from `beforeCount` to `headCount` crosses a multiple of N
+// (or, when `beforeCount` is unavailable/invalid, when `headCount` itself is a
+// multiple of N). Deterministic per commit, immune to workflow-run retention
+// pruning and concurrent-burst API lag.
+function crossedMultiple(beforeCount, headCount, n) {
+  if (
+    typeof beforeCount === "number" &&
+    Number.isSafeInteger(beforeCount) &&
+    beforeCount >= 0 &&
+    beforeCount < headCount
+  ) {
+    return Math.floor(headCount / n) > Math.floor(beforeCount / n);
+  }
+  return headCount % n === 0;
 }
 
 function decideThrottle({
@@ -50,41 +76,58 @@ function decideThrottle({
   branch,
   eventName,
   runAttempt,
-  totalCount,
-  runs,
-  currentRunNumber,
+  beforeCount,
+  headCount,
 }) {
   if (eventName !== "push") {
-    return { throttle: false, reason: "not-push", n: null, rank: null };
+    return { throttle: false, reason: "not-push", n: null, headCount: null };
   }
   if (!isEligibleBranch(branch)) {
     return {
       throttle: false,
       reason: "branch-not-eligible",
       n: null,
-      rank: null,
+      headCount: null,
     };
   }
   if (Number(runAttempt) > 1) {
-    return { throttle: false, reason: "manual-rerun", n: null, rank: null };
+    return {
+      throttle: false,
+      reason: "manual-rerun",
+      n: null,
+      headCount: null,
+    };
   }
 
   const n = parseThrottleN(rawConfig, branch);
   if (n === null) {
-    return { throttle: false, reason: "disabled", n: null, rank: null };
+    return { throttle: false, reason: "disabled", n: null, headCount: null };
   }
 
-  const rank = computePushRank(totalCount, runs, currentRunNumber);
-  if (rank % n === 0) {
-    return { throttle: false, reason: "every-n-selected", n, rank };
+  if (
+    typeof headCount !== "number" ||
+    !Number.isSafeInteger(headCount) ||
+    headCount <= 0
+  ) {
+    return {
+      throttle: false,
+      reason: "missing-commit-count",
+      n,
+      headCount: null,
+    };
   }
 
-  return { throttle: true, reason: "throttled", n, rank };
+  if (crossedMultiple(beforeCount, headCount, n)) {
+    return { throttle: false, reason: "every-n-selected", n, headCount };
+  }
+
+  return { throttle: true, reason: "throttled", n, headCount };
 }
 
 module.exports = {
   CI_THROTTLED_CHECK_NAME,
-  computePushRank,
+  DEFAULT_THROTTLE_N,
+  crossedMultiple,
   decideThrottle,
   parseThrottleN,
 };

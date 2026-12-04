@@ -115,31 +115,73 @@ jobs:
         uses: actions/github-script@v9
         env:
           CI_THROTTLE_CONFIG: ${{ vars.CI_THROTTLE_CONFIG }}
+          CI_THROTTLE_DRY_RUN: ${{ vars.CI_THROTTLE_DRY_RUN }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           REF_NAME: ${{ github.ref_name }}
+          BEFORE_SHA: ${{ github.event.before }}
         with:
           script: | # js
             const { CI_THROTTLED_CHECK_NAME, decideThrottle } = require('./.github/scripts/ci-throttle.js');
-            const { data } = await github.rest.actions.listWorkflowRuns({
-              ...context.repo,
-              workflow_id: 'run-tests.yml',
-              branch: process.env.REF_NAME,
-              event: 'push',
-              per_page: 30,
+
+            const zeroSha = '0000000000000000000000000000000000000000';
+            const beforeSha =
+              process.env.BEFORE_SHA && process.env.BEFORE_SHA !== zeroSha
+                ? process.env.BEFORE_SHA
+                : null;
+
+            const query = beforeSha
+              ? `query($owner: String!, $repo: String!, $head: String!, $before: String!) {
+                  repository(owner: $owner, name: $repo) {
+                    head: object(expression: $head) { ... on Commit { history { totalCount } } }
+                    before: object(expression: $before) { ... on Commit { history { totalCount } } }
+                  }
+                }`
+              : `query($owner: String!, $repo: String!, $head: String!) {
+                  repository(owner: $owner, name: $repo) {
+                    head: object(expression: $head) { ... on Commit { history { totalCount } } }
+                  }
+                }`;
+
+            const gql = await github.graphql(query, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              head: context.sha,
+              ...(beforeSha ? { before: beforeSha } : {}),
             });
+
+            const headCount = gql?.repository?.head?.history?.totalCount ?? null;
+            const beforeCount = gql?.repository?.before?.history?.totalCount ?? null;
 
             const decision = decideThrottle({
               rawConfig: process.env.CI_THROTTLE_CONFIG,
               branch: process.env.REF_NAME,
               eventName: context.eventName,
               runAttempt: Number(process.env.RUN_ATTEMPT),
-              totalCount: data.total_count,
-              runs: data.workflow_runs,
-              currentRunNumber: context.runNumber,
+              beforeCount,
+              headCount,
             });
             core.info(`throttle decision: ${JSON.stringify(decision)}`);
 
             if (!decision.throttle) {
+              core.setOutput('verdict', '');
+              return;
+            }
+
+            const dryRun = process.env.CI_THROTTLE_DRY_RUN === 'true';
+            if (dryRun) {
+              await github.rest.checks.create({
+                ...context.repo,
+                name: CI_THROTTLED_CHECK_NAME,
+                head_sha: context.sha,
+                status: 'completed',
+                conclusion: 'neutral',
+                output: {
+                  title: `CI would be skipped (dry run, every ${decision.n} commits on ${process.env.REF_NAME})`,
+                  summary:
+                    `Commit #${decision.headCount} on \`${process.env.REF_NAME}\` would have been skipped under slow-mode throttling ` +
+                    `(running 1 of every ${decision.n} commits). \`CI_THROTTLE_DRY_RUN=true\`, so full CI is still running.`,
+                },
+              });
               core.setOutput('verdict', '');
               return;
             }
@@ -153,8 +195,8 @@ jobs:
               output: {
                 title: `CI skipped by slow-mode throttle (every ${decision.n} commits on ${process.env.REF_NAME})`,
                 summary:
-                  `Push #${decision.rank} on \`${process.env.REF_NAME}\` was skipped under slow-mode throttling ` +
-                  `(running 1 of every ${decision.n} pushes).\n\n` +
+                  `Commit #${decision.headCount} on \`${process.env.REF_NAME}\` was skipped under slow-mode throttling ` +
+                  `(running 1 of every ${decision.n} commits).\n\n` +
                   `To run full CI on this commit, click **Re-run all jobs** in GitHub Actions ` +
                   `or **Run CI** in CI Conductor.`,
               },
@@ -168,7 +210,8 @@ jobs:
             });
             // Wait up to 90s for GitHub's async cancellation to terminate this job
             // as `cancelled`. If it still hasn't landed, fail the step so `Run tests`
-            // can never falsely conclude as `success` with all suites skipped.
+            // can never falsely conclude as `success` with all suites skipped
+            // (rerun-workflows.yml will then retry attempt 2, which runs full CI).
             const deadline = Date.now() + 90_000;
             while (Date.now() < deadline) {
               await new Promise((resolve) => setTimeout(resolve, 5_000));

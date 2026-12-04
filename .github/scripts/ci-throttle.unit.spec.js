@@ -1,20 +1,30 @@
 const {
   CI_THROTTLED_CHECK_NAME,
-  computePushRank,
+  DEFAULT_THROTTLE_N,
+  crossedMultiple,
   decideThrottle,
   parseThrottleN,
 } = require("./ci-throttle");
 
 describe("parseThrottleN", () => {
-  it("parses a valid integer N >= 2 for master", () => {
+  it("parses a valid integer N >= 2 for master in JSON map", () => {
     expect(parseThrottleN('{"master": 3}', "master")).toBe(3);
     expect(parseThrottleN('{"master": 2}', "master")).toBe(2);
   });
 
-  it("returns null for empty, unset, or invalid JSON config", () => {
+  it("supports plain integer and default-3 shorthands for master", () => {
+    expect(DEFAULT_THROTTLE_N).toBe(3);
+    expect(parseThrottleN("3", "master")).toBe(3);
+    expect(parseThrottleN("5", "master")).toBe(5);
+    expect(parseThrottleN("true", "master")).toBe(3);
+    expect(parseThrottleN("{}", "master")).toBe(3);
+  });
+
+  it("returns null for empty, unset, false, or invalid config", () => {
     expect(parseThrottleN(undefined, "master")).toBeNull();
     expect(parseThrottleN("", "master")).toBeNull();
     expect(parseThrottleN("   ", "master")).toBeNull();
+    expect(parseThrottleN("false", "master")).toBeNull();
     expect(parseThrottleN("not-json", "master")).toBeNull();
     expect(parseThrottleN("[]", "master")).toBeNull();
   });
@@ -25,6 +35,7 @@ describe("parseThrottleN", () => {
     expect(parseThrottleN('{"master": -2}', "master")).toBeNull();
     expect(parseThrottleN('{"master": 2.5}', "master")).toBeNull();
     expect(parseThrottleN('{"master": "3"}', "master")).toBeNull();
+    expect(parseThrottleN("1", "master")).toBeNull();
   });
 
   it("enforces master-only throttling even if a release branch is configured", () => {
@@ -32,25 +43,28 @@ describe("parseThrottleN", () => {
       parseThrottleN('{"release-x.54.x": 3}', "release-x.54.x"),
     ).toBeNull();
     expect(parseThrottleN('{"master": 3}', "release-x.54.x")).toBeNull();
+    expect(parseThrottleN("3", "release-x.54.x")).toBeNull();
   });
 });
 
-describe("computePushRank", () => {
-  it("assigns distinct consecutive 1-based ranks during concurrent bursts", () => {
-    const burstRuns = [
-      { run_number: 5003 },
-      { run_number: 5002 },
-      { run_number: 5001 },
-    ];
-    expect(computePushRank(1003, burstRuns, 5001)).toBe(1001);
-    expect(computePushRank(1003, burstRuns, 5002)).toBe(1002);
-    expect(computePushRank(1003, burstRuns, 5003)).toBe(1003);
+describe("crossedMultiple", () => {
+  it("returns true only when pushing from beforeCount to headCount crosses a multiple of N", () => {
+    expect(crossedMultiple(99, 100, 3)).toBe(false);
+    expect(crossedMultiple(100, 101, 3)).toBe(false);
+    expect(crossedMultiple(101, 102, 3)).toBe(true);
+    expect(crossedMultiple(102, 103, 3)).toBe(false);
   });
 
-  it("returns totalCount when current run is the newest", () => {
-    expect(
-      computePushRank(42, [{ run_number: 99 }, { run_number: 98 }], 99),
-    ).toBe(42);
+  it("returns true for a multi-commit push that crosses a multiple of N", () => {
+    expect(crossedMultiple(100, 103, 3)).toBe(true);
+    expect(crossedMultiple(100, 106, 3)).toBe(true);
+  });
+
+  it("falls back to headCount % N === 0 when beforeCount is unavailable or >= headCount", () => {
+    expect(crossedMultiple(null, 102, 3)).toBe(true);
+    expect(crossedMultiple(null, 101, 3)).toBe(false);
+    expect(crossedMultiple(105, 102, 3)).toBe(true);
+    expect(crossedMultiple(105, 101, 3)).toBe(false);
   });
 });
 
@@ -66,11 +80,15 @@ describe("decideThrottle", () => {
         branch: "master",
         eventName: "pull_request",
         runAttempt: 1,
-        totalCount: 10,
-        runs: [{ run_number: 100 }],
-        currentRunNumber: 100,
+        beforeCount: 100,
+        headCount: 101,
       }),
-    ).toEqual({ throttle: false, reason: "not-push", n: null, rank: null });
+    ).toEqual({
+      throttle: false,
+      reason: "not-push",
+      n: null,
+      headCount: null,
+    });
   });
 
   it("does not throttle release branches", () => {
@@ -80,15 +98,14 @@ describe("decideThrottle", () => {
         branch: "release-x.54.x",
         eventName: "push",
         runAttempt: 1,
-        totalCount: 10,
-        runs: [{ run_number: 100 }],
-        currentRunNumber: 100,
+        beforeCount: 100,
+        headCount: 101,
       }),
     ).toEqual({
       throttle: false,
       reason: "branch-not-eligible",
       n: null,
-      rank: null,
+      headCount: null,
     });
   });
 
@@ -99,59 +116,82 @@ describe("decideThrottle", () => {
         branch: "master",
         eventName: "push",
         runAttempt: 2,
-        totalCount: 10,
-        runs: [{ run_number: 100 }],
-        currentRunNumber: 100,
+        beforeCount: 100,
+        headCount: 101,
       }),
-    ).toEqual({ throttle: false, reason: "manual-rerun", n: null, rank: null });
+    ).toEqual({
+      throttle: false,
+      reason: "manual-rerun",
+      n: null,
+      headCount: null,
+    });
   });
 
-  it("fails open when config is unset or invalid", () => {
+  it("fails open when config is unset/invalid or headCount is missing", () => {
     expect(
       decideThrottle({
         rawConfig: "",
         branch: "master",
         eventName: "push",
         runAttempt: 1,
-        totalCount: 10,
-        runs: [{ run_number: 100 }],
-        currentRunNumber: 100,
+        beforeCount: 100,
+        headCount: 101,
       }),
-    ).toEqual({ throttle: false, reason: "disabled", n: null, rank: null });
+    ).toEqual({
+      throttle: false,
+      reason: "disabled",
+      n: null,
+      headCount: null,
+    });
+
+    expect(
+      decideThrottle({
+        rawConfig: '{"master": 3}',
+        branch: "master",
+        eventName: "push",
+        runAttempt: 1,
+        beforeCount: null,
+        headCount: null,
+      }),
+    ).toEqual({
+      throttle: false,
+      reason: "missing-commit-count",
+      n: 3,
+      headCount: null,
+    });
   });
 
-  it("runs exactly 1 in N pushes during a 3-commit burst on master", () => {
-    const burstRuns = [
-      { run_number: 5003 },
-      { run_number: 5002 },
-      { run_number: 5001 },
-    ];
+  it("runs exactly 1 in N pushes deterministically from commit history count", () => {
     const base = {
       rawConfig: '{"master": 3}',
       branch: "master",
       eventName: "push",
       runAttempt: 1,
-      totalCount: 1003,
-      runs: burstRuns,
     };
 
-    expect(decideThrottle({ ...base, currentRunNumber: 5001 })).toEqual({
+    expect(
+      decideThrottle({ ...base, beforeCount: 99, headCount: 100 }),
+    ).toEqual({
       throttle: true,
       reason: "throttled",
       n: 3,
-      rank: 1001,
+      headCount: 100,
     });
-    expect(decideThrottle({ ...base, currentRunNumber: 5002 })).toEqual({
+    expect(
+      decideThrottle({ ...base, beforeCount: 100, headCount: 101 }),
+    ).toEqual({
+      throttle: true,
+      reason: "throttled",
+      n: 3,
+      headCount: 101,
+    });
+    expect(
+      decideThrottle({ ...base, beforeCount: 101, headCount: 102 }),
+    ).toEqual({
       throttle: false,
       reason: "every-n-selected",
       n: 3,
-      rank: 1002,
-    });
-    expect(decideThrottle({ ...base, currentRunNumber: 5003 })).toEqual({
-      throttle: true,
-      reason: "throttled",
-      n: 3,
-      rank: 1003,
+      headCount: 102,
     });
   });
 });
