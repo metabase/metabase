@@ -52,7 +52,10 @@
       (let [spec #(driver.u/validate-connection-file-paths! :sqlserver (merge {:host "h" :port 1433 :db "db"} %))]
         (testing "a path outside the allowed directories is refused"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
-                                (spec {:trustStore "/etc/secret.pem"}))))
+                                (spec {:trustStore "/etc/secret.pem"})))
+          (testing "under a name mssql-jdbc matches with `equalsIgnoreCase`, such as one with a long s"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                  (spec {:additional-options "encrypt=true;truſtStore=/etc/secret.jks"})))))
         (testing "a path inside one, or none at all, is allowed"
           (is (nil? (spec {:trustStore "/allowed-dir/ok.pem"})))
           (is (nil? (spec {}))))))))
