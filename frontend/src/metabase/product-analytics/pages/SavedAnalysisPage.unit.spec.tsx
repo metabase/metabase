@@ -12,6 +12,7 @@ import {
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupDeleteCardEndpoint,
   setupEntityRevisionsEndpoint,
   setupMostRecentlyViewedDashboard,
   setupRecentViewsAndSelectionsEndpoints,
@@ -581,6 +582,49 @@ describe("SavedAnalysisPage", () => {
     ).toBeInTheDocument();
     await waitFor(() => expect(getCardFetches()).toHaveLength(2));
     expect(screen.queryByText("Discard your changes?")).not.toBeInTheDocument();
+  });
+
+  describe("in the trash", () => {
+    const TRASHED_CARD: Card = {
+      ...CARD,
+      archived: true,
+      can_restore: true,
+      can_delete: true,
+    };
+
+    it("shows no trash banner over an analysis that isn't trashed", async () => {
+      setup();
+
+      expect(
+        await screen.findByRole("button", { name: "by week" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("archive-banner")).not.toBeInTheDocument();
+    });
+
+    it("shows the trash banner over a trashed analysis", async () => {
+      setup({ card: TRASHED_CARD });
+
+      expect(
+        await screen.findByText("This analysis is in the trash."),
+      ).toBeInTheDocument();
+    });
+
+    it("deletes the analysis without asking to discard unsaved changes", async () => {
+      setupDeleteCardEndpoint(CARD.id);
+      const { router } = setup({ card: TRASHED_CARD });
+      await changeGranularity("week", "Day");
+      const banner = await screen.findByTestId("archive-banner");
+
+      await userEvent.click(within(banner).getByText("Delete permanently"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Delete permanently" }),
+      );
+
+      await waitFor(() => expect(router.location.pathname).toBe("/trash"));
+      expect(
+        screen.queryByText("Discard your changes?"),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it("builds the analysis with the saved role columns, not the table's", async () => {

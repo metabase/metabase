@@ -47,6 +47,7 @@ import { AnalysisResult } from "./AnalysisResult";
 import { AnalysisTitle, getNewAnalysisTitle } from "./AnalysisTitle";
 import { AnalysisToolbar } from "./AnalysisToolbar";
 import S from "./AnalysisWorkspace.module.css";
+import { ArchivedAnalysisBanner } from "./ArchivedAnalysisBanner";
 import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 import { DrillModal } from "./DrillModal";
 import { FilterPills } from "./FilterPills";
@@ -269,6 +270,7 @@ export const AnalysisWorkspace = ({
 
   return (
     <Stack flex={1} h="100%" gap={0} bg="background_page-secondary">
+      {saved?.card.archived && <ArchivedAnalysisBanner card={saved.card} />}
       <Stack
         className={S.header}
         gap="md"
@@ -391,7 +393,10 @@ export const AnalysisWorkspace = ({
         />
       )}
       <LeaveRouteConfirmModal
-        isEnabled={saved !== undefined && hasUnsavedChanges}
+        // A trashed analysis can't be saved, so it has no changes to lose.
+        isEnabled={
+          saved !== undefined && !saved.card.archived && hasUnsavedChanges
+        }
         isLocationAllowed={isLocationAllowed}
       />
     </Stack>
