@@ -586,13 +586,22 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec :model/PulseChannel :channel_id [:in %]) channel-ids))
 
-(mu/defn active-pulse-count-for-channel :- ms/IntGreaterThanOrEqualToZero
-  "The number of unarchived Pulses with a PulseChannel that sends to the Channel with `channel-id`."
+(mu/defn dashboard-subscription-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of dashboard subscriptions with a PulseChannel that sends to the Channel with `channel-id`: unarchived
+  Pulses without an alert condition whose Dashboard is not archived."
   [channel-id :- ms/PositiveInt]
-  (or (:count (t2/query-one {:select [[[:count [:distinct :p.id]] :count]]
-                             :from   [[(t2/table-name :model/Pulse) :p]]
-                             :join   [[(t2/table-name :model/PulseChannel) :pc] [:= :pc.pulse_id :p.id]]
-                             :where  [:and [:= :p.archived false] [:= :pc.channel_id channel-id]]}))
+  (or (:count (t2/query-one {:select    [[[:count [:distinct :p.id]] :count]]
+                             :from      [[(t2/table-name :model/Pulse) :p]]
+                             :join      [[(t2/table-name :model/PulseChannel) :pc] [:= :pc.pulse_id :p.id]]
+                             :left-join [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]
+                             ;; the migration to notifications left the Pulses of legacy alerts unarchived
+                             :where     [:and
+                                         [:= :pc.channel_id channel-id]
+                                         [:= :p.alert_condition nil]
+                                         [:= :p.archived false]
+                                         [:or
+                                          [:= :p.dashboard_id nil]
+                                          [:= :d.archived false]]]}))
       0))
 
 (mu/defn positioned-pulses-in-collections :- [:sequential [:map {:closed true}

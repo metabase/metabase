@@ -136,6 +136,21 @@
         (testing "a user who cannot change the channel gets a 403"
           (usage :rasta 403 chn))))))
 
+(deftest channel-usage-info-dashboard-subscriptions-test
+  (mt/with-temp [:model/Channel      {chn :id}          (assoc default-test-channel :name (mt/random-name))
+                 :model/Dashboard    {dashboard :id}    {:name "Bird sightings"}
+                 :model/Dashboard    {trashed :id}      {:name "Old bird sightings" :archived true}
+                 :model/Pulse        {subscription :id} {:name "Daily sightings" :dashboard_id dashboard}
+                 :model/Pulse        {in-trash :id}     {:name "Old daily sightings" :dashboard_id trashed}
+                 :model/Pulse        {legacy-alert :id} {:name "Toucan alert" :alert_condition "rows"}
+                 :model/PulseChannel _                  {:pulse_id subscription :channel_id chn :channel_type "http"}
+                 :model/PulseChannel _                  {:pulse_id in-trash :channel_id chn :channel_type "http"}
+                 :model/PulseChannel _                  {:pulse_id legacy-alert :channel_id chn :channel_type "http"}]
+    (testing (str "counts only the subscriptions of dashboards that are not in the Trash, not the Pulses of alerts "
+                  "that the migration to notifications left in place")
+      (is (= 1 (:dashboard_subscriptions
+                (mt/user-http-request :crowberto :get 200 (format "channel/%d/usage-info" chn))))))))
+
 (deftest ensure-channel-is-namespaced-test
   (testing "POST /api/channel return 400 if channel type is not namespaced"
     (is (=? {:errors {:type "Must be a namespaced channel. E.g: channel/http"}}

@@ -113,7 +113,7 @@
                     [:id ms/PositiveInt]]]
   (api/write-check (channel.db/channel id))
   (assoc (models.notification/channel-usage id)
-         :dashboard_subscriptions (pulse/active-pulse-count-for-channel id)))
+         :dashboard_subscriptions (pulse/dashboard-subscription-count-for-channel id)))
 
 (defn- test-channel-connection!
   "Test if a channel can be connected, throw an exception if it fails."

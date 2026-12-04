@@ -15,7 +15,7 @@
 
 (p/import-vars
  [metabase.pulse.db
-  active-pulse-count-for-channel]
+  dashboard-subscription-count-for-channel]
  [metabase.pulse.models.pulse
   card->ref
   maybe-filter-pulse-recipients
