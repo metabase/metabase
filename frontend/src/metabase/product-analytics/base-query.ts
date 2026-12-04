@@ -1,6 +1,8 @@
 import * as Lib from "metabase-lib";
-import type { DatasetQuery, TableId } from "metabase-types/api";
+import type { DatasetQuery, SegmentId, TableId } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
+
+const STAGE_INDEX = -1;
 
 /** A query on the table with nothing added. Throws when the table isn't in the metadata provider. */
 export const getTableQuery = (
@@ -12,6 +14,18 @@ export const getTableQuery = (
     throw new Error(`No metadata for table ${tableId}`);
   }
   return Lib.queryFromTableOrCardMetadata(metadataProvider, tableMetadata);
+};
+
+/**
+ * The query filtered by its table's segment. `null` when the table's metadata
+ * doesn't have the segment.
+ */
+export const addSegmentFilter = (
+  query: Lib.Query,
+  segmentId: SegmentId,
+): Lib.Query | null => {
+  const segment = Lib.segmentMetadata(query, segmentId);
+  return segment !== null ? Lib.filter(query, STAGE_INDEX, segment) : null;
 };
 
 /**

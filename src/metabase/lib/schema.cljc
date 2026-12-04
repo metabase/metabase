@@ -852,7 +852,7 @@
    [:columns.person :string]
    [:columns.timestamp :string]
    [:habit.active {:optional true} [:maybe [:map
-                                            [:name :string]
+                                            [:name [:maybe :string]]
                                             [:conditions [:sequential {:min 1}
                                                           ::expression/boolean]]]]]
    [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
