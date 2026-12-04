@@ -60,7 +60,7 @@
       \"segment\": [],
       \"message\": [\"User does not have permission to query this card\"],
       \"data\": {\"sample-db.PUBLIC.ORDERS\": [\"All Users\"]},
-      \"reasons\": {\"tables\": [...]},
+      \"reasons\": {\"collection\": {...}, \"tables\": [...]},
       \"suggestions\": {}
     }
     ```
