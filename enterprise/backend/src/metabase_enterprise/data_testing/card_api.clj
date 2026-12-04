@@ -76,7 +76,9 @@
 
   A test of an archived card is refused.
 
-  A test of a card with no query is refused as one whose query cannot be compiled."
+  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the
+  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for
+  every user, admins included: no one has native query access to the audit database."
   [_route-params
    _query-params
    {:keys [card_id] :as body} :- ::create-request]
@@ -124,8 +126,10 @@
   `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
   carries none.
 
-  A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose
-  query cannot be compiled."
+  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every
+  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of
+  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native
+  query access to the audit database."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]

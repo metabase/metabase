@@ -7,6 +7,24 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.66.0
 
+- `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
+  inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that
+  supports `:workspace` and whose workspaces have input schemas must implement it; Postgres, Redshift, ClickHouse and
+  SQL Server do. The `:default` method throws a 400. An implementation must:
+  - revoke, or report in the 412 below, every permission granted to the workspace user that reads a schema of
+    `schemas` (a sequence of schema-name strings, database names on ClickHouse), matching each name as the warehouse
+    resolves it. SQL Server reports CONTROL on the whole database rather than revoke it;
+  - skip, without error, a schema the user holds nothing on or that no longer exists;
+  - leave the workspace's output schema alone;
+  - read the grant catalog afterwards, and throw an `ex-info` with `:status-code 412` that names each permission
+    that survived, such as one another role granted, or that it reports;
+  - say in the message of any refusal whether the revokes that ran before it stay;
+  - run under `metabase.driver.connection/with-admin-connection`, which the caller binds.
+
+  Out of scope, as for `grant-workspace-read-access!`: what the user reads through a role it is a member of, through
+  PUBLIC, through a server-level permission of its login, through an object it owns, or through a view or routine in a
+  schema it keeps, and a permission that lets the user give itself access, such as ALTER on a role.
+
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
   nested field columns. Each JSON value must come back as JSON text. Override it if the driver reads JSON values as
@@ -96,11 +114,53 @@ summary: Changes to the Metabase driver interface, listed by release.
 
   See notes in `metabase.driver/execute-reducible-query`'s docstring on the differences between the two shapes.
 
+- A driver that does not support `:mbql-5-native-query-execution` is now handed only the native query in the legacy
+  MBQL shape, `{:type :native, :native {:query ..., :params ...}}`. A query that was compiled from MBQL no longer has
+  `:type :query` or the legacy MBQL inner query under `:query`. The MBQL 5 stages it was compiled from are under
+  `:qp/original-stages`, the same as in the MBQL 5 shape.
+
 - Various legacy MBQL utility functions that were deprecated in 57 have been removed from `driver-api`:
   `aggregation-at-index`, `assoc-field-options`, `expression-with-name`, `field-options`, `normalize-token`,
   `query->source-table-id`, and `update-field-options`.
 
-- `->legacy-MBQL` has been removed from the `driver-api`. Converting queries to Legacy MBQL is no longer supported.
+- `metabase.driver-api.core/query->max-rows-limit` and `metabase.legacy-mbql.util/query->max-rows-limit`, deprecated
+  in 0.57.0, have been removed. Use `metabase.lib.limit/max-rows-limit` instead, which is the MBQL 5 equivalent.
+
+- `->legacy-MBQL` has been removed from the `driver-api`, and `metabase.lib.core/->legacy-MBQL` and
+  `metabase.lib.convert/->legacy-MBQL` no longer exist. Converting queries to Legacy MBQL is no longer supported.
+
+- `metabase.driver/substitute-native-parameters`, deprecated in 0.62.0, has been removed. Implement
+  `metabase.driver/substitute-native-parameters-in-stage-method` instead.
+
+- `metabase.driver/splice-parameters-into-native-query`, deprecated in 0.51.0, has been removed. To compile a query
+  with its parameters inline, check `metabase.driver/*compile-with-inline-parameters*` in your implementation of
+  `metabase.driver/mbql->native`.
+
+- The `metabase.driver.sql.util.unprepare` namespace and its `unprepare-value` method, deprecated in 0.51.0, have been
+  removed. Implement `metabase.driver.sql.query-processor/inline-value` instead.
+
+- `metabase.driver.sql-jdbc.execute/connection-with-timezone`, deprecated in 0.47.0, has been removed, and Metabase no
+  longer calls implementations of it. Implement `metabase.driver.sql-jdbc.execute/do-with-connection-with-options`
+  instead.
+
+- `metabase.driver.sql/set-role-statement`, deprecated in 0.61.0, has been removed, and Metabase no longer calls
+  implementations of it. Implement `metabase.driver.sql-jdbc/set-role-statement` instead, which also takes the
+  `java.sql.Connection`.
+
+- `metabase.driver.sql-jdbc.sync.interface/alter-columns-sql`, deprecated in 0.54.0, has been removed, along with its
+  re-export in `metabase.driver.sql-jdbc.sync`. Metabase no longer calls implementations of it. Implement
+  `metabase.driver.sql-jdbc.sync/alter-table-columns-sql` instead. The SQL that `alter-columns-sql` generated for
+  `:sql-jdbc` now comes from the `:sql-jdbc` method of `alter-table-columns-sql`.
+
+- The legacy MBQL schemas `mbql.schema.DateTimeValue`, `mbql.schema.Aggregation`, `mbql.schema.OrderBy`,
+  `mbql.schema.Query`, `mbql.schema.field`, `mbql.schema.value`, `mbql.schema.FieldOrExpressionDef`, `MBQLQuery`, and
+  `Join`, deprecated in 0.63.0, have been removed from `metabase.driver-api.core`. They were aliases for schemas in
+  `metabase.legacy-mbql.schema`.
+
+- `metabase.driver-api.core/current-user`, which was deprecated, has been removed.
+
+- `metabase.driver-api.core/->legacy-metadata` and `metabase.query-processor.store/->legacy-metadata`, deprecated in
+  0.48.0, have been removed. Use Lib metadata directly; its keys are `kebab-case`.
 
 - `driver-api/add-alias-info` now only supports MBQL 5 queries.
 

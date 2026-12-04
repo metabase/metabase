@@ -98,10 +98,11 @@
 (deftest number-while-awake-interrupt-test
   (testing "it stops numbering full batches when its thread is interrupted"
     (mt/with-dynamic-fn-redefs [change-log.numbering/number-entries! (constantly @#'change-log.numbering/batch-size)]
-      (let [thread (doto (Thread. ^Runnable (bound-fn []
-                                              (#'change-log.numbering/number-while-awake! (atom Long/MAX_VALUE))))
-                     (.setDaemon true)
-                     (.start))]
+      (let [^Runnable run (bound-fn []
+                            (#'change-log.numbering/number-while-awake! (atom Long/MAX_VALUE)))
+            thread        (doto (Thread. run)
+                            (.setDaemon true)
+                            (.start))]
         (.interrupt thread)
         (.join thread 5000)
         (is (not (.isAlive thread)))))))

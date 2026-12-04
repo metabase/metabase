@@ -123,7 +123,7 @@
           (let [state (reduce classify-field (assoc state :updates []) fields)]
             (when (seq (:updates state))
               (save-field-updates! tables (:updates state)))
-            (recur (:id (last fields)) (dissoc state :updates)))
+            (recur (long (:id (last fields))) (dissoc state :updates)))
           (select-keys state [:fields-classified :fields-failed]))))))
 
 (mu/defn classify-fields!

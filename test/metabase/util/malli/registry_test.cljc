@@ -96,13 +96,13 @@
            (mc/form (mr/resolve-schema [:ref {:description "wow"} ::positive-int]))))))
 
 (mr/def ::positive-int-2
-  [:schema {:description "neat"} [:int {:min 1}]])
+  [:schema {:some-key "neat"} [:int {:min 1}]])
 
 (deftest ^:parallel recursive-ref-and-schema-resolution-test
   (testing "recursive resolution of refs and schemas with properties -- merge higher-level properties"
-    (is (= [:int {:description "wow", :min 1}]
-           (mc/form (mr/resolve-schema [:ref {:description "wow"} ::positive-int-2]))))
-    (is (= [:int {:description "neat", :min 1}]
+    (is (= [:int {:some-key "wow", :min 1}]
+           (mc/form (mr/resolve-schema [:ref {:some-key "wow"} ::positive-int-2]))))
+    (is (= [:int {:some-key "neat", :min 1}]
            (mc/form (mr/resolve-schema ::positive-int-2))))))
 
 (deftest ^:parallel ok-to-unwrap-schemas-without-properties-test
@@ -117,7 +117,7 @@
    [:parent {:optional true} [:ref ::location]]
    [:name :string]
    [:id ::positive-int]
-   [:id-2 [:schema {:description "another ID"} ::positive-int]]])
+   [:id-2 [:schema {:some-key "another ID"} ::positive-int]]])
 
 (deftest ^:parallel deref-circular-refs-test
   (testing "Don't resolve circular refs"
@@ -125,7 +125,7 @@
                       [:parent {:optional true} [:ref ::location]]
                       [:name :string]
                       [:id [:int {:min 1}]]
-                      [:id-2 [:int {:description "another ID", :min 1}]]]
+                      [:id-2 [:int {:some-key "another ID", :min 1}]]]
                      (mc/form (mr/resolve-schema schema)))
       ::location
       [:ref ::location])))

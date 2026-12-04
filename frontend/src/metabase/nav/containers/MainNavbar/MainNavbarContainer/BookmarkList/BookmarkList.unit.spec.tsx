@@ -7,6 +7,7 @@ import { setupDeleteBookmarkEndpoint } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, within } from "__support__/ui";
+import type { Bookmark } from "metabase-types/api";
 import {
   createMockBookmark,
   createMockTokenFeatures,
@@ -205,7 +206,7 @@ describe("BookmarkList", () => {
   });
 
   describe("collection bookmark icons (enterprise)", () => {
-    it.each([
+    it.each<{ name: string; icon: string; overrides: Partial<Bookmark> }>([
       {
         name: "Synced",
         icon: "synced_collection",
@@ -215,6 +216,11 @@ describe("BookmarkList", () => {
         name: "Official",
         icon: "official_collection",
         overrides: { authority_level: "official" },
+      },
+      {
+        name: "Usage analytics",
+        icon: "audit",
+        overrides: { collection_type: "instance-analytics" },
       },
       { name: "Regular", icon: "folder", overrides: {} },
     ])(

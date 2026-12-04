@@ -13,6 +13,7 @@
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as tools.shared]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
@@ -213,31 +214,36 @@
    [:type    :string]
    [:display {:optional true} [:maybe :string]]])
 
-(def ^:private JSONSchemaLeaf
-  "A leaf JSON Schema node: no `:properties` of its own, one further leaf level of `:items` for
-  an array-typed leaf."
-  [:map {:closed true}
-   [:type        {:optional true} [:maybe :string]]
-   [:description {:optional true} [:maybe :string]]
-   [:items       {:optional true} [:map {:closed true}
-                                   [:type        {:optional true} [:maybe :string]]
-                                   [:description {:optional true} [:maybe :string]]]]
-   [:minimum     {:optional true} number?]
-   [:maximum     {:optional true} number?]])
+(mr/def ::json-schema-node
+  "A JSON Schema node, sent verbatim to an LLM provider as the structured-output schema, or one of its children.
 
-(def ^:private JSONSchemaProperties
-  "The `:properties` of a JSON Schema node, keyed by the field names the caller's structured-output schema declares:
-  string keys off the wire, keyword keys when built in Clojure."
-  [:map-of [:or :string :keyword] JSONSchemaLeaf])
-
-(def ^:private JSONSchemaNode
-  "A JSON Schema node, sent verbatim to an LLM provider as the structured-output schema.
-  `:properties` keys are the field names the schema itself declares, not ours to enumerate."
+  Recursive, so a schema can hold arrays of objects and objects nested in objects. Closed to the keywords
+  [[metabase.metabot.ai]] gets from `malli.json-schema/transform` for the usual Malli schemas (maps, sequences,
+  enums, strings with a pattern or format, unions, intersections and constants), so a keyword an adapter would pass on
+  without understanding fails here. `:properties` keys are the field names the schema itself declares: string keys
+  off the wire, keyword keys when built in Clojure."
   [:map {:closed true}
-   [:type                 {:optional true} [:maybe :string]]
-   [:properties           {:optional true} JSONSchemaProperties]
-   [:required             {:optional true} [:vector :string]]
-   [:additionalProperties {:optional true} :boolean]])
+   [:type                 {:optional true} [:maybe [:or :string [:sequential :string]]]]
+   [:description          {:optional true} [:maybe :string]]
+   [:title                {:optional true} [:maybe :string]]
+   [:properties           {:optional true} [:map-of [:or :string :keyword] [:ref ::json-schema-node]]]
+   [:required             {:optional true} [:sequential :string]]
+   [:additionalProperties {:optional true} [:or :boolean [:ref ::json-schema-node]]]
+   [:items                {:optional true} [:ref ::json-schema-node]]
+   [:enum                 {:optional true} [:sequential [:or :string number? :boolean :nil]]]
+   [:minimum              {:optional true} number?]
+   [:maximum              {:optional true} number?]
+   [:minItems             {:optional true} :int]
+   [:maxItems             {:optional true} :int]
+   [:minLength            {:optional true} :int]
+   [:maxLength            {:optional true} :int]
+   [:exclusiveMinimum     {:optional true} number?]
+   [:exclusiveMaximum     {:optional true} number?]
+   [:pattern              {:optional true} :string]
+   [:format               {:optional true} :string]
+   [:const                {:optional true} [:or :string number? :boolean :nil]]
+   [:anyOf                {:optional true} [:sequential [:ref ::json-schema-node]]]
+   [:allOf                {:optional true} [:sequential [:ref ::json-schema-node]]]])
 
 (def LLMRequestOpts
   "Canonical schema for the opts map passed to every LLM provider adapter.
@@ -268,7 +274,9 @@
                         supports it (Anthropic Opus fast mode); adapters without one
                         ignore it
     :prompt-cache-key - prompt-cache affinity hint (the conversation id); adapters whose
-                        provider caches opt-in per key forward it (Mistral), others ignore it"
+                        provider caches opt-in per key forward it (Mistral), others ignore it
+    :deadline-nanos   - `System/nanoTime` by which the call must finish; the request's
+                        timeouts are clamped to the time left (see [[clamp-to-deadline]])"
   [:map {:closed true}
    [:model            {:optional true} :string]
    [:system           {:optional true} [:maybe :string]]
@@ -277,13 +285,14 @@
    [:tool_choice      {:optional true} [:maybe [:enum "auto" "required" "none"]]]
    [:temperature      {:optional true} [:maybe number?]]
    [:max-tokens       {:optional true} [:maybe :int]]
-   [:schema           {:optional true} [:maybe JSONSchemaNode]]
+   [:schema           {:optional true} [:maybe ::json-schema-node]]
    [:credentials      {:optional true} [:maybe LLMCredentials]]
    [:ai-proxy?        {:optional true} [:maybe :boolean]]
    [:reasoning?       {:optional true} [:maybe :boolean]]
    [:reasoning-config {:optional true} [:maybe ReasoningConfig]]
    [:fast?            {:optional true} [:maybe :boolean]]
-   [:prompt-cache-key {:optional true} [:maybe :string]]])
+   [:prompt-cache-key {:optional true} [:maybe :string]]
+   [:deadline-nanos   {:optional true} [:maybe :int]]])
 
 (def chat-max-output-tokens
   "The output-token cap for Metabot chat, sent when the caller passes no `:max-tokens` — only the agent loop does.
@@ -719,11 +728,18 @@
 (defn format-error-frames
   "SSE frames that close a stream which failed mid-flight: the `error` event, a
   `finish` (finishReason \"error\"), and the `[DONE]` terminator — so the client
-  consumes a well-formed end instead of a truncated close."
-  [error-part]
-  (str (format-error-line error-part) "\n"
-       (format-sse-event {:type "finish" :finishReason "error"}) "\n"
-       done-sse-line "\n"))
+  consumes a well-formed end instead of a truncated close.
+
+  `elapsed-ms`, when given, is how long the server worked on the turn; the `finish` carries it as
+  `messageMetadata.elapsedMs`, as the `finish` of [[parts->aisdk-sse-xf]] does."
+  ([error-part]
+   (format-error-frames error-part nil))
+  ([error-part elapsed-ms]
+   (str (format-error-line error-part) "\n"
+        (format-sse-event (cond-> {:type "finish" :finishReason "error"}
+                            elapsed-ms (assoc :messageMetadata {:elapsedMs elapsed-ms})))
+        "\n"
+        done-sse-line "\n")))
 
 (defn- ->message-metadata
   "Translate accumulated per-model usage into the `finish` event's message
@@ -841,6 +857,9 @@
                              sees the same id we persist as `metabot_message.external_id`.
     :message-metadata      - When set, emitted as the `start` event's `messageMetadata`.
     :context-window-tokens - When set, echoed as `finish.messageMetadata.contextWindowTokens`.
+    :elapsed-ms            - When set, a function of no arguments that returns how long the server worked on
+                             the turn, in milliseconds. Called once, at completion; its value is emitted as
+                             `finish.messageMetadata.elapsedMs`.
 
   Input types and their SSE events:
     :start (1st)      -> start + start-step
@@ -856,7 +875,7 @@
     :finish           -> (recorded — the completion arity emits the finish)
     completion        -> [text-end]? finish-step + finish + [DONE]"
   ([] (parts->aisdk-sse-xf nil))
-  ([{:keys [message-id message-metadata context-window-tokens]}]
+  ([{:keys [message-id message-metadata context-window-tokens elapsed-ms]}]
    (fn [rf]
      (let [error?            (volatile! false)
            finish-error-code (volatile! nil)
@@ -903,7 +922,8 @@
          ([result]
           (let [metadata (merge (->message-metadata @usage-by-model @last-call context-window-tokens)
                                 (when @finish-error-code {:errorCode @finish-error-code})
-                                (when @provider-failure {:providerFailure @provider-failure}))
+                                (when @provider-failure {:providerFailure @provider-failure})
+                                (when-let [ms (when elapsed-ms (elapsed-ms))] {:elapsedMs ms}))
                 finish   (cond-> {:type         "finish"
                                   :finishReason (completion-finish-reason @finish-reason @error? @loop-finish-reason)}
                            (seq metadata) (assoc :messageMetadata metadata))]
@@ -1164,7 +1184,8 @@
                               (when (ait/capture-active?)
                                 (ait/record! {:ai/tool-args arguments}))
                               (try
-                                ((:fn tool) arguments)
+                                (binding [tools.shared/*tool-call-id* tool-call-id]
+                                  ((:fn tool) arguments))
                                 (catch Throwable e
                                   ;; `invoke` does not throw. If something gets past it, pairing the
                                   ;; call with a result still matters more than the diagnosis, so
@@ -1533,6 +1554,26 @@
       (or auth
           (throw (missing-api-key-ex llm-type))))))
 
+(defn deadline-remaining-ms
+  "The milliseconds left before `deadline-nanos`, a `System/nanoTime` value, at least 0, or nil when it is nil."
+  [deadline-nanos]
+  (when deadline-nanos
+    (max 0 (quot (- (long deadline-nanos) (System/nanoTime)) 1000000))))
+
+(defn clamp-to-deadline
+  "`request-options`, the [[request]] opts of one request, with its connection and socket timeouts no longer than the
+  time left before `deadline-nanos`. Unchanged when `deadline-nanos` is nil. Throws once the deadline has passed, so
+  no request is sent after it."
+  [request-options deadline-nanos]
+  (if-let [left (deadline-remaining-ms deadline-nanos)]
+    (do
+      (when-not (pos? (long left))
+        (throw (ex-info "The deadline of this LLM call has passed" {:error-code :deadline-passed})))
+      (assoc request-options
+             :connection-timeout (min (long (or (:connection-timeout request-options) (llm/llm-connection-timeout-ms))) left)
+             :socket-timeout     (min (long (or (:socket-timeout request-options) (llm/llm-request-timeout-ms))) left)))
+    request-options))
+
 (defn request
   "Perform an LLM HTTP request with the given auth (a map of `:url` and `:headers`).
   Forces a connection + socket timeout on every request so a hung upstream can
@@ -1541,16 +1582,20 @@
   [[metabase.llm.settings/llm-request-timeout-ms]] settings (read
   at call time). Callers can
   override either timeout per request by passing `:connection-timeout` /
-  `:socket-timeout` in `req`.
+  `:socket-timeout` in `req`. With `:deadline-nanos` in `req`, both are clamped to
+  the time left, and once the deadline has passed nothing is sent (see [[clamp-to-deadline]]).
 
   The connection resolves DNS through a resolver that enforces
   [[metabase.llm.settings/llm-allowed-networks]] on the addresses it actually
   opens; see [[metabase.llm.settings/llm-request-opts]]. Auth returned by
   [[resolve-auth]] may supply `:network-policy-floor` for a
   deployment-controlled service."
-  [{:keys [url headers network-policy-floor]} req]
+  [{:keys [url headers network-policy-floor]} {:keys [deadline-nanos] :as req}]
   (llm/assert-llm-host-allowed! url)
-  (let [policy-opts (llm/llm-request-opts network-policy-floor url)]
+  (let [policy-opts (llm/llm-request-opts network-policy-floor url)
+        ;; here and not earlier, since resolving the auth can take a network round trip of its own
+        req         (cond-> (dissoc req :deadline-nanos)
+                      deadline-nanos (clamp-to-deadline deadline-nanos))]
     (try
       (http/request (-> {:connection-timeout (llm/llm-connection-timeout-ms)
                          :socket-timeout     (llm/llm-request-timeout-ms)}

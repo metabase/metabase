@@ -644,17 +644,20 @@
         ;; embedded Metabot, whatever profile the request names. The tool checks again, for someone who joins mid-turn.
         offered      (profiles/profile->tools profile capabilities)
         base-tools   (cond-> offered
-                       (and (contains? offered "run_query")
+                       (and (some #(contains? offered %) ["run_query" "run_dashboard_card"])
                             (or (not (and conversation-id api/*current-user-id*))
                                 (= (:entity_id metabot) metabot.config/embedded-metabot-id)
                                 (metabot.db/conversation-open-to-others? conversation-id api/*current-user-id*)))
-                       (dissoc "run_query"))
+                       (dissoc "run_query" "run_dashboard_card"))
         seeded       (-> (or state {})
                          (seed-state context)
                          (seed-chart-configs context)
                          (seed-charts context))
         memory       (-> (memory/initialize messages seeded context)
                          (assoc :conversation-id conversation-id
+                                ;; The pk of the assistant MetabotMessage of this turn; a query that a tool runs
+                                ;; is recorded with it.
+                                :message-id (:message-id tracking-opts)
                                 :tool-names (set (keys base-tools))
                                 :request-canceled-chan request-canceled-chan)
                          (memory/add-client-ids (client-content-ids context))
@@ -725,10 +728,12 @@
 
   A `message` goes to the user as assistant text before the final state, and the status is `:reduced` instead when the
   consumer has stopped. Tool results are not rendered in the conversation, so a turn that ends on a terminal error or
-  at the step limit would otherwise show no reply."
+  at the step limit would otherwise show no reply. The text part has `:origin :agent-loop`, so that history replays it
+  after the results of the last step (see [[metabase.metabot.persistence/history]])."
   [{:keys [agent rf iteration] :as loop-state} result reason message]
   (let [result (cond-> result
-                 (and message (not (reduced? result))) (rf {:type :text, :id (str (random-uuid)), :text message}))]
+                 (and message (not (reduced? result)))
+                 (rf {:type :text, :id (str (random-uuid)), :text message, :origin :agent-loop}))]
     (if (reduced? result)
       (assoc loop-state :status :reduced :finish-reason :reduced :result @result)
       (do (if (= reason :length)

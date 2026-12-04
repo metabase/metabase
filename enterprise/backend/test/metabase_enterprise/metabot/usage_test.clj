@@ -265,9 +265,10 @@
                                                                                  :completionTokens 30}}]))]
           (try
             (is (= "Orders by month"
-                   (#'conversation-title/generate! conversation-id "internal" "Show orders by month")))
-            (is (= ["conversation_title"]
-                   (t2/select-fn-vec :source :model/AiUsageLog :conversation_id conversation-id)))
+                   (#'conversation-title/generate! conversation-id {:audience :internal, :profile-id :internal}
+                                                   "Show orders by month")))
+            (is (= [{:source "conversation_title", :profile_id "internal"}]
+                   (t2/select [:model/AiUsageLog :source :profile_id] :conversation_id conversation-id)))
             (finally
               (t2/delete! :model/AiUsageLog :conversation_id conversation-id))))))))
 
