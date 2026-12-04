@@ -115,4 +115,37 @@
    :dialect    "tsql"
    :sql        ";"
    :table-name "\"t_out\""
-   :error      "ParseError: No expression was parsed from ';'"}]}
+   :error      "ParseError: No expression was parsed from ';'"}
+
+  ;; SQL Server ends a comment at the `*/` that matches its `/*`, counting the comments inside it; sqlglot ends it
+  ;; at the first `*/`. A query that holds a comment inside another comment is refused, since the query that
+  ;; sqlglot reads is not the one SQL Server runs. So is a carriage return with no line feed after it.
+  {:name       "a comment inside another comment that hides a second statement after a semicolon fails"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a; /*/* x */ -- */ DROP TABLE a"
+   :table-name "\"t_out\""
+   :error      "ValueError: The query holds a comment inside another comment, which the database and Metabase's SQL parser read differently"}
+
+  {:name       "a comment whose two closers sit together, hiding a second statement after a semicolon, fails"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a; /* o /* i */*/ DROP TABLE a -- */ */"
+   :table-name "\"t_out\""
+   :error      "ValueError: The query holds a comment inside another comment, which the database and Metabase's SQL parser read differently"}
+
+  {:name       "a comment inside another comment with no semicolon fails"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a /*/* x */ WHERE 1 = 0 -- */"
+   :table-name "\"t_out\""
+   :error      "ValueError: The query holds a comment inside another comment, which the database and Metabase's SQL parser read differently"}
+
+  {:name       "a carriage return with no line feed after it fails"
+   :dialect    "tsql"
+   :sql        "SELECT id FROM a -- note\rWHERE 1 = 0"
+   :table-name "\"t_out\""
+   :error      "ValueError: The query holds a carriage return with no line feed after it, which the database and Metabase's SQL parser read differently"}
+
+  {:name       "comment markers inside a string literal are not a comment"
+   :dialect    "tsql"
+   :sql        "SELECT '/* /* */' AS s FROM a"
+   :table-name "\"t_out\""
+   :expected   "INSERT INTO [t_out] SELECT '/* /* */' AS s FROM a"}]}
