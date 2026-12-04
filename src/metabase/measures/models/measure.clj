@@ -31,6 +31,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.tools.hydrate :as t2.hydrate]))
@@ -231,6 +233,14 @@
   [ids :- [:sequential ::lib.schema.id/measure]]
   (app-db/delete-batched! :model/Measure ids
                           {:before-delete delete-tests-and-publish!}))
+
+(defmethod table/delete-for-tables! :model/Measure
+  [_model tables]
+  (delete-measures! (measures.db/measure-ids-of-tables (mapv :id tables))))
+
+(defmethod database/delete-for-databases! :model/Measure
+  [_model databases]
+  (delete-measures! (measures.db/measure-ids-of-databases (mapv :id databases))))
 
 (def ^:private revision-columns
   "The columns of a Measure that its Revisions track and a revert restores."

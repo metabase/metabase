@@ -1698,7 +1698,9 @@
            revisions
            search
            serialization
-           util}
+           util
+           warehouses
+           warehouses.schema}
    :model-exports #{:model/Measure}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
 
@@ -2879,6 +2881,8 @@
            segments.schema
            serialization
            util
+           warehouses
+           warehouses.schema
            xrays}
    :model-exports #{:model/Segment}
    :model-imports #{:model/Collection :model/Table :model/TableUserSettings}}
@@ -3735,6 +3739,8 @@
                     :model/CacheConfig
                     :model/Card
                     :model/Field
+                    :model/Measure
+                    :model/Segment
                     :model/Table
                     :model/Transform
                     :model/WorkspaceDatabase}}

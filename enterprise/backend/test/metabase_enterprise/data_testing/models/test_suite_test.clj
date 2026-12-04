@@ -10,7 +10,9 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -20,6 +22,8 @@
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime ZoneOffset)))
@@ -85,6 +89,60 @@
     (testing "deleting a measure removes the members of its tests"
       (measure/delete-measures! [measure-id])
       (is (= #{} (members suite-2))))))
+
+(deftest deleting-a-table-removes-the-members-of-its-measure-and-segment-tests-test
+  (mt/with-temp [:model/Table       {deleted-table :id}          {:db_id (mt/id) :name "DELETED" :active true}
+                 :model/Table       {kept-table :id}             {:db_id (mt/id) :name "KEPT" :active true}
+                 :model/Measure     {deleted-measure :id}        (data-testing.test-util/measure-on deleted-table "On the deleted table")
+                 :model/Measure     {control-measure :id}        (data-testing.test-util/measure-on kept-table "Deleted itself")
+                 :model/Measure     {kept-measure :id}           (data-testing.test-util/measure-on kept-table "Kept")
+                 :model/Segment     {deleted-segment :id}        (data-testing.test-util/segment-on deleted-table "On the deleted table")
+                 :model/Segment     {kept-segment :id}           (data-testing.test-util/segment-on kept-table "Kept")
+                 :model/MeasureTest {deleted-eid :entity_id}     {:measure_id deleted-measure}
+                 :model/MeasureTest {control-eid :entity_id}     {:measure_id control-measure}
+                 :model/MeasureTest {kept-eid :entity_id}        {:measure_id kept-measure}
+                 :model/SegmentTest {deleted-seg-eid :entity_id} {:segment_id deleted-segment}
+                 :model/SegmentTest {kept-seg-eid :entity_id}    {:segment_id kept-segment}
+                 :model/TestSuite   {suite-id :id}               {}]
+    (data-testing.test-util/add-members! suite-id [[:measure deleted-eid] [:measure control-eid] [:measure kept-eid]
+                                                   [:segment deleted-seg-eid] [:segment kept-seg-eid]])
+    (testing "control: deleting a measure removes the members of its tests"
+      (measure/delete-measures! [control-measure])
+      (is (= #{[:measure deleted-eid] [:measure kept-eid] [:segment deleted-seg-eid] [:segment kept-seg-eid]}
+             (members suite-id))))
+    (testing "deleting a table removes the members of the tests of its measures and segments, and nothing else"
+      (table/delete-tables! [deleted-table])
+      (testing "premise: the tests of the table's measure and segment are gone"
+        (is (not (t2/exists? :model/MeasureTest :entity_id deleted-eid)))
+        (is (not (t2/exists? :model/SegmentTest :entity_id deleted-seg-eid))))
+      (is (= #{[:measure kept-eid] [:segment kept-seg-eid]} (members suite-id))))))
+
+(deftest deleting-a-database-removes-the-members-of-its-measure-and-segment-tests-test
+  (mt/with-temp [:model/Database    {db-id :id}                  {:engine :h2 :details {:db "mem:suite-member-delete-db"}}
+                 :model/Table       {table-id :id}               {:db_id db-id :name "DELETED" :schema "PUBLIC" :active true}
+                 :model/Table       {kept-table :id}             {:db_id (mt/id) :name "KEPT" :active true}
+                 :model/Measure     {deleted-measure :id}        {:name       "On the deleted database"
+                                                                  :table_id   table-id
+                                                                  :definition (let [mp (lib-be/application-database-metadata-provider db-id)]
+                                                                                (lib/aggregate (lib/query mp (lib.metadata/table mp table-id))
+                                                                                               (lib/count)))}
+                 :model/Segment     {deleted-segment :id}        {:name       "On the deleted database"
+                                                                  :table_id   table-id
+                                                                  :definition (let [mp (lib-be/application-database-metadata-provider db-id)]
+                                                                                (lib/filter (lib/query mp (lib.metadata/table mp table-id))
+                                                                                            (lib/= 1 1)))}
+                 :model/Measure     {kept-measure :id}           (data-testing.test-util/measure-on kept-table "Kept")
+                 :model/MeasureTest {deleted-eid :entity_id}     {:measure_id deleted-measure}
+                 :model/MeasureTest {kept-eid :entity_id}        {:measure_id kept-measure}
+                 :model/SegmentTest {deleted-seg-eid :entity_id} {:segment_id deleted-segment}
+                 :model/TestSuite   {suite-id :id}               {}]
+    (data-testing.test-util/add-members! suite-id [[:measure deleted-eid] [:measure kept-eid] [:segment deleted-seg-eid]])
+    (testing "deleting a database removes the members of the tests of its measures and segments, and nothing else"
+      (database/delete-databases! [db-id])
+      (testing "premise: the tests of the database's measure and segment are gone"
+        (is (not (t2/exists? :model/MeasureTest :entity_id deleted-eid)))
+        (is (not (t2/exists? :model/SegmentTest :entity_id deleted-seg-eid))))
+      (is (= #{[:measure kept-eid]} (members suite-id))))))
 
 (deftest test-suite-audit-events-test
   (mt/with-premium-features #{:audit-app}

@@ -32,6 +32,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [metabase.xrays.spec :as xrays]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
@@ -218,6 +220,14 @@
   [ids :- [:sequential ::lib.schema.id/segment]]
   (app-db/delete-batched! :model/Segment ids
                           {:before-delete delete-tests-and-publish!}))
+
+(defmethod table/delete-for-tables! :model/Segment
+  [_model tables]
+  (delete-segments! (segments.db/segment-ids-of-tables (mapv :id tables))))
+
+(defmethod database/delete-for-databases! :model/Segment
+  [_model databases]
+  (delete-segments! (segments.db/segment-ids-of-databases (mapv :id databases))))
 
 (def ^:private revision-columns
   "The columns of a Segment that its Revisions track and a revert restores."
