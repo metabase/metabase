@@ -14,24 +14,34 @@
   "Every `:error-type` a test run can throw, and the HTTP status it carries.
 
   400 — the test is wrong, and its author can fix it.
+  403 — the current user may not create or run this test, or change its subject, inputs, expectations or `now`.
   422 — the test is fine; the subject or its database prevents a run here.
   501 — the test asks for something not built yet."
   {;; 400 — authoring
    ::unknown-column             400  ; An expectation names a column the output does not have.
    ::ambiguous-column           400  ; An expectation names a column that matches several, case aside.
-   ::missing-inputs             400  ; The query under test reads a table with no declared input.
-   ::unused-inputs              400  ; An input is declared for a table the query under test never reads.
+   ::missing-inputs             400  ; The query under test reads or modifies a table with no declared input.
+   ::unused-inputs              400  ; An input is declared for a table the query under test neither reads nor modifies.
    ::duplicate-input-table      400  ; Two inputs stand in for the same table.
-   ::unparseable-source         400  ; The SQL of the query under test could not be parsed to find what it reads.
+   ::unparseable-source         400  ; The SQL of the query under test, of an input or of an expectation could not be parsed.
+   ::ambiguous-comment          400  ; The SQL of the query under test or of an expectation holds a comment form that the parser and some database read differently.
+   ::unreadable-statement       400  ; The SQL of the query under test, of an input or of an expectation holds a statement that the parser keeps as text, so the test cannot find the tables it names.
+   ::ambiguous-catalog          400  ; The SQL of the query under test or of an expectation names one table under two catalogs.
    ::unremapped-reference       400  ; A real table survived the rewrite into the test's SQL.
+   ::unreplaceable-reference    400  ; A table reference could not be replaced in the text of the test's SQL.
    ::no-expectations            400  ; The test checks nothing.
    ::unknown-placeholder        400  ; Expectation SQL writes a `{{...}}` that is not the output token.
    ::missing-input-columns      400  ; A rows input lacks a column the query under test reads.
    ::colliding-columns          400  ; An expectation compares one output column twice, or one the comparison names itself.
+   ::no-output                  400  ; An expectation compares the output of a subject that writes and has none.
+   ::parameters-not-taken       400  ; A test sets parameter values for a subject type that takes none.
+
+   ;; 403 — the current user
+   ::impersonated-user          403  ; The user's connection to the subject's database is impersonated.
 
    ;; 422 — the subject or its environment
    ::unsupported-transform      422  ; Not a query transform (Python, say).
-   ::unsupported-driver         422  ; The database does not support testing.
+   ::unsupported-driver         422  ; The database does not support testing, or is H2, which data tests do not support yet.
    ::uncompilable-subject       422  ; The subject's query does not compile to SQL.
    ::archived-subject           422  ; The subject is archived.
    ::query-failed               422  ; The query under test would not run.

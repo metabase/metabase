@@ -673,6 +673,17 @@
                                             :expected-status-code 400)
                  :errors vals first))))))
 
+(deftest dimension-human-readable-field-missing-test
+  (testing "POST /api/field/:id/dimension rejects human_readable_field_id of a Field that does not exist"
+    (mt/with-temp [:model/Database db1    {:name "db1" :engine :h2}
+                   :model/Table    table1 {:schema "PUBLIC" :name "t1" :db_id (:id db1)}
+                   :model/Field    field1 {:name "Field 1" :table_id (:id table1) :base_type :type/Integer}]
+      (is (= "Invalid target field"
+             (-> (create-dimension-via-API! (:id field1)
+                                            {:name "test dim" :type "external" :human_readable_field_id Integer/MAX_VALUE}
+                                            :expected-status-code 400)
+                 :errors vals first))))))
+
 (deftest dimension-human-readable-field-same-database-test
   (testing "POST /api/field/:id/dimension accepts human_readable_field_id from the same database"
     (mt/with-temp [:model/Database db1    {:name "db1" :engine :h2}
@@ -1082,6 +1093,28 @@
         (is (= {:status "success"}
                (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" fid))))
         (is (not (t2/exists? :model/FieldValues :id fv)))))))
+
+(deftest update-unrelated-property-keeps-custom-mapping-test
+  (testing "PUT /api/field/:id keeps the internal dimension and human-readable values of a field"
+    (mt/with-temp
+      [:model/Database    db    {:name "field-db" :engine :h2}
+       :model/Table       table {:schema "PUBLIC" :name "reviews" :db_id (:id db)}
+       :model/Field       field {:name "RATING" :display_name "Rating" :table_id (:id table)
+                                 :base_type :type/Integer :semantic_type :type/Score}
+       :model/FieldValues _fv   {:field_id (:id field) :values [1 2] :human_readable_values ["Bad" "Good"]}
+       :model/Dimension   _dim  {:field_id (:id field) :name "Rating" :type :internal}]
+      (let [update-field! #(mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) %)]
+        (testing "description update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:description "The rating a user left"}))))
+        (testing "display name update response"
+          (is (=? {:dimensions [{:type "internal"}]}
+                  (update-field! {:display_name "Stars"}))))
+        (testing "persisted after the updates"
+          (is (=? {:type :internal}
+                  (dimension-for-field (:id field))))
+          (is (= ["Bad" "Good"]
+                 (t2/select-one-fn :human_readable_values :model/FieldValues :field_id (:id field)))))))))
 
 (deftest update-field-in-worktree-test
   (when config/ee-available?

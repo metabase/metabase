@@ -557,7 +557,7 @@
   "Calls `thunk` once in each remote sync worktree, the default one first, in every worktree even when it throws in
   one, rethrowing the first `Throwable` after."
   [thunk]
-  (when-let [e (->> (into [mdb/default-worktree-id] (map :id) (remote-sync/non-default-worktrees))
+  (when-let [e (->> (mapv :id (remote-sync/worktrees))
                     (mapv (fn [worktree-id]
                             (try
                               (mdb/with-worktree-scope worktree-id

@@ -4,6 +4,7 @@
    [clojure.data :as data]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.native-query-snippets.db :as native-query-snippets.db]
    [metabase.native-query-snippets.models.native-query-snippet :as native-query-snippet]
@@ -78,6 +79,7 @@
                  :name          name
                  :collection_id collection_id}]
     (api/create-check :model/NativeQuerySnippet snippet)
+    (collection/content-parent collection_id)
     (first (native-query-snippet/create-snippets! [snippet]))))
 
 (defn- check-perms-and-update-snippet!
@@ -91,6 +93,8 @@
         [changes]   (data/diff body-fields snippet)]
     (when (seq changes)
       (api/update-check snippet changes)
+      (when (contains? changes :collection_id)
+        (collection/content-parent (:collection_id changes)))
       (when-let [new-name (:name changes)]
         (check-snippet-name-is-unique new-name))
       (native-query-snippet/update-snippets! [(assoc changes :id id)] nil))

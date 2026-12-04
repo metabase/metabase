@@ -101,8 +101,10 @@
 (defn- reject-active-modification!
   "Throw a 409 if any row in `existing-active` (everything other than `:unprovisioned`)
   is missing from the incoming `:databases` list or would have its `:input_schemas` changed.
-  Only `:unprovisioned` rows are freely mutable; `:provisioning`, `:provisioned`,
-  `:deprovisioning`, `:teardown_failed` and `:never_started` rows must be preserved verbatim."
+  Through [[update-workspace!]], only `:unprovisioned` rows are freely mutable; `:provisioning`,
+  `:provisioned`, `:deprovisioning`, `:teardown_failed` and `:never_started` rows must be preserved
+  verbatim. A `:provisioned` row's `:input_schemas` change only through
+  [[metabase-enterprise.workspaces.core/change-workspace-schemas!]], which changes the grants with them."
   [existing-active incoming-by-db-id]
   (doseq [{:keys [database_id input_schemas]} existing-active]
     (let [incoming (get incoming-by-db-id database_id)]

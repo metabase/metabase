@@ -702,11 +702,13 @@
 
 (defn- set-member-flag!
   "Apply the flag `changes` to the Users with `user-ids` over `stored`, a map from id to User, publishing the update event
-  with `opts`, and return `stored` with the rows after the update."
+  with `opts`, and return `stored` with the rows after the update; a demoted User works in the default worktree again."
   [stored [user-ids changes] opts]
   (let [updates (into [] (comp (filter stored) (map #(assoc changes :id %))) user-ids)
         event   (events/update-event stored updates (assoc opts :objects (users-after stored updates)))]
     (users.db/update-users! updates)
+    (when (and (seq updates) (false? (:is_superuser changes)))
+      (remote-sync/delete-checkouts! (mapv :id updates)))
     (events/publish-event! :event/user-update event)
     (into stored (map (juxt (comp :id :object) :object)) (:changes event))))
 

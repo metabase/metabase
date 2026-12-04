@@ -280,13 +280,15 @@
               (finally
                 (t2/delete! :model/TransformTest :id old-test-id)))))))))
 
+;; The deftests that run a test run on Postgres only: data tests refuse H2.
+
 (defn- people-query
-  "A native query reading `ID` and `NAME` from the people table of the H2 test data."
+  "A native query reading `id` and `name` from the people table of the Postgres test data."
   []
-  (lib/native-query (mt/metadata-provider) "SELECT ID, NAME FROM PUBLIC.PEOPLE"))
+  (lib/native-query (mt/metadata-provider) "SELECT id, name FROM public.people"))
 
 (def ^:private people-input
-  {:table {:schema "PUBLIC" :name "PEOPLE"} :format :sql :sql "SELECT 1 AS ID, 'abc' AS NAME"})
+  {:table {:schema "public" :name "people"} :format :sql :sql "SELECT 1 AS id, 'abc' AS name"})
 
 (def ^:private created-before-its-runs
   "A `created_at` before the runs of a deftest's test: the default is the JVM's clock, and a run's start time the app
@@ -300,11 +302,11 @@
     (mt/user-http-request :crowberto :get 200 (str "ee/data-test-run/" run-id))))
 
 (deftest run-stores-what-its-caller-received-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Transform {transform-id :id}
                      {:source {:type :query :query (people-query)}
-                      :target {:type "table" :schema "PUBLIC" :name "PEOPLE_SUMMARY" :database (mt/id)}}]
+                      :target {:type "table" :schema "public" :name "people_summary" :database (mt/id)}}]
         (let [run (fn [expected-status transform-test f]
                     (mt/with-temp [:model/TransformTest {test-id :id} (assoc transform-test
                                                                              :transform_id transform-id
@@ -314,34 +316,34 @@
           (testing "a passed run stores its result"
             (run 200
                  {:inputs       [people-input]
-                  :expectations [{:type :empty :name "one id" :sql "SELECT * FROM PUBLIC.PEOPLE_SUMMARY WHERE ID <> 1"}]}
+                  :expectations [{:type :empty :name "one id" :sql "SELECT * FROM public.people_summary WHERE id <> 1"}]}
                  (fn [response run]
                    (is (= "passed" (:status response) (:status run)))
                    (is (= response (:result run))))))
           (testing "a failed run stores each expectation's result with its rows"
             (run 200
                  {:inputs       [people-input]
-                  :expectations [{:type :empty :name "no abc" :sql "SELECT * FROM PUBLIC.PEOPLE_SUMMARY WHERE NAME = 'abc'"}
+                  :expectations [{:type :empty :name "no abc" :sql "SELECT * FROM public.people_summary WHERE name = 'abc'"}
                                  {:type    :equals
                                   :name    "rows"
                                   :format  :rows
-                                  :columns [{:name "ID" :cast_type "INTEGER"} {:name "NAME" :cast_type "VARCHAR"}]
-                                  :rows    [{"ID" 2 "NAME" "def"}]}
-                                 {:type :empty :name "broken" :sql "SELECT NO_SUCH_COLUMN FROM PUBLIC.PEOPLE_SUMMARY"}]}
+                                  :columns [{:name "id" :cast_type "INTEGER"} {:name "name" :cast_type "VARCHAR"}]
+                                  :rows    [{"id" 2 "name" "def"}]}
+                                 {:type :empty :name "broken" :sql "SELECT no_such_column FROM public.people_summary"}]}
                  (fn [response run]
                    (is (= "failed" (:status response) (:status run)))
-                   (is (=? [{:name "no abc" :status "failed" :sample [{:ID 1 :NAME "abc"}]}
+                   (is (=? [{:name "no abc" :status "failed" :sample [{:id 1 :name "abc"}]}
                             {:name         "rows"
                              :status       "failed"
-                             :extra-rows   [{:ID 1 :NAME "abc"}]
-                             :missing-rows [{:ID 2 :NAME "def"}]}
+                             :extra-rows   [{:id 1 :name "abc"}]
+                             :missing-rows [{:id 2 :name "def"}]}
                             {:name "broken" :status "error" :error {:message string?}}]
                            (:expectations (:result run))))
                    (is (= response (:result run))))))
           (testing "a run that is refused after it starts stores the message and error code of the refusal"
             (run 422
-                 {:inputs       [(assoc people-input :sql "SELECT * FROM NO_SUCH_TABLE")]
-                  :expectations [{:type :empty :name "never reached" :sql "SELECT * FROM PUBLIC.PEOPLE_SUMMARY"}]}
+                 {:inputs       [(assoc people-input :sql "SELECT * FROM no_such_table")]
+                  :expectations [{:type :empty :name "never reached" :sql "SELECT * FROM public.people_summary"}]}
                  (fn [response run]
                    (is (= "error" (:status run)))
                    (is (= "transform-test.setup-failed" (:error-code response)))
@@ -351,12 +353,12 @@
                                         (fn [& _] (throw (RuntimeException. "Connection reset")))]
               (run 500
                    {:inputs       [people-input]
-                    :expectations [{:type :empty :name "never reached" :sql "SELECT * FROM PUBLIC.PEOPLE_SUMMARY"}]}
+                    :expectations [{:type :empty :name "never reached" :sql "SELECT * FROM public.people_summary"}]}
                    (fn [_response run]
                      (is (=? {:status "error" :result nil} run)))))))))))
 
 (deftest card-test-run-stores-what-its-caller-received-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Card     {card-id :id}  {:dataset_query (people-query)}
                      :model/CardTest {failed-id :id} {:card_id      card-id
@@ -364,10 +366,10 @@
                                                       :inputs       [people-input]
                                                       :expectations [{:type :empty
                                                                       :name "no abc"
-                                                                      :sql  "SELECT * FROM {{output}} WHERE NAME = 'abc'"}]}
+                                                                      :sql  "SELECT * FROM {{output}} WHERE name = 'abc'"}]}
                      :model/CardTest {error-id :id}  {:card_id      card-id
                                                       :created_at   created-before-its-runs
-                                                      :inputs       [(assoc people-input :sql "SELECT * FROM NO_SUCH_TABLE")]
+                                                      :inputs       [(assoc people-input :sql "SELECT * FROM no_such_table")]
                                                       :expectations [{:type :empty
                                                                       :name "never reached"
                                                                       :sql  "SELECT * FROM {{output}}"}]}]
@@ -382,7 +384,7 @@
                     (newest-run :card error-id)))))))))
 
 (deftest segment-test-run-stores-what-its-caller-received-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (mt/with-premium-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {passed-id :id}  {:segment_id   segment-id
@@ -391,9 +393,9 @@
                                                           :expectations data-testing.test-util/google-segment-expectations}
                      :model/SegmentTest {error-id :id}   {:segment_id   segment-id
                                                           :created_at   created-before-its-runs
-                                                          :inputs       [{:table  {:schema "PUBLIC" :name "PEOPLE"}
+                                                          :inputs       [{:table  {:schema "public" :name "people"}
                                                                           :format :sql
-                                                                          :sql    "SELECT * FROM NO_SUCH_TABLE"}]
+                                                                          :sql    "SELECT * FROM no_such_table"}]
                                                           :expectations data-testing.test-util/google-segment-expectations}]
         (try
           (testing "a passed run stores its result"
@@ -718,20 +720,18 @@
           (t2/delete! :model/DataTestRun :id run-id))))))
 
 (deftest run-stores-a-result-with-a-blank-column-name-test
-  (mt/test-driver :h2
+  (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Transform     {transform-id :id :as transform}
                      {:source {:type  :query
-                               :query (lib/native-query (mt/metadata-provider) "SELECT * FROM PUBLIC.PEOPLE")}
-                      :target {:type "table" :schema "PUBLIC" :name "PEOPLE_SUMMARY" :database (mt/id)}}
+                               :query (lib/native-query (mt/metadata-provider) "SELECT * FROM public.people")}
+                      :target {:type "table" :schema "public" :name "people_summary" :database (mt/id)}}
                      :model/TransformTest {test-id :id :as transform-test}
                      {:transform_id transform-id
-                      :inputs       [{:table  {:schema "PUBLIC" :name "PEOPLE"}
-                                      :format :sql
-                                      :sql    "SELECT 1 AS ID, 'abc' AS NAME"}]
+                      :inputs       [people-input]
                       :expectations [{:type :empty
                                       :name "blank column name"
-                                      :sql  "SELECT ID AS \" \" FROM PUBLIC.PEOPLE_SUMMARY"}]}]
+                                      :sql  "SELECT id AS \" \" FROM public.people_summary"}]}]
         (try
           (let [result (mt/with-current-user (mt/user->id :crowberto)
                          ;; production builds do not check the schema of what an expectation reports
