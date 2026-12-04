@@ -57,8 +57,7 @@
   over the text skips whitespace, commas, `#` comments and strings, `\"...\"` with its `\\` escapes and
   `\"\"\"...\"\"\"`, and counts braces. Operation keywords stand only outside braces, so this finds the type of every
   operation, whatever definition comes first. A field such as `mutationLog` is inside braces and a word in a string is
-  skipped, so the only false positive is a definition, variable or type named exactly `mutation` or `subscription`.
-  The Data Studio editor checks a query with a copy of this function, and both are tested on the same table of cases."
+  skipped, so the only false positive is a definition, variable or type named exactly `mutation` or `subscription`."
   [^String query]
   (let [n (.length query)]
     (loop [i 0, depth 0, state :code]

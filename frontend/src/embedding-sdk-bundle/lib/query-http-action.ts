@@ -1,7 +1,7 @@
 import { createSelector } from "@reduxjs/toolkit";
 import { QueryStatus } from "@reduxjs/toolkit/query";
 
-import type { SdkStore } from "embedding-sdk-bundle/store/types";
+import type { SdkStore, SdkStoreState } from "embedding-sdk-bundle/store/types";
 import type { SdkHttpActionDefinition } from "embedding-sdk-bundle/types/action";
 import {
   actionApi,
@@ -29,7 +29,7 @@ export type QueryHttpActionParams = HttpActionReadTarget & {
 };
 
 export type QueryHttpActionResult = {
-  /** Settles when the read does, and never rejects: its outcome is in `watchHttpAction`'s snapshot. */
+  /** Settles when the read does, and never rejects: its outcome is in `getHttpActionReadSelector`'s snapshot. */
   promise: Promise<void>;
   /** Lets the result go: unused, it is dropped after five minutes. */
   release: () => void;
@@ -41,11 +41,6 @@ export type HttpActionReadSnapshot = {
   /** The error of the last read, or `undefined` after a success or while a read runs. */
   error: unknown;
   isFetching: boolean;
-};
-
-export type HttpActionReadWatch = {
-  subscribe: (onChange: () => void) => () => void;
-  getSnapshot: () => HttpActionReadSnapshot;
 };
 
 function getQueryArgs({
@@ -116,34 +111,29 @@ export const queryHttpAction =
   };
 
 /**
- * Watches what the store keeps for a read of an HTTP action that caches, so
+ * Selects what the store keeps for a read of an HTTP action that caches, so
  * that every reader of the same action and parameters shows the same result.
- * `getSnapshot` returns the same object until the entry changes.
+ * The selector returns the same object until the entry changes.
  */
-export const watchHttpAction =
-  (reduxStore: SdkStore) =>
-  (target: HttpActionReadTarget): HttpActionReadWatch => {
-    const args = getQueryArgs(target);
+export function getHttpActionReadSelector(
+  target: HttpActionReadTarget,
+): (state: SdkStoreState) => HttpActionReadSnapshot {
+  const args = getQueryArgs(target);
 
-    if (args instanceof Error) {
-      const snapshot = { data: null, error: args, isFetching: false };
-      return { subscribe: () => () => undefined, getSnapshot: () => snapshot };
-    }
+  if (args instanceof Error) {
+    const snapshot = { data: null, error: args, isFetching: false };
+    return () => snapshot;
+  }
 
-    const selectSnapshot = createSelector(
-      queryHttpActionEndpoint.select(args),
-      ({ data, error, status }): HttpActionReadSnapshot => ({
-        data:
-          data === undefined
-            ? null
-            : { result: data.result, fetchedAt: data.fetchedAt },
-        error: status === QueryStatus.rejected ? error : undefined,
-        isFetching: status === QueryStatus.pending,
-      }),
-    );
-
-    return {
-      subscribe: (onChange) => reduxStore.subscribe(onChange),
-      getSnapshot: () => selectSnapshot(reduxStore.getState()),
-    };
-  };
+  return createSelector(
+    queryHttpActionEndpoint.select(args),
+    ({ data, error, status }): HttpActionReadSnapshot => ({
+      data:
+        data === undefined
+          ? null
+          : { result: data.result, fetchedAt: data.fetchedAt },
+      error: status === QueryStatus.rejected ? error : undefined,
+      isFetching: status === QueryStatus.pending,
+    }),
+  );
+}

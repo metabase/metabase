@@ -190,7 +190,7 @@
   which leaves `updated_at` as it is, returning the number updated: 0 when no HTTP action has that id."
   [action-id      :- ::lib.schema.id/action
    invalidated-at :- ms/TemporalInstant]
-  (t2/update! (t2/table-name :model/Action) :id action-id :type [:in http-type-names]
+  (t2/update! (t2/table-name :model/Action) :id action-id :type [:in actions.schema/http-type-names]
               {:cache_invalidated_at invalidated-at}))
 
 (mu/defn insert-query-actions!

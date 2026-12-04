@@ -257,8 +257,7 @@
                          {"x" 1}))))))
 
 (def ^:private graphql-writes-cases
-  "Whether each GraphQL query writes, as [[render/graphql-writes?]] says. The Data Studio editor's copy of it is tested on
-  this table too."
+  "Whether each GraphQL query writes, as [[render/graphql-writes?]] says."
   [;; an operation that writes, wherever it comes
    ["mutation M { a }"                                                 true]
    ["# reads\n  mutation { a }"                                        true]

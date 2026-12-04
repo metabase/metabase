@@ -1,9 +1,10 @@
-import { useState } from "react";
 import { jt, t } from "ttag";
 
-import { ConfirmModal } from "metabase/common/components/ConfirmModal";
-import { Code, List, Stack, Text } from "metabase/ui";
+import { useConfirmation } from "metabase/common/hooks";
+import { Code, Stack, Text } from "metabase/ui";
 import type { DataApp } from "metabase-types/api";
+
+import { AffectedItemList } from "../ChangeConfirmModal";
 
 // names in the SDK and its errors, which aren't translated
 function getCodeName(name: string) {
@@ -30,37 +31,27 @@ export function useHttpActionCacheOffConfirmation({
   apps,
   onSave,
 }: UseHttpActionCacheOffConfirmationOpts) {
-  const [isConfirming, setIsConfirming] = useState(false);
+  const { modalContent, show } = useConfirmation();
   const save = () => {
-    if (isTurningCacheOff) {
-      setIsConfirming(true);
-    } else {
+    if (!isTurningCacheOff) {
       onSave();
+      return;
     }
-  };
-  const cacheOffModal = isConfirming && (
-    <ConfirmModal
-      opened
-      title={t`Turn off the cache?`}
-      content={
-        <Stack gap="sm">
-          <Text>{t`These apps list the action:`}</Text>
-          <List>
-            {apps.map((app) => (
-              <List.Item key={app.id}>{app.name}</List.Item>
-            ))}
-          </List>
+    show({
+      title: t`Turn off the cache?`,
+      message: (
+        <Stack gap="xl">
+          <AffectedItemList
+            label={t`These apps list the action:`}
+            items={apps}
+          />
+          <Text c="text-secondary">{getCacheOffMessage()}</Text>
         </Stack>
-      }
-      message={<Text c="text-secondary">{getCacheOffMessage()}</Text>}
-      confirmButtonText={t`Turn off and save`}
-      onConfirm={() => {
-        setIsConfirming(false);
-        onSave();
-      }}
-      onClose={() => setIsConfirming(false)}
-    />
-  );
+      ),
+      confirmButtonText: t`Turn off and save`,
+      onConfirm: onSave,
+    });
+  };
 
-  return { save, cacheOffModal };
+  return { save, cacheOffModal: modalContent };
 }

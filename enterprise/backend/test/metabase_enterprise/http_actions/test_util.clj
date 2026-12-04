@@ -11,6 +11,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.throttle :as u.throttle]
    [metabase.util.yaml :as yaml])
   (:import
    (clojure.lang ExceptionInfo)))
@@ -21,10 +22,22 @@
   "Call `thunk` with new throttles on calls of HTTP actions, per call and of the upstream budget, no action held back
   and no result stored, so the calls of earlier tests in the JVM don't count."
   [thunk]
-  (with-redefs [http-actions.impl/upstream-budget (#'http-actions.impl/new-upstream-budget)
-                http-actions.impl/upstream-holds  (#'http-actions.impl/new-upstream-holds)
-                http-cache/store                  (#'http-cache/new-store {:max-bytes @#'http-cache/budget-bytes})]
-    (mc/with-bindings* {(http-actions.api/http-action-throttle-handle) (http-actions.api/new-http-action-throttle)} thunk)))
+  (mc/with-bindings* {(http-actions.api/http-action-throttle-handle) (http-actions.api/new-http-action-throttle)
+                      (http-actions.impl/upstream-budget-handle)     (http-actions.impl/new-upstream-budget)
+                      (http-actions.impl/upstream-holds-handle)      (http-actions.impl/new-upstream-holds)
+                      (http-cache/store-handle)                      (http-cache/new-store)}
+    thunk))
+
+(defn user-throttle
+  "A throttle of `threshold` calls a minute per user, as each tier of the calls of HTTP actions is."
+  [threshold]
+  (u.throttle/make-per-key-throttler :user-id :attempts-threshold threshold :attempt-ttl-ms 60000))
+
+(defmacro with-upstream-budget
+  "Run `body` with an upstream budget of `threshold` calls of HTTP actions a minute per user."
+  {:style/indent 1}
+  [threshold & body]
+  `(mc/with-bindings {(http-actions.impl/upstream-budget-handle) (user-throttle ~threshold)} ~@body))
 
 (defn request-discount
   "An HTTP action modelled on the test backend's `actions/request_discount.yaml`, with a hidden parameter, and a name no

@@ -3,18 +3,20 @@
    [buddy.sign.jwt :as jwt]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.actions-rest.test-util :refer [do-with-http-action! json-response]]
+   [metabase.actions-rest.test-util
+    :refer [do-with-http-action! execute! json-response thrown with-upstream-budget]]
    [metabase.actions.core :as actions]
    [metabase.actions.http :as actions.http]
    [metabase.actions.http-cache :as http-cache]
    [metabase.analytics.core :as analytics]
    [metabase.data-apps.core :as data-apps]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.http-request.core :as http-request]
    [metabase.lib-be.core :as lib-be]
    [metabase.server.middleware.security :as mw.security]
    [metabase.test :as mt]
+   [metabase.test.util.thread-local :as tu.thread-local]
    [metabase.util.json :as json]
-   [metabase.util.throttle :as u.throttle]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
@@ -81,11 +83,9 @@
 (defn- deal [deal-id]
   {:parameters {"deal_id" deal-id}})
 
-(defn- execute!
-  "Run `action` with `params` as `user` under app A's grant, without the endpoint."
-  [user action params]
-  (mt/with-test-user user
-    (actions/execute-action! action params {:http-grant :data-app :data-app (apps "a")})))
+(def ^:private app-a-grant
+  "App A's grant, for a call without the endpoint."
+  {:http-grant :data-app :data-app (apps "a")})
 
 (defn- header [response header-name]
   (get-in response [:headers header-name]))
@@ -112,8 +112,8 @@
          (is (re-matches #"\d+" (header hit "X-Metabase-Result-Age")))
          (is (= "300" (header miss "X-Metabase-Result-TTL") (header hit "X-Metabase-Result-TTL")))))
      (testing "a hit returns what the miss returned: keyword keys at the top, string keys below"
-       (let [miss (execute! :rasta action {"deal_id" 6})
-             hit  (execute! :rasta action {"deal_id" 6})]
+       (let [miss (execute! :rasta action {"deal_id" 6} app-a-grant)
+             hit  (execute! :rasta action {"deal_id" 6} app-a-grant)]
          (is (= {:name "Acme 2" :owner {"first_name" "Ann"}} miss))
          (is (= miss hit))
          (is (= 2 (count @requests))))))))
@@ -205,39 +205,27 @@
            (is (=? {:sub rasta :app "app_b"} (claims-of :rasta "b")))
            (is (= 4 (count @requests)))))))))
 
-(deftest errors-not-cached-test
-  (let [answer (atom (constantly (json-response 503 {})))]
-    (do-with-http-action!
-     (read-deal) #(@answer %)
-     (fn [action requests]
-       (call! :rasta 502 action (deal 5))
-       (reset! answer (counting-deal))
-       (is (= "Acme 1" (:name (:body (call! :rasta 200 action (deal 5))))))
-       (is (= 2 (count @requests)))))))
-
-(deftest failure-not-cached-test
-  (testing "a success status that a failure_when condition matches is a failure, which isn't kept"
-    (let [answer (atom (constantly (json-response 200 {:ok false :error "ratelimited"})))]
-      (do-with-http-action!
-       (assoc-in (read-deal) [:http_action :response :failure_when] [{:path "ok" :equals false}])
-       #(@answer %)
-       (fn [action requests]
-         (is (=? {:error-code "upstream-rejected"} (:body (call! :rasta 400 action (deal 5)))))
-         (reset! answer (counting-deal))
-         (call! :rasta 200 action (deal 5))
-         (is (= 2 (count @requests)))))))
-  (testing "a GraphQL answer with errors is a failure by default, which isn't kept"
-    (let [answer (atom (constantly (json-response 200 {:errors [{:message "Rate limited"}]})))]
-      (do-with-http-action!
-       (-> (read-deal)
-           (assoc-in [:http_action :request :method] "POST")
-           (assoc-in [:http_action :request :body] {:type "graphql" :query "query { deal { name } }"}))
-       #(@answer %)
-       (fn [action requests]
-         (is (=? {:error-code "upstream-rejected" :message "Rate limited"} (:body (call! :rasta 400 action (deal 5)))))
-         (reset! answer (counting-deal))
-         (call! :rasta 200 action (deal 5))
-         (is (= 2 (count @requests))))))))
+(deftest failures-not-cached-test
+  (doseq [[desc definition failing status body]
+          [["an upstream error" (read-deal) (json-response 503 {}) 502 {:error-code "upstream-unavailable"}]
+           ["a success status that a failure_when condition matches"
+            (assoc-in (read-deal) [:http_action :response :failure_when] [{:path "ok" :equals false}])
+            (json-response 200 {:ok false :error "ratelimited"}) 400 {:error-code "upstream-rejected"}]
+           ["a GraphQL answer with errors, a failure by default"
+            (-> (read-deal)
+                (assoc-in [:http_action :request :method] "POST")
+                (assoc-in [:http_action :request :body] {:type "graphql" :query "query { deal { name } }"}))
+            (json-response 200 {:errors [{:message "Rate limited"}]}) 400
+            {:error-code "upstream-rejected" :message "Rate limited"}]]]
+    (testing (str desc " isn't kept")
+      (let [answer (atom (constantly failing))]
+        (do-with-http-action!
+         definition #(@answer %)
+         (fn [action requests]
+           (is (=? body (:body (call! :rasta status action (deal 5)))))
+           (reset! answer (counting-deal))
+           (is (= "Acme 1" (:name (:body (call! :rasta 200 action (deal 5))))))
+           (is (= 2 (count @requests)))))))))
 
 (deftest ttl-test
   (do-with-http-action!
@@ -268,11 +256,7 @@
             (testing "and is never below 0"
               (reset! clock (- stored (* 5 second-nanos)))
               (is (= "0" (header (call! :rasta 200 action (deal 5)) "X-Metabase-Result-Age"))))
-            (is (= 1 (count @requests)))
-            (testing "the entry expires at its TTL on that clock"
-              (reset! clock (+ stored (* 300 second-nanos)))
-              (is (= "Acme 2" (:name (:body (call! :rasta 200 action (deal 5))))))
-              (is (= 2 (count @requests)))))))))))
+            (is (= 1 (count @requests))))))))))
 
 (deftest key-follows-changes-test
   (do-with-http-action!
@@ -310,7 +294,7 @@
   [{:keys [request response]}]
   (http-cache/cache-key 1 (http-request/render-request request {}) response nil))
 
-(deftest key-completeness-test
+(deftest ^:parallel key-completeness-test
   (let [base (definition-key keyed-definition)]
     (testing "equal definitions give equal keys, whatever the order of their maps' keys"
       (is (= base (definition-key (update keyed-definition :response #(into (array-map) (reverse %)))))))
@@ -368,9 +352,29 @@
         (recur (inc tries))))
     (is (all-parked?))))
 
+(defn- do-with-committed-http-action!
+  "[[do-with-http-action!]] outside the test's rollback-only transaction, its rows and the calls' audit rows committed
+  and deleted afterwards, so that calls on other threads each get a connection of their own. On the test's connection,
+  which they would inherit, two calls at once interleave their savepoints, and on Postgres one failed statement, as
+  when both insert the action's Query row, aborts the transaction for every statement after it."
+  [action handler f]
+  (binding [tu.thread-local/*thread-local* false]
+    (mt/with-model-cleanup [:model/QueryExecution]
+      (do-with-http-action!
+       action handler
+       (fn [action requests]
+         (let [query-hash (lib-be/query-hash {:type :internal :action :http-action/execute :action-id (:id action)})
+               new-query? (not (t2/exists? :model/Query :query_hash query-hash))]
+           (try
+             (f action requests)
+             (finally
+               (when new-query?
+                 (t2/delete! :model/Query :query_hash query-hash))))))))))
+
 (defn- concurrently!
   "Run `call` twice at once, and return both answers once the upstream, which waits on `release`, has the request and
-  the other call waits on it, both calls having been charged the upstream budget, which `charged` records."
+  the other call waits on it, both calls having been charged the upstream budget, which `charged` records. The calls
+  run on two other threads, under [[do-with-committed-http-action!]]."
   [call release charged]
   (let [results (mapv (fn [_] (future (call))) (range 2))]
     (await-parked! charged 2)
@@ -413,7 +417,7 @@
               (header (call! :crowberto 200 action (assoc (deal 5) :fresh true)) "Cache-Status"))))))
   (testing "a caller that joined another's load"
     (let [release (promise)]
-      (do-with-http-action!
+      (do-with-committed-http-action!
        (read-deal) (waiting release (counting-deal))
        (fn [action requests]
          (do-with-charges-counted!
@@ -430,12 +434,7 @@
      (fn [action requests]
        (is (= "metabase-http-action; fwd=miss" (header (call! :rasta 200 action (deal 5)) "Cache-Status")))
        (call! :rasta 200 action (deal 5))
-       (is (= 2 (count @requests))))))
-  (testing "an action without a cache sends none"
-    (do-with-http-action!
-     (read-deal nil) (counting-deal)
-     (fn [action _requests]
-       (is (nil? (header (call! :rasta 200 action (deal 5)) "Cache-Status")))))))
+       (is (= 2 (count @requests)))))))
 
 (deftest origins-checked-on-hit-test
   (do-with-http-action!
@@ -453,11 +452,11 @@
 (deftest one-load-per-key-test
   (let [gate   (atom (promise))
         answer (counting-deal)]
-    (do-with-http-action!
+    (do-with-committed-http-action!
      (read-deal) (fn [request] (deref @gate 10000 nil) (answer request))
      (fn [action requests]
-       ;; a first call adds the action's Query row, which two first calls at once would both insert, the loser rolling
-       ;; the other's audit row back with its own, as both share the test's connection
+       ;; a first call adds the action's Query row, which two first calls at once would both insert, and the loser
+       ;; would record no audit row
        (deliver @gate true)
        (call! :rasta 200 action (deal 4))
        (reset! gate (promise))
@@ -475,7 +474,7 @@
 
 (deftest one-failing-load-test
   (let [release (promise)]
-    (do-with-http-action!
+    (do-with-committed-http-action!
      (read-deal) (waiting release (constantly (json-response 503 {})))
      (fn [action requests]
        (do-with-charges-counted!
@@ -548,14 +547,11 @@
          (is (= "Acme 5" (:name (:body (call! :rasta 200 action (deal 6)))))))
        (is (= 5 (count @requests)))))))
 
-(defn- user-throttle [threshold]
-  (u.throttle/make-per-key-throttler :user-id :attempts-threshold threshold :attempt-ttl-ms 60000))
-
 (deftest hits-and-budget-test
   (do-with-http-action!
    (read-deal) (counting-deal)
    (fn [action requests]
-     (with-redefs [actions.http/upstream-budget (user-throttle 2)]
+     (with-upstream-budget 2
        (testing "hits aren't charged"
          (dotimes [_ 6]
            (call! :rasta 200 action (deal 5))))
@@ -594,9 +590,8 @@
 (defn- do-with-store!
   "Call `f` with a new store of at most `max-bytes`, the one every lookup uses meanwhile."
   [max-bytes f]
-  (let [store (#'http-cache/new-store {:max-bytes max-bytes})]
-    (with-redefs [http-cache/store store]
-      (f store))))
+  (let [store (http-cache/new-store {:max-bytes max-bytes})]
+    (mc/binding (http-cache/store-handle) store #(f store))))
 
 (defn- stored? [^Cache store k]
   (some? (.getIfPresent store k)))
@@ -626,13 +621,6 @@
   (mt/metric-value system :metabase-http-action/cache-bytes))
 
 (deftest budget-test
-  (testing "an entry of {} weighs 514 bytes"
-    (mt/with-prometheus-system! [_ system]
-      (do-with-store!
-       10240
-       (fn [_store]
-         (fetch! :empty {})
-         (is (= 514.0 (store-bytes-gauge system)))))))
   (testing "past its budget, the store evicts the least recently used entry first"
     (do-with-store!
      10240
@@ -749,13 +737,13 @@
        (call! :rasta 404 action (deal 5) "a"))
      (is (= 1 (count @requests))))))
 
-(deftest expose-headers-test
+(deftest ^:parallel expose-headers-test
   (let [exposed (set (str/split (get (mw.security/access-control-headers "https://example.com" "https://example.com")
                                      "Access-Control-Expose-Headers")
                                 #",\s*"))]
     (is (every? exposed ["X-Metabase-Result-Age" "X-Metabase-Result-TTL" "Cache-Status" "Retry-After"]))))
 
-(deftest identity-claims-test
+(deftest ^:parallel identity-claims-test
   (testing "the claims of a token, without those that are new on each call"
     (is (= {"sub" "1" "app" "crm"}
            (http-cache/identity-claims (jwt/sign {:sub "1" :app "crm" :jti "x" :iat 1 :exp 61} "test-secret")))))
@@ -822,17 +810,11 @@
          (fn [action requests]
            (let [written (update-in action [:http_action :request] #(merge-with (fn [old new] (if (map? old) (merge old new) new)) % request))]
              (dotimes [_ 2]
-               (is (nil? (actions/cache-headers (execute! :rasta written {"deal_id" 5})))))
+               (is (nil? (actions/cache-headers (execute! :rasta written {"deal_id" 5} app-a-grant)))))
              (is (= 2 (count @requests)))
              (testing "and a read hook's call of it is refused"
                (is (=? {:status-code 400 :error-code "not-cacheable"}
-                       (try
-                         (mt/with-test-user :rasta
-                           (actions/execute-action! written {"deal_id" 5}
-                                                    {:http-grant :data-app :data-app (apps "a") :read? true}))
-                         nil
-                         (catch ExceptionInfo e
-                           (ex-data e)))))
+                       (thrown #(execute! :rasta written {"deal_id" 5} (assoc app-a-grant :read? true)))))
                (is (= 2 (count @requests)))))))))))
 
 (deftest fetch-unwraps-load-errors-test

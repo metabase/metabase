@@ -11,6 +11,7 @@ import { stableStringifyQuery } from "embedding-sdk-package/hooks/public/use-met
 
 import type { ActionParameters } from "./action-parameters";
 import { TEST_PROVIDER_NAME } from "./constants";
+import { notifyMockSdkStore } from "./install";
 
 export type MetabaseActionMock = {
   definition: SdkActionInput;
@@ -19,7 +20,7 @@ export type MetabaseActionMock = {
 
 type ActionHandlers = Pick<
   MetabaseEmbeddingSdkBundleExports,
-  "executeAction" | "queryHttpAction" | "watchHttpAction"
+  "executeAction" | "queryHttpAction" | "getHttpActionReadSelector"
 >;
 
 const NO_READ: HttpActionReadSnapshot = {
@@ -48,13 +49,12 @@ const getReadKey = ({ definition, parameters = {} }: HttpActionReadTarget) =>
 export function createActionHandlers(
   actions: readonly MetabaseActionMock[],
 ): ActionHandlers {
-  // The mock bundle's store doesn't notify, so the reads are kept here.
+  // The mock store holds no state, so the reads are kept here.
   const reads = new Map<string, HttpActionReadSnapshot>();
-  const listeners = new Set<() => void>();
 
   function setRead(key: string, read: HttpActionReadSnapshot) {
     reads.set(key, read);
-    listeners.forEach((listener) => listener());
+    notifyMockSdkStore();
   }
 
   async function respond(
@@ -96,18 +96,9 @@ export function createActionHandlers(
           release: () => undefined,
         };
       },
-    watchHttpAction: () => (target) => {
+    getHttpActionReadSelector: (target) => {
       const key = getReadKey(target);
-
-      return {
-        subscribe: (onChange) => {
-          listeners.add(onChange);
-          return () => {
-            listeners.delete(onChange);
-          };
-        },
-        getSnapshot: () => reads.get(key) ?? NO_READ,
-      };
+      return () => reads.get(key) ?? NO_READ;
     },
   };
 }
