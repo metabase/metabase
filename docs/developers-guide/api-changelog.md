@@ -27,10 +27,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   - `PUT /api/action/:id` replaces the `http_action` or `http_action_provider` map whole.
   - `GET /api/action` leaves HTTP actions out, unless `type` names an HTTP type. Only superusers read HTTP actions,
     there and with `GET /api/action/:id`. A data app never reads them: `GET /api/action/:id` answers `403`.
-  - `POST /api/action/:id/execute` runs an HTTP action only for a data app allowed to run it, and answers `403` with
-    the `error-code` `not-allowed` otherwise. Success is a `200` whose body holds only the result fields the action
-    declares. An error's body is `{message, error-code, upstream-status?, errors?}`. The codes are
-    `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
+  - `POST /api/action/:id/execute` runs an HTTP action only for a data app that lists it in its `allowed_actions`,
+    called by a user who can open the app, and answers `403` with the `error-code` `not-allowed` otherwise. Success is
+    a `200` whose body holds only the result fields the action declares. An error's body is
+    `{message, error-code, upstream-status?, errors?}`. The codes are `action-missing` (`404`) for an action the app
+    lists that is archived or no longer exists, `invalid-parameters` (`400`, with `errors` by parameter),
+    `not-configured` and `host-not-allowed` (`400`),
     `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
     `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with
     `Retry-After`) for a user who runs HTTP actions more than 60 times a minute.
@@ -52,6 +54,17 @@ summary: Breaking changes to the Metabase API, listed by release.
     such as `https://api.example.com`, are where it may be sent, and a `PUT` that changes them needs the `value`
     again. Each item has `set: true` and `used_by`, the actions that name it, and a list ends with
     `{name, set: false, used_by}` for each name that actions use and no item has.
+  - The data apps of `GET /api/ee/apps` and `GET /api/ee/apps/:slug` have `allowed_actions` for superusers: the entity
+    ids of the HTTP actions the app may call, sorted. The new `PUT /api/ee/apps/:slug/allowed-actions` takes
+    `{entity_ids}` and replaces the list, for superusers only, and answers with the app. An id the list doesn't hold
+    yet must name an HTTP action that isn't archived, or the answer is `400`; ids it already holds are kept as they
+    are. Under read-only remote sync, and for a data app, it answers `403`.
+  - A data app whose `allowed_actions` names an action that doesn't exist, is archived, or isn't an HTTP action no
+    longer opens. `GET /api/ee/apps/:slug` answers other users with `409` and the `error-code`
+    `data-app-action-missing`, and `GET /api/ee/apps/:slug/bundle` answers everyone that way, also for a matching
+    `If-None-Match`; for superusers its body also has `missing-action-ids`. Superusers still read the app: the data
+    apps of `GET /api/ee/apps` and `GET /api/ee/apps/:slug` have `missing_actions` for them, those of the entity ids
+    in `allowed_actions` that name no live HTTP action, sorted.
 
 ## Metabase 0.66.0
 

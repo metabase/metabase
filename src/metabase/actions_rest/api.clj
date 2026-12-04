@@ -254,6 +254,7 @@
                                                [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
    request]
   (let [data-app    (data-apps/request-data-app request)
+        _           (some-> data-app (data-apps/check-listed-action-live id))
         resolved-id (eid-translation/->id-or-404 :action id)
         ;; archived ones too, so the type decides who checks it
         action      (api/check-404 (actions/select-action :id resolved-id))]
