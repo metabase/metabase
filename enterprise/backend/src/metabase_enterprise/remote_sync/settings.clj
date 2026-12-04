@@ -12,8 +12,11 @@
    [metabase.collections.core :as collections]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting :refer [defsetting]]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.net URI URISyntaxException)))
 
 (set! *warn-on-reflection* true)
 
@@ -171,22 +174,40 @@
       saved
       (:remote-sync-token settings))))
 
-(defn check-repository!
+(defn- check-url
+  "Throws unless `url` is an HTTP or HTTPS URL, a `file://` URL or a local path."
+  [url]
+  (when-not (or (u/url? url)
+                (contains? #{nil "file"} (try (.getScheme (URI. url))
+                                              (catch URISyntaxException _ ::invalid))))
+    (throw (ex-info (tru "Use an HTTP or HTTPS repository URL, such as https://github.com/your-org/your-repo.git.")
+                    {}))))
+
+(defn check-repository
   "Throws unless the repository at the `:remote-sync-url` of `settings`, the saved one by default, can be reached with
-  their token, and has their `:remote-sync-branch` when they give one. The URL is an `http://`, `https://` or `file://`
-  URL, or a local path."
+  their token, and has their `:remote-sync-branch` when they give one."
   [settings]
   (let [url (or (:remote-sync-url settings) (setting/get :remote-sync-url))]
     (when (str/blank? url)
       (throw (ex-info (tru "Git integration isn''t set up.") {})))
-    (when-not (or (not (str/includes? url ":")) (re-find #"^(https?|file)://" url))
-      (throw (ex-info (tru "Use an HTTP or HTTPS repository URL, such as https://github.com/your-org/your-repo.git.")
-                      {})))
+    (check-url url)
     (let [branches (with-open [repo (git/repository url (token settings))]
                      (protocol/branches repo))
           branch   (:remote-sync-branch settings)]
       (when (and (not (str/blank? branch)) (not (some #{branch} branches)))
         (throw (ex-info (tru "The repository has no branch {0}." branch) {:branch branch}))))))
+
+(defn default-branch
+  "The default branch of the repository that `settings` leave remote sync set up with when they leave it no branch."
+  [settings]
+  (let [url    (if (contains? settings :remote-sync-url) (:remote-sync-url settings) (setting/get :remote-sync-url))
+        branch (if (contains? settings :remote-sync-branch)
+                 (:remote-sync-branch settings)
+                 (setting/get :remote-sync-branch))]
+    (when (and (not (str/blank? url)) (str/blank? branch))
+      (check-url url)
+      (with-open [repo (git/repository url (token settings))]
+        (protocol/default-branch repo)))))
 
 (def ^:private setting-keys
   [:remote-sync-url :remote-sync-token :remote-sync-type :remote-sync-branch :remote-sync-auto-import
@@ -206,8 +227,8 @@
 (defn save!
   "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
   the repository first when they change it, refusing a switch to read-only while there are worktrees, turning remote
-  sync off and deleting the worktrees for a blank URL and syncing the default branch when they name none."
-  [settings]
+  sync off and deleting the worktrees for a blank URL and syncing `default-branch` when they name none."
+  [settings default-branch]
   (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
   (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
     (if (and (contains? settings :remote-sync-url) (str/blank? (:remote-sync-url settings)))
@@ -218,15 +239,14 @@
       (do
         (check-no-worktrees-for-read-only settings)
         (when (some settings [:remote-sync-url :remote-sync-token :remote-sync-branch])
-          (check-repository! settings))
+          (check-repository settings))
         (t2/with-transaction [_conn]
           (doseq [[k v] (cond-> settings
                           (not= :env (setting/get-raw-value-source :remote-sync-token))
                           (assoc :remote-sync-token (token settings)))]
             (setting/set! k v)))
         (when (and (setting/get :remote-sync-url) (str/blank? (setting/get :remote-sync-branch)))
-          (setting/set! :remote-sync-branch (with-open [repo (repository)]
-                                              (protocol/default-branch repo))))))))
+          (setting/set! :remote-sync-branch default-branch))))))
 
 (defn set-synced-collections!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those

@@ -289,7 +289,7 @@
             [:remote-sync-token {:optional true} [:maybe :string]]]]
   (api/check-superuser)
   (try
-    (remote-sync.settings/check-repository! body)
+    (remote-sync.settings/check-repository body)
     {:status :success}
     (catch Exception e
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
@@ -319,9 +319,10 @@
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
   (let [source (pull-source)]
     (try
-      (t2/with-transaction [_conn]
-        (remote-sync.settings/save! (dissoc settings :collections))
-        (remote-sync.settings/set-synced-collections! collections))
+      (let [default-branch (remote-sync.settings/default-branch settings)]
+        (t2/with-transaction [_conn]
+          (remote-sync.settings/save! (dissoc settings :collections) default-branch)
+          (remote-sync.settings/set-synced-collections! collections)))
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e)
                         (if-let [dependencies (:unsynced-dependencies (ex-data e))]

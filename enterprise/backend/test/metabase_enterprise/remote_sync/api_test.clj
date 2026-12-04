@@ -3,6 +3,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
@@ -74,9 +75,11 @@
           (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/remote-sync-branch")))
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection)))))
         (testing "a repository URL with a scheme other than http, https or file is refused"
-          (is (re-find #"Use an HTTP or HTTPS repository URL"
-                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
-                                             {:remote-sync-url "ftp://example.com/repo.git"}))))
+          (doseq [branch ["main" ""]]
+            (is (re-find #"Use an HTTP or HTTPS repository URL"
+                         (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                               {:remote-sync-url "ftp://example.com/repo.git"
+                                                :remote-sync-branch branch})))))
         (testing "a branch the repository lacks is refused"
           (is (re-find #"The repository has no branch missing"
                        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
@@ -117,6 +120,19 @@
         (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
         (is (nil? (mt/user-http-request :crowberto :get 204 "setting/remote-sync-url")))
         (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection))))))))
+
+(deftest settings-default-branch-lookup-outside-transaction-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (let [lookups (atom [])
+            real    (mt/original-fn #'remote-sync.settings/default-branch)]
+        (mt/with-dynamic-fn-redefs [remote-sync.settings/default-branch (fn [settings]
+                                                                          (swap! lookups conj (mdb/in-transaction?))
+                                                                          (real settings))]
+          (testing "blank branch is resolved to repository's default branch before settings transaction"
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:remote-sync-branch ""})
+            (is (= "main" (remote-sync.settings/remote-sync-branch)))
+            (is (= [false] @lookups))))))))
 
 (deftest read-only-setup-replaces-library-with-branch-test
   (testing "read-only setup from branch without Library removes the synced Library and its content"
