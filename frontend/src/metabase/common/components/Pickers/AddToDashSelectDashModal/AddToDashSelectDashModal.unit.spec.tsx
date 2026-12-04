@@ -106,6 +106,8 @@ const PERSONAL_COLLECTION = createMockCollection({
   is_personal: true,
   location: "/",
   effective_location: "/",
+  here: ["collection", "dashboard"],
+  below: ["dashboard"],
 });
 
 const PERSONAL_SUBCOLLECTION = createMockCollection({

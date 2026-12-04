@@ -691,6 +691,24 @@
                  :slug "collection_personnelle_de_taco_bell"}
                 (mt/user-http-request (:id user) :get 200 (str "collection/" (:id collection)))))))))
 
+(deftest fetch-personal-collection-here-and-below-test
+  (testing "GET /api/collection/:id"
+    (mt/with-temp [:model/User {user-id :id} {}]
+      (let [personal-collection (collection/user->personal-collection user-id)
+            location            (collection/children-location personal-collection)
+            fetch               #(select-keys (mt/user-http-request user-id :get 200
+                                                                    (str "collection/" (:id personal-collection)))
+                                              [:here :below])]
+        (mt/with-temp [:model/Collection _ {:location location :archived true :archived_directly true}]
+          (testing "personal collection holding only archived sub-collection has nothing here"
+            (is (= {} (fetch)))))
+        (mt/with-temp [:model/Collection {sub-id :id} {:location location}]
+          (testing "personal collection holding only empty sub-collection has nothing below it"
+            (is (= {:here ["collection"]} (fetch))))
+          (mt/with-temp [:model/Card _ {:collection_id sub-id}]
+            (testing "card of sub-collection is below personal collection"
+              (is (= {:here ["collection"] :below ["card"]} (fetch))))))))))
+
 ;;; ------------------------------------------------ Collection Items ------------------------------------------------
 
 (defn- do-with-some-children-of-collection! [collection-or-id-or-nil f]

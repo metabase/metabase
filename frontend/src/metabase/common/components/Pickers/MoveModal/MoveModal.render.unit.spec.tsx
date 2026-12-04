@@ -177,7 +177,11 @@ describe("MoveModal personal collections", () => {
   it("offers a sub-collection of the personal collection as a destination (metabase#14122)", async () => {
     // Registered first, so it answers before the shared lookup that only knows collection1
     setupCollectionByIdEndpoint({
-      collections: [collection1, personalCollection, personalSubCollection],
+      collections: [
+        collection1,
+        { ...personalCollection, here: ["collection"] },
+        personalSubCollection,
+      ],
     });
     setupEndpoints();
     setupCollectionItemsEndpoint({
@@ -223,6 +227,56 @@ describe("MoveModal personal collections", () => {
     );
     expect(screen.getByRole("button", { name: "Move" })).toBeEnabled();
   });
+
+  it.each([
+    { canMoveToDashboard: false, isFolder: false },
+    { canMoveToDashboard: true, isFolder: true },
+  ])(
+    "shows personal collection holding only dashboard as folder only when dashboards can be picked (canMoveToDashboard=$canMoveToDashboard) (metabase#51793)",
+    async ({ canMoveToDashboard, isFolder }) => {
+      setupCollectionByIdEndpoint({
+        collections: [
+          collection1,
+          { ...personalCollection, here: ["dashboard"] },
+        ],
+      });
+      setupEndpoints();
+      setupCollectionItemsEndpoint({
+        collection: personalCollection,
+        collectionItems: [
+          createMockCollectionItem({
+            id: 5,
+            model: "dashboard",
+            name: "Personal dashboard",
+            collection_id: 21,
+          }),
+        ],
+      });
+
+      renderWithProviders(
+        <MoveModal
+          title="Move question"
+          onClose={jest.fn()}
+          onMove={jest.fn()}
+          movingItem={movingCard}
+          canMoveToDashboard={canMoveToDashboard}
+        />,
+        {
+          storeInitialState: {
+            currentUser: createMockUser({ id: 1, personal_collection_id: 21 }),
+          },
+        },
+      );
+
+      const personalItem = await findPickerItem(personalCollection.name);
+      await waitForLoaderToBeRemoved();
+      await waitFor(() =>
+        expect(
+          within(personalItem).queryByLabelText("chevronright icon") !== null,
+        ).toBe(isFolder),
+      );
+    },
+  );
 });
 
 /** Picker items are named by their icon, then their own name, then their location */

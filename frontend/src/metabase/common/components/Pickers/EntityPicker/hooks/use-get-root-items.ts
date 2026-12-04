@@ -2,11 +2,7 @@ import { useState } from "react";
 import { useDeepCompareEffect } from "react-use";
 import { t } from "ttag";
 
-import {
-  skipToken,
-  useListCollectionItemsQuery,
-  useListDatabasesQuery,
-} from "metabase/api";
+import { useListDatabasesQuery } from "metabase/api";
 import { PERSONAL_COLLECTIONS } from "metabase/common/collections/constants";
 import { getValidCollectionItemModels } from "metabase/common/components/Pickers/utils";
 import {
@@ -73,24 +69,11 @@ export const useRootItems = () => {
   const [rootItems, setRootItems] = useState<OmniPickerItem[]>([]);
 
   const { data: personalCollection, isLoading: isLoadingPersonalCollection } =
-    useGetPersonalCollection();
+    useGetPersonalCollection({ refetchOnMountOrArgChange: true });
 
   const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryCollection({
     skip: !options.hasLibrary,
   });
-
-  const {
-    data: personalCollectionItems,
-    isLoading: isLoadingPersonalCollectionItems,
-  } = useListCollectionItemsQuery(
-    personalCollection
-      ? {
-          id: personalCollection.id,
-          limit: 0, // we only want total number of items
-        }
-      : skipToken,
-  );
-  const totalPersonalCollectionItems = personalCollectionItems?.total ?? 0;
 
   useDeepCompareEffect(() => {
     const databases = databaseData?.data ?? [];
@@ -102,7 +85,6 @@ export const useRootItems = () => {
       options,
       databases,
       hasDataAppsFolder,
-      totalPersonalCollectionItems,
       libraryCollection,
       namespaces,
       models,
@@ -125,7 +107,6 @@ export const useRootItems = () => {
     options,
     databaseData?.data,
     hasDataAppsFolder,
-    totalPersonalCollectionItems,
     libraryCollection,
     namespaces,
     models,
@@ -141,8 +122,7 @@ export const useRootItems = () => {
     isLoadingDatabases ||
     isLoadingDataApps ||
     isLoadingCollections ||
-    isLoadingPersonalCollection ||
-    isLoadingPersonalCollectionItems;
+    isLoadingPersonalCollection;
 
   return { items: rootItems, isLoading };
 };
@@ -154,7 +134,6 @@ async function getRootItems({
   options,
   databases,
   hasDataAppsFolder,
-  totalPersonalCollectionItems,
   libraryCollection,
   namespaces,
   models,
@@ -170,7 +149,6 @@ async function getRootItems({
   options: EntityPickerOptions;
   databases: Database[];
   hasDataAppsFolder: boolean;
-  totalPersonalCollectionItems: number;
   libraryCollection?: OmniPickerItem;
   namespaces: CollectionNamespace[];
   models: OmniPickerItem["model"][];
@@ -323,8 +301,6 @@ async function getRootItems({
     collectionItems.push({
       ...personalCollection,
       namespace: null,
-      here: totalPersonalCollectionItems ? ["collection"] : [],
-      below: totalPersonalCollectionItems ? validCollectionModels : [],
       model: "collection",
       can_write: true,
     });
