@@ -1362,13 +1362,6 @@
            util}
    :model-imports #{:model/Card}}
 
-  http-request
-  {:team "Data Apps"
-   :api #{metabase.http-request.init}
-   :uses #{settings
-           startup
-           util}}
-
   indexed-entities
   {:team "UX West"
    :api  #{metabase.indexed-entities.api
@@ -4508,6 +4501,14 @@
    :ns-prefix "metabase-enterprise.embedding-hub"
    :api #{}
    :uses #{premium-features enterprise/sso}}
+
+  enterprise/http-request
+  {:team       "Data Apps"
+   :codeowners true
+   :api #{metabase-enterprise.http-request.init}
+   :uses #{settings
+           startup
+           util}}
 
   enterprise/library
   {:team "UX West"

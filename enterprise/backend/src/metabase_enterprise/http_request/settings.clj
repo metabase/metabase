@@ -1,4 +1,4 @@
-(ns metabase.http-request.settings
+(ns metabase-enterprise.http-request.settings
   (:require
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.startup.core :as startup]
@@ -35,6 +35,7 @@
   :type       :json
   :default    []
   :visibility :admin
+  :feature    :data-apps
   :encryption :no
   :export?    false
   :audit      :getter

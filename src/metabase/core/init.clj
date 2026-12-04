@@ -41,7 +41,6 @@
    [metabase.geojson.init]
    [metabase.glossary.init]
    [metabase.health-inspector.init]
-   [metabase.http-request.init]
    [metabase.indexed-entities.init]
    [metabase.indexes.init]
    [metabase.lib-be.init]
