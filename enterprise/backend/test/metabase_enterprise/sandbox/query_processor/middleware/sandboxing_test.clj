@@ -2071,6 +2071,28 @@
           (is (= #{1001 1002 1100 1200 1201 1202}
                  (set (map :id (lib/returned-columns result))))))))))
 
+(deftest ^:parallel sandbox-exposed-field-ids-matches-nested-native-columns-test
+  (testing "A native sandbox's column named `parent.child.leaf` exposes that nested Field"
+    (let [mp            (lib.tu/mock-metadata-provider
+                         {:database {:id 1 :name "db" :engine :h2}
+                          :tables   [{:id 100 :name "customers" :db-id 1}]
+                          :fields   [{:id 1001 :name "id" :base-type :type/Integer :table-id 100}
+                                     {:id 1002 :name "name" :base-type :type/Text :table-id 100}
+                                     {:id 1100 :name "tier_and_details" :base-type :type/Dictionary :table-id 100}
+                                     {:id 1200 :name "u1" :base-type :type/Dictionary :table-id 100
+                                      :nfc-path ["tier_and_details"] :parent-id 1100}
+                                     {:id 1202 :name "active" :base-type :type/Boolean :table-id 100
+                                      :nfc-path ["tier_and_details" "u1"] :parent-id 1200}]})
+          sandbox-query (lib/update-query-stage (lib/native-query mp "SELECT * FROM customers")
+                                                0 assoc :lib/stage-metadata
+                                                (lib/->normalized-stage-metadata
+                                                 [{:name "name" :display_name "Name" :base_type :type/Text}
+                                                  {:name         "tier_and_details.u1.active"
+                                                   :display_name "Active"
+                                                   :base_type    :type/Boolean}]))]
+      (is (= #{1002 1202}
+             (set (#'sandboxing/sandbox-exposed-field-ids sandbox-query 100)))))))
+
 (deftest project-only-columns-from-original-table-logs-dropped-column-names-test
   (testing "Dropping native sandbox columns warns about missing columns only (#85688)"
     (let [mp            (lib.tu/mock-metadata-provider

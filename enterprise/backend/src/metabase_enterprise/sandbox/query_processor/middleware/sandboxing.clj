@@ -356,8 +356,9 @@
 (defn- sandbox-exposed-field-ids
   "Set of original-table field-ids the sandbox actually returns. MBQL GTAPs' returned columns carry `:id` from the
   original table, so we take those ids directly. Native GTAPs' columns have only `:name` (no id), so bridge through
-  the original table's `:name → :id` mapping. The `:name` fallback is degenerate for tables with same-name columns —
-  those are unreachable through normal sync but we accept any matching id."
+  the original table's Fields, matched by `:name` or by `parent.child.leaf` name for nested Fields, the same way
+  [[project-only-columns-from-original-table]] matches them. The `:name` fallback is degenerate for tables with
+  same-name columns — those are unreachable through normal sync but we accept any matching id."
   [sandbox-query original-table-id]
   (let [sandbox-cols      (lib/returned-columns sandbox-query)
         direct-ids        (into #{} (keep :id) sandbox-cols)
@@ -366,8 +367,12 @@
                                 sandbox-cols)
         name-resolved-ids (when (seq unresolved-names)
                             (into #{}
-                                  (keep (fn [{col-name :name id :id}]
-                                          (when (and id (contains? unresolved-names col-name))
+                                  (keep (fn [{id :id :as table-col}]
+                                          (when (and id
+                                                     (or (contains? unresolved-names (:name table-col))
+                                                         (contains? unresolved-names
+                                                                    (lib.field.util/parent-qualified-name
+                                                                     sandbox-query table-col))))
                                             id)))
                                   (lib.metadata/fields sandbox-query original-table-id)))]
     (into direct-ids name-resolved-ids)))
