@@ -15,7 +15,7 @@
   (t2/select-one-fn :is_superuser :model/User :id user-id))
 
 (mu/defn stand-in
-  "The id of the stand-in user with `email`, or nil."
+  "The `:id` of the stand-in user with `email`, as a one-column row, or nil."
   [email :- :string]
   (t2/select-one [:model/User :id] :email email :type :permission-preview))
 
