@@ -92,8 +92,9 @@
 (defn- seconds [timeout-ms]
   (.toPlainString (.stripTrailingZeros (BigDecimal/valueOf (long timeout-ms) 3))))
 
-(defn- request-headers
-  "The headers of `rendered`, without those only the sender sets, plus its content type and `identity-value`."
+(defn request-headers
+  "The headers [[send!]] sends for `rendered`: its headers, without those only the sender sets, plus its content type
+  and `identity-value`, the value of the `X-Metabase-Identity` header, or nil for none."
   [{:keys [headers content-type]} identity-value]
   (cond-> (into {} (remove #(sender-headers (u/lower-case-en (key %)))) headers)
     content-type   (assoc "Content-Type" content-type)
@@ -154,7 +155,8 @@
                    [:body-bytes bytes?]
                    [:truncated? :boolean]]
   "Send `rendered`, a request [[metabase-enterprise.http-request.render/render-request]] returns, and return the raw response: its
-  status, lower-cased headers, at most 1048576 bytes of its body, and whether the body held more.
+  status, headers as their names came, but for `Set-Cookie`, which the HTTP client takes out, at most 1048576 bytes of
+  its body, and whether the body held more.
 
   `opts`:
   - `:timeout-ms`, the total deadline, from before connecting to the last byte read

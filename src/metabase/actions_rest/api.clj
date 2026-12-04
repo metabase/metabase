@@ -17,25 +17,44 @@
    [metabase.public-sharing.validation :as public-sharing.validation]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [metabase.util.throttle :as u.throttle]
+   [throttle.core :as throttle]
+   [toucan2.core :as t2])
+  (:import
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
+
+(defn- new-http-action-throttle
+  "A throttle of at most 60 calls of HTTP actions per user in any minute, as each can hold a request thread for up to
+  its timeout."
+  []
+  (throttle/make-throttler :user-id :attempts-threshold 60 :attempt-ttl-ms 60000))
+
+(def ^:private http-action-throttle
+  "The [[new-http-action-throttle]] of this process."
+  (new-http-action-throttle))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
   "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
   `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions
-  of that type."
+  of that type. HTTP actions are listed only by their type, and never to a data app."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [model-id archived]
     action-type :type} :- [:map {:closed true}
                            [:model-id {:optional true} [:maybe ::lib.schema.id/card]]
                            [:type     {:optional true} [:maybe ::actions.schema/type]]
-                           [:archived {:default false} :boolean]]]
+                           [:archived {:default false} :boolean]]
+   _body
+   request]
   (when model-id
     (api/read-check :model/Card model-id))
-  (let [action-ids (actions-rest.db/action-ids-visible-to-user
-                    {:type action-type, :model-id model-id, :archived archived})
+  (let [action-ids (when-not (and (actions/http-type? action-type) (data-apps/data-app-request? request))
+                     (actions-rest.db/action-ids-visible-to-user
+                      (cond-> {:model-id model-id, :archived archived}
+                        action-type       (assoc :type action-type)
+                        (nil? action-type) (assoc :excluded-types (vec actions.schema/http-types)))))
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
     (t2/hydrate (mi/readable actions) :creator :can_write)))
@@ -48,13 +67,20 @@
   (actions-rest.db/public-actions))
 
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
-  "Fetch an Action."
+  "Fetch an Action. A data app never reads an HTTP action, whose definition names the hosts, secrets and env values it
+  uses."
   {:scope api-scope/data-app}
   [{:keys [action-id]} :- [:map {:closed true}
-                           [:action-id ms/PositiveInt]]]
-  (-> (actions/select-action :id action-id :archived false)
-      (t2/hydrate :creator :can_write)
-      api/read-check))
+                           [:action-id ms/PositiveInt]]
+   _query-params
+   _body
+   request]
+  (let [action (-> (actions/select-action :id action-id :archived false)
+                   (t2/hydrate :creator :can_write)
+                   api/read-check)]
+    (when (and (actions/http-type? action) (data-apps/data-app-request? request))
+      (api/throw-403))
+    action))
 
 (api.macros/defendpoint :delete "/:action-id" :- ::api/generic-204-no-content
   "Delete an Action."
@@ -76,6 +102,8 @@
     action-type :type
     :as action} :- ::actions.schema/action.create-request]
   (api/create-check :model/Action action)
+  (when (actions/http-type? action)
+    (actions/check-enabled))
   (actions/check-implicit-actions-supported action)
   (actions/check-implicit-action-table-pk action)
   (actions/check-action-databases-enabled action)
@@ -131,6 +159,7 @@
   (api/check-superuser)
   (public-sharing.validation/check-public-sharing-enabled)
   (let [action (api/read-check :model/Action id :archived false)]
+    (api/check-400 (not (actions/http-type? action)) (tru "An HTTP action can''t be made public."))
     (actions/check-actions-enabled action)
     {:uuid (or (:public_uuid action)
                (let [uuid (str (random-uuid))]
@@ -204,9 +233,45 @@
                                    [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
    request]
   (api/check-superuser)
+  (when (actions/http-type? action)
+    (let [message (tru "An HTTP action can''t be run ad hoc; save it first.")]
+      (throw (ex-info message {:status-code 400 :error-code "invalid-parameters" :message message
+                               :errors {:action message}}))))
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-action action))
   (let [action (actions/adhoc-action action)]
     (actions/execute-action! action (remap-parameter-keys action (update-keys parameters name)))))
+
+(defn- track-http-action-executed!
+  "Send the Snowplow event of a run of the HTTP `action`, saved or a draft, under the grant `http-grant`, which is its
+  source."
+  [action http-grant]
+  (analytics/track-event! :snowplow/action
+                          (cond-> {:event  :action-executed
+                                   :source http-grant
+                                   :type   (keyword (:type action))}
+                            (:id action) (assoc :action_id (:id action)))))
+
+(defn- execute-http-action!
+  "Run the HTTP `action`, archived or not, with `parameters` under the grant a data app's `request` gives, in place of
+  the read check, since only admins read HTTP actions. A user who calls more often than [[http-action-throttle]] allows
+  gets a 429 `too-many-requests` with a `Retry-After` header."
+  [request action parameters]
+  (actions/check-enabled)
+  (let [grant     (data-apps/http-action-grant request action)
+        _         (api/check-404 (not (:archived action)))
+        throttled (try
+                    (throttle/check http-action-throttle api/*current-user-id*)
+                    nil
+                    (catch ExceptionInfo e
+                      e))]
+    (if throttled
+      (u.throttle/throttle-response throttled {:message (ex-message throttled) :error-code "too-many-requests"})
+      (let [client-request-id (get-in request [:headers "x-metabase-request-id"])]
+        (track-http-action-executed! action (:http-grant grant))
+        ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
+        ;; `headers` fields would make the response
+        {:status 200
+         :body   (actions/execute-action! action parameters (assoc grant :client-request-id client-request-id))}))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -223,14 +288,49 @@
    {:keys [parameters], :as _body} :- [:maybe [:map {:closed true}
                                                [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
    request]
-  (let [resolved-id (eid-translation/->id-or-404 :action id)
-        _           (some-> (data-apps/request-data-app request) (data-apps/check-action resolved-id))
-        {:keys [type] :as action} (api/read-check (actions/select-action :id resolved-id :archived false))]
-    (analytics/track-event! :snowplow/action
-                            {:event     :action-executed
-                             :source    :model_detail
-                             :type      type
-                             :action_id resolved-id})
-    (actions/execute-action! action
-                             (remap-parameter-keys action
-                                                   (update-keys parameters name)))))
+  (let [data-app    (data-apps/request-data-app request)
+        resolved-id (eid-translation/->id-or-404 :action id)
+        ;; archived ones too, so the type decides who checks it
+        action      (api/check-404 (actions/select-action :id resolved-id))]
+    (if (actions/http-type? action)
+      (execute-http-action! request action (update-keys parameters name))
+      (let [_                         (some-> data-app (data-apps/check-action resolved-id))
+            {:keys [type] :as action} (api/read-check (when-not (:archived action) action))]
+        (analytics/track-event! :snowplow/action
+                                {:event     :action-executed
+                                 :source    :model_detail
+                                 :type      type
+                                 :action_id resolved-id})
+        (actions/execute-action! action
+                                 (remap-parameter-keys action
+                                                       (update-keys parameters name)))))))
+
+(api.macros/defendpoint :post "/test" :- [:map {:closed                  true
+                                                :openapi/response-schema ::actions.schema/http-action.test-run}
+                                          [:status [:= 200]]
+                                          [:body   ::actions.schema/http-action.test-run]]
+  "Run an HTTP action, the saved one with `action_id` or the draft `action`, with `parameters`, and return the request
+  as sent, the raw response and the result, or the error when the request failed once rendered, with secrets masked.
+  Superusers only. A data app never calls it: its code would see raw responses."
+  [_route-params
+   _query-params
+   {:keys [action_id action parameters]}
+   :- [:map {:closed true}
+       [:action_id  {:optional true} [:maybe ::actions.schema/id]]
+       [:action     {:optional true} [:maybe ::actions.schema/http-action.draft]]
+       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
+   request]
+  (api/check-superuser)
+  (when (data-apps/data-app-request? request)
+    (api/throw-403))
+  (actions/check-enabled)
+  (api/check-400 (= 1 (count (keep identity [action_id action]))) (tru "Give either action_id or action."))
+  (let [action (if action_id
+                 (api/check-404 (actions/select-action :id action_id :archived false))
+                 action)]
+    (api/check-400 (actions/http-type? action) (tru "Only an HTTP action can be tested."))
+    (track-http-action-executed! action :admin-test)
+    ;; a Ring response of its own, so that nothing of the upstream's answer, which the body holds, can be read as one
+    {:status 200
+     ;; the grant the superuser check above earns
+     :body   (actions/test-http-action! action (update-keys parameters name) {:http-grant :admin-test})}))

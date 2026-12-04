@@ -126,6 +126,7 @@
            dependencies
            driver
            events
+           http-request
            lib
            lib.be
            lib.metadata
@@ -135,6 +136,7 @@
            parameters
            parameters.schema
            permissions
+           premium-features
            public-sharing
            queries
            query-processor
@@ -153,6 +155,7 @@
                     :model/DashboardCard
                     :model/Database
                     :model/Field
+                    :model/PermissionsGroup
                     :model/Table}}
 
   actions.rest

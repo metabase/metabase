@@ -36,5 +36,6 @@
 
 (mr/def ::path
   "A response path, as `parse-path` reads it."
-  [:fn {:error/message "must be a path such as error.message, errors[0].text or error['detail.text']"}
+  [:fn {:error/message "must be a path such as error.message, errors[0].text or error['detail.text']"
+        :json-schema   {:type "string"}}
    #(some? (parse-path %))])

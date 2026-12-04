@@ -177,6 +177,13 @@
                            columns))]
     (vec (map-indexed exported rows))))
 
+(defn copied-row
+  "The columns the spec of `model` copies, as `entity`, an entity of `model`, holds them, normalized by its `:schema`:
+  the part of the row it deserializes to that needs no store to resolve references."
+  [model entity]
+  (let [spec (serialization.spec/spec-of model)]
+    (lib/normalize (:schema spec) (select-keys entity (:copy spec)))))
+
 (defn- check-child-keys
   "Throws, as for an entity that does not match its schema, for the first of `entities`, entities of `model`, that
   holds one of its [[refused-child-keys]]."

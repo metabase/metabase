@@ -27,19 +27,29 @@
   (ingest-errors
     [this]
     "Return a vector of exceptions that occurred during ingestion (e.g. YAML parse failures).
-    Returns [] if no errors occurred."))
+    Returns [] if no errors occurred.")
+
+  (ingest-file-path
+    [this k]
+    "The `/`-separated path, relative to the root of the dump, of the file the entity with the key `k` is read from, or
+    nil when it is read from none."))
 
 (defn- ingest-file
   "The entity of the YAML file `file`, ready to be passed to the `load` step."
   [file]
   (serialization/parse-entity-yaml (slurp file)))
 
+(defn- relative-path
+  "The `/`-separated path of `file` relative to `root-dir`."
+  [^File root-dir ^File file]
+  (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))
+
 (defn- ingestible-file?
   "Whether `file` is a regular file that [[serialization/entity-file-path?]] accepts. Dotfiles are excluded (editor temp files, see
   #41567)."
   [^File root-dir ^File file]
   (and (.isFile file)
-       (serialization/entity-file-path? (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))))
+       (serialization/entity-file-path? (relative-path root-dir file))))
 
 (defn- file-key!
   "Parses `file` and returns the `[model ref]` key of its entity, or nil on parse failure, recording the exception in
@@ -100,7 +110,11 @@
           ks))
 
   (ingest-errors [_]
-    (or @errors-atom [])))
+    (or @errors-atom []))
+
+  (ingest-file-path [_ k]
+    (populate-cache! cache errors-atom #(ingest-all root-dir))
+    (some->> (get @cache k) (relative-path root-dir))))
 
 (defn ingested
   "An eduction of the `[k entity]` of each of the keys `ks` of `ingestion`, read a batch at a time."

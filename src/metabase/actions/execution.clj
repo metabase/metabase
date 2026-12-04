@@ -6,6 +6,7 @@
    [metabase.actions.args :as actions.args]
    [metabase.actions.audit :as actions.audit]
    [metabase.actions.db :as actions.db]
+   [metabase.actions.http :as actions.http]
    [metabase.actions.models :as action]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
@@ -39,7 +40,15 @@
 (def ^:private ExecuteActionOpts
   [:map {:closed true}
    [:context             {:optional true} [:maybe :keyword]]
-   [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]])
+   [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]
+   ;; any keyword, so that a grant no endpoint gives is refused by the HTTP branch rather than by this schema, which
+   ;; production doesn't check
+   [:http-grant          {:optional true} [:maybe :keyword]]
+   [:data-app            {:optional true} [:maybe [:map
+                                                   [:id        {:optional true} ms/PositiveInt]
+                                                   [:slug      {:optional true} [:maybe :string]]
+                                                   [:entity_id {:optional true} [:maybe :string]]]]]
+   [:client-request-id   {:optional true} [:maybe :string]]])
 
 (defn- check-action-read-perms
   "Throws a permissions error unless the current user, when there is one, can read `action`."
@@ -240,7 +249,8 @@
           (with-parameter-columns-only action pk-column)))))
 
 (mu/defn execute-action!
-  "Execute the given action with the given parameters of shape `{<parameter-id> <value>}."
+  "Execute the given action with the given parameters of shape `{<parameter-id> <value>}`. An HTTP action runs only
+  under the grant an endpoint puts in `opts`, as [[actions.http/execute!]] says."
   ([action              :- ::actions.schema/action.executable
     request-parameters  :- RequestParameters]
    (execute-action! action request-parameters nil))
@@ -248,29 +258,33 @@
     request-parameters  :- RequestParameters
     opts                :- [:maybe ExecuteActionOpts]]
    (workspaces/check-not-in-workspace-mode! "Actions")
-   (let [;; if a value is supplied for a hidden parameter, it should raise an error
-         field-settings         (get-in action [:visualization_settings :fields])
-         hidden-param-ids       (->> (vals field-settings)
-                                     (filter :hidden)
-                                     (map :id))
-         destination-param-ids  (set/difference (set (map :id (:parameters action))) (set hidden-param-ids))
-         _ (check-no-extra-parameters request-parameters destination-param-ids)
-         ;; add default values for missing parameters (including hidden ones)
-         all-param-ids          (set (map :id (:parameters action)))
-         provided-param-ids     (set (keys request-parameters))
-         missing-param-ids      (set/difference all-param-ids provided-param-ids)
-         missing-param-defaults (into {}
-                                      (keep (fn [param-id]
-                                              (when-let [default-value (get-in field-settings [param-id :defaultValue])]
-                                                [param-id default-value])))
-                                      missing-param-ids)
-         request-parameters     (merge missing-param-defaults request-parameters)]
-     (case (:type action)
-       :implicit
-       (execute-implicit-action! action request-parameters opts)
-       :query
-       (execute-custom-action! action request-parameters opts)
-       (throw (ex-info (tru "Unknown action type {0}." (name (:type action :unknown))) action))))))
+   (if (actions.http/http-type? action)
+     ;; refused without a grant, so dashcards, public links and every other caller of this function are refused
+     ;; without having to be found
+     (actions.http/execute! action request-parameters opts)
+     (let [;; if a value is supplied for a hidden parameter, it should raise an error
+           field-settings         (get-in action [:visualization_settings :fields])
+           hidden-param-ids       (->> (vals field-settings)
+                                       (filter :hidden)
+                                       (map :id))
+           destination-param-ids  (set/difference (set (map :id (:parameters action))) (set hidden-param-ids))
+           _ (check-no-extra-parameters request-parameters destination-param-ids)
+           ;; add default values for missing parameters (including hidden ones)
+           all-param-ids          (set (map :id (:parameters action)))
+           provided-param-ids     (set (keys request-parameters))
+           missing-param-ids      (set/difference all-param-ids provided-param-ids)
+           missing-param-defaults (into {}
+                                        (keep (fn [param-id]
+                                                (when-let [default-value (get-in field-settings [param-id :defaultValue])]
+                                                  [param-id default-value])))
+                                        missing-param-ids)
+           request-parameters     (merge missing-param-defaults request-parameters)]
+       (case (:type action)
+         :implicit
+         (execute-implicit-action! action request-parameters opts)
+         :query
+         (execute-custom-action! action request-parameters opts)
+         (throw (ex-info (tru "Unknown action type {0}." (name (:type action :unknown))) action)))))))
 
 (mu/defn execute-dashcard!
   "Execute the given action in the dashboard/dashcard context with the given parameters
