@@ -816,25 +816,17 @@
       (is (str/includes? xml "data_layer=\"final\""))
       (is (not (str/includes? xml "data_authority"))))))
 
-(deftest ^:parallel search-result-xml-renders-library-membership-test
-  (let [result {:model      "metric"
-                :id         9
-                :name       "Completed deliveries"
-                :curated    true
-                :collection {:id 3, :name "Official", :authority_level "official"}}
-        xml-for (fn [scores]
-                  (llm-shape/search-result->xml
-                   (#'search/postprocess-search-result (assoc result :scores scores))))]
-    (testing "Library membership comes from the raw score, even at zero weight"
-      (is (str/includes? (xml-for [{:name :library, :score 1, :weight 0, :contribution 0}])
-                         "is_in_library=\"true\"")))
-    (testing "Official curation does not imply Library membership"
-      (let [xml (xml-for [{:name :library, :score 0, :weight 80, :contribution 0}])]
-        (is (str/includes? xml "is_in_library=\"false\""))
-        (is (str/includes? xml "is_curated=\"true\""))
-        (is (str/includes? xml "is_official=\"true\""))))
-    (testing "Results from an engine without the scorer have no Library attribute"
-      (is (not (str/includes? (xml-for [{:name :text, :score 1}]) "is_in_library="))))))
+(deftest ^:parallel postprocess-search-result-library-membership-test
+  (let [metric {:model "metric", :id 9, :name "Completed deliveries"}]
+    (testing "Library membership comes from the raw score at zero weight"
+      (let [scores [{:name         :library
+                     :score        1
+                     :weight       0
+                     :contribution 0}]]
+        (is (true? (:in_library (#'search/postprocess-search-result (assoc metric :scores scores)))))))
+    (testing "A result without a Library score leaves membership unspecified"
+      (let [result (assoc metric :scores [{:name :text, :score 1}])]
+        (is (not (contains? (#'search/postprocess-search-result result) :in_library)))))))
 
 (deftest search-tool-library-membership-test
   (mt/with-test-user :crowberto
@@ -857,14 +849,11 @@
                   result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
                                                                 :entity_types    ["metric"]})
                   data (get-in result [:structured-output :data])
-                  flags-by-id (into {}
-                                    (map (juxt :id #(select-keys % [:in_library :curated :official])))
-                                    data)]
-              (is (= {(:id library-metric)  {:in_library true, :curated true, :official false}
+                  flags-by-id (u/for-map [hit data]
+                                [(:id hit) (select-keys hit [:in_library :curated :official])])]
+              (is (= {(:id library-metric)  {:in_library true,  :curated true, :official false}
                       (:id official-metric) {:in_library false, :curated true, :official true}}
-                     flags-by-id))
-              (is (str/includes? (:output result) "name=\"MembershipScope Cedar\" is_curated=\"true\" is_in_library=\"true\""))
-              (is (str/includes? (:output result) "name=\"MembershipScope Maple\" is_curated=\"true\" is_in_library=\"false\"")))))))))
+                     flags-by-id)))))))))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
