@@ -41,7 +41,7 @@
                                :is_active  false}])))
 
 (defn- find-or-create-stand-in!
-  "The id of the stand-in user of the group with `group-id`, created when the group has none."
+  "The stand-in user of the group with `group-id`, with its `:id`, created when the group has none."
   [group-id]
   (or (permission-debug.db/stand-in (stand-in-email group-id))
       (try
