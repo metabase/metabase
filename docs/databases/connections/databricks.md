@@ -1,5 +1,6 @@
 ---
 title: Databricks
+summary: Connect Metabase to Databricks, including authentication, catalogs, and every connection setting.
 ---
 
 # Databricks
@@ -82,6 +83,18 @@ Note that only the `*` wildcard is supported; you can't use other special charac
 You can append options to the connection string that Metabase uses to connect to your database. E.g., `IgnoreTransactions=0`.
 
 See [Compute settings for the Databricks JDBC Driver](https://docs.databricks.com/en/integrations/jdbc/compute.html).
+
+#### Set options based on whether Metabase can reach your workspace storage
+
+How the driver returns large query results depends on whether Metabase can reach your Databricks workspace's cloud storage.
+
+If Metabase can reach your workspace storage, set `UseThriftClient=0` to use CloudFetch.
+
+If Metabase can't reach your workspace storage, add these options to return results inline:
+
+```txt
+UseThriftClient=0;EnableQueryResultDownload=0;UseBoundedSeaApi=1
+```
 
 ### Re-run queries for simple explorations
 

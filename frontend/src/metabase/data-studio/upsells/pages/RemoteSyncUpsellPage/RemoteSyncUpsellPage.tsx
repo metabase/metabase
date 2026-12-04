@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { t } from "ttag";
 
 import remoteSyncUpsellImage from "assets/img/data-studio-remote-sync-upsell.svg";
@@ -27,7 +28,7 @@ export function RemoteSyncUpsellPage() {
     <DottedBackground px="3.5rem" pb="2rem">
       <PaneHeader
         breadcrumbs={
-          <DataStudioBreadcrumbs>{t`Remote sync`}</DataStudioBreadcrumbs>
+          <DataStudioBreadcrumbs>{t`Git integration`}</DataStudioBreadcrumbs>
         }
       />
       <Stack align="center" p={40}>

@@ -23,6 +23,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros.defendpoint.tools-manifest :as tools-manifest]
+   [metabase.lib-be.core :as lib-be]
    [metabase.mcp.permissions :as mcp.perms]
    [metabase.mcp.scope :as mcp.scope]
    [metabase.mcp.ui-resource :as mcp.ui-resource]
@@ -250,16 +251,16 @@
 (defn- tool->manifest-entry
   "The published manifest entry for `tool`; `scope-label` is as for [[with-required-permission]]."
   [{:keys [args annotations output-schema description scope] :as tool} scope-label]
-  (cond-> (assoc tool
-                 :description (with-required-permission description scope scope-label)
-                 :securitySchemes (security-schemes scope)
-                 :inputSchema (-> args
-                                  tools-manifest/malli->json-schema
-                                  tools-manifest/strict-tool-input-schema)
-                 :annotations (merge default-annotations annotations))
-    ;; No strict transform on outputs — that rewrite exists to satisfy OpenAI's strict-tool rules
-    ;; for arguments the model produces, and outputs aren't constrained by them.
-    output-schema (assoc :outputSchema (tools-manifest/malli->json-schema output-schema))))
+  (let [input-schema (tools-manifest/malli->json-schema args)]
+    (cond-> (assoc tool
+                   :description            (with-required-permission description scope scope-label)
+                   :securitySchemes        (security-schemes scope)
+                   :inputSchema            (tools-manifest/strict-tool-input-schema input-schema)
+                   ::standard-input-schema (tools-manifest/standard-tool-input-schema input-schema)
+                   :annotations            (merge default-annotations annotations))
+      ;; No strict transform on outputs — that rewrite exists to satisfy OpenAI's strict-tool rules
+      ;; for arguments the model produces, and outputs aren't constrained by them.
+      output-schema (assoc :outputSchema (tools-manifest/malli->json-schema output-schema)))))
 
 (defn english-scope-label
   "The consent-screen description registered for `scope`, in English, or nil."
@@ -285,19 +286,23 @@
    per-group policy ([[metabase.mcp.permissions/policy-for-current-user]]) and by the client extensions
    `options` advertises (`:supports-mcp-ui?` — MCP Apps tools are hidden from clients that can't render
    an iframe rather than failing at call time). Token scopes don't filter the list; [[call-tool]]
-   enforces them. The 0-arity assumes full extension support."
+   enforces them. The 0-arity assumes full extension support.
+   Input schemas are the OpenAI strict form, which lists every argument and makes the optional ones nullable, unless
+   `:standard-input-schemas?` asks for the form that lists only the required arguments."
   ([]
    ;; Full support because [[tools-hash]] has no session, so the hash must not depend on per-session capabilities.
    (list-tools {:supports-mcp-ui? true}))
   ([options]
    (let [supported (mcp.ui-resource/supported-extensions options)
-         policy    (mcp.perms/policy-for-current-user)]
+         policy    (mcp.perms/policy-for-current-user)
+         standard? (:standard-input-schemas? options)]
      (into []
            (comp
             ;; has all required extensions
             (filter #(empty? (mcp.ui-resource/missing-required-extensions % supported)))
             ;; the user's groups allow it
             (filter #(tool-allowed? policy %))
+            (map #(cond-> % standard? (assoc :inputSchema (::standard-input-schema %))))
             (map #(select-keys % [:name :title :description :inputSchema :outputSchema :annotations
                                   :securitySchemes :_meta])))
            (manifest)))))
@@ -462,7 +467,8 @@
                        :ip-address    (get-in options [:request-context :ip-address])}))]
        (try
          (let [{:keys [error result] :as outcome}
-               (dispatch-tool-call token-scopes session-id tool-name arguments options)
+               (lib-be/with-metadata-provider-cache
+                 (dispatch-tool-call token-scopes session-id tool-name arguments options))
                result-error-code
                (::common/error-code result)]
            (if error

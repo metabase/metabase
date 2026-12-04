@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import * as MetabaseError from "embedding-sdk-shared/errors";
 
 export async function jwtDefaultRefreshTokenFunction(
@@ -33,9 +34,11 @@ export async function jwtDefaultRefreshTokenFunction(
 
   if (!authSsoResponse.ok) {
     // HTTP status error from Metabase SSO
+    const errorData = await authSsoResponse.json().catch(() => null);
     throw MetabaseError.CANNOT_FETCH_JWT_TOKEN({
       url: mbAuthUrl,
       status: String(authSsoResponse.status),
+      message: errorData?.message,
     });
   }
 

@@ -2,18 +2,20 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
-   [metabase-enterprise.data-apps.apps :as data-apps.apps]
+   [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-studio.db :as data-studio.db]
-   [metabase-enterprise.serialization.core :as serialization]
-   [metabase-enterprise.serialization.dump :as serialization.dump]
-   [metabase.actions.core :as actions]
+   [metabase.actions.models :as actions.models]
    [metabase.collections.core :as collections]
+   [metabase.collections.models.collection :as collection]
+   [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.models.serialization :as serdes]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.yaml :as yaml]
+   [metabase.warehouse-schema.db :as warehouse-schema.db]
    [toucan2.core :as t2])
   (:import
    (java.nio.charset StandardCharsets)
@@ -23,8 +25,8 @@
 
 (defn app-url
   "The API URL of the data `app`, followed by `parts`."
-  [{app-name :name} & parts]
-  (str/join "/" (list* "ee/apps" app-name parts)))
+  [{slug :slug} & parts]
+  (str/join "/" (list* "ee/apps" slug parts)))
 
 (defn collection-entity-id
   "A stable resource collection entity ID for the app in `data_apps/<slug>`."
@@ -40,9 +42,10 @@
   "The text of the collection file for a data app's collection with `entity-id`, in the data-apps namespace."
   [entity-id collection-name]
   (yaml/generate-string {:name        collection-name
+                         :slug        (collections/slugify collection-name)
                          :namespace   "data-apps"
                          :entity_id   entity-id
-                         :serdes/meta [{:model "Collection" :id entity-id :label (serialization/slugify-name collection-name)}]}))
+                         :serdes/meta [{:model "Collection"}]}))
 
 (defn collection-dir
   "The directory under `collections/data_apps/` that holds what the collection named `collection-name` holds, and the
@@ -65,14 +68,14 @@
         :as   options}]
   (let [entity-id       (or entity_id (app-entity-id dir))
         collection      (if (contains? options :collection) collection (collection-entity-id dir))
-        collection-name (data-apps.apps/collection-name slug)
+        collection-name (data-apps.db/resource-collection-name slug)
         resources       (if (contains? options :resources)
                           resources
                           (when collection {(collection-path collection-name) (collection-file collection collection-name)}))]
     (merge
      {(format "data_apps/%s/data_app.yaml" dir)
       (yaml/generate-string
-       (cond-> {:serdes/meta [{:model "DataApp" :id entity-id :label slug}]
+       (cond-> {:serdes/meta [{:model "DataApp"}]
                 :entity_id   entity-id
                 :slug        slug
                 :name        name
@@ -80,7 +83,7 @@
          collection          (assoc :collection collection)
          description         (assoc :description description)
          version             (assoc :version version)
-         (seq allowed_hosts) (assoc :allowed_hosts allowed_hosts)))
+         true                (assoc :allowed_hosts (or allowed_hosts []))))
       (format "data_apps/%s/%s" dir path) bundle}
      resources)))
 
@@ -103,17 +106,14 @@
   (merge instance-fields
          {:entity_id entity_id :name name :type :question :display :table :description nil
           :creator_id (mt/user->id :crowberto)
-          :collection_preview true :card_schema nil :database_id (:database query)
+          :card_schema nil :database_id (:database query)
           :dataset_query (lib/prepare-for-serialization query) :visualization_settings {}
           :parameters [] :parameter_mappings [] :result_metadata nil :dimensions nil :dimension_mappings nil}))
 
 (defn- action-copy [action entity-id]
-  (merge (select-keys action [:name :description :type :parameters :parameter_mappings :visualization_settings])
+  (merge action
          (select-keys instance-fields [:archived :public_uuid :made_public_by_id :created_at])
-         {:creator_id (mt/user->id :crowberto)}
-         {:query    (t2/select :model/QueryAction :action_id (:id action))
-          :implicit (t2/select :model/ImplicitAction :action_id (:id action))}
-         {:entity_id entity-id :model_id nil}))
+         {:creator_id (mt/user->id :crowberto) :entity_id entity-id :model_id nil :collection_id nil}))
 
 (defn- collection [entity-id collection-name]
   {:entity_id entity-id :name collection-name :slug nil :description nil :location "/" :namespace :data-apps :type nil
@@ -123,11 +123,10 @@
 (defn- file-path
   "The repo path of an entity of the collection named `collection-name`: the collection's own file, or a file in the
   collection's directory named after the entity, with its entity ID so a test can find it."
-  [collection-name entity]
-  (let [{:keys [model id label]} (last (:serdes/meta entity))]
-    (if (= model "Collection")
-      (collection-path collection-name)
-      (format "collections/data_apps/%s/%s_%s.yaml" (collection-dir collection-name) (serialization/slugify-name label) id))))
+  [collection-name {:keys [entity_id] entity-name :name :as entity}]
+  (if (= :model/Collection (serialization/model-of entity))
+    (collection-path collection-name)
+    (format "collections/data_apps/%s/%s_%s.yaml" (collection-dir collection-name) (serialization/slugify-name entity-name) entity_id)))
 
 (defn build-resources
   "The files an author commits for the collection named `collection-name` with `collection-entity-id`, keyed by their
@@ -142,25 +141,25 @@
                     {:spec spec :query (lib/test-query mp query)})
         actions   (map #(t2/select-one :model/Action :id %) action-ids)
         copy-id   (fn [action] (copy-entity-id "action" collection-entity-id (:entity_id action)))
-        extract   (fn [model-name instance]
-                    (cond-> (serdes/extract-one model-name {} instance)
-                      (not= "Collection" model-name) (assoc :collection_id collection-entity-id)))
-        entities  (serdes/with-cache
-                    (doall
-                     (concat
-                      [(extract "Collection" (collection collection-entity-id collection-name))]
-                      (for [{:keys [spec query]} resolved]
-                        (extract "Card" (question spec query)))
-                      (for [action actions]
-                        (extract "Action" (action-copy action (copy-id action)))))))]
-    (into (sorted-map) (map (juxt (partial file-path collection-name) serialization.dump/yaml-content)) entities)))
+        export    (fn [model instances]
+                    (for [exported (serialization/export-batch model instances)]
+                      (if (instance? Exception exported)
+                        (throw exported)
+                        (cond-> exported
+                          (not= :model/Collection model) (assoc :collection_id collection-entity-id)))))
+        entities  (concat
+                   (export :model/Collection [(collection collection-entity-id collection-name)])
+                   (export :model/Card (for [{:keys [spec query]} resolved] (question spec query)))
+                   (export :model/Action (for [action actions] (action-copy action (copy-id action)))))]
+    (into (sorted-map) (map (juxt (partial file-path collection-name) serialization/entity-yaml)) entities)))
 
 (defn do-with-app-collection
   "Call `f` with the id of the resource collection of a data app named `birds`, with the data-apps feature on; deleting
-  the app afterwards deletes what it holds."
+  its collection afterwards deletes what it holds."
   [f]
   (mt/with-premium-features #{:data-apps}
-    (mt/with-temp [:model/DataApp {collection-id :resource_collection_id} {:name "birds"}]
+    (mt/with-temp [:model/Collection {own-id :id} {:name "Data App: birds" :namespace :data-apps}
+                   :model/DataApp {collection-id :resource_collection_id} {:slug "birds" :resource_collection_id own-id}]
       (f collection-id))))
 
 (defn do-with-library!
@@ -176,11 +175,11 @@
           :metrics-id (id-of collections/library-metrics-collection-type)})
       (finally
         (when-not existing
-          (t2/delete! :model/Collection :id [:in (cons (:id library) (map :id children))]))))))
+          (collection/delete-collections! (vec (cons (:id library) (map :id children)))))))))
 
 (defn do-with-sources!
-  "Call `f` with what a data app uses from outside its collection, a venues metric in the Library and a query action
-  that belongs to no model, and with what it can't, a venues model and an action on it, as
+  "Call `f` with what a data app uses from outside its collection, a venues metric in the Library and an implicit action
+  on venues that belongs to no model, and with what it can't, a venues model and an action on it, as
   `{:metric-id :action-id :model-id :model-action-id}`."
   [f]
   (do-with-library!
@@ -197,14 +196,16 @@
                                                   :database_id   (mt/id)
                                                   :dataset_query query}]
          (f {:metric-id       metric-id
-             :action-id       (actions/insert! {:name          "Rename venue"
-                                                :type          :query
-                                                :database_id   (mt/id)
-                                                :dataset_query (lib/native-query mp "UPDATE venues SET name = {{name}}")
-                                                :parameters    [{:id "name" :slug "name" :type :string/=}]})
+             :action-id       (let [action-id (t2/insert-returning-pk! :model/Action {:name       "Update venue"
+                                                                                      :type       :implicit
+                                                                                      :creator_id (mt/user->id :crowberto)})]
+                                (t2/insert! :model/ImplicitAction {:action_id action-id
+                                                                   :kind      "row/update"
+                                                                   :table_id  (mt/id :venues)})
+                                action-id)
              :model-id        model-id
-             :model-action-id (actions/insert! {:name "Create venue" :type :implicit :kind :row/create
-                                                :model_id model-id})}))))))
+             :model-action-id (:id (first (actions.models/create-actions! [{:name "Create venue" :type :implicit :kind :row/create
+                                                                            :model_id model-id}])))}))))))
 
 (defn venues-query
   "A query of the VENUES table, which a card in a data app's collection may read once it is published."
@@ -231,9 +232,21 @@
        (try
          (f)
          (finally
-           (doseq [table-id to-publish]
-             (t2/update! :model/TableUserSettings :table_id table-id
-                         (get previous table-id {:collection_id nil, :is_published nil})))))))))
+           (let [stored (into {} (map (juxt :table_id identity))
+                              (when (seq to-publish)
+                                (t2/select :model/TableUserSettings :table_id [:in (set to-publish)])))
+                 rows   (vec (for [table-id to-publish
+                                   :when (stored table-id)
+                                   :let [changes (get previous table-id {:collection_id nil, :is_published nil})]]
+                               (do (t2/update! :model/TableUserSettings :table_id table-id changes)
+                                   (assoc changes :id (:id (stored table-id))))))
+                 empty  (when (seq to-publish)
+                          (warehouse-schema.db/empty-table-user-settings (vec to-publish)))]
+             (events/publish-event! :event/table-user-settings-update
+                                    (events/update-event (u/index-by :id (vals stored)) rows))
+             (when (seq to-publish)
+               (events/publish-event! :event/table-user-settings-delete (events/delete-event (vec empty)))
+               (warehouse-schema.db/delete-empty-table-user-settings! (vec to-publish))))))))))
 
 (defmacro with-published-tables!
   "Run `body` with the Tables with `table-ids` published to the Library."

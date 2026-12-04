@@ -1,9 +1,18 @@
 (ns metabase.sync.fetch-metadata-test
   (:require
    [clojure.test :refer :all]
+   [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.fetch-metadata :as fetch-metadata]
-   [metabase.test :as mt])
+   [metabase.sync.sync-metadata :as sync-metadata]
+   [metabase.sync.sync-metadata.fks :as sync-fks]
+   [metabase.sync.util-test :as sync.util-test]
+   [metabase.test :as mt]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
+   [metabase.workspaces.table-remapping :as ws.table-remapping]
+   [toucan2.core :as t2])
   (:import
    (com.mchange.v2.resourcepool CannotAcquireResourceException)
    (java.sql SQLException)))
@@ -17,7 +26,7 @@
   (let [attempted (atom 0)
         ;; outside the redef: the first `mt/db` creates and syncs the test DB, which must not see the failures
         db        (lib.metadata/database (mt/metadata-provider))]
-    (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [_database _table]
+    (mt/with-dynamic-fn-redefs [fetch-metadata/table-fields-metadata (fn [_database _table _remap-table]
                                                                        (swap! attempted inc)
                                                                        (throw e))]
       (let [threw? (try
@@ -56,3 +65,80 @@
                (mt/with-log-messages-for-level [messages [metabase.sync.fetch-metadata-test :debug]]
                  (is (thrown? Throwable (fetch-metadata/log-if-error "test" (throw e))))
                  (mapv :level (messages)))))))))
+
+(deftest catalog-reads-are-traced-test
+  (testing "the catalog reads of sync are spans of their own, so a trace shows their time"
+    (tracing.tu/with-span-exporter [exporter]
+      (try
+        (tracing/init-enabled-groups! "sync" "INFO")
+        (let [database (driver.u/lib-database (mt/id))
+              table    (t2/select-one :model/Table :id (mt/id :venues))]
+          (fetch-metadata/db-metadata database)
+          (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+          ;; no span for `describe-database`: its table list can be a reducible that is read later
+          (is (= #{"sync.catalog.describe-table-fields"}
+                 (into #{} (map :name) (tracing.tu/finished-spans exporter)))))
+        (finally
+          (tracing/shutdown-groups!))))))
+
+(deftest catalog-reads-are-prometheus-metrics-test
+  (testing "the catalog reads of sync are Prometheus metrics, by driver and read"
+    ;; outside the system, so that the sync that creates the test database is not counted
+    (let [database (driver.u/lib-database (mt/id))
+          table    (t2/select-one :model/Table :id (mt/id :venues))]
+      (mt/with-prometheus-system! [_ system]
+        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+        (fetch-metadata/table-fields-metadata database table (fetch-metadata/table-remapper database))
+        (let [labels {:driver "h2" :read "describe-table-fields"}]
+          (is (= 2.0 (mt/metric-value system :metabase-sync/catalog-reads labels)))
+          (testing "the time of the reads is a total in a counter, not a histogram"
+            (is (number? (mt/metric-value system :metabase-sync/catalog-read-ms labels)))
+            (is (nil? (mt/metric-value system :metabase-sync/catalog-read-duration-ms labels)))))))))
+
+(deftest describe-database-is-not-a-catalog-read-metric-test
+  (testing "the table list can be a reducible that the sync-tables step reads while it writes, so it has no metric of its own"
+    (let [database (driver.u/lib-database (mt/id))]
+      (mt/with-prometheus-system! [_ system]
+        (fetch-metadata/db-metadata database)
+        (is (zero? (or (mt/metric-value system :metabase-sync/catalog-reads {:driver "h2" :read "describe-database"}) 0)))))))
+
+(deftest nested-field-search-is-counted-test
+  (testing "the field sync step says in how many tables it searched for nested field columns"
+    (let [supports? driver.u/supports?]
+      ;; `with-redefs` and not `mt/with-dynamic-fn-redefs`: `describe-nested-field-columns` is a multimethod
+      (with-redefs [driver.u/supports?                          (fn [driver feature database]
+                                                                  (or (= feature :nested-field-columns)
+                                                                      (supports? driver feature database)))
+                    sql-jdbc.sync/describe-nested-field-columns (fn [_driver _database _table] #{})]
+        (is (=? {:nested-field-tables (t2/count :model/Table :db_id (mt/id) :active true)}
+                (:step-info (sync.util-test/sync-database! "sync-fields" (mt/db)))))))))
+
+(deftest nested-field-search-count-is-tables-searched-test
+  (testing "the count of tables searched for nested field columns leaves out the tables that the search skips"
+    (let [searched (atom 0)]
+      ;; `with-redefs` and not `mt/with-dynamic-fn-redefs`: `describe-nested-field-columns` is a multimethod
+      (with-redefs [fetch-metadata/searches-nested-fields?      (fn [_database fields]
+                                                                  (boolean (some #(= "LATITUDE" (:name %)) fields)))
+                    sql-jdbc.sync/describe-nested-field-columns (fn [_driver _database _table]
+                                                                  (swap! searched inc)
+                                                                  #{})]
+        (let [step-info (:step-info (sync.util-test/sync-database! "sync-fields" (mt/db)))]
+          (is (pos? @searched))
+          (is (= @searched (:nested-field-tables step-info))))))))
+
+(deftest table-remapper-defers-failed-read-test
+  (let [database (mt/db)
+        venues   (t2/select-one :model/Table :id (mt/id :venues))]
+    (mt/with-dynamic-fn-redefs [ws.table-remapping/workspace-table-remapper (fn [_db-id] (throw (ex-info "no remappings" {})))]
+      (testing "table-remapper returns a function that throws what the read threw"
+        (let [remap-table (fetch-metadata/table-remapper database)]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no remappings"
+                                (remap-table {:schema "PUBLIC" :name "VENUES"})))))
+      (testing "sync-table-metadata! still reaches its foreign key step"
+        (let [fk-syncs (atom 0)
+              original (mt/original-fn #'sync-fks/sync-fks-for-table!)]
+          (mt/with-dynamic-fn-redefs [sync-fks/sync-fks-for-table! (fn [& args]
+                                                                     (swap! fk-syncs inc)
+                                                                     (apply original args))]
+            (sync-metadata/sync-table-metadata! venues)
+            (is (= 1 @fk-syncs))))))))

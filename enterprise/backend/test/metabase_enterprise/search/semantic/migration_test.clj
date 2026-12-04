@@ -18,6 +18,7 @@
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.log.capture :as log.capture]
    [next.jdbc :as jdbc]
@@ -73,7 +74,8 @@
                                       "vector_dimensions int NOT NULL, table_name text NOT NULL UNIQUE, "
                                       "index_version int NOT NULL, index_created_at timestamptz NOT NULL)")])
         (jdbc/execute! pgvector ["CREATE TABLE index_control (id bigint PRIMARY KEY, version text NOT NULL, active_id int, active_updated_at timestamptz)"])
-        (jdbc/execute! pgvector [(format "CREATE TABLE %s (id text PRIMARY KEY)" table-name)])
+        ;; content is here for later dynamic migrations to index
+        (jdbc/execute! pgvector [(format "CREATE TABLE %s (id text PRIMARY KEY, content text)" table-name)])
         (jdbc/execute! pgvector [(str "INSERT INTO index_metadata "
                                       "(id, provider, model_name, vector_dimensions, table_name, index_version, index_created_at) "
                                       "VALUES (7, 'openai', 'legacy-model', 4, ?, 5, NOW())")
@@ -525,22 +527,76 @@
                       "7" "library-data"}  ; pre-existing value preserved
                      rows-by-id)))))))))
 
-(deftest candidate-table-ids-test
-  (testing "Migration 5 sweeps only active published/authoritative tables, sorted into the two id lists it
-            backfills — others are implicitly not curated (table curation never uses root_collection_type)"
+(deftest curated-table-ids-test
+  (testing "the table curation backfills sweep only active published-final tables"
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table {pub :id}      {:db_id db-id :active true  :is_published true :data_layer :final}
-                   :model/Table {auth :id}     {:db_id db-id :active true  :data_authority :authoritative}
-                   :model/Table {inactive :id} {:db_id db-id :active false :is_published true :data_layer :final}
-                   :model/Table {plain :id}    {:db_id db-id :active true}]
-      (let [{:keys [authoritative published]} (#'semantic.db.migration.impl/candidate-table-ids)
-            authoritative (set authoritative)
-            published     (set published)]
-        (is (contains? published (str pub))      "published-final tables go in :published")
-        (is (contains? authoritative (str auth)) "authoritative tables go in :authoritative")
-        (is (not (contains? published (str inactive))) "inactive tables are skipped")
-        (is (not (contains? published (str plain)))    "plain tables aren't candidates")
-        (is (not (contains? authoritative (str plain))))))))
+                   :model/Table {pub :id}      {:db_id db-id :active true :data_layer :final}
+                   :model/TableUserSettings _ {:table_id pub :is_published true}
+                   :model/Table {staged :id}   {:db_id db-id :active true :data_layer :internal}
+                   :model/TableUserSettings _ {:table_id staged :is_published true}
+                   :model/Table {inactive :id} {:db_id db-id :active false :data_layer :final}
+                   :model/TableUserSettings _ {:table_id inactive :is_published true}
+                   :model/Table {plain :id}    {:db_id db-id :active true :data_layer :final}]
+      (let [ids (set (#'semantic.db.migration.impl/curated-table-ids))]
+        (is (= {:published-final    true
+                :published-internal false
+                :inactive           false
+                :unpublished        false}
+               {:published-final    (contains? ids (str pub))
+                :published-internal (contains? ids (str staged))
+                :inactive           (contains? ids (str inactive))
+                :unpublished        (contains? ids (str plain))}))))))
+
+(deftest migration-7-uncurates-authoritative-tables-test
+  (testing "migration 7 un-curates tables indexed as authoritative unless they are published-final (BOT-2735)"
+    (mt/with-premium-features #{:semantic-search}
+      (semantic.tu/with-test-db! {:mode :mock-initialized}
+        (mt/with-temp [:model/Database {db-id :id} {}
+                       :model/Table {pub :id} {:db_id db-id :active true :data_layer :final}
+                       :model/TableUserSettings _ {:table_id pub :is_published true}
+                       :model/Table {pub-other :id} {:db_id db-id :active true :data_layer :final}
+                       :model/TableUserSettings _ {:table_id pub-other :is_published true}]
+          (let [pgvector       (semantic.env/get-pgvector-datasource!)
+                index-metadata (semantic.env/get-index-metadata)
+                meta-tbl       (keyword (:metadata-table-name index-metadata))
+                table-name     (active-index-table-name! pgvector index-metadata)
+                kw-tbl         (keyword table-name)
+                rows           #(jdbc/execute! pgvector
+                                               (sql/format {:select [:model_id :curated :data_authority :legacy_input]
+                                                            :from   [kw-tbl]}
+                                                           :quoted true)
+                                               {:builder-fn jdbc.rs/as-unqualified-maps})]
+            ;; the last flag stores legacy_input double-encoded, as a JSON string, which some older rows hold
+            (doseq [[model model-id authority double-encoded?] [["table" (str pub)       "authoritative" false]
+                                                                ["table" (str pub-other) "unconfigured"  false]
+                                                                ["table" "999999"        "authoritative" false]
+                                                                ["table" "999997"        "authoritative" true]
+                                                                ["table" "999998"        "ingested"      false]
+                                                                ["card"  "1"             nil             false]]]
+              (let [legacy-input (cond-> (json/encode {:curated true, :data_authority authority})
+                                   double-encoded? json/encode)]
+                (insert-index-row! pgvector kw-tbl {:model          [:inline model]
+                                                    :model_id       [:inline model-id]
+                                                    :data_authority [:inline authority]
+                                                    :curated        [:inline true]
+                                                    :legacy_input   [:cast [:inline legacy-input] :jsonb]})))
+            (jdbc/execute! pgvector (sql/format {:update meta-tbl :set {:index_version 6}}))
+            (semantic.core/init! (semantic.tu/mock-documents) nil)
+            (let [by-id (u/index-by :model_id #(update % :legacy_input (comp json/decode+kw str)) (rows))]
+              (testing "in the curated column and in legacy_input, which results are rebuilt from"
+                (is (= {(str pub)       [true true]
+                        (str pub-other) [true true]
+                        "999999"        [false false]
+                        "999997"        [false false]
+                        "999998"        [true true]
+                        "1"             [true true]}
+                       (update-vals by-id (juxt :curated (comp :curated :legacy_input))))))
+              (testing "and neither the column nor legacy_input carries the retired authoritative"
+                (is (not-any? #(= "authoritative" (or (:data_authority %) (get-in % [:legacy_input :data_authority])))
+                              (vals by-id))))
+              (testing "but rows that weren't authoritative are left as they were"
+                (is (=? {:data_authority "unconfigured", :legacy_input {:data_authority "unconfigured"}}
+                        (get by-id (str pub-other))))))))))))
 
 (deftest official-collection-dashboard-ids-test
   (testing "Migration 5 backfills official-only dashboards (official_collection is new on the spec, so
@@ -554,3 +610,38 @@
         (is (contains? ids (str od))      "dashboards in official collections are backfilled")
         (is (not (contains? ids (str nd))) "dashboards in normal collections are not")
         (is (not (contains? ids (str ad))) "archived dashboards are skipped")))))
+
+(deftest migration-6-content-hash-index-test
+  (testing "migration 6 replaces the B-tree index on content with a hash index"
+    (mt/with-premium-features #{:semantic-search}
+      (semantic.tu/with-test-db! {:mode :mock-initialized}
+        (let [pgvector       (semantic.env/get-pgvector-datasource!)
+              index-metadata (semantic.env/get-index-metadata)
+              table-name     (active-index-table-name! pgvector index-metadata)
+              content-index  (semantic.index/content-index-name {:table-name table-name})]
+          (semantic.tu/restore-content-btree! pgvector index-metadata table-name)
+          ;; a B-tree under a name the migration can't derive, as when Postgres truncated a long legacy name
+          (jdbc/execute! pgvector [(format "CREATE INDEX truncated_content_idx ON %s (content)"
+                                           (semantic.util/quote-table table-name))])
+          (is (= {content-index :btree, "truncated_content_idx" :btree}
+                 (semantic.tu/content-indexes table-name)))
+          (semantic.core/init! (semantic.tu/mock-documents) nil)
+          (is (= {content-index :hash} (semantic.tu/content-indexes table-name)))
+          (testing "and a version from before the migration keeps the hash index when it starts up"
+            (semantic.tu/create-content-index-as-before-migration-6! pgvector table-name)
+            (is (= {content-index :hash} (semantic.tu/content-indexes table-name)))))))))
+
+(deftest content-btree-index-names-test
+  (testing "migration 6 finds a B-tree on content by catalog structure, whatever the session quotes"
+    (mt/with-premium-features #{:semantic-search}
+      (semantic.tu/with-test-db! {:mode :mock-initialized}
+        (let [pgvector       (semantic.env/get-pgvector-datasource!)
+              index-metadata (semantic.env/get-index-metadata)
+              table-name     (active-index-table-name! pgvector index-metadata)]
+          ;; the table already has the hash index on content, which must not be picked up
+          (jdbc/execute! pgvector [(format "CREATE INDEX truncated_content_idx ON %s (content)"
+                                           (semantic.util/quote-table table-name))])
+          (jdbc/with-transaction [tx pgvector {:rollback-only true}]
+            (jdbc/execute! tx ["SET LOCAL quote_all_identifiers = on"])
+            (is (= ["truncated_content_idx"]
+                   (#'semantic.db.migration.impl/content-btree-index-names tx table-name)))))))))

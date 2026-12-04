@@ -34,7 +34,7 @@
 (def ^:private created-by-types
   "Types whose search model indexes a creator (`in_place/filter.clj`'s created-by methods);
    `created_by` with any other type is a teaching error rather than the engine's silent narrowing."
-  #{"question" "model" "metric" "dashboard" "document" "measure" "action"})
+  #{"question" "model" "metric" "dashboard" "document" "measure" "segment" "action"})
 
 (def ^:private collectionless-types
   "Types the collection filter can never serve — they don't live in collections."
@@ -68,7 +68,7 @@
 (projections/register-projection!
  :search-result
  {:concise  (fn [row]
-              (m/remove-vals nil? (select-keys row concise-row-keys)))
+              (u/select-non-nil-keys row concise-row-keys))
   ;; The v1 engine enriches some rows (metrics) with its own field vocabulary; the v2 surface
   ;; names entity ids `entity_id` and never emits portable FK arrays, so translate/strip here.
   ;; A metric's source card is referenced by its numeric `source_card_id` here, so its portable
@@ -94,7 +94,6 @@
              :verified               true
              :official               true
              :curated                true
-             :data_authority         "x"
              :data_layer             "x"
              :model_id               1
              :table_id               1
@@ -121,9 +120,8 @@
   [ids]
   (when (seq ids)
     (into {}
-          (comp (filter mi/can-read?)
-                (map (juxt :id :name)))
-          (mcp.db/collections-for-read-check ids))))
+          (map (juxt :id :name))
+          (mi/readable (mcp.db/collections-for-read-check ids)))))
 
 (defn- add-collection-paths
   "Attach `:collection_path` — ancestor collection names joined with `/`, ending in the
@@ -209,13 +207,6 @@
                         "term_queries or semantic_queries. To browse without a query, use %s.")]
                   target))))
 
-(def ^:private max-queries-per-list
-  "Cap on term_queries/semantic_queries entries. Each entry fans out into its own subsearch (a full
-   ranked-pool fetch, plus an embedding call for a semantic query), and the MCP throttler counts
-   requests, not the queries inside one — so an uncapped list turns one call into many concurrent
-   searches."
-  10)
-
 (def ^:private max-query-length
   "Cap on each query string, in characters — a long query wastes embedding tokens and slows the
    full-text scan without adding signal."
@@ -227,12 +218,13 @@
     (common/throw-teaching-error
      (message/msg [(str "A blank query matches everything — every term_queries and "
                         "semantic_queries entry must be non-empty. Drop the blank entry.")])))
-  (when (or (> (count term_queries) max-queries-per-list)
-            (> (count semantic_queries) max-queries-per-list))
+  ;; The shared search enforces this cap too, with a plain 400; checking it here first gives the model a fix.
+  (when (or (> (count term_queries) metabot.search/max-queries-per-list)
+            (> (count semantic_queries) metabot.search/max-queries-per-list))
     (common/throw-teaching-error
      (message/msg [(str "Too many queries — pass at most %d entries each in term_queries "
                         "and semantic_queries. Combine related queries or drop some.")]
-                  max-queries-per-list)))
+                  metabot.search/max-queries-per-list)))
   (when (some #(> (count %) max-query-length) (concat term_queries semantic_queries))
     (common/throw-teaching-error
      (message/msg ["A query is too long — each term_queries/semantic_queries entry must be at most %d characters."]
@@ -418,7 +410,7 @@
    sandboxed-user exclusion apply — optionally narrowed to names containing any query as a
    case-insensitive substring."
   [queries archived]
-  (let [readable (filter mi/can-read? (mcp.db/snippets-by-archived-state archived))
+  (let [readable (mi/readable (mcp.db/snippets-by-archived-state archived))
         matches  (if (seq queries)
                    (let [needles (mapv u/lower-case-en queries)]
                      (filter (fn [{:keys [name]}]
@@ -478,7 +470,7 @@
              [:int {:description "Numeric collection id."}]
              [:string {:description "A 21-character entity_id, or \"root\" for no scoping."}]]]]
    [:created_by {:optional true}
-    [:maybe [:enum {:description "\"me\" restricts results to items you created. Only question, model, metric, dashboard, document, measure, and action index a creator."} "me"]]]
+    [:maybe [:enum {:description "\"me\" restricts results to items you created. Only question, model, metric, dashboard, document, measure, segment, and action index a creator."} "me"]]]
    [:archived {:optional true}
     [:maybe [:boolean {:description "true searches the trash instead of active content."}]]]
    [:limit {:optional true}

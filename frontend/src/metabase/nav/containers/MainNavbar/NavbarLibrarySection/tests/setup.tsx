@@ -1,7 +1,6 @@
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import type { ENTERPRISE_PLUGIN_NAME } from "__support__/enterprise-typed";
 import {
-  setupPropertiesEndpoints,
+  setupCollectionsEndpoints,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -12,7 +11,6 @@ import { Route } from "metabase/router";
 import type { Collection } from "metabase-types/api";
 import {
   createMockCollection,
-  createMockSettings,
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -46,45 +44,21 @@ export const createLibraryCollection = (
   });
 export const setup = ({
   collections = [createLibraryCollection()],
-  isEnterprise = false,
 }: {
   collections?: Collection[];
-  isEnterprise?: boolean;
 } = {}) => {
-  let state: State;
-  if (isEnterprise) {
-    const settings = createMockSettings({
-      "expand-library-in-nav": true,
-      "remote-sync-enabled": true,
-      "remote-sync-branch": "main",
-      "remote-sync-type": "read-write",
-      "token-features": createMockTokenFeatures({
-        library: true,
-        remote_sync: true,
-      }),
-    });
-    setupPropertiesEndpoints(settings);
-    state = createMockState({
-      settings: mockSettings(settings),
-      currentUser: createMockUser({ is_superuser: true }),
-    });
-    setupEnterpriseOnlyPlugin("library");
-    const pluginNames: ENTERPRISE_PLUGIN_NAME[] = ["remote_sync"];
-    pluginNames.forEach(setupEnterpriseOnlyPlugin);
-  } else {
-    const settings = {
-      "expand-library-in-nav": true,
-      "token-features": createMockTokenFeatures({ library: true }),
-    };
-
-    state = createMockState({
-      settings: mockSettings(settings),
-      currentUser: createMockUser({ is_superuser: true }),
-    });
-    setupEnterpriseOnlyPlugin("library");
-  }
+  const settings = {
+    "expand-library-in-nav": true,
+    "token-features": createMockTokenFeatures({ library: true }),
+  };
+  const state: State = createMockState({
+    settings: mockSettings(settings),
+    currentUser: createMockUser({ is_superuser: true }),
+  });
+  setupEnterpriseOnlyPlugin("library");
 
   setupSettingsEndpoints([]);
+  setupCollectionsEndpoints({ collections });
 
   return renderWithProviders(
     <Route

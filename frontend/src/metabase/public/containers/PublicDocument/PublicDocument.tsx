@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import Image from "@tiptap/extension-image";
 import { Link } from "@tiptap/extension-link";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -72,6 +73,9 @@ export const PublicDocument = () => {
       }),
       Image.configure({
         inline: false,
+        HTMLAttributes: {
+          class: S.img,
+        },
       }),
       SmartLink.configure({
         HTMLAttributes: {

@@ -55,6 +55,16 @@
   (let [mp (mt/metadata-provider)]
     (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
 
+(defn- legacy-venues-query
+  "The legacy MBQL form of [[venues-query]], written by hand: a conversation can hold queries in that format."
+  []
+  {:database (mt/id), :type :query, :query {:source-table (mt/id :venues)}})
+
+(defn- legacy-sql-query
+  "A legacy MBQL native query that runs `sql`, written by hand: a conversation can hold queries in that format."
+  [sql]
+  {:database (mt/id), :type :native, :native {:query sql}})
+
 (deftest dashboard-for-each-source-test
   (mt/with-temp [:model/Table {table-id :id :as table} {:name (mt/random-name) :db_id (mt/id)}
                  :model/Card  {model-id :id}            {:type :model :name "Test model"}
@@ -81,7 +91,7 @@
                    :model/Card {metric-id :id}   {:type :metric :dataset_query (lib/aggregate venues (lib/count))}
                    :model/Card {question-id :id} {:type :question :dataset_query venues}]
       (let [queries {"q-1"      venues
-                     "q-legacy" (lib/->legacy-MBQL venues)
+                     "q-legacy" (legacy-venues-query)
                      "q-model"  (lib/query (mt/metadata-provider)
                                            (lib.metadata/card
                                             (mt/metadata-provider) model-id))
@@ -129,9 +139,9 @@
                       "Query \"q-9\" was not found. Available query IDs: \"q-1\", \"q-legacy\"."
                       "Use an available query ID from this conversation.")
              (invoke {:query_id "q-9"} {"q-1"          (venues-query)
-                                        "q-legacy"     (lib/->legacy-MBQL (venues-query))
+                                        "q-legacy"     (legacy-venues-query)
                                         "q-sql"        sql
-                                        "q-sql-legacy" (lib/->legacy-MBQL sql)
+                                        "q-sql-legacy" (legacy-sql-query "SELECT * FROM VENUES")
                                         "q-sql-staged" (lib/append-stage sql)
                                         "q-draft"      {:database (mt/id)}})))))
   (testing "a long list of IDs is cut to complete IDs, so the recovery step still reaches the model"
@@ -215,10 +225,20 @@
                    :model/Card {card-id :id} {:collection_id collection-id
                                               :dataset_query (let [mp (mt/metadata-provider)]
                                                                (lib/query mp (lib.metadata/table mp (mt/id :categories))))}]
-      (let [mp    (mt/metadata-provider)
-            query (-> (venues-query)
-                      (lib/join (lib.metadata/card mp card-id)))]
-        (doseq [query [query (lib/->legacy-MBQL query)]]
+      (let [mp     (mt/metadata-provider)
+            query  (-> (venues-query)
+                       (lib/join (lib.metadata/card mp card-id)))
+            ;; the same query as legacy MBQL, written by hand: the tool has to refuse it in that format too
+            legacy {:database (mt/id)
+                    :type     :query
+                    :query    {:source-table (mt/id :venues)
+                               :joins        [{:fields       :all
+                                               :alias        "Category"
+                                               :source-table (str "card__" card-id)
+                                               :condition    [:=
+                                                              [:field (mt/id :venues :category_id) {:base-type :type/Integer}]
+                                                              [:field "ID" {:base-type :type/BigInteger, :join-alias "Category"}]]}]}}]
+        (doseq [query [query legacy]]
           (let [queries {"q-join" query}
                 path    (mt/with-current-user (mt/user->id :crowberto)
                           (->> (invoke {:query_id "q-join"} queries)
@@ -278,8 +298,8 @@
 
 (deftest native-query-test
   (testing "an unsaved SQL query gets a recoverable refusal instead of a broken X-ray link"
-    (doseq [query ((juxt identity lib/->legacy-MBQL)
-                   (lib/native-query (mt/metadata-provider) "SELECT * FROM VENUES"))]
+    (doseq [query [(lib/native-query (mt/metadata-provider) "SELECT * FROM VENUES")
+                   (legacy-sql-query "SELECT * FROM VENUES")]]
       (testing (pr-str (dissoc query :lib/metadata))
         (is (= (failure ::autogen-dashboard/unsupported-native-query
                         "Query q-sql is an unsaved SQL query, which X-ray does not support."
@@ -309,7 +329,20 @@
                  (invoke {:query_id "q-sql"} queries))))))))
 
 (deftest unexpected-error-test
-  (testing "an error that no one declared ends the turn"
+  (testing "an error that no one declared is `:internal`"
     (mt/with-dynamic-fn-redefs [metabot.db/table (fn [_] (throw (ex-info "boom" {})))]
       (is (= {:class :unrecoverable :code :internal}
              (:error (invoke {:table_id 1})))))))
+
+(deftest card-source-types-name-the-real-kind-test
+  (mt/as-admin
+    (doseq [[actual-type correct-argument] [[:model :model_id] [:question :report_id] [:metric :metric_id]]]
+      (mt/with-temp [:model/Card {card-id :id} {:type actual-type}]
+        (doseq [[expected-type argument] [[:model :model_id] [:question :report_id] [:metric :metric_id]]
+                :when (not= actual-type expected-type)]
+          (is (= (failure :metabase.metabot.tools.util/wrong-source-type
+                          (str "Card " card-id " is a " (name actual-type) ", not a " (name expected-type) ".")
+                          (str "Retry using a " (name expected-type) " ID.")
+                          (str "Pass this ID as `source." (name correct-argument)
+                               "` to `create_autogenerated_dashboard`."))
+                 (invoke {argument card-id}))))))))
