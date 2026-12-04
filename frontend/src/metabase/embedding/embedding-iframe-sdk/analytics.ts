@@ -1,7 +1,7 @@
-import { merge } from "icepick";
 import { P, match } from "ts-pattern";
 import _ from "underscore";
 
+import { deepMerge } from "metabase/utils/deep-merge";
 import type {
   AUTH_TYPES,
   DefaultValues,
@@ -70,7 +70,7 @@ const DEFAULT_VALUES: DefaultValues = {
   },
 };
 
-const DEFAULT_GUEST_EMBED_VALUES: DefaultValues = merge(DEFAULT_VALUES, {
+const DEFAULT_GUEST_EMBED_VALUES: DefaultValues = deepMerge(DEFAULT_VALUES, {
   dashboard: {
     /** @see {@link https://github.com/metabase/metabase/blob/9e62f8c2b7d3739670d9f4259e1d4e28f5b654cc/frontend/src/metabase/embedding/embedding-iframe-sdk/components/SdkIframeEmbedRoute.tsx#L157} */
     drills: false,
@@ -96,16 +96,17 @@ export const debouncedReportAnalytics = _.debounce(
  */
 let isAnalyticsReported = false;
 function reportAnalyticsOnce(activeEmbeds: Set<MetabaseEmbedElement>) {
-  if (!isAnalyticsReported) {
-    isAnalyticsReported = true;
-    const [firstEmbed] = activeEmbeds;
-    firstEmbed.addEventListener("ready", () => {
-      firstEmbed.sendMessage("metabase.embed.reportAnalytics", {
-        usageAnalytics: createEmbeddedAnalyticsJsUsage(activeEmbeds),
-        embedHostUrl: window.location.href,
-      });
-    });
+  const [firstEmbed] = activeEmbeds;
+  if (isAnalyticsReported || !firstEmbed) {
+    return;
   }
+  isAnalyticsReported = true;
+  firstEmbed.addEventListener("ready", () => {
+    firstEmbed.sendMessage("metabase.embed.reportAnalytics", {
+      usageAnalytics: createEmbeddedAnalyticsJsUsage(activeEmbeds),
+      embedHostUrl: window.location.href,
+    });
+  });
 }
 
 export function createEmbeddedAnalyticsJsUsage(
@@ -142,6 +143,9 @@ export function createEmbeddedAnalyticsJsUsage(
   );
   const metabotEmbeds = Array.from(activeEmbeds).filter(
     (element) => element.properties.componentName === "metabase-metabot",
+  );
+  const hasDataAppEmbeds = Array.from(activeEmbeds).some(
+    (element) => element.properties.componentName === "metabase-data-app",
   );
 
   // Build dashboard component
@@ -391,6 +395,10 @@ export function createEmbeddedAnalyticsJsUsage(
     });
   }
 
+  if (hasDataAppEmbeds) {
+    event.components.push({ name: "data_app", properties: [] });
+  }
+
   return event;
 }
 
@@ -443,7 +451,7 @@ function countPropertyValues<
 
   options.embeds.forEach((embed) => {
     // Unjustified type cast. FIXME
-    const propertyValue = (embed.properties as Record<string, any>)[
+    const propertyValue = (embed.properties as Record<string, unknown>)[
       options.propertyName
     ];
     const value = options.getValue(propertyValue, embed.properties);

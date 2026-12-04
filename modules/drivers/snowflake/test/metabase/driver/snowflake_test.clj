@@ -37,6 +37,7 @@
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.test :as qp]
    [metabase.secrets.core :as secret]
+   [metabase.secrets.models.secret :as models.secret]
    [metabase.sync.core :as sync]
    [metabase.sync.fetch-metadata :as fetch-metadata]
    [metabase.sync.util :as sync-util]
@@ -275,17 +276,18 @@
         (is (= "eyJhbGciOi.file-jwt.signature" (:token spec)) "trailing newline stripped")
         (is (not (contains? spec :token_file_path)))))))
 
-(deftest ^:synchronized connection-details->spec-wif-oidc-file-path-wins-test
+(deftest connection-details->spec-wif-oidc-file-path-wins-test
   (testing "file path wins over inline token"
     (mt/with-temp-file [tok-path "wif-token"]
       (spit tok-path "from-file")
-      (let [spec (sql-jdbc.conn/connection-details->spec
-                  :snowflake
-                  (assoc wif-base-details
-                         :wif-provider        "OIDC"
-                         :wif-token           "from-inline"
-                         :wif-token-file-path tok-path))]
-        (is (= "from-file" (:token spec)))))))
+      (mt/with-temp-env-var-value! [mb-readable-paths (.getParent (java.io.File. ^String tok-path))]
+        (let [spec (sql-jdbc.conn/connection-details->spec
+                    :snowflake
+                    (assoc wif-base-details
+                           :wif-provider        "OIDC"
+                           :wif-token           "from-inline"
+                           :wif-token-file-path tok-path))]
+          (is (= "from-file" (:token spec))))))))
 
 (deftest ^:synchronized connection-details->spec-wif-oidc-file-path-readable-paths-test
   (testing "the token file is read only from a directory `readable-paths` allows"
@@ -308,18 +310,6 @@
   (let [encoder (java.util.Base64/getUrlEncoder)
         encode  (fn [m] (String. (.encode encoder (.getBytes (json/encode m) "UTF-8")) "UTF-8"))]
     (str (encode {:alg "none"}) "." (encode claims) ".sig")))
-
-(deftest ^:parallel jwt-expiry-ms-test
-  (testing "parses `exp` (seconds since epoch) into milliseconds"
-    (is (= 1700000000000 (#'driver.snowflake/jwt-expiry-ms (fake-jwt {:exp 1700000000 :sub "s"})))))
-  (testing "returns nil when the token has no `exp` claim"
-    (is (nil? (#'driver.snowflake/jwt-expiry-ms (fake-jwt {:sub "s"})))))
-  (testing "returns nil for malformed input (doesn't throw)"
-    (are [input] (nil? (#'driver.snowflake/jwt-expiry-ms input))
-      "not-a-jwt"
-      "onlyone.segment"
-      "a.b.c"                                        ; middle segment isn't valid base64url JSON
-      (str "hdr." (String. (.encode (java.util.Base64/getUrlEncoder) (.getBytes "{not-json" "UTF-8")) "UTF-8") ".sig"))))
 
 (deftest ^:parallel connection-details->spec-wif-sets-expiry-from-jwt-test
   (testing "when the OIDC token carries `exp`, spec gets :password-expiry-timestamp for pool auto-invalidation"
@@ -638,14 +628,14 @@
           (spit tok-file token-a)
           (mt/with-temp [:model/Database db {:engine  :snowflake
                                              :details (wif-live-details-with-token {:wif-token-file-path tok-file})}]
-            (let [pool-cache @#'sql-jdbc.conn/pool-cache-key->connection-pool
+            (let [pool-cache #'sql-jdbc.conn/pool-cache-key->connection-pool
                   cache-key  [(:id db) :default]
                   query!     (fn []
                                (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))
                                            ["SELECT CURRENT_USER() AS \"user\""]))]
               (testing "initial query works with token-a"
                 (is (= [{:user wif-user}] (query!))))
-              (let [initial-exp (get-in @pool-cache [cache-key :password-expiry-timestamp])]
+              (let [initial-exp (get-in (pool-cache) [cache-key :password-expiry-timestamp])]
                 (is (integer? initial-exp)
                     ":password-expiry-timestamp propagated from resolve-wif-credentials to the pool spec")
                 (is (< (System/currentTimeMillis) initial-exp)
@@ -657,10 +647,10 @@
                     (is (not= token-a token-b) "second mint returns a distinct token")
                     (spit tok-file token-b)
                     ;; Backdate the cached expiry — this is what token expiry looks like to `pool-invalidation-reason`.
-                    (swap! pool-cache assoc-in [cache-key :password-expiry-timestamp] 1)
+                    (#'sql-jdbc.conn/swap-pools-state! assoc-in [:pools cache-key :password-expiry-timestamp] 1)
                     (is (= [{:user wif-user}] (query!))
                         "query succeeds after simulated expiry — pool must have been rebuilt with token-b")
-                    (let [new-exp (get-in @pool-cache [cache-key :password-expiry-timestamp])]
+                    (let [new-exp (get-in (pool-cache) [cache-key :password-expiry-timestamp])]
                       (is (> new-exp initial-exp)
                           "new pool's :password-expiry-timestamp reflects the fresher token"))))))))))))
 
@@ -913,9 +903,10 @@
                            (format "GRANT SELECT ON %s TO PUBLIC;" (identifier db-name schema-name table-name))])]
              (jdbc/execute! {:connection conn} [stmt] {:transaction? false}))))
         ;; fetch metadata
-        (mt/with-temp [:model/Database database {:engine :snowflake, :details details}]
-          (is (=? {:tables #{{:name table-name, :schema schema-name, :description nil}}}
-                  (driver/describe-database :snowflake (driver.u/ensure-lib-database database)))))))))
+        (mt/with-model-cleanup [:model/Database :model/Secret]
+          (let [[database] (database/create-databases! [{:name db-name, :engine :snowflake, :details details}])]
+            (is (=? {:tables #{{:name table-name, :schema schema-name, :description nil}}}
+                    (driver/describe-database :snowflake (driver.u/ensure-lib-database database))))))))))
 
 (deftest describe-database-views-test
   (mt/test-driver :snowflake
@@ -928,8 +919,9 @@
                       (format "CREATE DATABASE \"%s\";" db-name)]]
           (jdbc/execute! spec [stmt] {:transaction? false}))
         ;; create the DB object
-        (mt/with-temp [:model/Database database {:engine :snowflake, :details details}]
-          (let [sync! #(sync/sync-database! (:id database))]
+        (mt/with-model-cleanup [:model/Database :model/Secret]
+          (let [[database] (database/create-databases! [{:name db-name, :engine :snowflake, :details details}])
+                sync!      #(sync/sync-database! (:id database))]
             ;; create a view
             (doseq [statement [(format "CREATE VIEW \"%s\".\"PUBLIC\".\"example_view\" AS SELECT 'hello world' AS \"name\";" db-name)
                                (format "GRANT SELECT ON \"%s\".\"PUBLIC\".\"example_view\" TO PUBLIC;" db-name)]]
@@ -1191,9 +1183,9 @@
             (sync/sync-database! (mt/id))
             (let [v4-table (t2/select-one :model/Table :db_id (mt/id) :name table-name)
                   v4-field (t2/select-one :model/Field :table_id (:id v4-table) :name "text_column")]
-              (field-user-settings/upsert-user-settings v4-field
-                                                        {:coercion_strategy :Coercion/String->Integer
-                                                         :effective_type    :type/Integer})
+              (field-user-settings/upsert-field-user-settings! v4-field
+                                                               {:coercion_strategy :Coercion/String->Integer
+                                                                :effective_type    :type/Integer})
               (t2/update! :model/Field :id (:id v4-field)
                           {:coercion_strategy :Coercion/String->Integer
                            :effective_type    :type/Integer})
@@ -1421,7 +1413,7 @@
                                                                 #{:private-key-id :private-key-path :private-key-value}))]]
                 ;; Looping over all-possible-details and succeeding on details-to-succeed is stateful:
                 ;;  If a password detail succeeds it will delete the secret, this resets it.
-                (let [updated-secret (secret/upsert-secret-value! secret-id (:name secret) (:kind secret) (:source secret) (:value secret))]
+                (let [updated-secret (models.secret/upsert-secret-value! secret-id (:name secret) (:kind secret) (:source secret) (:value secret))]
                   (when (not= (:id updated-secret) secret-id)
                     (t2/update! :model/Secret :id (:id updated-secret) {:id secret-id})))
                 (with-redefs [driver/can-connect? (fn [_ d] (= d (assoc details-to-succeed :engine :snowflake)))]
@@ -1731,25 +1723,26 @@
         (is (= {:account "my-instance.us-west-1"}
                (:details db)))))))
 
-(deftest ^:parallel normalize-use-password-test
+(deftest normalize-use-password-test
   (mt/test-driver :snowflake
     (testing "details should be normalized coming out of the DB"
-      (mt/with-temp [:model/Database db1 {:name    "Legacy Snowflake DB"
-                                          :engine  :snowflake,
-                                          :details {:password "abc"}}
-                     :model/Database db2 {:name    "Legacy Snowflake DB"
-                                          :engine  :snowflake,
-                                          :details {:password "abc"
-                                                    :private-key-path "def"}}
-                     :model/Database db3 {:name    "Legacy Snowflake DB"
-                                          :engine  :snowflake,
-                                          :details {:use-password false
-                                                    :password "abc"}}]
-        (is (= {:password "abc" :use-password true :auth-mode "password"} (:details db1)))
-        (is (=? {:password "abc" :private-key-id int? :use-password :hawk/key-not-present
-                 :auth-mode "key-pair"}
-                (:details db2)))
-        (is (= {:password "abc" :use-password false :auth-mode "key-pair"} (:details db3)))))))
+      (mt/with-model-cleanup [:model/Database :model/Secret]
+        (mt/with-temp [:model/Database db1 {:name    "Legacy Snowflake DB"
+                                            :engine  :snowflake,
+                                            :details {:password "abc"}}
+                       :model/Database db3 {:name    "Legacy Snowflake DB"
+                                            :engine  :snowflake,
+                                            :details {:use-password false
+                                                      :password "abc"}}]
+          (let [[db2] (database/create-databases! [{:name    "Legacy Snowflake DB"
+                                                    :engine  :snowflake
+                                                    :details {:password         "abc"
+                                                              :private-key-path "def"}}])]
+            (is (= {:password "abc" :use-password true :auth-mode "password"} (:details db1)))
+            (is (=? {:password "abc" :private-key-id int? :use-password :hawk/key-not-present
+                     :auth-mode "key-pair"}
+                    (:details db2)))
+            (is (= {:password "abc" :use-password false :auth-mode "key-pair"} (:details db3)))))))))
 
 (deftest ^:parallel normalize-write-data-details-test
   (mt/test-driver :snowflake
@@ -2323,24 +2316,25 @@
     (mt/test-driver :snowflake
       (mt/dataset airports
         (tx/with-driver-supports-feature! [:snowflake :test/use-fake-sync false]
-          (let [priv-key-val (mt/priv-key->base64-uri (tx/db-test-env-var-or-throw :snowflake :private-key))]
-            (mt/with-temp [:model/Database db {:engine :snowflake
-                                               :details (-> (:details (mt/db))
-                                                            (dissoc :private-key-id)
-                                                            (assoc :private-key-options "uploaded")
-                                                            (assoc :private-key-value priv-key-val)
-                                                            (assoc :use-password false)
-                                                            (assoc :dbname nil))}]
-              ;; we would ideally check = here, but there are some other completely
-              ;; unrelated tests which create tables in the PUBLIC schema and
-              ;; fail to clean them up correctly, manifesting as failure here
-              (is (set/subset?
-                   #{{:name "continent",    :schema "PUBLIC", :description nil}
-                     {:name "municipality", :schema "PUBLIC", :description nil}
-                     {:name "region",       :schema "PUBLIC", :description nil}
-                     {:name "country",      :schema "PUBLIC", :description nil}
-                     {:name "airport",      :schema "PUBLIC", :description nil}}
-                   (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database db))))))))))))
+          (let [priv-key-val (mt/priv-key->base64-uri (tx/db-test-env-var-or-throw :snowflake :private-key))
+                details      (-> (:details (mt/db))
+                                 (dissoc :private-key-id)
+                                 (assoc :private-key-options "uploaded")
+                                 (assoc :private-key-value priv-key-val)
+                                 (assoc :use-password false)
+                                 (assoc :dbname nil))]
+            (mt/with-model-cleanup [:model/Database :model/Secret]
+              (let [[db] (database/create-databases! [{:name (mt/random-name), :engine :snowflake, :details details}])]
+                ;; we would ideally check = here, but there are some other completely
+                ;; unrelated tests which create tables in the PUBLIC schema and
+                ;; fail to clean them up correctly, manifesting as failure here
+                (is (set/subset?
+                     #{{:name "continent",    :schema "PUBLIC", :description nil}
+                       {:name "municipality", :schema "PUBLIC", :description nil}
+                       {:name "region",       :schema "PUBLIC", :description nil}
+                       {:name "country",      :schema "PUBLIC", :description nil}
+                       {:name "airport",      :schema "PUBLIC", :description nil}}
+                     (:tables (driver/describe-database :snowflake (driver.u/ensure-lib-database db)))))))))))))
 
 ;;; ------------------------------------------------ Fake Sync Tests ------------------------------------------------
 ;; Tests to validate that fake sync produces correct metadata for Snowflake.
@@ -2490,3 +2484,19 @@
       (is (= ["https://localhost/"]
              (#'driver.snowflake/authenticator-values {k "//acct.snowflakecomputing.com/?authenticator=https://localhost/"}))
           (str "should be found in " k)))))
+
+(deftest timestamp-tz-breakout-converted-to-report-timezone-test
+  (testing "truncating a TIMESTAMP_TZ column in a breakout converts it to the report timezone first (#24400)"
+    (let [mp    (lib.tu/mock-metadata-provider
+                 {:database {:id 1 :engine :snowflake :details {:db "TEST_DB"} :features #{:basic-aggregations :set-timezone}}
+                  :tables   [{:id 1 :name "TIMESTAMP_TEST" :db-id 1}]
+                  :fields   [{:id 1 :table-id 1 :name "TS" :database-type "TIMESTAMPTZ"
+                              :base-type :type/DateTimeWithLocalTZ :effective-type :type/DateTimeWithLocalTZ}]})
+          query (-> (lib/query mp (lib.metadata/table mp 1))
+                    (lib/aggregate (lib/count))
+                    (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp 1) :minute)))
+          sql   (mt/with-empty-h2-app-db!
+                  (driver/with-driver :snowflake
+                    (mt/with-report-timezone-id! "Asia/Kolkata"
+                      (:query (qp.compile/compile query)))))]
+      (is (str/includes? (u/lower-case-en sql) "to_timestamp_ltz")))))

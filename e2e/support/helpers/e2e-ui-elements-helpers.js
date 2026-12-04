@@ -109,10 +109,6 @@ export function collectionOnTheGoModal() {
   return cy.findByTestId("create-collection-on-the-go");
 }
 
-export function dashboardOnTheGoModal() {
-  return cy.findByTestId("create-dashboard-on-the-go");
-}
-
 export function sidebar() {
   return cy.get("main aside");
 }
@@ -300,10 +296,6 @@ export const queryBuilderFooter = () => {
   return cy.findByTestId("view-footer");
 };
 
-export const queryBuilderFooterDisplayToggle = () => {
-  return cy.findByTestId("query-display-tabular-toggle");
-};
-
 export const queryVisualizationRoot = () => {
   return cy.findByTestId("query-visualization-root");
 };
@@ -466,8 +458,8 @@ export const editingDashboardParametersContainer = () => {
   return cy.findByTestId("edit-dashboard-parameters-widget-container");
 };
 
-export const undoToast = () => {
-  return cy.findByTestId("toast-undo");
+export const undoToast = (options = {}) => {
+  return cy.findByTestId("toast-undo", options);
 };
 
 export const undoToastList = () => {
@@ -557,13 +549,6 @@ export function assertRowHeight(index, height) {
     .should("have.css", "height", `${height}px`);
 }
 
-export function getColumnWidth(columnId) {
-  return cy
-    .findAllByTestId("header-cell")
-    .filter(`:contains(${columnId})`)
-    .invoke("width");
-}
-
 export function tableAllFieldsHiddenImage() {
   return cy.findByTestId("Table-all-fields-hidden-image");
 }
@@ -590,10 +575,6 @@ export function tableHeaderClick(headerString) {
 
 export function clickActionsPopover({ skipVisibilityCheck = false } = {}) {
   return popover({ testId: "click-actions-popover", skipVisibilityCheck });
-}
-
-export function segmentEditorPopover() {
-  return popover({ testId: "segment-popover" });
 }
 
 /**
@@ -700,10 +681,6 @@ export function mapPinIcon() {
 
 export function waitForLoaderToBeRemoved() {
   cy.findByTestId("loading-indicator").should("not.exist");
-}
-
-export function leaveConfirmationModal() {
-  return cy.findByTestId("leave-confirmation");
 }
 
 export function getUniqueTableColumnValues(columnName) {

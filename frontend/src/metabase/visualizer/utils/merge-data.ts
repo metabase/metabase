@@ -1,9 +1,12 @@
 import _ from "underscore";
 
+import {
+  isPivotDetailRow,
+  isPivotGroupColumn,
+} from "metabase/visualizations/lib/data_grid";
 import type {
   Dataset,
   DatasetColumn,
-  Field,
   RowValues,
   VisualizerColumnValueSource,
   VisualizerDataSource,
@@ -33,6 +36,15 @@ type MergeVisualizerSeries = {
   dataSources: VisualizerDataSource[];
 };
 
+function getDetailRows(dataset: Dataset): RowValues[] {
+  const { cols, rows } = dataset.data;
+  const pivotGroupingIndex = cols.findIndex(isPivotGroupColumn);
+  if (pivotGroupingIndex < 0) {
+    return rows;
+  }
+  return rows.filter((row) => isPivotDetailRow(row, pivotGroupingIndex));
+}
+
 /**
  * Merges data from multiple datasets into a single dataset.
  *
@@ -59,7 +71,7 @@ export function mergeVisualizerData({
       (col) => col.name === ref.originalName,
     );
     if (columnIndex >= 0) {
-      const values = dataset.data.rows.map((row) => row[columnIndex]);
+      const values = getDetailRows(dataset).map((row) => row[columnIndex]);
       referencedColumnValuesMap[ref.name] = values;
     }
     const insight = dataset.data.insights?.find(
@@ -105,7 +117,6 @@ export function mergeVisualizerData({
     insights,
     results_timezone: sourceData?.results_timezone,
     requested_timezone: sourceData?.requested_timezone,
-    // this is incorrect - `data.cols` are not the same as `data.results_metadata.columns`
-    results_metadata: { columns: columns as unknown as Field[] },
+    results_metadata: { columns },
   };
 }

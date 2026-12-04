@@ -1,5 +1,5 @@
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
-import { assoc } from "icepick";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -21,6 +21,10 @@ import {
   setParameterName as setParamName,
   setParameterType as setParamType,
 } from "metabase/parameters/utils/dashboards";
+import {
+  getMappingOptionByTarget,
+  getParameterMappingOptions,
+} from "metabase/parameters/utils/mapping-options";
 import { getParameterValuesByIdFromQueryParams } from "metabase/parameters/utils/parameter-parsing";
 import { createAction, createThunkAction } from "metabase/redux";
 import { selectTab, setParameterValues } from "metabase/redux/dashboard";
@@ -111,10 +115,8 @@ function updateParameter(
 
   const index = _.findIndex(dashboard.parameters, (p) => p.id === id);
   if (index >= 0) {
-    const parameters = assoc(
-      dashboard.parameters,
-      index,
-      parameterUpdater(dashboard.parameters[index]),
+    const parameters = dashboard.parameters.map((parameter, i) =>
+      i === index ? parameterUpdater(parameter) : parameter,
     );
     dispatch(
       setDashboardAttributes({ id: dashboard.id, attributes: { parameters } }),
@@ -769,7 +771,11 @@ export const setParameterType = createThunkAction(
             sectionId,
           );
       } else if (parameter.type !== type) {
-        resetNativeCardParameterMappings(getState, dispatch, parameterId);
+        removeIncompatibleNativeCardParameterMappings(
+          getState,
+          dispatch,
+          setParamType(parameter, type, sectionId),
+        );
       }
 
       if (!haveRestoredParameterMappingsToPristine) {
@@ -779,20 +785,26 @@ export const setParameterType = createThunkAction(
         );
       }
 
-      restoreValueConfigIfNeeded(getState, dispatch, parameterId, sectionId);
+      if (parameter.sectionId !== sectionId) {
+        restoreValueConfigIfNeeded(getState, dispatch, parameterId, sectionId);
+      }
 
       return { id: parameterId, type };
     },
 );
 
-function resetNativeCardParameterMappings(
+function removeIncompatibleNativeCardParameterMappings(
   getState: GetState,
   dispatch: Dispatch,
-  parameterId: ParameterId,
+  parameter: Parameter,
 ) {
   const dashboard = getDashboardComplete(getState());
   const dashcards = dashboard?.dashcards ?? [];
   const questionById = getQuestions(getState());
+  const parameterDashcard = findDashCardForInlineParameter(
+    parameter.id,
+    dashcards,
+  );
 
   const newAttributes = dashcards.reduce(
     (attributes: SetDashCardAttributesOpts[], dashcard) => {
@@ -804,10 +816,27 @@ function resetNativeCardParameterMappings(
       const newParameterMappings = parameterMappings.filter(
         (parameterMapping) => {
           const question = questionById[parameterMapping.card_id];
-          return (
-            parameterMapping.parameter_id !== parameterId ||
+          if (
+            parameterMapping.parameter_id !== parameter.id ||
             !question ||
             !Lib.queryDisplayInfo(question.query()).isNative
+          ) {
+            return true;
+          }
+          const mappingOptions = getParameterMappingOptions(
+            question,
+            parameter,
+            question.card(),
+            dashcard,
+            parameterDashcard,
+          );
+          return (
+            getMappingOptionByTarget(
+              mappingOptions,
+              parameterMapping.target,
+              question,
+              parameter,
+            ) != null
           );
         },
       );
@@ -1201,12 +1230,11 @@ export const setParameterValuesFromQueryParams =
     dispatch(setParameterValues(parameterValues));
   };
 
-/**
- * Turns auto-apply filters on or off for the loaded dashboard without saving
- * it, applying the pending filter values first.
- */
-export const setAutoApplyFilters =
-  (isEnabled: boolean) => (dispatch: Dispatch, getState: GetState) => {
+export const TOGGLE_AUTO_APPLY_FILTERS =
+  "metabase/dashboard/TOGGLE_AUTO_APPLY_FILTERS";
+export const toggleAutoApplyFilters = createThunkAction(
+  TOGGLE_AUTO_APPLY_FILTERS,
+  (isEnabled: boolean) => (dispatch, getState) => {
     const dashboardId = getDashboardId(getState());
 
     if (dashboardId) {
@@ -1217,18 +1245,6 @@ export const setAutoApplyFilters =
           attributes: { auto_apply_filters: isEnabled },
         }),
       );
-    }
-  };
-
-export const TOGGLE_AUTO_APPLY_FILTERS =
-  "metabase/dashboard/TOGGLE_AUTO_APPLY_FILTERS";
-export const toggleAutoApplyFilters = createThunkAction(
-  TOGGLE_AUTO_APPLY_FILTERS,
-  (isEnabled: boolean) => (dispatch, getState) => {
-    const dashboardId = getDashboardId(getState());
-
-    if (dashboardId) {
-      dispatch(setAutoApplyFilters(isEnabled));
       dispatch(updateDashboard({ attributeNames: ["auto_apply_filters"] }));
       if (!isEnabled) {
         trackAutoApplyFiltersDisabled(dashboardId);

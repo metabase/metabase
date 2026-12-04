@@ -1,12 +1,13 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import { assocIn } from "icepick";
 import type { ComponentProps } from "react";
 
 import {
+  createMockMetabotChainOfThoughtPart,
   createMockMetabotConversationDetail,
   createMockMetabotMessage,
   createMockMetabotTextMessage,
+  createMockMetabotTextPart,
   createMockMetabotToolCallPart,
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
@@ -32,15 +33,18 @@ import {
   setup as renderMetabotChat,
   thumbsDown,
   thumbsUp,
+  updateTestConversation,
 } from "metabase/metabot/tests/utils";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import {
   createMockCard,
   createMockCollection,
   createMockDocument,
   createMockUser,
 } from "metabase-types/api/mocks";
-import { createMockStructuredDatasetQuery } from "metabase-types/api/mocks/query";
 
 import {
   AgentMessage,
@@ -154,6 +158,166 @@ describe("AgentMessage", () => {
     expect(screen.queryByTestId("picker")).not.toBeInTheDocument();
   });
 
+  describe("reply duration", () => {
+    const text = () => createMockMetabotTextPart({ message: "the answer" });
+    const toolBlock = () =>
+      createMockMetabotChainOfThoughtPart({
+        steps: [
+          { kind: "tool", id: "t1", name: "analyze_data", status: "ended" },
+        ],
+      });
+    const queryDuration = () => screen.queryByTestId("metabot-reply-duration");
+
+    it("shows how long the server worked on a finished reply", () => {
+      setup({ parts: [text()], elapsedMs: 21000 });
+
+      expect(queryDuration()).toHaveTextContent("Worked for 21 seconds");
+    });
+
+    it("shows minutes and seconds for a long reply", () => {
+      setup({ parts: [text()], elapsedMs: 696000 });
+
+      expect(queryDuration()).toHaveTextContent(
+        "Worked for 11 minutes 36 seconds",
+      );
+    });
+
+    it("drops the seconds on an even minute", () => {
+      setup({ parts: [text()], elapsedMs: 60000 });
+
+      expect(queryDuration()).toHaveTextContent("Worked for 1 minute");
+    });
+
+    it("rolls a reply under 5 seconds up to Worked briefly", () => {
+      setup({ parts: [text()], elapsedMs: 3400 });
+
+      expect(queryDuration()).toHaveTextContent("Worked briefly");
+    });
+
+    it("shows one duration for a reply with several chain of thought blocks", () => {
+      setup({
+        parts: [toolBlock(), text(), toolBlock(), text()],
+        elapsedMs: 21000,
+      });
+
+      expect(screen.getAllByTestId("metabot-chain-of-thought")).toHaveLength(2);
+      expect(screen.getAllByText("Worked on it")).toHaveLength(2);
+      expect(screen.getAllByTestId("metabot-reply-duration")).toHaveLength(1);
+    });
+
+    it("shows the duration of a reply that errored after it showed work", () => {
+      setup({
+        parts: [toolBlock()],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      expect(queryDuration()).toHaveTextContent("Worked for 9 seconds");
+    });
+
+    it("shows the duration after the steps of a reply that errored after text and steps", () => {
+      setup({
+        parts: [text(), toolBlock()],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      const steps = screen.getByTestId("metabot-chain-of-thought");
+      const duration = screen.getByTestId("metabot-reply-duration");
+      expect(duration).toHaveTextContent("Worked for 9 seconds");
+      expect(
+        steps.compareDocumentPosition(duration) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("keeps the duration under the text of a reply that errored after text and only hidden steps", () => {
+      setup({
+        parts: [
+          text(),
+          createMockMetabotChainOfThoughtPart({
+            steps: [
+              { kind: "tool", id: "t1", name: "load_skill", status: "ended" },
+            ],
+          }),
+        ],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      const [textMessage] = screen.getAllByTestId("metabot-chat-message");
+      expect(
+        within(textMessage).getByTestId("metabot-reply-duration"),
+      ).toHaveTextContent("Worked for 9 seconds");
+    });
+
+    it("shows no duration on a reply that errored before it showed anything", () => {
+      setup({
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 300,
+      });
+
+      expect(screen.getByTestId("metabot-chat-message")).toBeInTheDocument();
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration on a reply that errored after only hidden steps", () => {
+      setup({
+        parts: [
+          createMockMetabotChainOfThoughtPart({
+            steps: [
+              { kind: "tool", id: "t1", name: "load_skill", status: "ended" },
+            ],
+          }),
+        ],
+        status: { type: "errored", error: { message: "boom" } },
+        elapsedMs: 9000,
+      });
+
+      expect(screen.getByText(/Something went wrong/)).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("metabot-chain-of-thought"),
+      ).not.toBeInTheDocument();
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration when the server sent none", () => {
+      setup({ parts: [text()] });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration while the reply is streaming", () => {
+      setup({ parts: [text()], elapsedMs: 21000 }, { isStreaming: true });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration on a stopped reply", () => {
+      setup({
+        parts: [text()],
+        status: { type: "aborted" },
+        elapsedMs: 21000,
+      });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("shows no duration in a read-only conversation", () => {
+      setup({ parts: [text()], elapsedMs: 21000 }, { readonly: true });
+
+      expect(queryDuration()).not.toBeInTheDocument();
+    });
+
+    it("renders nothing for a done reply with no visible parts", () => {
+      setup({ parts: [createMockMetabotToolCallPart()], elapsedMs: 21000 });
+
+      expect(
+        screen.queryByTestId("metabot-chat-message"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("feedback controls", () => {
     const conversation = [
       createMockMetabotTextMessage("user", "hi"),
@@ -193,6 +357,37 @@ describe("AgentMessage", () => {
       ).not.toBeInTheDocument();
       expect(
         screen.queryByTestId("metabot-chat-message-thumbs-down"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("generated chart", () => {
+    const generatedChartPart: MetabotMessage["parts"][number] = {
+      id: "g1",
+      role: "agent",
+      type: "data_part",
+      part: {
+        type: "data-generated_entity",
+        data: {
+          type: "card",
+          id: "chart-1",
+          title: "Orders by month",
+          query: {
+            id: "query-1",
+            query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+          },
+        },
+      },
+    };
+
+    it("shows a link to open the chart when charts show as links", () => {
+      setup({ parts: [generatedChartPart] }, { chartsAsLinks: true });
+
+      expect(
+        screen.getByTestId("metabot-inline-chart-link"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("metabot-inline-chart"),
       ).not.toBeInTheDocument();
     });
   });
@@ -452,15 +647,24 @@ describe("AgentMessage", () => {
 
 describe("UserMessage chart mentions", () => {
   it("renders a chart mention as an icon chip using conversation state", async () => {
-    const datasetQuery = createMockStructuredDatasetQuery();
-    const metabotState = assocIn(
-      getMetabotInitialState(),
-      ["conversations", "omnibot", "state"],
+    const datasetQuery = Lib.createTestJsQuery(
+      SAMPLE_PROVIDER,
+      DEFAULT_TEST_QUERY,
+    );
+    const initialState = getMetabotInitialState();
+    const omnibotConversationId = checkNotNull(
+      initialState.agents.omnibot,
+    ).conversationId;
+    const metabotState = updateTestConversation(
+      initialState,
+      omnibotConversationId,
       {
-        charts: {
-          "chart-1": {
-            queries: [datasetQuery],
-            visualization_settings: { chart_type: "bar" },
+        state: {
+          charts: {
+            "chart-1": {
+              queries: [datasetQuery],
+              visualization_settings: { chart_type: "bar" },
+            },
           },
         },
       },

@@ -9,6 +9,7 @@
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.test-util :as qp.test-util]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.relative-datetime :as qp.relative-datetime]
    [metabase.test :as mt]
    [metabase.test.util.timezone :as test.tz]))
@@ -21,18 +22,19 @@
 (defn- getdate-vs-ss-ts-test-thunk-generator!
   [unit value]
   (fn []
-    ;; `with-redefs` forces use of `gettime()` in :relative-datetime transformation even for units gte or eq to :day.
-    ;; This was standard before PR #38604, now server side timestamps are used for that. This test confirms that
-    ;; server side generated timestamp (ie. new code path) results are equal to old code path results, that were not
-    ;; cacheable.
-    (let [rel-dt-clause [:relative-datetime {} value unit]
-          honey {:select [[(mt/with-dynamic-fn-redefs [qp.relative-datetime/use-server-side-relative-datetime? (constantly false)]
-                             (sql.qp/->honeysql driver/*driver* rel-dt-clause))]
-                          [(sql.qp/->honeysql driver/*driver* rel-dt-clause)]]}
-          sql (sql/format honey)
-          result (apply run-native-query sql)
-          [db-generated ss-generated] (-> result mt/rows first)]
-      (is (= db-generated ss-generated)))))
+    ;; Pin both paths to the same instant in the results timezone. A database's live clock otherwise uses its
+    ;; session timezone, which can differ from the timezone overrides exercised by these tests.
+    (doseq [instant ["2026-11-29T01:30:00Z" "2026-11-29T12:30:00Z"]]
+      (testing instant
+        (qp.timezone/with-pinned-now (t/instant instant)
+          (let [rel-dt-clause [:relative-datetime {} value unit]
+                honey {:select [[(mt/with-dynamic-fn-redefs [qp.relative-datetime/use-server-side-relative-datetime? (constantly false)]
+                                   (sql.qp/->honeysql driver/*driver* rel-dt-clause))]
+                                [(sql.qp/->honeysql driver/*driver* rel-dt-clause)]]}
+                sql (sql/format honey)
+                result (apply run-native-query sql)
+                [db-generated ss-generated] (-> result mt/rows first)]
+            (is (= db-generated ss-generated))))))))
 
 ;; See #38779
 (defmethod driver/database-supports? [::driver/driver ::server-side-relative-datetime]
@@ -128,3 +130,16 @@
                                   [:field (mt/id :coerced-date-times-table :text_date) {:base-type :type/Text}]
                                   -15 :day {:include-current true}]]})
                      mt/rows))))))))
+
+(deftest server-side-relative-datetime-reads-the-pinned-clock-test
+  (testing "a relative date computed in the JVM starts from the moment `with-pinned-now` fixed"
+    (mt/with-driver :h2
+      (mt/with-results-timezone-id "UTC"
+        (let [thirty-days-ago #(-> (qp.relative-datetime/maybe-cacheable-relative-datetime-honeysql
+                                    :h2 :day -30 :base-type :type/DateTime)
+                                   sql/format-expr)]
+          (is (= ["CAST(? AS timestamp)" "2020-05-18 00:00:00"]
+                 (qp.timezone/with-pinned-now (t/instant "2020-06-17T12:00:00Z")
+                   (thirty-days-ago))))
+          (testing "control: unpinned, the real clock"
+            (is (not= ["CAST(? AS timestamp)" "2020-05-18 00:00:00"] (thirty-days-ago)))))))))

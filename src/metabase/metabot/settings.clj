@@ -264,14 +264,27 @@
                   (validate-model-ref! new-value))
                 (setting/set-value-of-type! :string :llm-mini-model (llm.provider/canonical-model-ref new-value))))
 
+(defn llm-model-configured?
+  "Whether the connection that `model-ref` names has the credentials it needs."
+  [model-ref]
+  (llm.provider/connection-usable? (llm.provider/model-ref->connection-key model-ref)))
+
 (defsetting llm-metabot-configured?
   "Whether the connection selected for Metabot has the credentials it needs."
   :type       :boolean
   :visibility :public
   :setter     :none
   :export?    false
-  :getter     #(llm.provider/connection-usable?
-                (llm.provider/model-ref->connection-key (llm-metabot-provider)))
+  :getter     #(llm-model-configured? (llm-metabot-provider))
+  :doc        false)
+
+(defsetting llm-mini-model-configured?
+  "Whether the connection selected for the mini model has the credentials it needs."
+  :type       :boolean
+  :visibility :authenticated
+  :setter     :none
+  :export?    false
+  :getter     #(llm-model-configured? (llm-mini-model))
   :doc        false)
 
 (defsetting llm-metabot-supports-reasoning?
@@ -354,7 +367,7 @@
       env-var-value)))
 
 (defsetting ai-usage-max-retention-days
-  (deferred-tru "Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.")
+  (deferred-tru "Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, metabot_llm_call, metabot_tool_call, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.")
   :type       :integer
   :visibility :admin
   :setter     :none
@@ -367,6 +380,8 @@
 - `ai_usage_log`
 - `metabot_conversation`
 - `metabot_message`
+- `metabot_llm_call`
+- `metabot_tool_call` (with the inputs and outputs of the tool calls)
 - `agent_api_call_log`
 - `api_key_usage_log`
 

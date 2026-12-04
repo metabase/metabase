@@ -29,7 +29,6 @@
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
-   [metabase.app-db.query :as mdb.query]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.cmd.load-from-h2 :as load-from-h2]
@@ -38,6 +37,7 @@
    [metabase.config.core :as config]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -45,7 +45,6 @@
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.json :as json]
-   [metabase.warehouse-schema-overlay.core :as warehouse-schema-overlay]
    [toucan2.core :as t2])
   (:import
    (liquibase Scope)
@@ -117,7 +116,7 @@
                                          :first_name   (mt/random-name)
                                          :last_name    (mt/random-name)
                                          :password     (str (random-uuid))
-                                         :date_joined  :%now
+                                         :date_joined  [:now]
                                          :is_active    true
                                          :is_superuser false)))
 
@@ -221,21 +220,21 @@
                                                                                           :name      "populate-collection-created-at-test-db"}))
             table-id    (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      database-id
                                                                                        :name       "Table"
-                                                                                       :created_at :%now
-                                                                                       :updated_at :%now
+                                                                                       :created_at [:now]
+                                                                                       :updated_at [:now]
                                                                                        :active     true}))
             field-1-id  (first (t2/insert-returning-pks! (t2/table-name :model/Field) {:name          "F1"
                                                                                        :table_id      table-id
                                                                                        :base_type     "type/Text"
                                                                                        :database_type "TEXT"
-                                                                                       :created_at    :%now
-                                                                                       :updated_at    :%now}))
+                                                                                       :created_at    [:now]
+                                                                                       :updated_at    [:now]}))
             field-2-id  (first (t2/insert-returning-pks! (t2/table-name :model/Field) {:name          "F2"
                                                                                        :table_id      table-id
                                                                                        :base_type     "type/Text"
                                                                                        :database_type "TEXT"
-                                                                                       :created_at    :%now
-                                                                                       :updated_at    :%now}))
+                                                                                       :created_at    [:now]
+                                                                                       :updated_at    [:now]}))
             _           (t2/insert! (t2/table-name :model/Dimension) {:field_id   field-1-id
                                                                       :name       "F1 D1"
                                                                       :type       "internal"
@@ -269,21 +268,21 @@
                                                                                    :last_name   "Hughes"
                                                                                    :email       "howard@aircraft.com"
                                                                                    :password    "superstrong"
-                                                                                   :date_joined :%now}))
+                                                                                   :date_joined [:now]}))
             db-id    (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                        :engine     "postgres"
-                                                                                       :created_at :%now
-                                                                                       :updated_at :%now
+                                                                                       :created_at [:now]
+                                                                                       :updated_at [:now]
                                                                                        :settings    "{\"database-enable-actions\":true}"
                                                                                        :details    "{}"}))
             table-id (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                     :name       "Table"
-                                                                                    :created_at :%now
-                                                                                    :updated_at :%now
+                                                                                    :created_at [:now]
+                                                                                    :updated_at [:now]
                                                                                     :active     true}))
             model-id (first (t2/insert-returning-pks! (t2/table-name :model/Card) {:name                   "My Saved Question"
-                                                                                   :created_at             :%now
-                                                                                   :updated_at             :%now
+                                                                                   :created_at             [:now]
+                                                                                   :updated_at             [:now]
                                                                                    :creator_id             user-id
                                                                                    :table_id               table-id
                                                                                    :display                "table"
@@ -295,8 +294,8 @@
                                                                 :type       "implicit"
                                                                 :model_id   model-id
                                                                 :archived   false
-                                                                :created_at :%now
-                                                                :updated_at :%now})]
+                                                                :created_at [:now]
+                                                                :updated_at [:now]})]
         (is (thrown? clojure.lang.ExceptionInfo
                      (t2/delete! :model/Database :id db-id)))
         (migrate!)
@@ -307,14 +306,14 @@
     (impl/test-migrations ["v46.00-088" "v46.00-090"] [migrate!]
       (let [db-id    (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "DB"
                                                                                        :engine     "h2"
-                                                                                       :created_at :%now
-                                                                                       :updated_at :%now
+                                                                                       :created_at [:now]
+                                                                                       :updated_at [:now]
                                                                                        :details    "{}"}))
             table-id (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                     :schema     "SchemaName"
                                                                                     :name       "Table"
-                                                                                    :created_at :%now
-                                                                                    :updated_at :%now
+                                                                                    :created_at [:now]
+                                                                                    :updated_at [:now]
                                                                                     :active     true}))
             _        (t2/query-one {:insert-into :sandboxes
                                     :values      [{:group_id             1
@@ -331,11 +330,11 @@
         ;; Two rows are present in `sandboxes`
         (is (= [{:id 1, :group_id 1, :table_id table-id, :card_id nil, :attribute_remappings "{\"foo\", 1}" :permission_id nil}
                 {:id 2, :group_id 2, :table_id table-id, :card_id nil, :attribute_remappings "{\"foo\", 1}" :permission_id nil}]
-               (mdb.query/query {:select [:*] :from [:sandboxes]})))
+               (mdb/query {:select [:*] :from [:sandboxes]})))
         (migrate!)
         ;; Only the sandbox with a corresponding `Permissions` row is present
         (is (= [{:id 1, :group_id 1, :table_id table-id, :card_id nil, :attribute_remappings "{\"foo\", 1}", :permission_id perm-id}]
-               (mdb.query/query {:select [:*] :from [:sandboxes]})))))))
+               (mdb/query {:select [:*] :from [:sandboxes]})))))))
 
 ;;;
 ;;; 47 tests
@@ -348,25 +347,25 @@
              mysql-db-id] (t2/insert-returning-pks! (t2/table-name :model/Database)
                                                     [{:name "PG Database"
                                                       :engine "postgres"
-                                                      :created_at :%now
-                                                      :updated_at :%now
+                                                      :created_at [:now]
+                                                      :updated_at [:now]
                                                       :details "{}"}
                                                      {:name "MySQL Database"
                                                       :engine "mysql"
-                                                      :created_at :%now
-                                                      :updated_at :%now
+                                                      :created_at [:now]
+                                                      :updated_at [:now]
                                                       :details "{}"}])
             [pg-table-id
              mysql-table-id] (t2/insert-returning-pks! (t2/table-name :model/Table)
                                                        [{:db_id pg-db-id
                                                          :name "PG Table"
-                                                         :created_at :%now
-                                                         :updated_at :%now
+                                                         :created_at [:now]
+                                                         :updated_at [:now]
                                                          :active true}
                                                         {:db_id mysql-db-id
                                                          :name "MySQL Table"
-                                                         :created_at :%now
-                                                         :updated_at :%now
+                                                         :created_at [:now]
+                                                         :updated_at [:now]
                                                          :active true}])
             [pg-field-1-id
              pg-field-2-id
@@ -403,23 +402,23 @@
                      :values      [{:first_name    "Cam"
                                     :last_name     "Era"
                                     :email         "cam@era.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :password      "password"
                                     :password_salt "and pepper"
                                     :google_auth   false}
                                    {:first_name    "Google Cam"
                                     :last_name     "Era"
                                     :email         "ldap_cam@era.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :password      "password"
                                     :password_salt "and pepper"
                                     :google_auth   true}]})
       (migrate!)
       (is (= [{:first_name "Cam", :sso_source nil}
               {:first_name "Google Cam", :sso_source "google"}]
-             (mdb.query/query {:select   [:first_name :sso_source]
-                               :from     [:core_user]
-                               :order-by [[:id :asc]]}))))))
+             (mdb/query {:select   [:first_name :sso_source]
+                         :from     [:core_user]
+                         :order-by [[:id :asc]]}))))))
 
 (deftest ^:mb/old-migrations-test migrate-ldap-auth-test
   (testing "Migration v47.00-013 and v47.00-014: migrate ldap_auth into sso_source"
@@ -428,23 +427,23 @@
                      :values      [{:first_name    "Cam"
                                     :last_name     "Era"
                                     :email         "cam@era.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :password      "password"
                                     :password_salt "and pepper"
                                     :ldap_auth     false}
                                    {:first_name    "LDAP Cam"
                                     :last_name     "Era"
                                     :email         "ldap_cam@era.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :password      "password"
                                     :password_salt "and pepper"
                                     :ldap_auth     true}]})
       (migrate!)
       (is (= [{:first_name "Cam", :sso_source nil}
               {:first_name "LDAP Cam", :sso_source "ldap"}]
-             (mdb.query/query {:select   [:first_name :sso_source]
-                               :from     [:core_user]
-                               :order-by [[:id :asc]]}))))))
+             (mdb/query {:select   [:first_name :sso_source]
+                         :from     [:core_user]
+                         :order-by [[:id :asc]]}))))))
 
 (deftest ^:mb/old-migrations-test migrate-grid-from-18-to-24-test
   (impl/test-migrations ["v47.00-031" "v47.00-032"] [migrate!]
@@ -523,7 +522,7 @@
                                                       :model_id    1
                                                       :user_id     user-id
                                                       :object      "{}"
-                                                      :timestamp   :%now})
+                                                      :timestamp   [:now]})
             rev-dash-2-old  (t2/insert-returning-pk! (t2/table-name :model/Revision)
                                                      {:model       "dashboard"
                                                       :model_id    2
@@ -536,7 +535,7 @@
                                                       :model_id    2
                                                       :user_id     user-id
                                                       :object      "{}"
-                                                      :timestamp   :%now})
+                                                      :timestamp   [:now]})
             rev-card-1-old  (t2/insert-returning-pk! (t2/table-name :model/Revision)
                                                      {:model       "card"
                                                       :model_id    1
@@ -549,7 +548,7 @@
                                                       :model_id    1
                                                       :user_id     user-id
                                                       :object      "{}"
-                                                      :timestamp   :%now})]
+                                                      :timestamp   [:now]})]
         (migrate!)
         (is (= #{false} (t2/select-fn-set :most_recent (t2/table-name :model/Revision)
                                           :id [:in [rev-dash-1-old rev-dash-2-old rev-card-1-old]])))
@@ -596,14 +595,14 @@
         (doseq [view-name new-view-names]
           (testing (str "View " view-name " should be created")
             ;; Just assert that something was returned by the query and no exception was thrown
-            (is (partial= [] (t2/query (str "SELECT 1 FROM " view-name))))))
+            (is (partial= [] (t2/query {:select [[[:inline 1] :one]] :from [(keyword view-name)]})))))
         #_#_;; TODO: this is commented out temporarily because it flakes for MySQL (metabase#37884)
             (migrate! :down 47)
           (testing "Views should be removed when downgrading"
             (doseq [view-name new-view-names]
               (is (thrown?
                    clojure.lang.ExceptionInfo
-                   (t2/query (str "SELECT 1 FROM " view-name))))))))))
+                   (t2/query {:select [[[:inline 1] :one]] :from [(keyword view-name)]})))))))))
 
 (deftest ^:mb/old-migrations-test activity-data-migration-postgres-mysql-test
   (testing "Migration v48.00-049"
@@ -614,7 +613,7 @@
         (let [_activity-1 (t2/insert-returning-pks! :activity
                                                     {:topic       "card-create"
                                                      :user_id     1
-                                                     :timestamp   :%now
+                                                     :timestamp   [:now]
                                                      :model       "Card"
                                                      :model_id    2
                                                      :database_id 1
@@ -646,7 +645,7 @@
         (let [_activity-1 (t2/insert-returning-pks! "activity"
                                                     {:topic       "card-create"
                                                      :user_id     1
-                                                     :timestamp   :%now
+                                                     :timestamp   [:now]
                                                      :model       "Card"
                                                      :model_id    2
                                                      :database_id 1
@@ -680,27 +679,27 @@
                                                                                           :name      "populate-collection-created-at-test-db"}))
             table-1-id  (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      database-id
                                                                                        :name       "Table 1"
-                                                                                       :created_at :%now
-                                                                                       :updated_at :%now
+                                                                                       :created_at [:now]
+                                                                                       :updated_at [:now]
                                                                                        :active     true}))
             table-2-id  (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      database-id
                                                                                        :name       "Table 2"
-                                                                                       :created_at :%now
-                                                                                       :updated_at :%now
+                                                                                       :created_at [:now]
+                                                                                       :updated_at [:now]
                                                                                        :active     true}))
             field-1-id  (first (t2/insert-returning-pks! (t2/table-name :model/Field) {:name          "F1"
                                                                                        :table_id      table-1-id
                                                                                        :base_type     "type/Text"
                                                                                        :database_type "TEXT"
-                                                                                       :created_at    :%now
-                                                                                       :updated_at    :%now
+                                                                                       :created_at    [:now]
+                                                                                       :updated_at    [:now]
                                                                                        :active        false}))
             field-2-id  (first (t2/insert-returning-pks! (t2/table-name :model/Field) {:name               "F2"
                                                                                        :table_id           table-2-id
                                                                                        :base_type          "type/Text"
                                                                                        :database_type      "TEXT"
-                                                                                       :created_at         :%now
-                                                                                       :updated_at         :%now
+                                                                                       :created_at         [:now]
+                                                                                       :updated_at         [:now]
                                                                                        :active             true
                                                                                        :fk_target_field_id field-1-id
                                                                                        :semantic_type      "type/FK"}))]
@@ -735,7 +734,7 @@
                                                                 :first_name "Metabase Internal User"
                                                                 :email "internal@metabase.com"
                                                                 :password (str (random-uuid))
-                                                                :date_joined :%now}))
+                                                                :date_joined [:now]}))
             original-db-names (t2/select-fn-set :name :metabase_database)
             original-collections (t2/select-fn-set :name :collection)
             check-before (fn []
@@ -770,28 +769,28 @@
                                                               :collection_id   nil
                                                               :alert_condition "rows"
                                                               :parameters      "[]"
-                                                              :created_at      :%now
-                                                              :updated_at      :%now}))
+                                                              :created_at      [:now]
+                                                              :updated_at      [:now]}))
             dashboard-id (first (t2/insert-returning-pks! :report_dashboard {:name       "A dashboard"
                                                                              :creator_id user-id
                                                                              :parameters "[]"
-                                                                             :created_at :%now
-                                                                             :updated_at :%now}))
+                                                                             :created_at [:now]
+                                                                             :updated_at [:now]}))
             dash-subscription-id (first (t2/insert-returning-pks! :pulse {:name            "A dashboard subscription"
                                                                           :creator_id      user-id
                                                                           :dashboard_id    dashboard-id
                                                                           :collection_id   nil
                                                                           :alert_condition "rows"
                                                                           :parameters      "[]"
-                                                                          :created_at      :%now
-                                                                          :updated_at      :%now}))
+                                                                          :created_at      [:now]
+                                                                          :updated_at      [:now]}))
             legacy-pulse-id (first (t2/insert-returning-pks! :pulse {:name            "A legacy pulse"
                                                                      :creator_id      user-id
                                                                      :collection_id   nil
                                                                      :alert_condition nil
                                                                      :parameters      "[]"
-                                                                     :created_at      :%now
-                                                                     :updated_at      :%now}))]
+                                                                     :created_at      [:now]
+                                                                     :updated_at      [:now]}))]
         (migrate!)
         (is (t2/exists? :pulse :id dash-subscription-id))
         (is (t2/exists? :pulse :id alert-id))
@@ -805,12 +804,22 @@
            (:count
             (t2/query-one
              (case (mdb/db-type)
-               :postgres "SELECT COUNT(*) as count FROM pg_indexes WHERE
-                           tablename = 'databasechangelog' AND indexname = 'idx_databasechangelog_id_author_filename';"
-               :mysql    "SELECT COUNT(*) as count FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_NAME = 'DATABASECHANGELOG' AND INDEX_NAME = 'idx_databasechangelog_id_author_filename';"
+               :postgres {:select [[[:count :*] :count]]
+                          :from   [:pg_indexes]
+                          :where  [:and
+                                   [:= :tablename "databasechangelog"]
+                                   [:= :indexname "idx_databasechangelog_id_author_filename"]]}
+               :mysql    {:select [[[:count :*] :count]]
+                          :from   [:information_schema.statistics]
+                          :where  [:and
+                                   [:= :table_name "DATABASECHANGELOG"]
+                                   [:= :index_name "idx_databasechangelog_id_author_filename"]]}
                ;; h2 has a strange way of naming constraint
-               :h2       "SELECT COUNT(*) as count FROM information_schema.indexes
-                           WHERE TABLE_NAME = 'DATABASECHANGELOG' AND INDEX_NAME = 'IDX_DATABASECHANGELOG_ID_AUTHOR_FILENAME_INDEX_1';"))))))))
+               :h2       {:select [[[:count :*] :count]]
+                          :from   [:information_schema.indexes]
+                          :where  [:and
+                                   [:= :table_name "DATABASECHANGELOG"]
+                                   [:= :index_name "IDX_DATABASECHANGELOG_ID_AUTHOR_FILENAME_INDEX_1"]]}))))))))
 
 (deftest ^:mb/old-migrations-test enable-public-sharing-default-test
   (testing "enable-public-sharing is not set for new instances"
@@ -928,8 +937,8 @@
         (t2/query "DROP INDEX IF EXISTS idx_uniq_field_table_id_parent_id_name_2col;"))
       (let [db-id (t2/insert-returning-pk! :metabase_database
                                            {:details    "{}"
-                                            :created_at :%now
-                                            :updated_at :%now
+                                            :created_at [:now]
+                                            :updated_at [:now]
                                             :engine     "h2"
                                             :is_sample  false
                                             :name       "populate-is-defective-duplicate-test-db"})
@@ -937,8 +946,8 @@
                      (t2/insert-returning-instance! :metabase_table
                                                     {:db_id      db-id
                                                      :name       (mt/random-name)
-                                                     :created_at :%now
-                                                     :updated_at :%now
+                                                     :created_at [:now]
+                                                     :updated_at [:now]
                                                      :active     true}))
             field! (fn [table values]
                      (t2/insert-returning-instance! :metabase_field
@@ -946,8 +955,8 @@
                                                             :parent_id     nil
                                                             :base_type     "type/Text"
                                                             :database_type "TEXT"
-                                                            :created_at    :%now
-                                                            :updated_at    :%now}
+                                                            :created_at    [:now]
+                                                            :updated_at    [:now]}
                                                            values)))
             earlier #t "2023-01-01T00:00:00"
             later   #t "2024-01-01T00:00:00"
@@ -1004,16 +1013,16 @@
     (impl/test-migrations ["v49.2024-06-27T00:00:00" "v49.2024-06-27T00:00:08"] [migrate!]
       (let [db-id (t2/insert-returning-pk! :metabase_database
                                            {:details    "{}"
-                                            :created_at :%now
-                                            :updated_at :%now
+                                            :created_at [:now]
+                                            :updated_at [:now]
                                             :engine     "h2"
                                             :is_sample  false
                                             :name       "populate-is-defective-duplicate-test-db"})
             table (t2/insert-returning-instance! :metabase_table
                                                  {:db_id      db-id
                                                   :name       (mt/random-name)
-                                                  :created_at :%now
-                                                  :updated_at :%now
+                                                  :created_at [:now]
+                                                  :updated_at [:now]
                                                   :active     true})
             field! (fn [values]
                      (t2/insert-returning-instance! :metabase_field
@@ -1021,8 +1030,8 @@
                                                             :parent_id     nil
                                                             :base_type     "type/Text"
                                                             :database_type "TEXT"
-                                                            :created_at    :%now
-                                                            :updated_at    :%now}
+                                                            :created_at    [:now]
+                                                            :updated_at    [:now]}
                                                            values)))
             field-no-parent-1     (field! {:name "F1", :active true, :parent_id nil})
             field-no-parent-2     (field! {:name "F2", :active true, :parent_id nil})
@@ -1085,16 +1094,16 @@
          (fn [migrate!]
            (let [db-id (t2/insert-returning-pk! :metabase_database
                                                 {:details    "{}"
-                                                 :created_at :%now
-                                                 :updated_at :%now
+                                                 :created_at [:now]
+                                                 :updated_at [:now]
                                                  :engine     "h2"
                                                  :is_sample  false
                                                  :name       ""})
                  table (t2/insert-returning-instance! :metabase_table
                                                       {:db_id      db-id
                                                        :name       (mt/random-name)
-                                                       :created_at :%now
-                                                       :updated_at :%now
+                                                       :created_at [:now]
+                                                       :updated_at [:now]
                                                        :active     true})
                  field! (fn [values]
                           (t2/insert-returning-instance! :metabase_field
@@ -1103,8 +1112,8 @@
                                                                  :parent_id     nil
                                                                  :base_type     "type/Text"
                                                                  :database_type "TEXT"
-                                                                 :created_at    :%now
-                                                                 :updated_at    :%now}
+                                                                 :created_at    [:now]
+                                                                 :updated_at    [:now]}
                                                                 values)))
                  _normal-field           (field! {:name "F1", :parent_id nil})
                  create-defective-field! #(field! {:name "F1", :parent_id nil})
@@ -1120,7 +1129,7 @@
                  (let [db-def      {:database-name "field-test-db"}
                        data-source (load-from-h2-test/get-data-source original-app-db-type db-def)]
                    (load-from-h2-test/create-current-database! original-app-db-type db-def data-source)
-                   (binding [mdb.connection/*application-db* (mdb.connection/application-db original-app-db-type data-source)]
+                   (mdb/with-application-db (mdb.connection/application-db original-app-db-type data-source)
                      (load-from-h2/load-from-h2! h2-filename)
                      (testing "The defective field should still exist after loading from H2"
                        (is (= #{defective-field-id}
@@ -1138,16 +1147,16 @@
     (impl/test-migrations ["v49.2024-06-27T00:00:09"] [migrate!]
       (let [db-id         (t2/insert-returning-pk! :metabase_database
                                                    {:details    "{}"
-                                                    :created_at :%now
-                                                    :updated_at :%now
+                                                    :created_at [:now]
+                                                    :updated_at [:now]
                                                     :engine     "h2"
                                                     :is_sample  false
                                                     :name       "some_db"})
             table         (t2/insert-returning-instance! :metabase_table
                                                          {:db_id      db-id
                                                           :name       "some_table"
-                                                          :created_at :%now
-                                                          :updated_at :%now
+                                                          :created_at [:now]
+                                                          :updated_at [:now]
                                                           :active     true})
             field!        (fn [values]
                             (t2/insert-returning-instance! :metabase_field
@@ -1156,8 +1165,8 @@
                                                                    :parent_id     nil
                                                                    :base_type     "type/Text"
                                                                    :database_type "TEXT"
-                                                                   :created_at    :%now
-                                                                   :updated_at    :%now}
+                                                                   :created_at    [:now]
+                                                                   :updated_at    [:now]}
                                                                   values)))
             active+field [[true  (field! {:name "x", :is_defective_duplicate true,  :nfc_path "[\"x\",\"y\"]"})]
                           [true  (field! {:name "x", :is_defective_duplicate false, :nfc_path nil})]
@@ -1238,19 +1247,19 @@
       (let [group-id   (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
             db-id      (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                          :engine     "postgres"
-                                                                                         :created_at :%now
-                                                                                         :updated_at :%now
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
                                                                                          :details    "{}"}))
             table-id-1 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 1"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))
             table-id-2 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 2"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC/with\\slash"
                                                                                       :active     true}))]
         (testing "Unrestricted data access for a DB"
@@ -1369,8 +1378,8 @@
       (let [group-id (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
             db-id    (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                        :engine     "postgres"
-                                                                                       :created_at :%now
-                                                                                       :updated_at :%now
+                                                                                       :created_at [:now]
+                                                                                       :updated_at [:now]
                                                                                        :details    "{}"}))]
         (testing "Native query editing allowed"
           (clear-permissions!)
@@ -1401,25 +1410,25 @@
       (let [group-id   (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
             db-id      (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                          :engine     "postgres"
-                                                                                         :created_at :%now
-                                                                                         :updated_at :%now
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
                                                                                          :details    "{}"}))
             table-id-1 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 1"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))
             table-id-2 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 2"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))
             table-id-3 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 3"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))]
         (testing "One-million-rows download access for a DB"
@@ -1539,13 +1548,13 @@
       (let [group-id   (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
             db-id      (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                          :engine     "postgres"
-                                                                                         :created_at :%now
-                                                                                         :updated_at :%now
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
                                                                                          :details    "{}"}))
             table-id   (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 1"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))]
         (testing "Manage table metadata access for a DB"
@@ -1599,8 +1608,8 @@
       (let [group-id   (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
             db-id      (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                          :engine     "postgres"
-                                                                                         :created_at :%now
-                                                                                         :updated_at :%now
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
                                                                                          :details    "{}"}))]
         (testing "Manage database permission"
           (clear-permissions!)
@@ -1620,7 +1629,7 @@
 (deftest ^:mb/old-migrations-test create-internal-user-test
   (testing "The internal user is created if it doesn't already exist"
     (impl/test-migrations "v50.2024-03-28T16:30:35" [migrate!]
-      (let [get-users #(t2/query "SELECT * FROM core_user")]
+      (let [get-users #(t2/query {:select [:*] :from [:core_user]})]
         (is (= [] (get-users)))
         (migrate!)
         (is (=? [{:id               config/internal-mb-user-id
@@ -1654,8 +1663,8 @@
         :login_attributes nil
         :sso_source       nil
         :type             "internal"
-        :date_joined      :%now})
-      (let [get-users    #(t2/query "SELECT * FROM core_user")
+        :date_joined      [:now]})
+      (let [get-users    #(t2/query {:select [:*] :from [:core_user]})
             users-before (get-users)]
         (migrate!)
         (is (= users-before (get-users)))))))
@@ -1669,18 +1678,18 @@
             group-id     (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
             db-id        (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                            :engine     "postgres"
-                                                                                           :created_at :%now
-                                                                                           :updated_at :%now
+                                                                                           :created_at [:now]
+                                                                                           :updated_at [:now]
                                                                                            :details    "{}"}))
             table-id     (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                         :name       "Table 1"
-                                                                                        :created_at :%now
-                                                                                        :updated_at :%now
+                                                                                        :created_at [:now]
+                                                                                        :updated_at [:now]
                                                                                         :active     true}))
             table-id-2   (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                         :name       "Table 2"
-                                                                                        :created_at :%now
-                                                                                        :updated_at :%now
+                                                                                        :created_at [:now]
+                                                                                        :updated_at [:now]
                                                                                         :active     true}))
             insert-perm! (fn [perm-type perm-value & [table-id schema]]
                            (t2/insert! (t2/table-name :model/DataPermissions)
@@ -1824,8 +1833,8 @@
             dash (t2/insert-returning-pk! (t2/table-name :model/Dashboard)
                                           {:name       "A dashboard"
                                            :creator_id (:id user)
-                                           :created_at :%now
-                                           :updated_at :%now
+                                           :created_at [:now]
+                                           :updated_at [:now]
                                            :cache_ttl  20
                                            :parameters ""})
             card (t2/insert-returning-pk! (t2/table-name :model/Card)
@@ -1836,8 +1845,8 @@
                                            :cache_ttl              30
                                            :creator_id             (:id user)
                                            :database_id            db
-                                           :created_at             :%now
-                                           :updated_at             :%now})]
+                                           :created_at             [:now]
+                                           :updated_at             [:now]})]
         (encryption-test/with-secret-key "whateverwhatever"
           (migrate! :up))
         (is (=? [{:model    "root"
@@ -1924,7 +1933,7 @@
         (t2/insert! clog [{:id            "v50.2024-04-12T12:33:09"
                            :author        "piranha"
                            :filename      "001_update_migrations.yaml"
-                           :dateexecuted  :%now
+                           :dateexecuted  [:now]
                            :orderexecuted (inc last-order)
                            :exectype      "EXECUTED"}])
         (is (=? {:id            "v50.2024-04-12T12:33:09"
@@ -1939,19 +1948,19 @@
       (let [group-id   (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
             db-id      (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                          :engine     "postgres"
-                                                                                         :created_at :%now
-                                                                                         :updated_at :%now
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
                                                                                          :details    "{}"}))
             table-id-1 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 1"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))
             table-id-2 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 2"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))]
         (testing "Unrestricted data access + native query editing"
@@ -2065,19 +2074,19 @@
                                                  {:user_id user-id :group_id group-id-2 :is_group_manager false})
             db-id      (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                          :engine     "postgres"
-                                                                                         :created_at :%now
-                                                                                         :updated_at :%now
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
                                                                                          :details    "{}"}))
             table-id-1 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 1"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))
             table-id-2 (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 2"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :schema     "PUBLIC"
                                                                                       :active     true}))]
         (testing "No self-service in group 1 and unrestricted in group 2 (normal case)"
@@ -2246,14 +2255,14 @@
           group-id     (first (t2/insert-returning-pks! (t2/table-name :model/PermissionsGroup) {:name "Test Group"}))
           db-id        (first (t2/insert-returning-pks! (t2/table-name :model/Database) {:name       "db"
                                                                                          :engine     "postgres"
-                                                                                         :created_at :%now
-                                                                                         :updated_at :%now
+                                                                                         :created_at [:now]
+                                                                                         :updated_at [:now]
                                                                                          :details    "{}"}))
           table-id     (first (t2/insert-returning-pks! (t2/table-name :model/Table) {:db_id      db-id
                                                                                       :name       "Table 1"
                                                                                       :schema     "PUBLIC"
-                                                                                      :created_at :%now
-                                                                                      :updated_at :%now
+                                                                                      :created_at [:now]
+                                                                                      :updated_at [:now]
                                                                                       :active     true}))
           insert-perm! (fn [perm-type perm-value & [table-id]]
                          (t2/insert! (t2/table-name :model/DataPermissions)
@@ -2334,12 +2343,12 @@
                                                  :last_name   "Hughes"
                                                  :email       "howard@aircraft.com"
                                                  :password    "superstrong"
-                                                 :date_joined :%now})
+                                                 :date_joined [:now]})
           db-id        (t2/insert-returning-pk! (t2/table-name :model/Database)
                                                 {:name       "DB"
                                                  :engine     "h2"
-                                                 :created_at :%now
-                                                 :updated_at :%now
+                                                 :created_at [:now]
+                                                 :updated_at [:now]
                                                  :details    "{}"})
           table-id     (t2/insert-returning-pk! (t2/table-name :model/Table)
                                                 {:name       "orders"
@@ -2356,7 +2365,7 @@
                                                    :created_at #t "2020"
                                                    :updated_at #t "2020"})
           group-id     (t2/insert-returning-pk! :permissions_group {:name "Test Group"})]
-      (perms/add-user-to-group! user-id group-id)
+      (perms-group-membership/add-users-to-groups! [{:user user-id :group group-id}])
       (migrate!)
       (clear-permissions!)
       ;; set one table to be unrestricted
@@ -2389,26 +2398,26 @@
         (clear-permissions!)
         (let [db-id      (t2/insert-returning-pk! (t2/table-name :model/Database) {:name       "DB"
                                                                                    :engine     "h2"
-                                                                                   :created_at :%now
-                                                                                   :updated_at :%now
+                                                                                   :created_at [:now]
+                                                                                   :updated_at [:now]
                                                                                    :details    "{}"})
               table-id-1 (t2/insert-returning-pk! (t2/table-name :model/Table) {:db_id      db-id
                                                                                 :schema     "SchemaName"
                                                                                 :name       "Table 1"
-                                                                                :created_at :%now
-                                                                                :updated_at :%now
+                                                                                :created_at [:now]
+                                                                                :updated_at [:now]
                                                                                 :active     true})
               table-id-2 (t2/insert-returning-pk! (t2/table-name :model/Table) {:db_id      db-id
                                                                                 :schema     "SchemaName"
                                                                                 :name       "Table 2"
-                                                                                :created_at :%now
-                                                                                :updated_at :%now
+                                                                                :created_at [:now]
+                                                                                :updated_at [:now]
                                                                                 :active     true})
               table-id-3 (t2/insert-returning-pk! (t2/table-name :model/Table) {:db_id      db-id
                                                                                 :schema     "SchemaName"
                                                                                 :name       "Table 3"
-                                                                                :created_at :%now
-                                                                                :updated_at :%now
+                                                                                :created_at [:now]
+                                                                                :updated_at [:now]
                                                                                 :active     true})
               group-id   (t2/insert-returning-pk! (t2/table-name :model/PermissionsGroup) {:name "Test Group"})
               perm-id-1  (t2/insert-returning-pk! (t2/table-name :model/Permissions)
@@ -2448,40 +2457,40 @@
       (let [user-id 13371338 ; use internal user to avoid creating a real user
             db-id   (t2/insert-returning-pk! :metabase_database {:name       "db"
                                                                  :engine     "postgres"
-                                                                 :created_at :%now
-                                                                 :updated_at :%now
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
                                                                  :details    "{}"})
             table-id (t2/insert-returning-pk! :metabase_table {:active     true
                                                                :db_id      db-id
                                                                :name       "a table"
-                                                               :created_at :%now
-                                                               :updated_at :%now})
+                                                               :created_at [:now]
+                                                               :updated_at [:now]})
             dash-id (t2/insert-returning-pk! :report_dashboard {:name       "A dashboard"
                                                                 :creator_id user-id
                                                                 :parameters "[]"
-                                                                :created_at :%now
-                                                                :updated_at :%now})
+                                                                :created_at [:now]
+                                                                :updated_at [:now]})
             card-id (t2/insert-returning-pk! :report_card {:creator_id             user-id
                                                            :database_id            db-id
                                                            :dataset_query          "{}"
                                                            :visualization_settings "{}"
                                                            :display                "table"
                                                            :name                   "a card"
-                                                           :created_at             :%now
-                                                           :updated_at             :%now})
+                                                           :created_at             [:now]
+                                                           :updated_at             [:now]})
             _ (t2/insert-returning-pk! :view_log {:user_id   user-id
                                                   :model     "table"
                                                   :model_id  table-id
-                                                  :timestamp :%now})
+                                                  :timestamp [:now]})
             _ (t2/insert-returning-pk! :view_log {:user_id   user-id
                                                   :model     "card"
                                                   :model_id  card-id
-                                                  :timestamp :%now})
+                                                  :timestamp [:now]})
             _ (dotimes [_ 2]
                 (t2/insert-returning-pk! :view_log {:user_id   user-id
                                                     :model     "dashboard"
                                                     :model_id  dash-id
-                                                    :timestamp :%now}))]
+                                                    :timestamp [:now]}))]
         (migrate!)
         (is (= 1 (t2/select-one-fn :view_count :metabase_table :id table-id)))
         (is (= 1 (t2/select-one-fn :view_count :report_card :id card-id)))
@@ -2682,14 +2691,14 @@
                                                                             :engine    "h2"
                                                                             :is_sample false
                                                                             :name      "populate-collection-created-at-test-db"
-                                                                            :created_at :%now
-                                                                            :updated_at :%now})
+                                                                            :created_at [:now]
+                                                                            :updated_at [:now]})
             table-id-1 (t2/insert-returning-pk! (t2/table-name :model/Table) {:db_id db-id :name "test-table-1" :active true
-                                                                              :created_at :%now
-                                                                              :updated_at :%now})
+                                                                              :created_at [:now]
+                                                                              :updated_at [:now]})
             table-id-2 (t2/insert-returning-pk! (t2/table-name :model/Table) {:db_id db-id :name "test-table-2" :active true
-                                                                              :created_at :%now
-                                                                              :updated_at :%now})
+                                                                              :created_at [:now]
+                                                                              :updated_at [:now]})
             pg-id (t2/insert-returning-pk! (t2/table-name :model/PermissionsGroup) {:name "test-group"})]
         (t2/insert! (t2/table-name :model/DataPermissions) [{:group_id pg-id :db_id db-id :table_id table-id-1 :perm_type "perms/view-data" :perm_value "blocked"}
                                                             {:group_id pg-id :db_id db-id :table_id table-id-1 :perm_type "perms/download-results" :perm_value "one-million-rows"}
@@ -2722,22 +2731,22 @@
                      :values      [{:first_name    "Password"
                                     :last_name     "User"
                                     :email         "password@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :password      "hashed_password"
                                     :password_salt "salt123"}
                                    {:first_name    "NoPassword"
                                     :last_name     "User"
                                     :email         "nopass@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :password      nil
                                     :password_salt nil}]})
       (migrate!)
       ;; Verify password user has auth_identity
-      (let [results (mdb.query/query {:select [:u.first_name :a.provider]
-                                      :from   [[:core_user :u]]
-                                      :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
-                                      :where  [:in :u.email ["password@example.com" "nopass@example.com"]]
-                                      :order-by [[:u.id :asc]]})]
+      (let [results (mdb/query {:select [:u.first_name :a.provider]
+                                :from   [[:core_user :u]]
+                                :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
+                                :where  [:in :u.email ["password@example.com" "nopass@example.com"]]
+                                :order-by [[:u.id :asc]]})]
         (is (= [{:first_name "Password" :provider "password"}
                 {:first_name "NoPassword" :provider nil}]
                results))))))
@@ -2750,21 +2759,21 @@
                      :values      [{:first_name    "LDAP"
                                     :last_name     "User"
                                     :email         "ldap@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :sso_source    "ldap"
                                     :login_attributes "{\"dn\":\"cn=user,dc=example,dc=com\"}"}
                                    {:first_name    "NoLDAP"
                                     :last_name     "User"
                                     :email         "noldap@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :sso_source    nil}]})
       (migrate!)
       ;; Verify LDAP user has auth_identity
-      (let [results (mdb.query/query {:select [:u.first_name :a.provider]
-                                      :from   [[:core_user :u]]
-                                      :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
-                                      :where  [:in :u.email ["ldap@example.com" "noldap@example.com"]]
-                                      :order-by [[:u.id :asc]]})]
+      (let [results (mdb/query {:select [:u.first_name :a.provider]
+                                :from   [[:core_user :u]]
+                                :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
+                                :where  [:in :u.email ["ldap@example.com" "noldap@example.com"]]
+                                :order-by [[:u.id :asc]]})]
         (is (= [{:first_name "LDAP" :provider "ldap"}
                 {:first_name "NoLDAP" :provider nil}]
                results))))))
@@ -2777,20 +2786,20 @@
                      :values      [{:first_name    "Google"
                                     :last_name     "User"
                                     :email         "google@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :sso_source    "google"}
                                    {:first_name    "NoSSO"
                                     :last_name     "User"
                                     :email         "nosso@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :sso_source    nil}]})
       (migrate!)
       ;; Verify Google user has auth_identity
-      (let [results (mdb.query/query {:select [:u.first_name :a.provider]
-                                      :from   [[:core_user :u]]
-                                      :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
-                                      :where  [:in :u.email ["google@example.com" "nosso@example.com"]]
-                                      :order-by [[:u.id :asc]]})]
+      (let [results (mdb/query {:select [:u.first_name :a.provider]
+                                :from   [[:core_user :u]]
+                                :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
+                                :where  [:in :u.email ["google@example.com" "nosso@example.com"]]
+                                :order-by [[:u.id :asc]]})]
         (is (= [{:first_name "Google" :provider "google"}
                 {:first_name "NoSSO" :provider nil}]
                results))))))
@@ -2803,20 +2812,20 @@
                      :values      [{:first_name    "SAML"
                                     :last_name     "User"
                                     :email         "saml@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :sso_source    "saml"}
                                    {:first_name    "JWT"
                                     :last_name     "User"
                                     :email         "jwt@example.com"
-                                    :date_joined   :%now
+                                    :date_joined   [:now]
                                     :sso_source    "jwt"}]})
       (migrate!)
       ;; Verify SAML and JWT users have auth_identity
-      (let [results (mdb.query/query {:select [:u.first_name :a.provider]
-                                      :from   [[:core_user :u]]
-                                      :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
-                                      :where  [:in :u.email ["saml@example.com" "jwt@example.com"]]
-                                      :order-by [[:u.id :asc]]})]
+      (let [results (mdb/query {:select [:u.first_name :a.provider]
+                                :from   [[:core_user :u]]
+                                :left-join [[:auth_identity :a] [:= :u.id :a.user_id]]
+                                :where  [:in :u.email ["saml@example.com" "jwt@example.com"]]
+                                :order-by [[:u.id :asc]]})]
         (is (= [{:first_name "SAML" :provider "saml"}
                 {:first_name "JWT" :provider "jwt"}]
                results))))))
@@ -2827,14 +2836,14 @@
       (let [group-id (t2/insert-returning-pk! :permissions_group {:name "Dedupe Test Group"})
             db-id    (t2/insert-returning-pk! :metabase_database {:name       "Dedupe Test DB"
                                                                   :engine     "postgres"
-                                                                  :created_at :%now
-                                                                  :updated_at :%now
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
                                                                   :details    "{}"})
             table-id (t2/insert-returning-pk! :metabase_table {:active     true
                                                                :db_id      db-id
                                                                :name       "a table"
-                                                               :created_at :%now
-                                                               :updated_at :%now})
+                                                               :created_at [:now]
+                                                               :updated_at [:now]})
             perm!    (fn [m]
                        (t2/insert-returning-pk! :data_permissions
                                                 (merge {:group_id group-id :db_id db-id} m)))
@@ -2890,6 +2899,90 @@
           (migrate!)
           (is (= sentinel (t2/select-one-fn :value :setting :key "encryption-check"))))))))
 
+(deftest collapse-blocked-view-data-permissions-test
+  (testing "table-level view-data rows that are all blocked, or repeat their db-level row, collapse into it"
+    (impl/test-migrations ["v58.2026-11-12T00:00:00"] [migrate!]
+      (let [group-id          (t2/insert-returning-pk! :permissions_group {:name      "collapse-test-group"
+                                                                           :entity_id (u/generate-nano-id)})
+            db!               (fn [db-name]
+                                (t2/insert-returning-pk! :metabase_database
+                                                         {:details    "{}"
+                                                          :created_at [:now]
+                                                          :updated_at [:now]
+                                                          :engine     "h2"
+                                                          :is_sample  false
+                                                          :name       db-name}))
+            table!            (fn [db-id active?]
+                                (t2/insert-returning-pk! :metabase_table
+                                                         {:db_id      db-id
+                                                          :name       (mt/random-name)
+                                                          :schema     "PUBLIC"
+                                                          :created_at [:now]
+                                                          :updated_at [:now]
+                                                          :active     active?}))
+            perm!             (fn [db-id table-id perm-type perm-value]
+                                (t2/insert! :data_permissions
+                                            {:group_id    group-id
+                                             :db_id       db-id
+                                             :table_id    table-id
+                                             :schema_name (when table-id "PUBLIC")
+                                             :perm_type   perm-type
+                                             :perm_value  perm-value}))
+            rows              (fn [db-id perm-type]
+                                (t2/select-fn-set (juxt :table_id :perm_value) :data_permissions
+                                                  :group_id group-id :db_id db-id :perm_type perm-type))
+            blocked-db        (db! "collapse-blocked")
+            blocked-a         (table! blocked-db true)
+            blocked-b         (table! blocked-db true)
+            blocked-inactive  (table! blocked-db false)
+            partial-db        (db! "collapse-partial")
+            partial-a         (table! partial-db true)
+            _                 (table! partial-db true)
+            mixed-db          (db! "collapse-mixed")
+            mixed-a           (table! mixed-db true)
+            mixed-b           (table! mixed-db true)
+            unrestricted-db   (db! "collapse-unrestricted")
+            unrestricted-a    (table! unrestricted-db true)
+            other-type-db     (db! "collapse-other-type")
+            other-type-a      (table! other-type-db true)
+            inactive-db       (db! "collapse-inactive-differs")
+            inactive-a        (table! inactive-db true)
+            inactive-inactive (table! inactive-db false)
+            duplicate-db      (db! "collapse-duplicate")
+            duplicate-a       (table! duplicate-db true)
+            duplicate-b       (table! duplicate-db true)]
+        (perm! blocked-db blocked-a "perms/view-data" "blocked")
+        (perm! blocked-db blocked-b "perms/view-data" "blocked")
+        (perm! blocked-db blocked-inactive "perms/view-data" "blocked")
+        (perm! blocked-db blocked-a "perms/create-queries" "no")
+        (perm! partial-db partial-a "perms/view-data" "blocked")
+        (perm! mixed-db mixed-a "perms/view-data" "blocked")
+        (perm! mixed-db mixed-b "perms/view-data" "unrestricted")
+        (perm! unrestricted-db unrestricted-a "perms/view-data" "unrestricted")
+        (perm! other-type-db other-type-a "perms/create-queries" "no")
+        (perm! inactive-db inactive-a "perms/view-data" "blocked")
+        (perm! inactive-db inactive-inactive "perms/view-data" "unrestricted")
+        (perm! duplicate-db nil "perms/view-data" "unrestricted")
+        (perm! duplicate-db duplicate-a "perms/view-data" "unrestricted")
+        (perm! duplicate-db duplicate-b "perms/view-data" "blocked")
+        (migrate!)
+        (testing "blocked rows covering every active table become one db-level row"
+          (is (= #{[nil "blocked"]} (rows blocked-db "perms/view-data"))))
+        (testing "other permission types of collapsed database are kept"
+          (is (= #{[blocked-a "no"]} (rows blocked-db "perms/create-queries"))))
+        (testing "partial coverage is kept"
+          (is (= #{[partial-a "blocked"]} (rows partial-db "perms/view-data"))))
+        (testing "mixed values are kept"
+          (is (= #{[mixed-a "blocked"] [mixed-b "unrestricted"]} (rows mixed-db "perms/view-data"))))
+        (testing "unrestricted rows are kept"
+          (is (= #{[unrestricted-a "unrestricted"]} (rows unrestricted-db "perms/view-data"))))
+        (testing "rows of other permission types are kept"
+          (is (= #{[other-type-a "no"]} (rows other-type-db "perms/create-queries"))))
+        (testing "differing value on inactive table prevents collapse"
+          (is (= #{[inactive-a "blocked"] [inactive-inactive "unrestricted"]} (rows inactive-db "perms/view-data"))))
+        (testing "only table rows equal to existing db-level row are deleted"
+          (is (= #{[nil "unrestricted"] [duplicate-b "blocked"]} (rows duplicate-db "perms/view-data"))))))))
+
 (deftest retire-confirmed-at-v59-ids-test
   (testing "v59.2026-07-10T22:29:18 deletes the changelog rows of the confirmed_at changesets that moved to v63 ids"
     (impl/test-migrations "v59.2026-07-10T22:29:18" [migrate!]
@@ -2900,12 +2993,74 @@
                                         {:id            id
                                          :author        "escherize"
                                          :filename      "migrations/059_update_migrations.yaml"
-                                         :dateexecuted  :%now
+                                         :dateexecuted  [:now]
                                          :orderexecuted (+ last-order i 1)
                                          :exectype      "EXECUTED"})
                                       v59-ids))
         (migrate!)
         (is (empty? (t2/select clog :id [:in v59-ids])))))))
+
+(deftest workspace-input-normalization-migration-test
+  (testing "Migrations v60.2026-02-09T12:00:00 through v60.2026-02-09T12:00:14:
+            Drop/recreate workspace_input with normalized schema and create workspace_input_transform"
+    (impl/test-migrations ["v60.2026-02-09T12:00:00" "v60.2026-02-09T12:00:14"] [migrate!]
+      ;; Create workspace
+      (let [ws-id (first (t2/insert-returning-pks! :workspace
+                                                   {:name           "Test Workspace"
+                                                    :creator_id     1
+                                                    :api_key_id     1
+                                                    :execution_user 1
+                                                    :database_id    1
+                                                    :db_status      "ready"
+                                                    :base_status    "active"
+                                                    :graph_version  1
+                                                    :created_at     [:now]
+                                                    :updated_at     [:now]}))]
+        ;; Insert workspace_input rows with OLD schema (includes ref_id and transform_version).
+        (t2/insert-returning-pks! :workspace_input
+                                  {:workspace_id      ws-id
+                                   :db_id             1
+                                   :schema            "public"
+                                   :table             "orders"
+                                   :ref_id            (str (random-uuid))
+                                   :access_granted    true
+                                   :transform_version 1
+                                   :created_at        [:now]
+                                   :updated_at        [:now]})
+        (migrate!)
+        ;; 1. Old workspace_input data is dropped (table recreated with new schema)
+        (testing "workspace_input table is empty after drop/recreate"
+          (is (= 0 (count (mdb/query {:select [:id] :from [:workspace_input]})))))
+        ;; 2. ref_id and transform_version columns no longer exist
+        (testing "ref_id column removed"
+          (is (thrown? Exception
+                       (mdb/query {:select [:ref_id] :from [:workspace_input] :limit 1}))))
+        (testing "transform_version column removed"
+          (is (thrown? Exception
+                       (mdb/query {:select [:transform_version] :from [:workspace_input] :limit 1}))))
+        ;; 3. workspace_input_transform table exists
+        (testing "workspace_input_transform table created"
+          (is (= 0 (count (mdb/query {:select [:id] :from [:workspace_input_transform]})))))
+        ;; 4. New unique constraint on (workspace_id, db_id, schema, table)
+        (testing "can insert into new schema"
+          (t2/insert-returning-pks! :workspace_input
+                                    {:workspace_id   ws-id
+                                     :db_id          1
+                                     :schema         "public"
+                                     :table          "orders"
+                                     :access_granted false
+                                     :created_at     [:now]
+                                     :updated_at     [:now]}))
+        (testing "unique constraint prevents duplicate table entries"
+          (is (thrown? Exception
+                       (t2/insert-returning-pks! :workspace_input
+                                                 {:workspace_id   ws-id
+                                                  :db_id          1
+                                                  :schema         "public"
+                                                  :table          "orders"
+                                                  :access_granted false
+                                                  :created_at     [:now]
+                                                  :updated_at     [:now]}))))))))
 
 (deftest dependency-status-segment-handles-missing-column-migration-test
   (testing "The whole 20260402_dependency_status changeset run survives a missing
@@ -2921,7 +3076,9 @@
                   "v60.2026-04-02T00:00:23"]] ; ALTER TABLE segment DROP COLUMN
         (testing (str id " is recorded as MARK_RAN")
           (is (= "MARK_RAN"
-                 (:exectype (liquibase/changelog-by-id mdb.connection/*application-db* id)))))))))
+                 (:exectype (liquibase/changelog-by-id
+                             (mdb.connection/current-application-db)
+                             id)))))))))
 
 ;;;
 ;;; 62 tests
@@ -2938,7 +3095,7 @@
            :archived         false
            :is_sample        false
            :is_remote_synced false
-           :created_at       :%now}
+           :created_at       [:now]}
           attrs)))
 
 (defn- collection-entity-id
@@ -3139,15 +3296,15 @@
                              {:name       "test-db"
                               :engine     "h2"
                               :details    "{}"
-                              :created_at :%now
-                              :updated_at :%now}))
+                              :created_at [:now]
+                              :updated_at [:now]}))
             table-id (first (t2/insert-returning-pks!
                              (t2/table-name :model/Table)
                              {:name        "test_table"
                               :db_id       db-id
                               :active      true
-                              :created_at  :%now
-                              :updated_at  :%now}))
+                              :created_at  [:now]
+                              :updated_at  [:now]}))
             insert-field! (fn [m]
                             (first (t2/insert-returning-pks!
                                     (t2/table-name :model/Field)
@@ -3159,8 +3316,8 @@
                                             :active            true
                                             :preview_display   true
                                             :database_type     "x"
-                                            :created_at        :%now
-                                            :updated_at        :%now}
+                                            :created_at        [:now]
+                                            :updated_at        [:now]}
                                            m))))
             broken-id           (insert-field! {:name              "broken"
                                                 :base_type         "type/Number"
@@ -3188,14 +3345,14 @@
                     {:field_id          broken-id
                      :effective_type    "type/Text"
                      :coercion_strategy nil
-                     :created_at        :%now
-                     :updated_at        :%now})
+                     :created_at        [:now]
+                     :updated_at        [:now]})
         (t2/insert! :metabase_field_user_settings
                     {:field_id          with-coercion-id
                      :effective_type    "type/Number"
                      :coercion_strategy "Coercion/String->Number"
-                     :created_at        :%now
-                     :updated_at        :%now})
+                     :created_at        [:now]
+                     :updated_at        [:now]})
         (migrate!)
         (testing "broken active row is healed"
           (is (= "type/Number"
@@ -3307,8 +3464,8 @@
                            (t2/insert-returning-pk! :metabase_database
                                                     (merge {:name       name
                                                             :engine     "postgres"
-                                                            :created_at :%now
-                                                            :updated_at :%now
+                                                            :created_at [:now]
+                                                            :updated_at [:now]
                                                             :details    "{}"}
                                                            extra)))
             group-id     (t2/insert-returning-pk! :permissions_group {:name "Destperm Test Group"})
@@ -3340,19 +3497,14 @@
       (let [clog       (keyword (liquibase/changelog-table-name (mdb/data-source)))
             last-order (:orderexecuted (t2/select-one clog {:order-by [[:orderexecuted :desc]]}))
             v59-ids    ["v59.2026-07-10T22:29:16" "v59.2026-07-10T22:29:17"]
-            column?    #(seq (t2/query [(str "SELECT column_name FROM information_schema.columns"
-                                             " WHERE lower(table_name) = 'auth_identity' AND lower(column_name) = 'confirmed_at'"
-                                             (case (mdb/db-type)
-                                               :mysql    " AND table_schema = database()"
-                                               :postgres " AND table_schema = current_schema()"
-                                               :h2       ""))]))]
+            column?    #(seq (t2/query {:select [:column_name] :from [:information_schema.columns] :where (cond-> [:and [:= [:lower :table_name] "auth_identity"] [:= [:lower :column_name] "confirmed_at"]] (= :mysql (mdb/db-type)) (conj [:= :table_schema [:database]]) (= :postgres (mdb/db-type)) (conj [:= :table_schema [:current_schema]]))}))]
         ;; simulate an instance upgraded by the code that shipped these changesets under v59 ids
         (t2/query ["ALTER TABLE auth_identity ADD COLUMN confirmed_at TIMESTAMP NULL"])
         (t2/insert! clog (map-indexed (fn [i id]
                                         {:id            id
                                          :author        "escherize"
                                          :filename      "migrations/059_update_migrations.yaml"
-                                         :dateexecuted  :%now
+                                         :dateexecuted  [:now]
                                          :orderexecuted (+ last-order i 1)
                                          :exectype      "EXECUTED"})
                                       v59-ids))
@@ -3373,8 +3525,8 @@
                           (t2/insert-returning-pk! :custom_viz_plugin (merge {:identifier   identifier
                                                                               :display_name identifier
                                                                               :status       status
-                                                                              :created_at   :%now
-                                                                              :updated_at   :%now}
+                                                                              :created_at   [:now]
+                                                                              :updated_at   [:now]}
                                                                              extra)))
             bundle      (.getBytes "pretend tgz bytes" "UTF-8")
             pending-id  (new-plugin! "pending-viz" "pending" :bundle bundle :bundle_hash "abc")
@@ -3400,7 +3552,7 @@
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "State"
                                                               :last_name     "Mover"
                                                               :email         "state-mover@test.com"
-                                                              :date_joined   :%now
+                                                              :date_joined   [:now]
                                                               :password      "password"
                                                               :password_salt "salt"})
             blob         "{\"queries\":{\"q1\":{\"database\":1}},\"todos\":[{\"id\":\"a\"}]}"
@@ -3409,7 +3561,7 @@
             new-message! (fn [conversation-id role & {:as extra}]
                            (t2/insert-returning-pk! :metabot_message
                                                     (merge {:conversation_id conversation-id
-                                                            :created_at      :%now
+                                                            :created_at      [:now]
                                                             :profile_id      "internal"
                                                             :role            role
                                                             :data            "[]"
@@ -3419,7 +3571,7 @@
             _            (t2/insert! :metabot_conversation {:id conv-a :user_id user-id :state blob})
             _            (t2/insert! :metabot_conversation {:id conv-b :user_id user-id})
             a-user       (new-message! conv-a "user")
-            a-deleted    (new-message! conv-a "assistant" :deleted_at :%now)
+            a-deleted    (new-message! conv-a "assistant" :deleted_at [:now])
             a-earliest   (new-message! conv-a "assistant")
             a-later      (new-message! conv-a "assistant")
             b-assistant  (new-message! conv-b "assistant")]
@@ -3433,7 +3585,7 @@
             "user rows are skipped")
         (is (nil? (t2/select-one-fn :state :metabot_message :id b-assistant))
             "conversations without a blob are untouched")
-        (is (thrown? Exception (t2/query "SELECT state FROM metabot_conversation"))
+        (is (thrown? Exception (t2/query {:select [:state] :from [:metabot_conversation]}))
             "metabot_conversation.state is gone")))))
 
 (deftest add-field-data-sensitivity-test
@@ -3441,21 +3593,21 @@
     (impl/test-migrations ["v64.2026-09-01T00:00:00" "v64.2026-09-01T00:00:01"] [migrate!]
       (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Sensitivity Test DB"
                                                                   :engine     "h2"
-                                                                  :created_at :%now
-                                                                  :updated_at :%now
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
                                                                   :details    "{}"})
             table-id (t2/insert-returning-pk! :metabase_table {:active     true
                                                                :db_id      db-id
                                                                :name       "a table"
-                                                               :created_at :%now
-                                                               :updated_at :%now})
+                                                               :created_at [:now]
+                                                               :updated_at [:now]})
             field-id (t2/insert-returning-pk! :metabase_field {:table_id      table-id
                                                                :name          "email"
                                                                :active        true
                                                                :base_type     "type/Text"
                                                                :database_type "TEXT"
-                                                               :created_at    :%now
-                                                               :updated_at    :%now})]
+                                                               :created_at    [:now]
+                                                               :updated_at    [:now]})]
         (migrate!)
         (testing "an existing field reads NULL"
           (is (nil? (t2/select-one-fn :data_sensitivity :metabase_field :id field-id))))
@@ -3475,22 +3627,22 @@
     (impl/test-migrations ["v64.2026-09-09T00:00:00" "v64.2026-09-09T00:00:03"] [migrate!]
       (let [db-id        (t2/insert-returning-pk! :metabase_database {:name       "FUS Flags Test DB"
                                                                       :engine     "h2"
-                                                                      :created_at :%now
-                                                                      :updated_at :%now
+                                                                      :created_at [:now]
+                                                                      :updated_at [:now]
                                                                       :details    "{}"})
             table-id     (t2/insert-returning-pk! :metabase_table {:active     true
                                                                    :db_id      db-id
                                                                    :name       "a table"
-                                                                   :created_at :%now
-                                                                   :updated_at :%now})
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]})
             insert-field! (fn [name]
                             (t2/insert-returning-pk! :metabase_field {:table_id      table-id
                                                                       :name          name
                                                                       :active        true
                                                                       :base_type     "type/Text"
                                                                       :database_type "TEXT"
-                                                                      :created_at    :%now
-                                                                      :updated_at    :%now}))
+                                                                      :created_at    [:now]
+                                                                      :updated_at    [:now]}))
             target-id    (insert-field! "target")
             all-set-id   (insert-field! "all_set")
             none-set-id  (insert-field! "none_set")
@@ -3519,8 +3671,8 @@
     (impl/test-migrations ["v64.2026-09-11T00:00:00" "v64.2026-09-11T00:00:06"] [migrate!]
       (let [db-id           (t2/insert-returning-pk! :metabase_database {:name       "Table User Settings Test DB"
                                                                          :engine     "h2"
-                                                                         :created_at :%now
-                                                                         :updated_at :%now
+                                                                         :created_at [:now]
+                                                                         :updated_at [:now]
                                                                          :details    "{}"})
             insert-table!   (fn [table-name published? visibility-type data-layer]
                               (t2/insert-returning-pk! :metabase_table {:active          true
@@ -3529,17 +3681,18 @@
                                                                         :is_published    published?
                                                                         :visibility_type visibility-type
                                                                         :data_layer      data-layer
-                                                                        :created_at      :%now
-                                                                        :updated_at      :%now}))
+                                                                        :created_at      [:now]
+                                                                        :updated_at      [:now]}))
             hidden          (insert-table! "hidden" true "hidden" "hidden")
             technical       (insert-table! "technical" true "technical" "internal")
             cruft           (insert-table! "cruft" true "cruft" "internal")
             visible         (insert-table! "visible" true nil "internal")
             unpublished     (insert-table! "unpublished" false "hidden" "hidden")
             user-visibility (fn [table-id]
-                              (t2/select-one-fn :v [:metabase_table
-                                                    [(warehouse-schema-overlay/table-user-visibility-type :metabase_table) :v]]
-                                                {:where [:= :metabase_table.id table-id]}))]
+                              (let [settings (t2/select-one :metabase_table_user_settings :table_id table-id)]
+                                (if (:visibility_type_set settings)
+                                  (:visibility_type settings)
+                                  (t2/select-one-fn :visibility_type :metabase_table :id table-id))))]
         (migrate!)
         (testing "the backfill moves a published table's hidden or technical visibility into its settings row"
           (doseq [[table-id visibility-type] [[hidden "hidden"] [technical "technical"]]]
@@ -3558,14 +3711,161 @@
           (is (= {hidden "hidden" technical "technical" cruft "cruft" visible nil unpublished "hidden"}
                  (into {} (map (juxt identity user-visibility)) [hidden technical cruft visible unpublished]))))))))
 
+(deftest move-user-settings-into-metabase-table-and-field-test
+  (testing "ceygl0, ziqcir, 1h91ve: user-set values move into metabase_table and metabase_field"
+    (impl/test-migrations ["ceygl0" "1h91ve"] [migrate!]
+      (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Move User Settings Test DB"
+                                                                       :engine     "h2"
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]
+                                                                       :details    "{}"})
+            insert-table! (fn [table-name]
+                            (t2/insert-returning-pk! :metabase_table {:active          true
+                                                                      :db_id           db-id
+                                                                      :name            table-name
+                                                                      :display_name    "Synced Name"
+                                                                      :description     "synced comment"
+                                                                      :visibility_type "cruft"
+                                                                      :data_layer      "internal"
+                                                                      :field_order     "database"
+                                                                      :created_at      [:now]
+                                                                      :updated_at      [:now]}))
+            edited        (insert-table! "edited")
+            untouched     (insert-table! "untouched")
+            insert-field! (fn [table-id field-name]
+                            (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                                      :name          field-name
+                                                                      :display_name  "Synced Field"
+                                                                      :description   "synced comment"
+                                                                      :semantic_type "type/Category"
+                                                                      :active        true
+                                                                      :base_type     "type/Text"
+                                                                      :database_type "TEXT"
+                                                                      :created_at    [:now]
+                                                                      :updated_at    [:now]}))
+            edited-field  (insert-field! edited "edited")
+            plain-field   (insert-field! edited "plain")]
+        (t2/insert! :metabase_table_user_settings {:table_id        edited
+                                                   :display_name    "User Name"
+                                                   :description     nil
+                                                   :description_set true
+                                                   :caveats         "user caveats"
+                                                   :caveats_set     true
+                                                   :data_layer      "final"
+                                                   :data_layer_set  true
+                                                   :field_order     "custom"
+                                                   :is_published    true})
+        (t2/insert! :metabase_field_user_settings {:field_id          edited-field
+                                                   :display_name      "User Field"
+                                                   :description       nil
+                                                   :description_set   true
+                                                   :effective_type    "type/Integer"
+                                                   :coercion_strategy "Coercion/String->Integer"
+                                                   :custom_position   3})
+        (migrate!)
+        (testing "a Table gets the values its user set, user-set NULLs included, and keeps the ones nobody set"
+          (is (=? {:display_name    "User Name"
+                   :description     nil
+                   :caveats         "user caveats"
+                   :data_layer      "final"
+                   :field_order     "custom"
+                   :is_published    true
+                   :visibility_type "cruft"}
+                  (t2/select-one :metabase_table :id edited))))
+        (testing "a Table without settings is untouched"
+          (is (=? {:display_name "Synced Name" :description "synced comment" :field_order "database"}
+                  (t2/select-one :metabase_table :id untouched))))
+        (testing "a Field gets the values its user set, and keeps the semantic type nobody set"
+          (is (=? {:display_name      "User Field"
+                   :description       nil
+                   :semantic_type     "type/Category"
+                   :effective_type    "type/Integer"
+                   :coercion_strategy "Coercion/String->Integer"
+                   :custom_position   3}
+                  (t2/select-one :metabase_field :id edited-field))))
+        (testing "a Field without settings is untouched"
+          (is (=? {:display_name "Synced Field" :description "synced comment"}
+                  (t2/select-one :metabase_field :id plain-field))))))))
+
+(defn- app-db-boolean
+  "`x` read from a boolean column of the app DB, which MySQL returns as a number or a byte array."
+  [x]
+  (cond (number? x)                             (= 1 x)
+        (instance? (Class/forName "[B") x)      (= 1 (first ^bytes x))
+        :else                                   x))
+
+(deftest move-user-settings-follows-flags-and-pairs-test
+  (testing "ceygl0, ziqcir, 1h91ve: a false flag keeps the synced value and clears the settings value, a true flag
+           copies NULL, and a column that follows another moves with it"
+    (impl/test-migrations ["ceygl0" "1h91ve"] [migrate!]
+      (let [db-id     (t2/insert-returning-pk! :metabase_database {:name "Flags Test DB" :engine "h2" :created_at [:now]
+                                                                   :updated_at [:now] :details "{}"})
+            coll-id   (t2/insert-returning-pk! :collection {:name "c" :slug "c" :created_at [:now]
+                                                            :entity_id "flagsflagsflagsflags1"})
+            table-id  (t2/insert-returning-pk! :metabase_table {:active true :db_id db-id :name "t" :display_name "Synced"
+                                                                :description "synced" :visibility_type "cruft"
+                                                                :data_layer "hidden" :data_source "ingested"
+                                                                :field_order "database" :caveats "synced caveats"
+                                                                :show_in_getting_started true :is_published true
+                                                                :collection_id coll-id :created_at [:now]
+                                                                :updated_at [:now]})
+            field!    (fn [field-name extra]
+                        (t2/insert-returning-pk! :metabase_field
+                                                 (merge {:table_id table-id :name field-name :display_name "Synced"
+                                                         :description "synced" :semantic_type "type/Category"
+                                                         :active true :base_type "type/Text" :database_type "TEXT"
+                                                         :json_unfolding true :has_field_values "auto-list"
+                                                         :coercion_strategy "Coercion/Synced" :created_at [:now]
+                                                         :updated_at [:now]}
+                                                        extra)))
+            target-id (field! "target" {})
+            flagged   (field! "flagged" {:fk_target_field_id target-id})
+            coerced   (field! "coerced" {})]
+        (t2/insert! :metabase_table_user_settings {:table_id               table-id
+                                                   :description            "stale" :description_set false
+                                                   :visibility_type        "hidden" :visibility_type_set false
+                                                   :data_layer             nil :data_layer_set true
+                                                   :data_source            "upload" :data_source_set true
+                                                   :caveats                "stale" :caveats_set false
+                                                   :show_in_getting_started false
+                                                   :is_published           false :collection_id nil})
+        (t2/insert! :metabase_field_user_settings {:field_id               flagged
+                                                   :semantic_type          nil :semantic_type_set true
+                                                   :fk_target_field_id     nil :fk_target_field_id_set true
+                                                   :description            "stale" :description_set false
+                                                   :has_field_values       "list"
+                                                   :json_unfolding         false
+                                                   :settings               "{\"currency\":\"EUR\"}"
+                                                   :coercion_strategy      "Coercion/Orphan"})
+        (t2/insert! :metabase_field_user_settings {:field_id coerced :effective_type "type/Integer" :coercion_strategy nil})
+        (migrate!)
+        (let [table (t2/select-one :metabase_table :id table-id)]
+          (testing "a Table"
+            (is (=? {:description "synced" :visibility_type "cruft" :data_layer nil :data_source "upload"
+                     :caveats "synced caveats" :collection_id nil}
+                    table))
+            (is (false? (app-db-boolean (:show_in_getting_started table))))
+            (is (false? (app-db-boolean (:is_published table))) "collection_id follows is_published"))
+          (testing "a settings value whose flag said no user set it is cleared"
+            (is (nil? (:caveats (t2/select-one :metabase_table_user_settings :table_id table-id))))))
+        (let [field (t2/select-one :metabase_field :id flagged)]
+          (testing "a Field"
+            (is (=? {:semantic_type nil :fk_target_field_id nil :description "synced" :has_field_values "list"
+                     :settings "{\"currency\":\"EUR\"}" :coercion_strategy "Coercion/Synced"}
+                    field))
+            (is (false? (app-db-boolean (:json_unfolding field))))))
+        (testing "a NULL coercion_strategy moves with the effective_type it follows"
+          (is (=? {:effective_type "type/Integer" :coercion_strategy nil}
+                  (t2/select-one :metabase_field :id coerced))))))))
+
 (deftest glossary-entity-id-backfill-test
   (testing "v64.2026-09-11: glossary.entity_id is added, backfilled for existing rows, NOT NULL and unique"
     (impl/test-migrations ["v64.2026-09-11T12:00:00" "v64.2026-09-11T12:00:03"] [migrate!]
       (let [row      (fn [term] {:term       term
                                  :definition (str term " definition")
                                  :creator_id 13371338
-                                 :created_at :%now
-                                 :updated_at :%now})
+                                 :created_at [:now]
+                                 :updated_at [:now]})
             arr-id   (t2/insert-returning-pk! :glossary (row "ARR"))
             churn-id (t2/insert-returning-pk! :glossary (row "Churn"))]
         (migrate!)
@@ -3592,7 +3892,7 @@
                                         {:id            (str "v65.2026-09-11" suffix)
                                          :author        "tplude"
                                          :filename      "migrations/065/20260911_glossary_entity_id.yaml"
-                                         :dateexecuted  :%now
+                                         :dateexecuted  [:now]
                                          :orderexecuted (+ last-order i 1)
                                          :exectype      "EXECUTED"})
                                       suffixes))
@@ -3603,12 +3903,7 @@
                (map #(t2/select-one-fn :exectype clog :id (str "v64.2026-09-11" %)) suffixes)))
         (testing "the changes were skipped, not re-applied"
           ;; information_schema spans every database on a shared MySQL server, so scope to this app db's schema
-          (is (empty? (t2/query [(str "SELECT column_name FROM information_schema.columns"
-                                      " WHERE lower(table_name) = 'glossary' AND lower(column_name) = 'entity_id'"
-                                      (case (mdb/db-type)
-                                        :mysql    " AND table_schema = database()"
-                                        :postgres " AND table_schema = current_schema()"
-                                        :h2       ""))]))))))))
+          (is (empty? (t2/query {:select [:column_name] :from [:information_schema.columns] :where (cond-> [:and [:= [:lower :table_name] "glossary"] [:= [:lower :column_name] "entity_id"]] (= :mysql (mdb/db-type)) (conj [:= :table_schema [:database]]) (= :postgres (mdb/db-type)) (conj [:= :table_schema [:current_schema]]))}))))))))
 
 (deftest action-collection-id-backfill-test
   (testing "v65.2026-10-02T00:00:06: each action takes its model's collection, model_id becomes nullable, and
@@ -3619,11 +3914,11 @@
                                                            :email      "action-owner@metabase.com"
                                                            :password   "superstrong"
                                                            :entity_id  (u/generate-nano-id)
-                                                           :date_joined :%now})
+                                                           :date_joined [:now]})
             db-id     (t2/insert-returning-pk! :metabase_database {:name       "Action Test DB"
                                                                    :engine     "h2"
-                                                                   :created_at :%now
-                                                                   :updated_at :%now
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
                                                                    :details    "{}"})
             coll-id   (t2/insert-returning-pk! :collection {:name      "Models"
                                                             :slug      "models"
@@ -3640,16 +3935,16 @@
                                                                    :database_id            db-id
                                                                    :collection_id          collection-id
                                                                    :archived               (boolean archived)
-                                                                   :created_at             :%now
-                                                                   :updated_at             :%now}))
+                                                                   :created_at             [:now]
+                                                                   :updated_at             [:now]}))
             insert-action! (fn [model-id & {:keys [archived]}]
                              (t2/insert-returning-pk! :action {:name       "Action"
                                                                :archived   (boolean archived)
                                                                :entity_id  (u/generate-nano-id)
                                                                :type       "implicit"
                                                                :model_id   model-id
-                                                               :created_at :%now
-                                                               :updated_at :%now}))
+                                                               :created_at [:now]
+                                                               :updated_at [:now]}))
             in-coll   (insert-action! (insert-model! coll-id))
             in-root   (insert-action! (insert-model! nil))
             archived  (insert-action! (insert-model! coll-id) :archived true)
@@ -3672,19 +3967,19 @@
                                                                 :email       "http-action-owner@metabase.com"
                                                                 :password    "superstrong"
                                                                 :entity_id   (u/generate-nano-id)
-                                                                :date_joined :%now})
+                                                                :date_joined [:now]})
             dash-id        (t2/insert-returning-pk! :report_dashboard {:name       "Buttons"
                                                                        :creator_id user-id
                                                                        :parameters "[]"
                                                                        :entity_id  (u/generate-nano-id)
-                                                                       :created_at :%now
-                                                                       :updated_at :%now})
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]})
             insert-action! (fn [action-type]
                              (t2/insert-returning-pk! :action {:name       "Action"
                                                                :entity_id  (u/generate-nano-id)
                                                                :type       action-type
-                                                               :created_at :%now
-                                                               :updated_at :%now}))
+                                                               :created_at [:now]
+                                                               :updated_at [:now]}))
             insert-button! (fn [action-id]
                              (t2/insert-returning-pk! :report_dashboardcard {:dashboard_id dash-id
                                                                              :action_id    action-id
@@ -3695,8 +3990,8 @@
                                                                              :size_y       4
                                                                              :row          0
                                                                              :col          0
-                                                                             :created_at   :%now
-                                                                             :updated_at   :%now}))
+                                                                             :created_at   [:now]
+                                                                             :updated_at   [:now]}))
             http-id        (insert-action! "http")
             implicit-id    (insert-action! "implicit")
             http-button    (insert-button! http-id)
@@ -3715,18 +4010,18 @@
                                                                 :email       "non-model-action-owner@metabase.com"
                                                                 :password    "superstrong"
                                                                 :entity_id   (u/generate-nano-id)
-                                                                :date_joined :%now})
+                                                                :date_joined [:now]})
             db-id          (t2/insert-returning-pk! :metabase_database {:name       "Actions DB"
                                                                         :engine     "h2"
                                                                         :details    "{}"
-                                                                        :created_at :%now
-                                                                        :updated_at :%now})
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]})
             dash-id        (t2/insert-returning-pk! :report_dashboard {:name       "Buttons"
                                                                        :creator_id user-id
                                                                        :parameters "[]"
                                                                        :entity_id  (u/generate-nano-id)
-                                                                       :created_at :%now
-                                                                       :updated_at :%now})
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]})
             insert-card!   (fn [card-type & {:keys [archived]}]
                              (t2/insert-returning-pk! :report_card {:name                   "Card"
                                                                     :entity_id              (u/generate-nano-id)
@@ -3737,8 +4032,8 @@
                                                                     :visualization_settings "{}"
                                                                     :creator_id             user-id
                                                                     :database_id            db-id
-                                                                    :created_at             :%now
-                                                                    :updated_at             :%now}))
+                                                                    :created_at             [:now]
+                                                                    :updated_at             [:now]}))
             insert-action! (fn [model-id & {:keys [archived archived-directly]}]
                              (t2/insert-returning-pk! :action {:name              "Action"
                                                                :entity_id         (u/generate-nano-id)
@@ -3746,8 +4041,8 @@
                                                                :model_id          model-id
                                                                :archived          (boolean archived)
                                                                :archived_directly (boolean archived-directly)
-                                                               :created_at        :%now
-                                                               :updated_at        :%now}))
+                                                               :created_at        [:now]
+                                                               :updated_at        [:now]}))
             insert-button! (fn [action-id]
                              (t2/insert-returning-pk! :report_dashboardcard {:dashboard_id           dash-id
                                                                              :action_id              action-id
@@ -3758,8 +4053,8 @@
                                                                              :size_y                 4
                                                                              :row                    0
                                                                              :col                    0
-                                                                             :created_at             :%now
-                                                                             :updated_at             :%now}))
+                                                                             :created_at             [:now]
+                                                                             :updated_at             [:now]}))
             model-id       (insert-card! "model")
             model-action   (insert-action! model-id)
             archived-alone (insert-action! model-id :archived true :archived-directly true)
@@ -3785,17 +4080,17 @@
                                                            :email       "implicit-action-table-owner@metabase.com"
                                                            :password    "superstrong"
                                                            :entity_id   (u/generate-nano-id)
-                                                           :date_joined :%now})
+                                                           :date_joined [:now]})
             db-id     (t2/insert-returning-pk! :metabase_database {:name       "Actions DB"
                                                                    :engine     "h2"
                                                                    :details    "{}"
-                                                                   :created_at :%now
-                                                                   :updated_at :%now})
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]})
             table-id  (t2/insert-returning-pk! :metabase_table {:active     true
                                                                 :db_id      db-id
                                                                 :name       "customers"
-                                                                :created_at :%now
-                                                                :updated_at :%now})
+                                                                :created_at [:now]
+                                                                :updated_at [:now]})
             model-id  (t2/insert-returning-pk! :report_card {:name                   "Model"
                                                              :entity_id              (u/generate-nano-id)
                                                              :type                   "model"
@@ -3805,14 +4100,14 @@
                                                              :creator_id             user-id
                                                              :database_id            db-id
                                                              :table_id               table-id
-                                                             :created_at             :%now
-                                                             :updated_at             :%now})
+                                                             :created_at             [:now]
+                                                             :updated_at             [:now]})
             action-id (t2/insert-returning-pk! :action {:name       "Action"
                                                         :entity_id  (u/generate-nano-id)
                                                         :type       "implicit"
                                                         :model_id   model-id
-                                                        :created_at :%now
-                                                        :updated_at :%now})]
+                                                        :created_at [:now]
+                                                        :updated_at [:now]})]
         (t2/insert! :implicit_action {:action_id action-id :kind "row/create"})
         (migrate!)
         (is (nil? (t2/select-one-fn :table_id :implicit_action :action_id action-id)))
@@ -3826,21 +4121,21 @@
     (impl/test-migrations ["v65.h1c4r5" "v65.lpm4z3"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:email       "migration-birds@example.com"
                                                              :password    "password"
-                                                             :date_joined :%now
+                                                             :date_joined [:now]
                                                              :entity_id   (u/generate-nano-id)})
             timeline-id (t2/insert-returning-pk! :timeline {:name       "Migration seasons"
                                                             :icon       "star"
                                                             :creator_id user-id
-                                                            :created_at :%now
-                                                            :updated_at :%now
+                                                            :created_at [:now]
+                                                            :updated_at [:now]
                                                             :entity_id  (u/generate-nano-id)})
             event       {:name         "Swallows return"
                          :archived     false
                          :icon         "star"
                          :timeline_id  timeline-id
                          :creator_id   user-id
-                         :created_at   :%now
-                         :updated_at   :%now
+                         :created_at   [:now]
+                         :updated_at   [:now]
                          :timestamp    #t "2027-04-20T00:00:00Z"
                          :time_matters false
                          :timezone     "UTC"}
@@ -3862,21 +4157,21 @@
     (impl/test-migrations ["v65.h1c4r5" "v65.lpm4z3"] [migrate!]
       (let [user-id       (t2/insert-returning-pk! :core_user {:email       "migration-storks@example.com"
                                                                :password    "password"
-                                                               :date_joined :%now
+                                                               :date_joined [:now]
                                                                :entity_id   (u/generate-nano-id)})
             timeline-id   (t2/insert-returning-pk! :timeline {:name       "Rollback seasons"
                                                               :icon       "star"
                                                               :creator_id user-id
-                                                              :created_at :%now
-                                                              :updated_at :%now
+                                                              :created_at [:now]
+                                                              :updated_at [:now]
                                                               :entity_id  (u/generate-nano-id)})
             event         {:name         "Swallows return"
                            :archived     false
                            :icon         "star"
                            :timeline_id  timeline-id
                            :creator_id   user-id
-                           :created_at   :%now
-                           :updated_at   :%now
+                           :created_at   [:now]
+                           :updated_at   [:now]
                            :timestamp    #t "2027-04-20T00:00:00Z"
                            :time_matters false
                            :timezone     "UTC"}
@@ -3906,21 +4201,21 @@
     (impl/test-migrations ["v65.m2xncr"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:email       "migration-cranes@example.com"
                                                              :password    "password"
-                                                             :date_joined :%now
+                                                             :date_joined [:now]
                                                              :entity_id   (u/generate-nano-id)})
             timeline-id (t2/insert-returning-pk! :timeline {:name       "Crane seasons"
                                                             :icon       "star"
                                                             :creator_id user-id
-                                                            :created_at :%now
-                                                            :updated_at :%now
+                                                            :created_at [:now]
+                                                            :updated_at [:now]
                                                             :entity_id  (u/generate-nano-id)})
             event-id    (t2/insert-returning-pk! :timeline_event {:name         "Cranes arrive"
                                                                   :archived     false
                                                                   :icon         "star"
                                                                   :timeline_id  timeline-id
                                                                   :creator_id   user-id
-                                                                  :created_at   :%now
-                                                                  :updated_at   :%now
+                                                                  :created_at   [:now]
+                                                                  :updated_at   [:now]
                                                                   :timestamp    #t "2027-03-10T00:00:00Z"
                                                                   :time_matters false
                                                                   :timezone     "UTC"
@@ -3969,13 +4264,77 @@
       (migrate!)
       (is (not (t2/exists? :collection :entity_id "librarylibrarydashbrd"))))))
 
+(defn- insert-legacy-library-dashboards!
+  "Inserts a Library and its Dashboards section with `attrs`, returning the section's id."
+  [attrs]
+  (let [library-id (insert-legacy-library-collection! {:type "library" :entity_id "librarylibrarylibrary"})]
+    (insert-legacy-library-collection! (merge {:name      "Dashboards"
+                                               :type      "library-dashboards"
+                                               :location  (str "/" library-id "/")
+                                               :entity_id "librarylibrarydashbrd"}
+                                              attrs))))
+
+(defn- insert-legacy-collection-rso!
+  "Inserts a remote-sync tracking row with `status` for the collection with `collection-id`, returning its id."
+  [collection-id status]
+  (t2/insert-returning-pk! :remote_sync_object {:model_type        "Collection"
+                                                :model_id          collection-id
+                                                :model_name        "Dashboards"
+                                                :status            status
+                                                :status_changed_at [:now]}))
+
+(deftest drop-empty-library-dashboards-test
+  (testing "pj1awi through pj1awj: empty Dashboards section is dropped with its permissions"
+    (doseq [[label remote-sync-type status expected] [["read-write instance marks pushed row deleted" "read-write" "synced" "delete"]
+                                                      ["read-write instance drops never-pushed row" "read-write" "create" nil]
+                                                      ["read-only instance drops row" "read-only" "synced" nil]
+                                                      ["instance without remote-sync type drops row" nil "synced" nil]]]
+      (testing label
+        (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
+          (when remote-sync-type
+            (t2/insert! :setting {:key "remote-sync-type" :value remote-sync-type}))
+          (let [id        (insert-legacy-library-dashboards! {:is_remote_synced true})
+                library   (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+                group-id  (t2/insert-returning-pk! :permissions_group {:name (mt/random-name) :entity_id (u/generate-nano-id)})
+                own-rso   (insert-legacy-collection-rso! id status)
+                other-rso (insert-legacy-collection-rso! library "synced")]
+            (t2/insert! :permissions {:group_id      group-id
+                                      :object        (format "/collection/%d/" id)
+                                      :perm_type     "perms/collection-access"
+                                      :perm_value    "read-and-write"
+                                      :collection_id id})
+            (migrate!)
+            (is (not (t2/exists? :collection :id id)))
+            (is (not (t2/exists? :permissions :collection_id id)))
+            (is (= expected (t2/select-one-fn :status :remote_sync_object :id own-rso)))
+            (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id other-rso))))))))
+  (doseq [[label seed!] {"dashboard"      (fn [id] (t2/insert! :report_dashboard {:name          (mt/random-name)
+                                                                                  :entity_id     (u/generate-nano-id)
+                                                                                  :collection_id id
+                                                                                  :creator_id    (mt/user->id :rasta)
+                                                                                  :parameters    "[]"
+                                                                                  :created_at    [:now]
+                                                                                  :updated_at    [:now]}))
+                         "sub-collection" (fn [id] (insert-legacy-library-collection!
+                                                    {:location (str (t2/select-one-fn :location :collection :id id) id "/")
+                                                     :archived true}))}]
+    (testing (str "pj1awi through pj1awj: Dashboards section holding " label " is kept with its remote-sync row")
+      (impl/test-migrations ["pj1awi" "pj1awj"] [migrate!]
+        (t2/insert! :setting {:key "remote-sync-type" :value "read-write"})
+        (let [id  (insert-legacy-library-dashboards! {})
+              rso (insert-legacy-collection-rso! id "synced")]
+          (seed! id)
+          (migrate!)
+          (is (t2/exists? :collection :id id))
+          (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id rso))))))))
+
 (deftest metabot-message-finish-reason-column-test
   (testing "v65.2026-10-08T00:00:00: metabot_message gains a nullable finish_reason, and finished is left alone"
     (impl/test-migrations ["v65.2026-10-08T00:00:00"] [migrate!]
       (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Finish"
                                                                  :last_name     "Reason"
                                                                  :email         "finish-reason@test.com"
-                                                                 :date_joined   :%now
+                                                                 :date_joined   [:now]
                                                                  :password      "password"
                                                                  :password_salt "salt"
                                                                  ;; NOT NULL since v64.2026-07-23T12:00:05
@@ -3984,7 +4343,7 @@
             _               (t2/insert! :metabot_conversation {:id conversation-id :user_id user-id})
             new-message!    (fn [finished]
                               (t2/insert-returning-pk! :metabot_message {:conversation_id conversation-id
-                                                                         :created_at      :%now
+                                                                         :created_at      [:now]
                                                                          :profile_id      "internal"
                                                                          :role            "assistant"
                                                                          :data            "[]"
@@ -4021,7 +4380,7 @@
       (let [user-id         (t2/insert-returning-pk! :core_user {:first_name    "Context"
                                                                  :last_name     "Window"
                                                                  :email         "context-window-full@test.com"
-                                                                 :date_joined   :%now
+                                                                 :date_joined   [:now]
                                                                  :password      "password"
                                                                  :password_salt "salt"
                                                                  ;; NOT NULL since v64.2026-07-23T12:00:05
@@ -4030,7 +4389,7 @@
             _               (t2/insert! :metabot_conversation {:id conversation-id :user_id user-id})
             ;; `finish_reason` exists already: its changeset runs before this one
             message-id      (t2/insert-returning-pk! :metabot_message {:conversation_id conversation-id
-                                                                       :created_at      :%now
+                                                                       :created_at      [:now]
                                                                        :profile_id      "internal"
                                                                        :role            "assistant"
                                                                        :data            "[]"
@@ -4064,7 +4423,7 @@
           user-id (t2/insert-returning-pk! :core_user
                                            {:email "finch@test.com"
                                             :entity_id "migration-finch"
-                                            :date_joined :%now
+                                            :date_joined [:now]
                                             :password "password"
                                             :password_salt "salt"})
           app-id (t2/insert-returning-pk! :data_app
@@ -4072,8 +4431,8 @@
                                            :display_name "Birds"
                                            :bundle_path "birds.js"
                                            :permission_group_id legacy-group
-                                           :created_at :%now
-                                           :updated_at :%now})]
+                                           :created_at [:now]
+                                           :updated_at [:now]})]
       (t2/insert! :permissions_group_membership {:group_id legacy-group :user_id user-id})
       (t2/insert! :permissions {:group_id legacy-group :object "/collection/999/read/"})
       (testing "migration removes legacy groups and their access"
@@ -4104,15 +4463,15 @@
     (impl/test-migrations ["v65.2026-10-20T00:00:02" "v65.2026-10-16T00:00:02"] [migrate!]
       (let [db-id       (t2/insert-returning-pk! :metabase_database {:name       "Remote Sync User Settings Test DB"
                                                                      :engine     "h2"
-                                                                     :created_at :%now
-                                                                     :updated_at :%now
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
                                                                      :details    "{}"})
             table!      (fn [table-name]
                           (t2/insert-returning-pk! :metabase_table {:active     true
                                                                     :db_id      db-id
                                                                     :name       table-name
-                                                                    :created_at :%now
-                                                                    :updated_at :%now}))
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]}))
             field!      (fn [table-id field-name]
                           (t2/insert-returning-pk! :metabase_field {:table_id          table-id
                                                                     :name              field-name
@@ -4123,14 +4482,14 @@
                                                                     :database_position 0
                                                                     :active            true
                                                                     :preview_display   true
-                                                                    :created_at        :%now
-                                                                    :updated_at        :%now}))
+                                                                    :created_at        [:now]
+                                                                    :updated_at        [:now]}))
             rso!        (fn [model-type model-id status]
                           (t2/insert-returning-pk! :remote_sync_object {:model_type        model-type
                                                                         :model_id          model-id
                                                                         :model_name        model-type
                                                                         :status            status
-                                                                        :status_changed_at :%now
+                                                                        :status_changed_at [:now]
                                                                         :file_path         (str model-type "/" model-id ".yaml")}))
             published   (table! "published")
             unpublished (table! "unpublished")
@@ -4138,10 +4497,10 @@
             edited      (field! published "edited")
             unedited    (field! published "unedited")
             tracked-fld (field! tracked "tracked")]
-        (t2/insert! :metabase_table_user_settings [{:table_id published :created_at :%now :updated_at :%now}
-                                                   {:table_id tracked :created_at :%now :updated_at :%now}])
-        (t2/insert! :metabase_field_user_settings [{:field_id edited :created_at :%now :updated_at :%now}
-                                                   {:field_id tracked-fld :created_at :%now :updated_at :%now}])
+        (t2/insert! :metabase_table_user_settings [{:table_id published :created_at [:now] :updated_at [:now]}
+                                                   {:table_id tracked :created_at [:now] :updated_at [:now]}])
+        (t2/insert! :metabase_field_user_settings [{:field_id edited :created_at [:now] :updated_at [:now]}
+                                                   {:field_id tracked-fld :created_at [:now] :updated_at [:now]}])
         (let [table-rso (rso! "Table" published "create")
               field-rso (rso! "Field" edited "update")
               dropped   [(rso! "Table" unpublished "update") (rso! "Field" unedited "update")
@@ -4167,8 +4526,8 @@
                        (t2/insert-returning-pk! :python_library {:path       path
                                                                  :source     source
                                                                  :entity_id  (u/generate-nano-id)
-                                                                 :created_at :%now
-                                                                 :updated_at :%now}))
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]}))
             unedited (library! "common.py" "")
             edited   (library! "other.py" "def f(): pass")]
         (migrate!)
@@ -4184,15 +4543,15 @@
                                                                 :location   "/"
                                                                 :namespace  "data-apps"
                                                                 :entity_id  (u/generate-nano-id)
-                                                                :created_at :%now}))
+                                                                :created_at [:now]}))
             app!        (fn [slug collection-id]
                           (t2/insert-returning-pk! :data_app {:name                   slug
                                                               :display_name           slug
                                                               :bundle_path            "dist/index.js"
                                                               :entity_id              (u/generate-nano-id)
                                                               :resource_collection_id collection-id
-                                                              :created_at             :%now
-                                                              :updated_at             :%now}))
+                                                              :created_at             [:now]
+                                                              :updated_at             [:now]}))
             shared      (collection! "shared")
             own         (collection! "own")
             first-app   (app! "first" shared)
@@ -4211,6 +4570,94 @@
       (is (= [] (t2/select :data_app_group_assignment)))
       (migrate!)
       (is (thrown? Exception (t2/select :data_app_group_assignment))))))
+
+(deftest db-router-anonymous-access-granted-backfill-test
+  (testing "migration 6m7im9: routers with published guest embeds are granted anonymous access"
+    (impl/test-migrations ["3i2jpz" "6m7im9"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Router"
+                                                          :last_name   "Owner"
+                                                          :email       "router-owner@metabase.com"
+                                                          :password    "superstrong"
+                                                          :entity_id   (u/generate-nano-id)
+                                                          :date_joined [:now]})
+            db!      (fn [db-name]
+                       (t2/insert-returning-pk! :metabase_database {:details    "{}"
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]
+                                                                    :engine     "h2"
+                                                                    :is_sample  false
+                                                                    :name       db-name}))
+            router!  (fn [db-id]
+                       (t2/insert-returning-pk! :db_router {:database_id    db-id
+                                                            :user_attribute "tenant"}))
+            card!    (fn [db-id & {:keys [enable-embedding public-uuid]}]
+                       (t2/insert-returning-pk! :report_card {:name                   "Card"
+                                                              :entity_id              (u/generate-nano-id)
+                                                              :type                   "question"
+                                                              :display                "table"
+                                                              :dataset_query          "{}"
+                                                              :visualization_settings "{}"
+                                                              :creator_id             user-id
+                                                              :database_id            db-id
+                                                              :enable_embedding       (boolean enable-embedding)
+                                                              :public_uuid            public-uuid
+                                                              :archived               false
+                                                              :created_at             [:now]
+                                                              :updated_at             [:now]}))
+            dash!    (fn [& {:keys [enable-embedding]}]
+                       (t2/insert-returning-pk! :report_dashboard {:name             "Dash"
+                                                                   :creator_id       user-id
+                                                                   :parameters       "[]"
+                                                                   :entity_id        (u/generate-nano-id)
+                                                                   :enable_embedding (boolean enable-embedding)
+                                                                   :created_at       [:now]
+                                                                   :updated_at       [:now]}))
+            dashcard! (fn [dash-id card-id]
+                        (t2/insert-returning-pk! :report_dashboardcard {:dashboard_id           dash-id
+                                                                        :card_id                card-id
+                                                                        :parameter_mappings     "[]"
+                                                                        :visualization_settings "{}"
+                                                                        :entity_id              (u/generate-nano-id)
+                                                                        :size_x                 4
+                                                                        :size_y                 4
+                                                                        :row                    0
+                                                                        :col                    0
+                                                                        :created_at             [:now]
+                                                                        :updated_at             [:now]}))
+            series!  (fn [dashcard-id card-id]
+                       (t2/insert! :dashboardcard_series {:dashboardcard_id dashcard-id
+                                                          :card_id          card-id
+                                                          :position         0}))
+            granted? (fn [router-id]
+                       (boolean (t2/select-one-fn :anonymous_access_granted :db_router :id router-id)))
+            embedded-card-db     (db! "embedded-card-router")
+            embedded-card-router (router! embedded-card-db)
+            _                    (card! embedded-card-db :enable-embedding true)
+            dashcard-db     (db! "dashcard-router")
+            dashcard-router (router! dashcard-db)
+            _               (dashcard! (dash! :enable-embedding true) (card! dashcard-db))
+            series-db       (db! "series-router")
+            series-router   (router! series-db)
+            series-dashcard (dashcard! (dash! :enable-embedding true) (card! (db! "series-unrelated")))
+            _               (series! series-dashcard (card! series-db))
+            public-db       (db! "public-link-router")
+            public-router   (router! public-db)
+            _               (card! public-db :public-uuid (str (random-uuid)))
+            elsewhere-db     (db! "elsewhere-router")
+            elsewhere-router (router! elsewhere-db)
+            _                (dashcard! (dash! :enable-embedding true) (card! (db! "elsewhere-other")))
+            plain-db        (db! "plain-db")
+            _               (card! plain-db :enable-embedding true)]
+        (migrate!)
+        (testing "granted"
+          (is (true? (granted? embedded-card-router)))
+          (is (true? (granted? dashcard-router)))
+          (is (true? (granted? series-router))))
+        (testing "left ungranted"
+          (is (false? (granted? public-router)))
+          (is (false? (granted? elsewhere-router))))
+        (testing "a non-routed database gets no router"
+          (is (not (t2/exists? :db_router :database_id plain-db))))))))
 
 (deftest deactivate-unused-builtin-transform-jobs-test
   (testing "pyz33j deactivates the built-in jobs that no transform uses"
@@ -4239,7 +4686,7 @@
                                                               :last_name     "Owner"
                                                               :email         "job-owner@test.com"
                                                               :entity_id     (u/generate-nano-id)
-                                                              :date_joined   :%now
+                                                              :date_joined   [:now]
                                                               :password      "password"
                                                               :password_salt "salt"})
             transform!   (fn [tag-id]
@@ -4250,8 +4697,8 @@
                                                            :source_type "native"
                                                            :creator_id  user-id
                                                            :entity_id   (u/generate-nano-id)
-                                                           :created_at  :%now
-                                                           :updated_at  :%now})]
+                                                           :created_at  [:now]
+                                                           :updated_at  [:now]})]
                              (t2/insert! :transform_transform_tag {:transform_id transform-id
                                                                    :tag_id       tag-id
                                                                    :entity_id    (u/generate-nano-id)
@@ -4262,8 +4709,8 @@
                            (t2/select-one-pk :transform_job :built_in_type built-in-type))
             custom-tag   (t2/insert-returning-pk! :transform_tag {:name       "nightly"
                                                                   :entity_id  (u/generate-nano-id)
-                                                                  :created_at :%now
-                                                                  :updated_at :%now})
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]})
             job-active   (fn [] (t2/select-fn->fn :name :active :transform_job))]
         (t2/insert! :transform_job {:name        "Custom job"
                                     :description "A job without tags"
@@ -4282,3 +4729,1111 @@
                 "Monthly job" false
                 "Custom job"  true}
                (job-active)))))))
+
+(deftest unarchive-transforms-folders-test
+  (testing "b20m1q unarchives every archived transforms folder and leaves every other collection as it is"
+    (impl/test-migrations ["b20m1q"] [migrate!]
+      (let [op-id         (str (random-uuid))
+            collection!   (fn [{:keys [name namespace location archived? archived-directly?]}]
+                            (t2/insert-returning-pk! :collection
+                                                     (cond-> {:name       name
+                                                              :slug       name
+                                                              :location   location
+                                                              :namespace  namespace
+                                                              :entity_id  (u/generate-nano-id)
+                                                              :created_at [:now]
+                                                              :archived   archived?}
+                                                       archived? (assoc :archived_directly    archived-directly?
+                                                                        :archive_operation_id op-id))))
+            folder-id     (collection! {:name "folder" :namespace "transforms" :location "/"
+                                        :archived? true :archived-directly? true})
+            subfolder-id  (collection! {:name "subfolder" :namespace "transforms" :location (format "/%d/" folder-id)
+                                        :archived? true :archived-directly? false})
+            live-id       (collection! {:name "live" :namespace "transforms" :location "/" :archived? false})
+            trashed-id    (collection! {:name "trashed" :namespace nil :location "/"
+                                        :archived? true :archived-directly? true})
+            archive-state (fn [id]
+                            (t2/select-one [:collection :archived :archived_directly :archive_operation_id] :id id))
+            unarchived    {:archived false :archived_directly nil :archive_operation_id nil}]
+        (migrate!)
+        (testing "the archived transforms folder and its subfolder show again, in their old place"
+          (is (= unarchived (archive-state folder-id)))
+          (is (= unarchived (archive-state subfolder-id)))
+          (is (= (format "/%d/" folder-id) (t2/select-one-fn :location :collection :id subfolder-id))))
+        (testing "a transforms folder that is not archived is unchanged"
+          (is (= unarchived (archive-state live-id))))
+        (testing "an archived collection outside the transforms namespace stays in the Trash"
+          (is (= {:archived true :archived_directly true :archive_operation_id op-id}
+                 (archive-state trashed-id))))))))
+
+(deftest transform-source-database-delete-cascade-test
+  (testing "pz7hdr..kq4w2m delete orphan query transforms, then transforms with their source database"
+    (impl/test-migrations ["pz7hdr" "kq4w2m"] [migrate!]
+      (let [user-id          (t2/insert-returning-pk! :core_user {:first_name    "Transform"
+                                                                  :last_name     "Owner"
+                                                                  :email         "transform-owner@test.com"
+                                                                  :entity_id     (u/generate-nano-id)
+                                                                  :date_joined   [:now]
+                                                                  :password      "password"
+                                                                  :password_salt "salt"})
+            db-id            (t2/insert-returning-pk! :metabase_database {:name       "Transform Source DB"
+                                                                          :engine     "h2"
+                                                                          :created_at [:now]
+                                                                          :updated_at [:now]
+                                                                          :details    "{}"})
+            insert-transform (fn [source-type source-db-id]
+                               (t2/insert-returning-pk! :transform {:name               (mt/random-name)
+                                                                    :source             "{}"
+                                                                    :target             "{}"
+                                                                    :source_type        source-type
+                                                                    :source_database_id source-db-id
+                                                                    :creator_id         user-id
+                                                                    :entity_id          (u/generate-nano-id)
+                                                                    :created_at         [:now]
+                                                                    :updated_at         [:now]}))
+            transform-id     (insert-transform "native" db-id)
+            native-orphan-id (insert-transform "native" nil)
+            mbql-orphan-id   (insert-transform "mbql" nil)
+            python-id        (insert-transform "python" nil)]
+        (migrate!)
+        (is (not (t2/exists? :transform :id native-orphan-id)))
+        (is (not (t2/exists? :transform :id mbql-orphan-id)))
+        (is (t2/exists? :transform :id python-id))
+        (t2/delete! :metabase_database :id db-id)
+        (is (not (t2/exists? :transform :id transform-id)))))))
+
+(deftest recreate-table-remapping-test
+  (testing "gve1yq..m6tckg recreate table_remapping as 064's drop left it: unique source and target, cascading FK"
+    (impl/test-migrations ["gve1yq" "m6tckg"] [migrate!]
+      (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                               :engine     "h2"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :details    "{}"})]
+        (migrate!)
+        (let [row   {:database_id     db-id
+                     :from_schema     "public"
+                     :from_table_name "orders"
+                     :to_schema       "mb__isolation_1"
+                     :to_table_name   "orders"}
+              rm-id (t2/insert-returning-pk! :table_remapping row)]
+          (is (=? {:from_db "" :to_db "" :created_at some?}
+                  (t2/select-one :table_remapping :id rm-id)))
+          (testing "a second remapping of the same source table is refused"
+            (is (thrown? Exception
+                         (t2/insert! :table_remapping (assoc row :to_table_name "orders_2")))))
+          (testing "a second source table mapped to the same target is refused"
+            (is (thrown? Exception
+                         (t2/insert! :table_remapping (assoc row :from_table_name "orders_2")))))
+          (testing "deleting the database deletes its remappings"
+            (t2/delete! :metabase_database :id db-id)
+            (is (not (t2/exists? :table_remapping :id rm-id)))))))))
+
+(deftest recreate-workspace-tables-test
+  (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"
+    (impl/test-migrations ["ucb8em" "xj2pfn"] [migrate!]
+      (let [user-id (t2/insert-returning-pk! :core_user {:email       (mt/random-email)
+                                                         :first_name  "Workspace"
+                                                         :last_name   "Creator"
+                                                         :password    (str (random-uuid))
+                                                         :date_joined [:now]
+                                                         :entity_id   (u/generate-nano-id)})
+            db-id   (t2/insert-returning-pk! :metabase_database {:name       "Workspace DB"
+                                                                 :engine     "h2"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
+                                                                 :details    "{}"})]
+        (migrate!)
+        (let [ws-id  (t2/insert-returning-pk! :workspace {:name "ws" :creator_id user-id})
+              row    {:workspace_id     ws-id
+                      :database_id      db-id
+                      :database_details "{}"
+                      :output_namespace "ws_out"
+                      :input_schemas    "[\"public\"]"}
+              wsd-id (t2/insert-returning-pk! :workspace_database row)]
+          (is (=? {:creator_id user-id :created_at some? :updated_at some?}
+                  (t2/select-one :workspace :id ws-id)))
+          (is (=? {:status "unprovisioned" :created_at some? :updated_at some?}
+                  (t2/select-one :workspace_database :id wsd-id)))
+          (testing "a workspace configures a database at most once"
+            (is (thrown? Exception (t2/insert! :workspace_database row))))
+          (testing "a database with workspace rows cannot be deleted"
+            (is (thrown? Exception (t2/delete! :metabase_database :id db-id))))
+          (testing "deleting the creator keeps the workspace, without a creator"
+            (t2/delete! :core_user :id user-id)
+            (is (=? {:creator_id nil} (t2/select-one :workspace :id ws-id))))
+          (testing "deleting the workspace deletes its workspace_database rows"
+            (t2/delete! :workspace :id ws-id)
+            (is (not (t2/exists? :workspace_database :id wsd-id)))))))))
+
+(deftest readd-admin-details-migration-test
+  (testing "h8xlm4 re-adds metabase_database.admin_details, nullable, after 065 dropped it"
+    (impl/test-migrations ["h8xlm4"] [migrate!]
+      (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Admin details DB"
+                                                               :engine     "h2"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :details    "{}"})]
+        (is (not (contains? (t2/select-one :metabase_database :id db-id) :admin_details))
+            "065 dropped the column")
+        (migrate!)
+        (is (= "EXECUTED" (:exectype (liquibase/changelog-by-id (mdb.connection/current-application-db) "h8xlm4"))))
+        (is (=? {:admin_details nil} (t2/select-one :metabase_database :id db-id))
+            "existing rows get a null admin_details")
+        (t2/update! :metabase_database :id db-id {:admin_details "{\"user\":\"admin\"}"})
+        (is (= "{\"user\":\"admin\"}" (:admin_details (t2/select-one :metabase_database :id db-id)))))))
+  (testing "h8xlm4 is MARK_RAN when admin_details is already there"
+    (impl/test-migrations ["h8xlm4"] [migrate!]
+      (t2/query "ALTER TABLE metabase_database ADD COLUMN admin_details TEXT")
+      (migrate!)
+      (is (= "MARK_RAN" (:exectype (liquibase/changelog-by-id (mdb.connection/current-application-db) "h8xlm4")))))))
+
+(deftest drop-report-card-collection-preview-test
+  (testing "j38192: report_card.collection_preview is dropped, and a rollback restores it with previews enabled"
+    (impl/test-migrations ["j38192"] [migrate!]
+      (let [user-id (t2/insert-returning-pk! :core_user {:first_name  "Collection"
+                                                         :last_name   "Preview"
+                                                         :email       "collection-preview@metabase.com"
+                                                         :password    "superstrong"
+                                                         :entity_id   (u/generate-nano-id)
+                                                         :date_joined [:now]})
+            db-id   (t2/insert-returning-pk! :metabase_database {:name       "Preview DB"
+                                                                 :engine     "h2"
+                                                                 :details    "{}"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]})
+            card-id (t2/insert-returning-pk! :report_card {:name                   "Card"
+                                                           :entity_id              (u/generate-nano-id)
+                                                           :display                "table"
+                                                           :dataset_query          "{}"
+                                                           :visualization_settings "{}"
+                                                           :creator_id             user-id
+                                                           :database_id            db-id
+                                                           :collection_preview     false
+                                                           :created_at             [:now]
+                                                           :updated_at             [:now]})
+            ;; Read whole rows: naming the column in the query would make the post-migration read a SQL error.
+            card    #(t2/select-one :report_card :id card-id)]
+        (migrate!)
+        (testing "the column is gone and the card is kept"
+          (is (not (contains? (card) :collection_preview)))
+          (is (= "Card" (:name (card)))))
+        (testing "rolling back restores the column with previews enabled"
+          (migrate! :down 64)
+          (is (true? (:collection_preview (card)))))))))
+
+(deftest data-test-run-test
+  (testing "pwaj0l..k4zf7x: transform_test_run becomes data_test_run, and the rollback restores it"
+    (impl/test-migrations ["pwaj0l" "k4zf7x"] [migrate!]
+      (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                              :last_name     "Owner"
+                                                              :email         "data-test-owner@test.com"
+                                                              :entity_id     (u/generate-nano-id)
+                                                              :date_joined   [:now]
+                                                              :password      "password"
+                                                              :password_salt "salt"})
+            transform-id (t2/insert-returning-pk! :transform {:name        (mt/random-name)
+                                                              :source      "{}"
+                                                              :target      "{}"
+                                                              :source_type "native"
+                                                              :creator_id  user-id
+                                                              :entity_id   (u/generate-nano-id)
+                                                              :created_at  [:now]
+                                                              :updated_at  [:now]})
+            insert-test  (fn []
+                           (t2/insert-returning-pk! :transform_test {:entity_id    (u/generate-nano-id)
+                                                                     :transform_id transform-id
+                                                                     :creator_id   user-id
+                                                                     :name         (mt/random-name)
+                                                                     :inputs       "[]"
+                                                                     :expectations "[]"
+                                                                     :created_at   [:now]
+                                                                     :updated_at   [:now]}))
+            test-id      (insert-test)
+            deleted-id   (insert-test)
+            run-row      (fn [id] {:transform_test_id id, :initiated_by user-id, :status "passed"})
+            kept-run     (t2/insert-returning-pk! :transform_test_run (run-row test-id))
+            deleted-run  (t2/insert-returning-pk! :transform_test_run (run-row deleted-id))
+            ;; Read the boundary before the changesets run: on MySQL the marker row that a run writes can share a
+            ;; changeset's position, so a deployment id read after the run can be the changeset's own.
+            boundary     (with-open [conn (.getConnection (mdb/data-source))]
+                           (liquibase/with-liquibase [liquibase conn]
+                             (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (t2/delete! :transform_test :id deleted-id)
+        (is (nil? (t2/select-one-fn :transform_test_id :transform_test_run :id deleted-run))
+            "before the migration, deleting a test nulls the test id of its runs")
+        (is (thrown? Exception (t2/insert! :transform_test_run (run-row Integer/MAX_VALUE)))
+            "before the migration a run must name a test that exists")
+        (migrate!)
+        (let [dangling-run (t2/insert-returning-pk! :data_test_run {:test_type "transform", :test_id deleted-id, :status "passed"})]
+          (testing "the runs keep their test, and are transform runs"
+            (is (=? {:test_id test-id, :test_type "transform", :status "passed", :initiated_by user-id}
+                    (t2/select-one :data_test_run :id kept-run)))
+            (is (=? {:test_id nil, :test_type "transform"}
+                    (t2/select-one :data_test_run :id deleted-run))))
+          (testing "the old table is gone"
+            (is (thrown? Exception (t2/select :transform_test_run))))
+          (testing "test_id has no foreign key any more"
+            (is (some? (t2/insert-returning-pk! :data_test_run {:test_type "card", :test_id Integer/MAX_VALUE, :status "passed"})))
+            (let [other-test (insert-test)
+                  run        (t2/insert-returning-pk! :data_test_run {:test_type "transform", :test_id other-test, :status "passed"})]
+              (t2/delete! :transform_test :id other-test)
+              (is (= other-test (t2/select-one-fn :test_id :data_test_run :id run)))
+              (t2/delete! :data_test_run :id run)))
+          (testing "a new run must name its test type"
+            (is (thrown? Exception (t2/insert! :data_test_run {:test_id test-id, :status "started"}))))
+          (when (= :postgres (mdb/db-type))
+            (testing "the id sequence follows the table name"
+              (is (= "data_test_run_id_seq"
+                     (:seq (t2/query-one {:select [[[:cast [:to_regclass "data_test_run_id_seq"] :text] :seq]]}))))))
+          (let [card-run (t2/select-one-pk :data_test_run :test_type "card")]
+            (is (some? card-run))
+            (with-open [conn (.getConnection (mdb/data-source))]
+              (liquibase/with-liquibase [liquibase conn]
+                (rollback/rollback-to-deployment! conn liquibase boundary)))
+            (testing "rollback restores transform_test_run"
+              (is (thrown? Exception (t2/select :data_test_run)))
+              (is (=? {:transform_test_id test-id, :status "passed", :initiated_by user-id}
+                      (t2/select-one :transform_test_run :id kept-run)))
+              (is (not (contains? (t2/select-one :transform_test_run :id kept-run) :test_type)))
+              (is (=? {:transform_test_id nil} (t2/select-one :transform_test_run :id deleted-run)))
+              (when (= :postgres (mdb/db-type))
+                (is (= "transform_test_run_id_seq"
+                       (:seq (t2/query-one {:select [[[:cast [:to_regclass "transform_test_run_id_seq"] :text] :seq]]}))))))
+            (testing "rollback deletes the runs of other test types, and nulls an id that names no transform test"
+              (is (= 3 (t2/count :transform_test_run)) "the card run is gone")
+              (is (nil? (t2/select-one-fn :transform_test_id :transform_test_run :id dangling-run))))
+            (testing "rollback restores the foreign key"
+              (is (thrown? Exception (t2/insert! :transform_test_run (run-row Integer/MAX_VALUE))))
+              (t2/delete! :transform_test :id test-id)
+              (is (nil? (t2/select-one-fn :transform_test_id :transform_test_run :id kept-run))))
+            (is (nil? (t2/select-one :transform_test_run :id card-run)))))))))
+
+(deftest sync-library-collection-test
+  (doseq [[label settings synced?] [["read-write instance syncing a repository syncs the Library"
+                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
+                                     true]
+                                    ["read-only instance leaves the Library"
+                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
+                                     false]
+                                    ["instance without remote sync leaves the Library"
+                                     {"remote-sync-type" "read-write"}
+                                     false]]]
+    (testing (str "tlmp7c: " label)
+      (impl/test-migrations ["tlmp7c"] [migrate!]
+        (doseq [[k v] settings]
+          (t2/insert! :setting {:key k :value v}))
+        (let [insert!    (fn [location entity-id]
+                           (t2/insert-returning-pk! :collection {:name       (mt/random-name)
+                                                                 :slug       "c"
+                                                                 :location   location
+                                                                 :entity_id  entity-id
+                                                                 :created_at [:now]}))
+              library-id (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
+                             (insert! "/" "librarylibrarylibrary"))
+              child-id   (insert! (format "/%d/" library-id) (u/generate-nano-id))
+              other-id   (insert! "/" (u/generate-nano-id))
+              synced?*   #(t2/select-one-fn :is_remote_synced :collection :id %)]
+          (migrate!)
+          (is (= synced? (synced?* library-id)))
+          (is (= synced? (synced?* child-id)))
+          (is (false? (synced?* other-id))))))))
+
+(deftest card-test-table-test
+  (testing "t1jz0k..c65vs3: card_test holds the tests of a card, and the rollback drops it"
+    (impl/test-migrations ["t1jz0k" "c65vs3"] [migrate!]
+      (let [user-id   (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                           :last_name     "Owner"
+                                                           :email         "card-test-owner@test.com"
+                                                           :entity_id     (u/generate-nano-id)
+                                                           :date_joined   [:now]
+                                                           :password      "password"
+                                                           :password_salt "salt"})
+            db-id     (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                   :engine     "h2"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+            card-id   (t2/insert-returning-pk! :report_card {:name                   "Card"
+                                                             :entity_id              (u/generate-nano-id)
+                                                             :display                "table"
+                                                             :dataset_query          "{}"
+                                                             :visualization_settings "{}"
+                                                             :creator_id             user-id
+                                                             :database_id            db-id
+                                                             :created_at             [:now]
+                                                             :updated_at             [:now]})
+            boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                        (liquibase/with-liquibase [liquibase conn]
+                          (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            card-test (fn [entity-id]
+                        {:entity_id    entity-id
+                         :card_id      card-id
+                         :creator_id   user-id
+                         :name         "Revenue ignores refunds"
+                         :inputs       "[]"
+                         :expectations "[]"})]
+        (migrate!)
+        (let [entity-id (u/generate-nano-id)
+              test-id   (t2/insert-returning-pk! :card_test (card-test entity-id))]
+          (testing "a card test is stored with its timestamps"
+            (is (=? {:card_id card-id :creator_id user-id :entity_id entity-id :created_at some? :updated_at some?}
+                    (t2/select-one :card_test :id test-id))))
+          (testing "entity_id is unique"
+            (is (thrown? Exception (t2/insert! :card_test (card-test entity-id)))))
+          (testing "a card test must name a card that exists"
+            (is (thrown? Exception (t2/insert! :card_test (assoc (card-test (u/generate-nano-id)) :card_id Integer/MAX_VALUE)))))
+          (when (= :postgres (mdb/db-type))
+            (testing "entity_id compares byte by byte"
+              (is (= "C" (:collation_name (t2/query-one {:select [:collation_name]
+                                                         :from   [:information_schema.columns]
+                                                         :where  [:and [:= :table_name "card_test"] [:= :column_name "entity_id"]]}))))))
+          (testing "deleting the card deletes its tests"
+            (t2/delete! :report_card :id card-id)
+            (is (nil? (t2/select-one :card_test :id test-id)))))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "rollback drops card_test"
+          (is (thrown? Exception (t2/select :card_test))))))))
+
+(deftest workspace-idempotency-key-test
+  (testing "wk6itt..kbq7xz: workspace.idempotency_key is unique per creator, and the rollback drops it"
+    ;; No end id: kbq7xz is in the changelog on MySQL and MariaDB only, so it cannot end the range on every app DB.
+    (impl/test-migrations ["wk6itt"] [migrate!]
+      (let [new-user! (fn [email]
+                        (t2/insert-returning-pk! :core_user {:first_name    "Workspace"
+                                                             :last_name     "Creator"
+                                                             :email         email
+                                                             :entity_id     (u/generate-nano-id)
+                                                             :date_joined   [:now]
+                                                             :password      "password"
+                                                             :password_salt "salt"}))
+            alice     (new-user! "ws-idempotency-alice@test.com")
+            bob       (new-user! "ws-idempotency-bob@test.com")
+            ws!       (fn [creator-id idempotency-key]
+                        (t2/insert-returning-pk! :workspace {:name            "WS"
+                                                             :creator_id      creator-id
+                                                             :idempotency_key idempotency-key}))
+            existing  (t2/insert-returning-pk! :workspace {:name "Before" :creator_id alice})
+            boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                        (liquibase/with-liquibase [liquibase conn]
+                          (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "existing workspaces get no key"
+          (is (=? {:idempotency_key nil} (t2/select-one :workspace :id existing))))
+        (testing "a key is unique per creator"
+          (ws! alice "k1")
+          (is (thrown? Exception (ws! alice "k1")))
+          (is (pos-int? (ws! bob "k1")) "another creator may use the same key")
+          (is (pos-int? (ws! alice "K1")) "keys that differ only in letter case are two keys, on every app DB"))
+        (testing "workspaces without a key never conflict"
+          (is (pos-int? (ws! alice nil)))
+          (is (pos-int? (ws! alice nil))))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "rollback drops the column and keeps the workspaces"
+          (is (not (contains? (t2/select-one :workspace :id existing) :idempotency_key)))
+          (is (= 6 (t2/count :workspace))))))))
+
+(deftest data-app-slug-and-name-columns-migration-test
+  (impl/test-migrations ["rwnbah"] [migrate!]
+    (let [app-id (t2/insert-returning-pk! :data_app
+                                          {:entity_id    "migration-birds-appxx"
+                                           :name         "birds"
+                                           :display_name "Birds"
+                                           :bundle_path  "birds.js"
+                                           :created_at   [:now]
+                                           :updated_at   [:now]})
+          app    #(t2/select-one :data_app :id app-id)]
+      (testing "the slug moves to slug and the display name to name"
+        (migrate!)
+        (is (=? {:slug "birds" :name "Birds"} (app)))
+        (is (not (contains? (app) :display_name))))
+      (testing "both columns stay required"
+        (is (thrown? Exception (t2/insert! :data_app {:entity_id    "migration-bees-appxxx"
+                                                      :name         "Bees"
+                                                      :bundle_path  "bees.js"
+                                                      :created_at   [:now]
+                                                      :updated_at   [:now]})))
+        (is (thrown? Exception (t2/insert! :data_app {:entity_id    "migration-bees-appxxx"
+                                                      :slug         "bees"
+                                                      :bundle_path  "bees.js"
+                                                      :created_at   [:now]
+                                                      :updated_at   [:now]}))))
+      (testing "rollback restores the old columns"
+        (migrate! :down 64)
+        (is (=? {:name "birds" :display_name "Birds"} (app)))
+        (is (not (contains? (app) :slug)))))))
+
+(deftest segment-test-table-test
+  (testing "lcbmfh..nxuoll: segment_test holds the tests of a segment, and the rollback drops it"
+    (impl/test-migrations ["lcbmfh" "nxuoll"] [migrate!]
+      (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                              :last_name     "Owner"
+                                                              :email         "segment-test-owner@test.com"
+                                                              :entity_id     (u/generate-nano-id)
+                                                              :date_joined   [:now]
+                                                              :password      "password"
+                                                              :password_salt "salt"})
+            db-id        (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                      :engine     "h2"
+                                                                      :created_at [:now]
+                                                                      :updated_at [:now]
+                                                                      :details    "{}"})
+            table-id     (t2/insert-returning-pk! :metabase_table {:name       "customers"
+                                                                   :db_id      db-id
+                                                                   :active     true
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]})
+            segment-id   (t2/insert-returning-pk! :segment {:name       "Active customers"
+                                                            :entity_id  (u/generate-nano-id)
+                                                            :table_id   table-id
+                                                            :creator_id user-id
+                                                            :definition "{}"
+                                                            :created_at [:now]
+                                                            :updated_at [:now]})
+            boundary     (with-open [conn (.getConnection (mdb/data-source))]
+                           (liquibase/with-liquibase [liquibase conn]
+                             (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            segment-test (fn [entity-id]
+                           {:entity_id    entity-id
+                            :segment_id   segment-id
+                            :creator_id   user-id
+                            :name         "Churned customers are excluded"
+                            :inputs       "[]"
+                            :expectations "[]"})]
+        (migrate!)
+        (let [entity-id (u/generate-nano-id)
+              test-id   (t2/insert-returning-pk! :segment_test (segment-test entity-id))]
+          (testing "a segment test is stored with its timestamps"
+            (is (=? {:segment_id segment-id :creator_id user-id :entity_id entity-id :created_at some? :updated_at some?}
+                    (t2/select-one :segment_test :id test-id))))
+          (testing "entity_id is unique"
+            (is (thrown? Exception (t2/insert! :segment_test (segment-test entity-id)))))
+          (testing "a segment test must name a segment that exists"
+            (is (thrown? Exception (t2/insert! :segment_test (assoc (segment-test (u/generate-nano-id))
+                                                                    :segment_id Integer/MAX_VALUE)))))
+          (when (= :postgres (mdb/db-type))
+            (testing "entity_id compares byte by byte"
+              (is (= "C" (:collation_name (t2/query-one {:select [:collation_name]
+                                                         :from   [:information_schema.columns]
+                                                         :where  [:and [:= :table_name "segment_test"] [:= :column_name "entity_id"]]}))))))
+          (testing "deleting the segment deletes its tests"
+            (t2/delete! :segment :id segment-id)
+            (is (nil? (t2/select-one :segment_test :id test-id)))))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "rollback drops segment_test"
+          (is (thrown? Exception (t2/select :segment_test))))))))
+
+(deftest backfill-collection-permission-columns-test
+  (impl/test-migrations ["fonded" "fonder"] [migrate!]
+    (let [group-id      (t2/select-one-fn :id :permissions_group {:order-by [[:id :asc]]})
+          collection-id (t2/insert-returning-pk! :collection {:name      "Backfill collection"
+                                                              :slug      "backfill_collection"
+                                                              :entity_id "backfillcollectionxxx"})
+          write-id      (t2/insert-returning-pk! :permissions {:group_id group-id
+                                                               :object   (format "/collection/%d/" collection-id)})
+          read-id       (t2/insert-returning-pk! :permissions {:group_id group-id
+                                                               :object   (format "/collection/%d/read/" collection-id)})
+          root-id       (t2/insert-returning-pk! :permissions {:group_id group-id
+                                                               :object   "/collection/namespace/backfill/root/"})
+          row           #(t2/select-one [:permissions :collection_id :perm_type :perm_value] :id %)]
+      (migrate!)
+      (testing "write row"
+        (is (= {:collection_id collection-id :perm_type "perms/collection-access" :perm_value "read-and-write"}
+               (row write-id))))
+      (testing "read row"
+        (is (= {:collection_id collection-id :perm_type "perms/collection-access" :perm_value "read"}
+               (row read-id))))
+      (testing "row of no Collection"
+        (is (= {:collection_id nil :perm_type nil :perm_value nil}
+               (row root-id))))
+      (testing "Trash rows"
+        (let [trash-id (t2/select-one-fn :id :collection :type "trash")]
+          (is (pos? (t2/count :permissions :collection_id trash-id :perm_value "read-and-write")))
+          (is (zero? (t2/count :permissions :collection_id nil :object (format "/collection/%d/" trash-id)))))))))
+
+(deftest user-settings-id-primary-key-test
+  (impl/test-migrations ["zr3x3c" "mjumxg"] [migrate!]
+    (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "User Settings Id Test DB"
+                                                                     :engine     "h2"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+          insert-table! (fn [table-name]
+                          (t2/insert-returning-pk! :metabase_table {:active       true
+                                                                    :db_id        db-id
+                                                                    :name         table-name
+                                                                    :display_name table-name
+                                                                    :created_at   [:now]
+                                                                    :updated_at   [:now]}))
+          insert-field! (fn [table-id field-name]
+                          (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                                    :name          field-name
+                                                                    :display_name  field-name
+                                                                    :active        true
+                                                                    :base_type     "type/Text"
+                                                                    :database_type "TEXT"
+                                                                    :created_at    [:now]
+                                                                    :updated_at    [:now]}))
+          table-1       (insert-table! "one")
+          table-2       (insert-table! "two")
+          field-1       (insert-field! table-1 "one")
+          field-2       (insert-field! table-2 "two")]
+      (t2/insert! :metabase_table_user_settings [{:table_id table-1 :display_name "Table One"}
+                                                 {:table_id table-2 :display_name "Table Two"}])
+      (t2/insert! :metabase_field_user_settings [{:field_id field-1 :display_name "Field One"}
+                                                 {:field_id field-2 :display_name "Field Two"}])
+      (migrate!)
+      (testing "existing rows get distinct ids and keep their values"
+        (let [table-rows (t2/select :metabase_table_user_settings :table_id [:in [table-1 table-2]])
+              field-rows (t2/select :metabase_field_user_settings :field_id [:in [field-1 field-2]])]
+          (is (= {table-1 "Table One" table-2 "Table Two"}
+                 (into {} (map (juxt :table_id :display_name)) table-rows)))
+          (is (= {field-1 "Field One" field-2 "Field Two"}
+                 (into {} (map (juxt :field_id :display_name)) field-rows)))
+          (is (= 2 (count (into #{} (map :id) table-rows))))
+          (is (= 2 (count (into #{} (map :id) field-rows))))
+          (is (every? pos-int? (map :id (concat table-rows field-rows))))))
+      (testing "new rows get generated ids"
+        (let [table-3 (insert-table! "three")
+              field-3 (insert-field! table-3 "three")]
+          (is (pos-int? (t2/insert-returning-pk! :metabase_table_user_settings {:table_id table-3})))
+          (is (pos-int? (t2/insert-returning-pk! :metabase_field_user_settings {:field_id field-3})))))
+      (testing "one settings row per Table and per Field"
+        (is (thrown? Exception (t2/insert! :metabase_table_user_settings {:table_id table-1})))
+        (is (thrown? Exception (t2/insert! :metabase_field_user_settings {:field_id field-1}))))
+      (testing "settings are deleted with their Table and Field"
+        (t2/delete! :metabase_field :id field-2)
+        (is (not (t2/exists? :metabase_field_user_settings :field_id field-2)))
+        (t2/delete! :metabase_table :id table-2)
+        (is (not (t2/exists? :metabase_table_user_settings :table_id table-2))))
+      (testing "rollback"
+        (migrate! :down 64)
+        (is (= {:table_id table-1 :display_name "Table One"}
+               (t2/select-one [:metabase_table_user_settings :table_id :display_name] :table_id table-1)))
+        (is (not (contains? (t2/select-one :metabase_table_user_settings :table_id table-1) :id)))
+        (is (not (contains? (t2/select-one :metabase_field_user_settings :field_id field-1) :id)))
+        (is (thrown? Exception (t2/insert! :metabase_table_user_settings {:table_id table-1})))
+        (t2/delete! :metabase_field :id field-1)
+        (is (not (t2/exists? :metabase_field_user_settings :field_id field-1)))))))
+
+(deftest osi-ai-context-id-primary-key-test
+  (impl/test-migrations ["xdt6kw" "rcp0pz"] [migrate!]
+    (let [row (fn [entity-type local-id]
+                {:entity_type     entity-type
+                 :entity_local_id local-id
+                 :entity_id       (format "osiaicontext%s%07d" (first entity-type) local-id)
+                 :ai_context      "{}"
+                 :created_at      [:now]
+                 :updated_at      [:now]})]
+      (t2/insert! :osi_ai_context [(row "table" 1) (row "table" 2) (row "card" 1)])
+      (migrate!)
+      (testing "existing rows get distinct ids and keep their keys"
+        (let [rows (t2/select :osi_ai_context)]
+          (is (= #{["table" 1] ["table" 2] ["card" 1]}
+                 (into #{} (map (juxt :entity_type :entity_local_id)) rows)))
+          (is (= 3 (count (into #{} (map :id) rows))))
+          (is (every? pos-int? (map :id rows)))))
+      (testing "new rows get generated ids"
+        (is (pos-int? (t2/insert-returning-pk! :osi_ai_context (row "card" 2)))))
+      (testing "one row per entity"
+        (is (thrown? Exception (t2/insert! :osi_ai_context (row "table" 1)))))
+      (testing "rollback"
+        (migrate! :down 64)
+        (is (not (contains? (t2/select-one :osi_ai_context :entity_type "table" :entity_local_id 1) :id)))
+        (is (thrown? Exception (t2/insert! :osi_ai_context (dissoc (row "table" 1) :entity_id))))))))
+
+(deftest upgrade-segment-definition-fragments-test
+  (impl/test-migrations ["m8mp4e"] [migrate!]
+    (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                           :last_name   "User"
+                                                           :email       "user@example.com"
+                                                           :entity_id   (u/generate-nano-id)
+                                                           :password    "superstrong"
+                                                           :date_joined [:now]})
+          db-id       (t2/insert-returning-pk! :metabase_database {:name       "Segment Definitions DB"
+                                                                   :engine     "h2"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+          table-id    (t2/insert-returning-pk! :metabase_table {:active       true
+                                                                :db_id        db-id
+                                                                :name         "orders"
+                                                                :display_name "Orders"
+                                                                :created_at   [:now]
+                                                                :updated_at   [:now]})
+          segment!    (fn [definition]
+                        (t2/insert-returning-pk! :segment {:name       "Segment"
+                                                           :table_id   table-id
+                                                           :creator_id user-id
+                                                           :entity_id  (u/generate-nano-id)
+                                                           :definition (json/encode definition)
+                                                           :created_at [:now]
+                                                           :updated_at [:now]}))
+          definition  (fn [segment-id]
+                        (json/decode (t2/select-one-fn :definition :segment :id segment-id)))
+          filter-form ["=" ["field" 1 nil] 2]
+          full-query  {"database" db-id, "type" "query", "query" {"source-table" table-id, "filter" filter-form}}
+          mbql5-query {"lib/type" "mbql/query", "database" db-id, "stages" [{"lib/type" "mbql.stage/mbql"}]}
+          fragment    (segment! {"filter" filter-form})
+          aggregated  (segment! {"filter" filter-form, "aggregation" [["count"]]})
+          other-table (segment! {"source-table" 99, "filter" filter-form})
+          full        (segment! full-query)
+          mbql5       (segment! mbql5-query)
+          empty-one   (segment! {})]
+      (migrate!)
+      (testing "fragment becomes full query on its table"
+        (is (= full-query (definition fragment))))
+      (testing "aggregation of fragment is dropped"
+        (is (= full-query (definition aggregated))))
+      (testing "source table named by fragment is kept"
+        (is (= (assoc-in full-query ["query" "source-table"] 99) (definition other-table))))
+      (testing "full queries and empty definitions stay as they are"
+        (is (= full-query (definition full)))
+        (is (= mbql5-query (definition mbql5)))
+        (is (= {} (definition empty-one)))))))
+
+(deftest transform-tag-name-unique-test
+  (testing "tgn4u7 renames duplicate transform tag names and tgx7k2 makes the names unique"
+    (impl/test-migrations ["tgn4u7" "tgx7k2"] [migrate!]
+      (let [counter (atom 0)
+            insert! (fn [tag-name]
+                      (t2/insert-returning-pk! :transform_tag {:name      tag-name
+                                                               :entity_id (format "transformtagentity%03d" (swap! counter inc))}))
+            first-id  (insert! "etl")
+            second-id (insert! "etl")
+            third-id  (insert! "etl")
+            taken-id  (insert! "etl (2)")
+            other-id  (insert! "other")]
+        (migrate!)
+        (is (= "etl" (t2/select-one-fn :name :transform_tag :id first-id)))
+        (is (= "etl (3)" (t2/select-one-fn :name :transform_tag :id second-id)))
+        (is (= "etl (4)" (t2/select-one-fn :name :transform_tag :id third-id)))
+        (is (= "etl (2)" (t2/select-one-fn :name :transform_tag :id taken-id)))
+        (is (= "other" (t2/select-one-fn :name :transform_tag :id other-id)))
+        (is (thrown? Exception (insert! "other")))))))
+
+(deftest revoke-transforms-without-native-test
+  (testing "ii2ymb revokes transforms where the group has no database-level native create-queries"
+    (impl/test-migrations ["ii2ymb"] [migrate!]
+      (let [group!      (fn [group-name] (t2/insert-returning-pk! :permissions_group {:name      group-name
+                                                                                      :entity_id (u/generate-nano-id)}))
+            native-gid  (group! "Transforms Native Group")
+            table-gid   (group! "Transforms Table Group")
+            builder-gid (group! "Transforms Builder Group")
+            db-id       (t2/insert-returning-pk! :metabase_database {:name       "Transforms Test DB"
+                                                                     :engine     "postgres"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+            table-id    (t2/insert-returning-pk! :metabase_table {:active     true
+                                                                  :db_id      db-id
+                                                                  :name       "a_table"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]})
+            perm!       (fn [m] (t2/insert-returning-pk! :data_permissions (merge {:db_id db-id} m)))
+            transforms! (fn [group-id] (perm! {:group_id group-id :perm_type "perms/transforms" :perm_value "yes"}))
+            transforms  (fn [id] (t2/select-one-fn :perm_value :data_permissions :id id))]
+        (perm! {:group_id native-gid :perm_type "perms/create-queries" :perm_value "query-builder-and-native"})
+        (perm! {:group_id table-gid :perm_type "perms/create-queries" :perm_value "query-builder"
+                :table_id table-id :schema_name "public"})
+        (perm! {:group_id builder-gid :perm_type "perms/create-queries" :perm_value "query-builder"})
+        (let [native-id   (transforms! native-gid)
+              granular-id (transforms! table-gid)
+              builder-id  (transforms! builder-gid)]
+          (migrate!)
+          (is (= "yes" (transforms native-id)))
+          (is (= "no" (transforms granular-id)))
+          (is (= "no" (transforms builder-id))))))))
+
+(deftest dashboardcard-series-position-unique-test
+  (testing "dcs8w3 renumbers the series of a dashcard that share a position and dcs5n7 makes the positions unique"
+    (impl/test-migrations ["dcs8w3" "dcs5n7"] [migrate!]
+      (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                             :last_name   "User"
+                                                             :email       "user@example.com"
+                                                             :password    "superstrong"
+                                                             :entity_id   (u/generate-nano-id)
+                                                             :date_joined [:now]})
+            db-id       (t2/insert-returning-pk! :metabase_database {:name       "db"
+                                                                     :engine     "postgres"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+            dash-id     (t2/insert-returning-pk! :report_dashboard {:name       "Series"
+                                                                    :creator_id user-id
+                                                                    :parameters "[]"
+                                                                    :entity_id  (u/generate-nano-id)
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]})
+            insert-card!    (fn []
+                              (t2/insert-returning-pk! :report_card {:name                   "Card"
+                                                                     :entity_id              (u/generate-nano-id)
+                                                                     :display                "table"
+                                                                     :dataset_query          "{}"
+                                                                     :visualization_settings "{}"
+                                                                     :creator_id             user-id
+                                                                     :database_id            db-id
+                                                                     :created_at             [:now]
+                                                                     :updated_at             [:now]}))
+            insert-dashcard! (fn []
+                               (t2/insert-returning-pk! :report_dashboardcard {:dashboard_id           dash-id
+                                                                               :parameter_mappings     "[]"
+                                                                               :visualization_settings "{}"
+                                                                               :entity_id              (u/generate-nano-id)
+                                                                               :size_x                 4
+                                                                               :size_y                 4
+                                                                               :row                    0
+                                                                               :col                    0
+                                                                               :created_at             [:now]
+                                                                               :updated_at             [:now]}))
+            insert-series!  (fn [dashcard-id position]
+                              (t2/insert-returning-pk! :dashboardcard_series {:dashboardcard_id dashcard-id
+                                                                              :card_id          (insert-card!)
+                                                                              :position         position}))
+            dashcard-id     (insert-dashcard!)
+            other-dashcard  (insert-dashcard!)
+            first-id        (insert-series! dashcard-id 0)
+            second-id       (insert-series! dashcard-id 0)
+            third-id        (insert-series! dashcard-id 1)
+            other-id        (insert-series! other-dashcard 0)]
+        (migrate!)
+        (is (= [first-id second-id third-id]
+               (t2/select-pks-vec :dashboardcard_series :dashboardcard_id dashcard-id {:order-by [[:position :asc]]})))
+        (is (= [0 1 2] (t2/select-fn-vec :position :dashboardcard_series :dashboardcard_id dashcard-id {:order-by [[:position :asc]]})))
+        (is (= 0 (t2/select-one-fn :position :dashboardcard_series :id other-id)))
+        (is (thrown? Exception (insert-series! dashcard-id 2)))))))
+
+(deftest archived-directly-columns-test
+  (testing "pu1a7q, nq3c9x and tl5e3m add archived_directly, and pu2b8r, nq4d1y and tl6f4n mark archived rows whose collection is live"
+    (impl/test-migrations ["pu1a7q" "tl6f4n"] [migrate!]
+      (let [user-id       (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                               :last_name   "User"
+                                                               :email       "user@example.com"
+                                                               :password    "superstrong"
+                                                               :entity_id   (u/generate-nano-id)
+                                                               :date_joined [:now]})
+            insert-collection! (fn [archived?]
+                                 (t2/insert-returning-pk! :collection {:name      "Collection"
+                                                                       :slug      "collection"
+                                                                       :entity_id (u/generate-nano-id)
+                                                                       :archived  archived?
+                                                                       :location  "/"}))
+            live-id       (insert-collection! false)
+            archived-id   (insert-collection! true)
+            insert-pulse! (fn [collection-id archived?]
+                            (t2/insert-returning-pk! :pulse {:name          "Pulse"
+                                                             :creator_id    user-id
+                                                             :collection_id collection-id
+                                                             :archived      archived?
+                                                             :parameters    "[]"
+                                                             :entity_id     (u/generate-nano-id)
+                                                             :created_at    [:now]
+                                                             :updated_at    [:now]}))
+            insert-snippet! (fn [collection-id archived?]
+                              (t2/insert-returning-pk! :native_query_snippet {:name          (str (random-uuid))
+                                                                              :content       "1 = 1"
+                                                                              :creator_id    user-id
+                                                                              :collection_id collection-id
+                                                                              :archived      archived?
+                                                                              :entity_id     (u/generate-nano-id)
+                                                                              :created_at    [:now]
+                                                                              :updated_at    [:now]}))
+            insert-timeline! (fn [collection-id archived?]
+                               (t2/insert-returning-pk! :timeline {:name          "Timeline"
+                                                                   :creator_id    user-id
+                                                                   :collection_id collection-id
+                                                                   :archived      archived?
+                                                                   :icon          "star"
+                                                                   :entity_id     (u/generate-nano-id)
+                                                                   :created_at    [:now]
+                                                                   :updated_at    [:now]}))
+            rows          {:pulse    [(insert-pulse! live-id true) (insert-pulse! archived-id true) (insert-pulse! live-id false)]
+                           :snippet  [(insert-snippet! live-id true) (insert-snippet! archived-id true) (insert-snippet! live-id false)]
+                           :timeline [(insert-timeline! live-id true) (insert-timeline! archived-id true) (insert-timeline! live-id false)]}]
+        (migrate!)
+        (doseq [[table ids] [[:pulse (:pulse rows)] [:native_query_snippet (:snippet rows)] [:timeline (:timeline rows)]]]
+          (testing (name table)
+            (is (= [true false false]
+                   (mapv #(t2/select-one-fn :archived_directly table :id %) ids)))))))))
+
+(deftest drop-table-transform-id-test
+  (impl/test-migrations ["nqeyec" "p7c3vn"] [migrate!]
+    (let [user-id    (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                          :last_name   "User"
+                                                          :email       "user@example.com"
+                                                          :entity_id   (u/generate-nano-id)
+                                                          :password    "superstrong"
+                                                          :date_joined [:now]})
+          db-id      (t2/insert-returning-pk! :metabase_database {:name       "Transform Targets DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+          transform! (fn []
+                       (t2/insert-returning-pk! :transform {:name        (mt/random-name)
+                                                            :source      "{}"
+                                                            :target      "{}"
+                                                            :source_type "native"
+                                                            :creator_id  user-id
+                                                            :entity_id   (u/generate-nano-id)
+                                                            :created_at  [:now]
+                                                            :updated_at  [:now]}))
+          table!     (fn [transform-id]
+                       (t2/insert-returning-pk! :metabase_table {:active       true
+                                                                 :db_id        db-id
+                                                                 :name         (mt/random-name)
+                                                                 :transform_id transform-id
+                                                                 :created_at   [:now]
+                                                                 :updated_at   [:now]}))
+          target     (fn [transform-id]
+                       (t2/select-one-fn :target_table_id :transform :id transform-id))
+          unlinked   (transform!)
+          linked     (transform!)
+          no-table   (transform!)
+          old-table  (table! linked)
+          new-table  (table! linked)
+          only-table (table! unlinked)
+          plain      (table! nil)]
+      (t2/update! :transform :id linked {:target_table_id new-table})
+      (migrate!)
+      (testing "transform without target table takes the table that named it"
+        (is (= only-table (target unlinked))))
+      (testing "transform with target table keeps it"
+        (is (= new-table (target linked))))
+      (testing "transform named by no table stays without target table"
+        (is (nil? (target no-table))))
+      (testing "column is gone"
+        (is (not (contains? (t2/select-one :metabase_table :id only-table) :transform_id))))
+      (testing "rollback restores column from target tables"
+        (migrate! :down 64)
+        (is (= {only-table unlinked, new-table linked, old-table nil, plain nil}
+               (t2/select-pk->fn :transform_id :metabase_table :id [:in [only-table new-table old-table plain]])))))))
+
+(deftest drop-table-collection-id-and-is-published-test
+  (impl/test-migrations ["t5r8wm" "m6d9fx"] [migrate!]
+    (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Published Tables DB"
+                                                                     :engine     "h2"
+                                                                     :created_at [:now]
+                                                                     :updated_at [:now]
+                                                                     :details    "{}"})
+          collection-id (t2/insert-returning-pk! :collection {:name      "Data"
+                                                              :slug      "data"
+                                                              :location  "/"
+                                                              :entity_id (u/generate-nano-id)})
+          table!        (fn [values]
+                          (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                           :db_id      db-id
+                                                                           :name       (mt/random-name)
+                                                                           :created_at [:now]
+                                                                           :updated_at [:now]}
+                                                                          values)))
+          settings!     (fn [table-id values]
+                          (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
+                                                                            :created_at [:now]
+                                                                            :updated_at [:now]}
+                                                                           values)))
+          published     (table! {:is_published true, :collection_id collection-id})
+          unpublished   (table! {})
+          plain         (table! {})]
+      (settings! published {:is_published true, :collection_id collection-id})
+      (settings! unpublished {:is_published false})
+      (migrate!)
+      (testing "columns are gone"
+        (is (not-any? #{:is_published :collection_id} (keys (t2/select-one :metabase_table :id published)))))
+      (testing "settings keep publication"
+        (is (= {published [true collection-id], unpublished [false nil]}
+               (t2/select-fn->fn :table_id (juxt :is_published :collection_id) :metabase_table_user_settings
+                                 :table_id [:in [published unpublished plain]]))))
+      (testing "rollback restores columns from settings"
+        (migrate! :down 64)
+        (is (= {published [true collection-id], unpublished [false nil], plain [false nil]}
+               (t2/select-pk->fn (juxt :is_published :collection_id) :metabase_table
+                                 :id [:in [published unpublished plain]])))))))
+
+(deftest backfill-table-data-layer-from-visibility-type-test
+  (impl/test-migrations ["i1e0dd" "b9k3yf"] [migrate!]
+    (let [db-id  (t2/insert-returning-pk! :metabase_database {:name       "Data Layer DB"
+                                                              :engine     "h2"
+                                                              :created_at [:now]
+                                                              :updated_at [:now]
+                                                              :details    "{}"})
+          table! (fn [values]
+                   (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                    :db_id      db-id
+                                                                    :name       (mt/random-name)
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]}
+                                                                   values)))
+          rows   {(table! {:visibility_type "cruft" :data_layer "internal"})    "hidden"
+                  (table! {:visibility_type "technical" :data_layer "final"})   "hidden"
+                  (table! {:visibility_type "hidden" :data_layer nil})          "hidden"
+                  (table! {:visibility_type "hidden" :data_layer "hidden"})     "hidden"
+                  (table! {:visibility_type nil :data_layer "hidden"})          "internal"
+                  (table! {:visibility_type nil :data_layer nil})               "internal"
+                  (table! {:visibility_type nil :data_layer "internal"})        "internal"
+                  (table! {:visibility_type nil :data_layer "final"})           "final"}]
+      (migrate!)
+      (is (= rows
+             (t2/select-pk->fn :data_layer :metabase_table :id [:in (keys rows)])))
+      (testing "new row without data_layer gets internal"
+        (is (= "internal"
+               (t2/select-one-fn :data_layer :metabase_table :id (table! {})))))
+      (testing "null data_layer is rejected"
+        (is (thrown? Exception (table! {:data_layer nil})))))))
+
+(deftest drop-table-visibility-type-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                 :engine     "h2"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
+                                                                 :details    "{}"})
+          table!    (fn [values]
+                      (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                       :db_id      db-id
+                                                                       :name       (mt/random-name)
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
+                                                                      values)))
+          settings! (fn [table-id values]
+                      (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       values)))
+          hidden    (table! {:visibility_type "hidden" :data_layer "hidden"})
+          visible   (table! {:data_layer "final"})
+          user-only (table! {:visibility_type "hidden" :data_layer "hidden"})]
+      (settings! hidden {:visibility_type "hidden" :visibility_type_set true :data_layer "hidden" :data_layer_set true})
+      (settings! user-only {:visibility_type "hidden" :visibility_type_set true})
+      (migrate!)
+      (testing "columns are gone"
+        (is (not (contains? (t2/select-one :metabase_table :id hidden) :visibility_type)))
+        (is (not-any? #{:visibility_type :visibility_type_set}
+                      (keys (t2/select-one :metabase_table_user_settings :table_id hidden)))))
+      (testing "setting of visibility_type alone becomes setting of data_layer"
+        (is (= {hidden ["hidden" true], user-only ["hidden" true]}
+               (t2/select-fn->fn :table_id (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id [:in [hidden user-only]]))))
+      (testing "usage analytics view keeps visibility_type"
+        (is (= {hidden "hidden", visible nil}
+               (t2/select-fn->fn :entity_id :visibility_type :v_tables :entity_id [:in [hidden visible]]))))
+      (testing "rollback restores columns from data_layer"
+        (migrate! :down 64)
+        (is (= {hidden "hidden", visible nil, user-only "hidden"}
+               (t2/select-pk->fn :visibility_type :metabase_table :id [:in [hidden visible user-only]])))
+        (is (= {hidden ["hidden" true], user-only ["hidden" true]}
+               (t2/select-fn->fn :table_id (juxt :visibility_type :visibility_type_set) :metabase_table_user_settings
+                                 :table_id [:in [hidden user-only]])))))))
+
+(deftest drop-table-visibility-type-keeps-hidden-table-whose-user-set-both-columns-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                :engine     "h2"
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
+                                                                :details    "{}"})
+          table-id (t2/insert-returning-pk! :metabase_table {:active          true
+                                                             :db_id           db-id
+                                                             :name            (mt/random-name)
+                                                             :visibility_type "hidden"
+                                                             :data_layer      "hidden"
+                                                             :created_at      [:now]
+                                                             :updated_at      [:now]})]
+      (t2/insert! :metabase_table_user_settings {:table_id            table-id
+                                                 :visibility_type     "hidden"
+                                                 :visibility_type_set true
+                                                 :data_layer          "final"
+                                                 :data_layer_set      true
+                                                 :created_at          [:now]
+                                                 :updated_at          [:now]})
+      (migrate!)
+      (testing "user setting of hidden visibility_type wins over user-set data_layer"
+        (is (= ["hidden" true]
+               (t2/select-one-fn (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id table-id))))
+      (testing "worktree view shows table as hidden"
+        (is (= "hidden"
+               (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest drop-table-visibility-type-keeps-table-data-layer-when-user-forced-visible-test
+  (impl/test-migrations ["h5v2kc" "e7g5ua"] [migrate!]
+    (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Visibility DB"
+                                                                :engine     "h2"
+                                                                :created_at [:now]
+                                                                :updated_at [:now]
+                                                                :details    "{}"})
+          table-id (t2/insert-returning-pk! :metabase_table {:active     true
+                                                             :db_id      db-id
+                                                             :name       (mt/random-name)
+                                                             :data_layer "final"
+                                                             :created_at [:now]
+                                                             :updated_at [:now]})]
+      (t2/insert! :metabase_table_user_settings {:table_id            table-id
+                                                 :visibility_type_set true
+                                                 :created_at          [:now]
+                                                 :updated_at          [:now]})
+      (migrate!)
+      (testing "user setting of visible records data_layer of table"
+        (is (= ["final" true]
+               (t2/select-one-fn (juxt :data_layer :data_layer_set) :metabase_table_user_settings
+                                 :table_id table-id))))
+      (testing "worktree view shows data_layer of table"
+        (is (= "final"
+               (t2/select-one-fn :data_layer :v_worktree_table :worktree_id 1 :id table-id)))))))
+
+(deftest retire-authoritative-data-authority-test
+  (impl/test-migrations ["dsgsuy" "m6suhc"] [migrate!]
+    (let [db-id     (t2/insert-returning-pk! :metabase_database {:name       "Data Authority DB"
+                                                                 :engine     "h2"
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]
+                                                                 :details    "{}"})
+          table!    (fn [values]
+                      (t2/insert-returning-pk! :metabase_table (merge {:active     true
+                                                                       :db_id      db-id
+                                                                       :name       (mt/random-name)
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]}
+                                                                      values)))
+          settings! (fn [table-id values]
+                      (t2/insert! :metabase_table_user_settings (merge {:table_id   table-id
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]}
+                                                                       values)))
+          upload    (table! {:is_upload true :data_authority "authoritative"})
+          admin-set (table! {:data_authority "authoritative"})
+          computed  (table! {:data_authority "computed"})
+          ingested  (table! {:data_authority "ingested"})
+          plain     (table! {:data_authority "unconfigured"})
+          ids       [upload admin-set computed ingested plain]]
+      (settings! upload {:data_authority "authoritative"})
+      (settings! admin-set {:data_authority "authoritative"})
+      (settings! computed {:data_authority "computed"})
+      (migrate!)
+      (testing "authoritative uploads become ingested, other authoritative tables unconfigured, the rest keep theirs"
+        (is (= {upload    "ingested"
+                admin-set "unconfigured"
+                computed  "computed"
+                ingested  "ingested"
+                plain     "unconfigured"}
+               (t2/select-pk->fn :data_authority :metabase_table :id [:in ids]))))
+      (testing "the retired value in settings is cleared, as not set by a user, and other values are kept"
+        (is (= {upload nil, admin-set nil, computed "computed"}
+               (t2/select-fn->fn :table_id :data_authority :metabase_table_user_settings :table_id [:in ids])))))))
+
+(deftest default-worktree-gets-id-1-when-database-starts-ids-elsewhere-test
+  (impl/test-migrations ["l9dowg" "qk7d1w"] [migrate!]
+    (t2/query [(if (= (mdb/db-type) :mysql)
+                 "ALTER TABLE remote_sync_worktree AUTO_INCREMENT = 5"
+                 "ALTER TABLE remote_sync_worktree ALTER COLUMN id RESTART WITH 5")])
+    (migrate!)
+    (testing "default worktree has id every worktree_id column defaults to"
+      (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
+    (testing "next worktree gets new id"
+      (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
