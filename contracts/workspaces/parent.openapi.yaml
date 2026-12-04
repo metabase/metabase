@@ -51,8 +51,10 @@ info:
     Responses the server builds before a request reaches these routes carry no header and say nothing about the
     version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
     for a body that is not valid JSON.
-    Version 3 is what a server with #88664 implements: the items of this contract tagged `master` or `hardening`,
-    and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
+    Version 3 is what a server with #88664 implements: the items of this contract tagged `master`, and none tagged
+    `proposed`. The items tagged `hardening` (addWorkspaceDatabase and removeWorkspaceDatabase, #88563) do not
+    change the version: a client that needs them calls the route, and a 404 means the server does not have it.
+    Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
     `input_schemas` on create (a 400), no `config_revision` and no dry run. #86790 sets the header.
     Any other response without the header comes from a server that predates the header. Read that as version 1.
     A version 1 server can be older than commit 31cfd83a122 and lack some of the behavior tagged `master`. So do
